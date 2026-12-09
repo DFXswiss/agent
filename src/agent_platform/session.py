@@ -43,7 +43,7 @@ SESSION_REASON = "pair --session: the main orchestrator of a session, confirmed 
 """The reason journaled when a session pairing replaces a state (ADR-082 section 9.14): the page confirms it."""
 
 
-def _input(text: str, keys: set[str]) -> dict[str, Any]:
+def read_input(text: str, keys: set[str]) -> dict[str, Any]:
     """The JSON object on stdin with exactly `keys` (`invalid_argument` otherwise)."""
     try:
         value = json.loads(text)
@@ -67,7 +67,7 @@ def _pub(value: object) -> dict[str, str]:
     return {"kem": _key(value["kem"]), "sig": _key(value["sig"])}
 
 
-def _uuid(value: object) -> str:
+def checked_uuid(value: object) -> str:
     if not isinstance(value, str) or not is_uuid7(value):
         raise PlatformError("invalid_argument")
     return value
@@ -84,8 +84,8 @@ def _in_session(home: Home) -> Home:
 def start(home: Home, text: str) -> dict[str, Any]:
     """Step 1 (module docstring)."""
     home = _in_session(home)
-    given = _input(text, {"session_id", "hub_url", "hub_key", "platform_root_key"})
-    session_id = _uuid(given["session_id"])
+    given = read_input(text, {"session_id", "hub_url", "hub_key", "platform_root_key"})
+    session_id = checked_uuid(given["session_id"])
     hub_key = given["hub_key"]
     if not isinstance(hub_key, dict) or set(hub_key) != {"id", "public_key"} or not isinstance(hub_key["id"], str):
         raise PlatformError("invalid_argument")
@@ -129,7 +129,7 @@ def _restore(home: Home, pending: Mapping[str, Any]) -> Pairing:
         pairing = Pairing(
             home, str(pending["hub"]), str(label["name"]), str(label["host"]), remote=True, reason=SESSION_REASON
         )
-        pairing.pairing_id = _uuid(pending["pairing_id"])
+        pairing.pairing_id = checked_uuid(pending["pairing_id"])
         pairing.hub_key = {"id": str(pending["hub_key"]["id"]), "public_key": _key(pending["hub_key"]["public_key"])}
         pairing.config_root = _key(pending["platform_root_key"])
     except (KeyError, TypeError, PlatformError):
@@ -141,8 +141,12 @@ def _restore(home: Home, pending: Mapping[str, Any]) -> Pairing:
 def handover(home: Home, text: str) -> dict[str, Any]:
     """Step 2 (module docstring)."""
     home = _in_session(home)
-    given = _input(text, {"pairing_id", "ct", "user_id", "user_pub"})
-    pairing_id, user_id, user_pub = _uuid(given["pairing_id"]), _uuid(given["user_id"]), _pub(given["user_pub"])
+    given = read_input(text, {"pairing_id", "ct", "user_id", "user_pub"})
+    pairing_id, user_id, user_pub = (
+        checked_uuid(given["pairing_id"]),
+        checked_uuid(given["user_id"]),
+        _pub(given["user_pub"]),
+    )
     ct = given["ct"]
     if not isinstance(ct, str) or not 0 < len(ct) <= MAX_CT:
         raise PlatformError("invalid_argument")

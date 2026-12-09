@@ -183,6 +183,7 @@ def test_refresh_owner_reads_every_kind_and_continues_after_a_failure(store_dsn:
             "kas",
             "mailbox",
             "personal_rules",
+            "telegram_bot",
         ]
         assert targets == kinds
         assert "refresh_failed owner=" + ALICE + " kind=anthropic_api_key error=HubRefusal code=forbidden" in env.log()

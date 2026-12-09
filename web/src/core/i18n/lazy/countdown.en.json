@@ -31,5 +31,8 @@
   "chosen-device": "device",
   "assign-device": "Assign a device",
   "ask-admin": "An admin of the organization can assign one.",
-  "choose-automatic": "Choose automatically"
+  "choose-automatic": "Choose automatically",
+  "code.expires": "The code expires in {time}.",
+  "code.expired": "The code has expired.",
+  "code.expires.announce": "The code expires in less than {minutes} min."
 }

@@ -209,6 +209,9 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected.append(("ui_health_daily", "ui_health_daily_kept", "O", 1 | 2 | 8, "keep_in_place"))
     # the owner of a request nonce's key before its insert, for the export (migration 0100_removed_archives)
     expected.append(("request_nonce", "request_nonce_owner", "O", 1 | 2 | 4, "request_nonce_owner"))
+    # and the model binding of a session that never changes, before an update of its columns (ADR-791, migration
+    # 0100_session_model_binding; 16 = update)
+    expected.append(("session", "session_binding_fixed", "O", 1 | 2 | 16, "session_binding_fixed"))
     assert sorted(rows) == sorted(expected)
 
 

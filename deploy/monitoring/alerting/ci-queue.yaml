@@ -1,0 +1,352 @@
+# Grafana unified-alerting — CI queues (ADR-817 section 5): GitHub's runners and the platform CI.
+#
+# Producers: the exporter `python -m agent_monitoring.actions_queue` on the monitoring host (a timer every few minutes,
+# agent_ci_github_actions.prom: queued and running runs of the watched public repositories per workflow file, the age
+# of the oldest queued run, whether the lists were read) and the CI controller `agent-ci` on a pool device
+# (agent_ci.prom: agent_ci_oldest_room_wait_seconds, how long the oldest check whose Review 1 comment was found has
+# waited for room; a check held for Review 1 does not count). Both reach
+# Prometheus through node_exporter's textfile collector like the runner's file.
+#
+# The rules, all in folder Infrastructure, labels severity and component="ci", noDataState and execErrState OK like
+# every sibling watchdog (a central-Prometheus blip must not page):
+#
+# ci-github-actions-queue-wait (warning, 5m). A run of a watched repository has waited more than 15 minutes for a
+# GitHub-hosted runner: the organization's 20 concurrent jobs are taken (on 2026-12-08 runs waited up to 23 hours).
+# With the platform CI switched on (ADR-817 section 6) a head of this repository takes only short GitHub jobs; a wait
+# then means another repository or the guard fills the runners.
+#
+# ci-platform-checks-wait (warning, 5m). A check of the platform CI has waited more than 15 minutes for room on its
+# device (the admission of kind ci, spec 16 section 6.6): the pool is short of CPU or memory for the checks waiting.
+#
+# ci-github-actions-exporter-stale (warning, 5m). The exporter's file is older than 15 minutes: the timer stopped
+# (node_exporter keeps serving the last file, whose own time then ages), so the first rule would stay silent. Before
+# the exporter is installed there is no file and the rule stays silent too: it watches an installed exporter.
+#
+# ci-github-actions-read-failed (warning, 15m). The exporter could not read the runs of a repository for 15 minutes
+# (GitHub's limit of 60 reads an hour per address without a token, an outage, a renamed repository).
+#
+# ci-controller-stale (critical, 5m). The CI controller's file agent_ci.prom has not been rewritten for 15 minutes
+# (node_exporter's own node_textfile_mtime_seconds; the controller rewrites it every tick of 10 s): the controller
+# stopped. Its other series stay frozen at their last values then, so no other rule would see it, while every head
+# whose agent/ci it left `pending` stays held on GitHub.
+#
+# ci-controller-polls-failing (warning, 5m). The controller runs but has not completed a poll of GitHub for 15
+# minutes (agent_ci_poll_age_seconds): new heads get no agent/ci and running checks no final status.
+
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: ci-queue
+    folder: Infrastructure
+    interval: 1m
+    rules:
+      - uid: ci-github-actions-queue-wait
+        title: GitHub Actions runs wait for a runner
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 5m
+        labels:
+          severity: warning
+          component: ci
+        annotations:
+          summary: A workflow run of a watched repository has waited more than 15 minutes for a GitHub-hosted runner
+          description: >-
+            agent_ci_github_actions_oldest_queued_seconds is above 900 for this repository. The organization's
+            concurrent GitHub jobs are taken. See agent_ci_github_actions_runs by workflow and state, and ADR-817.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (repo) (agent_ci_github_actions_oldest_queued_seconds)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [900] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: ci-platform-checks-wait
+        title: Platform CI checks wait for room
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 5m
+        labels:
+          severity: warning
+          component: ci
+        annotations:
+          summary: A check of the platform CI has waited more than 15 minutes for room on its device
+          description: >-
+            agent_ci_oldest_room_wait_seconds of the CI controller is above 900: a check whose Review 1 comment was
+            found has waited that long. The device's admission of kind ci finds
+            no room for the checks that wait (agent_ci_checks_waiting); see the device's capacity and spec 16 section
+            6.6.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_ci_oldest_room_wait_seconds)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [900] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: ci-github-actions-exporter-stale
+        title: GitHub Actions queue exporter is stale
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 5m
+        labels:
+          severity: warning
+          component: ci
+        annotations:
+          summary: The GitHub Actions queue exporter wrote no file for 15 minutes
+          description: >-
+            agent_ci_github_actions_textfile_timestamp_seconds is older than 900 seconds. Check the timer of python -m
+            agent_monitoring.actions_queue on the monitoring host.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                time() - max(agent_ci_github_actions_textfile_timestamp_seconds)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [900] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: ci-github-actions-read-failed
+        title: GitHub Actions runs of a repository unreadable
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 15m
+        labels:
+          severity: warning
+          component: ci
+        annotations:
+          summary: The exporter has not read the workflow runs of a repository for 15 minutes
+          description: >-
+            agent_ci_github_actions_read_ok is 0 for this repository: GitHub refused or failed the reads (the limit
+            of 60 an hour per address without a token, an outage, a renamed repository). Its queue is not watched.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                min by (repo) (agent_ci_github_actions_read_ok)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: ci-controller-stale
+        title: CI controller stopped
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 5m
+        labels:
+          severity: critical
+          component: ci
+        annotations:
+          summary: The CI controller of a device has not rewritten agent_ci.prom for 15 minutes
+          description: >-
+            node_textfile_mtime_seconds of agent_ci.prom is older than 900 seconds. The controller agent-ci stopped;
+            its other series show their last values. Heads whose agent/ci it left pending stay held on GitHub until
+            it serves them again or they are pushed anew. Check the LaunchDaemon swiss.dfx.agent-ci (runbook
+            ci-controller.md).
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (time() - node_textfile_mtime_seconds{file=~".*agent_ci\\.prom"})
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [900] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: ci-controller-polls-failing
+        title: CI controller cannot poll GitHub
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 5m
+        labels:
+          severity: warning
+          component: ci
+        annotations:
+          summary: The CI controller has not completed a poll of GitHub for 15 minutes
+          description: >-
+            agent_ci_poll_age_seconds is above 900: the controller runs but its reads of the open pull requests fail
+            (see agent_ci_github_errors_total by call). New heads get no agent/ci and ended checks no final status.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_ci_poll_age_seconds)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [900] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query

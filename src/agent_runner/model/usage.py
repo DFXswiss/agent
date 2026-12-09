@@ -38,7 +38,9 @@ whether the access is used up, a `402` of the DFX key marks it, a success ends a
 on a `subscription` access also goes to `model.revocation.observe` (HOT-26: a `401` marks the access refused and holds
 the session's prompts until the step `model_fallback` continued it; a success ends the mark). A record with
 `refusal: "model_not_in_plan"` (the subscription does not cover the requested model) counts as neither a deferral nor
-an exhaustion: `model.revocation` remembers the model as refused for that access and moves the session.
+an exhaustion: `model.revocation` remembers the model as refused for that access and moves the session. A `400` for
+a model of another provider family than the session's access (the gateway's `model_not_allowed`, ADR-791 section 5)
+marks the session; the renewal ends it with `model_not_allowed` (`model.gateways.misbound`).
 
 A `provider` outside the catalog allow-list (the gateway flags `provider_outside_allowlist`) also writes the audit
 `model.provider_outside_allowlist` (metadata: provider and model), a fact line and counts it in the daemon counter
@@ -152,6 +154,23 @@ def usage_item(session: LocalSession, body: Mapping[str, Any], catalog: Any, las
     }
 
 
+REFUSED_MODEL = 400
+"""The status of the gateway's refusal `model_not_allowed` (the model is not on the provisioned allow-list)."""
+
+
+def _foreign(env: Any, session: LocalSession, status: object, model: object) -> None:
+    """A `400` for a model of another provider family than the session's access (ADR-791 section 5): the conversation
+    asks for a model its access cannot serve, and every further turn would end the same way. The session is marked
+    (`access.Provisions.refused`); the renewal ends it with `model_not_allowed` outside this transaction. A refusal of
+    a model of the same family (one the catalog does not list) is left as it is."""
+    kind = session.model_access
+    if env.context is None or status != REFUSED_MODEL or kind not in access.FAMILY_OF:
+        return
+    if access.foreign(env.catalog, access.FAMILY_OF[kind], model):
+        access.provisions(env.context).refused.add(session.id)
+        env.log(f"runner.model model_foreign session_id={session.id} access={kind} model={model}")
+
+
 async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord) -> None:
     session = await journal.session(conn, record)
     if session is None:
@@ -170,6 +189,7 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
     await merge.add(conn, journal.env, item)
     remembered.last[session.id] = (item["context_used_tokens"], item["context_window_tokens"])
     status, refusal = body.get("status"), body.get("refusal")
+    _foreign(journal.env, session, status, body.get("model"))
     # a model the subscription does not cover is no limit of the access (HOT-26): neither a deferral nor a streak
     counted = None if refusal == revocation.MODEL_NOT_IN_PLAN else status
     bound: tuple[str, bool] | None = None

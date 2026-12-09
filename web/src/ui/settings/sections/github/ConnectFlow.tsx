@@ -33,8 +33,7 @@ import {
 } from '../../../../core/github/connection';
 import { type PreparedRequest, requestErrorCode, type RequestView } from '../../../../core/requests/client';
 import { watchRequest } from '../../../../core/requests/watch';
-import { LiveRegion } from '../../../a11y/LiveRegion';
-import { useNow } from '../../../countdown/useNow';
+import { CodeExpiry } from '../../../countdown/CodeExpiry';
 import { useI18n } from '../../../i18n';
 import { useProfileDeviceNames } from '../../../screens/devices/labels';
 import { useAppEnv } from '../../../shell/context';
@@ -71,17 +70,9 @@ function useFailure(method: ConnectMethod): (code: string) => string {
   return (code) => (method === 'token' && TOKEN_FAILURES.has(code) ? t(`github.token.failure.${code}`) : reason(code));
 }
 
-/** `m:ss` of a remaining time. */
-export function remaining(ms: number): string {
-  const seconds = Math.max(0, Math.ceil(ms / 1000));
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-}
-
 function DeviceCode({ progress }: { readonly progress: Extract<ConnectProgress, { step: 'device_code' }> }) {
   const { t } = useI18n();
-  const now = useNow(true, 1000);
   const [copied, setCopied] = useState(false);
-  const left = progress.expiresAt - now;
   const copyLabel = copied ? t('github.code.copied') : t('github.code.copy');
   const copy = async () => {
     try {
@@ -111,16 +102,7 @@ function DeviceCode({ progress }: { readonly progress: Extract<ConnectProgress, 
           {t('github.code.open')}
         </a>
       </div>
-      <p data-testid="github.code.expires" data-expired={left <= 0}>
-        {left > 0 ? t('github.code.expires', { time: remaining(left) }) : t('github.code.expired')}
-      </p>
-      {/* announced once per started minute and at expiry, not every second (06-web.md section 12.3) */}
-      <LiveRegion
-        text={
-          left > 0 ? t('github.code.expires.announce', { minutes: Math.ceil(left / 60_000) }) : t('github.code.expired')
-        }
-        testId="github.code.announce"
-      />
+      <CodeExpiry expiresAt={progress.expiresAt} testId="github.code" />
       <p className="text-sm text-gray-600">{t('github.code.hint')}</p>
     </div>
   );

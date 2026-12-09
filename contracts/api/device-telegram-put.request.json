@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-telegram-put.request.json",
+  "title": "PUT /v1/device/telegram/{owner} request",
+  "description": "ADR-706: the device that runs the newest main session of the user's hosted orchestrator (ADR-763, GET /v1/me/orchestrator orchestrator, also when closed) reports, naming that session, the state of the owner's Telegram bot (metadata only) and the record version it checked: 403 device_not_assigned for any other device or session and for every device when the user has no hosted orchestrator with a main session on a device (also an unknown or malformed owner), so the route tells no device whether a user has one (the code of telegram.link for a device that does not serve the channel); 404 not_found for the serving device of an owner without a telegram_bot record; 400 request_invalid with a pointer for a missing /record_id or /record_version, and with pointer /bot_id for bot_id missing with ok or sent with any other state; 409 version_conflict with reason record_outdated (expected: the stored version) for a report of any state of another record or of another record version than the stored one, nothing written (a stale report never overwrites the state of a newer record; a device learns versions only from the hub, so a higher one is a former record whose ID was written again); 400 request_invalid with pointer /bot_id for ok with a bot_id that is not the stored one (stored as the state mismatch, the claim of the record released); 409 id_conflict with reason bot_in_use for ok while another user's claim holds the bot. The hub stores it with the time and the device in hub.telegram_bot_use; ok claims the bot for the owner, token_revoked and mismatch release the claim. Every report that changes the stored state, claim, device or counters is audited as telegram.status with what it replaced; the device sends higher counters alone (refused, blocked) at most once per window of 300 s (agent_runner.telegram.forms.COUNTER_WINDOW_S, as long as the hub's audit window of repeats, agent_hub.http.readlog.READ_WINDOW_SECONDS, ADR-063) and holds them in between, so a stranger who writes to the bot adds at most one audit row per window.",
+  "type": "object",
+  "properties": {
+    "session_id": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the main session the device serves the channel in (it must be the newest main session of the user's hosted orchestrator)"
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "token_revoked",
+        "conflict",
+        "unreachable",
+        "mismatch"
+      ]
+    },
+    "refused": {
+      "$ref": "../common.json#/$defs/telegram_counter"
+    },
+    "blocked": {
+      "$ref": "../common.json#/$defs/telegram_counter"
+    },
+    "record_id": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the ID of the telegram_bot record whose token the device checked; sent with every state"
+    },
+    "record_version": {
+      "$ref": "../common.json#/$defs/positive",
+      "description": "the version of that record the device checked; sent with every state (a report of another record or of another version than the stored one is 409 version_conflict with reason record_outdated)"
+    },
+    "bot_id": {
+      "$ref": "../common.json#/$defs/positive",
+      "description": "the numeric ID of the bot the device's getMe named for the record version with the record's token; sent with ok and only there (the hub requires it with ok, refuses it with every other state, and claims the bot only when it equals the stored bot_id)"
+    }
+  },
+  "required": [
+    "session_id",
+    "state",
+    "refused",
+    "blocked",
+    "record_id",
+    "record_version"
+  ],
+  "additionalProperties": false,
+  "anyOf": [
+    {
+      "description": "ok names the bot getMe confirmed",
+      "type": "object",
+      "properties": {
+        "session_id": {},
+        "state": {
+          "const": "ok"
+        },
+        "refused": {},
+        "blocked": {},
+        "record_id": {},
+        "record_version": {},
+        "bot_id": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "bot_id"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "description": "every other state carries no bot_id",
+      "type": "object",
+      "properties": {
+        "session_id": {},
+        "state": {
+          "enum": [
+            "token_revoked",
+            "conflict",
+            "unreachable",
+            "mismatch"
+          ]
+        },
+        "refused": {},
+        "blocked": {},
+        "record_id": {},
+        "record_version": {}
+      },
+      "additionalProperties": false
+    }
+  ]
+}

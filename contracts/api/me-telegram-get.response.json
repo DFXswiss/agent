@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-telegram-get.response.json",
+  "title": "GET /v1/me/telegram response",
+  "description": "the state of the user's Telegram bot as the device of the user's hosted orchestrator reported it (ADR-706, hub.telegram_bot_use): metadata only, never a token, a Telegram ID of a person or a text; null while the user has no telegram_bot record",
+  "type": "object",
+  "properties": {
+    "telegram": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/telegram"
+        }
+      ]
+    }
+  },
+  "required": [
+    "telegram"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "telegram": {
+      "type": "object",
+      "properties": {
+        "bot_id": {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        "state": {
+          "description": "unchecked until a device reported and after a new record version of the same bot written through PUT .../telegram_bot or the device write of a link (a CK rotation, records.rotate, keeps the token and the state); ok, token_revoked (Telegram refused the token, polling stopped), conflict (another client polls the bot), unreachable (Telegram not reachable) or mismatch (getMe names another bot than bot_id)",
+          "type": "string",
+          "enum": [
+            "unchecked",
+            "ok",
+            "token_revoked",
+            "conflict",
+            "unreachable",
+            "mismatch"
+          ]
+        },
+        "state_at": {
+          "description": "when the current state was set (moves only with a new state, also when a new record version of the same bot written through PUT .../telegram_bot or the device write of a link sets unchecked; a CK rotation keeps it), null until a device reported",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "../common.json#/$defs/time"
+            }
+          ]
+        },
+        "refused": {
+          "$ref": "../common.json#/$defs/telegram_counter",
+          "description": "messages the bot did not take (senders not linked, group chats, bots), as the device counted them"
+        },
+        "blocked": {
+          "$ref": "../common.json#/$defs/telegram_counter",
+          "description": "messages to a linked chat that Telegram refused because the account blocked the bot, as the device counted them"
+        }
+      },
+      "required": [
+        "bot_id",
+        "state",
+        "state_at",
+        "refused",
+        "blocked"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
