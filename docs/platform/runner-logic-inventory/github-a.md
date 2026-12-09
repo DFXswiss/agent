@@ -28,9 +28,9 @@
 - `src/agent_runner/github/issues.py` | GA-37
 - `src/agent_runner/github/joblogs.py` | GA-03
 - `src/agent_runner/github/keeper.py` | DW-04, GA-38, GA-39, GA-40, GA-41, GA-42, GA-43, GA-44
-- `src/agent_runner/github/keeper_migrations.py` | GA-45
+- `src/agent_runner/github/keeper_migrations.py` | DY-01, GA-45
 - `src/agent_runner/github/listing.py` | GA-46
-- `src/agent_runner/github/merge.py` | DW-03, GA-47, GA-48, GA-49, GA-50
+- `src/agent_runner/github/merge.py` | DW-03, DY-01, DY-02, GA-47, GA-48, GA-49, GA-50
 - `src/agent_runner/github/merge3.py` | GA-51
 - `src/agent_runner/github/merge_base.py` | GA-52, GA-53, GA-54
 
