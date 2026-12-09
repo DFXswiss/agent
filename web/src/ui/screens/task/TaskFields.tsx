@@ -43,6 +43,7 @@ import { topicLabel, UrgencyBadge, useTopics } from '../tasks/tickets';
 import { TicketForm, type TicketValues } from '../tasks/TicketForm';
 import { TaskCustomFields } from './TaskCustomFields';
 import { TaskLinks } from './TaskLinks';
+import '../../../core/i18n/lazy/tickets';
 
 /**
  * The open forms of the panel per task – the edit form's values, the "Start agent" prompt – kept while the panel is

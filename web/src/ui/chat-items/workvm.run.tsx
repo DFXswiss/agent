@@ -13,6 +13,7 @@ import { useSeconds } from '../countdown/parts';
 import { useI18n } from '../i18n';
 import { EventTime } from '../task-tabs/chat/EventTime';
 import { EventLog } from '../logs/LogView';
+import '../../core/i18n/lazy/workvm';
 
 const BADGE: Record<RunState, string> = {
   running: 'bg-blue-100 text-blue-900',

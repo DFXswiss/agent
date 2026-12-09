@@ -7,6 +7,7 @@ import { profileOf, ROLES } from '../../core/profiles/profiles';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
+import '../../core/i18n/lazy/profiles';
 
 type Source = { readonly session: string; readonly profile?: never } | { readonly profile: unknown };
 

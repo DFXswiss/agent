@@ -23,6 +23,7 @@ import { useAppEnv } from '../../shell/context';
 import type { OrgState } from '../../../core/log/state';
 import { orgEntry } from '../../../core/store/slices/orgs';
 import { useDirectories, useDirectory, useOrgView } from './hooks';
+import '../../../core/i18n/lazy/tickets';
 
 /** The topics of `org` by name; pulls them once. */
 export function useTopics(org: string): readonly Topic[] {

@@ -38,6 +38,7 @@ import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/tasks';
 import { TaskModel } from './TaskModel';
+import '../../../core/i18n/lazy/tickets';
 
 /** Refusals that mean the user may not read the charges: the total is left out, not reported as a failure. */
 const HIDDEN = new Set(['forbidden', 'not_found']);

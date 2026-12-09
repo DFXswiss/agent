@@ -8,6 +8,7 @@ import type { ChatItem, ChatItemProps } from '../registries/chat-items';
 import { useI18n } from '../i18n';
 import { EventTime } from '../task-tabs/chat/EventTime';
 import { Invalid } from './workvm.run';
+import '../../core/i18n/lazy/workvm';
 
 /**
  * "Work VM created", "Work VM stopped (session paused)", "Work VM deleted (idle)", … A VM stopped because it was

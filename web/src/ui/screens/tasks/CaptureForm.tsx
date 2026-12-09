@@ -28,6 +28,7 @@ import { useOrgView } from './hooks';
 import { LabelPicker } from './LabelsDialog';
 import { EMPTY_VALUES, INPUT, TicketForm, type TicketValues } from './TicketForm';
 import '../../../core/i18n/lazy/ticketing';
+import '../../../core/i18n/lazy/tickets';
 
 interface Kept {
   readonly input: string;

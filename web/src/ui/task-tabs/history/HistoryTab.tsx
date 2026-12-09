@@ -32,6 +32,7 @@ import { useDirectory, useOrgView } from '../../screens/tasks/hooks';
 import { topicLabel, useTopics } from '../../screens/tasks/tickets';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/ticketing';
+import '../../../core/i18n/lazy/tickets';
 
 type Loaded =
   | { readonly status: 'loading' }

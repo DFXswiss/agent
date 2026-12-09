@@ -16,6 +16,7 @@ import { Branch, Bullet, CLAUDE_LINES, ClaudeLine, Meta } from '../task-tabs/ter
 import { CLAUDE } from '../task-tabs/terminal/theme';
 import { FoldedLines } from './parts/common';
 import { textLines } from '../../core/chat/claude';
+import '../../core/i18n/lazy/workvm';
 
 /** A verified body that does not follow the contract (06-web.md section 1). */
 export function ClaudeInvalid() {

@@ -92,7 +92,7 @@ to what #704 left, and measures again first.
 ### Files, acceptance, dependencies
 
 - **Files:** `web/src/ui/screens/home/`, `web/src/ui/screens/tasks/`, `web/src/ui/analysis/`, `web/src/ui/agents/`;
-  catalogs `catalog/attention`, `catalog/home`, `catalog/tickets`, `catalog/workgroupnav`, `lazy/tasks`,
+  catalogs `catalog/attention`, `catalog/home`, `lazy/tickets`, `catalog/workgroupnav`, `lazy/tasks`,
   `lazy/ticketing`, `lazy/analysis`, `lazy/mainagent` (both languages each); specs `web/e2e/volume/home.spec.ts`,
   `overview.spec.ts`, `tasks.spec.ts` and the unit tests of these screens under `web/tests/`.
 - **Acceptance:** section 2 point 5; in addition the first task row of each of the three routes is visible without
@@ -175,7 +175,7 @@ because it is the same view as the tab "Sessions" of a task at the scope of the 
   `web/src/ui/screens/task/`, `web/src/ui/screens/session/`, `web/src/ui/task-tabs/` (except the audit
   view it only reuses), `web/src/ui/chat-items/`, `web/src/ui/claude-items/`, `web/src/ui/composer/`,
   `web/src/ui/countdown/`, `web/src/ui/attachments/`, `web/src/ui/browser/`, `web/src/ui/logs/`, `web/src/ui/modes/`,
-  `web/src/ui/vm-queue/`; catalogs `catalog/task`, `catalog/session`, `catalog/workvm`, `lazy/chat-list`,
+  `web/src/ui/vm-queue/`; catalogs `catalog/task`, `catalog/session`, `lazy/workvm`, `lazy/chat-list`,
   `lazy/children`, `lazy/claude`, `lazy/operations`, `lazy/consumption`, `lazy/ci`, `lazy/browser`, `lazy/testrun`,
   `lazy/resume`, `lazy/countdown`, `lazy/logs`, `lazy/modes`, `lazy/queue`, `lazy/attach`, `lazy/guest-error`,
   `lazy/vmqueue`; specs `web/e2e/volume/task-tabs.spec.ts`, `task-chat.spec.ts`, `session.spec.ts`, `live.spec.ts`,
@@ -277,8 +277,8 @@ Routes: `/o/:org/members`, `/o/:org/workgroups`, `/o/:org/devices`, `/o/:org/git
 
 - **Files:** `web/src/ui/screens/members/`, `workgroups/`, `devices/`, `github-accounts/`, `billing/`,
   `wg-settings/`, `org-skills/`, `web/src/ui/settings/sections/billing/`, `web/src/ui/settings/sections/org-skills/`;
-  catalogs `catalog/members`, `catalog/invite-org`, `catalog/devices`, `catalog/mac`, `catalog/githubnav`,
-  `catalog/billing`, `catalog/profiles`, `catalog/orgs`, `lazy/workgroups`, `lazy/capacity`, `lazy/identities`,
+  catalogs `catalog/members`, `catalog/invite-org`, `catalog/devices`, `lazy/mac`, `catalog/githubnav`,
+  `catalog/billing`, `lazy/profiles`, `catalog/orgs`, `lazy/workgroups`, `lazy/capacity`, `lazy/identities`,
   `lazy/wg-settings`, `lazy/device-card`, `lazy/orgskills`; specs `web/e2e/members.spec.ts`,
   `workgroups.spec.ts`, `devices.spec.ts`, `wg-settings.spec.ts`, `admit.spec.ts`, `invite-org.spec.ts`, their
   counterparts in `web/e2e/volume/` and `github-accounts.spec.ts` there, and the unit tests of these screens.

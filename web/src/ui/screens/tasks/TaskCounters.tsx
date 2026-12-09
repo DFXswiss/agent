@@ -20,6 +20,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/tasks';
+import '../../../core/i18n/lazy/tickets';
 
 interface Loaded {
   readonly counts: TaskCounts | null;

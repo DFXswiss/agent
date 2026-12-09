@@ -52,6 +52,7 @@ import { FieldsDialog } from '../tasks/FieldsDialog';
 import { LabelPicker, LabelsDialog } from '../tasks/LabelsDialog';
 import { topicLabel, useTopics } from '../tasks/tickets';
 import '../../../core/i18n/lazy/ticketing';
+import '../../../core/i18n/lazy/tickets';
 
 const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm disabled:opacity-50';
 const PRIMARY = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50';

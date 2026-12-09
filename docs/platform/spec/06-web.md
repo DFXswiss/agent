@@ -2611,7 +2611,12 @@ navigation entry is the area `platform-fleetnav`), which brings it to 224.0 KiB 
 change). The texts of the one device card (ADR-760: its memory line, disk, network, uptime, prepared VMs, the toggle of
 its VMs, the session limit of a VM row and the monitoring page's sentences around it) are the lazily added area
 `device-card`, used only by the lazily loaded device and monitoring screens: 223.8 KiB (measured with
-`npm run build:check` on the merge of #760 with develop 2101dad2).
+`npm run build:check` on the merge of #760 with develop 2101dad2). Later packages took it to 225.0 KiB, 33 bytes
+above the guard (measured with `npm run build:check` on develop 53d4d1b6), and the route entries of the sub-pages of
+the calm pages (ADR-796: the full lists and detail pages of "AI subscriptions" and of the platform overview) and the
+fragment of the sign-in target to 225.2 KiB (measured on 44ec73ab); the areas `tickets`, `workvm`, `mac` and
+`profiles`, which only lazily loaded screens, task tabs and chat items use, are lazily added as well, which brings it
+to 221.6 KiB (measured on 44ec73ab with this change).
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for

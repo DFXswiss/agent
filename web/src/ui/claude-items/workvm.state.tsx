@@ -9,6 +9,7 @@ import { useStateTitle } from '../chat-items/workvm.state';
 import { useI18n } from '../i18n';
 import { ClaudeLine, Meta } from '../task-tabs/terminal/look';
 import { ClaudeInvalid } from './workvm.run';
+import '../../core/i18n/lazy/workvm';
 
 function State({ item }: ChatItemProps) {
   const { at, body } = item as TimelineItem;

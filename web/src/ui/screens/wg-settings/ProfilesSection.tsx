@@ -16,6 +16,7 @@ import { sendErrorCode } from '../../../core/tasks/send';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/wg-settings';
+import '../../../core/i18n/lazy/profiles';
 
 const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm';
 
