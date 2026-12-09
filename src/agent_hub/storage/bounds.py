@@ -58,6 +58,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "at most one per main session whose start from a restored checkpoint failed (contexts.start_failures)",
         ),
+        "child_prompt": (
+            "entity",
+            "one per instruction of a child on another device than its parent; goes with its operation"
+            " (operations.remote, ADR-631)",
+        ),
+        "child_jobs": (
+            "record",
+            "one per run of jobs in the work VMs of a child on another device, kept with its end (E-66), at most one"
+            " open per child; grows with the runs, goes with its session (operations.remote, ADR-631)",
+        ),
         "outbox_receipt": ("retention", "1 h below the device's position (outbox.prune_receipts)"),
         "metric_sample": ("retention", "raw samples 7 h (monitoring rollup pass)"),
         "metric_rollup": ("retention", "5-minute rollups 90 days (monitoring rollup pass)"),
@@ -216,6 +226,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "github_delivery_count": ("record", "GitHub's deliveries per UTC day: received by event, refused by reason"),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
         "session_transition": ("record", "the state changes of a session"),
+        "session_release": ("record", "every release request of a main session and its answer (ADR-631)"),
         "operation_transition": ("record", "the state changes of an operation"),
         "ci_handover": (
             "record",

@@ -244,9 +244,11 @@ def _readable_time(text: object) -> datetime | None:
         return None
 
 
-def _waited_long(sampled: datetime, entry: object, kinds: frozenset[str]) -> bool:
-    """Whether one entry of a queue is a start of one of `kinds` that had waited longer than `WORK_WAIT_SECONDS` at
-    `sampled`; an entry of another kind, of an unexpected shape or with an unreadable `since` proves no wait."""
+def waited_long(sampled: datetime, entry: object, kinds: frozenset[str] = WORK_KINDS) -> bool:
+    """Whether one entry of a queue is a start of one of `kinds` (default a work start, `WORK_KINDS`) that had waited
+    longer than `WORK_WAIT_SECONDS` at `sampled`; an entry of another kind, of an unexpected shape or with an unreadable
+    `since` proves no wait. Never raises: also the short device of ADR-631 judges each entry with it
+    (`agent_hub.capacity.room.slow_work`)."""
     if not isinstance(entry, Mapping) or entry.get("kind") not in kinds:
         return False
     since = _readable_time(entry.get("since"))
@@ -260,7 +262,7 @@ def work_waits(sampled: datetime, entries: object, *, kinds: frozenset[str] = WO
     still judged."""
     if not isinstance(entries, list):
         return False
-    return any(_waited_long(sampled, entry, kinds) for entry in entries)
+    return any(waited_long(sampled, entry, kinds) for entry in entries)
 
 
 def fresh_queues(connection: Connection, device_ids: list[Any], now: datetime) -> dict[Any, tuple[datetime, object]]:

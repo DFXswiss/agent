@@ -145,16 +145,29 @@ def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
     )
 
 
+def requested(desired: Desired, model: str) -> Desired:
+    """The child with the model its `subagent.request` named as a required model (HOT-31). The binding the hub lists
+    is dropped, also one to that very model: for a child whose parent runs on another device it is its parent's
+    (ADR-791 section 2, `agent_hub.sessions.device_state`: the hub never sees that `model_id`), and a local child with
+    a model of its own takes none (`subagents.controller.inherited`), so the owner's crossing rule and own access are
+    evaluated for it as for a local child. The child binds itself to its requested model's family at its first
+    resolution; its own binding stored on this device (`runner.session`) still comes first (`model.access.binding`)."""
+    return replace(desired, bound_family=None, bound_model_id=None, model_id_pref=model, model_required=True)
+
+
 async def child_model(env: SessionEnv, desired: Desired) -> Desired:
     """A child that asked for a model at its start keeps it as a required model (the hub's entry names the task's
-    model or the owner's default, never the child's own; HOT-31, ADR-641 section 2) - at its resume and when a stalled
-    start is set up again (`startguard.reconcile`). One that asked for none keeps what `desired_of` found: the task's
-    model as a required model (ADR-641 section 2) or the owner's default."""
+    model, for a child whose parent runs on another device its parent's model, or the owner's default, never the
+    child's own; HOT-31, ADR-641 section 2) - at its resume and when a stalled start is set up again
+    (`startguard.reconcile`). One that asked for none keeps what `desired_of` found: the task's model as a required
+    model (ADR-641 section 2), else its parent's model for a child whose parent runs on another device (ADR-631 section
+    7), or the owner's default - and the binding the hub lists, for such a child its parent's (ADR-791 section 2;
+    `requested` drops it for a child with a model of its own)."""
     if desired.depth == 0:
         return desired
     async with env.transaction() as conn:
         model = await instructions.requested_model(conn, desired.session_id)
-    return desired if not model else replace(desired, model_id_pref=model, model_required=True)
+    return desired if not model else requested(desired, model)
 
 
 class Resumer:

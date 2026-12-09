@@ -170,6 +170,7 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.store.pool import reader
 from agent_runner.subagents import guest_features
 from agent_runner.subagents import limits as subagent_limits
+from agent_runner.subagents import remote as subagent_remote
 from agent_runner.subagents import store as subagent_store
 from agent_runner.sync.http import HubClient
 from agent_runner.sync.outbox import event_draft
@@ -1067,6 +1068,10 @@ class Pipeline:
                     self.line(f"handed operation_id={op.id} device_id={decision.handed_to}")
                 if decision.child_session_id is not None and decision.child_profile_named:
                     await profile_state.remember_child(conn, decision.child_session_id, decision.child_profile)
+                if decision.child_session_id is not None and decision.child_elsewhere:
+                    # ADR-631 section 7: the child runs on another device, which the hub reaches for this device
+                    known = datetime.fromtimestamp(self.env.wall(), UTC)
+                    await subagent_remote.record(conn, op, decision.child_session_id, known)
             return await self._reload(op.id)
         if decision.state == "duplicate":
             async with self.env.transaction() as conn:

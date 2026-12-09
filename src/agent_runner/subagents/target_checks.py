@@ -3,9 +3,10 @@ section 9, ADR-088 section 1).
 
 The hub cannot read the parameters, so the runner checks the target locally before the registration: `session_id`
 must name a child of the requesting session in the same task that has not ended (not `stopping`, `stopped` or
-`failed`); anything else is refused with `not_found`. An instruction for a `suspended` child resumes it; that is never
-refused because the child's own VM is full (HOT-32: a child belongs to running work; it resumes on its own VM, ADR-075
-addendum 9; the placement of new tasks keeps a reserve, `vm.room`).
+`failed`; a child the hub placed on another device in the state the hub lists for it, ADR-631 section 7,
+`remote.RemoteChild`); anything else is refused with `not_found`. An instruction for a `suspended` child resumes it;
+that is never refused because the child's own VM is full (HOT-32: a child belongs to running work; it resumes on its
+own VM, ADR-075 addendum 9; the placement of new tasks keeps a reserve, `vm.room`).
 """
 
 from __future__ import annotations
@@ -18,13 +19,21 @@ from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, Pre
 from agent_runner.orgs.db import session as store_session
 from agent_runner.sessions import records
 from agent_runner.sessions.records import FINAL, LocalSession
+from agent_runner.subagents import remote, texts
 
-NOT_CHILD = "The session is no running subagent of this session."
+NOT_CHILD = texts.NOT_CHILD
 
 
-async def _target(conn: AsyncConnection[Any], request: PrecheckRequest) -> LocalSession:
+async def _target(conn: AsyncConnection[Any], request: PrecheckRequest) -> LocalSession | remote.RemoteChild:
     parent = request.session
-    child = await records.get(conn, str(request.params["session_id"]))
+    child_id = str(request.params["session_id"])
+    child = await records.get(conn, child_id)
+    placed = None if child is not None else await remote.get(conn, child_id)
+    if placed is not None:
+        # a child the hub placed on another device (ADR-631 section 7), as the hub lists it
+        if placed.parent_id != parent.id or placed.task_id != parent.task_id or placed.state in remote.ENDING:
+            raise CheckFailed("not_found", message=NOT_CHILD)
+        return placed
     if (
         child is None
         or child.parent_id != parent.id

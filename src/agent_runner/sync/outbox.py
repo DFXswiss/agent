@@ -647,8 +647,9 @@ async def purge_recordings(
 # -- retention (KOR-03, AUD-01 B-19; ADR-038) --------------------------------------------------------------------
 
 RETAIN_S = 3600
-"""Acknowledged items stay this long: the final text of a subagent is read from the event items of the last hour
-(ADR-038), and a recently pushed item is still at hand for an operator."""
+"""Acknowledged items stay this long: the final text of a subagent on this device is read from the event items of the
+last hour (ADR-038; a child on another device from `runner.remote_child_event`, `subagents.remote`), and a recently
+pushed item is still at hand for an operator."""
 PRUNE_BATCH = 5000
 
 

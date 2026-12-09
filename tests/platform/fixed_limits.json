@@ -495,6 +495,9 @@
    "LIST_MAX": "page",
    "TRANSITIONS_MAX": "page"
   },
+  "src/agent_hub/operations/remote.py": {
+   "LIST_MAX": "answer"
+  },
   "src/agent_hub/orgs/admit.py": {
    "MAX_DETAIL_DEVICES": "answer"
   },
@@ -1362,6 +1365,9 @@
    "max_runtime_seconds": "setting",
    "max_total": "setting"
   },
+  "src/agent_runner/subagents/remote.py": {
+   "MAX_ENDED_AGE": "time"
+  },
   "src/agent_runner/subagents/rules.py": {
    "FINAL_TEXT_MAX_BYTES": "size"
   },
@@ -1522,12 +1528,14 @@
    "MAX_PATH": "size"
   },
   "src/agent_hub/crypto/platformkey.py": {
+   "DELIVERY_TEXT_MAX": "size",
    "MAX_EPOCH": "integer"
   },
   "src/agent_hub/platformkey/routes.py": {
    "MAX_WRAPS": "answer"
   },
   "src/agent_runner/crypto/platformkey.py": {
+   "DELIVERY_TEXT_MAX": "size",
    "MAX_EPOCH": "integer"
   },
   "src/agent_runner/platformkey/sync.py": {
