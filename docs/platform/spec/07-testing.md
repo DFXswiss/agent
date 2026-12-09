@@ -481,8 +481,9 @@ guard only after its review gate.
 On the code path a pull request runs only the platform tests its change touches (job `plan` of `platform-runner.yml`,
 `scripts/ci_plan.py` over `plan` of `scripts/affected_tests.py`, #621): the tests of the changed packages, every test
 that uses a changed module directly or through other modules (read from the `import` statements), the top-level tests
-always, in as few shards as they need (the fewest that keep each within `SHARD_SECONDS`, 675 measured worker-seconds
-of `tests/platform/shard_seconds.json`, about 324 s of tests on GitHub's runners); the 100 % gate covers the platform modules it changed and those its changed
+always, in as few shards as they need (the fewest that keep each within `SHARD_SECONDS`, 490 measured worker-seconds
+of `tests/platform/shard_seconds.json`, at most about 365 s of tests on the slowest GitHub runner seen, 0.745 s per
+worker-second, within the 390 s a 9-minute job leaves after its setup); the 100 % gate covers the platform modules it changed and those its changed
 tests import, and each of them must be in the coverage data of the run (`scripts/ci_plan.py measured`), so a changed
 module is never left out of the gate (coverage a test change lowers elsewhere shows on the push to `develop`, owner's
 decision of 2026-12-04); the Linux guest tests run when the guest, the images or what uses them changed and are
