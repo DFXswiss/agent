@@ -47,7 +47,9 @@ right before its text goes, so a crash in between sends nothing twice, and a tex
 again, like every fixed text (`inbound.send_fixed`). The bot's pause loses no gap text: while it holds, the pass stops
 before the next chat and leaves its rows `pending`; a gap text Telegram refused with `429` (or before any request, for
 a pause set meanwhile) was not delivered, so that chat's rows go back to `pending` as they were and the next pass after
-the pause sends it. Where no row exists, nothing is sent (05-runner.md section 17.8 item 4).
+the pause sends it. Where no row exists, nothing is sent (05-runner.md section 17.8 item 4). A pending row of a link the
+chat had before it was unlinked and linked again is no gap: its message is not due to the chat's current link, so the
+row fails without a text and keeps no high-water mark from being taken (`pending`, `Due.former`).
 
 Answers of Telegram: `429` keeps the message pending and pauses the whole bot for `retry_after` seconds (`mirror_once`
 returns the wait; `bot.pause_of`: the poller and the fixed texts wait as well, and a pause the poller or a fixed text
@@ -146,6 +148,9 @@ class Due:
     gone: frozenset[tuple[str, int]]
     seq: int
     numbering: int
+    former: frozenset[tuple[str, int]] = frozenset()
+    """Open rows of a link the chat had before it was unlinked and linked again: the message is not due to the chat's
+    current link, so the row fails without a text (no gap text: nothing of the current link is missing)."""
 
 
 def _output(draft: dict[str, Any], session_id: str) -> Message | None:
@@ -166,12 +171,18 @@ async def pending(
     (module docstring). The drafts are read newest first until a message that is settled for every chat it is due to,
     but on to the oldest draft while an open row's message was not seen: only a complete read proves a draft gone.
     `mark` (the high-water mark of the last pass) reads only the numbered drafts above its position while no row is
-    open, the chats are the same and the numbering has not changed."""
-    linked = {account.chat_id for account in chats}
+    open, the chats are the same and the numbering has not changed.
+
+    A row of a link the chat had before it was unlinked and linked again (`Due.former`) is never due again: a message
+    read that is not due to the chat's current link, or a row not read whose last write is older than that link (less
+    `MARGIN`), is `former` - neither `gone` (no false gap text) nor open at the next pass's high-water mark."""
+    by_chat = {account.chat_id: account for account in chats}
     async with session(context.pool) as conn:
-        unseen = {row for row in await store.open_out(conn, current.id) if row[1] in linked}
+        written = {row: at for row, at in (await store.open_out(conn, current.id)).items() if row[1] in by_chat}
         # before the read: every draft committed after it has a higher number (module docstring)
         seq, numbering = await position(conn)
+    unseen = set(written)
+    former: set[tuple[str, int]] = set()
     found: list[Message] = []
     since = max(current.created_at, datetime.fromisoformat(min(a.linked_at for a in chats))) - MARGIN
     # never a draft older than the mirror rows are kept (`store.OUT_RETAIN_S`): its row may be pruned, and it would go
@@ -187,14 +198,18 @@ async def pending(
             message = _output(draft, current.id)
             if message is None:
                 continue
-            unseen = {row for row in unseen if row[0] != message.message_id}
+            seen = {row for row in unseen if row[0] == message.message_id}
+            former |= {row for row in seen if not _due(message, by_chat[row[1]])}
+            unseen -= seen
             if await _settled(conn, current.id, message, chats):
                 if not unseen:
                     break
                 continue
             found.append(message)
     found.reverse()
-    return Due(found, frozenset(unseen), seq, numbering)
+    # not read: a row last written before the chat's current link belongs to a former link of the chat
+    former |= {row for row in unseen if written[row] < datetime.fromisoformat(by_chat[row[1]].linked_at) - MARGIN}
+    return Due(found, frozenset(unseen - former), seq, numbering, frozenset(former))
 
 
 async def _gaps(
@@ -218,21 +233,31 @@ async def _gaps(
             continue
         context.log.write(f"runner.telegram mirror_gap owner={owner} rows={len(failed)}\n")
         context.log.flush()
-        if await inbound.send_fixed(context, owner, client, chat_id, texts.GAP) == inbound.LATER:
-            async with session(context.pool) as conn:  # not delivered: pending again, as they were
-                for message_id, row in failed:
-                    await store.put_out(
-                        conn,
-                        session_id,
-                        message_id,
-                        chat_id,
-                        state=store.PENDING,
-                        parts_sent=row.parts_sent,
-                        attempts=row.attempts,
-                        next_at=row.next_at,
-                    )
+        try:
+            outcome = await inbound.send_fixed(context, owner, client, chat_id, texts.GAP)
+        except Revoked:  # `401`: not delivered either - pending again for the bot's next token
+            await _restore(context, session_id, chat_id, failed)
+            raise
+        if outcome == inbound.LATER:
+            await _restore(context, session_id, chat_id, failed)
             return client.paused() or 1.0
     return None
+
+
+async def _restore(context: Any, session_id: str, chat_id: int, failed: list[tuple[str, store.Out]]) -> None:
+    """A gap text that was not delivered: the chat's rows `pending` again, as they were (`_gaps`)."""
+    async with session(context.pool) as conn:
+        for message_id, row in failed:
+            await store.put_out(
+                conn,
+                session_id,
+                message_id,
+                chat_id,
+                state=store.PENDING,
+                parts_sent=row.parts_sent,
+                attempts=row.attempts,
+                next_at=row.next_at,
+            )
 
 
 def _retry_at(now: datetime, attempts: int) -> datetime:
@@ -328,6 +353,10 @@ async def _mirror(
     settles everything it read keeps a new high-water mark; every other pass leaves none."""
     marks = _marks(context)
     due = await pending(context, storage_key, current, chats, marks.pop((owner, current.id), None))
+    if due.former:  # rows of a former link of the chat: failed without a text (`pending`)
+        async with session(context.pool) as conn:
+            for message_id, chat_id in sorted(due.former):
+                await store.fail_out(conn, current.id, message_id, chat_id)
     if due.gone:
         paused = await _gaps(context, owner, client, current.id, due.gone)
         if paused is not None:

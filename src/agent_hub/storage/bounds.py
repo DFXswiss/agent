@@ -48,9 +48,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "event_pruned": ("latest", "one row per scope: what the cleanup removed from it"),
         "context_object": (
             "retention",
-            "AGENT_HUB_CONTEXT_KEEP (1) per task at the commit; at most AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES (32 MiB)"
-            " each; closed tasks after AGENT_HUB_CONTEXT_CLOSED_DAYS (30) (storage.context_retention); logs"
-            " AGENT_HUB_LOG_KEEP per task; uploads without a chunk for 6 h, also a refused one (contexts.expire)",
+            "AGENT_HUB_CONTEXT_KEEP (1) per task at the commit; closed tasks after 30 days"
+            " (storage.context_retention); logs AGENT_HUB_LOG_KEEP per task; uploads without a chunk for 6 h"
+            " (contexts.expire); workspace copies of handed runs and checks (ADR-631 section 8) are never removed"
+            " (KONZEPT E-66), only marked released_at once no open run or check uses them (handover.expire)",
         ),
         "context_chunk": ("retention", "the chunks of context_object (cascade)"),
         "context_start_failure": (
@@ -227,6 +228,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "session_transition": ("record", "the state changes of a session"),
         "session_release": ("record", "every release request of a main session and its answer (ADR-631)"),
         "operation_transition": ("record", "the state changes of an operation"),
+        "ci_handover": (
+            "record",
+            "one per CI check a short device handed to a device with room (ADR-631 section 8), kept with its outcome"
+            " after it ended (KONZEPT E-66; the writer has no DELETE)",
+        ),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),
         "market_price": ("record", "the market prices of the USD equivalent (append-only, ADR-477 section 7)"),

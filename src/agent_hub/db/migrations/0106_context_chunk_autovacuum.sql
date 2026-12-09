@@ -1,4 +1,4 @@
--- 0105_context_chunk_autovacuum: autovacuum keeps up with the churn of the context checkpoints (ADR-111 addendum
+-- 0106_context_chunk_autovacuum: autovacuum keeps up with the churn of the context checkpoints (ADR-111 addendum
 -- 2026-12-07).
 --
 -- Every commit of a checkpoint deletes the task's previous one (`AGENT_HUB_CONTEXT_KEEP` 1), and the retention job

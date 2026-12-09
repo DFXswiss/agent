@@ -1,17 +1,20 @@
 // "Link a Telegram account": the device request `telegram.link` to the device of the hosted orchestrator's main session
 // (`core/credentials/telegram.ts`), sent from the click on the button, or the note that all accounts are linked.
 // Without a hosted orchestrator on a device that is running, connecting or paused (`LINK_PHASES`) the flow says so and
-// points to the page "Orchestrator". Otherwise it shows the code and the deep link to the bot, and follows the request
+// points to the page "Orchestrator". Otherwise it shows the code and the deep link to the bot - only with `username`,
+// which the section passes only while the hub reports the bot `ok` (the record's username is what the user typed, not
+// checked by `getMe`); without it the text to send the code by hand - and follows the request
 // (`useRequestView`, `checkProgress`): the expiry the hub keeps for the request (`expires_at` of its view, once read)
 // as the countdown of GitHub's device code (`CodeExpiry`, only while the request is open), `done` (the runner wrote the
 // record with the account; the section reads it again), expired (wrong codes never end the request: the device counts
 // them per Telegram sender) or another failure with its reason. "Close" (offered once the start has its outcome) leads
-// back to the button.
+// back to the button; while the request is still open it first sends its follow-up `{cancel: true}` (`cancelLink`, best
+// effort), so the device drops the code and it links nothing any more.
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { checkProgress } from '../../../../core/credentials/login';
 import { MAX_ACCOUNTS } from '../../../../core/credentials/telegram-body';
-import { deepLink, linkDevice, newLinkCode, startLink } from '../../../../core/credentials/telegram';
+import { cancelLink, deepLink, linkDevice, newLinkCode, startLink } from '../../../../core/credentials/telegram';
 import { type PreparedRequest, type RequestView, requestErrorCode } from '../../../../core/requests/client';
 import { CodeExpiry } from '../../../countdown/CodeExpiry';
 import { useI18n } from '../../../i18n';
@@ -71,22 +74,41 @@ function Outcome({
   );
 }
 
-/** The code, the deep link, the hub's expiry of the request and its outcome. */
+function CloseButton({ onClick }: { readonly onClick: () => void }) {
+  const { t } = useI18n();
+  return (
+    <button type="button" className={BUTTON} onClick={onClick} data-testid={`${ID}.close`}>
+      {t('credentials.close')}
+    </button>
+  );
+}
+
+/** The code, the deep link, the hub's expiry of the request, its outcome and "Close", which ends a request that is still
+ *  open (`cancelLink`, best effort: a refusal is ignored, the device's expiry ends it anyway). */
 function LinkRequest({
   prepared,
   code,
   username,
   onLinked,
+  onClose,
 }: {
   readonly prepared: PreparedRequest;
   readonly code: string;
   readonly username: string | null;
   readonly onLinked: () => void;
+  readonly onClose: () => void;
 }) {
+  const { app } = useAppEnv();
   const { t } = useI18n();
   const { view, readError } = useRequestView(prepared);
+  const waiting = view === null || checkProgress(view).step === 'waiting';
   // the countdown belongs to the open request only: once it ended, its step says so (an expired code once)
-  const open = view !== null && checkProgress(view).step === 'waiting';
+  const open = view !== null && waiting;
+  const close = () => {
+    // not read yet or still waiting: the device still holds the code, so it would still link
+    if (waiting) void cancelLink(app.tasks, prepared).catch(() => undefined);
+    onClose();
+  };
   return (
     <>
       <p data-testid={`${ID}.code`}>{t('telegram-bot.link.code', { code })}</p>
@@ -105,6 +127,7 @@ function LinkRequest({
       )}
       {open && <CodeExpiry expiresAt={view.expiresAt} testId={ID} />}
       <Outcome view={view} readError={readError} onLinked={onLinked} />
+      <CloseButton onClick={close} />
     </>
   );
 }
@@ -164,12 +187,16 @@ export function TelegramLink({
         </p>
       )}
       {phase.kind === 'request' && (
-        <LinkRequest prepared={phase.prepared} code={phase.code} username={username} onLinked={onLinked} />
+        <LinkRequest
+          prepared={phase.prepared}
+          code={phase.code}
+          username={username}
+          onLinked={onLinked}
+          onClose={() => setPhase({ kind: 'idle' })}
+        />
       )}
-      {phase.kind !== 'checking' && (
-        <button type="button" className={BUTTON} onClick={() => setPhase({ kind: 'idle' })} data-testid={`${ID}.close`}>
-          {t('credentials.close')}
-        </button>
+      {(phase.kind === 'missing' || phase.kind === 'error') && (
+        <CloseButton onClick={() => setPhase({ kind: 'idle' })} />
       )}
     </section>
   );

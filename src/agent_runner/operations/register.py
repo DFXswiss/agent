@@ -111,6 +111,8 @@ class Decision:
     """HTTP status of a `refused` request."""
     request_task_id: str | None = None
     """`person.request` (ADR-351): the task the hub captured for the person."""
+    handed_to: str | None = None
+    """`test.run` with `workspace_copy` (ADR-631 section 8): the device the hub handed the run to."""
     child_elsewhere: bool = False
     """`subagent.request` (ADR-631 section 7): the hub placed the child on another device."""
 
@@ -289,9 +291,14 @@ DECISION_FIELDS = frozenset(
         "child_session_id",
         "child_profile",
         "request_task_id",
+        "handed_to",
         "child_elsewhere",
     }
 )
+ACCEPTED_FIELDS = frozenset(
+    {"state", "replayed", "child_session_id", "child_profile", "request_task_id", "handed_to", "child_elsewhere"}
+)
+"""The fields of an `accepted` decision."""
 
 
 def parse_decision(data: Mapping[str, object]) -> Decision:
@@ -301,7 +308,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
     if state not in STATES or extra or ("replayed" in data and not isinstance(data["replayed"], bool)):
         raise ValueError("decision")
     if state == "accepted":
-        if set(data) - {"state", "replayed", "child_session_id", "child_profile", "request_task_id", "child_elsewhere"}:
+        if set(data) - ACCEPTED_FIELDS:
             raise ValueError("decision")
         child = data.get("child_session_id")
         named = "child_profile" in data
@@ -315,6 +322,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             child_profile=parse_profile(data.get("child_profile")) if named else None,
             child_profile_named=named,
             request_task_id=None if captured is None else _uuid(captured),
+            handed_to=None if data.get("handed_to") is None else _uuid(data.get("handed_to")),
             child_elsewhere=elsewhere is not None,
         )
     if state == "duplicate":
