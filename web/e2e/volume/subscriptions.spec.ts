@@ -2,8 +2,9 @@
 // the page "Who used how much" (ADR-103) for a member of a large org with many subscriptions – its own data only, so
 // the size of the org must not slow them down – and, on the full list, the list of the shared subscriptions, every one
 // of them (ADR-788 section 2 l: 400 in the data set), windowed per group. The landing pages are measured once their
-// overview is shown: the figures and the first ten rows.
-import { test } from './fixtures.ts';
+// overview is shown: the figures and the first ten rows. "Who used how much" is measured with the names of the
+// organization known, as its rows name people.
+import { orgPath, test } from './fixtures.ts';
 import { measureHere, openView } from './views.ts';
 
 export const COVERS = [
@@ -43,6 +44,11 @@ test('route:/subscriptions/all', async ({ volume }, info) => {
 });
 
 test('route:/subscriptions/usage', async ({ volume }, info) => {
+  // measured as a member in daily use sees it: the volume org is the active one, so the rows name its people (the long
+  // display names of the data set). Opened first in a fresh browser the page would say "Name not known yet" for each
+  // of them and be shorter, and the result would depend on which view was measured before
+  await volume.open(orgPath(volume.data, '/workgroups'));
+  await volume.page.getByTestId('workgroups.item').first().waitFor({ timeout: 60_000 });
   await openView(volume, info, {
     id: 'route:/subscriptions/usage',
     path: '/subscriptions/usage',

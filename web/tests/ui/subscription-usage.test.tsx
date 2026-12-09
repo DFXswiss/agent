@@ -226,7 +226,15 @@ describe('who used how much: the landing page', () => {
       '/subscriptions/usage/all?period=week&use=unused',
     );
     // the three people who used most, the rest as a count
-    expect(within(rows()[0]!).getByTestId('subusage.row.people')).toHaveTextContent(/^you 40%, .+ 30%, .+ 20%, \+1$/);
+    const people = within(rows()[0]!).getByTestId('subusage.row.people');
+    expect(people).toHaveTextContent(/^you 40%, .+ 30%, .+ 20%, \+1$/);
+    // on the landing page they take at most two lines, so ten rows with long names stay a calm page (ADR-796 C2);
+    // the whole text is the title
+    const first = screen.getByTestId('subusage.list').firstElementChild!;
+    expect(first).toHaveAttribute('data-lines', 'two');
+    expect(first).toHaveClass('group');
+    expect(people).toHaveClass('group-data-[lines=two]:line-clamp-2');
+    expect(people).toHaveAttribute('title', people.textContent);
     expect(within(rows()[0]!).getByTestId('subusage.row.link')).toHaveAttribute(
       'href',
       `/subscriptions/usage/${sub(9)}?period=week`,
@@ -234,6 +242,10 @@ describe('who used how much: the landing page', () => {
     fireEvent.click(all);
     expect(address(router)).toBe('/subscriptions/usage/all?period=week');
     expect(await screen.findByTestId('subusage.all.rows')).toHaveAttribute('data-total', '12');
+    // the full list shows the people of a row in full: no row there asks for two lines
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    expect(screen.getByTestId('subusage.all.rows').querySelector('[data-lines]')).toBeNull();
+    expect(rows()[0]!.closest('.group')).toBeNull();
   });
 
   it('switches to the week and to a chosen span in its address, and refuses an invalid span', async () => {

@@ -620,7 +620,10 @@ overview with the list of its chosen tile, the composer, the subscriptions.
     copy control – ADR-703 §6, ADR-754 §9, also one the list does not hold –; another person's own one "Subscription
     of <name>", marked "your use only"), the used share of the measured window as a bar ("no measurement of this
     window" without a reading), the time to its reset and the three people who used most of it with their share of
-    the tokens, the others as "+n" (oneself "you", an agent as "Agent of …"). "Show all {n}" leads to the full list,
+    the tokens, the others as "+n" (oneself "you", an agent as "Agent of …"). On the landing page the people of a row
+    take at most two lines, so ten rows stay within C2 with long names as well; a longer text is cut with an ellipsis
+    and stands in full in its `title`, on the full list and on the page of the subscription. "Show all {n}" leads to
+    the full list,
     the unused subscriptions are one line that leads to the full list filtered by them, and a row leads to the page of
     its subscription.
   - **The full list** `/subscriptions/usage/all` (`FullListPage`, list `subscriptions.usage`): every subscription of
