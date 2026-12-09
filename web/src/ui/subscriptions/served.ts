@@ -73,16 +73,13 @@ export function servedText(
   return lines.join(' · ');
 }
 
-/** The names of the subscriptions that served the given sessions as the reader may read them (module comment). */
-export function useServedName(orgId: string, blocks: readonly (SessionSubscriptions | null)[]): ServedName {
+/** The rows of "My subscriptions" by record ID, read once and only when `wanted` (a record of the reader is to be
+ *  named); null until they are read, empty when the read failed. */
+export function useSubscriptionRows(wanted: boolean): ReadonlyMap<string, SubscriptionRow> | null {
   const { app } = useAppEnv();
-  const { t, rowName, sharedName, locale } = useTexts();
-  const me = useStore((state) => state.me.userId, app.store);
-  const directory = useStore(selectDirectory(orgId), app.store);
-  const own = blocks.some((block) => block?.served.some((served) => served.ownerId === me) === true);
   const [rows, setRows] = useState<ReadonlyMap<string, SubscriptionRow> | null>(null);
   useEffect(() => {
-    if (!own || rows !== null) return undefined;
+    if (!wanted || rows !== null) return undefined;
     let live = true;
     loadSubscriptions(app.tasks).then(
       (found) => live && setRows(new Map(found.map((row) => [row.key, row]))),
@@ -91,7 +88,18 @@ export function useServedName(orgId: string, blocks: readonly (SessionSubscripti
     return () => {
       live = false;
     };
-  }, [app, own, rows]);
+  }, [app, wanted, rows]);
+  return rows;
+}
+
+/** The names of the subscriptions that served the given sessions as the reader may read them (module comment). */
+export function useServedName(orgId: string, blocks: readonly (SessionSubscriptions | null)[]): ServedName {
+  const { app } = useAppEnv();
+  const { t, rowName, sharedName, locale } = useTexts();
+  const me = useStore((state) => state.me.userId, app.store);
+  const directory = useStore(selectDirectory(orgId), app.store);
+  const own = blocks.some((block) => block?.served.some((served) => served.ownerId === me) === true);
+  const rows = useSubscriptionRows(own);
   // one namer while what it names by stays the same, so a list is not rebuilt on every render
   return useCallback<ServedName>(
     (served) => {

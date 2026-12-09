@@ -1,0 +1,78 @@
+// Why the session runs on its model access (KONZEPT E-69, ADR-818 section 8; 06-web.md section 5.5): one line below
+// the subscriptions that served it, from the hub's newest decision (`subscriptions.decision` of
+// `GET /v1/sessions/{id}`): "Runs on <name> – 72.5% free, the most of the subscriptions it may use." The figure is the
+// figure "net free" of "My subscriptions" the decision was made with, written as that page writes it (`freeText`);
+// that it was the most is the hub's statement (`mostFree`) - nothing is computed or compared here (E-58). A session
+// that keeps its subscription, one on its owner's own access or on DFX access, one that waits and one without any
+// access say so with the hub's reason. The other subscriptions are only counted: their list is the page "My
+// subscriptions", which the line links to (E-61: no second view). A subscription is named as the reader may read
+// it: a token file by its label, a record as "My subscriptions" names it, one the hub sent without a name by none.
+// Nothing is shown for a session the hub never decided for (an older hub).
+import { Link } from 'react-router-dom';
+import type { AccessCandidate, AccessDecision } from '../../../core/consumption/consumption';
+import { formatEventTime, localTimeZone } from '../../../core/i18n';
+import '../../../core/i18n/lazy/consumption';
+import { useNow } from '../../countdown/useNow';
+import { useStore } from '../../hooks/useStore';
+import { useAppEnv } from '../../shell/context';
+import { useSubscriptionRows } from '../../subscriptions/served';
+import { useTexts } from '../../subscriptions/texts';
+
+/** The reasons of a session without an access that have a sentence of their own (the hub's session failure reasons). */
+const REASONS: readonly string[] = ['model_access_unavailable', 'model_quota_exhausted'];
+
+type Texts = ReturnType<typeof useTexts>;
+
+/** The sentence of the ordered access (module comment). */
+function accessText(texts: Texts, found: AccessDecision, name: (chosen: AccessCandidate) => string): string {
+  const { t, freeText } = texts;
+  const { chosen, kind } = found;
+  if (chosen !== null) {
+    if (chosen.freePercent === null) return t('consumption.decision.chosen.unread', { name: name(chosen) });
+    const key = found.mostFree ? 'consumption.decision.chosen.most' : 'consumption.decision.chosen.kept';
+    return t(key, { name: name(chosen), free: freeText(chosen.freePercent) });
+  }
+  if (kind === 'platform') return t('consumption.decision.platform');
+  if (kind === 'subscription' || kind === 'api_key') return t(`consumption.decision.own.${kind}`);
+  const reason = found.reason !== null && REASONS.includes(found.reason) ? found.reason : 'other';
+  return t('consumption.decision.none', { reason: t(`consumption.decision.reason.${reason}`) });
+}
+
+export function SessionAccess({ session }: { readonly session: string }) {
+  const { app } = useAppEnv();
+  const texts = useTexts();
+  const { t, locale, rowName, sharedName } = texts;
+  const found = useStore((state) => state.sessions.details[session]?.decision ?? null, app.store);
+  // a record is named as "My subscriptions" names it: its rows are read once, only when the chosen one is a record
+  const rows = useSubscriptionRows(found?.chosen?.subscriptionId != null);
+  const now = useNow(true, 60_000);
+  if (found === null) return null;
+  const when = (at: number) => formatEventTime(at, { locale, timeZone: localTimeZone(), now });
+  const name = (chosen: AccessCandidate): string => {
+    if (chosen.label !== null) return chosen.label;
+    if (chosen.subscriptionId === null) return t('consumption.decision.unnamed');
+    const row = rows?.get(chosen.subscriptionId);
+    return row === undefined ? sharedName(chosen.subscriptionId) : rowName(row);
+  };
+  const eligible = found.candidates.filter((candidate) => candidate.eligible).length;
+  const lines = [accessText(texts, found, name)];
+  if (found.wait !== null)
+    lines.push(t(`consumption.decision.wait${found.wait.dfxChoice ? '.dfx' : ''}`, { at: when(found.wait.until) }));
+  if (found.candidates.length > 0)
+    lines.push(t('consumption.decision.others', { eligible, excluded: found.candidates.length - eligible }));
+  if (!found.applied) lines.push(t('consumption.decision.unapplied'));
+  lines.push(t('consumption.decision.decided', { at: when(found.decidedAt) }));
+  return (
+    <p
+      className="text-sm text-gray-700"
+      data-testid="session.access"
+      data-kind={found.kind ?? ''}
+      data-most-free={String(found.mostFree)}
+    >
+      {lines.join(' ')}{' '}
+      <Link className="text-blue-800 underline" to="/subscriptions" data-testid="session.access.link">
+        {t('consumption.decision.link')}
+      </Link>
+    </p>
+  );
+}

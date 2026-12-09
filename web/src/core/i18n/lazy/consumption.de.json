@@ -88,5 +88,22 @@
   "subscriptions.none": "jetzt auf keinem Abo ({access})",
   "subscriptions.unattributed": "{tokens} Token ohne Abo",
   "subscriptions.unknown": "Abos: vom Hub nicht gemeldet",
-  "access.none": "nicht gestartet"
+  "access.none": "nicht gestartet",
+  "decision.chosen.most": "Läuft auf {name} – {free}, am meisten von den Abos, die sie nutzen darf.",
+  "decision.chosen.kept": "Läuft auf {name} – {free}. Sie behält das Abo, auf dem sie läuft, solange es nutzbar bleibt.",
+  "decision.chosen.unread": "Läuft auf {name} – sein Kontingent wurde noch nicht gelesen.",
+  "decision.own.subscription": "Läuft auf dem eigenen Abo des Besitzers.",
+  "decision.own.api_key": "Läuft auf dem eigenen API-Schlüssel des Besitzers.",
+  "decision.platform": "Läuft auf dem DFX-Plattformzugang.",
+  "decision.none": "Kein Modellzugang: {reason}.",
+  "decision.reason.model_access_unavailable": "kein Modellzugang, den sie nutzen darf, ist verfügbar",
+  "decision.reason.model_quota_exhausted": "jeder Modellzugang, den sie nutzen darf, ist aufgebraucht",
+  "decision.reason.other": "kein Abo kam in Frage",
+  "decision.wait": "Wartet bis {at} auf Modellkontingent.",
+  "decision.wait.dfx": "Wartet bis {at} auf Modellkontingent; der DFX-Zugang könnte sie mit deiner Zustimmung bedienen.",
+  "decision.others": "Weitere Abos, die sie nutzen darf: {eligible} nutzbar, {excluded} gerade nicht nutzbar.",
+  "decision.unapplied": "Das Gerät dieser Session führt die Wahl des Hubs noch nicht aus.",
+  "decision.decided": "Gewählt {at}.",
+  "decision.unnamed": "einem Abo der Organisation",
+  "decision.link": "Zu Meine Abos"
 }

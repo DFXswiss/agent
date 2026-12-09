@@ -241,6 +241,85 @@ export function sessionSubscriptions(value: unknown): SessionSubscriptions | nul
   return { access, current, served: served as ServedBy[], unattributedTokens };
 }
 
+/** One subscription of the organization a decision of the model access looked at (ADR-818 section 8): named by its
+ * record ID or the label of its token file where the hub shows it to the reader (both null otherwise), with the
+ * figure "net free" the decision was made with (`freePercent`, the hub's number - never computed here), the sessions
+ * placed on it since that reading, its rank and, when it was excluded, the reason and the release (Unix ms). */
+export interface AccessCandidate {
+  readonly source: 'shared' | 'file';
+  readonly subscriptionId: string | null;
+  readonly label: string | null;
+  readonly eligible: boolean;
+  readonly reason: string | null;
+  readonly freePercent: number | null;
+  readonly measuredAt: number | null;
+  readonly placements: number;
+  readonly rank: number | null;
+  readonly until: number | null;
+}
+
+/** Why a session runs on its model access: the hub's newest decision (`subscriptions.decision` of
+ * `GET /v1/sessions/{id}`, ADR-818 section 8). `chosen`: the subscription of the organization it was placed on, else
+ * null; `mostFree`: the hub's statement that it had the most free quota; `candidates`: the others it looked at. */
+export interface AccessDecision {
+  readonly seq: number;
+  readonly trigger: string;
+  readonly decidedAt: number;
+  readonly applied: boolean;
+  readonly kind: string | null;
+  readonly source: string | null;
+  readonly wait: { readonly until: number; readonly dfxChoice: boolean } | null;
+  readonly reason: string | null;
+  readonly chosen: AccessCandidate | null;
+  readonly mostFree: boolean;
+  readonly candidates: readonly AccessCandidate[];
+}
+
+const numberOrNull = (value: unknown): number | null | undefined =>
+  value === null ? null : typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+const timeOrNull = (value: unknown): number | null | undefined => (value === null ? null : (time(value) ?? undefined));
+
+function accessCandidate(value: unknown): AccessCandidate | undefined {
+  if (!isRecord(value) || (value.source !== 'shared' && value.source !== 'file')) return undefined;
+  const [subscriptionId, label] = [textOrNull(value.subscription_id ?? null), textOrNull(value.label ?? null)];
+  const [reason, placements] = [textOrNull(value.reason), count(value.placements)];
+  const [freePercent, rank] = [numberOrNull(value.free_percent), numberOrNull(value.rank)];
+  const [measuredAt, until] = [timeOrNull(value.measured_at), timeOrNull(value.until)];
+  if (subscriptionId === undefined || label === undefined || reason === undefined || placements === null)
+    return undefined;
+  if (freePercent === undefined || rank === undefined || measuredAt === undefined || until === undefined)
+    return undefined;
+  if (typeof value.eligible !== 'boolean') return undefined;
+  const { source, eligible } = value;
+  return { source, subscriptionId, label, eligible, reason, freePercent, measuredAt, placements, rank, until };
+}
+
+function accessWait(value: unknown): AccessDecision['wait'] | undefined {
+  if (value === null) return null;
+  const until = isRecord(value) ? time(value.until) : null;
+  return until === null || !isRecord(value) || typeof value.dfx_choice !== 'boolean'
+    ? undefined
+    : { until, dfxChoice: value.dfx_choice };
+}
+
+/** `subscriptions.decision` of a session's detail answer: null when the hub sent none (an older hub, a session it
+ * never decided for), undefined when malformed. */
+export function accessDecision(value: unknown): AccessDecision | null | undefined {
+  if (value === undefined || value === null) return null;
+  if (!isRecord(value) || !Array.isArray(value.candidates)) return undefined;
+  const [seq, decidedAt, wait] = [count(value.seq), time(value.decided_at), accessWait(value.wait)];
+  const [kind, source, reason] = [textOrNull(value.kind), textOrNull(value.source), textOrNull(value.reason)];
+  const chosen = value.chosen === null ? null : accessCandidate(value.chosen);
+  const candidates = value.candidates.map(accessCandidate);
+  if (seq === null || decidedAt === null || wait === undefined || typeof value.trigger !== 'string') return undefined;
+  if (kind === undefined || source === undefined || reason === undefined || chosen === undefined) return undefined;
+  if (typeof value.applied !== 'boolean' || typeof value.most_free !== 'boolean') return undefined;
+  if (candidates.includes(undefined)) return undefined;
+  const { trigger, applied, most_free: mostFree } = value;
+  const others = candidates as AccessCandidate[];
+  return { seq, trigger, decidedAt, applied, kind, source, wait, reason, chosen, mostFree, candidates: others };
+}
+
 function ai(row: Record<string, unknown>): Ai | null {
   const found: Partial<Record<AiName, number>> = {};
   for (const name of AI) {

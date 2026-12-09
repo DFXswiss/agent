@@ -88,5 +88,22 @@
   "subscriptions.none": "now on no subscription ({access})",
   "subscriptions.unattributed": "{tokens} tokens without a subscription",
   "subscriptions.unknown": "Subscriptions: not reported by the hub",
-  "access.none": "not started"
+  "access.none": "not started",
+  "decision.chosen.most": "Runs on {name} – {free}, the most of the subscriptions it may use.",
+  "decision.chosen.kept": "Runs on {name} – {free}. It keeps the subscription it runs on while that stays usable.",
+  "decision.chosen.unread": "Runs on {name} – its quota has not been read yet.",
+  "decision.own.subscription": "Runs on the owner's own subscription.",
+  "decision.own.api_key": "Runs on the owner's own API key.",
+  "decision.platform": "Runs on DFX platform access.",
+  "decision.none": "No model access: {reason}.",
+  "decision.reason.model_access_unavailable": "no model access it may use is available",
+  "decision.reason.model_quota_exhausted": "every model access it may use is used up",
+  "decision.reason.other": "no subscription was eligible",
+  "decision.wait": "Waits for model quota until {at}.",
+  "decision.wait.dfx": "Waits for model quota until {at}; DFX access could serve it with your consent.",
+  "decision.others": "Other subscriptions it may use: {eligible} usable, {excluded} not usable right now.",
+  "decision.unapplied": "The device of this session does not carry out the hub's choice yet.",
+  "decision.decided": "Chosen {at}.",
+  "decision.unnamed": "a subscription of the organization",
+  "decision.link": "Go to My subscriptions"
 }

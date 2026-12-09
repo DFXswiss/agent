@@ -199,6 +199,7 @@ describe('loadSession', () => {
       code: null,
       children: ['c1'],
       subscriptions: null,
+      decision: null,
     });
     expect(t.store.getState().tasks.sessions[SESSION]!.transitions).toEqual([transition]);
     expect(t.store.getState().tasks.tasks[TASK]).toBeDefined();
@@ -213,6 +214,7 @@ describe('loadSession', () => {
       code: 'unavailable',
       children: [],
       subscriptions: null,
+      decision: null,
     });
     expect(await loadSession(t.context, 'unknown')).toBeNull();
     expect(t.store.getState().sessions.details.unknown!.code).toBe('not_found');

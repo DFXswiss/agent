@@ -6,7 +6,7 @@
 // `loadSession` stores the row, then loads the session's task (title, sibling and child rows). The reader of the
 // subscriptions lives in the consumption module, which only the screens need: it is imported on demand, so the slice of
 // the first load does not pull it into the initial JavaScript (budget of build/budget.ts).
-import type { SessionSubscriptions } from '../../consumption/consumption';
+import type { AccessDecision, SessionSubscriptions } from '../../consumption/consumption';
 import { HubError } from '../../net/signedFetch';
 import { isRecord } from '../../registry';
 import type { TasksContext } from '../../tasks/pull';
@@ -20,6 +20,9 @@ export interface SessionDetail {
   readonly children: readonly string[];
   /** The subscriptions that served the session (module comment). */
   readonly subscriptions: SessionSubscriptions | null;
+  /** Why the session runs on its model access: the hub's newest decision (`subscriptions.decision`, ADR-818 section
+   *  8); null from an older hub, for a session the hub never decided for and from a malformed one. */
+  readonly decision: AccessDecision | null;
 }
 
 export interface SessionsState {
@@ -44,7 +47,8 @@ export async function loadSession(context: TasksContext, session: string): Promi
   const known = store.getState().sessions.details[session];
   const children = known?.children ?? [];
   const subscriptions = known?.subscriptions ?? null;
-  setDetail(store, session, { status: 'loading', code: null, children, subscriptions });
+  const decision = known?.decision ?? null;
+  setDetail(store, session, { status: 'loading', code: null, children, subscriptions, decision });
   try {
     const generation = store.generation;
     const body = await context.client.request('GET', `/v1/sessions/${encodeURIComponent(session)}`);
@@ -55,13 +59,15 @@ export async function loadSession(context: TasksContext, session: string): Promi
     putSession(store, body.session, transitions, context.now());
     await loadTask(context, body.session.task_id);
     const ids = Array.isArray(body.children) ? body.children.filter((id) => typeof id === 'string') : [];
-    const served = await import('../../consumption/consumption').then(
-      (consumption) => consumption.sessionSubscriptions(body.subscriptions) ?? null,
-    );
-    setDetail(store, session, { status: 'ready', code: null, children: ids, subscriptions: served });
+    const block = isRecord(body.subscriptions) ? body.subscriptions.decision : undefined;
+    const read = await import('../../consumption/consumption').then((consumption) => ({
+      subscriptions: consumption.sessionSubscriptions(body.subscriptions) ?? null,
+      decision: consumption.accessDecision(block) ?? null,
+    }));
+    setDetail(store, session, { status: 'ready', code: null, children: ids, ...read });
     return body.session;
   } catch (error) {
-    setDetail(store, session, { status: 'error', code: sendErrorCode(error), children, subscriptions });
+    setDetail(store, session, { status: 'error', code: sendErrorCode(error), children, subscriptions, decision });
     return null;
   }
 }
