@@ -7,6 +7,7 @@ import { screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { accessDecision, sessionSubscriptions } from '../../src/core/consumption/consumption';
 import errors from '../../src/core/i18n/errors.en.json';
+import consumption from '../../src/core/i18n/lazy/consumption.en.json';
 import { setPhase } from '../../src/core/store/slices/session';
 import { loadSession } from '../../src/core/store/slices/sessions';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
@@ -16,6 +17,7 @@ import { SessionScreen } from '../../src/ui/screens/session/SessionScreen';
 import { credWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK } from './chat-world';
+import shared from './session-access.cases.json';
 
 const SUB = '0190f000-0000-7000-8000-000000000801';
 const SERVED = { access: 'subscription', current: null, served: [], unattributed_tokens: 0 };
@@ -209,6 +211,25 @@ describe('why a session runs on its subscription', () => {
     await loadSession(t.context, MAIN);
     expect(t.store.getState().sessions.details[MAIN]).toMatchObject({ status: 'error' });
     expect(t.store.getState().sessions.details[MAIN]?.subscriptions?.decision?.chosen?.label).toBe('max-01');
+  });
+});
+
+// The tool says the same line (`session show`, `decision.text`): `session-access.cases.json` holds one decision of the
+// hub per branch with the sentence both must say; `tests/platform/tool/test_session_decision_text.py` reads the same
+// file for the tool and holds its sentences equal to the catalogs of this client.
+describe('the line of every branch, as the tool says it too', () => {
+  const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const texts = consumption as Record<string, string>;
+
+  it.each(shared.cases)('says the sentence of $name', async (item) => {
+    const chosen = item.chosen === null ? null : { ...shared.candidate, ...item.chosen };
+    const raw: Record<string, unknown> = { ...shared.decision, chosen, ...item.more };
+    const found = await line(raw);
+    // the whole line in its order: the access, the wait, the device that does not carry it out, when it was chosen
+    const wait = item.wait === null ? '' : ` ${escaped(texts[item.wait]!).replace('\\{at\\}', '.+')}`;
+    const unapplied = raw.applied === false ? ` ${escaped(texts['decision.unapplied']!)}` : '';
+    const whole = new RegExp(`^${escaped(item.text)}${wait}${unapplied} Chosen .+\\. Go to My subscriptions$`);
+    expect(found).toHaveTextContent(whole);
   });
 });
 

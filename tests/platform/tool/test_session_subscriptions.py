@@ -159,7 +159,8 @@ def test_session_show_says_why_the_session_runs_on_its_subscription(tool: Tool, 
     assert (chosen["label"], chosen["net_free"], chosen["net_free_percent"]) == ("max-01", "72.5%", 72.46)
     assert (chosen["placements"], chosen["rank"], chosen["own"], chosen["name"]) == (1, 62.46, False, None)
     assert "free_percent" not in chosen
-    assert found["text"] == "Runs on max-01 - 72.5% free, the most of the subscriptions it may use."
+    # the line is the page's, word for word (`test_session_decision_text.py` holds every branch to the page)
+    assert found["text"] == "Runs on max-01 \N{EN DASH} 72.5% free, the most of the subscriptions it may use."
     mine, shared, hidden, full = found["candidates"]
     # an own record by its name, another owner's by its label, a hidden one by nothing
     assert (mine["own"], mine["name"], mine["label"], mine["net_free"]) == (True, "Team", None, "40%")
@@ -176,13 +177,14 @@ def test_session_show_says_why_the_session_runs_on_its_subscription(tool: Tool, 
     # a kept subscription that is not the freest any more, one without a reading, and one without a name
     kept = shown(_decision(_candidate(12.0, subscription_id=theirs), most_free=False))
     assert kept["text"] == (
-        f"Runs on shared-{theirs[-8:]} - 12% free; it keeps the subscription it runs on while that stays usable."
+        f"Runs on shared-{theirs[-8:]} \N{EN DASH} 12% free. It keeps the subscription it runs on while that stays"
+        " usable."
     )
     unread = shown(_decision(_candidate(subscription_id=own), most_free=False))
-    assert unread["text"] == "Runs on Team - no reading of its quota yet."
+    assert unread["text"] == "Runs on Team \N{EN DASH} its quota has not been read yet."
     unnamed = shown(_decision(_candidate(55.0)))
     assert unnamed["text"] == (
-        "Runs on a subscription of the organization - 55% free, the most of the subscriptions it may use."
+        "Runs on a subscription of the organization \N{EN DASH} 55% free, the most of the subscriptions it may use."
     )
     # the other kinds of access, a wait and no access at all
     wait = {"until": "2026-12-04T14:05:00.000Z", "dfx_choice": True}
@@ -194,10 +196,11 @@ def test_session_show_says_why_the_session_runs_on_its_subscription(tool: Tool, 
     for kind, text in texts.items():
         assert shown(_decision(None, kind=kind))["text"] == text
     waiting = shown(_decision(None, kind=None, wait=wait, reason="model_quota_exhausted"))
-    # the wait as the page says it: with the choice of DFX access when the hub offers it
+    # no access: the text of the error catalog for the hub's reason, as the page says it; then the wait, with the
+    # choice of DFX access when the hub offers it
     assert waiting["text"] == (
-        "No model access (model_quota_exhausted). Waits for model quota until 2026-12-04T14:05:00.000Z; DFX access"
-        " could serve it with your consent."
+        "Every model access this session may use is used up for now. Waits for model quota until"
+        " 2026-12-04T14:05:00.000Z; DFX access could serve it with your consent."
     )
     assert (waiting["chosen"], waiting["candidates"], waiting["wait"]) == (None, [], wait)
     # an order no runner carries out says so, as the page does - after the wait when there is one
@@ -205,7 +208,13 @@ def test_session_show_says_why_the_session_runs_on_its_subscription(tool: Tool, 
     assert shown(_decision(None, kind="platform", applied=False))["text"] == f"Runs on DFX platform access. {unapplied}"
     old = shown(_decision(None, kind=None, wait=wait, reason="model_quota_exhausted", applied=False))
     assert old["text"] == f"{waiting['text']} {unapplied}"
-    assert shown(_decision(None, kind=None))["text"] == "No model access (no reason named)."
+    unavailable = shown(_decision(None, kind=None, reason="model_access_unavailable"))
+    assert unavailable["text"] == "No usable model access is configured for this task."
+    # without a reason, or with one the error catalog does not know: the page's own sentence
+    for reason in (None, "something_new"):
+        assert shown(_decision(None, kind=None, reason=reason))["text"] == (
+            "No model access: no subscription was eligible."
+        )
     # a session the hub never decided for
     assert shown(None) is None
     broken: Any
@@ -265,8 +274,8 @@ def test_session_show_says_why_a_session_waits_and_when_starts_in_flight_decided
     behind = _candidate(80.0, subscription_id=uuid7(), placements=1, rank=70.0)
     flight = text(_decision(_candidate(75.0, source="file", label="max-01"), behind, in_flight=True))
     assert flight == (
-        "Runs on max-01 - 75% free. Another subscription it may use had more free quota; the sessions started on that"
-        " one since its reading were counted against it."
+        "Runs on max-01 \N{EN DASH} 75% free. Another subscription it may use had more free quota; the sessions"
+        " started on that one since its reading were counted against it."
     )
     assert "the most" not in flight
 
