@@ -94,7 +94,7 @@ copying them: it calls the same implementation as `decide`, so the list of model
 | `blocked` | the provider refused its credential (`401`/`403`), until a new login or a new file content |
 | `deferred` | the provider answered `429`, for 300 s, for new placements only |
 | `refuses_model` | the provider refused the session's model on it ("not in the plan") |
-| `token` | its token is expired or refused, as the measuring device reported it (`quota.need`, `hub.subscription_need`: the record's `expires_at` is sealed, the hub knows only that report), or the device cannot read the file |
+| `token` | its token is expired or refused, as the measuring device reported it (`quota.need`, `hub.subscription_need`: the record's `expires_at` is sealed, the hub knows only that report; a report from before the record's newest version is about the token that version replaced and does not count), or the device cannot read the file |
 | `not_released` | the rule of ADR-788 does not release it for O (any more) |
 | `not_eligible` | D may not open the owner's records |
 | `runner_refused` | the runner's own check refused the order for it (section 5) |

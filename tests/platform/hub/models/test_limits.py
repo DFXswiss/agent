@@ -622,6 +622,19 @@ def test_a_record_whose_token_expired_is_no_choice(keys: Keys) -> None:
     assert _candidates(keys, session)[expired]["reason"] == "token"
     keys.execute("UPDATE hub.subscription_need SET cause = 'token_refused' WHERE credential_id = %s", expiring)
     assert _decide(keys, session, _now(keys)) == Order(reason=access.UNAVAILABLE)
+    # a new login stored a new version of the record after that report: the report is about the token before it,
+    # so the record is a choice again until its measuring device reports the new token as well
+    keys.execute(
+        "UPDATE hub.credential SET version = 2, updated_at = %s WHERE id = %s", T0 + timedelta(minutes=1), expired
+    )
+    assert _decide(keys, session, _now(keys)) == Order("subscription", SHARED, expired)
+    assert _candidates(keys, session)[expired]["reason"] is None
+    assert _candidates(keys, session)[expiring]["reason"] == "token"
+    # ... and a report of the new version counts again
+    keys.execute(
+        "UPDATE hub.subscription_need SET fetched_at = %s WHERE credential_id = %s", T0 + timedelta(minutes=2), expired
+    )
+    assert _decide(keys, session, _now(keys)) == Order(reason=access.UNAVAILABLE)
 
 
 def test_the_state_of_a_subscription_is_its_strongest_limit(keys: Keys) -> None:

@@ -420,11 +420,14 @@ def _figure(row: summary.Row | None, fable: bool, now: datetime) -> tuple[float 
 
 
 NEEDS_LOGIN = (
-    "SELECT credential_id::text FROM hub.subscription_need WHERE credential_id = ANY(%s)"
-    " AND cause IN ('token_expired', 'token_refused')"
+    "SELECT n.credential_id::text FROM hub.subscription_need n JOIN hub.credential c ON c.id = n.credential_id"
+    " WHERE n.credential_id = ANY(%s) AND n.cause IN ('token_expired', 'token_refused')"
+    " AND n.fetched_at >= c.updated_at"
 )
 """The records whose measuring device reported that their token expired or was refused (`quota.need`, 05-runner.md
-section 10.6a): the hub's only knowledge of a record's token - its `expires_at` is sealed in the record."""
+section 10.6a): the hub's only knowledge of a record's token - its `expires_at` is sealed in the record. Only a
+report made since the record's newest version was stored counts: a new login or a renewal stores a new version, and a
+report from before it is about the token it replaced."""
 
 
 def _first(*found: tuple[bool, str]) -> str | None:
