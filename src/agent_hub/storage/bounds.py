@@ -50,12 +50,27 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "retention",
             "AGENT_HUB_CONTEXT_KEEP (1) per task at the commit; closed tasks after 30 days"
             " (storage.context_retention); logs AGENT_HUB_LOG_KEEP per task; uploads without a chunk for 6 h"
-            " (contexts.expire)",
+            " (contexts.expire); workspace copies of handed runs and checks (ADR-631 section 8) are never removed"
+            " (KONZEPT E-66), only marked released_at once no open run or check uses them (handover.expire)",
         ),
-        "context_chunk": ("retention", "the chunks of context_object (cascade)"),
+        "context_chunk": (
+            "retention",
+            "the chunks of context_object (cascade); vacuumed after fixed dead-row thresholds, about 2 % slack"
+            " (0101_context_chunk_autovacuum)",
+        ),
         "context_start_failure": (
             "entity",
             "at most one per main session whose start from a restored checkpoint failed (contexts.start_failures)",
+        ),
+        "child_prompt": (
+            "entity",
+            "one per instruction of a child on another device than its parent; goes with its operation"
+            " (operations.remote, ADR-631)",
+        ),
+        "child_jobs": (
+            "record",
+            "one per run of jobs in the work VMs of a child on another device, kept with its end (E-66), at most one"
+            " open per child; grows with the runs, goes with its session (operations.remote, ADR-631)",
         ),
         "outbox_receipt": ("retention", "1 h below the device's position (outbox.prune_receipts)"),
         "metric_sample": ("retention", "raw samples 7 h (monitoring rollup pass)"),
@@ -231,6 +246,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "access_decision": (
             "record",
             "one per decision of a session's model access, with its candidates; never deleted (E-66, ADR-818)",
+        ),
+        "ci_handover": (
+            "record",
+            "one per CI check a short device handed to a device with room (ADR-631 section 8), kept with its outcome"
+            " after it ended (KONZEPT E-66; the writer has no DELETE)",
         ),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),

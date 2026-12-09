@@ -180,15 +180,69 @@ def test_processes_ignores_ended_processes(tmp_path: Path) -> None:
     assert probe._processes(context(tmp_path, proc=str(tmp_path))) == "own_only"
 
 
-def test_unshare_reports_the_errno(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(("result", "set_errno", "code"), [(0, 0, 0), (-1, errno.EPERM, errno.EPERM), (-1, 0, 255)])
+def test_unshare_errno_is_the_errno_of_the_attempt(
+    monkeypatch: pytest.MonkeyPatch, result: int, set_errno: int, code: int
+) -> None:
     class Libc:
         def unshare(self, flags: int) -> int:
             assert flags == probe.CLONE_NEWUSER
-            ctypes.set_errno(errno.EPERM)
-            return -1
+            ctypes.set_errno(set_errno)
+            return result
 
     monkeypatch.setattr(ctypes, "CDLL", lambda name, use_errno: Libc())
-    assert probe.observe(probe._unshare) == "errno:EPERM"
+    assert probe._unshare_errno() == code
+
+
+def test_unshare_runs_in_a_child_that_exits_with_the_errno(monkeypatch: pytest.MonkeyPatch) -> None:
+    def exit_(code: int) -> None:
+        raise SystemExit(code)
+
+    monkeypatch.setattr(os, "fork", lambda: 0)
+    monkeypatch.setattr(os, "_exit", exit_)
+    monkeypatch.setattr(probe, "_unshare_errno", lambda: errno.EPERM)
+    with pytest.raises(SystemExit) as ended:
+        probe._unshare()
+    assert ended.value.code == errno.EPERM
+
+
+def test_the_child_of_unshare_ends_also_when_the_attempt_fails_unexpectedly(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The child never goes on with the probe's checks: an attempt that raises ends it with 255."""
+
+    def exit_(code: int) -> None:
+        raise SystemExit(code)
+
+    def broken() -> int:
+        raise OSError("no libc")
+
+    monkeypatch.setattr(os, "fork", lambda: 0)
+    monkeypatch.setattr(os, "_exit", exit_)
+    monkeypatch.setattr(probe, "_unshare_errno", broken)
+    with pytest.raises(SystemExit) as ended:
+        probe._unshare()
+    assert ended.value.code == 255
+
+
+@pytest.mark.parametrize(
+    ("status", "outcome"),
+    [(0, "ok"), (errno.EPERM << 8, "errno:EPERM"), (9, "errno:-9")],  # exit 0, exit EPERM, ended by SIGKILL
+)
+def test_unshare_reports_the_outcome_of_its_child(monkeypatch: pytest.MonkeyPatch, status: int, outcome: str) -> None:
+    waited: list[int] = []
+
+    def waitpid(pid: int, options: int) -> tuple[int, int]:
+        waited.append(pid)
+        return pid, status
+
+    monkeypatch.setattr(os, "fork", lambda: 4242)
+    monkeypatch.setattr(os, "waitpid", waitpid)
+    assert probe.observe(probe._unshare) == outcome
+    assert waited == [4242]
+
+
+def test_bind_outside_the_unit_binds() -> None:
+    """Outside the unit a TCP socket binds on the loopback; inside, the unit and Landlock refuse it."""
+    assert probe.observe(probe._bind) == "ok"
 
 
 def test_io_uring_reports_the_errno(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -9,6 +9,9 @@ import { addAuthenticator, type VirtualAuthenticator } from './helpers/authentic
 import { onboard } from './helpers/onboard.ts';
 import { PageUser } from './helpers/user.ts';
 
+/** The notice that ends an addition: this browser now continues with the session of the new passkey. */
+const ADDED = 'The passkey was added. It signs you in and opens your data.';
+
 async function remove(authenticator: VirtualAuthenticator): Promise<void> {
   await authenticator.cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId: authenticator.id });
 }
@@ -37,9 +40,7 @@ test('a second passkey on another device unlocks the same identity, the first is
   expect(await usb.credentials()).toHaveLength(1);
   expect(await platform.credentials()).toHaveLength(1);
   await page.getByTestId('passkeys.add.confirm').click();
-  await expect(page.getByTestId('passkeys.add.notice')).toHaveText(
-    'The passkey was added. It signs you in and opens your data.',
-  );
+  await expect(page.getByTestId('passkeys.add.notice')).toHaveText(ADDED);
   const items = page.getByTestId('passkeys.item');
   await expect(items).toHaveCount(2);
   await expect(items.and(page.locator('[data-prf="true"]'))).toHaveCount(2);
@@ -82,6 +83,8 @@ test('the hub refuses the last passkey when the list is stale, and removing this
   });
   await page.getByTestId('passkeys.add.other-device').click();
   await page.getByTestId('passkeys.add.confirm').click();
+  // the list shows the new passkey before this browser has switched to its session: wait for the end of the addition
+  await expect(page.getByTestId('passkeys.add.notice')).toHaveText(ADDED);
   await page.unroute('**/v1/passkeys/register/begin');
   const usb = roaming.authenticator!;
   await expect(page.getByTestId('passkeys.item')).toHaveCount(2);
@@ -112,6 +115,8 @@ test('the hub refuses the last passkey when the list is stale, and removing this
   });
   await page.getByTestId('passkeys.add.other-device').click();
   await page.getByTestId('passkeys.add.confirm').click();
+  // only once the addition ended is the new passkey the one of this session (the one marked current)
+  await expect(page.getByTestId('passkeys.add.notice')).toHaveText(ADDED);
   await page.unroute('**/v1/passkeys/register/begin');
   await expect(page.getByTestId('passkeys.item')).toHaveCount(2);
   expect(await spare.authenticator!.credentials()).toHaveLength(1);

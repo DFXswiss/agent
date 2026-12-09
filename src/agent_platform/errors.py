@@ -455,6 +455,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("device_request_failed", "upstream_unreachable"): (
         "The session's device could not reach the hub, the session's VM or its guest; do it again in a moment."
     ),
+    # not `session_not_running`, which names a session `task prompt` starts again: the hosted orchestrator is started
+    # only from the person's browser (ADR-082 §6.4, ADR-706 §10)
     ("no_device", "no_orchestrator"): (
         "Linking a Telegram account needs the hosted orchestrator, running, connecting or paused, on an execution "
         "device: start it on the page Orchestrator (`agent-platform api GET /v1/me/orchestrator` shows its status), "
@@ -476,6 +478,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "accounts_full"): (
         "The bot has the most linked Telegram accounts a bot may have: remove one with `agent-platform telegram "
         'unlink <telegram_user_id>` (or in the web, settings "Telegram"), then link again.'
+    ),
+    ("invalid_argument", "wait_needs_request"): (
+        "`telegram link` answers the code at once, so the user can send it to the bot; nothing was sent. Run "
+        "`agent-platform telegram link` without `--wait`, give the user the code, then follow the request with "
+        "`agent-platform telegram link --request <request_id> --wait 60`."
     ),
     ("not_found", "no_telegram_bot"): (
         "No Telegram bot is connected, or the stored one cannot be opened: your user connects one in the web "

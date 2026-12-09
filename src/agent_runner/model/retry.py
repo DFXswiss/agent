@@ -23,7 +23,9 @@ idle until a person wrote again, although the instruction was not done.
   the continuation does not bound it, `is_continuation`), so its result is the continued turn's answer. Until that turn
   ended, the parent's next instruction waits like behind any running turn (`subagents.instructions.ahead`) and
   `get_subagent_result` answers `working`; the parent ends the wait with `subagent.stop`. When the retry is given up
-  here, the turn is ended (`subagents.instructions.turn_ended`) and the child fails as before (`subagents.turns`).
+  here, the turn is ended (`subagents.instructions.turn_ended`; for a child whose parent runs on another device with
+  the end mark the parent's device closes the turn on, `subagents.remote.mark_ended`) and the child fails as before
+  (`subagents.turns`).
 - `run_once(deliverer)` (from the daemon task `model_fallback`, every `fallback.TICK_S`): every due row whose session
   is still idle (or suspended by the idle timer or a pause: a main session is resumed first) gets the continuation
   `CONTINUATION` with the platform's sender line `speaker.PLATFORM_RETRY` and a stable prompt ID per failure
@@ -62,7 +64,7 @@ from agent_runner.prompts.resume import RESUMED, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.records import LocalSession
-from agent_runner.subagents import instructions
+from agent_runner.subagents import instructions, remote
 
 RETRYABLE = frozenset({"rate_limit", "overloaded", "server_error"})
 RATE_LIMIT = "rate_limit"
@@ -185,7 +187,8 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
     if delay is None:
         await _drop(conn, session.id)
         if session.depth > 0:
-            await instructions.turn_ended(conn, session.id, datetime.fromtimestamp(env.wall(), UTC))
+            ended = await instructions.turn_ended(conn, session.id, datetime.fromtimestamp(env.wall(), UTC))
+            await remote.mark_ended(env, conn, session, ended)
         _line(env, f"retry_exhausted session_id={session.id} stop_error={error} attempts={attempts}")
         return
     now = datetime.fromtimestamp(env.wall(), UTC)

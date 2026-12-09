@@ -1,9 +1,9 @@
 """Child sessions of accepted `subagent.request` operations (03-api.md section 9, 05-runner.md section 13, ADR-017).
 
 The hub creates the child in the registration's transaction, right after the decision `accepted`: a new session of the
-parent's task on the parent's device and - until the runner's transition names the VM it placed the child on, which
-may be another VM of the workgroup (ADR-075 addendum 9; `outbox.handlers_session`) - the parent's VM,
-`parent_session_id` = the requesting session, `origin_operation_id` = the
+parent's task on the parent's device (with `AGENT_HUB_CAPACITY_MOVE` on: the device below) and - until the runner's
+transition names the VM it placed the child on, which may be another VM of the workgroup (ADR-075 addendum 9;
+`outbox.handlers_session`) - the parent's VM, `parent_session_id` = the requesting session, `origin_operation_id` = the
 operation, `depth` = parent depth + 1, owner = the task owner, agent `claude-code`, state `requested` with its first
 transition. The trigger `session_agent_path` gives it its place below the main agent (`agent_path`, ADR-095 section 1;
 the caller's task lock serialises the ordinals). It writes the audit row `session.requested` (actor: the requesting
@@ -16,9 +16,17 @@ frame). The child's
 is the operation's (ADR-083 section 2); its `agent_profile` the resolved snapshot of the profile the request named
 (ADR-094 section 1; NULL: the child works with its parent's rights). The hub decides the model access of the child in
 the same transaction (`agent_hub.models.access.decide_placed`, ADR-818 section 1: the access order, the decision log
-and the log line `access.chosen`), for the model its request asked for when the registration names one (`child_model`,
-kept as `session.requested_model`: a required model), else for the task's or the owner's model. The caller holds the
-task row (lock order of `agent_hub.sessions.taskstate`).
+and the log line `access.chosen`) on the device the child is placed on, for the model its request asked for when the
+registration names one (`child_model`, kept as `session.requested_model`: a required model), else for the task's or
+the owner's model. The caller holds the task row (lock order of `agent_hub.sessions.taskstate`).
+
+Behind the hub switch `AGENT_HUB_CAPACITY_MOVE` (ADR-631 section 7) the child's device is chosen by
+`agent_hub.operations.placement.device_for` under the audit lock the registration holds, which books it there until
+that device reports its start: the parent's device while it is not short and has room, else a device with room. A child
+placed on another device gets no VM of its parent's, its `subagent.request` is recorded as its first instruction
+(`agent_hub.operations.remote.record_start`), the hint `session.start` goes to its device and the hint `reconcile` to
+its parent's, whose device state lists it in `remote_children`; the audit row keeps naming the parent's device, which
+reported the request.
 """
 
 from __future__ import annotations
@@ -33,12 +41,14 @@ import psycopg
 from agent_hub.audit.agents import agent_kind
 from agent_hub.crypto.ids import uuid7
 from agent_hub.models import access
+from agent_hub.operations import placement, remote
 from agent_hub.profiles.model import Profile
 from agent_hub.profiles.store import snapshot
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import AGENT_KIND, START_HINT
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit, refresh_task
+from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
 
@@ -71,9 +81,16 @@ def create_child(
     triggered_by: UUID | None = None,
     agent_profile: Profile | None = None,
     requested_model: str | None = None,
+    capacity_move: bool = False,
 ) -> UUID:
     """Create the child session of an accepted `subagent.request` (module docstring); its ID."""
     child = UUID(uuid7(int(now.timestamp() * 1000)))
+    device = (
+        placement.device_for(connection, task, parent.device_id, now, binding.online_window())
+        if capacity_move
+        else parent.device_id
+    )
+    elsewhere = device != parent.device_id
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
         " origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity, agent_profile,"
@@ -85,8 +102,8 @@ def create_child(
             task.org_id,
             task.wg_id,
             task.owner_id,
-            parent.device_id,
-            parent.vm_id,
+            device,
+            None if elsewhere else parent.vm_id,
             parent.id,
             operation_id,
             parent.depth + 1,
@@ -118,7 +135,11 @@ def create_child(
     )
     # the hub decides the model access of the child it creates (ADR-818 section 1)
     access.decide_placed(connection, child, now, trigger=access.CHILD)
-    effects.hint(parent.device_id, START_HINT, {"session_id": str(child)})
+    if elsewhere:
+        # ADR-631 section 7: the request is the child's first instruction there; the parent's device learns of it
+        remote.record_start(connection, child, operation_id, now)
+        effects.hint(parent.device_id, remote.RECONCILE_HINT, {})
+    effects.hint(device, START_HINT, {"session_id": str(child)})
     effects.org_frame(task.org_id, "session", rows.session_frame(connection, child))
     refresh_task(connection, task, now, Actor("device", parent.device_id), effects)
     return child

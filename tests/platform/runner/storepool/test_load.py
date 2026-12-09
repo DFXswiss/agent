@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import psycopg
+import pytest
 from psycopg_pool import PoolTimeout
 
 from agent_runner import registry
@@ -64,7 +65,10 @@ READS = 4
 TASKS = 21
 """Daemon tasks of a platform device (the default size is one per task plus the sessions' share)."""
 POOL_TIMEOUT_S = 3.0
-READ_MAX_S = 1.0
+READ_MAX_S = 2.0
+"""The longest a session's read may take. Below the pool timeout, so a read that waits for a pooled connection until
+`PoolTimeout` (the failure before HOT-40) still exceeds it; above the scheduling delays of a loaded test machine (one
+read of 120 took 1.42 s and 1.56 s with 12 xdist workers beside the suite's servers, the next ones below 0.1 s)."""
 UNDER_LOCK = (
     "SELECT pg_advisory_xact_lock(",
     "SELECT GREATEST(COALESCE(MAX(origin_seq), 0),",
@@ -229,6 +233,7 @@ async def prepared(env: Env, dsn: str, guest: LoadGuest | None = None) -> tuple[
     return Load(env, pool, pk, env.context.context_env, pipeline, controller, sids), hub
 
 
+@pytest.mark.timing  # it bounds the wait of a read (READ_MAX_S), which the coverage tracing of CI slows (docstring)
 def test_thirty_sessions_with_checkpoints_run_without_pool_timeout(rig: Rig) -> None:
     async def body(env: Env) -> None:
         load, hub = await prepared(env, rig.dsn)

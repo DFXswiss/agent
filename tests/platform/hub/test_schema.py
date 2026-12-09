@@ -311,7 +311,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("request_operation_id", U),  # ADR-351, migration 0054
         ("completed_by", T),  # HOT-53, migration 0058: who booked a closed task as completed
         ("model_id", T),  # ADR-641, migration 0094_task_model: the model chosen for the task
-        ("moved_at", TS),  # ADR-631, migration 0102_task_move_marks: the cooldown of capacity.rebalance
+        ("moved_at", TS),  # ADR-631, migration 0103_task_move_marks: the cooldown of capacity.rebalance
         ("move_after_turn", TS),
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
@@ -404,7 +404,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("github_wait_at", TS),
         ("bound_family", T),  # ADR-791, migration 0101_session_model_binding: the session's provider family
         ("bound_model_id", T),  # and its model, both fixed for its lifetime
-        ("release_requested_at", TS),  # ADR-631, migration 0102_task_move_marks: the mark release_requested
+        ("release_requested_at", TS),  # ADR-631, migration 0103_task_move_marks: the mark release_requested
         ("release_closed_at", TS),
         ("release_target", U),
         ("release_cut", BOOL),
@@ -412,7 +412,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("release_outcome", T),
         ("release_need_mib", INT),
         ("moved_from", U),
-        ("requested_model", T),  # ADR-818 section 5, migration 0105_access_orders: the model a subagent asked for
+        ("requested_model", T),  # ADR-818 section 5, migration 0108_access_orders: the model a subagent asked for
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -433,10 +433,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_at", TS),
         ("completed_at", TS),
         ("kind", T),  # KOR-43, migration 0024
+        ("released_at", TS),  # ADR-631 section 8, migration 0105_handed_runs: a workspace copy no longer used (E-66)
     ],
     "context_chunk": [("object_id", U), ("chunk_index", INT), ("ct", B), ("sha256", B)],
     # failed starts from a checkpoint (migration 0073_context_start_failures)
     "context_start_failure": [("session_id", U), ("task_id", U), ("object_id", U), ("failed_at", TS)],
+    # instructions of a child on another device than its parent (ADR-631 section 7, migration 0104_child_prompts)
+    "child_prompt": [
+        ("operation_id", U),
+        ("session_id", U),
+        ("routed_at", TS),
+        ("accepted_at", TS),
+        ("refusal", T),
+    ],
+    "child_jobs": [("id", U), ("session_id", U), ("reported_at", TS), ("ended_at", TS)],
     # 2.4.5 attachments of prompts (ATT-01, ADR-109, migration 0045)
     "attachment_object": [
         ("id", U),
@@ -511,7 +521,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("received_at", TS),
         ("reported_by", U),
     ],
-    # ADR-631, migration 0102_task_move_marks: every release request and its answer, kept for good (E-66)
+    # ADR-631, migration 0103_task_move_marks: every release request and its answer, kept for good (E-66)
     "session_release": [
         ("session_id", U),
         ("seq", INT),
@@ -525,7 +535,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("outcome", T),
         ("closed_at", TS),
     ],
-    # the model access the hub decided for a session (ADR-818, migration 0103_access_decisions): its current order,
+    # the model access the hub decided for a session (ADR-818, migration 0106_access_decisions): its current order,
     # and the append-only log of the decisions with their candidates; IDs, keys, figures and times
     "session_access": [
         ("session_id", U),
@@ -556,7 +566,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("decided_at", TS),
     ],
     # what the runners observed of the model accesses and the limits the hub keeps from it (ADR-818 section 6,
-    # migration 0104_access_limits): IDs, access keys, status codes, model IDs and times
+    # migration 0107_access_limits): IDs, access keys, status codes, model IDs and times
     "access_observation": [
         ("id", U),
         ("session_id", U),
@@ -583,7 +593,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("session_id", U),
         ("device_id", U),
         ("created_at", TS),
-        ("reason", T),  # migration 0105_access_orders: the reason of a runner's refusal (`access_refused`)
+        ("reason", T),  # migration 0108_access_orders: the reason of a runner's refusal (`access_refused`)
     ],
     "vm": [
         ("id", T),
@@ -627,6 +637,27 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("finished_at", TS),
         ("github_identity", U),  # KOR-47, migration 0022
         ("triggered_by", U),
+        ("handed_to", U),  # ADR-631 section 8, migration 0105_handed_runs: a test run handed to another device
+        ("handed_object", U),
+        ("handed_mib", INT),
+    ],
+    # ADR-631 section 8, migration 0105_handed_runs: CI checks handed to a device with room
+    "ci_handover": [
+        ("id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("task_id", U),
+        ("session_id", U),
+        ("source_id", U),
+        ("target_id", U),
+        ("object_id", U),
+        ("memory_mib", INT),
+        ("state", T),
+        ("cancel", T),
+        ("outcome", J),
+        ("started_at", TS),
+        ("created_at", TS),
+        ("updated_at", TS),
     ],
     "operation_transition": [
         ("operation_id", U),
@@ -693,7 +724,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "github_enablement": [("identity_id", U), ("wg_id", U), ("set_by", U), ("set_at", TS)],
     # the public part of a company record that holds a GitHub App (ADR-681, migration 0080_github_app)
     "github_app": [("identity_id", U), ("app_id", BI), ("slug", T), ("set_by", U), ("set_at", TS)],
-    # GitHub's webhooks (ADR-798 addendum 1, migrations 0100_github_webhooks and 0101_github_delivery_sealed): the
+    # GitHub's webhooks (ADR-798 addendum 1, migrations 0100_github_webhooks and 0102_github_delivery_sealed): the
     # hub's own secrets, the deliveries
     # with their routed fields only sealed for the platform key, and the daily counters
     "github_hook": [
@@ -712,7 +743,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("action", T),
         ("sent_at", TS),
         ("received_at", TS),
-        ("epoch", INT),  # migration 0101_github_delivery_sealed
+        ("epoch", INT),  # migration 0102_github_delivery_sealed
         ("sealed", T),
     ],
     "github_delivery_count": [("day", "date"), ("outcome", T), ("reason", T), ("count", BI)],
@@ -1209,7 +1240,7 @@ APPEND_ONLY = (
     "event",
     "task_transition",
     "session_transition",
-    "session_release",  # ADR-631, migration 0102_task_move_marks (E-66)
+    "session_release",  # ADR-631, migration 0103_task_move_marks (E-66)
     "operation_transition",
     "audit",
     "audit_checkpoint",
@@ -1415,9 +1446,9 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("telegram_bot_use", "owner_id) WHERE (removed_at IS NULL"),
         ("telegram_bot_use", "credential_id) WHERE (removed_at IS NULL"),
         ("task_pin", "user_id, task_id) WHERE (unpinned_at IS NULL"),  # one open pin, ADR-715, 0096_task_pins
-        ("session", "moved_from) WHERE (moved_from IS NOT NULL"),  # 0102_task_move_marks: one next session (ADR-631)
+        ("session", "moved_from) WHERE (moved_from IS NOT NULL"),  # 0103_task_move_marks: one next session (ADR-631)
         ("hosted_orchestrator_task", "user_id"),  # ADR-763, migration 0097_hosted_orchestrator_one_per_user
-        ("access_decision", "session_id, seq"),  # one decision per order, ADR-818, 0103_access_decisions
+        ("access_decision", "session_id, seq"),  # one decision per order, ADR-818, 0106_access_decisions
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1479,6 +1510,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("event", "(task_id, scope_seq DESC) WHERE (kind = 'task.agent_name'::text)"),
         ("session", "(wg_id, created_at DESC, id DESC)"),  # KOR-53, migration 0039 (ADR-097)
         ("operation", "(wg_id, created_at DESC, id DESC)"),
+        # 0105_handed_runs (ADR-631 section 8): the runs and checks booked on a device
+        ("operation", "(handed_to) WHERE (handed_to IS NOT NULL)"),
+        ("ci_handover", "(target_id) WHERE (state = ANY (ARRAY['booked'::text, 'running'::text]))"),
+        ("context_object", "(org_id) WHERE ((kind = 'workspace'::text) AND (released_at IS NULL))"),
         ("audit", "(wg_id, seq DESC) WHERE (wg_id IS NOT NULL)"),
         ("task", "(wg_id, status, last_activity_at DESC, id DESC)"),  # KOR-77, migration 0044 (ADR-107)
         ("task", "(wg_id, assignee_id, last_activity_at DESC, id DESC) WHERE (assignee_id IS NOT NULL)"),
@@ -1490,11 +1525,11 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # ADR-715, migration 0096_task_pins: the open pins of a person in an organization, and the pins of a task
         ("task_pin", "(user_id, org_id, pinned_at DESC) WHERE (unpinned_at IS NULL)"),
         ("task_pin", "(task_id)"),
-        # ADR-818, migration 0103_access_decisions: the placements on a subscription, and the decisions of an
+        # ADR-818, migration 0106_access_decisions: the placements on a subscription, and the decisions of an
         # organization by time
         ("session_access", "(key) WHERE ((key IS NOT NULL) AND applied)"),
         ("access_decision", "(org_id, decided_at)"),
-        # ADR-818 section 6, migration 0104_access_limits: the observations of an access (its streak), of a session
+        # ADR-818 section 6, migration 0107_access_limits: the observations of an access (its streak), of a session
         # (the limit of the untrusted guest) and of an organization; the limits of an access and of an organization
         ("access_observation", "(access_key, at) WHERE (access_key IS NOT NULL)"),
         ("access_observation", "(session_id, at)"),
@@ -1505,7 +1540,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
         ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
         ("audit", "(agent_id, at) WHERE (agent_id IS NOT NULL)"),
-        # 0102_task_move_marks (ADR-631): the open release marks per target, read for the bookings
+        # 0103_task_move_marks (ADR-631): the open release marks per target, read for the bookings
         ("session", "(release_target) WHERE ((release_requested_at IS NOT NULL) AND (release_closed_at IS NULL))"),
     ],
 )
@@ -1544,8 +1579,8 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("task", "status", ["todo", "inProgress", "completed"]),  # KOR-77, migration 0044 (ADR-107)
         ("task", "urgency", ["low", "normal", "high", "urgent"]),
         ("session", "model_access", ["subscription", "api_key", "platform"]),
-        ("session", "release_outcome", ["releasing", "cutting", "busy"]),  # ADR-631, migration 0102_task_move_marks
-        ("session_release", "kind", ["requested", "answered", "cut", "closed"]),  # ADR-631, 0102_task_move_marks
+        ("session", "release_outcome", ["releasing", "cutting", "busy"]),  # ADR-631, migration 0103_task_move_marks
+        ("session_release", "kind", ["requested", "answered", "cut", "closed"]),  # ADR-631, 0103_task_move_marks
         ("session_release", "outcome", ["releasing", "cutting", "busy"]),
         # the rule that ties the two columns names the reasons as well (test_context_reasons_equal_the_contract)
         (
@@ -1566,7 +1601,9 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
             ],
         ),
         ("context_object", "state", ["uploading", "complete"]),
-        ("context_object", "kind", ["context", "log"]),
+        ("context_object", "kind", ["context", "log", "workspace"]),  # workspace: ADR-631, 0105_handed_runs
+        ("ci_handover", "state", ["booked", "running", "ended", "gone"]),  # ADR-631, migration 0105_handed_runs
+        ("ci_handover", "cancel", ["superseded", "closed", "stopped"]),
         ("attachment_object", "state", ["uploading", "complete"]),
         ("vm", "state", ["pool", "assigning", "running", "stopping", "stopped", "deleted"]),
         (
@@ -1730,15 +1767,23 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         granted = _privileges(owner, migrated_db.writer_role, table)
         if table == "schema_version":
             assert granted == {"SELECT"}
-        elif table in ("event_audit_cover", "task_counter", "event_pruned", "telegram_bot_use"):
+        elif table in (
+            "event_audit_cover",
+            "task_counter",
+            "event_pruned",
+            "telegram_bot_use",
+            "child_prompt",
+            "child_jobs",
+        ):
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
-            # pruned terminal output (HOT-37) and the mirror of a Telegram bot, marked `removed_at` (E-66,
-            # 0099_telegram_bot): never removed
-            assert granted == {"SELECT", "INSERT", "UPDATE"}
+            # pruned terminal output (HOT-37), the mirror of a Telegram bot, marked `removed_at` (E-66,
+            # 0099_telegram_bot), and the instructions and runs of jobs of a child on another device (ADR-631
+            # section 7, E-66: the hub does not delete): never removed
+            assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
             # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`); so is the log of
-            # the decisions of a session's model access (E-66; ADR-818 section 8, migration 0103_access_decisions)
+            # the decisions of a session's model access (E-66; ADR-818 section 8, migration 0106_access_decisions)
             assert granted == {"SELECT", "INSERT"}, table
         elif table == "github_delivery":
             # a verified GitHub delivery, append-only by its grant (E-66, ADR-798 A1.1, 0100_github_webhooks)
@@ -1748,13 +1793,35 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in ("task_pin", "session_access", "access_limit"):
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
-            # session is replaced by its newest one, never deleted (ADR-818, migration 0103_access_decisions)
+            # session is replaced by its newest one, never deleted (ADR-818, migration 0106_access_decisions)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
             assert granted == {"SELECT", "INSERT", "DELETE"}, table
+        elif table == "ci_handover":
+            # a handed CI check is kept after it ended (KONZEPT E-66, migration 0105_handed_runs)
+            assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         else:
             assert granted == {"SELECT", "INSERT", "UPDATE", "DELETE"}, table
+
+
+@pytest.mark.parametrize(
+    ("table", "column"),
+    [
+        ("operation", "handed_to"),
+        ("ci_handover", "session_id"),
+        ("ci_handover", "source_id"),
+        ("ci_handover", "target_id"),
+    ],
+)
+def test_handed_rows_never_go_with_a_device_or_session(owner: psycopg.Connection[Any], table: str, column: str) -> None:
+    """0105_handed_runs (KONZEPT E-66): no delete of a device or session takes a handed run or check along."""
+    row = owner.execute(
+        "SELECT c.confdeltype FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid"
+        " AND a.attnum = ANY(c.conkey) WHERE c.conrelid = %s::regclass AND c.contype = 'f' AND a.attname = %s",
+        (f"hub.{table}", column),
+    ).fetchone()
+    assert row == ("r",)
 
 
 def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> None:

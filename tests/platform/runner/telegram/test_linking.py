@@ -910,11 +910,15 @@ def test_a_newer_request_keeps_its_place_when_the_older_one_ends(
 ) -> None:
     """The handler of a replaced request does not remove the newer request of the same owner."""
 
+    async def no_follow_up(_seconds: float) -> None:
+        await asyncio.Event().wait()  # none comes: the handler waits for its link's end
+
     async def body(rig: Rig) -> None:
         await ready(rig)
         context = rig.context
-        older = SimpleNamespace(body={"code_hash": forms.code_hash(CODE)}, context=context, user=ALICE)
-        newer = SimpleNamespace(body={"code_hash": forms.code_hash("WXYZ6789")}, context=context, user=ALICE)
+        waits = {"context": context, "user": ALICE, "remaining": lambda: 600.0, "wait_follow_up": no_follow_up}
+        older = SimpleNamespace(body={"code_hash": forms.code_hash(CODE)}, **waits)
+        newer = SimpleNamespace(body={"code_hash": forms.code_hash("WXYZ6789")}, **waits)
         first = asyncio.create_task(linking.handle(older))  # type: ignore[arg-type]
         await asyncio.sleep(0)
         replaced = linking.links(context)[ALICE]
@@ -933,6 +937,87 @@ def test_a_newer_request_keeps_its_place_when_the_older_one_ends(
     run(store_dsn, monkeypatch, body)
 
 
+class FakeFlow(SimpleNamespace):
+    """A flow whose follow-ups the test hands over (`give`) and whose answers it records."""
+
+    def __init__(self, context: Any, code: str) -> None:
+        super().__init__(body={"code_hash": forms.code_hash(code)}, context=context, user=ALICE, id=code)
+        self.queue: asyncio.Queue[Any] = asyncio.Queue()
+        self.answers: list[dict[str, object]] = []
+
+    def remaining(self) -> float:
+        return 600.0
+
+    async def wait_follow_up(self, _seconds: float) -> Any:
+        return await self.queue.get()
+
+    async def respond(self, body: dict[str, object], *, final: bool = False) -> None:
+        self.answers.append(body)
+
+    def give(self, body: object | None) -> None:
+        """Hand over a follow-up with `body`, or None: the request's time is up without one."""
+        self.queue.put_nowait(None if body is None else SimpleNamespace(request=SimpleNamespace(body=body)))
+
+
+def test_after_the_request_time_the_handler_waits_for_the_flows_own_end(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No follow-up came within the request's time: the handler takes none any more and waits until the request is
+    answered (the flow's own timeout, or a link that took it just before)."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        flow = FakeFlow(rig.context, CODE)
+        task = asyncio.create_task(linking.handle(flow))  # type: ignore[arg-type]
+        for _ in range(500):
+            if ALICE in linking.links(rig.context):
+                break
+            await asyncio.sleep(0.01)
+        link = linking.links(rig.context)[ALICE]
+        flow.give(None)
+        flow.give({"cancel": True})  # never taken: the handler no longer waits for follow-ups
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert not task.done()
+        assert flow.queue.qsize() == 1
+        link.ended.set()
+        await asyncio.wait_for(task, 5)
+        assert flow.answers == []
+        assert linking.links(rig.context) == {}
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_cancel_of_a_replaced_request_keeps_the_newer_one(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A newer request of the owner replaced the older one in the device's memory; the older one's cancel answers the
+    older request only, and the newer request's code still links."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        older, newer = FakeFlow(rig.context, CODE), FakeFlow(rig.context, "WXYZ6789")
+        first = asyncio.create_task(linking.handle(older))  # type: ignore[arg-type]
+        for _ in range(500):
+            if ALICE in linking.links(rig.context):
+                break
+            await asyncio.sleep(0.01)
+        second = asyncio.create_task(linking.handle(newer))  # type: ignore[arg-type]
+        for _ in range(500):
+            if linking.links(rig.context)[ALICE].code_hash == newer.body["code_hash"]:
+                break
+            await asyncio.sleep(0.01)
+        current = linking.links(rig.context)[ALICE]
+        assert current.code_hash == forms.code_hash("WXYZ6789")
+        older.give({"cancel": True})
+        await asyncio.wait_for(first, 5)
+        assert older.answers == [{"step": "failed", "code": "timeout"}]
+        assert linking.links(rig.context)[ALICE] is current
+        assert not current.taken
+        current.ended.set()
+        await asyncio.wait_for(second, 5)
+
+    run(store_dsn, monkeypatch, body)
+
+
 async def answered(rig: Rig, request_id: str) -> list[dict[str, Any]]:
     """The answers of a request once the device sent one (through the real store and the hub double: up to 5 s)."""
     for _ in range(500):
@@ -940,6 +1025,114 @@ async def answered(rig: Rig, request_id: str) -> list[dict[str, Any]]:
             break
         await asyncio.sleep(0.01)
     return rig.hub.bodies(request_id)
+
+
+async def follow_up(rig: Rig, root: str, body: dict[str, Any]) -> str:
+    """Send the owner's follow-up of the request `root` and let the device's request service hand it over."""
+    follow_id = rig.hub.add_request(seal_request(linking.KIND, body, follows=root))
+    service = service_for(rig.context)
+    assert service is not None
+    await service.process(follow_id)
+    return follow_id
+
+
+async def logged(rig: Rig, text: str) -> str:
+    """The device's log once it names `text` (the handler takes a follow-up in its own task: up to 5 s)."""
+    for _ in range(500):
+        if text in rig.env.log():
+            break
+        await asyncio.sleep(0.01)
+    return rig.env.log()
+
+
+EXPIRED = [{"step": "failed", "code": "timeout"}]
+
+
+def test_a_cancel_ends_the_request_and_its_code_links_nothing(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-706 section 3: the user closed the link flow - the follow-up `{"cancel": true}` ends the request early with
+    `failed` `timeout` and drops the code, so a later `/start` with it links nothing."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        request_id = await open_link(rig)
+        assert ALICE in linking.links(rig.context)
+        await follow_up(rig, request_id, {"cancel": True})
+        assert await answered(rig, request_id) == EXPIRED
+        assert "link_cancelled owner=" in await logged(rig, "link_cancelled")
+        assert ALICE not in linking.links(rig.context)
+        assert await linking.on_start(rig.context, ALICE, f"/start {CODE}", NEW_USER, NEW_USER) == linking.NO_REQUEST
+        rig.bot.updates = [message(1, f"/start {CODE}", user=NEW_USER, chat=NEW_USER)]
+        assert await poll(rig) == 0.0
+        assert await states(rig) == {1: store.REFUSED}
+        assert rig.hub.records[(ALICE, bot.KIND)]["header"]["version"] == 1
+        assert rig.hub.bodies(request_id) == EXPIRED  # answered once
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_another_follow_up_is_ignored_and_the_code_still_links(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only a body exactly `{"cancel": true}` ends the request: any other follow-up body is logged and ignored, the
+    request stays open and its code links."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        request_id = await open_link(rig)
+        others: list[dict[str, Any]] = [
+            {"cancel": False},
+            {"cancel": 1},  # equal to `True` for Python's `==`, never a cancel
+            {"cancel": "true"},
+            {"cancel": True, "code_hash": forms.code_hash(CODE)},
+            {"code_hash": forms.code_hash("WXYZ6789")},
+        ]
+        for count, other in enumerate(others, start=1):
+            await follow_up(rig, request_id, other)
+            for _ in range(500):
+                if rig.env.log().count("link_follow_up_ignored") >= count:
+                    break
+                await asyncio.sleep(0.01)
+            assert rig.env.log().count(f"link_follow_up_ignored owner={ALICE} reason=body") == count
+        assert rig.hub.bodies(request_id) == []
+        assert linking.links(rig.context)[ALICE].flow.id == request_id
+        assert await linking.on_start(rig.context, ALICE, f"/start {CODE}", NEW_USER, NEW_USER) == linking.LINKED
+        assert rig.hub.bodies(request_id) == [{"step": "done"}]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_cancel_while_the_link_is_written_leaves_the_answer_to_the_write(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `/start` with the right code took the request and writes the record when the cancel arrives: the cancel is
+    ignored (logged), and the write answers the request `done` - never a `timeout` next to a link."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        release = asyncio.Event()
+        real = linking.add_account
+
+        async def slow(*args: Any, **kwargs: Any) -> int:
+            await release.wait()
+            return await real(*args, **kwargs)
+
+        monkeypatch.setattr(linking, "add_account", slow)
+        request_id = await open_link(rig)
+        start = asyncio.create_task(linking.on_start(rig.context, ALICE, f"/start {CODE}", NEW_USER, NEW_USER))
+        for _ in range(50):
+            if linking.links(rig.context)[ALICE].taken:
+                break
+            await asyncio.sleep(0)
+        assert linking.links(rig.context)[ALICE].taken
+        await follow_up(rig, request_id, {"cancel": True})
+        log = await logged(rig, "link_follow_up_ignored")
+        assert f"link_follow_up_ignored owner={ALICE} reason=taken" in log
+        assert rig.hub.bodies(request_id) == []
+        release.set()
+        assert await start == linking.LINKED
+        assert rig.hub.bodies(request_id) == [{"step": "done"}]
+        assert "link_cancelled" not in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
 
 
 def test_an_owner_without_a_record_gets_credential_missing(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:

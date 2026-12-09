@@ -74,7 +74,13 @@
   device never started and no pending request of its task can still start (`agent_start_failed`); end a child the hub
   still lists in any other state that the store does not know and no start or pending request of its task can still
   record (a wiped store: `SessionService.store_lost`, `device_shutdown` or `stopped`; the parent's ping follows from
-  `tick`, KOR-09). The reconcile never starts a child.
+  `tick`, KOR-09). The reconcile never starts a child of this device's sessions.
+- **Children on another device** (ADR-631 section 7, `remote.py`): a child the hub placed on another device is no
+  session row here (`runner.remote_child`), so none of the above touches it; `start_child`, `turns.Turns.instruct`,
+  `turns.Turns.stop`, `view` and `tick` hand it to `remote.Remote`, and the reconcile updates its state from
+  `remote_children`. A child the hub placed here for a parent on another device (`parent_elsewhere`) is started by the
+  reconcile with its listed request and gets its listed instructions (`remote.Remote.place`); from then on it is a
+  local child like any other.
 """
 
 from __future__ import annotations
@@ -110,7 +116,7 @@ from agent_runner.sessions.records import FINAL, START_CHAIN, LocalSession, time
 from agent_runner.sessions.stop import stop_guest, stop_session
 from agent_runner.store.pool import reader
 from agent_runner.subagents import limits as subagent_limits
-from agent_runner.subagents import results, store
+from agent_runner.subagents import remote, results, store
 from agent_runner.subagents.extensions import (
     FinishedPing,
     Notify,
@@ -321,6 +327,8 @@ class Subagents:
         """Audits of answered reads still waiting for the outbox lock (`_recorded`)."""
         self.trigger = asyncio.Event()
         self.turns = Turns(self)
+        self.remote = remote.Remote(self)
+        """The children on another device than their parent (ADR-631 section 7, `remote.py`)."""
 
     def line(self, text: str) -> None:
         self.env.log(f"runner.subagents {text}")
@@ -343,6 +351,9 @@ class Subagents:
             raise OperationFailed("limit_exceeded", message=too_deep)
         async with store_session(self.env.db) as conn:
             known = await records.get(conn, child)
+            placed = await remote.get(conn, child)
+        if placed is not None:
+            return await self.remote.start(ctx, placed)  # ADR-631 section 7: the hub placed it on another device
         if known is not None:
             if known.parent_id == parent.id and known.task_id == parent.task_id:
                 return {"session_id": child}
@@ -508,6 +519,7 @@ class Subagents:
         await self.turns.ping_earlier(
             [child for child in found if child.state not in FINAL and await self.turns.current(child)]
         )
+        await self.remote.tick()
 
     def _full(self, child: LocalSession, now: float, survey: tuple[dict[str, Instruction], set[str]]) -> None:
         """A full child that has not ended (`turns.py`): stopped when its parent ended, else the work of an idle one;
@@ -598,6 +610,7 @@ class Subagents:
             for task in pending:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
+            await self.remote.close()
 
     async def _wait(self, stopping: asyncio.Event) -> None:
         waiters = {
@@ -619,6 +632,9 @@ class Subagents:
         `store.pool.reader`, HOT-40)."""
         async with store_session(reader(self.env.db)) as conn:
             row = await records.get(conn, child_id)
+            placed = None if row is not None else await remote.get(conn, child_id)
+            if placed is not None:
+                return await self.remote.view(caller, placed)  # ADR-631 section 7: a child on another device
             if row is None:
                 requested = await store.requested_child(conn, caller.id, child_id)
                 return {"session_id": child_id, "state": "requested"} if requested else None
@@ -877,12 +893,13 @@ class Subagents:
             recorded = await records.known_ids(conn, list(self.specs))
         local_ids = {session.id for session in local}
         self._forget_ended(recorded, {session.id: session.state for session in local})
+        placed = remote.placed(self.env.desired)
         for item in wanted.values():
-            if (item.org_id, item.wg_id) not in assigned:
+            if (item.org_id, item.wg_id) not in assigned or self._placed(item, placed, known):
                 continue
             if item.state == "requested" and item.session_id not in known:
                 if item.task_id not in busy and item.session_id not in self.specs:
-                    await self._orphan(item)
+                    await self.orphan(item)
             elif item.state == "stopping" and item.session_id in local_ids:
                 self.service.schedule_stop(item.session_id)
             elif (
@@ -904,6 +921,22 @@ class Subagents:
                 self.service.schedule_stop(session.id, "unassigned")
             elif session.state in INTERRUPTED:
                 await self._interrupted(session)
+        await self.remote.reconcile(self.env.desired)
+
+    def _placed(self, item: Desired, placed: Mapping[str, list[remote.ChildPrompt]], known: set[str]) -> bool:
+        """A child the hub placed here for a parent on another device (ADR-631 section 7): its start or its listed
+        instructions (`remote.Remote.place`); True while it is not started yet, so no other step of the reconcile
+        takes it for an orphan."""
+        if item.session_id not in placed or item.state in remote.ENDING:
+            return False
+        if item.session_id not in known:
+            if item.state != "requested":
+                return False
+            self.remote.place(item, placed[item.session_id], known=False)
+            return True
+        if placed[item.session_id]:
+            self.remote.place(item, placed[item.session_id], known=True)
+        return False
 
     def _forget_ended(self, recorded: Iterable[str], states: Mapping[str, str]) -> None:
         """Drop the kept requests (`forget_started`) of recorded children past their start - working, idle, suspended or
@@ -913,7 +946,7 @@ class Subagents:
         for sid in [sid for sid in recorded if sid not in self.service.tasks and states.get(sid) not in START_CHAIN]:
             self.specs.pop(sid, None)
 
-    async def _orphan(self, item: Desired) -> None:
+    async def orphan(self, item: Desired) -> None:
         """A child the hub created that this device never started (its request ended before the start)."""
         async with self.env.transaction() as conn:
             created = await records.insert(

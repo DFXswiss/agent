@@ -428,7 +428,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
 2. Observations and `hub.access_limit`; the states of the model picker on the central limits. Built: the outbox
    item `access_observation` with its contract (`contracts/changes/ADR-818.md`; no runner sends it before step 3),
    `hub.access_observation` (the append-only record of the facts) and `hub.access_limit`
-   (`agent_hub.models.limits`, hub migration `0104_access_limits`), the rules of section 6, and one state for every
+   (`agent_hub.models.limits`, hub migration `0107_access_limits`), the rules of section 6, and one state for every
    reader: the decision, "My subscriptions" (list, summary, the samples of the course) and the model picker read the
    central limits through the same functions (`quotas.further_usage`, `own_release`, `operator_files`). A token file
    also keeps the state its device reports until the runner's own marks are removed (step 5). The hub decides again
@@ -452,7 +452,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
    the refused one; an own API key and the platform key of a platform device are kept under `apikey:<owner>` and
    `platform:<device>` - and an immediate re-decision for that session (`limits.refuse`, then `occasions.reported`, trigger `refusal`); every
    order the hub changes from an outbox item is announced with the hint `reconcile {}`. Hub migration
-   `0105_access_orders`, runner migration `0080_access_refused_item`. A further subscription the hub limits before
+   `0108_access_orders`, runner migration `0082_access_refused_item`. A further subscription the hub limits before
    any reading of it shows that state on "My subscriptions" as well (`quotas.further_state`): page and decision read
    one state. **Runner** (`agent_runner.model.orders`, `model.ordered`): towards a hub with `subscriptions.api >= 6`
    a start, a resume and a continuation provision exactly the ordered access after the runner's own check

@@ -54,6 +54,10 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) sections 1, 2 and 5, 2026-12-08: the hub resolves
    the access by these rules and names it in the access order of the session's entry; a child gets its order with
    the answer of its registration, so the parent's entry no longer stands in.)
+
+   *Changed 2026-12-08 by ADR-631 section 7 (implementation step 4, #675): for a child whose parent runs on another
+   device the entry names, without a task's model, the model its parent runs on (not required), else the person's
+   default.*
 3. **From the next turn.** *Superseded by [ADR-791](791-one-model-and-provider-family-per-session.md)
    (2026-12-08): a session keeps the model and provider family it was bound to at its first resolution; a changed or
    cleared task model applies to the task's next main session, and the runner no longer suspends a session to switch

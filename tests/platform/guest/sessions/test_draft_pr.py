@@ -10,6 +10,7 @@ research files, later changes and a known pull request say nothing.
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 from types import SimpleNamespace
 from typing import Any
@@ -37,10 +38,12 @@ REPO = "example-org/example-repo"
 TOLD = draftpr.INSTRUCTION.format(repo=REPO)
 
 
-def known(manager: sessions.SessionManager, session_id: str = SESSION, task_id: str = TASK) -> None:
-    """The session's recorded identity, as ``SessionManager.create`` writes it."""
+def known(
+    manager: sessions.SessionManager, session_id: str = SESSION, task_id: str = TASK, depth: int | None = None
+) -> None:
+    """The session's recorded identity, as ``SessionManager.create`` writes it (``depth`` only when given)."""
     meta = manager._meta(session_id)
-    meta["identity"] = {"task_id": task_id}
+    meta["identity"] = {"task_id": task_id} if depth is None else {"task_id": task_id, "depth": depth}
     manager._write_meta(session_id, meta)
 
 
@@ -183,7 +186,7 @@ def test_a_known_pull_request_of_the_task_silences_its_repository_on_every_branc
     assert bodies(context, draftpr.JOURNAL_KIND) == []
     with context.journal.transaction() as db:
         assert draftpr._load(db, TASK)["prs"] == [REPO]
-    # a subagent of the same task on this VM shares what the guest knows
+    # another session of the same task on this VM shares what the guest knows
     context.state.save_session(make_session(OTHER, token=OTHER_TOKEN))
     known(manager, OTHER)
     assert observe(api_client, CODE.replace(SESSION, OTHER), session_id=OTHER) is None
@@ -205,6 +208,96 @@ def test_a_session_whose_task_is_unknown_is_never_told(
         with pytest.raises(ApiSockError) as caught:
             api_client.call(op, args)
         assert caught.value.code == "not_found"
+
+
+def test_a_subagent_is_never_told_but_its_first_change_is_journaled(
+    api_client: ApiClient, manager: sessions.SessionManager, session: Session, context: ControlContext
+) -> None:
+    """693 ``duplicate`` answers in 2026-12-02..09: a subagent on another VM was told to open its task's pull request
+    again. Its main session names the pull request; the hub's "no PR" mark still starts from the first change."""
+    known(manager, depth=1)
+    assert draftpr.subagent(context, SESSION)
+    assert observe(api_client, CODE) is None
+    event(api_client, draftpr.COMMIT, repo="o/committed")
+    assert observe(api_client, None) is None  # no notice was left for the commit's hook answer
+    assert len(bodies(context, draftpr.JOURNAL_KIND)) == 2
+    # settled for the subagent only, never for the task
+    assert draftpr.settled(context) == {(SESSION, REPO), (SESSION, "o/committed")}
+    # the main session of a task (depth 0) and a session whose depth is unknown are told
+    known(manager, depth=0)
+    assert not draftpr.subagent(context, SESSION)
+    assert observe(api_client, f"{WORK}/repos/o/main/a.py") == draftpr.INSTRUCTION.format(repo="o/main")
+    known(manager)
+    assert not draftpr.subagent(context, SESSION)
+
+
+def test_the_depth_is_read_before_the_journal_lock(
+    api_client: ApiClient,
+    manager: sessions.SessionManager,
+    session: Session,
+    context: ControlContext,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The session's meta file is read outside ``journal.transaction`` (guest-wide lock, ``BEGIN IMMEDIATE``)."""
+    known(manager, depth=1)
+    inside: list[bool] = []
+    held = [False]
+    transaction, depth = context.journal.transaction, sessions.SessionManager.depth
+
+    @contextlib.contextmanager
+    def watched_transaction() -> Any:
+        held[0] = True
+        try:
+            with transaction() as db:
+                yield db
+        finally:
+            held[0] = False
+
+    def watched_depth(self: sessions.SessionManager, session_id: str) -> int | None:
+        inside.append(held[0])
+        return depth(self, session_id)
+
+    monkeypatch.setattr(context.journal, "transaction", watched_transaction)
+    monkeypatch.setattr(sessions.SessionManager, "depth", watched_depth)
+    assert observe(api_client, CODE) is None
+    event(api_client, draftpr.COMMIT, repo="o/committed")
+    event(api_client, draftpr.OPENED, repo="o/opened")  # an opened pull request needs no depth
+    assert inside == [False, False]
+
+
+def test_a_main_session_is_told_after_its_subagent_changed_the_repository_first(
+    api_client: ApiClient,
+    manager: sessions.SessionManager,
+    session: Session,
+    context: ControlContext,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The subagent's change is journaled for the task but settles the repository only for the subagent: the main
+    session of the same task on this VM is still told on its own first change, and the record stays one."""
+    known(manager, depth=1)
+    context.state.save_session(make_session(OTHER, token=OTHER_TOKEN))
+    known(manager, OTHER, depth=0)
+    assert observe(api_client, CODE) is None
+    assert len(bodies(context, draftpr.JOURNAL_KIND)) == 1
+    with context.journal.transaction() as db:
+        assert draftpr._load(db, TASK) == {"repos": [], "prs": [], "journaled": [REPO], "notices": {}}
+    original = context.journal.transaction
+
+    def refused() -> Any:
+        raise AssertionError("no transaction on the hook path")
+
+    monkeypatch.setattr(context.journal, "transaction", refused)
+    assert observe(api_client, CODE) is None  # the subagent's later writes need no transaction
+    monkeypatch.setattr(context.journal, "transaction", original)
+    main = CODE.replace(SESSION, OTHER)
+    assert observe(api_client, main, session_id=OTHER) == TOLD
+    assert observe(api_client, main, session_id=OTHER) is None
+    # a commit of the main session in a repository only its subagent journaled leaves the notice, no second record
+    event(api_client, draftpr.COMMIT, repo="o/sub", session_id=SESSION)
+    event(api_client, draftpr.COMMIT, repo="o/sub", session_id=OTHER)
+    assert observe(api_client, None, session_id=OTHER) == draftpr.INSTRUCTION.format(repo="o/sub")
+    assert len(bodies(context, draftpr.JOURNAL_KIND)) == 2
+    assert {(TASK, REPO), (TASK, "o/sub")} <= draftpr.settled(context)
 
 
 @pytest.mark.parametrize(

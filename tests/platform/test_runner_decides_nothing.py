@@ -172,7 +172,7 @@ ALLOWED: dict[str, str] = {
     "github/quota.py::ResponseCache.fallback": "whether only its age keeps a cached answer of GitHub from being fresh",
     "github/gitobj.py::tree_sha": "the entries of a Git tree in Git's order",
     "github/keeper_migrations.py::_id_renames": "the new migration files of a branch in their order",
-    "github/keeper_migrations.py::_numbered_renames": "the new migration files of a branch in their order",
+    "github/keeper_migrations.py::_renumbered": "the new migration files of a branch in their order",
     "github/merge_base.py::_exported": "the skipped files of a workspace export, listed by path",
     "github/merge_base.py::write_changes": "the written and deleted files of a prepared merge by path",
     "github/merge_base.py::write_import": "the directories and files of a prepared merge in path order",
@@ -204,6 +204,7 @@ ALLOWED: dict[str, str] = {
     "vm/lifecycle.py::VmManager._size_fallback": "the session VM a subagent passed over for its size",
     "workvm/firewall.py::check": "the missing firewall entries of the work VMs, listed in an error",
     "workvm/resources.py::choose": "the size of a work VM for a resource declaration",
+    "workvm/testrun.py::TestRuns.choose": "the size of a test run's VM for its resource declaration (ADR-390)",
     "workvm/sync.py::merge_from_vm": "the directories and files a work VM sync writes, parents first",
 }
 
