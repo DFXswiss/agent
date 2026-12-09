@@ -674,10 +674,13 @@ def _course_anew(
 
 def test_the_figure_of_the_course_is_the_one_of_the_headline() -> None:
     # every kind of row (other states, unverifiable, unread, unreadable, exhausted) at moments around its resets
-    for item in _many(80, 11):
+    for item in [*_many(80, 11), summary.file_row(entry("seat-a"))]:  # a token file: its own windows of Fable
         for at in (NOW, NOW + 3 * H, NOW + 30 * H, NOW + 9 * 24 * H):
-            for shown in (summary.for_fable([item], False)[0], summary.for_fable([item], True)[0]):
+            for fable in (False, True):
+                shown = summary.for_fable([item], fable)[0]
                 assert summary.part_free(shown, at) == summary._part(shown, at)[1]
+                # the course's figure of the row without the copy `for_fable` makes
+                assert summary.variant_free(item, at, fable) == summary.part_free(shown, at)
 
 
 @pytest.mark.parametrize("seed", range(4))

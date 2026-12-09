@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import faulthandler
+import gc
 import os
 import sys
 import time
@@ -10,6 +11,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from coverage import Coverage
 
 # A thread a test starts has ended with the test's teardown (HOT-15, E-19): the hooks of the class check.
 from tests.platform.threadcheck import pytest_fixture_setup, pytest_runtest_setup, pytest_runtest_teardown
@@ -100,6 +102,41 @@ def pytest_runtest_protocol(item: pytest.Item) -> Iterator[None]:
     finally:
         item.config.stash[BACKSTOP_AT] = 0.0
         faulthandler.cancel_dump_traceback_later()
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_call(item: pytest.Item) -> Iterator[None]:
+    """A test marked `timing` asserts wall-clock bounds, and coverage tracing slows the measured code several times
+    (CONTRIBUTING, "Tests marked `timing`"): its call runs without the tracer of `coverage run`, which goes on with the
+    next test. The legacy suite runs these tests in a step of their own instead (`test.yml`); the shards of
+    `platform-runner` run them in place, so a test file stays whole on its shard.
+
+    Its call also starts with the objects that the tests before it left in this worker frozen (`gc.freeze`): the
+    collector then scans only what the test itself makes, as a process of its own would, instead of the heap of
+    every earlier test of the worker (measured on 8 December: the summary of 200 subscriptions took 1.3-1.6 s in a
+    process of its own, 2.9 s in a worker of a whole shard)."""
+    timing = item.get_closest_marker("timing") is not None
+    tracer = untraced_timing(item)
+    if timing:
+        gc.collect()
+        gc.freeze()
+    try:
+        yield
+    finally:
+        if timing:
+            gc.unfreeze()
+        if tracer is not None:
+            tracer.start()
+
+
+def untraced_timing(item: pytest.Item) -> Coverage | None:
+    """The tracer of this process, stopped, when `item` is marked `timing` and runs under coverage; else None."""
+    if item.get_closest_marker("timing") is None:
+        return None
+    tracer = Coverage.current()
+    if tracer is not None:
+        tracer.stop()
+    return tracer
 
 
 @pytest.hookimpl(trylast=True)
