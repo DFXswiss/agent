@@ -38,11 +38,13 @@ export function mount(
   locale: 'en' | 'de' = 'en',
   browser: BrowserContext = emptyBrowser(t),
   prefs: Prefs = new Prefs(null),
+  extra: Readonly<Record<string, unknown>> = {},
 ): Mounted {
   const router = createMemoryRouter([...routes, { path: '*', element: <p data-testid="elsewhere">elsewhere</p> }], {
     initialEntries: [path],
   });
-  const app = { store: t.store, tasks: t.context, browser, prefs } as never;
+  // `extra`: further members of the app a screen calls (such as `activate`), as test doubles
+  const app = { store: t.store, tasks: t.context, browser, prefs, ...extra } as never;
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(locale)}>

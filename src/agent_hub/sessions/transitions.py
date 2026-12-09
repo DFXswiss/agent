@@ -99,6 +99,7 @@ SESSION_FAILURE_REASONS = frozenset(
         "local_unreachable",
         "local_session_removed",
         "device_short",
+        "skills_unavailable",
         "access_order_missing",
     }
 )

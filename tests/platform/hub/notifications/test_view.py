@@ -94,6 +94,13 @@ V4 = "6f1c1a52-3b5e-4c8f-9a0d-2d6c1e7b9f10"
         ("subscription.attention", "human_check:x:token_expired", None),
         ("subscription.attention", f"human_check:{ID}:", None),
         ("subscription.attention", "human_check", None),
+        # ADR-433: the settings.skills event the start used (or none) and the skill error
+        ("skills.failed", f"skills:{ID}:source_not_found", {"setting": ID, "error": "source_not_found"}),
+        ("skills.failed", "skills::settings_unreadable", {"setting": None, "error": "settings_unreadable"}),
+        ("skills.failed", f"other:{ID}:symlink", None),
+        ("skills.failed", "skills:x:symlink", None),
+        ("skills.failed", f"skills:{ID}:Symlink", None),
+        ("skills.failed", "skills", None),
         ("task.done", None, None),
     ],
 )
@@ -144,6 +151,8 @@ ORG_TARGET = {"kind": "org", "org": ORG}
         ("rotation.required", (ORG, None, None), None, {"kind": "members", "org": ORG}),
         ("device.needed", (ORG, WG, None), WG, {"kind": "devices", "org": ORG}),
         ("org.admitted", (ORG, None, None), ID, ORG_TARGET),
+        # the settings section of the row's organization, which the client makes active first (ADR-433)
+        ("skills.failed", (ORG, WG, TASK), "skills::symlink", {"kind": "org_skills", "org": ORG}),
     ],
 )
 def test_the_target_of_every_kind(

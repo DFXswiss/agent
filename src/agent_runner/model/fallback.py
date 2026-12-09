@@ -11,9 +11,11 @@ ADR-641 section 6 - the pause's `until` is then that week's release):
 
 1. **Same kind** - a session on a used-up operator file whose pool has another selectable file is left to its renewal
    (`model.gateways`, in place, the model stays);
-2. a **subagent session** (one turn) is never paused: without such a file it is stopped with `model_quota_exhausted`
-   (towards a hub without `model_fallback.api`: `model_access_unavailable`); its operation fails and the parent learns
-   it like any ended subagent;
+2. a **subagent session** is never paused and no longer stopped: its turn ends on the provider's refusal and the
+   platform continues it (`model.retry`, the same as a main session's turn); every run aligns its continuation with
+   its access (`retry.align`): while the access is used up it waits until the release, and once the access is free
+   again - released earlier, or the session moved to another file of the pool - it is due at once, so the
+   instruction goes on when capacity is back instead of failing and having to be started again;
 3. **other kind** - another access is allowed now (`model.access.decide`): the session is paused like a credit pause
    (guest `interrupt` when a turn runs, `suspend`; reason `model_switched`) and resumed at once; the resume resolves
    the access anew and, when a turn was interrupted, the session gets the switch sentence (`SWITCHED`);
@@ -31,7 +33,10 @@ running session); then the pause
 ends as soon as an access is allowed again (its `until` passed, a quota reading or a renewed file released one
 earlier, the owner's setting or the task's consent allows a DFX access). An interrupted session is resumed and gets
 the switch sentence (`SWITCHED`) when its access kind changed, else `AVAILABLE`; a session that was idle stays
-suspended until its next prompt, which is then delivered. **Credit first**: while the session's credit pause holds
+suspended until its next prompt, which is then delivered. A session that is idle because the provider's rate limit
+ended its turn (its continuation is due, `model.retry.waiting`) counts as interrupted: its work was not done, so it is
+continued as well - without this, the pause ended silently and the continuation, which waits for the pause, never
+came (tasks stopped for good on a `429` until a person wrote). **Credit first**: while the session's credit pause holds
 (`billing.pause.credit_holds`) nothing is continued here. **No flapping**: a running session is never moved back;
 the next resume or start resolves anew. A session whose access was withdrawn (an ended release, ADR-788 section 4)
 is always suspended first, also when its access is free again before this run: its gateway holds no credential, and
@@ -70,7 +75,7 @@ model becomes usable or the refusal's time (`model.limits.REFUSED_MODEL_S`) pass
 again). No tries limit and no `revocation.WAIT_S` here: each refusal marks one more file. The used-up check of step 1
 already looks only for files that serve the session's model.
 
-**The hub decides** (KONZEPT E-67, ADR-818 section 6): towards a hub that sends access orders (`model.orders.obeys`)
+**The hub decides** (KONZEPT E-69, ADR-818 section 6): towards a hub that sends access orders (`model.orders.obeys`)
 this step decides nothing. The occasion to pause a running session is its order - another access kind than it runs on,
 a wait, or no access (`model.ordered.away`) - and "an access is allowed now" is what the order says
 (`model.access.decide` answers from it): another kind is paused and resumed at once on the ordered access (sentence
@@ -111,6 +116,7 @@ from agent_runner.model import (
     orders,
     pauses,
     policy,
+    retry,
     revocation,
 )
 from agent_runner.model.access import Resolved, Wait
@@ -119,7 +125,6 @@ from agent_runner.prompts.resume import RESUMED, RETRY, desired_of, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.records import LocalSession, time_text
-from agent_runner.sessions.stop import stop_session
 from agent_runner.sync.outbox import order_lock
 
 TICK_S = 5.0
@@ -269,14 +274,15 @@ async def check(deliverer: Any, session: LocalSession) -> bool:
     env: SessionEnv = deliverer.env
     found: tuple[str, limits.Limit | None] | None
     found = await _ordered_away(env, session) if orders.obeys(env.desired) else await _used_up(env, session)
+    if session.depth > 0:
+        # step 2: the turn ends on the provider's refusal and is continued once its access is free (`model.retry`)
+        limit = None if found is None else found[1]
+        async with env.transaction() as conn:
+            await retry.align(conn, session.id, None if limit is None else limit.until)
+        return False
     if found is None:
         return False
     label, limit = found
-    if session.depth > 0:
-        reason = access.QUOTA if policy.api(env.desired) else access.UNAVAILABLE
-        await stop_session(env, session.id, reason=reason)
-        _line(env, f"model_subagent_stopped session_id={session.id}")
-        return False
     outcome = await access.decide(env, desired_of(env, session))
     if outcome is None:
         return False
@@ -286,11 +292,13 @@ async def check(deliverer: Any, session: LocalSession) -> bool:
             current = await records.get(conn, session.id)
             if current is None or current.state not in RUNNING:
                 return False
+            # a turn the provider's rate limit ended is interrupted work as well (`model.retry`)
+            interrupted = current.state == "working" or await retry.waiting(conn, session.id)
             await pauses.record(
                 conn,
                 session.id,
                 kind=pauses.WAIT if wait else pauses.SWITCH,
-                interrupted=current.state == "working",
+                interrupted=interrupted,
                 at=env.wall(),
                 until=outcome.until if isinstance(outcome, Wait) else None if limit is None else limit.until,
                 choice=outcome.choice if isinstance(outcome, Wait) else False,
@@ -358,6 +366,9 @@ async def _continue(deliverer: Any, session_id: str, pause: pauses.Pause) -> boo
             audit = acting.continued(
                 task_id=current.task_id, session_id=session_id, prompt_id=continued, actor_id=actor, cause=CAUSE
             )
+            async with env.transaction() as conn:
+                # the sentence continues a turn the rate limit ended as well: its retry is not handed over again
+                await retry.handed_over(conn, session_id, datetime.fromtimestamp(env.wall(), UTC))
             await _end(env, session_id, audit)
             return False
         await _end(env, session_id)
@@ -523,6 +534,9 @@ async def _renewed(deliverer: Any, session_id: str, refused: revocation.Refusal,
         except (GuestError, RunnerError) as exc:
             _line(env, f"model_continue_failed session_id={session_id} code={exc.code}")
             return True
+        async with env.transaction() as conn:
+            # a turn the rate limit ended as well is continued by this sentence: its retry is not handed over again
+            await retry.handed_over(conn, session_id, datetime.fromtimestamp(env.wall(), UTC))
     revocation.settle(env.context, session_id, continued=True)
     _line(
         env,

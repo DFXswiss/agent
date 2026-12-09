@@ -32,7 +32,9 @@ Executor:
    protected) - stops the rebase with `conflicts_unresolved` naming the commit and up to 20 paths; **nothing is
    moved** then (the objects created so far stay unreferenced). A commit whose change the new line already holds is
    dropped (as `git rebase` drops it). Otherwise the new tree (`POST /git/trees` with the
-   line's tree as `base_tree`; GitHub's SHA must equal the local one, `tree_mismatch`) and the commit (`POST
+   line's tree as `base_tree` and the merged texts inline, `commit.upload_tree`, ADR-809 section 2: one write whatever
+   their number, built again from blobs when GitHub builds another tree; GitHub's SHA must equal the local one,
+   `tree_mismatch`, before any commit is written) and the commit (`POST
    /git/commits`: the original message and author with its time, the committer identity at the time the pre-check
    fixed (`when`), signed like `github.commit` - so every attempt writes the same commits onto the same tip; a company
    account's GitHub App (`signing:"github"`, ADR-681 section 4) sends the message, tree and parent only, GitHub makes
@@ -59,7 +61,6 @@ be readable in the fork (forks share their network's objects at GitHub); a compa
 
 from __future__ import annotations
 
-import base64
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, cast
@@ -203,12 +204,14 @@ async def _merged(
     b: merge_base.Files,
     *,
     fmt: str = gitobj.SHA1,
-) -> tuple[merge_base.Files, list[str]]:
-    """The leaf entries of the replayed commit and the paths that conflict; a merged blob's SHA must be the one of the
-    repository's object format `fmt`, whatever length GitHub answers."""
+) -> tuple[merge_base.Files, list[str], dict[str, bytes]]:
+    """The leaf entries of the replayed commit, the paths that conflict and the merged texts by their blob SHA in the
+    repository's object format `fmt`; the texts are not written here: they go inline into the commit's tree
+    (`commit.upload_tree`, ADR-809 section 2)."""
     plan = merge3.merge_entries(o, a, b)
     conflicts = sorted(plan.conflicts)
     result = dict(plan.result)
+    texts: dict[str, bytes] = {}
     for path in plan.content:
         base, ours, theirs = await reads.blob(o.get(path)), await reads.blob(a[path]), await reads.blob(b[path])
         assert ours is not None  # content paths are regular files on both sides
@@ -220,16 +223,10 @@ async def _merged(
         if conflicted:
             conflicts.append(path)
             continue
-        answer = await reads.github.request(
-            "POST",
-            f"/repos/{reads.repo}/git/blobs",
-            body={"content": base64.b64encode(text).decode("ascii"), "encoding": "base64"},
-        )
-        sha = ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
-        if sha != gitobj.blob_sha(text, fmt):
-            raise OperationFailed("tree_mismatch", message="GitHub stored a blob with another SHA.")
+        sha = gitobj.blob_sha(text, fmt)
+        texts[sha] = text
         result[path] = (a[path][0], sha)
-    return result, sorted(set(conflicts))
+    return result, sorted(set(conflicts)), texts
 
 
 def _entries(old: merge_base.Files, new: merge_base.Files) -> list[dict[str, Any]]:
@@ -302,14 +299,12 @@ async def _replay(
     *,
     parent: str,
     tree: str,
-    entries: list[Any],
     before: Written | None = None,
-) -> tuple[str, str]:
-    """The tree and the signed commit of one replayed commit: `(commit_sha, tree_sha)`; a company account's App takes
-    the commit an earlier attempt wrote with the same parent, tree and message (`before`) instead of a new one."""
+) -> str:
+    """The signed commit of one replayed commit on its tree `tree` (written before, `commit.upload_tree`); a company
+    account's App takes the commit an earlier attempt wrote with the same parent, tree and message (`before`) instead
+    of a new one."""
     repo = str(ctx.params["repo"])
-    answer = await github.request("POST", f"/repos/{repo}/git/trees", body={"base_tree": tree, "tree": entries})
-    tree = ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
     found = ctx.data["commit"]
     message = item["commit"].get("message")
     if not isinstance(message, str):
@@ -317,10 +312,10 @@ async def _replay(
     if found["signing"] == commit.GITHUB_SIGNS:  # an App: GitHub makes the bot author and committer and signs
         again = (before or {}).get((parent, tree, message))
         if again is not None:  # GitHub's time makes every new commit another one: an earlier attempt's is reused
-            return again, tree
+            return again
         body: dict[str, Any] = {"message": message, "tree": tree, "parents": [parent]}
         answer = await github.request("POST", f"/repos/{repo}/git/commits", body=body)
-        return ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE), tree
+        return ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
     author = _author(item["commit"])
     committer = signing.Person(found["committer"]["name"], found["committer"]["email"], int(ctx.data["when"]))
     body = {
@@ -334,7 +329,7 @@ async def _replay(
         seed = await commit.signing_seed(ctx, found["signer"], found.get("account"))
         body["signature"] = signing.sign(seed, signing.commit_text(tree, [parent], author, committer, message))
     answer = await github.request("POST", f"/repos/{repo}/git/commits", body=body)
-    return ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE), tree
+    return ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
 
 
 def _conflict_message(sha: str, onto: str, paths: list[str]) -> str:
@@ -389,16 +384,22 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     for item in line:
         ancestor = await merge_base.tree_files(github, repo, item["parent"], fmt)
         theirs = await merge_base.tree_files(github, repo, item["sha"], fmt)
-        merged, conflicts = await _merged(reads, labels, ancestor, files, theirs, fmt=fmt)
+        merged, conflicts, texts = await _merged(reads, labels, ancestor, files, theirs, fmt=fmt)
         if conflicts:
             raise OperationFailed("conflicts_unresolved", message=_conflict_message(item["sha"], onto, conflicts))
         entries = _entries(files, merged)
         if not entries:
             continue  # its change is on the new base already (as git rebase drops it)
         expected = gitobj.build_tree(merged, fmt)
-        current, tree = await _replay(ctx, github, item, parent=current, tree=tree, entries=entries, before=before)
-        if tree != expected:
+
+        async def read(sha: str, texts: Mapping[str, bytes] = texts) -> bytes:
+            return texts[sha]
+
+        # the merged texts go inline into the tree: one write whatever their number (ADR-809 section 2)
+        if not await commit.upload_tree(github, repo, tree, entries, new=texts, read=read, tree_sha=expected):
             raise OperationFailed("tree_mismatch", message="GitHub built another tree than the rebase.")
+        tree = expected
+        current = await _replay(ctx, github, item, parent=current, tree=tree, before=before)
         files = merged
         written.append(current)
     if not written:

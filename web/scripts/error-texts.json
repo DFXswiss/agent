@@ -1595,6 +1595,18 @@
       "action": "Kürze den Inhalt und versuche es noch einmal."
     }
   },
+  "skills_unavailable": {
+    "en": {
+      "title": "Organization skills unavailable",
+      "body": "The skill source an admin named for this organization could not be read, pinned or checked, or the workgroup's VM runs a guest that is too old; the session did not start without the skills.",
+      "action": "Ask an admin to check the source in Organization → Organization skills, then retry the task; when the chat names guest_outdated, the workgroup's VM must first follow the newest golden."
+    },
+    "de": {
+      "title": "Skills der Organisation nicht verfügbar",
+      "body": "Die Skill-Quelle, die ein Admin für diese Organisation genannt hat, ließ sich nicht lesen, festlegen oder prüfen, oder die VM der Workgroup hat einen zu alten Guest; die Session ist nicht ohne die Skills gestartet.",
+      "action": "Bitte einen Admin, die Quelle unter Organisation → Skills der Organisation zu prüfen, und starte den Task dann noch einmal; nennt der Chat guest_outdated, muss die VM der Workgroup zuerst dem neuesten Golden folgen."
+    }
+  },
   "statement_invalid": {
     "en": {
       "title": "Sign-in statement invalid",

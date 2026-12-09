@@ -114,6 +114,8 @@ SPEC_SESSION_FAILURES = (
     " local_session_removed"
     # ADR-631 section 3 (contracts/changes/ADR-631.md): the device released the session so that its task moves
     " device_short"
+    # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md): the organization's skill set could not be used
+    " skills_unavailable"
     # ADR-818 section 7 (contracts/changes/ADR-818.md): a runner that obeys the access orders got none for the session
     " access_order_missing"
 )
@@ -139,6 +141,7 @@ SPEC_OUTBOX_AUDIT = (
     " ci.job"  # spec 16 section 18.1 (contracts/changes/CI-01.md)
     " session.pr_missing"  # the draft pull request before the code (contracts/changes/DRAFT-PR.md)
     " cloudflare.pages"  # ADR-524 section 6 (contracts/changes/CFP-01.md)
+    " session.skills"  # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -261,6 +264,8 @@ PWA_PUSH_AUDIT = "notification.push_subscribe notification.push_unsubscribe"
 DRAFT_PR_AUDIT = "session.pr_missing"
 ADR631_AUDIT = "task.moved ci.handover ci.handover_reported ci.handover_cancelled"
 """ADR-631 section 9 (contracts/changes/ADR-631.md): the hub moved a task off a device that was short of room."""
+# ADR-433 section 5 (contracts/changes/ORG-SKILLS.md): the organization's skill set of one start of a session
+ADR433_AUDIT = "session.skills"
 DEVICE_PAUSE_AUDIT = "device.pause device.resume"
 """ADR-075 addendum 11 (contracts/changes/DEVICE-PAUSE.md): a platform operator closed a device for new
 sessions or opened it again."""
@@ -283,7 +288,8 @@ SPEC_ATTENTION = {
         " device_failed"  # ADR-087
         " limit_reached"  # ADR-088
         " vm_set_aside"  # HOT-34
-        " quota_wait",  # 2026-12-01: no agent works while it waits (before: working)
+        " quota_wait"  # 2026-12-01: no agent works while it waits (before: working)
+        " skills_unavailable",  # ADR-433 section 5
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait"),  # HOT-52
     "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted
@@ -307,6 +313,7 @@ SPEC_EVENT_MATRIX = [
     ("whiteboard.edit", "wg", "user", "wg_write"),
     ("whiteboard.delete", "wg", "user", "wg_write"),
     ("settings.workgroup", "wg", "user", "wg_write"),
+    ("settings.skills", "org", "user", "org_admin"),  # ADR-433 section 1 (contracts/changes/ORG-SKILLS.md)
     # ADR-478 section 2 (contracts/changes/ADR-478.md)
     ("rules.org", "org", "user", "org_admin"),
     ("rules.workgroup", "wg", "user", "wg_write"),
@@ -347,7 +354,9 @@ SPEC_EVENT_KINDS = (
     "org.profile wg.profile member.profile member.name topic.profile device.profile task.meta task.agent_name prompt"
     " session.input"
     " whiteboard.entry"
-    " whiteboard.edit whiteboard.delete settings.workgroup support.info session.output session.tool session.hook"
+    " whiteboard.edit whiteboard.delete settings.workgroup"
+    " settings.skills"  # ADR-433 section 1
+    " support.info session.output session.tool session.hook"
     " session.file"
     " session.status session.error operation.params operation.result platform.read workvm.run"
     " workvm.state test.run browser.action browser.state mac.state"

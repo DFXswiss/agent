@@ -80,6 +80,11 @@ REQUEST = "request"
 GITHUB_SIGN_IN = "github_sign_in"
 GITHUB_OAUTH_APP = "github_oauth_app"
 PULL_STATUS = "pull_status"
+SUBSCRIPTION_LOGIN = "subscription_login"
+"""The purpose of `GET /v1/me/devices` for a Claude login: a device that announced `subscriptions` and not
+`LOGIN_CLI_MISSING` (`agent_hub.requests.purposes`)."""
+LOGIN_CLI_MISSING = "login.cli_missing"
+"""The feature of a device whose login program is missing (`agent_runner.sync.ws.LOGIN_CLI_MISSING`)."""
 SIGNING_OUTCOMES = ("registered", "scope_missing", "refused")
 PROGRESS_STAGES = frozenset(
     {
@@ -385,6 +390,51 @@ def choose_device(account: Account, device: str | None, purpose: str = REQUEST) 
     if found is None:
         raise PlatformError("no_device")
     return found
+
+
+def serving_device(
+    account: Account, device: str | None, purpose: str, *, assign: bool = False
+) -> tuple[str, Keys, list[str]]:
+    """The named device when it can serve `purpose`, else the one the hub prefers for it (the default workgroup
+    first, online only), with its keys from the verified logs and the purposes it `can` serve. With `assign` and
+    without any device one is assigned to the default workgroup first (as `choose_device`). Without one: `no_device`
+    with `reason` (`serving_reason`)."""
+    home = home_wg(account)
+    rows, preferred = for_purpose(account, purpose, wg=home)
+    if assign and device is None and not rows and home is not None:
+        print("agent-platform: no device yet; assigning one to the default workgroup", file=sys.stderr)
+        device_assign(account, home)
+        rows, preferred = for_purpose(account, purpose, wg=home)
+    able = {str(row.get("device_id")): row["can"] for row in rows}  # a list of texts (`for_purpose`)
+    chosen = preferred if device is None else uuid_argument(device)
+    serves = chosen is not None and purpose in able.get(chosen, [])
+    found = confirmed(account, chosen) if serves else None
+    if found is None:
+        raise PlatformError("no_device", reason=serving_reason(rows, purpose, device, chosen, serves=serves))
+    return found[0], found[1], able[found[0]]
+
+
+def serving_reason(
+    rows: list[dict[str, Any]], purpose: str, device: str | None, chosen: str | None, *, serves: bool
+) -> str:
+    """Why no device serves `purpose`: `device_not_assigned` (no device at all, or the verified logs do not confirm
+    the chosen one), `device_offline` (a device can serve it but none is online: the web's "no device"),
+    `login_cli_missing` (the named device, or without a name one of the devices, announced that its login program is
+    missing, `LOGIN_CLI_MISSING`: install it there as runner-installation.md §1 says) or `device_outdated` (no device
+    can serve it, or the named one cannot)."""
+    if serves or not rows:
+        return "device_not_assigned"
+    if device is None and any(purpose in row["can"] for row in rows):
+        return "device_offline"
+    named = [row for row in rows if device is None or str(row.get("device_id")) == chosen]
+    if any(LOGIN_CLI_MISSING in _features(row) for row in named):
+        return "login_cli_missing"
+    return "device_outdated"
+
+
+def _features(row: dict[str, Any]) -> list[str]:
+    found = row.get("features")
+    return [name for name in found if isinstance(name, str)] if isinstance(found, list) else []
 
 
 # --- requests ---

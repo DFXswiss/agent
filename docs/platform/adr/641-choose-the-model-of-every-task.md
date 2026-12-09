@@ -1,7 +1,7 @@
 # ADR-641: Choose the cloud model of every task freely, from one list of the platform
 
 Status: Accepted (2026-12-04); amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md)
-(2026-12-08, rule E-67): sections 2 and 6 - the hub resolves the access of a required model and checks the week of its
+(2026-12-08, rule E-69): sections 2 and 6 - the hub resolves the access of a required model and checks the week of its
 family; the runner carries the hub's order out
 
 - [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-56](../KONZEPT.md#e-56), [E-50](../KONZEPT.md#e-50), [E-30](../KONZEPT.md#e-30)
@@ -47,8 +47,9 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    `Desired.model_required` and resolves the access exactly as for a subagent that asked for a model: only accesses
    whose catalog allows the model, in the order of the person's access preference; no access that serves it fails the
    session `model_access_unavailable` (it is never run on another model), a used-up one makes it wait as before
-   (ADR-081 section 3). A subagent that names a `model_id` of its own keeps it (HOT-31); one that names none runs on the
-   task's model (its entry of the device state carries it; until it is listed, the parent's entry). (Amended by
+   (ADR-081 section 3). A subagent that names a `model_id` of its own keeps it (HOT-31) - at its start, at every resume
+   and when the startguard sets a stalled start up again (`prompts.resume.child_model`) -; one that names none runs on
+   the task's model (its entry of the device state carries it; until it is listed, the parent's entry). (Amended by
    [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) sections 1, 2 and 5, 2026-12-08: the hub resolves
    the access by these rules and names it in the access order of the session's entry; a child gets its order with
    the answer of its registration, so the parent's entry no longer stands in.)

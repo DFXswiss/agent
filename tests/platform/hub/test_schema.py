@@ -400,7 +400,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("draft_missing_since", TS),  # DRAFT-PR, migration 0066_pr_missing: the "no PR" mark of the session's task
         ("github_wait_until", TS),  # HOT-52, migration 0074 (ADR-370)
         ("github_wait_at", TS),
-        ("requested_model", T),  # ADR-818 section 5, migration 0099_access_orders: the model a subagent asked for
+        ("requested_model", T),  # ADR-818 section 5, migration 0101_access_orders: the model a subagent asked for
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -499,7 +499,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("received_at", TS),
         ("reported_by", U),
     ],
-    # the model access the hub decided for a session (ADR-818, migration 0097_access_decisions): its current order,
+    # the model access the hub decided for a session (ADR-818, migration 0099_access_decisions): its current order,
     # and the append-only log of the decisions with their candidates; IDs, keys, figures and times
     "session_access": [
         ("session_id", U),
@@ -529,7 +529,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("decided_at", TS),
     ],
     # what the runners observed of the model accesses and the limits the hub keeps from it (ADR-818 section 6,
-    # migration 0098_access_limits): IDs, access keys, status codes, model IDs and times
+    # migration 0100_access_limits): IDs, access keys, status codes, model IDs and times
     "access_observation": [
         ("id", U),
         ("session_id", U),
@@ -556,7 +556,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("session_id", U),
         ("device_id", U),
         ("created_at", TS),
-        ("reason", T),  # migration 0099_access_orders: the reason of a runner's refusal (`access_refused`)
+        ("reason", T),  # migration 0101_access_orders: the reason of a runner's refusal (`access_refused`)
     ],
     "vm": [
         ("id", T),
@@ -1338,7 +1338,8 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0087_agents_alongside
         ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
         ("task_pin", "user_id, task_id) WHERE (unpinned_at IS NULL"),  # one open pin, ADR-715, 0096_task_pins
-        ("access_decision", "session_id, seq"),  # one decision per order, ADR-818, 0097_access_decisions
+        ("hosted_orchestrator_task", "user_id"),  # ADR-763, migration 0097_hosted_orchestrator_one_per_user
+        ("access_decision", "session_id, seq"),  # one decision per order, ADR-818, 0099_access_decisions
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1401,11 +1402,11 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         # ADR-715, migration 0096_task_pins: the open pins of a person in an organization, and the pins of a task
         ("task_pin", "(user_id, org_id, pinned_at DESC) WHERE (unpinned_at IS NULL)"),
         ("task_pin", "(task_id)"),
-        # ADR-818, migration 0097_access_decisions: the placements on a subscription, and the decisions of an
+        # ADR-818, migration 0099_access_decisions: the placements on a subscription, and the decisions of an
         # organization by time
         ("session_access", "(key) WHERE ((key IS NOT NULL) AND applied)"),
         ("access_decision", "(org_id, decided_at)"),
-        # ADR-818 section 6, migration 0098_access_limits: the observations of an access (its streak), of a session
+        # ADR-818 section 6, migration 0100_access_limits: the observations of an access (its streak), of a session
         # (the limit of the untrusted guest) and of an organization; the limits of an access and of an organization
         ("access_observation", "(access_key, at) WHERE (access_key IS NOT NULL)"),
         ("access_observation", "(session_id, at)"),
@@ -1509,6 +1510,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "support.people",
                 "subscription.attention",
                 "task.reply",  # ADR-351
+                "skills.failed",  # ADR-433, migration 0098_skill_sets
             ],
         ),
         (
@@ -1629,11 +1631,11 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
             # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`); so is the log of
-            # the decisions of a session's model access (E-66; ADR-818 section 8, migration 0097_access_decisions)
+            # the decisions of a session's model access (E-66; ADR-818 section 8, migration 0099_access_decisions)
             assert granted == {"SELECT", "INSERT"}, table
         elif table in ("task_pin", "session_access", "access_limit"):
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
-            # session is replaced by its newest one, never deleted (ADR-818, migration 0097_access_decisions)
+            # session is replaced by its newest one, never deleted (ADR-818, migration 0099_access_decisions)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)

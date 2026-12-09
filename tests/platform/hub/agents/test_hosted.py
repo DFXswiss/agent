@@ -3,10 +3,11 @@
 profile `orchestrator` (audit `task.create` with `orchestrator`); a second one is refused (`orchestrator_unavailable`,
 `exists`), also when the first one is closed and under concurrent creations; `GET /v1/me/orchestrator` always names
 the same one, with its task, newest main session and that session's agent (with its last use), also when its task is
-closed, and closing it keeps it the user's one (a prompt reopens it); users who got several before keep them and see
-one; the profile never changes; the confirmation of its session pairing needs no pairing-tagged login (the browser
-session of the person suffices), every other pairing still does; a suspend keeps its orchestrator, stopped still
-revokes it. Attacks: another organization, an agent of the user, another user."""
+closed, and closing it keeps it the user's one (a prompt reopens it); the database holds one row per user (migration
+0097_hosted_orchestrator_one_per_user, `mark` answers a second one with `exists`); a user with a second one of the
+rollout keeps both and sees one; the profile never changes; the confirmation of its session pairing needs no
+pairing-tagged login (the browser session of the person suffices), every other pairing still does; a suspend keeps its
+orchestrator, stopped still revokes it. Attacks: another organization, an agent of the user, another user."""
 
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
@@ -80,8 +82,8 @@ def created(world: World, user: Actor, draft: OrgDraft) -> str:
 
 
 def earlier(world: World, user: Actor, draft: OrgDraft, number: int) -> str:
-    """One more hosted orchestrator of `user` as the hub of ADR-432 section 7 stored it before ADR-763 (a plain task of
-    the private organization with its row); its task."""
+    """A hosted orchestrator of `user` as the hub of ADR-432 section 7 stored it before ADR-763 (a plain task of the
+    private organization with its row); its task."""
     task, _session = insert_session(world.hub, draft, user, None)
     execute(
         world.hub,
@@ -93,6 +95,23 @@ def earlier(world: World, user: Actor, draft: OrgDraft, number: int) -> str:
     )
     world.hub.clock.advance(1)
     return task
+
+
+def rollout(world: World, user: Actor, draft: OrgDraft, device: Actor | None = None) -> tuple[str, str]:
+    """One more hosted orchestrator of `user` as the hub code before 0088_hosted_orchestrator_tasks stored it during a
+    rollout: only the table of 0053 names it (`hosted_rows`). `hub.hosted_orchestrator_task` holds at most one row per
+    user (0097_hosted_orchestrator_one_per_user), so this is the only way a user has two. Its task and session."""
+    task, session = insert_session(world.hub, draft, user, device)
+    execute(
+        world.hub,
+        "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)"
+        " ON CONFLICT (user_id) DO UPDATE SET task_id = EXCLUDED.task_id, created_at = EXCLUDED.created_at",
+        user.id,
+        task,
+        world.hub.clock(),
+    )
+    world.hub.clock.advance(1)
+    return task, session
 
 
 def me(actor: Actor) -> dict[str, Any]:
@@ -220,24 +239,66 @@ def test_concurrent_creations_yield_one(world: World) -> None:
     assert me(user)["orchestrator"]["task_id"] == stored[0]
 
 
-def test_users_with_several_from_before_keep_them_and_see_one(world: World) -> None:
-    """ADR-763 section 4: nothing of a user who got several before is closed or deleted; the hub names the newest whose
-    task is not closed, else the newest, and refuses one more."""
+def test_the_database_holds_one_row_per_user(world: World) -> None:
+    """Migration 0097_hosted_orchestrator_one_per_user: the unique index on `user_id` refuses a second row of a user,
+    whatever writes it, and `mark` - also without `check_new` before it - answers it with `409 orchestrator_unavailable`
+    (`exists`) and writes nothing, in neither table; another user's first one is recorded as before."""
     user = world.user()
     draft = world.private_org(user)
-    oldest = earlier(world, user, draft, 1)
-    middle = earlier(world, user, draft, 2)
-    newest = earlier(world, user, draft, 3)
-    assert me(user)["orchestrator"]["task_id"] == newest
-    assert [entry["task_id"] for entry in me(user)["orchestrators"]] == [newest]
+    first = created(world, user, draft)
+    second, _session = insert_session(world.hub, draft, user, None)
+    with (
+        world.hub.pool.connection() as connection,
+        connection.transaction(),
+        pytest.raises(HubError) as refused_mark,
+    ):
+        hosted.mark(connection, uuid.UUID(user.id), uuid.UUID(second), world.hub.clock())
+    assert (refused_mark.value.code, refused_mark.value.detail) == (
+        "orchestrator_unavailable",
+        {"reason": hosted.EXISTS},
+    )
+    assert rows(world.hub, "SELECT task_id::text FROM hub.hosted_orchestrator_task WHERE user_id = %s", user.id) == [
+        (first,)
+    ]
+    assert rows(world.hub, "SELECT task_id::text FROM hub.hosted_orchestrator WHERE user_id = %s", user.id) == [
+        (first,)
+    ]
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        execute(
+            world.hub,
+            "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, %s, 2)",
+            second,
+            user.id,
+            world.hub.clock(),
+        )
+    other = world.user()
+    theirs, _session = insert_session(world.hub, world.private_org(other), other, None)
+    with world.hub.pool.connection() as connection, connection.transaction():
+        hosted.mark(connection, uuid.UUID(other.id), uuid.UUID(theirs), world.hub.clock())
+    assert rows(world.hub, "SELECT task_id::text FROM hub.hosted_orchestrator_task WHERE user_id = %s", other.id) == [
+        (theirs,)
+    ]
+
+
+def test_a_user_with_a_second_one_of_the_rollout_keeps_both_and_sees_one(world: World) -> None:
+    """ADR-763 section 4: a user has two only when the second one is a row of the rollout that the table of 0053 alone
+    names (`hub.hosted_orchestrator_task` holds one per user); nothing is closed or deleted, the hub names the newest
+    whose task is not closed, else the newest, and refuses one more."""
+    user = world.user()
+    draft = world.private_org(user)
+    older = earlier(world, user, draft, 1)
+    newer, _session = rollout(world, user, draft)
+    assert me(user)["orchestrator"]["task_id"] == newer
+    assert [entry["task_id"] for entry in me(user)["orchestrators"]] == [newer]
     refused(create(user, body(draft, user)), 409, "orchestrator_unavailable", hosted.EXISTS)
-    assert user.browser.post(f"/v1/tasks/{newest}/close", json={}).status_code == 200
-    assert me(user)["orchestrator"]["task_id"] == middle  # the newest open one
-    for task in (oldest, middle):
-        assert user.browser.post(f"/v1/tasks/{task}/close", json={}).status_code == 200
+    assert user.browser.post(f"/v1/tasks/{newer}/close", json={}).status_code == 200
+    assert me(user)["orchestrator"]["task_id"] == older  # the newest open one
+    assert user.browser.post(f"/v1/tasks/{older}/close", json={}).status_code == 200
     every = me(user)
-    assert (every["orchestrator"]["task_id"], every["orchestrators"]) == (newest, [])  # all closed: the newest
-    assert rows(world.hub, "SELECT count(*) FROM hub.hosted_orchestrator_task WHERE user_id = %s", user.id) == [(3,)]
+    assert (every["orchestrator"]["task_id"], every["orchestrators"]) == (newer, [])  # all closed: the newest
+    assert rows(world.hub, "SELECT task_id::text FROM hub.hosted_orchestrator_task WHERE user_id = %s", user.id) == [
+        (older,)
+    ]
 
 
 def test_a_hosted_orchestrator_of_the_previous_hub_code_counts(world: World) -> None:
@@ -427,21 +488,14 @@ def test_the_hosted_agent_keeps_its_limit_after_a_newer_hosted_task(world: World
     """The limit comes from the profile of the agent's own task, which never changes, not from the rows of the hosted
     orchestrators (`hosted_rows.ROWS`), of which `hub.hosted_orchestrator` names the newest task: the agent of the
     closed task's session, still active while that session stops, keeps it. Since ADR-763 the hub creates no newer one
-    for the user (`exists`); the newer task is one the hub of ADR-432 section 7 created before."""
+    for the user (`exists`), and `hub.hosted_orchestrator_task` holds one row per user; the newer task is a row of the
+    rollout that only the table of 0053 names."""
     scene = hosted_scene(world, fleet)
     agent = orchestrator_of(scene)
     client = agent.client(scene.hub)
     assert client.post(f"/v1/tasks/{scene.task}/close", json={}).status_code == 200
     refused(create(scene.user, body(scene.draft, scene.user)), 409, "orchestrator_unavailable", hosted.EXISTS)
-    newer = earlier(world, scene.user, scene.draft, 2)
-    execute(
-        world.hub,
-        "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)"
-        " ON CONFLICT (user_id) DO UPDATE SET task_id = EXCLUDED.task_id, created_at = EXCLUDED.created_at",
-        scene.user.id,
-        newer,
-        world.hub.clock(),
-    )
+    newer, _session = rollout(world, scene.user, scene.draft)
     assert rows(world.hub, "SELECT task_id::text FROM hub.hosted_orchestrator") == [(newer,)]
     assert rows(world.hub, "SELECT state FROM hub.session WHERE id = %s", scene.session) == [("stopping",)]
     assert agent_row(scene.hub, agent.agent_id)["state"] == "active"  # type: ignore[index]
@@ -461,20 +515,14 @@ def test_the_hosted_agent_keeps_its_limit_after_a_newer_hosted_task(world: World
     assert other.client(plain.hub).delete("/v1/me/agents").status_code == 200
 
 
-def test_closing_one_of_several_from_before_leaves_the_others(world: World, fleet: Fleet) -> None:
-    """ADR-763 section 4: a user with two hosted orchestrators from before ADR-763 on the same device; closing the
-    newer one's task leaves the older one's agent active, and the older one, still open, becomes the one named."""
+def test_closing_one_of_two_leaves_the_other(world: World, fleet: Fleet) -> None:
+    """ADR-763 section 4: a user with two hosted orchestrators on the same device, the second one a row of the rollout
+    (`rollout`); closing the newer one's task leaves the older one's agent active, and the older one, still open,
+    becomes the one named."""
     scene = hosted_scene(world, fleet)
     agent = orchestrator_of(scene)
     world.hub.clock.advance(1)
-    second, second_session = insert_session(world.hub, scene.draft, scene.user, scene.device)
-    execute(
-        world.hub,
-        "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, %s, 2)",
-        second,
-        scene.user.id,
-        world.hub.clock(),
-    )
+    second, second_session = rollout(world, scene.user, scene.draft, scene.device)
     named = me(scene.user)["orchestrator"]
     assert (named["task_id"], named["session"]["session_id"], named["agent"]) == (second, second_session, None)
     response = scene.user.browser.post(f"/v1/tasks/{second}/close", json={})
