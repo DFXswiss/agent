@@ -100,7 +100,7 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/orchestrator/export"): ("", "pairing_id files"),
     ("POST", "/v1/sessions/{id}/orchestrator/import"): ("pairing_id files", ""),
     ("POST", "/v1/relay/{id}/answer"): ("status headers body error", ""),
-    ("GET", "/v1/metrics"): ("", "vm sessions"),
+    ("GET", "/v1/metrics"): ("", "vm sessions services"),  # services: optional, HOT-55 (#394)
     ("POST", "/v1/profile"): (
         "process mode seconds rate threads gil idle native subprocesses",
         "process mode pid format bytes sha256 data",
@@ -110,7 +110,8 @@ SPEC_GUEST = {
 SPEC_GUEST_TAR = {("POST", "/v1/sessions/{id}/files/export"), ("POST", "/v1/sessions/{id}/context/export")}
 # 03-api.md section 7.1, nested objects.
 SPEC_GUEST_NESTED = {
-    ("guest/sessions-create.request.json", "/properties/harness"): "context_markdown personal_rules",  # ADR-344
+    # ADR-344 (personal_rules), ADR-433 (skills)
+    ("guest/sessions-create.request.json", "/properties/harness"): "context_markdown personal_rules skills",
     ("guest/sessions-create.request.json", "/properties/model"): "access model_id env",
     ("guest/sessions-create.request.json", "/properties/initial_prompt"): "prompt_id text speaker",
     ("guest/sessions-create.request.json", "/properties/limits"): "memory_max cpu_quota tasks_max runtime_max_sec",

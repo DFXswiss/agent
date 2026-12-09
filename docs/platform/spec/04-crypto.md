@@ -186,6 +186,7 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 | `whiteboard.entry` / `whiteboard.edit` / `whiteboard.delete` (org level, `ref` = entry) | org | user | org admin |
 | `whiteboard.entry` / `.edit` / `.delete` (wg level: `task=""`; task level: `task` set) | wg | user | wg write |
 | `settings.workgroup` | wg | user | wg write |
+| `settings.skills` | org | user | org admin; header `wg`/`task` empty, `ref` = the organization or a workgroup (ADR-433; the hub requires a `ref`, the device refuses one that is neither in its verified log at `lh`) |
 | `rules.org` (`wg`, `task`, `session`, `ref` empty; the rules of the organization, ADR-478 §2) | org | user | org admin |
 | `rules.workgroup` (`wg` = `scope_id`; `task`, `session`, `ref` empty; the rules of the workgroup, ADR-478 §2) | wg | user | wg write |
 | `task.meta` | wg | user or device | user: wg write; device: assigned to wg (only as result of `task.set_title`, or of `person.request` for the task it captures, ADR-351); at the hub also: `task` names a task of the event's workgroup, for a task created in the same request the workgroup it is created in, while no stored event of another workgroup names that task ID (`header_invalid`) |

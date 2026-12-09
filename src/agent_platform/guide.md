@@ -457,7 +457,7 @@ Saved views keep the dashboard's filters, columns and sort on the hub (private, 
 ```sh
 agent-platform task view save --org <org_id> --name "Security" --shared --topic <topic_id> --sort number:asc
 # --columns number,title,status,urgency,assignee,topic,github_org,github_repo,labels,workgroup,created,activity
-# or field:<field_id>; --mode list|table, --width <column>=<pixels>, the filters of task overview (--wg and --label
+# or field:<field_id>; --mode list|table|board, --width <column>=<pixels>, the filters of task overview (--wg and --label
 # repeatable, --filter-org), --field-filter "Severity=3..7" (also from..to, option;option, yes|no|empty, a text),
 # --search <text> (stored as filters.search: the view's one title filter, the web's search field and title column
 # alike; an older view's title filter is read as the search when it has none), --not-unique, --number-range 10:250, --created 2026-01-01: and --activity :2026-11-30 (either
@@ -533,7 +533,7 @@ agent-platform session mac --session <session_id>             # its dedicated Ma
 agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
 agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --seconds 30  # py-spy (operators)
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)
-agent-platform device pause --device <device_id> --reason "maintenance"  # no new sessions there; running ones go on (operators)
+agent-platform device pause --device <device_id> --reason "hardware maintenance"  # no new sessions there; running ones go on (operators)
 agent-platform device resume --device <device_id>             # the device takes new sessions again (operators)
 agent-platform window install                    # this Mac: "DFX Cloud Task" on the desktop, the web's tmux button
 agent-platform window new                        # a new task on the platform; its Claude Code opens in this terminal
@@ -894,6 +894,24 @@ them to `~/.claude/rules/agent-dfx-swiss.md` (or `$CLAUDE_CONFIG_DIR/rules/`), w
 every session on this computer. `rules set` and `rules clear` update that file at once, `claude watch` every round.
 A running session keeps the rules it started with.
 
+**Organization skills**
+
+```sh
+agent-platform org skills show --org <org_id> [--wg <wg_id>]     # the source a session uses and the newest starts
+agent-platform org skills set --org <org_id> [--wg <wg_id>] --repo example-org/team-skills --ref main --manifest skills.json
+agent-platform org skills clear --org <org_id> [--wg <wg_id>]    # admins; --wg removes only that workgroup's override
+```
+
+Organization skills (ADR-433, rule E-68): an admin names a GitHub repository of the team's Claude Code skills, a branch
+or a full commit SHA and the path of its manifest `{"version": 1, "skills": ["<dir>", ...]}`; `--wg` sets an override
+for one workgroup. There is no default: without a setting no session gets skills. Every session of the organization -
+main session, subagent, a session started again - pins the source to a commit at its start, with the task owner's own
+GitHub connection, and gets the listed skills read-only in its skills directory; only the listed directories are read,
+each with a `SKILL.md` whose frontmatter has exactly `name` and `description` and whose text copies no line only the
+platform writes (the sender line, a session or ping notice). The session's chat and the org audit
+(`session.skills`) name the commit; a source that cannot be read fails the session `skills_unavailable` and notifies
+the admins - a session never starts without the skills. `show` lists the newest starts with their commit or error.
+
 **Mailboxes**
 
 ```sh
@@ -980,7 +998,7 @@ endpoint allows is `limit_exceeded` until 00:00 UTC; a switched-off endpoint (pr
 **Cloudflare Pages**
 
 ```sh
-printf '%s' "$CLOUDFLARE_API_TOKEN" | agent-platform credentials set-cloudflare-pages --account <account id> --project <name> --release <wg_id>
+printf '%s' "$CLOUDFLARE_API_TOKEN" | agent-platform credentials set-cloudflare-pages --account <account id> --project <project> --release <wg_id>
 ```
 
 The API token of a Cloudflare account for Pages deployments (ADR-524): a token with only the permission "Cloudflare
@@ -1304,8 +1322,7 @@ session that started it, each with its short ID, model, start time and how many 
 sessions per model. No content of a session is part of it. A pin puts a task first, for you on every device.
 
 ```sh
-agent-platform session starts --org <org_id>                         # the tree of the organization
-agent-platform session starts --org <org_id> --task <task_id>        # the tree of one task
+agent-platform session starts --org <org_id> [--task <task_id>]      # the tree of the organization, or of one task
 agent-platform task pin --task <task_id>                             # first in your tree, in every browser too
 agent-platform task unpin --task <task_id>
 ```

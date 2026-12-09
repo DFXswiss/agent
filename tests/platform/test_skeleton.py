@@ -127,6 +127,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "selfcheck",
         "session_api",
         "sessions",
+        "skills",
         "startguard",
         "store",
         "subagents",

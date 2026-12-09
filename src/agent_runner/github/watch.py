@@ -121,7 +121,7 @@ from agent_runner.crypto import context as crypto
 from agent_runner.crypto import prnotice
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.errors import RunnerError
-from agent_runner.github import keeper, merge_base, ops, pulls, quota, snapshot
+from agent_runner.github import keeper, merge_base, ops, pullbatch, pulls, quota, snapshot
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.operations.extensions import CheckFailed, OperationFailed
@@ -164,7 +164,7 @@ class Link:
     """`k_notice` of the link's workgroup epoch (the AEAD key of a sealed notice)."""
     mac: bytes
     """`k_conflict` of the link's workgroup epoch (the HMAC key of the conflict key)."""
-    local: bool = False
+    local_only: bool = False
     """A pull request the task works on without a link of its own (step 1a): told to a live session only, never
     reported to the hub."""
     state: str | None = None
@@ -236,7 +236,7 @@ def extra(context: Any, local: list[keeper.Candidate]) -> list[keeper.Candidate]
     kept = memory(context)
     found: list[keeper.Candidate] = []
     for link in kept.links:
-        if link.local or link.candidate_key in known:
+        if link.local_only or link.candidate_key in known:
             continue
         known.add(link.candidate_key)
         found.append(keeper.Candidate(link.session_id, link.repo, link.number, kept.forks.get(link.candidate_key, "")))
@@ -360,7 +360,7 @@ async def local_links(env: SessionEnv, assigned: list[Link]) -> list[Link]:
                 None,
                 prnotice.notice_key(workgroup_key),
                 prnotice.conflict_mac_key(workgroup_key),
-                local=True,
+                local_only=True,
             )
         )
     return found
@@ -725,7 +725,7 @@ def _watch_tells(link: Link, session: LocalSession, actor: str | None) -> bool:
     not tell - of a pull request the task only continues (the keeper does not watch it, step 1a), or without a person
     of its last turn who still writes in the workgroup (`actor` None: the keeper skips such a session, `no_actor` or
     `actor_gone`); the keeper tells every other session."""
-    active = session.state in keeper.ACTIVE and (link.local or actor is None)
+    active = session.state in keeper.ACTIVE and (link.local_only or actor is None)
     return session.state in HELD | ENDED or active
 
 
@@ -895,7 +895,7 @@ async def _deliver(
         # follows (step 4), or by a notice the hub relays for it (step 6)
         return
     if session.state in ENDED:
-        if not link.local:  # a local link has no row at the hub, which cannot keep its notice (step 1a)
+        if not link.local_only:  # a local link has no row at the hub, which cannot keep its notice (step 1a)
             found.notice = await _sealed(
                 env,
                 client,
@@ -1143,7 +1143,7 @@ async def _one(deliverer: Any, link: Link, notice: dict[str, Any] | None = None)
         _line(env, f"skipped session_id={link.session_id} reason=github_{getattr(exc, 'kind', 'check')}")
     except Exception as exc:  # any other failure: this link only, the others go on
         _line(env, f"failed session_id={link.session_id} error={type(exc).__name__}")
-    if link.local:
+    if link.local_only:
         return None
     return _item(link, found or Found(CHECKING), link.session_id)
 
@@ -1198,10 +1198,14 @@ async def run_once(deliverer: Any) -> int:
     async def bounded(link: Link) -> dict[str, Any] | None:
         async with gate:
             return await _one(
-                deliverer, link, None if link.local else relayable.get((link.wg_id, link.epoch, link.tag))
+                deliverer, link, None if link.local_only else relayable.get((link.wg_id, link.epoch, link.tag))
             )
 
-    items = [item for item in await asyncio.gather(*(bounded(link) for link in links)) if item is not None]
+    batch = pullbatch.Batch()  # one GraphQL query per repository and key for the round's reads (ADR-809 section 3)
+    for link in links:
+        batch.want(link.repo, link.number)
+    with pullbatch.running(batch):
+        items = [item for item in await asyncio.gather(*(bounded(link) for link in links)) if item is not None]
     items += [item for item in map(_unread, unopened) if item is not None]
     if items:
         await report(deliverer, items)

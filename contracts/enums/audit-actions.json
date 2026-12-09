@@ -1114,6 +1114,10 @@
       "group": "session"
     },
     {
+      "action": "session.skills",
+      "group": "session"
+    },
+    {
       "action": "session.continued",
       "group": "session"
     },

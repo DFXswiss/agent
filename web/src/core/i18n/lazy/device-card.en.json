@@ -1,0 +1,13 @@
+{
+  "reserve": "{installed} GiB installed; the bar counts the memory above the reserve the system keeps for itself",
+  "disk": "{used} of {total} disk space in use",
+  "network.rate": "Network: ↓ {rx} ↑ {tx}",
+  "network.total": "Network: ↓ {rx} ↑ {tx} in total",
+  "uptime": "Running for {value}",
+  "pool": "Prepared VMs: {count}",
+  "sync-fatal": "Synchronisation stopped",
+  "vms": "VMs of your workgroups ({count})",
+  "sessions-of": "Sessions ({count} of {limit})",
+  "monitoring-link": "The devices with their measured values, VMs, sessions and charts: Devices",
+  "calm": "No warnings: no device is short of capacity and no VM has a memory alarm."
+}

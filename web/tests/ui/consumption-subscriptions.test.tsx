@@ -160,7 +160,7 @@ describe('the subscriptions of every session', () => {
         undefined,
       ),
     );
-    // ADR-703: also one the list does not hold (cut by its bound, or no longer shared); ADR-103 section 3: the owner's
+    // ADR-703: also one the list does not hold (no longer shared); ADR-103 section 3: the owner's
     await waitFor(() => expect(line(MAIN)).toHaveTextContent(`Shared subscription (ID: ${OTHER})`));
     expect(line(MAIN)).toHaveTextContent('Subscription of');
     expect(line(MAIN)).not.toHaveTextContent(PRIMARY);

@@ -43,6 +43,9 @@ function useTime(): (at: string) => string {
 /** Where an agent runs: `platform` for an orchestrator in a session on DFX hardware, else `local`. */
 const kindOf = (entry: AgentEntry): 'local' | 'platform' => (entry.sessionId === null ? 'local' : 'platform');
 
+/** The text of each kind (the key of `local` is `kind.computer`: a key ending in `.local` reads as a host name). */
+const KIND_TEXT = { local: 'agents.kind.computer', platform: 'agents.kind.platform' } as const;
+
 function Item({ entry, onDisconnect }: { readonly entry: AgentEntry; readonly onDisconnect: () => void }) {
   const { t } = useI18n();
   const time = useTime();
@@ -60,7 +63,7 @@ function Item({ entry, onDisconnect }: { readonly entry: AgentEntry; readonly on
           {entry.label === null ? t('agents.unknown') : entry.label.name}
         </span>
         <span className="text-sm text-gray-700" data-testid="agents.item.kind">
-          {t(`agents.kind.${kind}`)}
+          {t(KIND_TEXT[kind])}
         </span>
         {entry.label !== null && (
           <span className="break-words" data-testid="agents.item.host">

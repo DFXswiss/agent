@@ -16,13 +16,16 @@ interface Allowed {
 
 /** Lists with a fixed small bound. */
 const ALLOWED: Readonly<Record<string, Allowed>> = {
-  'src/ui/responsive/BottomNav.tsx': { count: 2, reason: 'navigation entries of the registry (a handful)' },
+  'src/ui/responsive/BottomNav.tsx': { count: 1, reason: 'fixed bottom navigation entries (five)' },
   'src/ui/responsive/Workgroups.tsx': { count: 1, reason: 'workgroups of the org in the phone menu (navigation)' },
   'src/ui/responsive/ToggleGroup.tsx': {
     count: 1,
-    reason: 'the choices of one segmented switch (a handful, closed lists of its callers: groupings, view modes)',
+    reason:
+      'the choices of one segmented switch (a handful, closed lists of its callers: groupings, view modes, board ' +
+      'columns)',
   },
   'src/ui/shell/Nav.tsx': { count: 1, reason: 'navigation entries of the registry (a handful)' },
+  'src/ui/shell/MoreNav.tsx': { count: 1, reason: 'remaining navigation entries of the registry (a handful)' },
   'src/ui/shell/CategoryNav.tsx': { count: 1, reason: 'the pages of one category of the navigation (a handful)' },
   'src/ui/shell/Header.tsx': { count: 1, reason: 'header items of the registry (a handful)' },
   'src/ui/shell/header/org-switcher.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
@@ -40,6 +43,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the three consents of a new account and the organisations the user belongs to (a handful)',
   },
   'src/ui/settings/SettingsScreen.tsx': { count: 1, reason: 'settings sections of the registry (a handful)' },
+  'src/ui/settings/sections/org-skills/index.tsx': {
+    count: 3,
+    reason:
+      'the workgroups of the organization with their skill source and as choices of the form (a handful) and the three' +
+      ' fields of a source (ADR-433)',
+  },
   'src/ui/screens/task/Tabs.tsx': { count: 1, reason: 'task tabs of the registry (a handful)' },
   'src/ui/task-tabs/ci/CiTab.tsx': {
     count: 1,
@@ -231,10 +240,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'native <option>s of the devices assigned to one workgroup (administrative assignments, as GET ' +
       '/v1/workgroups/{wg}) and of the live VMs of one device (bounded by its VM limit)',
   },
-  'src/ui/screens/devices/DevicesScreen.tsx': {
+  'src/ui/screens/devices/DeviceCard.tsx': {
     count: 2,
     reason:
-      "the capacity details of one device (closed list of fields) and its live VMs (bounded by the device's VM limit)",
+      'the capacity details of one device (closed list of fields) and its measured facts (network, uptime, prepared ' +
+      'VMs: at most three)',
   },
   'src/ui/browser/BrowserTab.tsx': {
     count: 2,
@@ -399,21 +409,22 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 5,
     reason:
       'native <option>s of the dashboard filters: the four situations (closed list), the organizations of the user, ' +
-      'the readable workgroups and the orders (closed list) – the labels are a Picker (LabelFilter), the two modes ' +
-      'of the view switch a ToggleGroup –, and the active filters of the table in the list (at most one per column: the twelve ' +
-      'built-ins and the fields of one topic, at most 50)',
+      'the readable workgroups and the orders (closed list) – the labels are a Picker (LabelFilter), the three modes ' +
+      'of the view switch a ToggleGroup –, and the active filters of the table in the list (at most one per column: ' +
+      'the twelve built-ins and the fields of one topic, at most 50)',
   },
   'src/ui/screens/tasks/TaskCounters.tsx': {
     count: 1,
-    reason: 'the counter buttons: the three statuses and the four urgencies (fixed sets)',
+    reason: 'the counter buttons: the nine situations, three statuses and four urgencies (fixed sets)',
   },
   'src/ui/screens/tasks/TaskTable.tsx': {
-    count: 3,
+    count: 5,
     reason:
       'the task states (closed list), and the grouped list of the dashboard (ADR-455 section 5a): the groups and ' +
       'their rows: every loaded row counted, a sliding window of MAX_ROWS (200) of them rendered at a time ' +
       '(RowWindow.tsx: "Previous 200" and "Next 200", a collapsed group none); "Load more" pages as the windowed list ' +
-      'does',
+      'does; the four fixed board columns and the board cards from ' +
+      'the shared WindowedList window (at most MAX_ROWS)',
   },
   'src/ui/screens/audit/AuditView.tsx': {
     count: 4,
@@ -481,10 +492,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/subscriptions/ProviderList.tsx': {
     count: 5,
     reason:
-      "the user's own subscriptions (at most 200, subscriptions-list.response.json) and the ones of other owners the " +
-      "user's sessions may use (the operator's pool and the organizations' shares, at most 100 per answer, " +
-      'MAX_SHARED of the hub; ADR-703), one list per organization they are usable through and the pool (together ' +
-      'at most those 100, ADR-754), by provider (a closed set) within a category of the page, the two categories ' +
+      "the user's own subscriptions (at most 200, subscriptions-list.response.json), the groups of the ones of other " +
+      "owners the user's sessions may use - one per organization of the user they are usable through and the pool " +
+      '(a handful, ADR-754), each group itself a WindowedList, as the hub cuts none (ADR-788) -, by provider (a ' +
+      'closed set) within a category of the page, the two categories ' +
       'of the page (DFX Workspace, View only), and the counted windows of one subscription (5 hours and week, or the ' +
       'week of Fable: at most 3)',
   },

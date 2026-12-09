@@ -42,6 +42,9 @@ export const LIST_IDS = [
   'wg-settings.logs',
   // who started whom (ADR-715): the start tree of the sessions of an organization
   'starts.tree',
+  // the subscriptions of other owners the sessions of the user may use, one list per group of "My subscriptions":
+  // every one, never cut (ADR-788 section 2 l)
+  'subscriptions.shared',
 ] as const;
 
 export type ListId = (typeof LIST_IDS)[number];
