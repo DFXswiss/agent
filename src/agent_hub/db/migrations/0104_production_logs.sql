@@ -1,4 +1,4 @@
--- 0103_production_logs: production logs (Loki) for platform sessions through the hub (ADR-775; 02-data-model.md
+-- 0104_production_logs: production logs (Loki) for platform sessions through the hub (ADR-775; 02-data-model.md
 -- section 2.7).
 --
 -- `logs_release` names the workgroups whose sessions may query the production logs with the hub's own read login
