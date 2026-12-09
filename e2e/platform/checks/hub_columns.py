@@ -250,7 +250,7 @@ session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:c
 session_transition: tasks | session_id:uuid seq:number state:code reason:code at:time received_at:time
   reported_by:uuid
 session_access: tasks | session_id:uuid seq:number kind:code source:code key:code wait:json cause:json applied:flag
-  decided_at:time
+  decided_at:time placed_at:time
 access_decision: tasks | id:uuid session_id:uuid seq:number org_id:uuid device_id:uuid trigger:code kind:code
   source:code chosen:code wait:json reason:code candidates:json applied:flag decided_at:time
 access_observation: tasks | id:uuid session_id:uuid seq:number org_id:uuid device_id:uuid access_key:code
