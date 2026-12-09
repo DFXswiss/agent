@@ -13,6 +13,7 @@ rendered and diffed into FILE (`git diff --binary`, applied with `git apply`), t
 
 - `grafana/provisioning/dashboards/json/Agent platform/agent-platform-{devices,vms,sessions}.json` (new),
 - `grafana/provisioning/alerting/agent-platform.yaml` (new, device placeholder rendered),
+- `grafana/provisioning/alerting/ci-queue.yaml` (new, ADR-817: the GitHub Actions queue and the platform CI's checks),
 - `grafana/provisioning/alerting/fleet-host-memory.yaml`: a device missing in the selector of
   `fleet-host-memory-absent` is added to the selector and gets its own zero fallback,
 - `dashboard-inventory.toml`: a device without a `[[servers]]` tile gets `inventory-tile.toml` and an entry in
@@ -38,6 +39,7 @@ from pathlib import Path
 from agent_monitoring.assets import (
     ALERT_FILE,
     ASSETS,
+    CI_ALERT_FILE,
     DASHBOARD_DIR,
     DASHBOARD_FOLDER,
     DASHBOARD_UIDS,
@@ -166,6 +168,7 @@ def render(infra: Path, devices: Sequence[str], runner_dir: str) -> list[str]:
         shutil.copyfile(DASHBOARD_DIR / f"{uid}.json", folder / f"{uid}.json")
     alerting = provisioning / "alerting"
     _edit(alerting / ALERT_FILE.name, render_devices(ALERT_FILE.read_text(encoding="utf-8"), list(devices)))
+    shutil.copyfile(CI_ALERT_FILE, alerting / CI_ALERT_FILE.name)
     memory = alerting / "fleet-host-memory.yaml"
     inventory = stack / "dashboard-inventory.toml"
     notes = []

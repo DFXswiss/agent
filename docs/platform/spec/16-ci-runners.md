@@ -36,7 +36,8 @@ not repeated here).
 - Public repositories documented with self-hosted CI in [OPS] include `DFXswiss/backend` and `DFXswiss/realunit-app`
   (where the golden tests of the latter run today is open, §8.5, D-17); their current runners and fork-PR settings are
   part of the stage 0 inventory ([OPS]). `DFXswiss/agent` itself uses GitHub-hosted runners only
-  (`.github/workflows/platform-runner.yml:17,32-33,68`).
+  (`.github/workflows/platform-runner.yml:17,32-33,68`); [ADR-817](../adr/817-ci-never-queues-for-hours.md) builds,
+  switched off, the delegation of its pull requests' suites to the platform CI of section 18 (no self-hosted runner).
 - GitHub-hosted jobs stay as they are; moving them is not part of E-34.
 
 ### 1.2 Job classes
@@ -1491,6 +1492,13 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that
    stops answering (`error`, `vm_lost`). Always: the output is kept as an encrypted log of the task (`Capturer`, like a
    work VM job's log, its `ref` the job ID), the counts of the summary line are read (`testrun.summarize`) and the VM is deleted (`ci_ended`).
+   Since [ADR-817](../adr/817-ci-never-queues-for-hours.md) the controller names the head with every `check`
+   (repository, pull request number, head SHA, base branch) and the runner gives the command these, checked, as
+   `AGENT_CI_REPOSITORY`, `AGENT_CI_PULL_REQUEST`, `AGENT_CI_HEAD_SHA` and `AGENT_CI_BASE_REF` - names and numbers, no
+   credential - so a command can fetch the history the archive leaves out; and when room is short the controller
+   starts the checks of release pull requests first, then those of a repair of the target branch (title "Unblocks
+   develop" or label `unblocks-develop`), then the rest, each rank in the order the Review 1 comments were found;
+   once a check finds no room, no check of a later head starts in that tick (no smaller check overtakes a larger one).
    A second `check` with the same key (repository, pull request, head, digest of the definition, name) joins the
    first: a restarted controller does not start a check twice, and a changed definition never joins an earlier check.
    A check the controller cancelled as `superseded` is not joined: when its head or the base's definition comes back,
@@ -1587,7 +1595,8 @@ former pattern covers it); a newer runner and a newer hub refuse the rows of an 
 `agent_ci_heads_refused_total{reason}`, `agent_ci_definitions_invalid_total`, `agent_ci_checks_deferred_total`,
 `agent_ci_checks_held_total`, `agent_ci_checks_ended_total{state}`, `agent_ci_check_failures_total{stage}`,
 `agent_ci_github_errors_total{call}`, `agent_ci_release_pulls_total{outcome}` (§18.2), `agent_ci_checks_running`,
-`agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_poll_age_seconds`, pickup and check duration
+`agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_oldest_room_wait_seconds` (ADR-817: only checks whose
+Review 1 comment was found), `agent_ci_poll_age_seconds`, pickup and check duration
 sums. Labels are closed codes only.
 
 Tests: `tests/platform/runner/ci/` against the GitHub double `agent_doubles.ci.github` (installation tokens, open pull
