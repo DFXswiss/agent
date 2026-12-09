@@ -164,8 +164,9 @@ def _read_states(records: Sequence[Record], pull: Pull) -> list[str]:
 
 def _pushed(records: Sequence[Record]) -> datetime | None:
     """When the task's newest push or rebase finished."""
-    return max((record.updated_at for record in records if record.type in PUSHES and record.state == "succeeded"),
-               default=None)
+    return max(
+        (record.updated_at for record in records if record.type in PUSHES and record.state == "succeeded"), default=None
+    )
 
 
 def _usable(reads: Sequence[Read], pushed: datetime | None) -> Read | None:
@@ -187,8 +188,13 @@ def _runs(records: Sequence[Record], pull: Pull, epoch: datetime) -> list[Run]:
             continue
         child = (record.result or {}).get("session_id")
         found.append(
-            Run(int(match[1]), match[4], child if isinstance(child, str) else None, record.state in FAILED,
-                record.created_at)
+            Run(
+                int(match[1]),
+                match[4],
+                child if isinstance(child, str) else None,
+                record.state in FAILED,
+                record.created_at,
+            )
         )
     return found
 
@@ -236,8 +242,9 @@ class _Pass:
 
     # -- outcomes
 
-    def go(self, step: str, requests: Sequence[Request], *, wake: bool = False, every: float = POLL, **changes: int
-           ) -> Step:
+    def go(
+        self, step: str, requests: Sequence[Request], *, wake: bool = False, every: float = POLL, **changes: int
+    ) -> Step:
         return Step(step, {**self.counters, **changes}, every, tuple(requests), wake)
 
     def stay(self, step: str, *extra: Request) -> Step:
@@ -246,8 +253,9 @@ class _Pass:
 
     def ask(self, reason: str, *before: Request) -> Step:
         question = QUESTION.format(repo=self.pull.repo, number=self.pull.number, reason=REASONS[reason])
-        return self.go(ASKED, (*before, (ASK, {"question": question}), self.read_op()), every=CLOSED_POLL,
-                       since=self.now)
+        return self.go(
+            ASKED, (*before, (ASK, {"question": question}), self.read_op()), every=CLOSED_POLL, since=self.now
+        )
 
     def start_run(self, run: int, head: str, *before: Request, retries: int = 0) -> Step:
         params = {
@@ -374,8 +382,9 @@ class _Pass:
             outcome = self.verdict(found, head)
             if outcome is None:  # the run goes on (a restart, or the verdict is not read yet)
                 waiting_since = int(found.at.timestamp())
-                return self.go(REVIEW_1 if run == 1 else REVIEW_2, (self.read_op(), self.reviews_op()),
-                               since=waiting_since)
+                return self.go(
+                    REVIEW_1 if run == 1 else REVIEW_2, (self.read_op(), self.reviews_op()), since=waiting_since
+                )
             if outcome == "rejected":  # the session was woken for it and ended its turn without a push
                 return self.go(FIXING, (self.read_op(),), since=self.now)
         if step == DONE:

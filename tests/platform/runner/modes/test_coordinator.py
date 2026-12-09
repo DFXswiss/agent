@@ -71,8 +71,13 @@ def read(
 
 def run(n: int, at: datetime, head: str = HEAD, child: str | None = CHILD1, *, state: str = "succeeded") -> Record:
     purpose = c.PURPOSE.format(run=n, repo=REPO, number=NUMBER, short=head[: c.SHORT])
-    return record(c.START_RUN, {"purpose": purpose, "prompt": "p"}, None if child is None else {"session_id": child},
-                  at, state=state)
+    return record(
+        c.START_RUN,
+        {"purpose": purpose, "prompt": "p"},
+        None if child is None else {"session_id": child},
+        at,
+        state=state,
+    )
 
 
 def reviews(at: datetime, *verdicts: tuple[str, str, str], number: int = NUMBER) -> Record:
@@ -92,8 +97,9 @@ def reviews(at: datetime, *verdicts: tuple[str, str, str], number: int = NUMBER)
 
 
 def push(finished: datetime, op_type: str = "github.push", state: str = "succeeded") -> Record:
-    return record(op_type, {"repo": REPO}, {"sha": HEAD}, finished - timedelta(seconds=5), state=state,
-                  updated=finished)
+    return record(
+        op_type, {"repo": REPO}, {"sha": HEAD}, finished - timedelta(seconds=5), state=state, updated=finished
+    )
 
 
 def current(
@@ -210,9 +216,7 @@ def test_a_closed_pull_request_is_read_every_hour_and_its_running_review_child_s
     closed = [read(ago(1), state="closed")]
     assert decide(current(c.OBSERVE, closed)) == Step(c.CLOSED, counters(), c.CLOSED_POLL, (READ_OP,))
     during = [run(1, ago(20)), read(ago(1), state="closed")]
-    assert decide(current(c.REVIEW_1, during)) == Step(
-        c.CLOSED, counters(), c.CLOSED_POLL, (stop(CHILD1), READ_OP)
-    )
+    assert decide(current(c.REVIEW_1, during)) == Step(c.CLOSED, counters(), c.CLOSED_POLL, (stop(CHILD1), READ_OP))
     assert decide(current(c.REVIEW_2, during)).requests == (READ_OP,)  # run 2 has no child yet
 
 
@@ -269,20 +273,28 @@ def test_a_new_head_starts_review_run_1_with_the_fixed_prompt() -> None:
         # run 1 passed, run 2 missing
         ([run(1, ago(30)), reviews(ago(2), (CHILD1, HEAD, "passed"))], "review_2"),
         # run 2 could not be started
-        ([run(1, ago(30)), run(2, ago(20), child=None, state="denied"), reviews(ago(2), (CHILD1, HEAD, "passed"))],
-         "asked"),
+        (
+            [run(1, ago(30)), run(2, ago(20), child=None, state="denied"), reviews(ago(2), (CHILD1, HEAD, "passed"))],
+            "asked",
+        ),
         # run 2 without a verdict
         ([run(1, ago(30)), run(2, ago(20), child=CHILD2), reviews(ago(2), (CHILD1, HEAD, "passed"))], "review_2"),
         # run 2 rejected
         (
-            [run(1, ago(30)), run(2, ago(20), child=CHILD2),
-             reviews(ago(2), (CHILD1, HEAD, "passed"), (CHILD2, HEAD, "rejected"))],
+            [
+                run(1, ago(30)),
+                run(2, ago(20), child=CHILD2),
+                reviews(ago(2), (CHILD1, HEAD, "passed"), (CHILD2, HEAD, "rejected")),
+            ],
             "fixing",
         ),
         # both passed
         (
-            [run(1, ago(30)), run(2, ago(20), child=CHILD2),
-             reviews(ago(2), (CHILD1, HEAD, "passed"), (CHILD2, HEAD, "passed"))],
+            [
+                run(1, ago(30)),
+                run(2, ago(20), child=CHILD2),
+                reviews(ago(2), (CHILD1, HEAD, "passed"), (CHILD2, HEAD, "passed")),
+            ],
             "checks",
         ),
     ],
@@ -314,9 +326,7 @@ def test_done_stays_done_and_reads_every_hour() -> None:
 
 
 def test_review_runs_before_the_epoch_and_of_other_pull_requests_do_not_count() -> None:
-    other = record(
-        c.START_RUN, {"purpose": f"coordinator run 1 {REPO}#7 {HEAD[:12]}"}, {"session_id": CHILD1}, ago(30)
-    )
+    other = record(c.START_RUN, {"purpose": f"coordinator run 1 {REPO}#7 {HEAD[:12]}"}, {"session_id": CHILD1}, ago(30))
     foreign = record(
         c.START_RUN, {"purpose": f"coordinator run 1 example-org/other#42 {HEAD[:12]}"}, {"session_id": CHILD1}, ago(30)
     )
@@ -404,8 +414,11 @@ def test_verdicts_count_only_from_the_newest_list_of_reviews_of_the_pull_request
         read(ago(1)),
     ]
     assert decide(current(c.REVIEW_1, records, since=ts(ago(30)))).step == c.REVIEW_1
-    malformed = [run(1, ago(30)), record(c.REVIEWS, {"repo": REPO, "number": NUMBER}, {"verdicts": "x"}, ago(2)),
-                 read(ago(1))]
+    malformed = [
+        run(1, ago(30)),
+        record(c.REVIEWS, {"repo": REPO, "number": NUMBER}, {"verdicts": "x"}, ago(2)),
+        read(ago(1)),
+    ]
     assert decide(current(c.REVIEW_1, malformed, since=ts(ago(30)))).step == c.REVIEW_1
     childless = [run(1, ago(30), child=None), reviews(ago(2), (CHILD1, HEAD, "passed")), read(ago(1))]
     assert decide(current(c.REVIEW_1, childless, since=ts(ago(30)))).requests == (REVIEWS_OP, READ_OP)
@@ -471,9 +484,7 @@ def test_fixing_goes_on_with_a_new_head() -> None:
 def test_fixing_without_a_push_asks_the_person_after_the_wait() -> None:
     records = [run(1, ago(200)), reviews(ago(150), (CHILD1, HEAD, "rejected")), read(ago(130)), read(ago(1))]
     since = ts(ago(100))  # within FIX_WAIT
-    assert decide(current(c.FIXING, records, since=since)) == Step(
-        c.FIXING, counters(since=since), c.POLL, (READ_OP,)
-    )
+    assert decide(current(c.FIXING, records, since=since)) == Step(c.FIXING, counters(since=since), c.POLL, (READ_OP,))
     late = ts(NOW) - c.FIX_WAIT
     assert decide(current(c.FIXING, records, since=late)).requests == (question("no_push"), READ_OP)
     # nothing at all before the wake and no push: the same head
@@ -494,11 +505,13 @@ def test_fixing_judges_the_checks_of_a_reviewed_head_again() -> None:
 def test_a_conflict_that_github_no_longer_reports_goes_back_to_observe() -> None:
     since = ts(ago(20))
     records = [*passed_runs(), read(ago(25), mergeable=False), read(ago(1))]
-    assert decide(current(c.CONFLICT, records, since=since)) == Step(c.CHECKS, counters(since=ts(NOW)), c.POLL,
-                                                                     (READ_OP,))
+    assert decide(current(c.CONFLICT, records, since=since)) == Step(
+        c.CHECKS, counters(since=ts(NOW)), c.POLL, (READ_OP,)
+    )
     still = [read(ago(25), mergeable=False), read(ago(1), mergeable=False)]
-    assert decide(current(c.CONFLICT, still, since=since)) == Step(c.CONFLICT, counters(since=since), c.POLL,
-                                                                   (READ_OP,))
+    assert decide(current(c.CONFLICT, still, since=since)) == Step(
+        c.CONFLICT, counters(since=since), c.POLL, (READ_OP,)
+    )
 
 
 def test_asked_waits_for_a_new_head_and_then_starts_the_rounds_again() -> None:
@@ -521,7 +534,9 @@ def test_the_driver_declares_what_it_needs() -> None:
     assert driver.pulls is True
     assert driver.watches == frozenset({c.READ, c.REVIEWS, c.START_RUN, "github.push", "github.rebase"})
     assert asyncio.run(driver.step(current(START, pulls=frozenset()))) == Step(START, counters(), c.POLL)
-    assert all(len(text) <= 4000 for text in (c.QUESTION.format(repo=REPO, number=NUMBER, reason=r)
-                                              for r in c.REASONS.values()))
+    assert all(
+        len(text) <= 4000
+        for text in (c.QUESTION.format(repo=REPO, number=NUMBER, reason=r) for r in c.REASONS.values())
+    )
     longest = c.PURPOSE.format(run=1, repo="a" * 39 + "/" + "b" * 100, number=2_147_483_647, short=HEAD[:12])
     assert len(longest) <= 200  # contracts/ops/objects.json params_subagent_request.purpose

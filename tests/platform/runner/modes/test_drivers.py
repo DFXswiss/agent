@@ -392,8 +392,13 @@ def test_a_step_sees_the_watched_records_the_turn_and_the_pull_requests(
             assert main is not None
             assert other is not None
             for minute, (owner, op_type) in enumerate(
-                [(main, "github.push"), (main, "github.push"), (main, "github.commit"), (other, "github.push"),
-                 (main, "github.push")]
+                [
+                    (main, "github.push"),
+                    (main, "github.push"),
+                    (main, "github.commit"),
+                    (other, "github.push"),
+                    (main, "github.push"),
+                ]
             ):
                 ref = await drivers.request(conn, owner, CHOOSER, op_type, {"n": minute})
                 at = NOW - timedelta(minutes=10 - minute)
@@ -418,9 +423,7 @@ def test_a_step_sees_the_watched_records_the_turn_and_the_pull_requests(
         local.add(("example-org/example-repo", 9))
         asked.clear()
         assert await drivers.run_once(rig.context, now=NOW) == 0
-        assert await rig.rows("SELECT step, next_at FROM runner.mode_driver") == [
-            (START, NOW + timedelta(seconds=60))
-        ]
+        assert await rig.rows("SELECT step, next_at FROM runner.mode_driver") == [(START, NOW + timedelta(seconds=60))]
         assert watcher.seen[-1].pulls == frozenset({("example-org/example-repo", 9)})
         assert asked == [(TASK, WG, b"key", False)]  # this device knows one: the hub is not asked
         assert hub.calls == []
