@@ -100,11 +100,12 @@ def test_precheck_answers(store_dsn: str, tmp_path: Path, answers: dict[str, Any
 @pytest.mark.parametrize(
     ("head_repo", "named"), [({"full_name": "fork/hello"}, "fork/hello"), (None, merge_base.DELETED_FORK)]
 )
-def test_a_fork_is_refused_with_the_way_that_works(
+def test_a_fork_the_task_may_not_write_is_refused_with_a_short_reason(
     store_dsn: str, tmp_path: Path, head_repo: dict[str, str] | None, named: str
 ) -> None:
-    """c92f3ca0: `merge_unsupported` of a pull request from a fork names the way the rules allow - the pull request
-    moved into the repository from its head commit, then merged there -, never a rebase; no silent dead end."""
+    """A head in another account's fork, or in a deleted one: `merge_unsupported` names the fork and why - the
+    platform merges only into a branch it may write -, never a move of the pull request or a request for write access.
+    The identity here may push to the repository, so its writes never go to a fork."""
 
     async def body(r: R10) -> None:
         pull = {**PULL, "head": {**PULL["head"], "repo": head_repo}}
@@ -115,18 +116,20 @@ def test_a_fork_is_refused_with_the_way_that_works(
         assert refused(op) == "merge_unsupported"
         assert op.answer is not None
         message = op.answer["error"]["message"]
-        assert message == merge_base.fork_refusal(REPO, 1, None if head_repo is None else named, HEAD)
-        assert f"#1 is in the fork {named}" in message
-        assert f"github.create_branch in {REPO} with a new branch name from its head commit {HEAD}" in message
-        assert "github.merge_base on the new pull request" in message
-        assert "rebase" not in message
+        assert message == merge_base.fork_refusal(merge_base.OTHER_FORK, 1, None if head_repo is None else named)
+        assert f"#1 is in {named}, not in the fork of this task's GitHub account" in message
+        assert "write access" not in message
+        assert "create_branch" not in message
 
     run10(store_dsn, MockDouble(), tmp_path, body)
 
 
 def test_a_fork_refusal_stays_within_its_limit() -> None:
-    long = "o" * 39 + "/" + "r" * 300
-    assert len(merge_base.fork_refusal(long, 99999, long, HEAD)) == 1024
+    long = "o" * 39 + "/" + "r" * 1100
+    assert len(merge_base.fork_refusal(merge_base.NOT_OWN, 99999, long)) == 1024
+    assert merge_base.fork_refusal(merge_base.NOT_OWN, 7, None).startswith(
+        f"The head of pull request #7 in the fork {merge_base.DELETED_FORK} was not created by this task"
+    )
 
 
 def workspace(r: R10, sid: str) -> dict[str, str]:

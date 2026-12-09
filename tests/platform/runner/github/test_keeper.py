@@ -678,13 +678,13 @@ def test_a_pull_request_from_a_fork_is_told_when_it_starts_to_conflict(
         assert f"Pull request #{watched.number} ({REPO}) from the fork {FORK} no longer merges into the current" in text
         # c92f3ca0: the merge of the current base tip names the files, also of a head in a fork
         assert f"Conflicting files (1): {APP}." in text
-        # c92f3ca0: the way the rules allow - the pull request moved into the repository, a signed merge commit there
+        # the way the rules allow - a signed merge commit on the task's own fork branch, never a move of the pull
+        # request or a request for write access
         assert "github.rebase" not in text
-        assert "If the result of github.create_branch names a fork, the GitHub account of this task may not" in text
-        assert "with a signed merge commit of main into the branch, never with a rebase or a forced push" in text
-        assert f"github.create_branch in {REPO} with a new branch name (not work, which the fork's" in text
-        assert f"from the head commit of pull request #{watched.number}" in text
-        assert "github.merge_base on the new pull request, resolve, github.commit with merge: true, github.push" in text
+        assert "create_branch" not in text
+        assert "write access" not in text
+        assert "with a signed merge commit of main into its branch work in the fork, never with a rebase" in text
+        assert "github.merge_base, resolve, github.commit with merge: true, github.push" in text
         assert "never wait for main to stop moving" in text
         assert deliverer.resumed == ([sid] if session_state == "suspended" else [])
         assert await keeper.keep(deliverer, watched) is None  # told for this base tip
