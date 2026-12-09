@@ -436,8 +436,9 @@ async def _paused(env: SessionEnv, session: LocalSession) -> bool:
     it runs on next (`ordered.outcome`; module docstring: withdrawal): a `switch` pause for an order that names an
     access - the resume provisions it after the runner's own check, and reports an access that check refuses, also
     one whose catalog does not serve the session's model (`ordered.Unserved`) -, a `wait` pause with the hub's
-    `until` and `dfx_choice` for an order that waits. True when it got one. Without an order, with an order without an access and
-    for a subagent there is nothing to carry out: the session fails. This device looks for no access of its own."""
+    `until` and `dfx_choice` for an order that waits. True when it got one. Without an order, with an order without
+    an access and for a subagent there is nothing to carry out: the session fails. This device looks for no access of
+    its own."""
     if session.depth > 0:
         return False
     outcome = ordered.outcome(env, desired_of(env, session))
