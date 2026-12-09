@@ -2559,14 +2559,7 @@ navigation entry is the area `platform-fleetnav`), which brings it to 224.0 KiB 
 change). The texts of the one device card (ADR-760: its memory line, disk, network, uptime, prepared VMs, the toggle of
 its VMs, the session limit of a VM row and the monitoring page's sentences around it) are the lazily added area
 `device-card`, used only by the lazily loaded device and monitoring screens: 223.8 KiB (measured with
-`npm run build:check` on the merge of #760 with develop 2101dad2). The Telegram channel (ADR-706) keeps in the first
-load only the entry of its settings section with its title (`settings.telegram.title`), the kind name of the record
-(`credentials.kind.telegram_bot`, which the header names), the request kind `telegram.link` (its body checks register
-with `core/credentials/telegram.ts`, as `github.pull_status` does), its two audit actions and the verified author kind
-of an event; the section, its texts (area `telegram-bot`, also the credential list's row of the bot), the code expiry
-of the GitHub and Telegram flows (area `countdown`) and the mark "via Telegram" (area `channel`) load lazily. Measured
-with `npm run build:check` on Node 24: develop 53d4d1b6 225.03 KiB (230,433 bytes, 33 bytes above the guard), with the
-channel 225.07 KiB (230,473 bytes).
+
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for
