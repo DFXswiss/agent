@@ -28,7 +28,7 @@ from agent_runner.sessions.journal import HANDLERS
 from agent_runner.vm.records import VmRow
 
 from ..reconcile.rig import Env, seal
-from ..sessions.kit import ORG, OWNER, TASK, WG, FakeGuest, Kit, kit, session_id
+from ..sessions.kit import ORG, OWNER, TASK, WG, FakeGuest, Kit, desired, kit, session_id, wire
 
 CLAUDE_ID = "11111111-2222-4333-8444-555555555555"
 MODEL = "deepseek/deepseek-v4.1-flash-1017"
@@ -100,9 +100,23 @@ class PKit:
         task: str = TASK,
         vm_id: str | None = None,
     ) -> str:
-        """A local session in `state` on the workgroup's VM."""
+        """A local session in `state` on the workgroup's VM. The hub of the kit lists it with its access order (DFX
+        platform access, the access it runs on): a resume provisions the session's order and nothing else (ADR-818
+        section 5). A test that sets a device state of its own names the sessions it needs there."""
         row = await self.vm()
         sid = session_id(n)
+        listed = desired(
+            n,
+            state=state,
+            task_id=task,
+            depth=depth,
+            parent_session_id=None if depth == 0 else session_id(99),
+            model_access_pref="platform",
+            model_id_pref=MODEL,
+        )
+        state_now = self.kit.session_env.desired
+        assert state_now is not None
+        self.kit.session_env.desired = {**state_now, "sessions": [*state_now.get("sessions", []), wire(listed)]}
         async with self.env.pool.connection() as conn, conn.transaction():
             await records.insert(
                 conn,

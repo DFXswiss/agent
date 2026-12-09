@@ -30,7 +30,7 @@ from agent_runner.sessions.start import Starter
 from agent_runner.sync.http import HubTransportError
 
 from ..reconcile.rig import CERT_SEQ, DEVICE, Rig, pid, seal, wrap_for
-from ..sessions.kit import ORG, WG_OTHER, desired, session_id
+from ..sessions.kit import ORG, WG_OTHER, deciding, desired, session_id
 from ..sync.fakehub import FakeHub
 from .kit import PKit, PromptGuest, run, setup
 
@@ -71,7 +71,7 @@ class Scene:
         return event_id
 
     def state(self) -> dict[str, Any]:
-        return {**FakeHub.active_state(self.env.hub), "pending_prompts": list(self.routed)}
+        return {**FakeHub.active_state(self.env.hub), **deciding(), "pending_prompts": list(self.routed)}
 
     def offer_stale_head(self) -> None:
         """The next state answer offers the head of entry n (taken before the browser's request was stored)."""

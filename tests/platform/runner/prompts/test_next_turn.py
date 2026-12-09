@@ -15,7 +15,7 @@ from agent_runner.prompts.deliver import DEFAULT_TARGET
 from agent_runner.terminal import attached
 
 from ..reconcile.rig import Rig
-from ..sessions.kit import desired, session_id, wire
+from ..sessions.kit import deciding, desired, session_id, wire
 from .kit import CLAUDE_ID, MODEL, PKit, add_prompt, pull, run, setup
 
 AT = "2026-11-21T12:00:02.000Z"
@@ -26,10 +26,11 @@ PRO = "deepseek/deepseek-v4-pro"
 def task_state(*numbers: int, model: str | None = PRO, required: bool = True) -> dict[str, Any]:
     """The device state: the sessions `numbers` of a task whose model is `model` (ADR-641 section 2)."""
     return {
+        **deciding(),
         "sessions": [
             wire(desired(n, state="idle", model_access_pref="platform", model_id_pref=model, model_required=required))
             for n in numbers
-        ]
+        ],
     }
 
 
@@ -48,7 +49,10 @@ def test_an_idle_session_is_suspended_at_once_and_resumed_on_the_tasks_new_model
         sid = await pk.add_session(state="idle")
         working = await pk.add_session(2, state="working")
         same = await pk.add_session(3, state="idle")
-        senv.desired = {"sessions": [*task_state(1, 2)["sessions"], *task_state(3, model=MODEL)["sessions"]]}
+        senv.desired = {
+            **deciding(),
+            "sessions": [*task_state(1, 2)["sessions"], *task_state(3, model=MODEL)["sessions"]],
+        }
         await pk.deliverer.suspend_idle()  # first sight, without waiting for the idle time
         assert suspends(pk, sid) == 1
         assert (await pk.session(sid)).state == "suspended"
