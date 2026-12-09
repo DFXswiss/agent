@@ -268,9 +268,11 @@
     },
     "agent_runner.sessions.start": {
       "ACCEPT_BUDGET_S": "physics",
+      "STEP_BUDGET_S": "physics",
       "StartTimer.over_budget": "physics",
       "TOOLS_BUDGET_S": "physics",
-      "TUI_BUDGET_S": "physics"
+      "TUI_BUDGET_S": "physics",
+      "VM_BUDGET_S": "physics"
     },
     "agent_runner.store.cluster": {
       "DURABLE_POLL_S": "transport",

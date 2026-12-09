@@ -7,16 +7,18 @@ that picture true for every later pull request:
 - every module of the device (`PACKAGES` and `LEGACY_MODULES`) has a line in the inventory's module table;
 - a scan of the source finds the shapes a decision takes (a function named after a choice, a ranking, an estimate, a
   fallback, a retry, an admission, a schedule, an election or a policy; a numeric module or class constant named after
-  a timeout, an interval, a retry, a hold, a window, a share or another threshold, also one bound by tuple unpacking; a
+  a timeout, an interval, a retry, a hold, a window, a share or another threshold, also one bound by tuple unpacking
+  and one holding a schedule of numbers (a tuple, list, set or dict of them, or the `len` or `sum` of a name); a
   `min`/`max` with `key=`; a call of `random`) and every name it finds must be listed in an allow-list file of
   `runner_decisions/` - with the inventory item that judges it or with the reason why it decides nothing;
 - every listed name must still be found (a stale entry fails, so the lists shrink when a decision moves to the hub);
 - every runner setting (`agent_runner.config.NAMES`) is listed as well;
 - a name whose item has the verdict "moves" or "removed" is listed in the file of the item's work package, and each
   package file holds exactly as many entries as its `ceiling`; so parallel work packages never edit the same file;
-- against its merge base with `origin/develop`, a package file lists no more entries for an item than before (a
-  rename keeps the count) and its `ceiling` does not rise, except for a decision the inventory had missed (an entry
-  whose item the base's inventory does not have);
+- against the merge base with `origin/develop`, no item has more entries in all package files together than before
+  (a rename, a move between packages and a stricter verdict keep the count), except for a decision the inventory had
+  missed (an entry whose item the base's inventory does not have); as each `ceiling` equals its entries, the ceilings
+  cannot rise either;
 - the module table names, for every module, each item the allow-list gives its names.
 
 A new decision on the device therefore fails here until it is either built in the hub instead or recorded as an item
@@ -114,18 +116,26 @@ class Hit:
 
 
 def _numeric(node: ast.expr) -> bool:
+    """A number, or a schedule of numbers: a tuple, list or set of them, a dict whose values are numbers, or the
+    `len` or `sum` of a name (`MAX_ATTEMPTS = len(BACKOFF_S)`)."""
     if isinstance(node, ast.Constant):
         return isinstance(node.value, int | float) and not isinstance(node.value, bool)
+    parts: list[ast.expr] | None = None
     if isinstance(node, ast.BinOp):
-        return _numeric(node.left) and _numeric(node.right)
-    if isinstance(node, ast.UnaryOp):
-        return _numeric(node.operand)
-    if isinstance(node, ast.Call):
+        parts = [node.left, node.right]
+    elif isinstance(node, ast.UnaryOp):
+        parts = [node.operand]
+    elif isinstance(node, ast.Tuple | ast.List | ast.Set):
+        parts = node.elts
+    elif isinstance(node, ast.Dict):
+        parts = node.values
+    elif isinstance(node, ast.Call):
         callee = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-        return callee in {"timedelta", "float", "int"} and all(
-            _numeric(arg) for arg in [*node.args, *(keyword.value for keyword in node.keywords)]
-        )
-    return False
+        if callee in {"len", "sum"}:
+            return len(node.args) == 1 and isinstance(node.args[0], ast.Name | ast.Attribute)
+        if callee in {"timedelta", "float", "int"}:
+            parts = [*node.args, *(keyword.value for keyword in node.keywords)]
+    return bool(parts) and all(_numeric(part) for part in parts or [])
 
 
 def _policy_constant(name: str) -> bool:
@@ -362,27 +372,32 @@ def _entries(document: dict[str, object]) -> dict[str, str]:
 def growth_problems(
     base: dict[str, dict[str, object]], head: dict[str, dict[str, object]], base_items: set[str]
 ) -> list[str]:
-    """What a change adds to a work package's file against the base (ADR-820 section 6): more entries for an item than
-    the base's file lists for it, or a raised `ceiling`. Entries are counted per item, so renaming a listed name keeps
-    the count. The one exception is a decision the inventory had missed: entries of an item that is not in the base's
-    inventory may be added, and the ceiling rises by as many such entries."""
-    problems: list[str] = []
-    for stem, document in sorted(head.items()):
-        if stem in (NOT_DECISIONS_FILE, STAYS_FILE) or stem not in base:
-            continue
-        before = Counter(_entries(base[stem]).values())
-        grown = {item: count - before[item] for item, count in Counter(_entries(document).values()).items()}
-        grown = {item: more for item, more in sorted(grown.items()) if more > 0}
-        problems += [
-            f"{stem}: {before[item] + more} entries for {item}, {before[item]} at the base"
-            for item, more in grown.items()
-            if item in base_items
-        ]
-        missed = sum(more for item, more in grown.items() if item not in base_items)
-        ceiling, old = document.get("ceiling"), base[stem].get("ceiling")
-        if isinstance(ceiling, int) and isinstance(old, int) and ceiling > old + missed:
-            problems.append(f"{stem}: ceiling {old} raised to {ceiling}")
-    return problems
+    """What a change adds to the work packages' files against the base (ADR-820 section 6): more entries for an item,
+    counted over all package files, than the base's package files list for it. Counting per item over all files keeps
+    a rename and a move between packages neutral and catches a new package file. An entry whose name the base listed
+    in `stays.json` or `not-decisions.json` is a stricter verdict, not growth. The one exception is a decision the
+    inventory had missed: entries of an item that is not in the base's inventory may be added. Each file's `ceiling`
+    equals its entries (`file_problems`), so the ceilings cannot rise beyond these entries either. Nothing is compared
+    before the guard reached the base."""
+    if not base:
+        return []
+
+    def packaged(documents: dict[str, dict[str, object]]) -> dict[str, str]:
+        return {
+            key: item
+            for stem, document in documents.items()
+            if stem not in (NOT_DECISIONS_FILE, STAYS_FILE)
+            for key, item in _entries(document).items()
+        }
+
+    judged = set(_entries(base.get(STAYS_FILE, {}))) | set(_entries(base.get(NOT_DECISIONS_FILE, {})))
+    before = Counter(packaged(base).values())
+    after = Counter(item for key, item in packaged(head).items() if key not in judged)
+    return [
+        f"{item}: {count} entries in the package files, {before[item]} at the base"
+        for item, count in sorted(after.items())
+        if count > before[item] and item in base_items
+    ]
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -588,7 +603,19 @@ def test_the_scan_finds_a_seeded_decision(tmp_path: Path) -> None:
         ("A_S, NAME = 1, 'x'", {"A_S"}),
         ("A_S, B_S = PAIR", set()),
         ("(A_S, (B_S, C_S)) = (1, (2, 3))", {"A_S", "B_S", "C_S"}),
-        ("A_S, B_S = 1, 2, 3", set()),
+        ("A_S, B_S = 1, 2, 'x'", set()),
+        ("RETRY_DELAYS_S = (5, 20)", {"RETRY_DELAYS_S"}),
+        ("RETRY_DELAYS = [2.0, 8.0]", {"RETRY_DELAYS"}),
+        ("POLL_S = {1, 2}", {"POLL_S"}),
+        ("RETRY_S = {KIND: 6 * 3600.0, 'b': 60}", {"RETRY_S"}),
+        ("RETRY_S = {'a': 'b'}", set()),
+        ("RETRY_S = ()", set()),
+        ("RETRY_S = {}", set()),
+        ("RETRY_S = (1, 'x')", set()),
+        ("MAX_ATTEMPTS = len(BACKOFF_S)", {"MAX_ATTEMPTS"}),
+        ("BUDGET_S = sum(mod.TURN_S)", {"BUDGET_S"}),
+        ("MAX_ATTEMPTS = len('abc')", set()),
+        ("MAX_ATTEMPTS = len(A, B)", set()),
         ("[A_S, B_S] = [1, 2]", {"A_S", "B_S"}),
         ("A_S = B_S = 5", {"A_S", "B_S"}),
         ("x.A_S = 5", set()),
@@ -668,34 +695,35 @@ def test_the_allow_list_rules_find_every_break(tmp_path: Path) -> None:
 
 
 def test_the_growth_check_finds_every_raise() -> None:
+    items = {"WV-01", "WV-02", "WV-03"}
     base: dict[str, dict[str, object]] = {
         "stays": {"names": {"m": {"A_S": "WV-02"}}},
+        "not-decisions": {"names": {"m": {"N_S": "transport"}}},
         "WP-01": {"ceiling": 2, "names": {"m": {"B_S": "WV-01"}}, "settings": {"VM_CPUS": "WV-01"}},
         "WP-02": {"ceiling": 1, "names": {"m": {"C_S": "WV-03"}}},
     }
-    head: dict[str, dict[str, object]] = {
-        "stays": {"names": {"m": {"A_S": "WV-02", "Z_S": "WV-02"}}},
-        "WP-01": {"ceiling": 2, "names": {"m": {"B_S": "WV-01"}}, "settings": {"VM_CPUS": "WV-01"}},
-        "WP-02": {"ceiling": 1, "names": {"m": {"C_S": "WV-03"}}},
-        "WP-03": {"ceiling": 9, "names": {"m": {"D_S": "WV-01"}}},
-    }
-    assert growth_problems(base, head, {"WV-01", "WV-02", "WV-03"}) == []
+    head: dict[str, dict[str, object]] = json.loads(json.dumps(base))
+    head["stays"] = {"names": {"m": {"A_S": "WV-02", "Z_S": "WV-02"}}}  # reviewed, not counted
+    assert growth_problems(base, head, items) == []
     head["WP-01"] = {"ceiling": 1, "names": {"m": {}}, "settings": {"VM_CPUS": "WV-01"}}
-    assert growth_problems(base, head, {"WV-01", "WV-02", "WV-03"}) == []
+    assert growth_problems(base, head, items) == []
     head["WP-02"] = {"ceiling": 2, "names": {"m": {"C_S": "WV-03", "E_S": "WV-03"}}}
-    assert growth_problems(base, head, {"WV-01", "WV-02", "WV-03"}) == [
-        "WP-02: 2 entries for WV-03, 1 at the base",
-        "WP-02: ceiling 1 raised to 2",
-    ]
+    assert growth_problems(base, head, items) == ["WV-03: 2 entries in the package files, 1 at the base"]
     head["WP-02"] = {"ceiling": 1, "names": {"m": {"RENAMED_S": "WV-03"}}}
-    assert growth_problems(base, head, {"WV-01", "WV-02", "WV-03"}) == []
+    assert growth_problems(base, head, items) == []
     head["WP-02"] = {"ceiling": 2, "names": {"m": {"C_S": "WV-03", "E_S": "WV-09"}}}
-    assert growth_problems(base, head, {"WV-01", "WV-02", "WV-03"}) == []
-    head["WP-02"] = {"ceiling": 3, "names": {"m": {"C_S": "WV-03", "E_S": "WV-09"}}, "settings": {"VM_PREFIX": "WV-03"}}
-    assert growth_problems(base, head, {"WV-01", "WV-02", "WV-03"}) == [
-        "WP-02: 2 entries for WV-03, 1 at the base",
-        "WP-02: ceiling 1 raised to 3",
-    ]
+    assert growth_problems(base, head, items) == []
+    head["WP-01"] = base["WP-01"]
+    head["WP-03"] = {"ceiling": 1, "names": {"m": {"D_S": "WV-01"}}}
+    assert growth_problems(base, head, items) == ["WV-01: 3 entries in the package files, 2 at the base"]
+    head["WP-02"] = {"ceiling": 0}
+    head["WP-03"] = {"ceiling": 1, "names": {"m": {"C_S": "WV-03"}}}
+    assert growth_problems(base, head, items) == []
+    head["stays"] = {"names": {}}
+    head["not-decisions"] = {"names": {}}
+    head["WP-02"] = {"ceiling": 2, "names": {"m": {"A_S": "WV-02", "N_S": "WV-03"}}}
+    assert growth_problems(base, head, items) == []
+    assert growth_problems({}, head, set()) == []
 
 
 def test_the_base_state_is_read_from_git(tmp_path: Path) -> None:

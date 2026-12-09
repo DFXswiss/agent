@@ -1,5 +1,5 @@
 {
-  "ceiling": 17,
+  "ceiling": 18,
   "names": {
     "agent_runner.operations.cli": {
       "MAX_WAIT_S": "SE-51",
@@ -21,6 +21,7 @@
       "QUOTA_MARGIN_S": "SE-44",
       "QUOTA_MIN_WAIT_S": "SE-44",
       "RETRY_AFTER_MAX_S": "SE-46",
+      "RETRY_DELAYS": "SE-46",
       "UNAVAILABLE_RECHECK_S": "SE-44",
       "WAITING_EVERY_S": "SE-43"
     }

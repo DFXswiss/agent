@@ -1,5 +1,5 @@
 {
-  "ceiling": 11,
+  "ceiling": 12,
   "names": {
     "agent_runner.install.daemons": {
       "MAINTENANCE_INTERVAL_S": "MI-36"
@@ -9,7 +9,8 @@
       "GRACE": "MI-35",
       "HEALTH_POLL_S": "MI-35",
       "HEALTH_TIMEOUT_S": "MI-35",
-      "MAX_ATTEMPTS": "MI-35"
+      "MAX_ATTEMPTS": "MI-35",
+      "WINDOW": "MI-35"
     },
     "agent_runner.vm.extensions": {
       "FLUSH_WAIT_S": "VM-39"

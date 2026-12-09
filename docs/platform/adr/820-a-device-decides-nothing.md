@@ -104,7 +104,8 @@ be carried out.
 - `tests/platform/test_runner_decisions.py` scans the code of section 1 - `src/agent_runner`, `src/agent_guest` and
   the nine legacy modules of section 1 - for the shapes a decision takes: a function named after a choice,
   ranking, estimate, fallback, retry, admission, schedule, election or policy; a numeric module or class constant named
-  after a time limit, interval, retry, hold, window, share or threshold, also one bound by tuple unpacking; a `min` or
+  after a time limit, interval, retry, hold, window, share or threshold, also one bound by tuple unpacking, and one
+  that holds a schedule of numbers (a tuple, list, set or dict of them, or the `len` or `sum` of a name); a `min` or
   `max` with `key=`; a call of `random`, also through an alias or a function imported from it. It checks every runner
   setting (`agent_runner.config.NAMES`) as well.
 - Every name it finds is listed in one file of `tests/platform/runner_decisions/`: `not-decisions.json` with one of
@@ -115,8 +116,9 @@ be carried out.
   new decision); a listed name the scan no longer finds fails as well (a stale entry), so the lists shrink with every
   move.
 - Each package file holds exactly as many entries as its `ceiling`, which may only go down: against the merge base
-  with `origin/develop` the guard fails when a package file lists more entries for an item than before (renaming a
-  listed name keeps the count) or its ceiling rises. Each work package edits
+  with `origin/develop` the guard fails when an item has more entries in all package files together than before
+  (renaming a name, moving it between packages, a stricter verdict for a name of `stays.json` or `not-decisions.json`
+  keep the count; a new package file counts as well). Each work package edits
   only its own file, so parallel packages never touch the same file or line of the guard. A runner setting of a moved
   or removed item is listed in `WP-00.json`, the package that removes deciding settings from `config.py`, or in
   `WP-32.json` for the credential settings section 6 of ADR-538 refuses at the strip (or in the file of its own item's
@@ -133,8 +135,10 @@ be carried out.
 
 This decision amends every decision that puts a choice, schedule, policy or threshold on the device, in the part that
 places it there; what is decided (the rule itself) stays, only where it is decided changes, with the work package of
-the inventory that moves it. The inventory names for each item the decision it comes from where one exists. In
-particular:
+the inventory that moves it. This decision adds its status note to the three decisions below now; every other
+decision whose placement on the device an item changes (for example ADR-364, ADR-084, ADR-062 and ADR-093, which the
+device code cites) gets its note "Amended by ADR-820" from the work package that moves the item, in the same pull
+request (an acceptance criterion of every package in `work-packages.md`). In particular:
 
 - ADR-538 §1: a runner device "takes orders" now also means it decides nothing of section 2; §6: what a runner keeps
   after the strip is limited to section 3 of this decision (the timing of the branch keeper's round, which §6 keeps on
