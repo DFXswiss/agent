@@ -14,9 +14,10 @@ process judges alike.
   within `FRESH_SAMPLE`, plus the task's starts waiting in a fresh VM start queue - or, while a move books it, at
   least the need stored at the release request, `release_need_mib`) plus everything already **booked** on it
   (`booked_mib`): the task of every open release mark whose target it is and of every main session a move created
-  there that has no VM yet (`agent_hub.capacity.marks`), and every start handed to it that its capacity does not show
-  yet (`unstarted_mib`): every child placed there (`agent_hub.operations.placement.booked_mib`, step 4) and, with
-  step 5, every handed test run or CI check.
+  there that has no VM yet (`agent_hub.capacity.marks`), and every start handed to it that is in no capacity sample of
+  it yet - a child placed there, a handed test run or CI check (`unstarted_mib`). The child placement
+  (`agent_hub.operations.placement.room`) and the handover (`agent_hub.handover.target.pick`) read the same
+  `booked_mib`, so a move, a child and a handed run never count the same room twice.
 
 "Over its bound" is ADR-626's pair of keys the scheduler orders by (`agent_hub.scheduler.core`): the CPU load with the
 starts in flight over the admission's bound (`Candidate.cpu_over`: the device's sessions that do not work yet,
@@ -209,9 +210,9 @@ def booked_mib(connection: Connection, device_id: str, now: datetime, *, without
     """What is booked on the device (module docstring): the need of the task of every open release mark whose target
     it is and of every main session a move created there that has no VM yet (`need_mib`: at least the need stored at
     the release request, also after the device withdrew the start that caused a cut, however long ago), plus the
-    starts handed to it (`unstarted_mib`: the children placed there); `without` leaves one task's move out (the task
-    that is being placed). A child placement adds this whole sum to its child's size
-    (`agent_hub.operations.placement.room`)."""
+    starts handed to it (`unstarted_mib`: the children placed there and the test runs and CI checks handed to it);
+    `without` leaves one task's move out (the task that is being placed). A child placement adds this whole sum to its
+    child's size (`agent_hub.operations.placement.room`)."""
     tasks = connection.execute(
         "SELECT s.task_id FROM hub.session s WHERE s.release_target = %s AND s.release_requested_at IS NOT NULL"
         " AND s.release_closed_at IS NULL UNION ALL SELECT s.task_id FROM hub.session s WHERE s.device_id = %s"
@@ -223,17 +224,16 @@ def booked_mib(connection: Connection, device_id: str, now: datetime, *, without
 
 
 def unstarted_mib(connection: Connection, device_id: str, now: datetime) -> int:
-    """The starts the hub handed to the device that its capacity does not show yet (ADR-631 section 1): every child
-    placed there (section 7, implementation step 4: `agent_hub.operations.placement.booked_mib`, one child's size each
-    until the device reported the child's VM and then a capacity report newer than that, also a child kept with its
-    parent there). The test runs and CI checks handed to it (section 8) are step 5's (#674) and add here with it.
-    `booked_mib` adds this under the audit lock like every booking; a child placement reads the bookings of the moves
-    through `booked_mib` as well, so each kind counts the other exactly once. Imported here, not at the top:
-    `agent_hub.operations.placement` imports this module."""
-    from agent_hub.operations import placement  # noqa: PLC0415 - placement imports this module
+    """The starts the hub hands to a device that are in no capacity sample of it yet (ADR-631 section 1): every child
+    placed there (section 7, `agent_hub.operations.placement.booked_mib`) and every test run and CI check handed to it
+    (section 8, `agent_hub.handover.target.booked_mib`); `booked_mib` adds them under the audit lock like every
+    booking."""
+    # both modules ask `booked_mib` for the whole booking of a device (`placement.room`, `target.pick`): imported here
+    from agent_hub.handover import target  # noqa: PLC0415
+    from agent_hub.operations import placement  # noqa: PLC0415
 
     del now
-    return placement.booked_mib(connection, device_id)
+    return placement.booked_mib(connection, device_id) + target.booked_mib(connection, device_id)
 
 
 @dataclass(frozen=True)

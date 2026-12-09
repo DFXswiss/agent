@@ -165,6 +165,8 @@ class _Item:
     attempts: int
     verdict: Verdict
     prompt_id: str
+    """The event ID of the prompt (`prompt_id`, or the one stored with an earlier hand-over); empty for an update that
+    is no prompt (`handle` derives it only for one)."""
     unknown: bool = False
     """Once any hand-over of the update had an outcome nobody can tell: its only fixed text is "may not have
     arrived"."""
@@ -291,7 +293,14 @@ async def _fixed(item: _Item, state: str, text: str, *, unknown: bool, owed: str
     if item.client.paused() > 0:
         return await _keep(item, unknown=unknown, owed=owed)
     await _mark(item.context, item.owner, item.update_id, state)
-    if await send_fixed(item.context, item.owner, item.client, item.verdict.chat_id, text) == LATER:
+    try:
+        outcome = await send_fixed(item.context, item.owner, item.client, item.verdict.chat_id, text)
+    except Revoked:
+        # Telegram refused the token (`401`): nothing was delivered, so the update is kept as it was before (not settled
+        # without its text) for the bot's next token, and the bridge sets `token_revoked`
+        await _keep(item, unknown=unknown, owed=owed)
+        raise
+    if outcome == LATER:
         return await _keep(item, unknown=unknown, owed=owed)
     return True
 
@@ -435,16 +444,17 @@ async def _not_ready(
 
 
 async def _resume(item: _Item, deliverer: Deliverer) -> None:
-    """Resume the paused session as `prompts.deliver` resumes one: not while its backoff runs (`backing_off`), under
-    the delivery's lock with the session read again there (a delivery or a wake may have resumed it since: no second
-    resume), only while it is still `deliver.RESUMABLE` and `pause.deferred` does not hold it (its organization's credit
-    is used up or a model pause holds it: it stays paused). A resume that answers `retry` backs off
-    (`Deliverer.backoff`); a later pass resumes it again once the backoff ran out. A `resuming` session is resumed only
-    while the resumer counts a failed attempt for it (`Resumer.attempts`: a `retry` after its `resuming` transition, of
-    whichever path, cleared by every resume that went through or failed); otherwise its agent is still starting after a
-    resume that went through. After a restart of the daemon that count is gone: such a session is no longer resumed by
-    the bridge, and the update gets the fixed "not delivered" text after `MAX_HOLDS` passes (a prompt delivery of the
-    hub still resumes it)."""
+    """Resume the paused session as `prompts.deliver` resumes one, with the reason `records.TELEGRAM_WAKE` (once its
+    agent is ready the journal makes it `idle`, as for a session woken for a terminal): not while its backoff runs
+    (`backing_off`), under the delivery's lock with the session read again there (a delivery or a wake may have resumed
+    it since: no second resume), only while it is still `deliver.RESUMABLE` and `pause.deferred` does not hold it (its
+    organization's credit is used up or a model pause holds it: it stays paused). A resume that answers `retry` backs
+    off (`Deliverer.backoff`); a later pass resumes it again once the backoff ran out. A `resuming` session is resumed
+    only while the resumer counts a failed attempt for it (`Resumer.attempts`: a `retry` after its `resuming`
+    transition, of whichever path, cleared by every resume that went through or failed); otherwise its agent is still
+    starting after a resume that went through. After a restart of the daemon that count is gone: such a session is no
+    longer resumed by the bridge, and the update gets the fixed "not delivered" text after `MAX_HOLDS` passes (a prompt
+    delivery of the hub still resumes it)."""
     session_id = item.poll.session_id
     if deliverer.backing_off(session_id):
         return
@@ -455,7 +465,10 @@ async def _resume(item: _Item, deliverer: Deliverer) -> None:
             return
         if latest.state == "resuming" and not deliverer.resumer.attempts.get(session_id):
             return
-        outcome = await deliverer.resumer.resume(latest)
+        # `TELEGRAM_WAKE`: no prompt of the runner's queue follows this resume, so the journal makes the session `idle`
+        # once its resumed agent is ready and a later pass hands the text over (without it the session stayed
+        # `resuming` and every text ended "not delivered")
+        outcome = await deliverer.resumer.resume(latest, reason=records.TELEGRAM_WAKE)
         if outcome == RETRY:
             deliverer.backoff(session_id)
     log_line(item.context, f"resume owner={item.owner} session_id={session_id} outcome={outcome}")
@@ -537,14 +550,17 @@ async def handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, upd
     attempts = 0 if found is None else found.attempts
     # an update found `delivering` was handed over when the daemon stopped: its outcome is unknown
     unknown = found is not None and (found.unknown or found.state == store.DELIVERING)
-    # the event ID of an update handed over before is the stored one, also after a new token of the same bot
-    event_id = found.event_id if found is not None and found.event_id is not None else prompt_id(bot, update)
     owed = found.owed if found is not None else None
     verdict = classify(update, bot)
     if owed is not None and verdict.action != START:
         # a `/start` kept with the text it is owed takes that path whatever it reads as now (a new username of the bot
         # makes it no `/start` of this bot any more, `linking.start_argument`): the owed text goes to its sender
         verdict = _as_start(update)
+    # the event ID of an update handed over before is the stored one, also after a new token of the same bot; it is
+    # derived only for a prompt (no other update is handed over, and its HMAC is no work for a stranger's update)
+    event_id = found.event_id if found is not None and found.event_id is not None else None
+    if event_id is None:
+        event_id = prompt_id(bot, update) if verdict.action == PROMPT else ""
     item = _Item(context, poll, client, update_id, attempts, verdict, event_id, unknown, owed)
     if item.unknown and item.verdict.action != PROMPT:
         # it may have arrived (handed over before the daemon stopped, or a hand-over with an unknown outcome while it

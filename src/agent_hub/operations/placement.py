@@ -22,12 +22,11 @@ its fresh VM start queue holds a work start that waited longer than `agent_hub.s
 **Room** for a child (`room`): the device is at least one CPU headroom step (`CPU_STEP_PCT`) below its bound
 (`Candidate.cpu_headroom_pct`; a runner that reports no CPU load counts as on its bound and has none), is not short of
 memory, and its free RAM (`Capacity.host_free_mib`, which already subtracts the work VMs waiting in its queue) covers
-the child's size `CHILD_MIB` plus everything already **booked** on it, as `agent_hub.capacity.room.booked_mib` of
-implementation step 3 (#672) counts it for a moving task: every open release mark whose target it is and every main
-session a move created there without a VM yet, and every child placed there (`booked_mib`, which that function adds
-as its `unstarted_mib`, so each kind counts the other exactly once): every child placed there that has not ended - one
-kept with its parent as well as one whose parent runs on another device -, until that device reported the child's VM
-and then a capacity report newer than that (ADR-631 section 7.1: a start in flight is booked on its device).
+the child's size `CHILD_MIB` plus everything already **booked** on it (`agent_hub.capacity.room.booked_mib`, ADR-631
+section 1): every child placed there that has not ended (`booked_mib`) - one kept with its parent as well as one whose
+parent runs on another device -, until that device reported the child's VM and then a capacity report newer than that
+(ADR-631 section 7.1: a start in flight is booked on its device), the moves booked there (open release marks and moved
+sessions without a VM) and the test runs and CI checks handed to it (`agent_hub.handover.target.booked_mib`).
 """
 
 from __future__ import annotations
@@ -70,9 +69,7 @@ def short(item: Candidate) -> bool:
 
 
 def room(connection: Connection, item: Candidate, now: datetime) -> bool:
-    """The candidate's device has room for one more child (module docstring): its free RAM covers the child's size
-    plus everything booked there (`agent_hub.capacity.room.booked_mib`: the moves booked on it and, through its
-    `unstarted_mib`, the children of `booked_mib` - each once)."""
+    """The candidate's device has room for one more child beyond everything booked on it (module docstring)."""
     return (
         item.cpu_headroom_pct() >= CPU_STEP_PCT
         and not item.capacity.memory_short
