@@ -511,6 +511,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("cause", J),
         ("applied", BOOL),
         ("decided_at", TS),
+        ("placed_at", TS),
     ],
     "access_decision": [
         ("id", U),

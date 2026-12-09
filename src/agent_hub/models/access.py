@@ -114,6 +114,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task, refresh_task
 from agent_hub.subscriptions import summary
 from agent_hub.subscriptions.accounts import duplicate_owners
+from agent_hub.subscriptions.sessions import served_one
 from agent_hub.subscriptions.shared import Shared, released_in
 from agent_hub.subscriptions.store import reading_of
 
@@ -506,10 +507,13 @@ def _former(connection: Connection, scope: Scope, known: set[str]) -> list[Draft
 
 
 PLACED = (
-    "SELECT a.key, a.decided_at, s.state NOT IN ('stopped', 'failed') FROM hub.session_access a"
+    "SELECT a.key, COALESCE(a.placed_at, a.decided_at), s.state NOT IN ('stopped', 'failed')"
+    " FROM hub.session_access a"
     " JOIN hub.session s ON s.id = a.session_id WHERE a.applied AND a.key = ANY(%s) AND a.session_id <> %s"
 )
-"""The other sessions placed on some subscriptions: the time of the placement and whether the session lives."""
+"""The other sessions placed on some subscriptions: since when each is on it (`placed_at`: the time of the order
+that put it there, which a later order for the same subscription keeps - a wait that ended or a runner that starts
+to obey is no new start in flight) and whether the session lives."""
 
 
 def _count(placed: Sequence[tuple[datetime, bool]], measured_at: datetime | None) -> int:
@@ -806,12 +810,18 @@ class Reader:
 # --- the decision ---
 
 RECORD = (
-    "INSERT INTO hub.session_access AS a (session_id, seq, kind, source, key, wait, cause, applied, decided_at)"
-    " VALUES (%(session)s, 1, %(kind)s, %(source)s, %(key)s, %(wait)s, %(cause)s, %(applied)s, %(at)s)"
+    "INSERT INTO hub.session_access AS a (session_id, seq, kind, source, key, wait, cause, applied, decided_at,"
+    " placed_at) VALUES (%(session)s, 1, %(kind)s, %(source)s, %(key)s, %(wait)s, %(cause)s, %(applied)s, %(at)s,"
+    " %(placed)s)"
     " ON CONFLICT (session_id) DO UPDATE SET seq = a.seq + 1, kind = EXCLUDED.kind, source = EXCLUDED.source,"
     " key = EXCLUDED.key, wait = EXCLUDED.wait, cause = EXCLUDED.cause, applied = EXCLUDED.applied,"
-    " decided_at = EXCLUDED.decided_at RETURNING a.seq"
+    " decided_at = EXCLUDED.decided_at, placed_at = CASE WHEN a.applied AND a.key IS NOT DISTINCT FROM EXCLUDED.key"
+    " THEN COALESCE(a.placed_at, a.decided_at) ELSE EXCLUDED.placed_at END RETURNING a.seq"
 )
+"""The upsert of a session's current order. `placed_at` (since when the session is on the subscription the order
+names) is kept while a runner carried the former order out and the subscription stays the same, so a new order for
+it is no new placement in the count of the starts in flight (`PLACED`, ADR-818 section 4). The time of an order no
+runner carried out is no placement time: the new one brings its own (`record`, `since`)."""
 LOGGED = (
     "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait,"
     " reason, candidates, applied, decided_at) VALUES (%(id)s, %(session)s, %(seq)s, %(org)s, %(device)s,"
@@ -849,10 +859,13 @@ def record(
     *,
     trigger: str,
     former: moves.Former | None = None,
+    since: datetime | None = None,
 ) -> int:
     """Keep the order as the session's current one, append the decision with its candidates to the log and write the
     log line `access.chosen`; the order's `seq`. An order without a kind, or for a runner that does not obey the
-    orders, is never a placement (`applies`)."""
+    orders, is never a placement (`applies`). `since`: since when the session is on the ordered subscription when
+    that is earlier than this order (a session adopted from a runner that chose itself); a subscription the session
+    was ordered onto before keeps its time anyway (`RECORD`)."""
     wait = order.wait()
     values = {
         "session": facts.session,
@@ -868,6 +881,7 @@ def record(
         "candidates": Jsonb([candidate.as_json() for candidate in found]),
         "applied": applies(facts, order),
         "at": facts.now,
+        "placed": since or facts.now,
     }
     row = connection.execute(RECORD, values).fetchone()
     assert row is not None  # the upsert returns its row
@@ -900,11 +914,14 @@ def decide(
     catalog: ModelCatalog,
     root_key: bytes,
     again: bool = False,
+    adopting: bool = False,
     effects: Effects | None = None,
     notices: list[Notification] | None = None,
 ) -> Order | None:
     """Decide and record the model access of a session placed on a device (module docstring); None for a session
     that is not placed. The order counts as a placement when the runner of the device carries it out (`applies`).
+    `adopting` (with `again`): the session's runner chose its access itself until now (`adopt`) - what the session
+    keeps is the access it actually runs on (`_running`), not an order no runner carried out.
     `again`: the hub decides again for a session that has an order (ADR-818 section 6) - the session keeps the
     subscription it runs on while that stays eligible, the decision is recorded only when the order differs from the
     current one (or counts as a placement now and did not before), and a recorded one is announced to the device
@@ -919,12 +936,15 @@ def decide(
     task = lock_task(connection, facts.task) if again and facts.task is not None else None
     current = connection.execute(CURRENT, (facts.session,)).fetchone() if again else None
     hosted = pool_org(connection, facts)
-    reader = Reader(connection, facts, catalog, hosted or facts.org, None if current is None else current[2])
+    # what the session runs on and keeps: its current order, or - adopted from a runner that chose itself - the
+    # access that runner put it on, since the session started
+    runs, since = _running(connection, facts, current) if adopting else (current, None)
+    reader = Reader(connection, facts, catalog, hosted or facts.org, None if runs is None else runs[2])
     if hosted is not None:
         out = pooled(reader.serves, reader.look)
     else:
         duplicate = facts.owner in duplicate_owners(connection, [facts.owner])
-        out = _staying(reader, current, duplicate) or walk(
+        out = _staying(reader, runs, duplicate) or walk(
             facts.preference, facts.settings, reader.serves, reader.look, duplicate=duplicate
         )
     exhausted = out.choice and credit.exhausted(connection, facts.org, now)
@@ -934,13 +954,42 @@ def decide(
     decided = (order.kind, order.source, order.key, order.wait(), applies(facts, order))
     if current is None or tuple(current) != decided:
         former = reader.former(current)
-        record(connection, facts, order, reader.candidates, trigger=trigger, former=former)
+        record(connection, facts, order, reader.candidates, trigger=trigger, former=former, since=since)
         found = _written(connection, facts, order, former, catalog=catalog, task=task, effects=effects)
         if notices is not None:
             notices.extend(found)
         if again and effects is not None:
             effects.hint(facts.device, RECONCILE_HINT, {})
     return order
+
+
+RUNS = "SELECT model_access, COALESCE(first_working_at, created_at) FROM hub.session WHERE id = %s"
+
+
+def _running(
+    connection: Connection, facts: Facts, current: Sequence[Any] | None
+) -> tuple[Sequence[Any] | None, datetime | None]:
+    """What a session of a runner that chose its access itself actually runs on, in the form of a current order
+    `(kind, source, key, wait, applied)` that a runner carried out, and since when; `(None, None)` when the hub cannot
+    tell. The kind is the session's reported `model_access`; on a subscription the record that served its latest
+    request says which one (`agent_hub.subscriptions.sessions`: the owner's own, or a further subscription). A
+    session on a subscription that no record served runs on a token file of its device, which its runner names
+    nowhere: then the hub's own earlier order is the best it knows when that names a file, and otherwise nothing is
+    kept. Never the hub's order alone: the old runner did not carry it out (ADR-818 section 7)."""
+    row = connection.execute(RUNS, (facts.session,)).fetchone()
+    assert row is not None  # `facts_of` found the session
+    kind, since = row
+    if kind is None:
+        return None, None
+    if kind != "subscription":
+        return (kind, OWN if kind == "api_key" else None, None, None, True), since
+    served = served_one(connection, facts.session, (kind, 0, False))["current"]
+    if served is not None:
+        own = bool(served["primary"])
+        return (kind, OWN if own else SHARED, None if own else served["subscription_id"], None, True), since
+    if current is not None and current[1] == FILE:
+        return (kind, FILE, current[2], None, True), since
+    return None, None
 
 
 def _staying(reader: Reader, current: Sequence[Any] | None, duplicate: bool) -> Outcome | None:
@@ -1043,8 +1092,10 @@ def decide_again(
     trigger: str,
     effects: Effects | None,
     notices: list[Notification] | None = None,
+    adopting: bool = False,
 ) -> list[UUID]:
-    """Decide again for `sessions` (`decide` with `again`), in the order of their IDs; the sessions asked. The task
+    """Decide again for `sessions` (`decide` with `again`, and with `adopting` for `adopt`), in the order of their
+    IDs; the sessions asked. The task
     rows of all of them are locked first, in the order of their IDs, so two callers never hold them in different
     orders and none is taken after the lock of the audit chain of these decisions. A session whose order stays the
     same gets no new one. Without a bound configuration nothing is decided (`access.undecided`)."""
@@ -1066,6 +1117,7 @@ def decide_again(
             catalog=known.catalog,
             root_key=known.root_key,
             again=True,
+            adopting=adopting,
             effects=effects,
             notices=notices,
         )
@@ -1114,13 +1166,16 @@ UNADOPTED = (
 """The live sessions on a device without an order, or with an order that names an access and is no placement."""
 
 
-def adopt(connection: Connection, device: UUID, now: datetime) -> list[UUID]:
+def adopt(connection: Connection, device: UUID, now: datetime, effects: Effects | None = None) -> list[UUID]:
     """A device announced that its runner obeys the access orders (ADR-818 section 7): the hub decides again for its
     live sessions that have no order or one made for a runner that chose itself, so that order becomes a placement
-    that counts; the sessions asked. The runner reads the orders with the device state of the connection it
-    announced the feature on, so no hint is needed."""
+    that counts; the sessions asked. Each session keeps the access it actually runs on - the one its runner chose,
+    not the order the hub made meanwhile and no runner carried out (`_running`) -, and it counts as a start in flight
+    since it started, not since this order (`record`). The runner reads the orders with the device state of the
+    connection it announced the feature on; `effects` carries what else follows from an order (the `session` frame
+    of a wait the hub writes now) and is sent by the caller after its commit."""
     sessions = [UUID(str(row[0])) for row in connection.execute(UNADOPTED, (device,)).fetchall()]
-    return decide_again(connection, sessions, now, trigger=RUNNER, effects=None)
+    return decide_again(connection, sessions, now, trigger=RUNNER, effects=effects, adopting=True)
 
 
 # --- the order on the wire ---

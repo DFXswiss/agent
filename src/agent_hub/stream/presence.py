@@ -50,6 +50,7 @@ from agent_hub import signals
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.device.features import MODEL_ACCESS_ORDER, announced, record_features
 from agent_hub.device.name_hint import record_name
+from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
 PRESENCE_SIGNAL = "device.presence"
@@ -110,10 +111,12 @@ def connect(
     *,
     features: Sequence[str] = (),
     name: str | None = None,
+    effects: Effects | None = None,
 ) -> bool | None:
     """Record a new connection, the features the device announced with it (`agent_hub.device.features`) and the
     hardware name it proposed (`agent_hub.device.name_hint`); None when the device is not active, else whether it was
-    online before."""
+    online before. `effects`: what the orders of an adopted device announce (the `session` frame of a wait), sent by
+    the caller after its commit."""
     device = _device(connection, device_id, "SHARE")
     if device is None or not device[0]:
         return None
@@ -123,7 +126,7 @@ def connect(
         # the runner obeys the access orders from now on: its live sessions get orders that count (ADR-818 section 7)
         from agent_hub.models import access  # noqa: PLC0415 - the decision imports the session area, which imports this
 
-        access.adopt(connection, device_id, now)
+        access.adopt(connection, device_id, now, effects)
     record_name(connection, device_id, name)
     previous = connection.execute(
         "SELECT last_heartbeat_at, disconnected_at FROM hub.device_presence WHERE device_id = %s FOR UPDATE",

@@ -20,6 +20,7 @@ from agent_hub.device.features import MODEL_ACCESS_ORDER, announced
 from agent_hub.models import access, limits
 from agent_hub.models.access import SHARED, Order
 from agent_hub.scheduler import settings
+from agent_hub.sessions.effects import Effects
 from agent_hub.stream import presence
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.events.support import Json
@@ -293,6 +294,149 @@ def test_a_runner_that_announces_the_feature_gets_orders_that_count(
     assert _connect(keys, keys.issuer, MODEL_ACCESS_ORDER) is not None
     assert f"access.undecided session={waiting} trigger=runner reason=unbound" in caplog.text
     assert keys.rows("SELECT count(*) FROM hub.session_access WHERE session_id = %s", waiting) == [(0,)]
+
+
+def _served(keys: Keys, session: str, record: str, owner: str) -> None:
+    """The session's runner reported a request on the subscription `record` (`hub.subscription_usage`), and the
+    session runs on a subscription (`model_access`)."""
+    keys.execute("UPDATE hub.session SET model_access = 'subscription' WHERE id = %s", session)
+    keys.execute(
+        "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+        " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 1, 10, 5, 0, 0)",
+        record,
+        owner,
+        owner,
+        keys.org,
+        session,
+        _now(keys),
+    )
+
+
+def _placed_at(keys: Keys, session: str) -> datetime:
+    [(found,)] = keys.rows("SELECT placed_at FROM hub.session_access WHERE session_id = %s", session)
+    assert isinstance(found, datetime)
+    return found
+
+
+def test_an_adopted_session_keeps_what_its_runner_put_it_on_not_the_guess_of_the_hub(
+    keys: Keys, published: MemoryPublisher
+) -> None:
+    """ADR-818 section 7: while a runner chose itself, the hub's order for its session was a guess no runner carried
+    out. When that runner starts to obey, the session keeps the subscription it actually runs on - the one its usage
+    names -, also when the hub's guess names another one that has more free quota."""
+    writer = keys.bill.scene.writer.id
+    device = keys.device
+    first, second = _measured(keys, writer, 20), _measured(keys, writer, 25)  # 80 and 75 free
+    old, guess = _placed(keys, applied=False)
+    assert guess == Order("subscription", SHARED, first)
+    started = _now(keys) - timedelta(hours=1)
+    keys.execute("UPDATE hub.session SET created_at = %s WHERE id = %s", started, old)
+    _served(keys, old, second, writer)  # its runner put it on the other one
+    # a session on a token file: no record serves it and its runner names no file, so the hub's guess of a file is
+    # the best it knows; a guess of anything else is not kept
+    on_file = _session(keys)
+    keys.execute("UPDATE hub.session SET model_access = 'subscription' WHERE id = %s", on_file)
+    keys.execute(
+        "INSERT INTO hub.session_access (session_id, seq, kind, source, key, cause, applied, decided_at)"
+        " VALUES (%s, 1, 'subscription', 'file', 'operator:gone', '{}', false, %s)",
+        on_file,
+        _now(keys),
+    )
+    # a session on DFX platform access keeps its kind as well (the owner's preference allows it)
+    on_platform = _session(keys)
+    keys.execute("UPDATE hub.session SET model_access = 'platform' WHERE id = %s", on_platform)
+    keys.bill.platform(device)
+    _wait(keys, 1)
+    published.clear()
+    assert _connect(keys, device, MODEL_ACCESS_ORDER) is not None
+    assert _current(keys, old)[:7] == (
+        2,
+        "subscription",
+        SHARED,
+        second,
+        None,
+        {"trigger": "runner", "reason": None},
+        True,
+    )
+    # it counts as a start in flight since it started, not since the runner announced the feature
+    assert _placed_at(keys, old) == started
+    # the file the hub guessed is gone: the session cannot stay there and gets the freest subscription; the adopted
+    # one started before the readings, so it takes no 10 points from `second` (75) - `first` (80) still wins
+    assert _current(keys, on_file)[1:4] == ("subscription", SHARED, first)
+    assert _current(keys, on_platform)[1:4] == ("platform", None, None)
+    # the next start counts the session placed just now on `first` (80 - 10), not the adopted one on `second` (75)
+    later = _session(keys)
+    assert _decide(keys, later, _now(keys), applied=True) == Order("subscription", SHARED, second)
+
+
+def test_what_an_adopted_session_runs_on_is_read_from_what_its_runner_reported(keys: Keys) -> None:
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, "claude_subscription")
+    _record(keys, writer, "anthropic_api_key")
+    own_record = "SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary"
+    [(primary,)] = keys.rows(own_record, writer, "claude_subscription")
+    # on the owner's own subscription: its primary record served the session
+    own = _session(keys)
+    _served(keys, own, primary, writer)
+    # on the owner's API key: the walk alone would put it on the own subscription, which comes first
+    on_key = _session(keys)
+    keys.execute("UPDATE hub.session SET model_access = 'api_key' WHERE id = %s", on_key)
+    # on a subscription nothing tells which: no record served it yet and the hub guessed none - nothing is kept
+    unknown = _session(keys)
+    keys.execute("UPDATE hub.session SET model_access = 'subscription' WHERE id = %s", unknown)
+    assert _connect(keys, keys.device, MODEL_ACCESS_ORDER) is not None
+    assert _current(keys, own)[1:4] == ("subscription", "own", None)
+    assert _current(keys, on_key)[1:4] == ("api_key", "own", None)
+    assert _current(keys, unknown)[1:4] == ("subscription", "own", None)
+    assert all(_current(keys, session)[6] is True for session in (own, on_key, unknown))
+
+
+def test_the_wait_of_an_adopted_session_reaches_the_browsers(keys: Keys) -> None:
+    """The hub writes the wait of a session with its order only for a runner that obeys (ADR-818 section 6). When a
+    runner starts to obey, the `session` frame of that wait is recorded on the effects of the connection, which the
+    stream service sends after its commit."""
+    writer = keys.bill.scene.writer.id
+    _settings(keys, "subscription")
+    _measured(keys, writer, 100)  # the only subscription it may use is used up
+    session, order = _placed(keys, applied=False)
+    assert order.wait_until is not None
+    assert keys.rows("SELECT wait_until FROM hub.session WHERE id = %s", session) == [(None,)]
+    effects = Effects()
+    hub = keys.hub
+    with hub.pool.connection() as connection, connection.transaction():
+        found = presence.connect(
+            connection, UUID(keys.device.id), "test", _now(keys), 30, features=[MODEL_ACCESS_ORDER], effects=effects
+        )
+    assert found is not None
+    assert keys.rows("SELECT wait_until FROM hub.session WHERE id = %s", session) == [(order.wait_until,)]
+    assert "session" in [frame for _audience, frame, _data, _wg in effects.frames]
+
+
+def test_a_new_order_for_the_same_subscription_is_no_new_placement(keys: Keys) -> None:
+    """ADR-818 section 4: the 10 points count the sessions placed on a subscription since its reading. A session that
+    gets a new order for the subscription it is on (a wait that ended, a change of the wait) was placed there before:
+    its place in the count stays its first placement."""
+    writer = keys.bill.scene.writer.id
+    first, second = _measured(keys, writer, 20), _measured(keys, writer, 25)  # 80 and 75 free
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, first)
+    placed = _placed_at(keys, session)
+    # a newer reading of the subscription holds that session's use already
+    _wait(keys, 60)
+    for record in (first, second):
+        keys.execute("UPDATE hub.subscription_quota SET fetched_at = %s WHERE credential_id = %s", _now(keys), record)
+    # the session gets a new order for the same subscription
+    _wait(keys, 60)
+    assert _decide(keys, session, _now(keys), applied=True) == order
+    assert (_current(keys, session)[0], _placed_at(keys, session)) == (2, placed)
+    # so the next start does not count it again: `first` keeps its 80 against 75
+    other = _session(keys)
+    assert _decide(keys, other, _now(keys), applied=True) == Order("subscription", SHARED, first)
+    # a session that moves to another subscription is placed there now
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", first)
+    assert _decide(keys, session, _now(keys), applied=True) == Order("subscription", SHARED, second)
+    assert _placed_at(keys, session) == _now(keys)
 
 
 # --- the runner's own check refused the order ---

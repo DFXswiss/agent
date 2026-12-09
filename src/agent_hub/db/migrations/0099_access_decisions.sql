@@ -7,7 +7,10 @@
 -- session's device (`file`, `key` = `operator:<label>`), `wait` names `until` and `dfx_choice` when nothing the session
 -- may use is free. `applied` is true once a runner carries the order out; an order that is not applied is no placement and
 -- counts for no later choice (ADR-818 section 7). One row per session, replaced by its newest order: the placements
--- of ADR-818 section 4 are counted from it (`session_access_key`).
+-- of ADR-818 section 4 are counted from it (`session_access_key`). `placed_at` is since when the session is on the
+-- subscription `key` names: a new order that keeps the subscription (a wait that ended, a runner that starts to obey)
+-- keeps that time, so the session is counted once as a start in flight, not again with every order (NULL: the time
+-- of the order, `decided_at`).
 --
 -- `hub.access_decision` is the append-only log of every decision (ADR-818 section 8): the session, its organization
 -- and device, the trigger, the chosen access and every candidate among the organization's subscriptions with its key,
@@ -28,6 +31,7 @@ CREATE TABLE hub.session_access (
   cause       jsonb       NOT NULL CHECK (jsonb_typeof(cause) = 'object'),
   applied     boolean     NOT NULL,
   decided_at  timestamptz NOT NULL,
+  placed_at   timestamptz NULL,
   CHECK (source IS NULL OR kind IS NOT NULL),
   CHECK (key IS NULL OR source IN ('shared', 'file'))
 );

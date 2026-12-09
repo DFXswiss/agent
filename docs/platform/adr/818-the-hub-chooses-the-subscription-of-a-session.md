@@ -121,7 +121,9 @@ The figure is not changed by this decision. A formula of its own for the choice 
   for each session the hub placed on it after the `fetched_at` of the reading the figure comes from - on any device.
   The 10 points are the measured `START_SHARE` of ADR-081 §3, now counted centrally. The figure itself stays
   unchanged and is logged next to the count. `LIVE_SHARE` is dropped: a session placed before the reading is in the
-  figure.
+  figure. A session counts from the time it was placed on the subscription (`hub.session_access.placed_at`): a
+  later order for the same subscription - a wait that ended, a runner that starts to obey - keeps that time, so
+  no session counts twice as a start in flight.
 - **Simultaneous starts.** The hub takes one transaction-scoped advisory lock (`pg_advisory_xact_lock`, the pattern of
   `agent_hub.agents.store`) around reading the candidates, choosing and recording the placement. A second start waits
   for the first and then counts it. No network call and no file work happens under the lock. It is always taken
@@ -228,7 +230,10 @@ As ADR-788 §5: a hub and a runner of different versions never use more than is 
 
 - **Old runner, new hub.** The runner ignores `access` and keeps choosing among rows already bounded by `orgs` - never
   more than released. The hub records its decision as "not applied (runner without the feature)" and does not count
-  it as a placement.
+  it as a placement. When that runner later announces the feature, the hub decides again for its live sessions, and
+  each keeps the access it actually runs on - the kind it reported (`session.model_access`) and the subscription
+  that served its latest request -, never the hub's own order that no runner carried out; it counts as a start in
+  flight since it started (`access.adopt`).
 - **New runner, old hub** (no `access`, `subscriptions.api` below 6). The runner has no choice logic any more, so it
   starts no session on a model access: the session fails or waits with the visible reason `access_order_missing`.
   Sessions that already run keep what they hold.
