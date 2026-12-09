@@ -178,9 +178,10 @@ platform work leaves legacy files alone names it as a file that may change (`ORD
   delivers, or the plain number of rows the hub delivered, or the number of those rows that carry one exact value of
   a field of the hub (a status, a category, a flag) or one of the values an existing shared predicate of the client
   names (the figure of `/subscriptions` that counts the subscriptions asking their owner to act counts the statuses
-  `login_needed` and `check_needed` of `asksOwner`, the sealed status only the browser reads) – never a threshold, a
-  level or a sum the client makes up; sorting by a value of the hub is presentation. *Reason:* that 21 of 61 subscriptions were full could only be found by
-  counting; the figure a person came for belongs at the top.
+  `login_needed` and `check_needed` of `asksOwner`, which the browser derives from the hub's `need` of the records
+  that verify, and from an older hub from an unreadable reading of a record holding a token) – never a threshold, a
+  level or a sum the client makes up; sorting by a value of the hub is presentation. *Reason:* that 21 of 61
+  subscriptions were full could only be found by counting; the figure a person came for belongs at the top.
 
 **Note on the search text (C4, C5).** Names and titles are sealed content the hub never sees (06-web.md, status
 paragraph and principle 1). A search text in the query would reach the hub when the address is reloaded or opened

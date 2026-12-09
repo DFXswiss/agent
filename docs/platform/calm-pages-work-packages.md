@@ -178,7 +178,7 @@ because it is the same view as the tab "Sessions" of a task at the scope of the 
   `web/src/ui/vm-queue/`; catalogs `catalog/task`, `catalog/session`, `lazy/workvm`, `lazy/chat-list`,
   `lazy/children`, `lazy/claude`, `lazy/operations`, `lazy/consumption`, `lazy/ci`, `lazy/browser`, `lazy/testrun`,
   `lazy/resume`, `lazy/countdown`, `lazy/logs`, `lazy/modes`, `lazy/queue`, `lazy/attach`, `lazy/guest-error`,
-  `lazy/vmqueue`; specs `web/e2e/volume/task-tabs.spec.ts`, `task-chat.spec.ts`, `session.spec.ts`, `live.spec.ts`,
+  `lazy/vmqueue`, `lazy/channel`; specs `web/e2e/volume/task-tabs.spec.ts`, `task-chat.spec.ts`, `session.spec.ts`, `live.spec.ts`,
   `e2e/platform/specs/e2e-29-smartphone.spec.ts` (its time format, ADR-796 §7) and the unit tests of these screens.
 - **Acceptance:** section 2 point 5 for each route and for every `?tab=` of the task and the session page; the tab
   bar does not scroll sideways at 390 px; no element reaches beyond the window at either size; `/o/:org/starts` and
@@ -372,6 +372,8 @@ Routes: `/settings`, `/settings/preferences`, `/settings/connections`, `/subscri
   connected account that reports signed commits, so it is not clear whether the connection works; three buttons of
   equal rank (connect, store a token, disconnect) although an account is connected; a hint names a command of another
   tool and three technical terms; the introduction of the mailboxes is hard to read; "ß" and "ss" alternate.
+- **Since the measurement:** the page also holds the section "Telegram" of the hosted orchestrator (ADR-706), whose
+  link time still shows milliseconds; the target below applies to it as to the other connections.
 - **Target:** per connection one row: what is connected, since when, whether it works, in one sentence; one primary
   action that fits the state, the others behind "More", "Disconnect" and "Delete" apart; technical hints collapsed.
 
@@ -402,8 +404,8 @@ Routes: `/settings`, `/settings/preferences`, `/settings/connections`, `/subscri
   `sections/org-skills/` (WP-3) and `sections/subscription-logins/` (#796),
   `web/src/ui/screens/platform-invites/`; catalogs `catalog/settings` (it also holds the title of the page
   "Organization skills" of WP-3), `catalog/passkeys`, `catalog/push`, `catalog/github`, `catalog/mailboxes`,
-  `catalog/credentials`, `catalog/platform-invites`, `lazy/account`, `lazy/agents`, `lazy/pushview`, `lazy/mailbox`, `lazy/model`,
-  `lazy/login-check`, `lazy/requests`; specs `web/e2e/settings.spec.ts`, `passkeys.spec.ts`, `recovery-code.spec.ts`,
+  `catalog/credentials`, `lazy/platform-invites`, `catalog/platform-invitesnav`, `lazy/account`, `lazy/agents`,
+  `lazy/pushview`, `lazy/mailbox`, `lazy/model`, `lazy/login-check`, `lazy/requests`, `lazy/telegram-bot`; specs `web/e2e/settings.spec.ts`, `passkeys.spec.ts`, `recovery-code.spec.ts`,
   `platform-invites.spec.ts`, `invite-platform.spec.ts`, `web/e2e/volume/settings.spec.ts`,
   `platform-invites.spec.ts` there, and the unit tests of these screens.
 - **Acceptance:** section 2 point 5; in addition "Sign out" is visible without scrolling on `/settings` at the
@@ -511,7 +513,7 @@ catalogs. None of them holds a list of data, so C3, C4 and C5 rarely apply; C2, 
 
 - **Files:** `web/src/ui/screens/landing/`, `login/`, `invite/`, `recover/`, `connect/`, `security/`, `notfound/`,
   `errors/`; catalogs `lazy/landing`, `lazy/connect`, `catalog/login`, `catalog/invite`, `catalog/recover`,
-  `catalog/security`, `catalog/notfound`, `catalog/error-pages`; specs `web/e2e/landing.spec.ts`, `login.spec.ts`,
+  `lazy/security`, `catalog/securitynav`, `catalog/notfound`, `catalog/error-pages`; specs `web/e2e/landing.spec.ts`, `login.spec.ts`,
   `invite-agent.spec.ts`, `recover.spec.ts`, `connect.spec.ts`, `security.spec.ts`, `notfound.spec.ts`,
   `errors.spec.ts`, `web/e2e/volume/anonymous.spec.ts`, `security.spec.ts` and `unlock.spec.ts` there, and the unit
   tests of these screens.
@@ -584,10 +586,10 @@ packages change one file:
 | Package | Files that show or state the old form |
 |---|---|
 | WP-1 | `web/src/ui/screens/home/AttentionItem.tsx`, `web/src/ui/screens/tasks/TaskItem.tsx`, `web/src/ui/screens/tasks/TableView.tsx`, `web/e2e/devices/ticketing.spec.ts` |
-| WP-2 | `web/src/ui/screens/starts/StartsScreen.tsx`, `web/src/ui/task-tabs/chat/EventTime.tsx`, `web/src/ui/task-tabs/terminal/look.tsx`, `web/src/ui/task-tabs/history/HistoryTab.tsx`, `web/src/ui/task-tabs/operations/OperationsTab.tsx`, `web/src/ui/task-tabs/consumption/ConsumptionTab.tsx`, `web/src/ui/task-tabs/details/DetailsTab.tsx`, `web/src/ui/screens/task/DeviceFailureNotice.tsx`, `web/src/ui/countdown/parts.tsx`, `web/src/ui/claude-items/mac.state.tsx`, `web/src/ui/claude-items/parts/Hook.tsx`, `web/src/ui/browser/BrowserTab.tsx`, `web/src/ui/browser/ClaudeState.tsx`, `web/tests/ui/claude-look.test.tsx`, `e2e/platform/specs/e2e-29-smartphone.spec.ts` |
+| WP-2 | `web/src/ui/screens/starts/StartsScreen.tsx`, `web/src/ui/task-tabs/sessions/SessionsTab.tsx`, `web/src/ui/task-tabs/chat/EventTime.tsx`, `web/src/ui/task-tabs/terminal/look.tsx`, `web/src/ui/task-tabs/history/HistoryTab.tsx`, `web/src/ui/task-tabs/operations/OperationsTab.tsx`, `web/src/ui/task-tabs/consumption/ConsumptionTab.tsx`, `web/src/ui/task-tabs/details/DetailsTab.tsx`, `web/src/ui/screens/task/DeviceFailureNotice.tsx`, `web/src/ui/countdown/parts.tsx`, `web/src/ui/claude-items/mac.state.tsx`, `web/src/ui/claude-items/parts/Hook.tsx`, `web/src/ui/browser/BrowserTab.tsx`, `web/src/ui/browser/ClaudeState.tsx`, `web/tests/ui/claude-look.test.tsx`, `e2e/platform/specs/e2e-29-smartphone.spec.ts` |
 | WP-3 | `web/src/ui/screens/members/OpenInvites.tsx`, `web/src/ui/screens/members/InviteSection.tsx`, `web/src/ui/screens/workgroups/WorkgroupsScreen.tsx`, `web/src/ui/screens/devices/DeviceCard.tsx`, `web/src/ui/screens/devices/AddDevice.tsx`, `web/src/ui/screens/wg-settings/SupportSection.tsx`, `web/src/ui/settings/sections/billing/index.tsx` |
 | WP-4 | `web/src/ui/screens/audit/AuditView.tsx`, `web/e2e/audit.spec.ts`, `web/src/ui/charts/DataTable.tsx`, `web/src/ui/screens/monitoring/units.ts` |
-| WP-5 | `web/src/ui/settings/sections/passkeys/PasskeyList.tsx`, `web/src/ui/settings/sections/passkeys/ThisBrowser.tsx`, `web/src/ui/settings/sections/agents/index.tsx`, `web/src/ui/settings/sections/agents/SecurityActivity.tsx`, `web/src/ui/settings/sections/credentials/CredentialList.tsx`, `web/src/ui/screens/platform-invites/PlatformInvitesScreen.tsx` |
+| WP-5 | `web/src/ui/settings/sections/passkeys/PasskeyList.tsx`, `web/src/ui/settings/sections/passkeys/ThisBrowser.tsx`, `web/src/ui/settings/sections/agents/index.tsx`, `web/src/ui/settings/sections/agents/SecurityActivity.tsx`, `web/src/ui/settings/sections/credentials/CredentialList.tsx`, `web/src/ui/settings/sections/telegram/TelegramView.tsx` (the link time of the Telegram section, which came with ADR-706), `web/src/ui/screens/platform-invites/PlatformInvitesScreen.tsx` |
 | WP-6 | `web/src/ui/whiteboard/Time.tsx`, `web/src/ui/whiteboard/History.tsx`, `web/src/ui/screens/notifications/NotificationsScreen.tsx`, `web/src/ui/screens/orchestrator/OrchestratorScreen.tsx`, `web/src/ui/screens/support/SupportScreen.tsx`, `web/src/ui/pulls/Involved.tsx` (the directory `web/src/ui/pulls/` belongs to WP-6) |
 | WP-7 | `web/src/ui/screens/invite/InviteScreen.tsx`, `web/src/ui/screens/invite/org/OrgInvite.tsx` |
 | WP-8 | `web/src/ui/shell/RemoteAgentBanner.tsx`; then, when no call site is left, `formatEventTime` itself with `web/tests/core/i18n-time.test.ts` and its part of `web/tests/core/i18n.test.ts` |
