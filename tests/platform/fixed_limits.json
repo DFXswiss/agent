@@ -145,7 +145,8 @@
   "src/agent_guest/orchestrator.py": {
    "RELOAD_MAX_SECONDS": "time",
    "STATE_MAX_BYTES": "size",
-   "STATE_MAX_FILES": "answer"
+   "STATE_MAX_FILES": "answer",
+   "TRANSCRIPTS_MAX": "rate"
   },
   "src/agent_guest/pings.py": {
    "MAX_LIST": "page"
@@ -189,10 +190,12 @@
    "MAX_SET_BYTES": "size"
   },
   "src/agent_guest/transcribe.py": {
+   "FILE_SIZE_MAX": "size",
    "MAX_AUDIO_BYTES": "external",
    "MAX_OUTPUT_BYTES": "size",
    "MAX_SECONDS": "size",
-   "PROMPT_MAX": "size"
+   "PROMPT_MAX": "size",
+   "TASKS_MAX": "resource"
   },
   "src/agent_guest/transcript.py": {
    "MAX_COUNT": "integer",

@@ -86,10 +86,21 @@ against ADR-538 §4a / P7). The options before the owner:
   leave the image again).
 - The guest (`agent_guest.transcribe`) runs `images/files/usr/local/lib/agent-transcribe/transcribe.sh` as a transient
   systemd unit: its own dynamic user (never root, never `agent-orch`, whose state directory holds the agent's keys), no
-  network, a private `/tmp`, a read-only system, 2 threads, `CPUQuota=200%`, `MemoryMax=1536M`, ended after 420 s. The
-  audio goes in on stdin, the transcript comes back on stdout; neither reaches a log, the journal or a command line.
-  The guest checks the session before and again after the transcription, then hands the text to the tool exactly as a
-  text of step 1.
+  network and no socket family at all (`RestrictAddressFamilies=` - over systemd-run's bus the empty allow list; the
+  unit-file form `none` is refused by systemd-run 255), a private `/tmp`, no devices, a read-only system, the system
+  call set `@system-service`, at most 64 tasks, files of at most 32 MiB (`LimitFSIZE`), 2 threads, `CPUQuota=200%`,
+  `MemoryMax=1536M`, ended after 420 s - measured with the real engine on aarch64. The script reads the length from the
+  Ogg data (the last page's granule position at 48 kHz) and refuses a voice message over 10 minutes before anything is
+  decoded; it checks the decoded length again, since the granule position is the sender's word, and `LimitFSIZE`
+  bounds the WAV meanwhile. The audio goes in on stdin, the transcript comes back on stdout; neither reaches a log, the
+  journal or a command line. The guest checks the session before and again after the transcription, then hands the
+  text to the tool exactly as a text of step 1.
+- A repeat is not transcribed again: the runner hands a voice message over again with the same event ID after an
+  outcome it cannot know or a hold. The guest keeps the transcript in the control process's memory for that event ID
+  and the same audio (SHA-256), at most 8 (`orchestrator.TRANSCRIPTS_MAX`, the oldest dropped first), and drops it once
+  the prompt went out or never will (`id_conflict`, `request_invalid`); a restart of the control process forgets it.
+  It is not kept in the runner store: the runner tables hold IDs, offsets, states and counters only, never a text
+  (ADR-706 §5, §9), and keeping transcripts at rest on the runner device would widen the E-62 deviation.
 - Model and cost, measured on the build's architecture (aarch64, 4 vCPU, 2 threads, synthetic German and English
   speech): `small` transcribes at about a third of real time (61 s of German in 20 s, 48 s of English in 19 s; so 10
   minutes in about 200 s) with about 800 MB of memory; `base` was three times faster but its German was not usable.
@@ -118,7 +129,23 @@ against ADR-538 §4a / P7). The options before the owner:
   `ADR-835` (`src/agent_guest/contract_changes/ADR-835.json`); the runner hands a voice message only to a guest with
   it and keeps it, as a text for an older guest, on an older golden. The runner waits for the transcription's bound and
   the tool's run (`guestlink.client.VOICE_TIMEOUT_S`); the poller handles one update at a time, so a long voice message
-  holds the batch behind it for that time.
+  holds the batch behind it for that time. The runner builds the request body (up to 20 MiB as b64u in JSON) in a
+  worker thread, never on its event loop.
+- Named deviations - an element added next to an existing one, each with its different job:
+  - The route `POST /v1/sessions/{id}/orchestrator/telegram/voice` next to `POST …/orchestrator/telegram`: it carries
+    audio, not text (a body of up to 28 MiB, `VOICE_MAX_BODY`, against the JSON limit of a text), it is the guest
+    change of its own (`ADR-835`), so the runner can tell a guest that transcribes from an older one that takes only
+    texts, and it transcribes for up to 420 s before the tool runs; after the transcription it is the text route's
+    path (`Orchestrator._telegram_prompt`, shared).
+  - The fixed texts `FILES_NOT_YET`, `FILE_TOO_LARGE`, `VOICE_TOO_LONG` and `UNTRANSCRIBABLE` next to `TEXT_ONLY` and
+    `NOT_DELIVERED`: each tells the person what to do about one cause (wait for files, the 20 MB bound, the 10-minute
+    bound, speak again or write); `TEXT_ONLY` says a kind is never taken and `NOT_DELIVERED` that the orchestrator
+    could not take a message in time, both wrong for these causes.
+  - `client.DOWNLOAD_TIMEOUT_S` (120 s) next to `TelegramOptions.timeout` (30 s): a download of up to 20 MiB, not a
+    method call with a small JSON answer.
+  - `guestlink.client.TRANSCRIBE_TIMEOUT_S` and `VOICE_TIMEOUT_S` next to `TELEGRAM_TIMEOUT_S`: the voice route
+    transcribes (up to 420 s, the guest's `transcribe.TIMEOUT_SECONDS`, a test keeps them equal) before the tool's
+    run that `TELEGRAM_TIMEOUT_S` bounds; `VOICE_TIMEOUT_S` is their sum.
 
 ### 5. Limits (D-835-3)
 - 20 MB per file (`agent_runner.telegram.client.FILE_MAX_BYTES`, Telegram's download limit; below

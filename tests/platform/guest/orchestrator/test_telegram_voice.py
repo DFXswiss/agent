@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Callable
+from functools import partial
 
 import pytest
 
-from agent_guest import transcribe
+from agent_guest import orchestrator, transcribe
 from agent_guest.control import ControlContext
 from agent_guest.orchestrator import Orchestrator, Record
 from agent_guest.state import Session
@@ -125,12 +126,65 @@ def test_the_default_engine_is_the_sandboxed_unit(
     assert [engine.audio for engine in made] == [[AUDIO]]
 
 
+@pytest.mark.parametrize(
+    ("code", "expected"), [("prompt_taken", "id_conflict"), ("invalid_argument", "request_invalid")]
+)
 def test_a_refusal_of_the_tool_keeps_its_code_as_the_cause(
+    ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool, code: str, expected: str
+) -> None:
+    """A refusal after which the voice message never comes again drops its kept transcript."""
+    tool.fail[COMMAND] = code
+    error = refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID))
+    assert (error.code, error.cause) == (expected, code)
+    assert ready._transcripts == {}
+
+
+@pytest.mark.parametrize("code", ["hub_unreachable", "orchestrator_starting"])
+def test_a_repeat_after_an_open_outcome_reuses_the_transcript(
+    ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool, code: str
+) -> None:
+    """An outcome the runner cannot know (`unavailable`), or one it holds the update for (`state_conflict`): the
+    runner hands the same voice message over again, which is not transcribed again; once the prompt went out the
+    transcript is dropped, so a new hand-over would transcribe afresh."""
+    tool.fail[COMMAND] = code
+    refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID))
+    assert list(ready._transcripts) == [PROMPT_ID]
+    del tool.fail[COMMAND]
+    assert ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID) == ANSWER
+    assert engine.audio == [AUDIO]
+    assert tool.inputs[-1]["text"] == f"{transcribe.LINE}\n\n{TRANSCRIPT}"
+    assert ready._transcripts == {}
+    assert ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID) == ANSWER
+    assert engine.audio == [AUDIO, AUDIO]
+
+
+def test_a_kept_transcript_serves_only_the_same_audio(
     ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool
 ) -> None:
-    tool.fail[COMMAND] = "prompt_taken"
-    error = refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID))
-    assert (error.code, error.cause) == ("id_conflict", "prompt_taken")
+    tool.fail[COMMAND] = "hub_unreachable"
+    refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID))
+    refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO + b"other", PROMPT_ID))
+    assert engine.audio == [AUDIO, AUDIO + b"other"]
+    assert len(ready._transcripts) == 1
+
+
+def test_a_session_that_stopped_during_the_transcription_keeps_it_for_the_repeat(
+    ready: Orchestrator, engine: FakeTranscriber, context: ControlContext
+) -> None:
+    engine.during = [lambda: set_state(context, "stopping")]
+    refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID))
+    assert list(ready._transcripts) == [PROMPT_ID]
+
+
+def test_at_most_the_bound_of_transcripts_is_kept_the_oldest_dropped_first(
+    ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool
+) -> None:
+    tool.fail[COMMAND] = "hub_unreachable"
+    ids = [f"0193000a-0000-7000-8000-0000000001{n:02d}" for n in range(orchestrator.TRANSCRIPTS_MAX + 2)]
+    for prompt_id in [*ids, ids[-1]]:  # the last one again: kept once, as the newest
+        refused(partial(ready.telegram_voice, SESSION_ID, AUDIO, prompt_id))
+    assert list(ready._transcripts) == ids[2:]
+    assert len(engine.audio) == len(ids)
 
 
 def test_an_answer_of_the_tool_outside_the_voice_contract_is_unavailable(

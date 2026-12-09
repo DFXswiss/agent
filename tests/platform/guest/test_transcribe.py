@@ -6,6 +6,7 @@ a test)."""
 from __future__ import annotations
 
 import os
+import struct
 import subprocess
 import wave
 from pathlib import Path
@@ -52,10 +53,15 @@ def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
     for setting in (
         "--property=DynamicUser=yes",
         "--property=PrivateNetwork=yes",
+        "--property=RestrictAddressFamilies=",  # over the bus: the empty allow list, no socket family at all
         "--property=PrivateTmp=yes",
+        "--property=PrivateDevices=yes",
         "--property=ProtectSystem=strict",
         "--property=ProtectHome=yes",
         "--property=NoNewPrivileges=yes",
+        "--property=SystemCallFilter=@system-service",
+        f"--property=TasksMax={transcribe.TASKS_MAX}",
+        "--property=LimitFSIZE=33554432",
         f"--property=CPUQuota={transcribe.CPU_QUOTA}",
         f"--property=MemoryMax={transcribe.MEMORY_MAX}",
         "--property=RuntimeMaxSec=420",
@@ -65,6 +71,9 @@ def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
     ):
         assert setting in argv
     assert not any("agent-orch" in word for word in argv)  # never the account that holds the agent's keys
+    # the bound of a file holds the largest audio and the WAV of the longest voice message (16 kHz, 16 bit, mono)
+    needed = max(transcribe.MAX_AUDIO_BYTES, 44 + transcribe.MAX_SECONDS * 16000 * 2)
+    assert needed <= transcribe.FILE_SIZE_MAX
     assert kwargs["input"] == AUDIO
     assert kwargs["timeout"] == transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS
     assert kwargs["env"] == transcribe.SYSTEM_ENV
@@ -132,7 +141,7 @@ def _stubs(tmp_path: Path, seconds: int, *, decoder_fails: bool = False) -> dict
     engine.mkdir()
     source = tmp_path / "decoded.wav"
     _wav(source, seconds)
-    decoder = "exit 1" if decoder_fails else f'cp "{source}" "$5"'
+    decoder = "exit 1" if decoder_fails else f'touch "{tmp_path}/decoded"; cp "{source}" "$5"'
     (bin_dir / "opusdec").write_text(f'#!/bin/bash\n[ "$1 $2 $3" = "--quiet --rate 16000" ] || exit 9\n{decoder}\n')
     (engine / "whisper-cli").write_text('#!/bin/bash\necho " spoken words"\necho "args: $*"\n')
     for path in (bin_dir / "opusdec", engine / "whisper-cli"):
@@ -146,12 +155,19 @@ def _stubs(tmp_path: Path, seconds: int, *, decoder_fails: bool = False) -> dict
     }
 
 
-def _script(env: dict[str, str]) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(["bash", str(SCRIPT)], input=AUDIO, capture_output=True, check=False, env=env, timeout=30)
+def ogg(seconds: int, *, granule: int | None = None) -> bytes:
+    """Ogg data whose last page names `seconds` of audio at 48 kHz (its granule position), after a first page."""
+    page = b"OggS\x00\x00" + struct.pack("<q", seconds * 48000 if granule is None else granule) + b"\x00" * 13
+    return b"OggS\x00\x02" + b"\x00" * 21 + page
+
+
+def _script(env: dict[str, str], audio: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
+    data = ogg(10) if audio is None else audio
+    return subprocess.run(["bash", str(SCRIPT)], input=data, capture_output=True, check=False, env=env, timeout=30)
 
 
 def test_the_script_decodes_checks_the_length_and_runs_the_engine(tmp_path: Path) -> None:
-    done = _script(_stubs(tmp_path, 600))
+    done = _script(_stubs(tmp_path, 600), ogg(600))
     assert done.returncode == 0
     lines = done.stdout.decode().splitlines()
     assert lines[0] == " spoken words"
@@ -160,9 +176,32 @@ def test_the_script_decodes_checks_the_length_and_runs_the_engine(tmp_path: Path
     assert not list(tmp_path.glob("tmp.*"))  # its work directory is gone
 
 
-def test_the_script_refuses_audio_longer_than_the_bound(tmp_path: Path) -> None:
-    done = _script(_stubs(tmp_path, 601))
+def test_the_script_refuses_a_long_voice_message_by_its_ogg_data_before_decoding(tmp_path: Path) -> None:
+    """The last page's granule position names the length: nothing is decoded, so no large WAV is ever written."""
+    done = _script(_stubs(tmp_path, 1), ogg(601))
     assert (done.returncode, done.stdout) == (transcribe.EXIT_TOO_LONG, b"")
+    assert not (tmp_path / "decoded").exists()
+
+
+def test_the_script_checks_the_decoded_length_again(tmp_path: Path) -> None:
+    """The granule position is the sender's word: audio that decodes longer than it claims is refused all the same
+    (and its WAV is bounded by the unit's `LimitFSIZE` meanwhile)."""
+    done = _script(_stubs(tmp_path, 601), ogg(10))
+    assert (done.returncode, done.stdout) == (transcribe.EXIT_TOO_LONG, b"")
+    assert (tmp_path / "decoded").exists()
+
+
+def test_a_negative_granule_position_counts_as_no_length(tmp_path: Path) -> None:
+    """-1 marks a page on which no packet ends: the decoded length decides."""
+    assert _script(_stubs(tmp_path, 5), ogg(0, granule=-1)).returncode == 0
+
+
+@pytest.mark.parametrize("audio", [b"no ogg at all", b"\x00" * 30 + b"OggS\x00\x00\x01"], ids=["no_page", "cut_page"])
+def test_audio_without_a_readable_ogg_page_is_refused_before_decoding(tmp_path: Path, audio: bytes) -> None:
+    done = _script(_stubs(tmp_path, 1), audio)
+    assert done.returncode not in (0, transcribe.EXIT_TOO_LONG)
+    assert done.stdout == b""
+    assert not (tmp_path / "decoded").exists()
 
 
 def test_the_script_fails_when_the_decoder_refuses_the_audio(tmp_path: Path) -> None:

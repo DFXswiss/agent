@@ -3915,11 +3915,16 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    mirror's backoff.
 
 The fixed texts (`telegram.texts`) are the only texts the platform itself sends to a chat, each in English, then
-German, in one message, without personal data, a host name or an address: only text messages the user writes reach the
-orchestrator (forwarded ones do not); the orchestrator is not running - open the page "Orchestrator" in the web client; the end-to-end notice; the message
+German, in one message, without personal data, a host name or an address: only text and voice messages the user writes
+or speaks reach the orchestrator (forwarded and edited ones do not; `TEXT_ONLY`); the orchestrator is not running - open the page "Orchestrator" in the web client; the end-to-end notice; the message
 may not have arrived - check the conversation in the web client; the message was not delivered - send it again later;
-the gap text of item 4 - some answers could not be delivered here and are in the web client; and the link failed -
-request a new code (to the sender of the right code when the record could not be written). The runner tables hold IDs, offsets, states and counters, never a token or a text;
+the gap text of item 4 - some answers could not be delivered here and are in the web client; the link failed -
+request a new code (to the sender of the right code when the record could not be written); and the four texts of
+ADR-835: files and pictures are not accepted yet (`FILES_NOT_YET`, until the owner's decision D-835-2), the voice
+message is too large - Telegram lets the bot download at most 20 MB (`FILE_TOO_LARGE`), the voice message is too long -
+at most 10 minutes are transcribed (`VOICE_TOO_LONG`), and the voice message could not be transcribed
+(`UNTRANSCRIBABLE`). The runner tables hold IDs, offsets, states and counters, never a token, a text, audio or a
+transcript;
 Telegram texts are ordinary task events with the task's retention. The bridge adds no right: the profile
 `orchestrator`, `relay_allowed` and `relay.SESSION_ALLOWED` are unchanged (ADR-706 §8).
 

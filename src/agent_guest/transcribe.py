@@ -2,16 +2,19 @@
 offline open-source engine in the golden image, run by the guest).
 
 The engine is whisper.cpp (MIT) with the multilingual Whisper model `small` (MIT), installed by
-`images/provision/install.sh` into `ENGINE_DIR`; `images/files/usr/local/lib/agent-transcribe/transcribe.sh` decodes
-the OGG/Opus audio with `opusdec` (opus-tools, BSD) to 16 kHz WAV, refuses audio longer than `MAX_SECONDS` (exit
-`EXIT_TOO_LONG`) and prints the transcript. Nothing of it reaches a network, a third party or a log.
+`images/provision/install.sh` into `ENGINE_DIR`; `images/files/usr/local/lib/agent-transcribe/transcribe.sh` reads the
+length from the Ogg data and refuses audio longer than `MAX_SECONDS` before anything is decoded (exit
+`EXIT_TOO_LONG`), decodes it with `opusdec` (opus-tools, BSD) to 16 kHz WAV, checks the decoded length again and prints
+the transcript. Nothing of it reaches a network, a third party or a log.
 
 `LinuxTranscriber.transcribe(audio)` runs that script as a transient systemd unit with its own dynamic user (never
-root, never `agent-orch`, whose state directory holds the agent's keys), no network, a private `/tmp`, a read-only
-system, `CPU_QUOTA` and `MEMORY_MAX`, ended after `TIMEOUT_SECONDS` (`RuntimeMaxSec`; the call itself gives up a little
-later). The audio goes in on stdin and the transcript comes back on stdout; neither is written to a log. A failure of
-any kind - the unit could not start, the decoder refused the audio, the engine failed or ran out of time, the output
-was empty - is `TranscribeFailed("untranscribable")`, audio longer than the bound `TranscribeFailed("voice_too_long")`.
+root, never `agent-orch`, whose state directory holds the agent's keys), no network and no socket family at all, a
+private `/tmp` and no devices, a read-only system, the system call set of a service, at most `TASKS_MAX` tasks and
+files of at most `FILE_SIZE_MAX`, `CPU_QUOTA` and `MEMORY_MAX`, ended after `TIMEOUT_SECONDS` (`RuntimeMaxSec`; the call
+itself gives up a little later). The audio goes in on stdin and the transcript comes back on stdout; neither is written
+to a log. A failure of any kind - the unit could not start, the decoder refused the audio, the engine failed or ran out
+of time, the output was empty - is `TranscribeFailed("untranscribable")`, audio longer than the bound
+`TranscribeFailed("voice_too_long")`.
 
 `prompt_text(transcript)` is the prompt's text: the fixed first line `LINE`, a blank line and the transcript, cut to the
 agent tool's `PROMPT_MAX` characters with the fixed note `CUT` at its end.
@@ -45,6 +48,16 @@ THREADS = 2
 CPU_QUOTA = "200%"
 MEMORY_MAX = "1536M"
 """Twice the measured memory of the engine with the `small` model."""
+NO_SOCKETS = "RestrictAddressFamilies="
+"""No socket family at all: over systemd-run's bus an empty value is an empty allow list, so every `socket()` fails with
+`EAFNOSUPPORT` (measured on systemd 255 of the golden's Ubuntu 24.04 for `AF_INET` and `AF_UNIX`). A unit file writes
+it `none`, which systemd-run 255 refuses as a transient property ("Invalid argument")."""
+TASKS_MAX = 64
+"""The unit's processes and threads: the script, the decoder and the engine's `THREADS` with its helpers."""
+FILE_SIZE_MAX = 32 * 1024 * 1024
+"""The largest file the unit writes (`LimitFSIZE`): the audio (at most `MAX_AUDIO_BYTES`) and its decoded WAV (16 kHz,
+16 bit, mono: 19.2 MB for `MAX_SECONDS`). A sender whose Ogg data claims a shorter length than it holds cannot fill the
+VM's disk: the decoder is stopped at this size (no transcript)."""
 MAX_OUTPUT_BYTES = 512 * 1024
 """The most of the engine's output that is read: far above a transcript of `MAX_SECONDS` of speech."""
 PROMPT_MAX = 65536
@@ -100,10 +113,15 @@ class LinuxTranscriber:
         properties = (
             "DynamicUser=yes",
             "PrivateNetwork=yes",
+            NO_SOCKETS,
             "PrivateTmp=yes",
+            "PrivateDevices=yes",
             "ProtectSystem=strict",
             "ProtectHome=yes",
             "NoNewPrivileges=yes",
+            "SystemCallFilter=@system-service",
+            f"TasksMax={TASKS_MAX}",
+            f"LimitFSIZE={FILE_SIZE_MAX}",
             f"CPUQuota={CPU_QUOTA}",
             f"MemoryMax={MEMORY_MAX}",
             f"RuntimeMaxSec={int(TIMEOUT_SECONDS)}",

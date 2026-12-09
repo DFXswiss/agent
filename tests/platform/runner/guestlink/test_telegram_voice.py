@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import threading
 from typing import Any
 
 import httpx
@@ -42,6 +43,7 @@ def test_the_audio_goes_as_base64url_in_the_body_and_the_answer_names_the_prompt
     assert call(handler) == ANSWER
     request = seen[0]
     assert (request.method, request.url.path) == ("POST", f"/v1/sessions/{SESSION}/orchestrator/telegram/voice")
+    assert request.headers["content-type"] == "application/json"
     body = json.loads(request.content)
     assert set(body) == {"audio", "prompt_id"}
     assert body["prompt_id"] == PROMPT_ID
@@ -50,6 +52,21 @@ def test_the_audio_goes_as_base64url_in_the_body_and_the_answer_names_the_prompt
     # the guest transcribes for up to its own bound, then runs the tool: the runner waits for both
     assert request.extensions["timeout"]["read"] == client_module.VOICE_TIMEOUT_S
     assert client_module.VOICE_TIMEOUT_S > transcribe.TIMEOUT_SECONDS + orchestrator.TOOL_TIMEOUT_SECONDS
+
+
+def test_the_body_is_built_in_a_worker_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Up to 20 MiB of audio as b64u in JSON: never encoded on the event loop."""
+    threads: list[bool] = []
+    real = client_module.voice_body
+
+    def watched(audio: bytes, prompt_id: str) -> bytes:
+        threads.append(threading.current_thread() is threading.main_thread())
+        return real(audio, prompt_id)
+
+    monkeypatch.setattr(client_module, "voice_body", watched)
+    assert call(lambda request: httpx.Response(200, json=ANSWER)) == ANSWER
+    assert threads == [False]
+    assert json.loads(real(b"\xff", PROMPT_ID)) == {"audio": "_w", "prompt_id": PROMPT_ID}
 
 
 def test_an_answer_of_another_shape_is_a_protocol_error() -> None:

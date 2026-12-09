@@ -112,6 +112,13 @@ TELEGRAM_COMMAND = ("telegram-prompt", "--session")
 TELEGRAM_ANSWER = "guest/orchestrator-telegram.response.json"
 TELEGRAM_VOICE_ANSWER = "guest/orchestrator-telegram-voice.response.json"
 """The contracts of the answer of a Telegram text and of a voice message (ADR-835): the same fields."""
+TRANSCRIPTS_MAX = 8
+"""The most transcripts the control process keeps for a repeat of their voice message (``telegram_voice``): the runner
+hands over one update at a time per owner, so a few cover every voice message still waiting; each is at most a prompt's
+text (64 Ki characters)."""
+SETTLING_REFUSALS = frozenset({"id_conflict", "request_invalid"})
+"""Refusals after which the voice message never comes again (the hub holds its prompt, or its text is refused): its
+transcript is dropped. Every other refusal may be followed by a repeat, which reuses it."""
 TELEGRAM_REFUSALS = {
     "not_orchestrator": "state_conflict",
     "orchestrator_starting": "state_conflict",
@@ -377,6 +384,8 @@ class Orchestrator:
     transcriber: transcribe.Transcriber | None = None
     """The transcription of a voice message (None: ``transcribe.LinuxTranscriber``; the tests replace it)."""
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False)
+    _transcripts: dict[str, tuple[str, str]] = field(default_factory=dict, init=False)
+    """The kept transcripts by ``prompt_id``: the SHA-256 of their audio and the transcript (``telegram_voice``)."""
     _reloading: set[str] = field(default_factory=set, init=False)
 
     # -- record -----------------------------------------------------------------------------------------------
@@ -551,16 +560,47 @@ class Orchestrator:
         after the fixed first line (``transcribe.prompt_text``), signed as a text is (module docstring). No transcript
         is ``request_invalid`` with the cause ``untranscribable`` or ``voice_too_long``: nothing was sent. The session
         is checked before the transcription (nothing is transcribed for a session that cannot take it) and again
-        after it (it may have ended meanwhile)."""
+        after it (it may have ended meanwhile).
+
+        The runner hands a voice message over again with the same ``prompt_id`` after an outcome it cannot know (a
+        lost answer, a hold): the transcript is kept in this process's memory (``_transcripts``, never on a disk, at
+        most ``TRANSCRIPTS_MAX``, the oldest dropped first) for that ``prompt_id`` and the same audio, so such a repeat
+        is not transcribed again. It is dropped once the prompt went out or will never go (``id_conflict``,
+        ``request_invalid``); a restart of the control process forgets it."""
         self._telegram_task(session_id)
-        transcriber = self.transcriber if self.transcriber is not None else transcribe.LinuxTranscriber()
-        try:
-            transcript = transcriber.transcribe(audio)
-        except transcribe.TranscribeFailed as failed:
-            raise OrchestratorError("request_invalid", failed.code) from None
+        digest = hashlib.sha256(audio).hexdigest()
+        with self._lock:
+            kept = self._transcripts.get(prompt_id)
+        if kept is not None and kept[0] == digest:
+            transcript = kept[1]
+        else:
+            transcriber = self.transcriber if self.transcriber is not None else transcribe.LinuxTranscriber()
+            try:
+                transcript = transcriber.transcribe(audio)
+            except transcribe.TranscribeFailed as failed:
+                raise OrchestratorError("request_invalid", failed.code) from None
+            self._keep_transcript(prompt_id, digest, transcript)
         text = transcribe.prompt_text(transcript)
         task_id = self._telegram_task(session_id)
-        return self._telegram_prompt(session_id, task_id, text, prompt_id, TELEGRAM_VOICE_ANSWER)
+        try:
+            answer = self._telegram_prompt(session_id, task_id, text, prompt_id, TELEGRAM_VOICE_ANSWER)
+        except OrchestratorError as error:
+            if error.code in SETTLING_REFUSALS:
+                self._drop_transcript(prompt_id)
+            raise
+        self._drop_transcript(prompt_id)
+        return answer
+
+    def _keep_transcript(self, prompt_id: str, digest: str, transcript: str) -> None:
+        with self._lock:
+            self._transcripts.pop(prompt_id, None)
+            self._transcripts[prompt_id] = (digest, transcript)
+            while len(self._transcripts) > TRANSCRIPTS_MAX:
+                del self._transcripts[next(iter(self._transcripts))]
+
+    def _drop_transcript(self, prompt_id: str) -> None:
+        with self._lock:
+            self._transcripts.pop(prompt_id, None)
 
     def _telegram_prompt(
         self, session_id: str, task_id: str, text: str, prompt_id: str, answer_schema: str = TELEGRAM_ANSWER

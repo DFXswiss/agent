@@ -487,7 +487,11 @@ it opens the `telegram_bot` record, calls the Bot API with its token and seals a
 device that serves the hosted orchestrator (`src/agent_runner/telegram/bot.py` `opened`, `client.py` (every Bot API
 call with the token), `bridge.py` `_checked_bot` and the poller, `linking.py` `add_account`), and it handles the texts in plaintext there: it hands the guest the
 Telegram text of a linked account (`inbound.py` `_hand_over`, `POST /v1/sessions/{id}/orchestrator/telegram`), and the
-mirror reads the assistant texts from the session's drafts in `sync.outbox` and sends them (`mirror.py`). The central
+mirror reads the assistant texts from the session's drafts in `sync.outbox` and sends them (`mirror.py`). Since
+[ADR-835](835-telegram-voice-messages-and-files.md) it also calls `getFile` and downloads a linked account's voice
+message with the token (`client.py` `get_file`, `download`; `media.py` `fetch`) and carries the audio, in memory for
+that hand-over only, to the guest of the orchestrator's VM, which transcribes it (`inbound.py` `_audio`, `POST
+/v1/sessions/{id}/orchestrator/telegram/voice`). The central
 executor of ADR-538 has no code and no host yet (D-538-2 is open), so the bridge has nowhere else to run today.
 
 - Target: ADR-538 already places the bridge, its token and the device request `telegram.link` at the central

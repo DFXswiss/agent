@@ -43,6 +43,8 @@ are put into a URL. The token is only ever sent in the header, never logged and 
 
 from __future__ import annotations
 
+import asyncio
+import json
 import re
 from collections.abc import AsyncIterable, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -463,15 +465,22 @@ class GuestClient:
         orchestrator (ADR-835): the guest transcribes it and the orchestrator's tool signs the transcript as a prompt
         of its own task with the event ID `prompt_id`. Answers and refusals as `orchestrator_telegram`, and
         `request_invalid` with the cause `untranscribable` or `voice_too_long` when the guest transcribed nothing
-        (nothing was sent). The audio is the user's content: only in the body, never in a log line or an error."""
+        (nothing was sent). The audio is the user's content: only in the body, never in a log line or an error. The
+        body (up to 20 MiB as b64u in JSON) is built in a worker thread, never on the event loop."""
         path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/telegram/voice"
-        body = {"audio": b64u_encode(audio), "prompt_id": prompt_id}
-        answer = await self._json("orchestrator", "POST", path, json=body, timeout=VOICE_TIMEOUT_S)
+        body = await asyncio.to_thread(voice_body, audio, prompt_id)
+        headers = {"Content-Type": "application/json"}
+        answer = await self._json("orchestrator", "POST", path, content=body, headers=headers, timeout=VOICE_TIMEOUT_S)
         return _prompt_answer(answer)
 
     async def answer_relay(self, pending_id: str, answer: Mapping[str, Any]) -> None:
         path = f"/v1/relay/{_segment(pending_id, 'relay')}/answer"
         await self._json("relay", "POST", path, json=dict(answer), timeout=ORCHESTRATOR_TIMEOUT_S)
+
+
+def voice_body(audio: bytes, prompt_id: str) -> bytes:
+    """The JSON body of `orchestrator_telegram_voice`: `{"audio": b64u, "prompt_id"}`."""
+    return json.dumps({"audio": b64u_encode(audio), "prompt_id": prompt_id}, separators=(",", ":")).encode("ascii")
 
 
 def _prompt_answer(answer: Mapping[str, Any]) -> dict[str, Any]:
