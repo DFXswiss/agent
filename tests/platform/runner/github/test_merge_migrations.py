@@ -1,10 +1,12 @@
 """U-RUN-github (ADR-855): `github.merge` refuses a merge that would leave the base's migration series with a number
 twice, a gap or another finding of `migration_numbers.assess` - read at the merge from the current tip of the base, in
-the pre-check and again right before the merge call, whether or not any CI ran. Through the operation pipeline against
-the GitHub double, a mock transport for GitHub's failures, and the message of `migration_numbers.merge_refusal`."""
+the pre-check and again right before the merge call under a lock per repository and base, whether or not any CI ran.
+Through the operation pipeline against the GitHub double, a mock transport for GitHub's failures, and the message of
+`keeper_migrations.merge_refusal` (the branch keeper's note)."""
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 from collections.abc import Callable
@@ -12,20 +14,14 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import psycopg
 import pytest
 
 from agent_doubles.github.repos import Review
-from agent_runner.github import merge
+from agent_runner.github import app, merge, ops
 from agent_runner.github.client import GitHubOptions
-from agent_runner.github.migration_numbers import (
-    MERGE_FIX,
-    MERGE_MESSAGE_MAX,
-    Change,
-    Released,
-    Series,
-    assess,
-    merge_refusal,
-)
+from agent_runner.github.keeper_migrations import MERGE_STEPS, MESSAGE_MAX, merge_refusal
+from agent_runner.github.migration_numbers import Change, Inputs, Released, Series, assess
 from agent_runner.operations import records
 from agent_runner.operations.extensions import OperationFailed
 
@@ -38,6 +34,11 @@ MINE = "db/0002_mine.sql"
 HUB = (Series("hub", "db"),)
 IDS = (Series("hub", "db", ids=True),)
 ID = 20261209120000
+FIRST = "This merge would break the migration series of develop. Migration numbers: the new migrations of this branch"
+CLOSING = (
+    "Rename only this branch's own new migrations and the references to them in this branch's own files; never"
+    " change a migration or a reference to a migration or an ADR that is on develop."
+)
 
 
 def merge_params(github: Any) -> dict[str, Any]:
@@ -59,75 +60,98 @@ def message(op: records.Operation) -> str:
 
 
 def refusal(changes: list[Change], base: list[str], series: tuple[Series, ...] = HUB, **kw: Any) -> str | None:
-    return merge_refusal(assess(series, {"hub": base}, changes, **kw), "develop")
+    found = Inputs(series, {"hub": base}, tuple(changes))
+    return merge_refusal(found, assess(series, {"hub": base}, changes, **kw), "develop")
+
+
+def added(*names: str) -> list[Change]:
+    return [Change(f"db/{name}", "added") for name in names]
 
 
 def test_nothing_blocks() -> None:
-    assert refusal([Change("db/0002_b.sql", "added")], ["0001_a.sql"]) is None
+    assert refusal(added("0002_b.sql"), ["0001_a.sql"]) is None
     assert refusal([], ["0001_a.sql"]) is None
 
 
 @pytest.mark.parametrize(
-    ("changes", "named"),
+    ("names", "named"),
     [
         # the incident of 2026-12-09: the base took the number since the branch was made
         (
             ["0002_github_delivery_sealed.sql"],
-            "hub 0002 is taken on develop; rename 0002_github_delivery_sealed.sql to",
+            "hub 0002_github_delivery_sealed.sql: 0002 is taken on develop; rename it to"
+            " 0003_github_delivery_sealed.sql.",
         ),
-        (["0003_b.sql", "0003_c.sql"], "hub 0003 is used twice; rename 0003_c.sql to 0004_c.sql"),
-        (["0005_b.sql"], "hub 0005 leaves a gap; rename 0005_b.sql to 0003_b.sql"),
-        (["bad.sql"], "hub bad.sql is not NNNN_<name>.sql; the next free number is 0003"),
+        (["0003_b.sql", "0003_c.sql"], "hub 0003_c.sql: 0003 is used twice in this branch; rename it to 0004_c.sql."),
+        (
+            ["0005_b.sql"],
+            "hub 0005_b.sql: 0005 leaves a gap after the last number on develop; rename it to 0003_b.sql.",
+        ),
+        (["bad.sql"], "hub bad.sql: the name is not NNNN_<name>.sql; give it the number 0003."),
     ],
 )
-def test_each_finding_names_the_number_to_take(changes: list[str], named: str) -> None:
-    found = refusal([Change(f"db/{name}", "added") for name in changes], ["0001_a.sql", "0002_b.sql"])
+def test_each_finding_names_its_fix(names: list[str], named: str) -> None:
+    found = refusal(added(*names), ["0001_a.sql", "0002_b.sql"])
+    assert found == f"{FIRST} do not fit develop: {named} {CLOSING} {MERGE_STEPS}"
+
+
+def test_the_renames_keep_the_branchs_order() -> None:
+    """`0002_a` is taken, `0003_c` would fit: both move, so `0003_c` still runs after `0002_a` (the keeper's plan)."""
+    found = refusal(added("0002_a.sql", "0003_c.sql"), ["0001_a.sql", "0002_b.sql"])
     assert found is not None
-    assert found.startswith("This merge would break the migration series of develop: hub ")
-    assert named in found
-    assert found.endswith(f". {MERGE_FIX}")
-    if "taken" in named:
-        assert "to 0003_github_delivery_sealed.sql" in found
+    assert "to keep their order, rename also db/0003_c.sql -> db/0004_c.sql;" in found
+    assert "hub 0002_a.sql: 0002 is taken on develop; rename it to 0003_a.sql." in found
 
 
-def test_a_changed_base_migration_names_no_number() -> None:
+def test_a_changed_base_migration_is_undone() -> None:
     found = refusal([Change("db/0001_a.sql", "modified")], ["0001_a.sql"])
-    named = "hub changes 0001_a.sql, already on develop"
-    assert found == f"This merge would break the migration series of develop: {named}. {MERGE_FIX}"
+    assert found is not None
+    assert (
+        "hub 0001_a.sql: it is on develop already and must not change - undo the change and add a new migration"
+        " instead." in found
+    )
 
 
-def test_a_repair_names_its_text() -> None:
+def test_a_repair_the_review_decides_does_not_block() -> None:
+    """ADR-504 section 7: while `released.txt` cannot be trusted, the review decides which files are unreleased - the
+    merge does not refuse that; another finding of the repair branch still blocks, with the repair's closing."""
     renamed = Change("db/0003_b.sql", "renamed", "db/0002_b.sql", changes=0)
+    base = ["0001_a.sql", "0002_a.sql", "0002_b.sql"]
+    assert refusal([renamed], base, released={"hub": Released()}) is None
+    found = refusal([renamed, *added("bad.sql")], base, released={"hub": Released()})
+    assert found is not None
+    assert "hub bad.sql: the name is not NNNN_<name>.sql" in found
+    assert "This branch repairs a duplicate on develop: move only unreleased migrations" in found
+    assert "repair of a duplicate: the review decides" not in found
+
+
+def test_a_repair_that_leaves_a_duplicate_blocks() -> None:
+    renamed = Change("db/0002_c.sql", "renamed", "db/0002_b.sql", changes=0)
     found = refusal([renamed], ["0001_a.sql", "0002_a.sql", "0002_b.sql"], released={"hub": Released()})
     assert found is not None
-    assert "hub renames 0002_b.sql: repair of a duplicate: the review decides which files are unreleased" in found
+    assert "hub 0002_b.sql: repair of a duplicate: the series is not unique and gapless after it" in found
+    assert "This branch repairs a duplicate on develop" in found
 
 
 def test_id_series() -> None:
-    taken = refusal([Change(f"db/{ID}_b.sql", "added")], [f"{ID}_a.sql"], IDS)
+    taken = refusal(added(f"{ID}_b.sql"), [f"{ID}_a.sql"], IDS)
     assert taken is not None
-    assert f"hub ID {ID} is not unique; rename {ID}_b.sql to {ID + 1}_b.sql" in taken
-    missing = refusal(
-        [Change(f"db/{ID + 5}_b.sql", "added")], [f"{ID}_a.sql"], IDS, requires={f"db/{ID + 5}_b.sql": None}
-    )
+    assert f"hub {ID}_b.sql: its ID is not unique" in taken
+    assert f"give it the ID {ID + 1}." in taken
+    missing = refusal(added(f"{ID + 5}_b.sql"), [f"{ID}_a.sql"], IDS, requires={f"db/{ID + 5}_b.sql": None})
     assert missing is not None
-    assert f"hub {ID + 5}_b.sql requires a migration that is missing or not older." in missing
+    assert f"hub {ID + 5}_b.sql: a -- requires: line names a migration" in missing
 
 
-def test_at_most_three_findings_and_the_bounds_of_a_message() -> None:
-    names = [f"{number:04d}_n.sql" for number in range(7, 12)]
-    found = refusal([Change(f"db/{name}", "added") for name in names], ["0001_a.sql"])
-    assert found is not None
-    assert found.count("leaves a gap") == 3
-    assert " (+2 more). " in found
-    long = [Change(f"db/{chr(228)}{'x' * 230}{index}.sql", "added") for index in range(3)]
+def test_the_bounds_of_a_message() -> None:
+    long = added(*(f"{chr(228)}{'x' * 230}{index}.sql" for index in range(4)))
     clipped = refusal(long, ["0001_a.sql"])
     assert clipped is not None
-    assert len(clipped) == MERGE_MESSAGE_MAX
+    assert len(clipped) == MESSAGE_MAX
     assert clipped.isascii()
     assert clipped.isprintable()
     assert "?xxx" in clipped  # a character that is not ASCII
-    assert clipped.endswith(f".... {MERGE_FIX}")  # the findings are cut, the way to fix them stays
+    assert clipped.endswith(f"... {MERGE_STEPS}")  # the findings are cut, the way to make the change stays
 
 
 # --- through the pipeline against the GitHub double -----------------------------------------------------------------
@@ -157,7 +181,7 @@ def test_a_taken_number_is_refused_before_the_merge(store_dsn: str, start_github
         sid = await r.session()
         op = await r.run(sid, "github.merge", merge_params(github))
         assert refused(op) == "merge_outdated"
-        assert "hub 0002 is taken on main; rename 0002_mine.sql to 0003_mine.sql" in message(op)
+        assert "hub 0002_mine.sql: 0002 is taken on main; rename it to 0003_mine.sql." in message(op)
         assert repo(github).pulls[1].state == "open"
         advance(github, "feature", {MINE: None, "db/0003_mine.sql": "CREATE TABLE mine ();\n"})
         again = await r.run(sid, "github.merge", merge_params(github), key="renumbered")
@@ -175,7 +199,31 @@ def test_a_gap_is_refused(store_dsn: str, start_github: Any, tmp_path: Path) -> 
         await r.ok.settings([REPO], protected=[])
         op = await r.run(await r.session(), "github.merge", merge_params(github))
         assert refused(op) == "merge_outdated"
-        assert "hub 0004 leaves a gap; rename 0004_mine.sql to 0002_mine.sql" in message(op)
+        assert "hub 0004_mine.sql: 0004 leaves a gap after the last number on main; rename it to 0002_mine.sql." in (
+            message(op)
+        )
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_an_untrusted_repair_merges(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """The base has `0002` twice and a `released.txt` with only its seed: the repair that moves the unreleased
+    `0002_b` to `0003_b` is the review's decision (ADR-504 section 7), so the merge goes through."""
+    data = world(**{"db/0002_b.sql": None, "db/0003_b.sql": "b\n"})
+    main = data["repositories"][0]["branches"][0]
+    duplicate = {
+        "db/0001_a.sql": "a\n",
+        "db/0002_a.sql": "a2\n",
+        "db/0002_b.sql": "b\n",
+        "db/released.txt": "# seed 1\n",
+    }
+    main["commits"].append({"files": {".agent/migrations.json": DECLARATION, **duplicate}})
+    github = start_github(world=data)
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        op = await r.run(await r.session(), "github.merge", merge_params(github))
+        assert op.state == "succeeded", op.answer
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -202,7 +250,44 @@ def test_the_base_moves_between_the_pre_check_and_the_merge(
         assert op.state == "failed", op.answer
         assert op.answer is not None
         assert op.answer["error"]["code"] == "merge_outdated"
-        assert "rename 0002_mine.sql to 0003_mine.sql" in message(op)
+        assert "rename it to 0003_mine.sql" in message(op)
+        assert repo(github).pulls[1].state == "open"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_merge_waits_for_the_merge_before_it_on_the_same_base(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Another merge of the platform onto `main` holds the lock (`merge.LOCK`): the executor waits for it, reads the
+    base once it is free - with the number the other merge took - and refuses instead of doubling it."""
+    github = start_github(world=world(**{MINE: "CREATE TABLE mine ();\n"}))
+    declaring(github)
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        sid = await r.session()
+        async with await psycopg.AsyncConnection.connect(store_dsn, autocommit=True) as other:
+            await other.execute(
+                "SELECT pg_advisory_lock(hashtext('runner.github.merge'), hashtext(%s))",
+                (merge.lock_key(REPO, "main"),),
+            )
+            running = asyncio.create_task(r.run(sid, "github.merge", merge_params(github)))
+            for _ in range(200):  # until the executor waits for the lock
+                found = await other.execute("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+                row = await found.fetchone()
+                if row is not None and row[0] > 0:
+                    break
+                await asyncio.sleep(0.05)
+            else:
+                pytest.fail("the merge did not wait for the lock")
+            advance(github, "main", {"db/0002_other.sql": "z"})  # the other merge lands
+            await other.execute("SELECT pg_advisory_unlock_all()")
+        op = await running
+        assert op.state == "failed", op.answer
+        assert op.answer is not None
+        assert op.answer["error"]["code"] == "merge_outdated"
+        assert "rename it to 0003_mine.sql" in message(op)
         assert repo(github).pulls[1].state == "open"
 
     run10(store_dsn, github, tmp_path, body)
@@ -219,7 +304,33 @@ def test_the_gates_already_read_the_pull_request(store_dsn: str, start_github: A
         await r.ok.settings([REPO], protected=[], merge_criteria={"github_approvals": 1})
         op = await r.run(await r.session(), "github.merge", merge_params(github))
         assert refused(op) == "merge_outdated"
-        assert "rename 0002_mine.sql to 0003_mine.sql" in message(op)
+        assert "rename it to 0003_mine.sql" in message(op)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_the_files_client_finds_no_credential(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The client the migration check opens for the pull request's files (`merge.MIGRATION_READS`) finds no usable
+    credential: the pre-check answers `github_not_connected`, as for the gates' client, and the operation waits for
+    the task owner's connection (held `github_connection`); nothing is merged."""
+    github = start_github(world=world(**{MINE: "CREATE TABLE mine ();\n"}))
+    declaring(github)
+    real = ops.identity_client
+
+    def opening(*args: Any, **kw: Any) -> Any:
+        if "pull_requests" in app.READING.get():  # only the migration check's own client reads them here
+            raise ops.NotConnected
+        return real(*args, **kw)
+
+    monkeypatch.setattr(ops, "identity_client", opening)
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        op = await r.run(await r.session(), "github.merge", merge_params(github))
+        assert (op.state, op.held_reason, op.answer) == ("received", "github_connection", None)
+        assert repo(github).pulls[1].state == "open"
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -246,6 +357,7 @@ def test_no_check_without_a_fitting_declaration(
 
 HEAD = "a" * 40
 PULL = {"state": "open", "merged": False, "draft": False, "head": {"sha": HEAD}, "base": {"ref": "main"}}
+UNREAD = "GitHub could not be read for the merge."
 
 
 def handler(files: tuple[int, Any]) -> Callable[[httpx.Request], httpx.Response]:
@@ -266,10 +378,19 @@ def handler(files: tuple[int, Any]) -> Callable[[httpx.Request], httpx.Response]
     return handle
 
 
-@pytest.mark.parametrize("files", [(500, {}), (404, {}), (200, {"x": 1})])
-def test_github_fails_while_the_check_reads(store_dsn: str, tmp_path: Path, files: tuple[int, Any]) -> None:
+@pytest.mark.parametrize(
+    ("files", "code", "text"),
+    [
+        ((500, {}), "upstream_error", "GitHub did not answer properly within 15 minutes."),  # held, then given up
+        ((404, {}), "not_found", "The pull request does not exist."),
+        ((200, {"x": 1}), "upstream_error", UNREAD),
+    ],
+)
+def test_github_fails_while_the_check_reads(
+    store_dsn: str, tmp_path: Path, files: tuple[int, Any], code: str, text: str
+) -> None:
     """The pull request's files cannot be read (GitHub fails, does not find them or answers no list): the merge is
-    refused, never let through unchecked."""
+    refused with the pre-check's own answer, never let through unchecked."""
 
     async def body(r: R10) -> None:
         await r.ok.settings([REPO], protected=[])
@@ -277,6 +398,7 @@ def test_github_fails_while_the_check_reads(store_dsn: str, tmp_path: Path, file
         op = await r.run(await r.session(), "github.merge", {"repo": REPO, "number": 1, "head_sha": HEAD})
         if files[0] >= 500:
             op = await r.ok.gave_up(op)  # GitHub failed: held first (HOT-52)
-        assert refused(op) == "upstream_error"
+        assert refused(op) == code
+        assert message(op) == text
 
     run10(store_dsn, MockDouble(), tmp_path, body)

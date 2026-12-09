@@ -32,11 +32,15 @@ the **current tip** of the base, with the same function as the status (`migratio
 
 - in the pre-check, and again in the executor right before `PUT …/pulls/{n}/merge`, so a number another merge took
   after the pre-check is not missed;
-- any finding (`taken`, `duplicate`, `gap`, `name`, `changed`, `requires`) refuses the merge with `merge_outdated` and a
-  message that names up to three findings with the number or ID to take and the fix ("rename 0101_x.sql to
-  0103_x.sql"; `github.merge_base`, rename only the branch's own new migrations, commit with `merge: true`, push, merge
-  the new head) - `migration_numbers.merge_refusal`;
-- a repair of a duplicate on the base (ADR-504 §7) passes as it passes the status;
+- any finding (`taken`, `duplicate`, `gap`, `name`, `changed`, `requires`) refuses the merge with `merge_outdated`;
+  the message is the branch keeper's note (`keeper_migrations.note`, ADR-386 §3): each finding with its own fix, the
+  renames of a numbered series from the free number in the branch's own order ("0101_x.sql: 0101 is taken on develop;
+  rename it to 0103_x.sql"), the closing sentence of a branch or of a repair, then the way to make the change
+  (`github.merge_base`, commit with `merge: true`, push, merge the new head), cut to the 1024 printable ASCII characters
+  of an operation's message - `keeper_migrations.merge_refusal`;
+- a repair of a duplicate on the base (ADR-504 §7) whose `released.txt` cannot be trusted yet - the status says "the
+  review decides which files are unreleased" - does not block: the review decides it. A repair that leaves a version
+  twice or a gap, or moves a released file, blocks as it makes the status red;
 - it holds whether or not any CI runs and whatever the workgroup's merge criteria say. No new error code: the head is
   outdated against its base, which `merge_outdated` already tells sessions and auto-merge (ADR-695).
 
@@ -49,10 +53,15 @@ request's files need `pull_requests: read`. A company account's App token gets i
 when no gate reads it already (`merge.MIGRATION_READS`), so a repository without series is merged with exactly the
 permissions as before.
 
+Two merges of the platform at once: the executor holds a transaction-scoped advisory lock of its store per repository
+and base (`merge.LOCK`, `hashtext('runner.github.merge')` with the repository and the base) from its migration read
+through the merge call. A second merge onto the same base waits, then reads the tip the first one left and refuses a
+number it took. The lock lives in the store of the executor that runs the operation; merges of two executors with
+separate stores (devices of an organization until D-538-1) are not serialised against each other.
+
 What remains: GitHub has no merge call that is conditional on the base's tip. Between the executor's read and the
-merge call (one request) a merge by another path can still land; a second platform merge in that moment is checked
-against the base it reads. The window shrinks from the time between two polls of the status to the time of one
-request.
+merge call (one request) a merge by another path - GitHub's page, or an executor with another store - can still land.
+The window shrinks from the time between two polls of the status to the time of one request.
 
 ### 2. Merges on GitHub's page
 
@@ -80,6 +89,8 @@ GitHub's page are checked only after the fact, by the static job on the push to 
 
 - A task, an orchestrator or auto-merge can no longer merge a pull request whose migration number develop already has,
   that doubles one, leaves a gap or changes a merged migration; the refusal names the number to take.
+- Merges of one executor onto the same base run one after the other from the migration check through the merge call;
+  each holds a store connection for that time.
 - A declaring base costs a merge two to four more `GET`s (declaration, the pull request's files, one listing per
   series; through the response cache, ADR-370) and, for a company account's App without a gate that reads the pull
   request, one more token.
