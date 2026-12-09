@@ -130,7 +130,7 @@
               },
               "binding": {
                 "$ref": "../common.json#/$defs/model_binding",
-                "description": "ADR-791: the provider family and model the session is bound to (its own, else that of the session it continues after a device failure or a failed attempt, failover_of, else - for a child with parent_elsewhere whose task has no model - its parent's binding, ADR-791 section 2: the device drops it for a child whose subagent.request named another model_id); the runner serves it only from that family and on that model; absent while the session is not bound"
+                "description": "ADR-791: the provider family and model the session is bound to (its own, else that of the session it continues after a device failure or a failed attempt, failover_of, else - for a child with parent_elsewhere whose task has no model - its parent's binding, ADR-791 section 2: the device drops a listed binding for a child whose subagent.request named a model_id, also one to that model); the runner serves it only from that family and on that model; absent while the session is not bound"
               },
               "resume_from": {
                 "$ref": "../common.json#/$defs/uuid"

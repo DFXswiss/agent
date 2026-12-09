@@ -146,14 +146,13 @@ def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
 
 
 def requested(desired: Desired, model: str) -> Desired:
-    """The child with the model its `subagent.request` named as a required model (HOT-31). A binding the hub lists
-    for another model is its parent's (ADR-791 section 2, `agent_hub.sessions.device_state`: the hub never sees that
-    `model_id`) and is dropped, as a local child with a model of its own takes none
-    (`subagents.controller.inherited`): the child binds itself to its requested model's family at its first
-    resolution. Its own binding - also one it continues after a failure - is to that model and stays."""
-    if desired.bound_model_id != model:
-        desired = replace(desired, bound_family=None, bound_model_id=None)
-    return replace(desired, model_id_pref=model, model_required=True)
+    """The child with the model its `subagent.request` named as a required model (HOT-31). The binding the hub lists
+    is dropped, also one to that very model: for a child whose parent runs on another device it is its parent's
+    (ADR-791 section 2, `agent_hub.sessions.device_state`: the hub never sees that `model_id`), and a local child with
+    a model of its own takes none (`subagents.controller.inherited`), so the owner's crossing rule and own access are
+    evaluated for it as for a local child. The child binds itself to its requested model's family at its first
+    resolution; its own binding stored on this device (`runner.session`) still comes first (`model.access.binding`)."""
+    return replace(desired, bound_family=None, bound_model_id=None, model_id_pref=model, model_required=True)
 
 
 async def child_model(env: SessionEnv, desired: Desired) -> Desired:

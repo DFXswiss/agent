@@ -16,9 +16,10 @@
   none is bound: the runner then serves the session only from that family and on that model, whatever the preferences
   say. A local child takes its parent's binding on its parent's device instead
   (`agent_runner.subagents.controller.inherited`). The hub never sees the parameters of a `subagent.request`: a child
-  whose request named a `model_id` keeps that model as a required model on its device, which takes a listed binding to
-  another model as its parent's and drops it (`agent_runner.prompts.resume.requested`, also after a resume), so the
-  child binds itself to its requested model's family at its first resolution. A main session names
+  whose request named a `model_id` keeps that model as a required model on its device, which drops a listed binding -
+  also one to that very model - as a local child with a model of its own takes none
+  (`agent_runner.prompts.resume.requested`, also after a resume), so the child binds itself to its requested model's
+  family at its first resolution. A main session names
   - `resume_from`: the task's previous main session when it had ended (`stopped`/`failed`) by the time the new one
     was created, **on any device** (a session still `stopping` is never resumed from); a session a device refused
     for lack of capacity before it ever worked ran no agent and is skipped: the session before it counts (KOR-14);

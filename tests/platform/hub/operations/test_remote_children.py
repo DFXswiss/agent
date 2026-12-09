@@ -231,8 +231,8 @@ def test_a_child_on_another_device_takes_its_parents_binding_unless_its_task_has
     """ADR-791 section 2, as a local child (`agent_runner.subagents.controller.inherited`): the child's device lists a
     child placed there without a binding of its own with its parent's binding - the parent's own, else that of the
     session the parent continues -, not with a model of its task (a model a person chose) and not on its parent's
-    device (its device binds it itself). The hub never sees the `model_id` of the request: the child's device drops a
-    listed binding to another model for a child that named one (`tests/platform/runner/subagents/test_remote.py`)."""
+    device (its device binds it itself). The hub never sees the `model_id` of the request: the child's device drops the
+    listed binding for a child that named one (`tests/platform/runner/subagents/test_remote.py`)."""
     task, parent, _operation, child = _remote_child(ops)
     _other_task, earlier = ops.session()
 

@@ -1349,7 +1349,7 @@ def test_a_child_placed_here_runs_on_the_listed_model_unless_it_requested_one(
     [
         (None, PRO),  # no model of its own: the parent's binding the hub lists, over the listed preference
         (FLASH, FLASH),  # a requested model: the listed binding to another model is its parent's and dropped
-        (PRO, PRO),  # a requested model the listed binding names: the binding stays
+        (PRO, PRO),  # a requested model the listed binding names: dropped as well, the child binds itself to it
     ],
 )
 def test_a_child_placed_here_starts_bound_to_its_parents_binding_unless_it_requested_a_model(
@@ -1395,7 +1395,7 @@ def test_a_child_placed_here_starts_bound_to_its_parents_binding_unless_it_reque
         resumed = await child_model(senv, dataclasses.replace(listed, bound_family="openrouter", bound_model_id=PRO))
         assert (resumed.model_id_pref if requested else resumed.bound_model_id, resumed.bound_family) == (
             expected,
-            None if requested == FLASH else "openrouter",
+            None if requested else "openrouter",
         )
 
     run(rig, body)
