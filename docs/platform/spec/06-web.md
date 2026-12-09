@@ -152,6 +152,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/subscriptions/manage` | manage the Claude subscriptions: add, and the ones that need attention first with their actions – log in, name, use, log out, remove (§8.2) | user |
 | `/subscriptions/manage/all` | its full list: every subscription with search, order and filters (§8.2, ADR-796) | user |
 | `/subscriptions/access` | model access, credentials, model access of the organization (§8.2) | user |
+| `/o/:org/skills` | organization skills: the skill source of the organization and of its workgroups (§8.2b, ADR-433) | org:member |
 | `/o/:org/billing` | credit and usage of the organization (12-billing.md §9) | org:member |
 | `/platform/invites` | platform invitations (§7.4) | platform:inviter |
 | `/platform/fleet` | the platform's devices and VMs: the figures and one row per device (§7.6) | platform:admin |
