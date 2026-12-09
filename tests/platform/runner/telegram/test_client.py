@@ -179,12 +179,13 @@ def test_get_updates_long_polls_after_the_offset_for_the_allowed_kinds_only() ->
     expected = {
         "timeout": 25,
         "limit": UPDATE_LIMIT,
-        "allowed_updates": ["message", "edited_message", "channel_post"],
+        "allowed_updates": ["message", "edited_message"],
         "offset": 7,
     }
     assert telegram.body() == expected
     assert UPDATE_LIMIT == 20
-    assert list(ALLOWED_UPDATES) == ["message", "edited_message", "channel_post"]
+    # no `channel_post`: it would only be refused (`inbound.classify` still refuses one a server sends anyway)
+    assert list(ALLOWED_UPDATES) == ["message", "edited_message"]
     timeouts = telegram.requests[0].extensions["timeout"]
     assert timeouts == dict.fromkeys(("connect", "read", "write", "pool"), 25 + POLL_MARGIN_S)
     assert telegram.requests[0].url.path == f"/bot{TOKEN}/getUpdates"
@@ -455,7 +456,7 @@ def test_the_error_holds_its_kind_only_and_refuses_unknown_kinds() -> None:
         f"abc:{SECRET}",
         f" {TOKEN}",
         f"{TOKEN}\n",
-        f"{'1' * 17}:{SECRET}",  # a bot ID has at most 16 digits
+        f"{'1' * 16}:{SECRET}",  # a bot ID has at most 15 digits (`forms.TOKEN_PATTERN`)
     ],
 )
 def test_a_malformed_token_is_refused_without_naming_it(token: str) -> None:

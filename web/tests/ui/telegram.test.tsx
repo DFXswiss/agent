@@ -207,6 +207,27 @@ describe('TelegramView', () => {
     noToken();
   });
 
+  it('says that it connects while the write runs, with the button disabled', async () => {
+    const { t, hub } = await page();
+    await confirmNotice();
+    let write = () => {};
+    const writing = new Promise<void>((resolve) => {
+      write = resolve;
+    });
+    t.client.on('PUT /v1/me/credentials/telegram_bot', async (body) => {
+      await writing;
+      return hub.put(body as Record<string, unknown>);
+    });
+    fireEvent.change(screen.getByTestId('telegram.token'), { target: { value: TOKEN } });
+    expect(screen.queryByTestId('telegram.connecting')).toBeNull();
+    fireEvent.click(screen.getByTestId('telegram.connect'));
+    expect(await screen.findByTestId('telegram.connecting')).toHaveTextContent('Connecting');
+    expect(screen.getByTestId('telegram.connect')).toBeDisabled();
+    await act(async () => write());
+    expect(await screen.findByTestId('telegram.bot')).toBeVisible();
+    expect(screen.queryByTestId('telegram.connecting')).toBeNull();
+  });
+
   it('refuses an invalid token and username, names the bot of another account and clears the token', async () => {
     const { hub } = await page();
     await confirmNotice();

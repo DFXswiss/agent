@@ -258,6 +258,26 @@ describe('connectTelegram', () => {
     expect(hub.stored!.version).toBe(4);
   });
 
+  it('starts a new status row for another record of the same bot, as the hub does', async () => {
+    const { t, hub } = await telegramWorld();
+    await hub.seed(botBody());
+    hub.status = { telegram: { bot_id: BOT_ID, state: 'ok', state_at: T0, refused: 3, blocked: 1 } };
+    // the same record and bot: `unchecked` at the write, the counters kept
+    await connectTelegram(t.context, { token: TOKEN, username: '', noticeConfirmedAt: NOW });
+    expect(hub.status).toEqual({
+      telegram: { bot_id: BOT_ID, state: 'unchecked', state_at: T0, refused: 3, blocked: 1 },
+    });
+    // the record is gone without its delete reaching this browser, and a new one is written under another ID: the
+    // hub's `credential_id` differs, so its row starts again (`telegram.store.mirror`)
+    hub.status = { telegram: { bot_id: BOT_ID, state: 'ok', state_at: T0, refused: 3, blocked: 1 } };
+    hub.stored = null;
+    await connectTelegram(t.context, { token: TOKEN, username: '', noticeConfirmedAt: NOW });
+    expect((hub.stored!.record.header as Record<string, unknown>).id).not.toBe(RECORD_ID);
+    expect(hub.status).toEqual({
+      telegram: { bot_id: BOT_ID, state: 'unchecked', state_at: null, refused: 0, blocked: 0 },
+    });
+  });
+
   it('starts with no account when the stored record of the same bot does not open', async () => {
     const { t, hub } = await telegramWorld();
     // a signature that does not verify (a fault of the crypto) and an author who is no writer (a refusal of the form)

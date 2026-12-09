@@ -109,6 +109,7 @@ export class TelegramHub {
       this.deleted += 1;
       // the hub marks the row `removed_at` and `GET /v1/me/telegram` reads only rows not removed (`telegram.store`)
       if (!(this.status instanceof HubError)) this.status = { telegram: null };
+      this.rowRecord = null;
       return {};
     });
     t.client.on('GET /v1/me/telegram', () => {
@@ -136,23 +137,29 @@ export class TelegramHub {
       throw new HubError('request_invalid', 400, { pointers: ['/bot_id'] });
     if (this.taken.has(body.bot_id as number)) throw new HubError('id_conflict', 409, { reason: 'bot_in_use' });
     this.stored = { record, version: header.version as number };
-    this.recheck(body.bot_id as number);
+    this.recheck(body.bot_id as number, header.id as string);
     return { version: header.version };
   }
 
-  /** The hub's rule for the status row of a stored bot (`telegram.store.mirror`): the first write and a write of
-   *  another bot insert a new row (`unchecked`, no time, counters 0), a new version of the same bot sets `unchecked`
-   *  at the time of the write (here `T0`). A status a test set to an error or to an answer of the wrong form stays (it
+  /** The record the status row belongs to (`credential_id` of the hub's row); null: a row a test set itself. */
+  private rowRecord: string | null = null;
+
+  /** The hub's rule for the status row of a stored bot (`telegram.store.mirror`): the first write, a write of another
+   *  bot and a write of another record (its ID, also for the same bot) insert a new row (`unchecked`, no time, counters
+   *  0), a new version of the same record and bot sets `unchecked` at the time of the write (here `T0`), and a row
+   *  already `unchecked` stays as it is. A status a test set to an error or to an answer of the wrong form stays (it
    *  tests the read, not the write). */
-  private recheck(botId: number) {
+  private recheck(botId: number, recordId: string) {
     if (this.status instanceof HubError || typeof this.status !== 'object' || this.status === null) return;
     const row = (this.status as { telegram?: Record<string, unknown> | null }).telegram;
     if (row === undefined) return;
-    if (row === null || row.bot_id !== botId) {
+    const otherRecord = this.rowRecord !== null && this.rowRecord !== recordId;
+    if (row === null || row.bot_id !== botId || otherRecord) {
       this.status = { telegram: { bot_id: botId, state: 'unchecked', state_at: null, refused: 0, blocked: 0 } };
     } else if (row.state !== 'unchecked') {
       this.status = { telegram: { ...row, state: 'unchecked', state_at: T0 } };
     }
+    this.rowRecord = recordId;
   }
 
   /** Stores a record straight away (as the runner or another browser would write it); like the hub's write it inserts
@@ -171,7 +178,7 @@ export class TelegramHub {
     this.stored = { record, version: extra.version ?? 1 };
     const botId = (content as { bot_id?: unknown } | null)?.bot_id;
     const row = (this.status as { telegram?: unknown } | null)?.telegram;
-    if (typeof botId === 'number' && Number.isSafeInteger(botId) && row === null) this.recheck(botId);
+    if (typeof botId === 'number' && Number.isSafeInteger(botId) && row === null) this.recheck(botId, RECORD_ID);
     return record;
   }
 

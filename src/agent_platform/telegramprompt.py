@@ -19,17 +19,18 @@ the guest control process runs it as that account), and not through the MCP serv
    orchestrator, this session as its newest main session and the orchestrator's phase as one whose main session runs
    (`telegrambot.LINK_PHASES`: running, connecting, paused), nothing is written: `orchestrator_starting` while its
    main session is on its way (`STARTING_PHASES`: starting, waiting - the runner keeps the text and hands it over
-   again), else `not_orchestrator`. In every phase but those that run a prompt could start a new session of the task,
-   and a Telegram text never restarts an ended orchestrator. An answer of another shape is `hub_refused`
-   (`response_invalid`, as `telegrambot.hub_state`), never `not_orchestrator`.
+   again), else `not_orchestrator`. An answer of another shape is `hub_refused` (`response_invalid`, as
+   `telegrambot.hub_state`), never `not_orchestrator`.
 3. The text goes as an ordinary prompt of that task, sealed and signed by this agent (`tasks.send_prompt`) with
    `"channel": "telegram"` in its body and `prompt_id` as its event ID, through `POST /v1/tasks/{task}/prompts` (a
-   write of `agent_hub.agents.scope.ORCHESTRATION_WRITES`). The answer is `{event_id, scope_seq, session_id}`; the text
-   is never printed. A Telegram update handed over before (by this device after a lost answer, or by another device that
-   served the bot) seals another event with the same ID, which the hub refuses as `409 event_conflict`:
-   `prompt_taken`, nothing is sent twice. No
-   upkeep runs around it (`upkeep.around`): its writes are no orchestration writes, and the check of step 2 comes
-   before any write.
+   write of `agent_hub.agents.scope.ORCHESTRATION_WRITES`) with `running_only`: a Telegram text never starts a main
+   session and never reopens the task - the hub decides that under the task's locks, in the transaction of the write,
+   so a main session that ended or a task closed after step 2 is `409 orchestrator_unavailable` (`not_running`) with
+   nothing stored, which this command answers `not_orchestrator`. The answer is `{event_id, scope_seq, session_id}`;
+   the text is never printed. A Telegram update handed over before (by this device after a lost answer, or by another
+   device that served the bot) seals another event with the same ID, which the hub refuses as `409 event_conflict`:
+   `prompt_taken`, nothing is sent twice. No upkeep runs around it (`upkeep.around`): its writes are no orchestration
+   writes, and the check of step 2 comes before any write.
 """
 
 from __future__ import annotations
@@ -95,6 +96,9 @@ def telegram_prompt(account: Account, given: dict[str, Any]) -> dict[str, Any]:
     except PlatformError as error:
         if error.fields.get("hub_error") == "event_conflict":
             raise PlatformError("prompt_taken") from None
+        if error.fields.get("hub_error") == "orchestrator_unavailable" and error.detail.get("reason") == "not_running":
+            # the main session ended or the task closed between the check and the write: the hub stored nothing
+            raise PlatformError("not_orchestrator") from None
         raise
     return {"event_id": event_id, "scope_seq": sent["scope_seq"], "session_id": sent["session_id"]}
 

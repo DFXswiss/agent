@@ -214,9 +214,16 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   `GET /v1/me/orchestrator` that the hub names this task as `orchestrator` (the user's hosted orchestrator, ADR-763,
   §10), this session as its newest main session and the orchestrator's `status.phase` as `running`, `connecting` or `paused` (nothing
   written otherwise: in the phases `waiting` and `starting` it is `orchestrator_starting` - the main session is on its
-  way, the runner keeps the text and hands it over again -, in `ended`, `stopping` and `closed` `not_orchestrator`; in
-  those phases a prompt could start a new session, and a Telegram text never restarts an ended orchestrator) and sends the text as a `prompt` of that task
-  with `channel: "telegram"` and the event ID `prompt_id` (through the relay) – signed by the user's agent like every prompt of the user's agent, so the hub marks it `via_agent` and the sender line names the user. The answer
+  way, the runner keeps the text and hands it over again -, in `ended`, `stopping` and `closed` `not_orchestrator`)
+  and sends the text as a `prompt` of that task with `channel: "telegram"` and the event ID `prompt_id` (through the
+  relay) – signed by the user's agent like every prompt of the user's agent, so the hub marks it `via_agent` and the
+  sender line names the user – with `running_only` in the request: the hub never starts a main session and never
+  reopens the task for it. It decides that under the task's locks, in the transaction that would store the prompt, so
+  a main session that ended (`stopping`, `stopped`, `failed`) or a task closed after the tool's check is `409
+  orchestrator_unavailable` (reason `not_running`) with nothing stored, which the tool answers `not_orchestrator`: a
+  Telegram text never restarts an ended orchestrator, by construction and not only by the earlier check. The hub
+  cannot read the sealed body and its `channel`; `running_only` only narrows the sender's own write, so it adds no
+  trust and needs no right. The answer
   `{event_id, scope_seq, session_id}` goes back to the runner. The guest keeps a refusal of the tool's in
   `detail.cause`: `not_orchestrator` and `orchestrator_starting` are `409 state_conflict`, `invalid_argument` `400 request_invalid` (no prompt
   was sent) and `prompt_taken` `409 id_conflict` (the hub holds a prompt with that ID); anything else is `503

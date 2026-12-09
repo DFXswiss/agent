@@ -20,6 +20,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http.writelog import UNAUDITED
 from agent_hub.telegram import routes, store
+from agent_platform import telegrambot
 from agent_runner.telegram import forms
 from agent_runner.telegram import store as runner_store
 from tests.platform.hub.agents.support import stored_agent
@@ -151,9 +152,10 @@ def test_every_reported_state_is_accepted(bot: Bot) -> None:
         assert bot.status(state, 1, 2).status_code == 200, state
     assert bot.stored()[0][2] == store.REPORTED[-1]
     # `unchecked` is the hub's own state until a device reports: the hub refuses it, not only the contract; so are
-    # counters out of range (`store.COUNTER_MAX`, the bound of the contract and of the runner's counters)
+    # counters out of range (`store.COUNTER_MAX`, the bound of the contract, of the runner's counters and of the tool's
+    # check of the hub's answer)
     session, checked = bot.scene.session, {"record_id": record["header"]["id"], "record_version": 1}
-    assert store.COUNTER_MAX == 2**31 - 1 == runner_store.COUNTER_MAX
+    assert store.COUNTER_MAX == 2**31 - 1 == runner_store.COUNTER_MAX == telegrambot.COUNTER_MAX
     for body, pointer in (
         ({"session_id": session, "state": "unchecked", "refused": 0, "blocked": 0}, "/state"),
         ({"session_id": session, "state": "unknown", "refused": 0, "blocked": 0}, "/state"),

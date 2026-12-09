@@ -173,6 +173,42 @@ def test_the_text_becomes_a_signed_prompt_of_the_orchestrators_task_with_the_cha
     assert SECRET not in json.dumps(document)
 
 
+def test_the_prompt_goes_running_only(orch: Tool, hub: HubFake, placed: dict[str, str]) -> None:
+    """The write asks the hub never to start a main session or reopen the task (`running_only`, ADR-706)."""
+    since = len(hub.bodies)
+    code, document = orch.run("telegram-prompt", "--session", stdin=stdin(placed["task"]))
+    assert code == 0, document
+    sent = [json.loads(raw) for raw in hub.bodies[since:] if raw and b'"event"' in raw]
+    assert [body.get("running_only") for body in sent] == [True]
+
+
+@pytest.mark.parametrize("ended", ["MAIN_ENDED", "TASK_CLOSED"])
+def test_a_main_session_that_ended_after_the_check_is_not_orchestrator(
+    orch: Tool, hub: HubFake, placed: dict[str, str], ended: str
+) -> None:
+    """The hub names the session as running (step 2), but the main session ends or the task closes before the write:
+    the hub refuses the write under the task's locks (`409 orchestrator_unavailable`, `not_running`) and stores
+    nothing, and the command answers `not_orchestrator` - a Telegram text never restarts the orchestrator."""
+    if ended == "MAIN_ENDED":
+        hub.tasks[placed["task"]]["main_ended"] = True
+    else:
+        hub.tasks[placed["task"]]["task"]["state"] = "closed"
+    events = len(hub.events[placed["wg"]])
+    code, document = orch.run("telegram-prompt", "--session", stdin=stdin(placed["task"]))
+    assert (code, document["error"]) == (1, "not_orchestrator")
+    assert len(hub.events[placed["wg"]]) == events
+
+
+def test_another_refusal_of_the_hub_stays_what_it_is(orch: Tool, hub: HubFake, placed: dict[str, str]) -> None:
+    """Only the reason `not_running` of `orchestrator_unavailable` is `not_orchestrator`."""
+    hub.hooks[("POST", f"/v1/tasks/{placed['task']}/prompts")] = lambda _body, _request: (
+        409,
+        {"error": "orchestrator_unavailable", "detail": {"reason": "exists"}},
+    )
+    code, document = orch.run("telegram-prompt", "--session", stdin=stdin(placed["task"]))
+    assert (code, document["error"]) == (1, "hub_refused")
+
+
 @pytest.mark.parametrize("found", ["NONE", "OTHER_TASK", "OTHER_SESSION", "NO_SESSION"])
 def test_no_hosted_orchestrator_of_this_session_and_task_writes_nothing(
     orch: Tool, hub: HubFake, placed: dict[str, str], found: str

@@ -65,7 +65,7 @@ from agent_platform.subscriptions import is_count
 from agent_runner.crypto.agent import crockford32
 from agent_runner.crypto.encoding import format_time, parse_time
 from agent_runner.crypto.errors import CryptoError
-from agent_runner.telegram.forms import BOT_KIND, LINK_KIND, STATES, code_hash
+from agent_runner.telegram.forms import BOT_KIND, LINK_KIND, MAX_BOT_ID, STATES, code_hash
 
 KIND = BOT_KIND
 PATH = f"/v1/me/credentials/{KIND}"
@@ -83,8 +83,8 @@ NOTICE = (
 )
 WRITE_ATTEMPTS = 2
 COUNTER_MAX = 2147483647
-"""The bound of `$defs/telegram_counter` (`contracts/common.json`): the hub's integer columns; the runner's and the
-hub's `COUNTER_MAX` (compared by `tests/platform/fixed_limits.json`)."""
+"""The bound of `$defs/telegram_counter` (`contracts/common.json`, the hub's integer columns): the same value as the
+hub's and the runner's `COUNTER_MAX`, compared with both by `tests/platform/hub/telegram/test_status.py`."""
 
 
 # --- the form ---
@@ -180,7 +180,7 @@ def hub_state(account: Account) -> dict[str, Any] | None:
     if (
         not isinstance(found, dict)
         or not is_count(found.get("bot_id"))
-        or found["bot_id"] < 1
+        or not 1 <= found["bot_id"] <= MAX_BOT_ID  # `$defs/positive`
         or found.get("state") not in STATES
         or not _time_or_none(found.get("state_at"))
         or not _counter(found.get("refused"))
@@ -269,7 +269,11 @@ def _unlink_once(account: Account, telegram_user: int) -> dict[str, Any]:
         return CHANGED if current != base else None
 
     bot_id = base["bot_id"]
-    return put_record(account, KIND, {**base, "accounts": accounts}, same_base, lambda: {"bot_id": bot_id})
+    body = {**base, "accounts": accounts}
+    try:
+        return put_record(account, KIND, body, same_base, lambda: {"bot_id": bot_id})
+    finally:
+        body.clear()  # the token leaves the command's bodies with the write, whatever its outcome (as `connect`)
 
 
 def unlink(account: Account, args: Any, _context: Context) -> dict[str, Any]:
@@ -398,6 +402,7 @@ def register(tree: Tree) -> None:
         "link",
         link,
         "link a Telegram account to the bot with a one-time code (telegram.link to the orchestrator's device)",
+        writes=True,
         example="agent-platform telegram link [--request <request_id>] [--wait 60]",
         words="telegram verknüpfen konto code koppeln link account pair code",
         then="agent-platform telegram link --request <request_id> --wait 60",

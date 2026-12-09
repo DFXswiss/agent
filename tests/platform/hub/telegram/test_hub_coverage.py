@@ -198,7 +198,8 @@ def test_a_stale_report_never_overwrites_a_new_version_written_at_the_same_time(
 
 def test_only_the_bot_constraint_is_bot_in_use(world: World, fleet: Fleet, bot: Bot, owner: Connection) -> None:
     """A unique violation of a report that is not `BOT_CONSTRAINT` is no `bot_in_use`: it stays the database's error
-    (a test index, dropped again, stands in for any other unique index of the table)."""
+    (a test index stands in for any other unique index of the table; it exists only in this test's transaction, which
+    is rolled back, so no other connection ever sees it)."""
     mine = uuid.UUID(bot.created()["header"]["id"])
     other = Bot.build(world, fleet)
     theirs = uuid.UUID(other.created()["header"]["id"])
@@ -209,9 +210,9 @@ def test_only_the_bot_constraint_is_bot_in_use(world: World, fleet: Fleet, bot: 
         store.report(connection, owner_id, uuid.UUID(bot.device.id), store.Report("conflict", 5, 0, (mine, 1)), now)
         store.report(connection, other_id, uuid.UUID(other.device.id), store.Report("conflict", 5, 0, (theirs, 1)), now)
 
-    owner.execute("CREATE UNIQUE INDEX telegram_test_refused ON hub.telegram_bot_use (refused) WHERE refused > 0")
-    try:
-        error = _raised(bot, two_reports, psycopg.errors.UniqueViolation)
-    finally:
-        owner.execute("DROP INDEX hub.telegram_test_refused")
-    assert cast(Any, error).diag.constraint_name == "telegram_test_refused"
+    with owner.transaction(force_rollback=True):
+        owner.execute("CREATE UNIQUE INDEX telegram_test_refused ON hub.telegram_bot_use (refused) WHERE refused > 0")
+        with pytest.raises(psycopg.errors.UniqueViolation) as raised, owner.transaction():
+            two_reports(owner)
+    assert cast(Any, raised.value).diag.constraint_name == "telegram_test_refused"
+    assert owner.execute("SELECT to_regclass('hub.telegram_test_refused')").fetchone() == (None,)

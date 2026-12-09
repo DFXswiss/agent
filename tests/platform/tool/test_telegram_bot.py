@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import connector, credentials, devicereq, relay, telegrambot
+from agent_platform import connector, credentials, devicereq, relay, telegrambot, upkeep
 from agent_platform.account import Account
 from agent_platform.commands import Context
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
@@ -268,8 +268,11 @@ def test_the_connector_never_runs_connect(tool: Tool, hub: HubFake, account: Use
         assert 'settings "Telegram"' in str(document["next"])
         assert TOKEN not in json.dumps(document)
     assert hub.credentials.get((account.id, telegrambot.KIND)) is None
-    assert ["telegram", "connect"] in connector.REFUSED
-    assert not any(["credentials", "set-api-key"][: len(words)] == words for words in connector.REFUSED)
+    # one place: `USERS_OWN` (its own reason), not a second time among the plain refusals of `REFUSED`
+    assert connector.USERS_OWN == (["telegram", "connect"],)
+    assert ["telegram", "connect"] not in connector.REFUSED
+    for words in (*connector.REFUSED, *connector.USERS_OWN):
+        assert ["credentials", "set-api-key"][: len(words)] != words
     assert connector.tool_run({"args": ["telegram", "status"]}, tool.env)["ok"] is True
     assert connect(tool, "--confirm-notice")[0] == 0  # the user's own terminal is unaffected
 
@@ -314,6 +317,29 @@ def test_connect_clears_the_body_with_the_token_after_the_write(
     hub.override("r_credential_put", lambda request, body, kind: (403, {"error": "forbidden"}))
     assert connect(tool, "--confirm-notice")[0] == 1
     assert len(bodies) == 2
+    assert bodies == [{}, {}]
+
+
+def test_unlink_clears_the_body_with_the_token_after_the_write(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As `connect`: the next version's body, which carries the token, is empty after the write, also after a
+    refusal."""
+    _org, _wg, device = assign_device(tool, hub, account)
+    assert connect(tool, "--confirm-notice")[0] == 0
+    with_accounts(tool, hub, device, 555, 777)
+    real = credentials.put_record
+    bodies: list[dict[str, Any]] = []
+
+    def kept(account_: Account, kind: str, body: dict[str, Any], *rest: Any) -> Any:
+        bodies.append(body)
+        assert body["token"] == TOKEN
+        return real(account_, kind, body, *rest)
+
+    monkeypatch.setattr(telegrambot, "put_record", kept)
+    assert tool.run("telegram", "unlink", "555")[0] == 0
+    hub.override("r_credential_put", lambda request, body, kind: (403, {"error": "forbidden"}))
+    assert tool.run("telegram", "unlink", "777")[0] == 1
     assert bodies == [{}, {}]
 
 
@@ -652,6 +678,30 @@ def test_link_sends_the_code_hash_to_the_orchestrators_device_and_follows_it(
         "state": "linked",
     }
     no_token_anywhere(hub, started)
+
+
+def test_link_runs_inside_the_upkeep_of_a_writing_command(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`telegram link` sends a request that leads to a credential write (as `github connect` and `claude login`): the
+    owed rotations and the credential-key check run first (`upkeep.around`, `writes=True`)."""
+    _org, _wg, device = assign_device(tool, hub, account)
+    assert connect(tool, "--confirm-notice")[0] == 0
+    hosted(hub, account, device)
+    real = upkeep.around
+    seen: list[str] = []
+
+    def around(opened: Account, work: Any) -> Any:
+        seen.append("before")
+        return real(opened, work)
+
+    monkeypatch.setattr(upkeep, "around", around)
+    code, started = tool.run("telegram", "link")
+    assert code == 0, started
+    assert seen == ["before"]
+    seen.clear()
+    assert tool.run("telegram", "status")[0] == 0  # a read: no upkeep
+    assert seen == []
 
 
 def test_a_link_goes_only_to_the_newest_main_sessions_device(tool: Tool, hub: HubFake, account: User) -> None:

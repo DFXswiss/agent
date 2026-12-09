@@ -393,8 +393,9 @@ def send_prompt(
     channel: str | None = None,
     event_id: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """`task_prompt` with the ID of the prompt event it sent, the body's `channel` (`CHANNELS`, None for none) and the
-    event's ID (`eventio.seal`; None: a new one)."""
+    """`task_prompt` with the ID of the prompt event it sent, the body's `channel` (`CHANNELS`, None for none; a prompt
+    with one goes with `running_only`, so it never starts a main session or reopens the task) and the event's ID
+    (`eventio.seal`; None: a new one)."""
     if channel is not None and channel not in CHANNELS:
         raise PlatformError("invalid_argument")
     row = _task_row(account, task)
@@ -408,7 +409,12 @@ def send_prompt(
         body["channel"] = channel
     event = _seal(account, (org, wg, task), "prompt", body, event_id)
     attachments.send(account, wg, sealed)
-    answer = account.call("POST", f"/v1/tasks/{segment(task)}/prompts", {"event": event})
+    request: dict[str, object] = {"event": event}
+    if channel is not None:
+        # a prompt of a channel (a Telegram text) never starts a main session or reopens the task: the hub refuses it
+        # under the task's locks (`409 orchestrator_unavailable`, reason `not_running`; ADR-706)
+        request["running_only"] = True
+    answer = account.call("POST", f"/v1/tasks/{segment(task)}/prompts", request)
     found = {"task_id": task, "scope_seq": answer.get("scope_seq"), "session_id": answer.get("session_id")}
     listed = [{key: ref[key] for key in ("object", "name", "type", "bytes")} for ref in refs]
     return str(cast(dict[str, Any], event["header"])["id"]), {**found, "attachments": listed}

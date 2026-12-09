@@ -12,7 +12,8 @@ so a `bot_id` named without its token never keeps the bot from its owner:
 
 - `mirror(connection, record_id, owner, bot_id, now)`: in the transaction of the record's write - a new record inserts
   its row, a new version with the same record and `bot_id` sets its state `unchecked` with `state_at` (a new token or
-  a link: the device checks it again; the claim stays with the bot), another `bot_id` (or another record of the
+  a link: the device checks it again; the claim stays with the bot; a row already `unchecked` stays as it is, its
+  `state_at` too, and nothing is audited), another `bot_id` (or another record of the
   owner) marks the old row `removed_at` and unclaimed and inserts a new row (`unchecked`, counters 0, no time, no
   device, not claimed): the status of the old bot stays with its row. A `bot_id` that another owner's row claims is
   `409 id_conflict` with `detail.reason` `bot_in_use` at once; the partial unique index `telegram_bot_use_bot_id_key`

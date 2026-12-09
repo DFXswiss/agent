@@ -74,8 +74,10 @@ API_HOST = "api.telegram.org"
 API_URL = f"https://{API_HOST}"
 METHODS = frozenset({"getMe", "getUpdates", "sendMessage"})
 """The Bot API methods this client can call; there is no other."""
-ALLOWED_UPDATES = ("message", "edited_message", "channel_post")
-"""The update kinds the long poll asks for (step 1: text messages)."""
+ALLOWED_UPDATES = ("message", "edited_message")
+"""The update kinds the long poll asks for (step 1: text messages; an `edited_message` gets the text-only answer). No
+`channel_post`: a channel never reaches the orchestrator, so asking for it would only fetch what is refused; one that
+arrives anyway is refused by `inbound.classify` like every other kind."""
 USER_AGENT = "agent-runner"
 TIMEOUT_S = 30.0
 """Timeout of `getMe` and `sendMessage`."""
