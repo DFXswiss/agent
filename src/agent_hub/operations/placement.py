@@ -25,8 +25,9 @@ memory, and its free RAM (`Capacity.host_free_mib`, which already subtracts the 
 the child's size `CHILD_MIB` plus every child already **booked** on it (`booked_mib`): every child placed there that has
 not ended - one kept with its parent as well as one whose parent runs on another device -, until that device reported
 the child's VM and then a capacity report newer than that (ADR-631 section 7.1: a start in flight is booked on its
-device). `agent_hub.capacity.room` of implementation step 3 (#672) holds the same terms for a moving task; once it is
-merged its bookings add `booked_mib` (the booking hook of a child placement).
+device) - and everything a move of implementation step 3 booked there (`agent_hub.capacity.room.booked_mib`, which
+holds the same terms for a moving task and counts these children through its hook `unstarted_mib`, so neither side
+takes the room the other booked).
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.capacity import room as capacity_room
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import CPU_STEP_PCT, SPACE_STEP_MIB, Candidate, ranked
 from agent_hub.sessions.taskstate import TaskRow
@@ -67,12 +69,14 @@ def short(item: Candidate) -> bool:
     return (item.cpu_over or item.capacity.memory_short) and item.work_waits
 
 
-def room(connection: Connection, item: Candidate) -> bool:
-    """The candidate's device has room for one more child (module docstring)."""
+def room(connection: Connection, item: Candidate, now: datetime) -> bool:
+    """The candidate's device has room for one more child (module docstring): its bookings are those of
+    `agent_hub.capacity.room.booked_mib` - the moves booked on it and, through its hook `unstarted_mib`, the children
+    of `booked_mib` -, so a child and a moving task never count the same room twice."""
     return (
         item.cpu_headroom_pct() >= CPU_STEP_PCT
         and not item.capacity.memory_short
-        and item.capacity.host_free_mib >= CHILD_MIB + booked_mib(connection, item.device_id)
+        and item.capacity.host_free_mib >= CHILD_MIB + capacity_room.booked_mib(connection, item.device_id, now)
     )
 
 
@@ -100,9 +104,9 @@ def device_for(connection: Connection, task: TaskRow, parent_device: UUID, now: 
     ordered = [item for item, _fit in ranked(found.candidates)]
     own = str(parent_device)
     for item in ordered:
-        if item.device_id == own and not short(item) and room(connection, item):
+        if item.device_id == own and not short(item) and room(connection, item, now):
             return parent_device
     for item in ordered:
-        if item.device_id != own and room(connection, item):
+        if item.device_id != own and room(connection, item, now):
             return UUID(item.device_id)
     return parent_device

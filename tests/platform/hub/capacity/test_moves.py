@@ -30,6 +30,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.failover import sweep, watchdog
 from agent_hub.notifications import signals as notification_signals
+from agent_hub.operations import placement
 from agent_hub.outbox import handlers_session
 from agent_hub.outbox.base import PushContext
 from agent_hub.outbox.bodies import RawItem, SessionTransitionBody
@@ -2168,7 +2169,8 @@ def test_a_child_on_another_device_that_works_keeps_the_task_from_a_release_and_
     assert moves.run() == 0
     with moves.desk.hub.pool.connection() as connection:
         assert marks.busy(connection, task) == "remote_child"
-        assert marks.remote_child_reported_busy(connection, task) is False
+        # step 4's view agrees: the child runs on another device than its parent (`agent_hub.operations.remote.busy`)
+        assert marks.remote_child_reported_busy(connection, task) is True
     moves.desk.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", child)
     assert moves.run() == 1
     cut_task, cut_session, _prompt = _cut_scene(moves)
@@ -2181,18 +2183,57 @@ def test_a_child_on_another_device_that_works_keeps_the_task_from_a_release_and_
     assert moves.mark(cut_session).cut
 
 
-def test_an_idle_remote_child_with_a_running_job_keeps_the_task(moves: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The hook of step 4 (`marks.remote_child_reported_busy`): the child's device reports a running job, or a routed
-    instruction is not yet accepted - the task is neither released nor cut, also while the child is idle."""
+def test_an_idle_remote_child_with_a_running_job_keeps_the_task(moves: Moves) -> None:
+    """The hook of step 4 (`marks.remote_child_reported_busy`, answered by `agent_hub.operations.remote.busy`): the
+    child's device reported a job running in one of the child's work VMs (`hub.child_jobs`) - the task is neither
+    released nor cut, also while the child is idle; once the device reports the job ended, the task moves."""
     task, session = moves.task()
-    _remote_child(moves, task, session, "idle")
+    child = _remote_child(moves, task, session, "idle")
     moves.make_short()
-    monkeypatch.setattr(marks, "remote_child_reported_busy", lambda _connection, found: str(found) == task)
+    with moves.desk.hub.pool.connection() as connection:
+        assert marks.remote_child_reported_busy(connection, task) is False
+    run = new_id()
+    moves.desk.execute(
+        "INSERT INTO hub.child_jobs (id, session_id, reported_at) VALUES (%s, %s, %s)", run, child, moves.now()
+    )
     assert moves.run() == 0
     with moves.desk.hub.pool.connection() as connection:
+        assert marks.remote_child_reported_busy(connection, task) is True
         assert marks.busy(connection, task) == "remote_child"
-    monkeypatch.undo()
+    cut_task, cut_session, _prompt = _cut_scene(moves)
+    other = _remote_child(moves, cut_task, cut_session, "idle")
+    moves.desk.execute(
+        "INSERT INTO hub.child_jobs (id, session_id, reported_at) VALUES (%s, %s, %s)", new_id(), other, moves.now()
+    )
+    with moves.desk.hub.pool.connection() as connection:
+        assert marks.cut_prompt(connection, cut_task, cut_session) is None
+    moves.desk.execute("UPDATE hub.child_jobs SET ended_at = %s WHERE id = %s", moves.now(), run)
     assert moves.run() == 1
+    assert moves.mark(session).target == moves.room.id
+
+
+def test_a_child_placed_on_a_device_and_not_yet_shown_books_its_room_for_a_move(moves: Moves) -> None:
+    """The booking hook of step 4 (`room.unstarted_mib`, answered by `agent_hub.operations.placement.booked_mib`): a
+    child placed on `B` that `B`'s capacity does not show yet takes its room from a moving task as well: `B`'s free
+    40000 MiB less five children (5 x 8192) leave no room for the task's 4096; once they ended, the task moves."""
+    task, session = moves.task()
+    other_task, other_session = moves.task()  # kept on `S` by its working children (`remote_child`)
+    moves.make_short()
+    for _ in range(5):
+        _remote_child(moves, other_task, other_session, "requested")
+    with moves.desk.hub.pool.connection() as connection:
+        assert room.unstarted_mib(connection, moves.room.id, moves.now()) == 5 * placement.CHILD_MIB
+        assert room.booked_mib(connection, moves.room.id, moves.now()) == 5 * placement.CHILD_MIB
+        assert marks.busy(connection, task) is None
+    assert moves.run() == 0
+    assert moves.mark(session).requested_at is None
+    moves.desk.execute(
+        "UPDATE hub.session SET state = 'failed', ended_at = %s WHERE task_id = %s", moves.now(), other_task
+    )
+    with moves.desk.hub.pool.connection() as connection:
+        assert room.unstarted_mib(connection, moves.room.id, moves.now()) == 0
+    assert moves.run() == 1
+    assert moves.mark(session).target == moves.room.id
 
 
 def test_a_start_handed_to_a_device_and_not_yet_started_books_its_room(

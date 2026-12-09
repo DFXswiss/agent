@@ -15,7 +15,8 @@ process judges alike.
   least the need stored at the release request, `release_need_mib`) plus everything already **booked** on it
   (`booked_mib`): the task of every open release mark whose target it is and of every main session a move created
   there that has no VM yet (`agent_hub.capacity.marks`), and every start handed to it and not yet started - a child
-  placed for a parent elsewhere, a handed test run or CI check (`unstarted_mib`, the hook steps 4 and 5 fill).
+  placed there that its capacity does not show yet (`agent_hub.operations.placement.booked_mib`), a handed test run or
+  CI check (`unstarted_mib`, the hook steps 4 and 5 fill).
 
 "Over its bound" is ADR-626's pair of keys the scheduler orders by (`agent_hub.scheduler.core`): the CPU load with the
 starts in flight over the admission's bound (`Candidate.cpu_over`: the device's sessions that do not work yet,
@@ -221,11 +222,15 @@ def booked_mib(connection: Connection, device_id: str, now: datetime, *, without
 
 def unstarted_mib(connection: Connection, device_id: str, now: datetime) -> int:
     """The booking hook of the starts the hub hands to a device that it has not reported started yet (ADR-631
-    section 1): every child placed on the device for a parent elsewhere (section 7, implementation step 4) and every
-    test run and CI check handed to it (section 8, step 5). Neither exists before those steps, which answer here with
-    the RAM their rows book; `booked_mib` adds it under the audit lock like every booking."""
-    del connection, device_id, now
-    return 0
+    section 1): every child placed on the device (section 7, implementation step 4: `CHILD_MIB` per child that has not
+    ended until the device reported its VM and then a capacity report newer than that,
+    `agent_hub.operations.placement.booked_mib` - wherever its parent runs, as the placement of a child counts it) and
+    every test run and CI check handed to it (section 8, step 5, which adds the RAM its rows book here); `booked_mib`
+    adds it under the audit lock like every booking."""
+    from agent_hub.operations import placement  # noqa: PLC0415 - the placement of a child adds this area's bookings
+
+    del now
+    return placement.booked_mib(connection, device_id)
 
 
 @dataclass(frozen=True)

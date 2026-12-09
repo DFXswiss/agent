@@ -18,6 +18,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.capacity import room as capacity_room
 from agent_hub.config import ConfigError, load_config
 from agent_hub.crypto.encoding import format_time
 from agent_hub.operations import placement, remote
@@ -395,15 +396,45 @@ def test_short_and_room_are_the_terms_of_the_schedulers_candidate(ops: Ops) -> N
     near = {**fits, "cpus": 2, "cpu_load_pct": 70, "cpu_load_max_pct": 80}
     assert placement.short(candidate(near, waits=True)) is False
     assert placement.short(candidate(near, waits=True, starting=1)) is True
+    now = ops.hub.clock()
     with ops.hub.pool.connection() as connection:
         step = {**fits, "cpu_load_pct": 80 - CPU_STEP_PCT, "cpu_load_max_pct": 80}
-        assert placement.room(connection, candidate(step)) is True
+        assert placement.room(connection, candidate(step), now) is True
         less = {**fits, "cpu_load_pct": 81 - CPU_STEP_PCT, "cpu_load_max_pct": 80}
-        assert placement.room(connection, candidate(less)) is False  # less than one step below the bound
-        assert placement.room(connection, candidate(fits)) is False  # no CPU reported: on its bound
-        assert placement.room(connection, candidate(memory_short)) is False
+        assert placement.room(connection, candidate(less), now) is False  # less than one step below the bound
+        assert placement.room(connection, candidate(fits), now) is False  # no CPU reported: on its bound
+        assert placement.room(connection, candidate(memory_short), now) is False
         tight = {**fits, **CPU_ROOM, "memory_free_mib": placement.CHILD_MIB - 1}
-        assert placement.room(connection, candidate(tight)) is False
+        assert placement.room(connection, candidate(tight), now) is False
+
+
+def test_a_child_takes_no_room_a_moving_task_booked(ops: Ops, moving: None) -> None:
+    """Steps 3 and 4 together (ADR-631 section 1): an open release mark whose target is a device books the moving
+    task's need there (`agent_hub.capacity.room.booked_mib`), so a child is not placed into that room; once the mark is
+    closed, it is. The child placed there is then booked for a move as well (`room.unstarted_mib`)."""
+    _task, parent = ops.session()
+    other = ops.scene.other_device
+    _short(ops, ops.device)
+    _capacity(ops, other, children=3)
+    _moving_task, mover = ops.session()
+    ops.desk.execute(
+        "UPDATE hub.session SET release_requested_at = %s, release_target = %s, release_cut = false,"
+        " release_need_mib = %s WHERE id = %s",
+        ops.hub.clock(),
+        other.id,
+        2 * placement.CHILD_MIB + 1,
+        mover,
+    )
+    kept = ops.decide(parent, SUBAGENT)[1]
+    assert kept.get("child_elsewhere") is not True
+    assert _device_of(ops, kept["child_session_id"]) == ops.device.id
+    ops.desk.execute("UPDATE hub.session SET release_closed_at = %s WHERE id = %s", ops.hub.clock(), mover)
+    placed = ops.decide(parent, SUBAGENT)[1]
+    assert placed.get("child_elsewhere") is True
+    assert _device_of(ops, placed["child_session_id"]) == other.id
+    with ops.hub.pool.connection() as connection:
+        assert capacity_room.unstarted_mib(connection, other.id, ops.hub.clock()) == placement.CHILD_MIB
+        assert capacity_room.booked_mib(connection, other.id, ops.hub.clock()) == placement.CHILD_MIB
 
 
 def test_children_spread_as_their_bookings_fill_the_devices(ops: Ops, moving: None) -> None:

@@ -345,13 +345,13 @@ def bound_to_device(connection: Connection, task_id: UUID | str, session_id: UUI
 
 
 def remote_child_reported_busy(connection: Connection, task_id: UUID | str) -> bool:
-    """The hook of implementation step 4 (ADR-631 sections 2, 5 and 7): a child of the task on another device has a
-    routed instruction its device has not accepted yet, or a job runs in one of its work VMs - which the child's device
-    reports with the child's state, so it counts also while the child is `idle`. Neither exists before step 4 (no
-    child is placed on another device, no instruction routed to one, no job reported with a child's state), which adds
-    those rows and answers here from them; until then there is none."""
-    del connection, task_id
-    return False
+    """The hook of implementation step 4 (ADR-631 sections 2, 5 and 7): a child of the task on another device than its
+    parent works, has a routed instruction its device has neither accepted nor refused while its operation is live, or
+    a job runs in one of its work VMs - which the child's device reports with the child's state, so it counts also
+    while the child is `idle` (`agent_hub.operations.remote.busy`, from `hub.child_prompt` and `hub.child_jobs`)."""
+    from agent_hub.operations import remote  # noqa: PLC0415 - remote uses the session transitions, which use this area
+
+    return remote.busy(connection, task_id) is not None
 
 
 def remote_child_busy(connection: Connection, task_id: UUID | str) -> bool:
