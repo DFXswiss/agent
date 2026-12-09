@@ -17,7 +17,8 @@ def uuid7(unix_ms: int | None = None, random: bytes | None = None) -> str:
     """A UUIDv7: 48-bit Unix milliseconds, version 7, 12 + 62 random bits, RFC 4122 variant.
 
     `unix_ms` and `random` (10 bytes; the top 4 bits of byte 0 and the top 2 bits of byte 2 are replaced by
-    version and variant) are parameters only for deterministic test vectors.
+    version and variant) make a deterministic ID: for test vectors and for an ID every device derives alike (the
+    prompt of a Telegram update, `agent_runner.telegram.inbound.prompt_id`).
     """
     ms = time.time_ns() // 1_000_000 if unix_ms is None else unix_ms
     rand = os.urandom(_RANDOM_BYTES) if random is None else random

@@ -35,6 +35,11 @@ notifies its author once (`prompt.waiting_for_device`). That session continues t
 state names the previous main session (`resume_from`) and the task's newest context checkpoint (`context`), which the
 runner restores before it resumes the agent (03-api.md section 4.6.3, ADR-072); only when no checkpoint can be used does
 the session start a new conversation, and the runner reports that. Replays answer the original `scope_seq` and session.
+With `running_only` (ADR-706: the agent tool sends it with every prompt whose sealed body names a `channel`, a text
+the user sent over Telegram) the prompt never starts a main session and never reopens the task: when the task has no
+main session, its main session is `stopping`, `stopped` or `failed`, or the task is closed, nothing is stored and the
+answer is `409 orchestrator_unavailable` with reason `not_running`, decided under the same locks as the start. The hub
+cannot read the sealed body; the flag only narrows what the sender's own write may do, so it needs no right.
 
 **`close_task`** (`POST /v1/tasks/{task}/close`, `task:write`): the task becomes `closed` (audit `task.close`), every
 live session `stopping` (the device gets `session.control {action:"stop"}`), a session that never got a device
@@ -562,9 +567,16 @@ def _prompt_time(connection: Connection, context: HubContext, task_id: UUID) -> 
 
 
 def add_prompt(
-    context: HubContext, user: UUID, task_id: UUID, event: dict[str, Any], *, author: str | None = None
+    context: HubContext,
+    user: UUID,
+    task_id: UUID,
+    event: dict[str, Any],
+    *,
+    author: str | None = None,
+    running_only: bool = False,
 ) -> Outcome:
-    """`POST /v1/tasks/{task}/prompts` (module docstring; `author` as for `create_task`)."""
+    """`POST /v1/tasks/{task}/prompts` (module docstring; `author` as for `create_task`; `running_only`: the prompt
+    never starts a main session and never reopens the task)."""
     actor = Actor("user", user)
     with context.pool.connection() as connection, connection.transaction():
         found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task_id,)).fetchone()
@@ -591,6 +603,9 @@ def add_prompt(
         main = _main(connection, task_id)
         window = context.config.device_online_seconds
         if main is None or main.state in ENDING or task.state == "closed":
+            if running_only:
+                # decided under the task lock and the prompt lock, and the stored event rolls back with the refusal
+                raise HubError("orchestrator_unavailable", detail={"reason": "not_running"})
             # an agent starts (a captured task's first, or a new one after the last ended): todo becomes inProgress, and
             # a closed task reopens (completed becomes inProgress through the trigger `task_status`); either change is
             # a row `task.fields` of the task's history (ADR-455 section 1)

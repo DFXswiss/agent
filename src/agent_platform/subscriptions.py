@@ -133,8 +133,8 @@ from agent_platform.account import Account, Names, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import valid_mailbox
 from agent_platform.devicereq import (
-    WAIT_MAX_S,
     Keys,
+    check_wait,
     device_keys,
     finish,
     progress,
@@ -716,8 +716,7 @@ def _start(account: Account, target: Target, record_id: str, entry: dict[str, An
 
 
 def _wait_option(args: Any) -> None:
-    if not 0 <= args.wait <= WAIT_MAX_S:
-        raise PlatformError("invalid_argument")
+    check_wait(args.wait)
 
 
 def needs_screen(account: Account, prepared: dict[str, Any]) -> bool:
@@ -1150,13 +1149,14 @@ SERVED_TEXTS = ("subscription_id", "owner_id", "first_at", "last_at")
 FIGURES = ("requests", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "tokens")
 
 
-def _count(value: object) -> bool:
+def is_count(value: object) -> bool:
+    """`value` is a JSON count: an integer (not a boolean) of 0 or more (also `telegrambot.hub_state`)."""
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def _figures_valid(item: dict[str, Any]) -> bool:
     """The requests and token counts of a row: non-negative integers; its times in the API form."""
-    return all(_count(item.get(name)) for name in FIGURES) and all(
+    return all(is_count(item.get(name)) for name in FIGURES) and all(
         isinstance(item.get(name), str) and TIME_RE.fullmatch(item[name]) for name in ("first_at", "last_at")
     )
 
@@ -1184,7 +1184,7 @@ def _served_valid(block: dict[str, Any]) -> bool:
         and (current is None or isinstance(current.get("owner_id"), str))
         and (current is None or isinstance(current.get("primary"), bool))
         and (block.get("access") is None or isinstance(block.get("access"), str))
-        and _count(block.get("unattributed_tokens"))
+        and is_count(block.get("unattributed_tokens"))
     )
 
 

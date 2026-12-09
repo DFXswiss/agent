@@ -26,8 +26,14 @@ duration of one use (`opened`) and is never written, logged or put into an answe
   or write that failed with `hub_unreachable` is sent again after each delay: the write with the **same** record bytes,
   which the hub answers with the stored version when the lost attempt had arrived, so a lost answer never stores a
   second version. Answers that do not verify and refusals are not repeated.
+- `replace(context, owner, kind, record, cached_id)`: a record the caller verified (`verify_record`) under another ID
+  than the cached one takes its place in one transaction, only while the cached row, read `FOR UPDATE`, still holds the
+  record `cached_id` (compare-and-swap on the cached ID); False and nothing changed otherwise (the Telegram bridge's
+  `_replaced`, ADR-706: a disconnect and a new connection whose `404` this device missed).
 
-The cache never goes back to an older version (the upsert keeps a newer row).
+The cache never goes back to an older version of a record (the upsert keeps a newer row); the one exception is
+`replace`, where another record - another ID, also at a lower version - takes the place of the cached one, and only
+under the compare-and-swap on the cached ID, so a newer version stored meanwhile is never rolled back.
 
 Purges call the listeners registered with `subscribe(context, listener)` (`listener(owner, kind)`), so the model
 gateways (RUN-12) can withdraw a deleted credential from running sessions (05 section 2.6). Before the cached record
@@ -205,6 +211,36 @@ async def purge(context: Any, owner: str, kind: str) -> bool:
     return True
 
 
+async def replace(context: Any, owner: str, kind: str, record: Mapping[str, Any], cached_id: str) -> bool:
+    """Put `record` in place of the cached record in one transaction: a record the caller verified (`verify_record`)
+    under another ID than the cached one, which the version guard of `fetch` refuses when its version is lower (the
+    Telegram bridge's `_replaced`, ADR-706: a disconnect and a new connection whose `404` this device missed). Only
+    while the cached row, read `FOR UPDATE`, still holds the record `cached_id` the caller compared; otherwise another
+    path (a `refresh_owner` on a change notice, a `purge`) moved it on meanwhile and nothing changes: False. The owner
+    is never left without a cached record of the kind, so no listener of `purge` runs; the stored listeners do.
+
+    Only the Telegram bridge calls it, and it opens the record through `opened_header`: The deviation from E-62 /
+    ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted orchestrator holds the bot
+    token in plaintext, writes new versions of the `telegram_bot` record and handles the Telegram chat texts in
+    plaintext; ADR-538 already places the bridge, its token and `telegram.link` at the central executor (Summary, §1,
+    §4), only their package step (a §2 row and an entry in P4) waits for the owner's decision, and the deviation ends
+    at the latest with P6, whose strip removes the credential cache the bridge reads the record through; the chat texts
+    it handles are session content under ADR-538 §4a / P7 (D-538-3)."""
+    async with session(context.pool) as conn, conn.transaction():
+        cur = await conn.execute(
+            "SELECT record->'header'->>'id' FROM runner.credential_cache WHERE owner_id = %s AND kind = %s FOR UPDATE",
+            (owner, kind),
+        )
+        row = await cur.fetchone()
+        if row is None or row[0] != cached_id:
+            return False
+        await conn.execute("DELETE FROM runner.credential_cache WHERE owner_id = %s AND kind = %s", (owner, kind))
+        await _store(conn, owner, kind, int(record["header"]["version"]), record)
+    _line(context, f"replaced owner={owner} kind={kind}")
+    await _stored(context, owner, kind)
+    return True
+
+
 def eligible(context: Any, owner: str) -> bool:
     """This device is an eligible reader of the owner's `CK` in an acting org (the verified logs)."""
     book = book_for(context)
@@ -311,6 +347,14 @@ async def _key(context: Any, owner: str, epoch: int) -> bytes:
 @asynccontextmanager
 async def opened(context: Any, owner: str, kind: str) -> AsyncIterator[dict[str, Any]]:
     """The decrypted body of the owner's credential for the duration of the block (fetched first when not cached)."""
+    async with opened_header(context, owner, kind) as (_header, body):
+        yield body
+
+
+@asynccontextmanager
+async def opened_header(context: Any, owner: str, kind: str) -> AsyncIterator[tuple[dict[str, Any], dict[str, Any]]]:
+    """`(header, body)` of the owner's credential for the duration of the block: the header of the very record the body
+    was opened from (its ID and version), never a second read of the cache that a fetch may have moved."""
     async with session(context.pool) as conn:
         found = await cached(conn, owner, kind)
     try:
@@ -321,7 +365,7 @@ async def opened(context: Any, owner: str, kind: str) -> AsyncIterator[dict[str,
         raise CredentialUnavailable("missing")
     body = await _open(context, owner, kind, record)
     try:
-        yield body
+        yield cast(dict[str, Any], record["header"]), body
     finally:
         body.clear()
 

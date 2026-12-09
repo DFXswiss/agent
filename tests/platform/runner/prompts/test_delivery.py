@@ -123,7 +123,7 @@ def test_a_prompt_for_a_working_session_goes_to_the_guest_at_once(rig: Rig) -> N
         assert (await pk.row(third)).state == "typed"
         # an interrupt: the guest ends the turn, and the delivery is woken at once with its backoff cleared
         pk.deliverer.trigger.clear()
-        pk.deliverer._backoff(sid)
+        pk.deliverer.backoff(sid)
         assert await pk.deliverer.control(sid, "interrupt")
         assert ("control", (sid, "interrupt")) in pk.guest.calls
         assert pk.deliverer.trigger.is_set()
@@ -223,8 +223,9 @@ def test_the_backoff_is_capped(rig: Rig) -> None:
     async def body(env: Any) -> None:
         pk = await setup(env)
         for _ in range(8):
-            pk.deliverer._backoff("s")
+            pk.deliverer.backoff("s")
         assert pk.deliverer.delays["s"] == BACKOFF_MAX_S
+        assert pk.deliverer.backing_off("s")
 
     run(rig, body)
 

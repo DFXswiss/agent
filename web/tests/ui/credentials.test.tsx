@@ -32,6 +32,7 @@ import {
   seed,
   SUBSCRIPTION,
 } from '../core/credentials/world';
+import { botBody, TOKEN as TELEGRAM_TOKEN } from '../core/credentials/telegram-hub';
 import { actor } from '../core/log/world';
 import { SHOWN, TASK_USAGE } from '../core/consumption/world';
 import { mount } from './chat-world';
@@ -187,8 +188,21 @@ describe('credentials list', () => {
     await seed(t, 'anthropic_api_key', API_KEY, { version: 3 });
     await seed(t, 'claude_subscription', { ...SUBSCRIPTION, email: null }, { author: t.device });
     await seed(t, 'mailbox', MAILBOX);
+    await seed(t, 'telegram_bot', botBody());
+    // the credential world routes the record reads of the four kinds above; the Telegram bot's read is added here
+    t.client.on('GET /v1/me/credentials/telegram_bot', () => ({ record: t.hub.records.get('telegram_bot')!.record }));
     credentialsPage(t);
     expect(await screen.findByTestId('credentials.item.github.detail')).toHaveTextContent('Account octo-cat');
+    // the Telegram bot is named only: its one place is the section "Telegram"
+    expect(await screen.findByTestId('credentials.item.telegram_bot')).toHaveTextContent('Telegram bot');
+    expect(screen.queryByTestId('credentials.item.telegram_bot.detail')).toBeNull();
+    // no second control of the bot here: a link to the section "Telegram", which disconnects it
+    expect(screen.queryByTestId('credentials.item.telegram_bot.delete')).toBeNull();
+    const manage = screen.getByTestId('credentials.item.telegram_bot.manage');
+    expect(manage).toHaveAttribute('href', '/settings/connections#settings-telegram');
+    expect(manage).toHaveTextContent('Manage it in the section Telegram');
+    expect(screen.getByTestId('credentials.item.mailbox.delete')).toBeVisible();
+    expect(document.body.innerHTML).not.toContain(TELEGRAM_TOKEN.split(':')[1]);
     expect(screen.getByTestId('credentials.item.anthropic_api_key.version')).toHaveTextContent(/^Version 3, changed /);
     expect(screen.queryByTestId('credentials.item.anthropic_api_key.detail')).toBeNull();
     expect(screen.queryByTestId('credentials.item.claude_subscription.detail')).toBeNull();
@@ -199,6 +213,20 @@ describe('credentials list', () => {
     expect(screen.getByTestId('claude.connect')).toHaveTextContent('Connect again');
     expect(screen.getByTestId('mailbox.save')).toHaveTextContent('Replace mailbox');
     noSecrets();
+  });
+
+  it('summarises the personal rules by their length and points to their page', async () => {
+    const t = await world();
+    await seed(t, 'personal_rules', { text: 'Be brief.' });
+    // the credential world routes the record reads of its own kinds; the personal rules' read is added here
+    t.client.on('GET /v1/me/credentials/personal_rules', () => ({
+      record: t.hub.records.get('personal_rules')!.record,
+    }));
+    credentialsPage(t);
+    expect(await screen.findByTestId('credentials.item.personal_rules.detail')).toHaveTextContent(
+      '9 characters (edit them under Personal rules)',
+    );
+    expect(document.body.innerHTML).not.toContain('Be brief.');
   });
 
   it('shows the origin and expiry of a subscription token, an expired one highlighted (ADR-056 section 7)', async () => {
@@ -242,7 +270,28 @@ describe('credentials list', () => {
     );
     expect(screen.getByTestId('credentials.item.mailbox')).toHaveAttribute('data-status', 'unverifiable');
     expect(screen.getByTestId('credentials.item.mailbox.code')).toHaveTextContent('header_invalid');
+    expect(screen.getByTestId('credentials.item.mailbox.code')).toHaveTextContent('Delete it and store it again');
     expect(screen.getByTestId('mailbox.save')).toHaveTextContent('Save mailbox');
+  });
+
+  it('points an unverifiable Telegram bot to the section "Telegram", which has no "Delete" here', async () => {
+    const t = await world();
+    await seed(t, 'telegram_bot', botBody());
+    t.hub.records.set('telegram_bot', { ...t.hub.records.get('telegram_bot')!, record: 'junk' as never });
+    t.client.on('GET /v1/me/credentials/telegram_bot', () => ({ record: t.hub.records.get('telegram_bot')!.record }));
+    credentialsPage(t);
+    const code = await screen.findByTestId('credentials.item.telegram_bot.code');
+    expect(screen.getByTestId('credentials.item.telegram_bot')).toHaveAttribute('data-status', 'unverifiable');
+    expect(code).toHaveTextContent('Not verifiable (header_invalid): this record is not used.');
+    expect(code).not.toHaveTextContent('Delete it and store it again');
+    // the row names the section once: in its link, not again in the code's text
+    const row = screen.getByTestId('credentials.item.telegram_bot').textContent ?? '';
+    expect(row.split('Manage it in the section Telegram')).toHaveLength(2);
+    expect(screen.queryByTestId('credentials.item.telegram_bot.delete')).toBeNull();
+    expect(screen.getByTestId('credentials.item.telegram_bot.manage')).toHaveAttribute(
+      'href',
+      '/settings/connections#settings-telegram',
+    );
   });
 
   it('names the repair for a record whose author is no writer any more', async () => {

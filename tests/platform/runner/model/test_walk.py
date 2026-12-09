@@ -23,7 +23,7 @@ from agent_runner.sessions import records
 from ..credentials.kit import make_record
 from ..sessions.kit import desired, session_id
 from .fallback_kit import AT, HOUR, T0, FKit, entry, fallback_kit, state
-from .kit import ALICE, TOKEN, api_key_body, model_env, store_record
+from .kit import ALICE, TOKEN, api_key_body, model_env, store_record, subscription_body
 from .test_operator import pool_dir, token
 
 OWN = limits.own_key(ALICE)
@@ -298,9 +298,10 @@ def test_a_move_without_a_cause_and_towards_an_older_hub_writes_no_audit(store_d
     async def body(found: FKit) -> None:
         senv = found.kit.session_env
         found.set_desired(state(entry(1, own_to_dfx=True), api=False))
-        assert (await found.start(model_access_pref="platform")).started
-        # the owner changed the preference: a move, but no fallback
-        await access.resolve(senv, desired())
+        assert (await found.start()).started  # the pool: the owner has no own subscription
+        # the owner connects an own subscription: a move inside the session's family, but no fallback
+        store_record(found.env, "claude_subscription", subscription_body())
+        assert (await access.resolve(senv, desired())).label == "subscription"
         assert await audits(found) == []
         # own credential unusable: `unusable`, logged, but an older hub gets no audit
         async with found.env.pool.connection() as conn:
