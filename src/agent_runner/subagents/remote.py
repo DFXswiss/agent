@@ -155,7 +155,7 @@ START_FAILED = (
     "The subagent could not start on the device it was placed on (agent_start_failed: its instruction did not reach"
     " that device in time, or its start failed there)."
 )
-NO_MOVE = "The hub takes no instruction for a subagent on another device now (it sends no capacity_move)."
+NO_MOVE = "This device routes no instruction to a subagent on another device now (the hub sends no capacity_move)."
 COLUMNS = (
     "session_id::text AS session_id, parent_id::text AS parent_id, task_id::text AS task_id, org_id::text AS org_id,"
     " wg_id::text AS wg_id, operation_id::text AS operation_id, created_at, state, ended_at"
@@ -198,9 +198,11 @@ class _Op:
 
 
 def moving(desired: Mapping[str, Any] | None) -> bool:
-    """Whether the hub sends `capacity_move` (contracts/changes/ADR-631.md): only such a hub accepts the item
-    `child_prompt` and the field `jobs`, and only it places children elsewhere. Without it this area sends the hub none
-    of them, starts no child for a parent elsewhere and keeps no `operation.params` of other devices."""
+    """Whether the hub sends `capacity_move` (contracts/changes/ADR-631.md). The runner takes it as its sign that the
+    hub accepts the item `child_prompt` and the field `jobs` and may place children elsewhere; this hub places children
+    elsewhere only behind `AGENT_HUB_CAPACITY_MOVE`, which stays off until implementation step 5 sends `capacity_move`
+    (`agent_hub.config`). Without it this area sends the hub none of them, starts no child for a parent elsewhere and
+    keeps no `operation.params` of other devices."""
     return isinstance((desired or {}).get("capacity_move"), Mapping)
 
 
@@ -270,7 +272,8 @@ async def keep(context: Any, conn: AsyncConnection[Any], event: VerifiedEvent) -
     """The inbox consumer of this area (module docstring): the `operation.params` of a subagent request or instruction
     of another device, and the outputs and the turn marks (`MARK_REASONS`) of a remote child of this device, kept as
     received with the author's verified signing key. The `operation.params` only while the hub sends `capacity_move`
-    (`moving`): no other hub places a child on this device."""
+    (`moving`): the runner's sign that the hub may place a child on this device (this hub does so only behind
+    `AGENT_HUB_CAPACITY_MOVE`, off until step 5 sends `capacity_move`)."""
     from agent_runner.subagents.controller import existing  # noqa: PLC0415 - the controller imports this module
 
     header = event.header
@@ -944,7 +947,8 @@ class Remote:
         so the restated state is never older than a transition before it. A report the hub does not list within
         `fresh_s` (a refused item, a lost one, a desired state that predates it) is sent again; so is one after a
         restart, which lost the daemon's jobs. An ended or ending child reports nothing (the hub counts no ended
-        child), and nothing goes to a hub that sends no `capacity_move` (`moving`: only such a hub takes `jobs`)."""
+        child), and nothing goes to a hub that sends no `capacity_move` (`moving`: the runner sends `jobs` only on that
+        sign)."""
         from agent_runner.workvm import service as workvm_service  # noqa: PLC0415 - the work VM area is optional here
 
         if not moving(self.env.desired):

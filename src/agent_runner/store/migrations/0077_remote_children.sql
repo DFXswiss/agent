@@ -2,9 +2,10 @@
 -- `agent_runner.subagents.remote`).
 --
 -- On the parent's device: `runner.remote_child`, one row per child the hub placed on another device (the registration
--- answered `child_elsewhere`), with the state the hub lists for it (`remote_children`) and the turn ends its device
--- reported; it is no `runner.session` row, so the reconcile, the tick, `Turns` and the views of local children never
--- see it. `runner.remote_child_event`: the `session.output` events of such a child the inbox verified, and its
+-- answered `child_elsewhere`), with only the state the hub lists for it (`remote_children`) and when it ended
+-- (`ended_at`); it is no `runner.session` row, so the reconcile, the tick, `Turns` and the views of local children
+-- never see it. The turn ends its device reported are not in that row but in `runner.remote_child_event`: the
+-- `session.output` events of such a child the inbox verified, and its
 -- `session.status` marks naming the instruction a turn began with or ended with (`instruction_id`; `turn_end` set for
 -- the end mark, which the child's device writes where it ends the turn itself), kept as received with the author's
 -- signing key (opened again only into memory), for its result and pings; a turn ends at the end mark naming its
