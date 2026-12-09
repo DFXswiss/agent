@@ -1122,7 +1122,7 @@
               "type": "null"
             }
           ],
-          "description": "ADR-791: the provider family and model the session is bound to for its lifetime; null until its first transition that reported a model access (a hub of an older release sends none)"
+          "description": "ADR-791: the provider family and model the session is bound to for its lifetime; null until the hub's first order of a model access that a runner carries out (ADR-818 section 11), or - for a runner that chooses itself - its first transition that reported a model access (a hub of an older release sends none)"
         },
         "effective_profile": {
           "anyOf": [

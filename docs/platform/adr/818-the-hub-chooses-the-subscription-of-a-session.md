@@ -339,8 +339,32 @@ them and what stays as execution.)
 
 ### 11. Other open work
 
-- A per-session binding of a provider family, where one exists (pull request #791), limits the candidates: the hub
-  decides inside the bound family and sets the binding with its decision.
+- **The binding of a session to one provider family and one model**
+  ([ADR-791](791-one-model-and-provider-family-per-session.md), pull request #791; built 2026-12-09). ADR-791 bound a
+  session at the runner's first resolution and kept it inside its family in the runner's walk. The walk is the hub's
+  now, so:
+  - *the decision respects the binding* (`agent_hub.models.access`): it reads the binding (`Facts.family` - the
+    session's own, else that of the session it continues, `failover_of`, else, for a child session nobody chose a
+    model for, its parent's), walks only the steps of that family (`plan`, `Reader.serves`: those of the owner's
+    preference, else every step of the family in the order of `auto`) and decides for the bound model as a required
+    model (`DECIDED_MODEL`; the family's default when the session is bound to none). The candidates are those of the
+    bound family only. A session whose family has nothing free waits for the earliest release there - a child session
+    fails `model_quota_exhausted` as every child - and is never offered the other family (`dfx_choice` false): the
+    owner's setting and the task's consent cross cost classes, never families;
+  - *the hub sets the binding with its decision* (`bind`): the first order with an access for a runner that carries
+    it out binds the session to the family of that access and to the model it runs there - the decided model when the
+    catalog allows it for the access kind, else the default of the kind -, in `hub.session.bound_family` and
+    `bound_model_id`, which never change. An order without an access and an order for a runner that chooses itself
+    bind nothing; such a runner's first transition that reports a model access binds, as ADR-791 built it. A session
+    whose first order the runner's check refused stays in the family of that order: the hub orders the next access of
+    the family, and without one the session fails and the task's next session starts unbound;
+  - *the runner executes and checks*: it reads a bound session with the model of its binding as its required model
+    (`sessions.desired.parse`), keeps the hub's binding with the session (`model.access.remember`), refuses an
+    ordered access of another family (`model.access.serves`) and ends a session served across families with
+    `model_not_allowed` (ADR-791 §5, `model.gateways.misbound`). It binds nothing and holds no walk; the architecture
+    test of section 10 stays as it is;
+  - the rule of section 6 that a running child session is never ordered onto another upstream follows from the
+    binding as well: the two families are the two upstreams.
 - The retry after a rate limit (pull request #787) keeps its mechanics; a pause it ends is released by the hub's
   order.
 
@@ -357,6 +381,7 @@ them and what stays as execution.)
 | [ADR-641](641-choose-the-model-of-every-task.md) | §2, §6 | the runner resolves the access of a required model and checks the week of its family | the hub does, with `quotas.subscription_state` (sections 2, 3) |
 | [ADR-703](703-subscriptions-my-tasks-may-use.md) | §1 | "the user's model access setting decides the order", applied by the runner | applied by the hub (section 2) |
 | [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) | §1, §3, §4, §5 | the placement on a released subscription, and the move when a release ends, happen on the runner | the hub places and orders the move; the runner's check and "never keeps the token" stay (sections 5, 6, 7) |
+| [ADR-791](791-one-model-and-provider-family-per-session.md) | §2, §3, §4 | the runner binds a session at its first resolution, its walk keeps the session in its family, and a child takes its parent's binding on the runner | the hub sets the binding with its decision and decides inside the bound family, also for a child; the runner executes the binding and keeps its checks of §5 (section 11) |
 
 Each of these decisions carries a dated note that points here. Specifications, contracts and docstrings change with
 the step that changes the code (section 14). All six steps are built, so the open deviation this decision had in

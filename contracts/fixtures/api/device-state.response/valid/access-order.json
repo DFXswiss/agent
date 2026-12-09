@@ -28,6 +28,10 @@
       "owner_id": "0193000a-0000-7000-8000-00000000000a",
       "model_access_pref": "auto",
       "model_id_pref": "claude-opus-4-8",
+      "binding": {
+        "family": "claude",
+        "model_id": "claude-opus-4-8"
+      },
       "access": {
         "seq": 3,
         "kind": "subscription",
@@ -136,6 +140,10 @@
       "model_access_pref": "auto",
       "model_id_pref": "claude-opus-4-8",
       "model_required": true,
+      "binding": {
+        "family": "claude",
+        "model_id": null
+      },
       "access": {
         "seq": 1,
         "kind": "api_key",
