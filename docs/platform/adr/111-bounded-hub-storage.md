@@ -193,8 +193,8 @@ existing deletion points to the owner ([Offene Abweichungen](../KONZEPT.md#d-off
    read-only mount in the hub's container suffices); the job `storage.textfile` writes its size, free bytes and used
    ratio into `agent_hub.prom`. Rules `agent-hub-data-volume-warning` (above 80 % for 10 minutes) and
    `agent-hub-data-volume-critical` (above 90 % for 5 minutes).
-5. **The dead space of the checkpoint table** is handled by the addendum of 2026-12-08 below (hub migration
-   `0101_context_chunk_autovacuum`); this addendum adds no storage parameter of its own.
+5. **The dead space of the checkpoint table** is handled by the addendum of 2026-12-08 below (its hub migration
+   vacuums after fixed dead-row thresholds); this addendum adds no storage parameter of its own.
 
 Unchanged: one checkpoint per task (`AGENT_HUB_CONTEXT_KEEP` 1), deleted in the commit of its successor; idle and
 failed tasks keep theirs.
