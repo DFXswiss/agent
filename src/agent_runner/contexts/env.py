@@ -60,6 +60,10 @@ class ContextEnv:
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     conversations: dict[str, str] = field(default_factory=dict)
     """Per `working` session the hash of its conversation at its last export (`checkpoint._watch_turn`)."""
+    object_limit: int | None = None
+    """The sealed bytes of one checkpoint the hub takes, as its last `quota_exceeded` refusal of scope `object` named
+    them (`checkpoint.Checkpointer.upload`); None until one did. Kept in memory only: after a restart of the daemon the
+    next checkpoint over the limit learns it again."""
     _blobs: Blobs | None = None
 
     @property
