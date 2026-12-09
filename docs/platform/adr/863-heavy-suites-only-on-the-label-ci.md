@@ -65,8 +65,9 @@ Until now three more things started the heavy suites of a pull request here (ADR
   for the next head.
 - The guard turns Ready up to 30 minutes later than before after CI finished, unless a comment or a manual run starts
   it earlier: it no longer runs on each CI completion.
-- The harness rules of the platform (`images/harness/RULES.md`, "The full test suite runs only after Review 1") still
-  say that the Review 1 comment releases the CI checks of `DFXswiss/agent`; that text is the owner's and changes in a
-  separate step.
+- The harness rules of the platform (`images/harness/RULES.md`, "The full test suite runs only after Review 1", as
+  ADR-478 lets them change by pull request) tell a session to set the label `CI` itself after the defect-free Review 1
+  comment of the head (`github.update_pull_request` with the existing labels plus `CI`) or to start the workflow by
+  hand; ready for review starts nothing.
 - Adopters that copied the earlier template keep their list until they adopt the new one; their guard then runs more
   often, which is harmless.

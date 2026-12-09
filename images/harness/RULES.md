@@ -425,8 +425,8 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
 - Read why a check failed with `github.get_job_logs` (the logs of the failed jobs, cut to the places of failure), and
   re-run a run of your pull request with `github.rerun` (for example after a failure that is not your change's): the
   logs and the re-run need a sign-in at GitHub, so never ask a person for them. Never re-run a run held for Review 1:
-  the repository re-runs it itself once the Review 1 comment of its head exists (in DFXswiss/agent also once the
-  label `CI` is set or the pull request is ready for review), and only a few times.
+  the repository re-runs it itself once the Review 1 comment of its head exists (in DFXswiss/agent only once the
+  label `CI` is set; ready for review starts nothing there), and only a few times.
 - Building, trying things out and debugging a single test in the work VM stay allowed, also for a public repository.
 
 ## No vendor or model names on GitHub
@@ -459,13 +459,14 @@ of the changed files, named by file or test ID. A new head needs a new Review 1 
   refuses a local CI report whose run started before that comment. Only the release pull request of a repository's
   release rule (for example `develop` -> `main` from the repository's own branch) has its CI checks run without that
   hold, because each of its commits was reviewed in its own pull request.
-- DFXswiss/agent holds its own heavy GitHub Actions checks (its ADR-823): a draft without the label `CI` runs only the
-  light checks (lint, format, types, and since its ADR-854 the web client's unit tests and build; the heavy suites
-  never start on a push to a branch or on a schedule); the jobs that test something are skipped - no failure, no
-  defect of the change -
-  until the pull request carries the label `CI` or is ready for review. Post the defect-free Review 1 comment: the
-  workflow `platform-review-hold` then sets `CI` and starts the held run again by itself; from then on every push runs
-  the heavy checks, and a new head cancels the runs of the old one. Do not re-run a held run yourself.
+- DFXswiss/agent holds its own heavy GitHub Actions checks (its ADR-823 and ADR-863): a pull request without the label
+  `CI` runs only the light checks (lint, format, types, and since its ADR-854 the web client's unit tests and build;
+  the heavy suites never start on a push to a branch or on a schedule); the jobs that test something are skipped - no
+  failure, no defect of the change - until the pull request carries the label `CI`. Ready for review and the Review 1
+  comment start nothing, and no workflow sets the label. After the defect-free Review 1 comment of the head, set the
+  label `CI` yourself (`github.update_pull_request` with `labels`: the existing labels plus `CI`) or start the
+  workflow by hand; the workflow `platform-review-hold` then re-runs the held run. From then on every push runs the
+  heavy checks, and a new head cancels the runs of the old one. Do not re-run a held run yourself.
 - A pull request that changes only markdown files runs no suite at all.
 
 ## A task that changes a repository

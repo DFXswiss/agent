@@ -317,14 +317,21 @@ MANDATORY = [
     "Review 2 may run in parallel to the full suite or after it.",
     "The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`)",
     "The A38 guard refuses a local CI report whose run started before that comment.",
-    # ADR-823: DFXswiss/agent holds its heavy GitHub Actions checks until the label CI or ready for review; the Review 1
-    # comment sets the label; a held run skips its heavy jobs and is no defect
-    "DFXswiss/agent holds its own heavy GitHub Actions checks (its ADR-823)",
+    # ADR-823, ADR-863: DFXswiss/agent holds its heavy GitHub Actions checks until the label CI; ready for review and
+    # the Review 1 comment start nothing, the session sets the label itself; a held run skips its heavy jobs and is no
+    # defect
+    "DFXswiss/agent holds its own heavy GitHub Actions checks (its ADR-823 and ADR-863)",
     "the jobs that test something are skipped - no failure, no defect of the change -",
-    "workflow `platform-review-hold` then sets `CI` and starts the held run again by itself",
+    "Ready for review and the Review 1 comment start nothing, and no workflow sets the label.",
+    "After the defect-free Review 1 comment of the head, set the label `CI` yourself (`github.update_pull_request` with"
+    " `labels`: the existing labels plus `CI`) or start the workflow by hand;",
+    "the workflow `platform-review-hold` then re-runs the held run.",
     "a new head cancels the runs of the old one.",
 ]
 FORBIDDEN = [
+    # ADR-863: neither the Review 1 comment nor ready for review starts the heavy checks of DFXswiss/agent any more
+    "then sets `CI`",
+    "or is ready for review",
     "say so in your answer",
     "Request it once",
     "deleted with the task anyway",

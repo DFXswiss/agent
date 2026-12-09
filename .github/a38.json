@@ -203,7 +203,7 @@
     {
       "workflow": ".github/workflows/platform-review-hold.yml",
       "job": "release",
-      "reason": "Release of the pull request runs held for their trigger (ADR-823, amending ADR-692): runs scripts/review_hold.py of the default branch on review comments, on the signal of the label CI or of ready for review, on a schedule and by hand, sets the label CI once the defect-free Review 1 comment of the head exists and re-runs a held run once the trigger is met; checks out no pull request code and tests nothing."
+      "reason": "Release of the pull request runs held for their trigger (ADR-823, ADR-863, amending ADR-692): runs scripts/review_hold.py of the default branch on the signal of the label CI, on the platform CI's status, on a schedule and by hand, never on a comment, sets no label and re-runs a held run once the pull request carries the label CI; checks out no pull request code and tests nothing."
     },
     {
       "workflow": ".github/workflows/platform-ci-signal.yml",
