@@ -97,11 +97,15 @@ function from today's terms, which #626's terms then replace (section "Implement
 ### 1. Short and room
 
 > **Amended by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-69).** "Short" and "room" no longer use the terms of the former order
-> of the devices (the CPU over its bound, the headroom step, the free RAM of the host as a rank). A device is
-> **short** while a work start waits longer than `SLOW_QUEUE_SECONDS` in its fresh VM start queue. A device **has
-> room for a task** when it is eligible for it by the scheduler (ADR-819 section 5: online, assigned, keys, paid,
-> a fresh load score, room for the session, not refused since its last report) and its free RAM covers the
-> task's work VMs; among several such devices the one with the lowest load score is the target. The open pull
+> of the devices (the CPU over its bound, the headroom step, the free RAM of the host as a rank). The
+> definition that holds is the existing one of `03-api.md` §4.6.2, unchanged: a device is **short** while its
+> capacity warning is on and its VM start queue (VM-QUEUE, `hub.device_vm_queue`, not stale) holds a work start
+> (kind `work`) that waits longer than `SLOW_QUEUE_SECONDS` (60 s). "Short" is this decision's term for moving what
+> a task already has; it is not a key of the placement, which orders the devices by their load score alone. A
+> device **has room for a task** as `03-api.md` §4.6.2 says (one of the scheduler's candidates for the task's main
+> session, its capacity warning off, its `memory_free_mib` covering the task's work VMs plus everything booked
+> there); since ADR-819 a candidate is a device that is eligible by its section 5 (a fresh load score among the
+> points), and among several devices with room the one with the lowest load score is the target. The open pull
 > requests that build this decision take these terms.
 
 Both are derived from the current inputs of the hub only (no history; every hub process judges alike):
