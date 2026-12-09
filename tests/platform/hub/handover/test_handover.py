@@ -18,12 +18,14 @@ from uuid import UUID
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.capacity import room as capacity_room
 from agent_hub.config import ConfigError, load_config
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CI_CHECKS
 from agent_hub.failover import sweep
 from agent_hub.handover import checks, jobs, runs, target
 from agent_hub.operations import jobs as operation_jobs
+from agent_hub.operations import placement
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.conftest import hub_environ
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, Sealed
@@ -284,6 +286,48 @@ def test_room_needs_a_headroom_step_and_no_memory_short(scene: Scene) -> None:
     assert "handed_to" not in scene.run(session, scene.copy(task, session))[1]  # short of really free memory
     scene.desk.online(scene.room, {key: value for key, value in ROOM.items() if not key.startswith("cpu_")})
     assert "handed_to" not in scene.run(session, scene.copy(task, session))[1]  # no load reported: on its bound
+
+
+def _booked(scene: Scene, device: Actor) -> int:
+    with scene.desk.hub.pool.connection() as connection:
+        return capacity_room.booked_mib(connection, device.id, scene.now())
+
+
+def test_a_move_booked_on_a_device_takes_its_room_from_a_handed_run(scene: Scene) -> None:
+    """ADR-631 section 1: one booking for every writer. An open release mark whose target is `B` (implementation step
+    3) books the moved task's need there, so a run is no longer handed to `B`; once the mark is cleared it is, and the
+    move's booking counts the handed run (`capacity.room.booked_mib`)."""
+    task, session = scene.session()
+    _moving_task, moving = scene.session()
+    scene.desk.execute(
+        "UPDATE hub.session SET release_requested_at = %s, release_target = %s, release_cut = false,"
+        " release_need_mib = %s WHERE id = %s",
+        scene.now(),
+        scene.room.id,
+        ROOM["memory_free_mib"] - 4000,
+        moving,
+    )
+    assert _booked(scene, scene.room) == ROOM["memory_free_mib"] - 4000
+    assert "handed_to" not in scene.run(session, scene.copy(task, session))[1]  # 4000 MiB left for 8192
+    scene.desk.execute("UPDATE hub.session SET release_closed_at = %s WHERE id = %s", scene.now(), moving)
+    assert scene.run(session, scene.copy(task, session))[1]["handed_to"] == scene.room.id
+    assert _booked(scene, scene.room) == 8192
+
+
+def test_children_and_handed_runs_share_one_booking(scene: Scene) -> None:
+    """ADR-631 section 1: a child placed on `B` (implementation step 4) and a run handed to `B` (step 5) book from the
+    same free RAM: with room for one child and one run, a second run stays on `S` and a second child with its parent."""
+    scene.desk.online(scene.room, {**ROOM, "memory_free_mib": placement.CHILD_MIB + 8192 + 100})
+    task, session = scene.session()
+    first = scene.ops.decide(session, "subagent.request")[1]
+    assert first.get("child_elsewhere") is True
+    assert _booked(scene, scene.room) == placement.CHILD_MIB
+    assert scene.run(session, scene.copy(task, session))[1]["handed_to"] == scene.room.id
+    assert _booked(scene, scene.room) == placement.CHILD_MIB + 8192
+    assert "handed_to" not in scene.run(session, scene.copy(task, session))[1]  # the child holds the rest
+    second = scene.ops.decide(session, "subagent.request")[1]
+    assert "child_elsewhere" not in second  # the run holds the room the child would need
+    assert _booked(scene, scene.room) == placement.CHILD_MIB + 8192
 
 
 # -- the workspace object ---------------------------------------------------------------------------------------------

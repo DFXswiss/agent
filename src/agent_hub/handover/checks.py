@@ -225,7 +225,7 @@ def room(
         feature=CI_CHECKS,
     )
     unchanged()
-    return {"room": target.pick(connection, found) is not None}
+    return {"room": target.pick(connection, found, now) is not None}
 
 
 def hand(
@@ -251,7 +251,7 @@ def hand(
     if stored is not None:
         return _replay(tuple(stored), device, request)
     _check_object(connection, device, request)
-    chosen = target.pick(connection, found)
+    chosen = target.pick(connection, found, now)
     ids = (task.org_id, task.wg_id, task.id, UUID(request.session_id))
     detail: dict[str, DetailValue] = {
         "target_id": None if chosen is None else str(chosen),

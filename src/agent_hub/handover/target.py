@@ -16,7 +16,8 @@ functions for them and repeats none of their bounds:
   its starts in flight (`Candidate.cpu_headroom_pct`) is at least one headroom step of ADR-626
   (`agent_hub.scheduler.core.CPU_STEP_PCT`) - a runner that reports no load counts as on its bound and has none - and
   its free RAM (`Capacity.host_free_mib`, which already subtracts the work VMs waiting in its queue) covers `need_mib`
-  plus what is **booked** on it (`booked_mib`): every test run handed to it that has not started
+  plus everything **booked** on it (`agent_hub.capacity.room.booked_mib`: the moves and the children booked there, and
+  `booked_mib` of this module): every test run handed to it that has not started
   (`hub.operation.handed_to`, state `accepted`) and every CI check handed to it that has not started
   (`hub.ci_handover`, state `booked`) - and one that started (`executing`, `running`) until a heartbeat or connect of
   the device came at least `SAMPLE` after its start (`hub.device_presence.last_heartbeat_at`, which both write):
@@ -28,9 +29,10 @@ functions for them and repeats none of their bounds:
 the first candidate that still has room. The caller of `pick` holds the global audit lock (`AUDIT_LOCK`) and writes the
 booking in the same transaction, so no hub process books the same room twice (ADR-631 section 1).
 
-The same two tests are the hub's `capacity.room` of implementation step 3 (#672), which also books the moved tasks
-there. Once both are merged, this module asks that one for `short` and the room and adds its two bookings to its
-`booked_mib`.
+The bookings are one sum for every writer (ADR-631 section 1): `pick` reads `agent_hub.capacity.room.booked_mib`, which
+adds the open release marks and moved sessions without a VM there (implementation step 3), the children placed there
+(`agent_hub.operations.placement.booked_mib`, step 4) and this module's `booked_mib`; a move and a child placement
+read the same sum, so none of them counts a room another one booked.
 """
 
 from __future__ import annotations
@@ -42,6 +44,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.capacity import room as capacity_room
 from agent_hub.device.access import DeviceView
 from agent_hub.device.features import CI_CHECKS
 from agent_hub.placement import service as placement
@@ -157,7 +160,7 @@ def room_hint(connection: Connection, view: DeviceView, now: datetime, online_se
     for _org_id, wg_id in view.assigned():
         inputs = _hint_inputs(connection, wg_id, source, now, online_seconds)
         found = _with_room(connection, inputs, HINT_MIB, CI_CHECKS)
-        if pick(connection, Plan(HINT_MIB, tuple(found))) is not None:
+        if pick(connection, Plan(HINT_MIB, tuple(found)), now) is not None:
             return True
     return False
 
@@ -205,11 +208,12 @@ def plan(
     return Plan(need_mib, tuple(_with_room(connection, found, need_mib, feature)))
 
 
-def pick(connection: Connection, chosen: Plan | None) -> UUID | None:
-    """The first candidate that still has room with the bookings read now (the caller holds `AUDIT_LOCK`)."""
+def pick(connection: Connection, chosen: Plan | None, now: datetime) -> UUID | None:
+    """The first candidate that still has room with everything booked on it read now (the caller holds `AUDIT_LOCK`;
+    `agent_hub.capacity.room.booked_mib`, which adds `booked_mib`)."""
     if chosen is None:
         return None
     for device_id, capacity in chosen.candidates:
-        if capacity.host_free_mib >= chosen.need_mib + booked_mib(connection, device_id):
+        if capacity.host_free_mib >= chosen.need_mib + capacity_room.booked_mib(connection, str(device_id), now):
             return device_id
     return None

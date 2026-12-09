@@ -134,7 +134,7 @@ def hand(
     now: datetime,
 ) -> UUID | None:
     """Step 3 of the module docstring (the caller holds the audit lock): the device the run is handed to, or None."""
-    chosen = target.pick(connection, found) if state == "accepted" else None
+    chosen = target.pick(connection, found, now) if state == "accepted" else None
     if chosen is None:
         release(connection, object_id, now)
         return None
