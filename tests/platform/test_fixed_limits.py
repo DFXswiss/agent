@@ -123,8 +123,16 @@ def found_places(root: Path = ROOT) -> dict[str, dict[str, set[str]]]:
     return {**code_places(root), "contracts": contract_places(root)}
 
 
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """An object of the inventory; a key twice (a merge that kept both blocks) would hide the first block's places."""
+    keys = [key for key, _ in pairs]
+    twice = sorted({key for key in keys if keys.count(key) > 1})
+    assert not twice, f"fixed_limits.json names these keys twice in one object: {twice}"
+    return dict(pairs)
+
+
 def load() -> dict[str, Any]:
-    data: dict[str, Any] = json.loads(INVENTORY.read_text(encoding="utf-8"))
+    data: dict[str, Any] = json.loads(INVENTORY.read_text(encoding="utf-8"), object_pairs_hook=_unique)
     return data
 
 

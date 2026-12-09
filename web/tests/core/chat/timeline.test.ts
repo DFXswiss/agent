@@ -267,6 +267,42 @@ describe('timeline', () => {
     expect(buildTimeline({ ...input, session: MAIN }).map((item) => item.key)).toEqual(['e2', 'e3']);
   });
 
+  it('never shows the turn marks of a subagent on another device (ADR-631 section 7), also not in the full view', () => {
+    const mark = (seq: number) =>
+      event(seq, 'session.status', {
+        session: MAIN,
+        body: { state: 'working', reason: 'instruction_accepted', details: { instruction_id: `i-${seq}` } },
+      });
+    const end = (seq: number) =>
+      event(seq, 'session.status', {
+        session: MAIN,
+        body: { state: 'idle', reason: 'instruction_ended', details: { instruction_id: `i-${seq}`, turn_ceiling: 3 } },
+      });
+    const input = {
+      task: task(),
+      sessions: sessions({ row: session(MAIN) }),
+      scope: scope(
+        mark(1),
+        event(2, 'session.status', { session: MAIN, body: { state: 'working', reason: 'resumed' } }),
+        mark(3),
+        event(4, 'session.status', { session: MAIN, body: { state: 'failed' } }),
+        end(5),
+      ),
+    };
+    const keys = (items: { key: string; kind: string }[]) =>
+      items.filter((item) => item.kind === 'session.status').map((item) => item.key);
+    expect(keys(buildTimeline(input))).toEqual(['e2', 'e4']);
+    expect(keys(buildTimeline({ ...input, full: true }))).toEqual(['e2', 'e4']);
+    expect(keys(buildTimeline({ ...input, session: MAIN }))).toEqual(['e2', 'e4']);
+    const store = createStore();
+    putTasks(store, [task()]);
+    putEvents(store, WG, [mark(1)]);
+    const select = selectTimeline(WG, TASK);
+    expect(keys(select(store.getState()))).toEqual([]);
+    putEvents(store, WG, [mark(2)]); // incremental update
+    expect(keys(select(store.getState()))).toEqual([]);
+  });
+
   it('keeps every hook decision in the full view of the tab "Claude Code" (ADR-105 addendum)', () => {
     const store = createStore();
     putTasks(store, [task()]);

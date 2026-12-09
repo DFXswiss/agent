@@ -1,4 +1,4 @@
-# Platform test gate of every pull request to develop, staging and main and of every push to them (docs/platform/spec/07-testing.md
+# Platform test gate of the pull requests to develop, staging and main (docs/platform/spec/07-testing.md
 # section 8; ADR-552: the tests of this public repository run on GitHub-hosted runners, never in a work VM). The tests
 # of tests/platform run in shards on ubuntu, each with four xdist workers; the Linux-only guest tests run in the
 # reusable workflow platform-guest-linux.yml; `combine` merges their coverage and holds the 100 % gate of
@@ -9,6 +9,10 @@
 # `plan`, the shards, the guest tests, `docs` and the required job `combine` are skipped - not started, so never failed
 # or cancelled by the hold - and platform-review-hold re-runs the held run once the trigger is met. A skipped `combine`
 # is never green (.github/pr-guard.json requires it).
+# ADR-854: this is a heavy suite and runs only on request. A pull request, also a release pull request, starts it with
+# the label `CI` (or ready for review, or its Review 1 comment, which sets the label); a branch starts it by hand
+# (`gh workflow run platform-runner.yml --ref <branch>`, or Actions -> platform-runner -> Run workflow). A push to
+# develop, staging or main starts nothing: the suite of a merge ran on its pull request.
 # No job waits for a build job: each shard builds the OPAQUE binding (native/opaque) itself from a cached wheel; the
 # docs job needs no binding (no top-level test of tests/platform imports it).
 #
@@ -20,14 +24,14 @@
 # runs one job with the top-level tests of tests/platform (the documentation, hygiene and rule checks) and the test
 # files (test_*.py) of tests/platform that name a changed file, instead of the platform shards and the guest tests; when
 # a product module (src, scripts, deploy/monitoring), a test helper or conftest.py names a changed file, more than 15
-# test files name the changed files, or any other file changed, the code path runs. A push to develop always runs
+# test files name the changed files, or any other file changed, the code path runs. A manual run always runs
 # everything.
 #
 # On the code path of a pull request `plan` (scripts/ci_plan.py over scripts/affected_tests.py, #621) narrows the run to
 # the tests its change touches: the tests of the changed packages and every test that uses a changed module directly or
 # through other modules, the top-level tests always, in as few shards as they need; it gates the coverage of the modules
 # it changed, each of which must be in the run's coverage data, and runs the Linux guest tests only when the guest, the
-# images or what uses them changed (else they are skipped, held or not). A change it cannot classify, and every push,
+# images or what uses them changed (else they are skipped, held or not). A change it cannot classify, and every manual run,
 # runs all nineteen shards, the guest tests and the whole gate. Like `scope`, `plan` reads only the change and tests
 # nothing; it waits for `review 1`, so a held run does not start it.
 #
@@ -36,20 +40,19 @@
 # review gate.
 #
 # A head the platform CI checks (ADR-817: the `agent/ci` status of the app "agent CI" is on it; never a release pull
-# request, which runs here as before) is held until that status is `success`, whatever its label; then the
+# request, which runs here) is held until that status is `success`, whatever its label; then the
 # job `review 1` answers `delegated`, the shards, the guest tests and the docs job are skipped and `combine` passes
 # without them, since the platform ran the same suite. Only a
 # head of this repository's own branches is delegated; a fork's head is tested here, and the platform CI never runs
 # a pull request a person opened (spec 16 D-12).
 name: platform-runner
 
-# staging and main are the branches of the STG and production environments (ADR-758): their release pull requests and
-# every push to them run the same gate, so each environment's branch is tested as develop is.
+# staging and main are the branches of the STG and production environments (ADR-758): their release pull requests run
+# the same gate on request, so each environment's branch is tested as develop is.
 on:
   pull_request:
     branches: [develop, staging, main]
-  push:
-    branches: [develop, staging, main]
+  workflow_dispatch:
 
 # actions, pull-requests, issues and statuses: the job `review 1` reads whether the release workflow is active, the pull
 # request, its comments and the head's commit statuses (ADR-817)
@@ -60,7 +63,7 @@ permissions:
   issues: read
   statuses: read
 
-# one group per workflow and pull request (a push: per branch): a newer head cancels the run of the older one
+# one group per workflow and pull request (a manual run: per branch): a newer head cancels the run of the older one
 concurrency:
   group: platform-runner-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -152,7 +155,7 @@ jobs:
   review-1:
     # ADR-823: the decision runs from the sources of the default branch, never from the pull request, and answers the
     # output `released`; the step `review 1` runs only in a released run, so platform-review-hold finds a held run by
-    # its skipped step. A push to develop, staging or main is released without a decision.
+    # its skipped step. A manual run (workflow_dispatch, ADR-854) is released without a decision.
     name: review 1
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -205,7 +208,7 @@ jobs:
     # all, plus about 2.5 minutes of setup): with twelve shards several jobs passed 7 minutes on 4 December. The limit is
     # 9 minutes, under ten; the measured seconds per test file go to the job summary (scripts/pytest_shard.py) so the
     # shard count can be lowered to what the measurements allow. A held run skips the shards (ADR-823). A pull
-    # request runs the targets of `plan` in its shard count, a push all of tests/platform in nineteen. The image is
+    # request runs the targets of `plan` in its shard count, a manual run all of tests/platform in nineteen. The image is
     # pinned like guest-linux: on 8 December ubuntu-latest gave the shards Ubuntu 26.04, where
     # `playwright install --with-deps` spent a whole shard's 9 minutes fetching its packages. A head the platform CI
     # passed skips the shards (ADR-817).
@@ -427,7 +430,7 @@ jobs:
           merge-multiple: true
       - run: coverage combine --rcfile=.coveragerc-platform .
         if: needs.scope.outputs.code != 'false' && needs.review-1.outputs.delegated != 'true'
-      # the whole gate on a push and for a change the selection cannot narrow (COVER empty); on a pull request the gate
+      # the whole gate on a manual run and for a change the selection cannot narrow (COVER empty); on a pull request the gate
       # of the modules it changed (`none`: it changed none), each of which must be in the data of this run: a changed
       # module the data does not name fails here instead of dropping out of the report
       - name: Every changed module is in the coverage data

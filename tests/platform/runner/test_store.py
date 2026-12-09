@@ -524,7 +524,33 @@ TABLES = {
         "turn_ceiling",
         "ceiling_message",
         "result_message",
+        # 0079_remote_children (ADR-631 section 7): the model a child placed here for a parent elsewhere requested
+        "requested_model",
     ],
+    # 0079_remote_children (ADR-631 section 7): children on another device than their parent
+    "remote_child": [
+        "session_id",
+        "parent_id",
+        "task_id",
+        "org_id",
+        "wg_id",
+        "operation_id",
+        "created_at",
+        "state",
+        "ended_at",
+    ],
+    "remote_child_event": [
+        "event_id",
+        "session_id",
+        "kind",
+        "turn_end",
+        "instruction_id",
+        "scope_seq",
+        "author_sig",
+        "sealed",
+        "received_at",
+    ],
+    "child_params": ["event_id", "operation_id", "org_id", "wg_id", "session_id", "author_sig", "sealed", "kept_at"],
     # 0032 (KOR-69, ADR-090): subscription records fetched by ID
     "subscription_cache": ["id", "owner_id", "is_primary", "version", "record"],
     # 0033 (KOR-71, ADR-092): renewals not yet confirmed by the hub (ciphertext only)

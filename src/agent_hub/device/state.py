@@ -63,6 +63,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "failovers": list,
     "limits": lambda: OMIT,
     "orchestrators": list,
+    "remote_children": list,  # ADR-631 section 7: the children of the device's sessions on other devices
     "subscriptions": lambda: OMIT,
     "vm_switch": list,
     "vm_switch_at": dict,  # HOT-24: the hub's time of each request of `vm_switch`

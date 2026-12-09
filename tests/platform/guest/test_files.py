@@ -765,6 +765,9 @@ def test_an_import_of_changes_must_match_its_list(ws: Session, control_client: C
         changes_tar({"../a.txt": a}, [], f("a.txt", b"x")),
         tar_bytes(f(files.CHANGES, json.dumps({"expect": {"a.txt": a}, "delete": [["a.txt"]]}).encode())),
         tar_bytes(f(files.CHANGES, b"[" * 100_000)),  # nested too deep for the parser
+        tar_bytes(f(files.CHANGES, b'{"expect": [], "delete": []}')),  # `expect` is no object
+        tar_bytes(f(files.CHANGES, b'{"expect": {}, "delete": {}}')),  # `delete` is no list
+        changes_tar({"a.txt": a}, ["a.txt", "a.txt"]),  # a deletion named twice
         # the list not first: a file of that name elsewhere in a repository is no list (review 1 of the merge)
         tar_bytes(f("a.txt", b"x"), f(files.CHANGES, json.dumps({"expect": {"a.txt": a}, "delete": []}).encode())),
     ]
@@ -776,6 +779,93 @@ def test_an_import_of_changes_must_match_its_list(ws: Session, control_client: C
     assert (reply.status, reply.json()) == (400, {"error": "request_invalid"})
     reply = do_changes(control_client, changes_tar({"a.txt": None}, [], f("a.txt", b"x")), directory="repos/o/none")
     assert (reply.status, reply.json()) == (404, {"error": "not_found"})
+
+
+def test_an_import_of_changes_with_a_list_over_its_limit_is_refused(
+    ws: Session, control_client: ControlClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert do_import(control_client, tar_bytes(f("a.txt", b"a\n"))).status == 200
+    data = changes_tar({"a.txt": blob_of(b"a\n")}, [], f("a.txt", b"x"))
+    monkeypatch.setattr(files, "MAX_CHANGES_BYTES", 16)
+    reply = do_changes(control_client, data)
+    assert (reply.status, reply.json()) == (400, {"error": "request_invalid"})
+    assert (work(ws) / "repos" / "o" / "r" / "a.txt").read_bytes() == b"a\n"
+
+
+def test_an_import_of_changes_below_a_link_is_a_state_conflict(
+    ws: Session, control_client: ControlClient, tmp_path: Path
+) -> None:
+    """The session made the directory itself or a parent of an expected file a link since the export: the import of
+    changes is `state_conflict` (the runner then imports the whole tree, which replaces the link) and nothing below the
+    link is touched."""
+    assert do_import(control_client, tar_bytes(f("a.txt", b"a\n"), f("sub/b.txt", b"b\n"))).status == 200
+    root = work(ws) / "repos" / "o" / "r"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "b.txt").write_bytes(b"b\n")
+    (root / "sub" / "b.txt").unlink()
+    (root / "sub").rmdir()
+    (root / "sub").symlink_to(outside)
+    reply = do_changes(control_client, changes_tar({"sub/b.txt": blob_of(b"b\n")}, [], f("sub/b.txt", b"evil")))
+    assert (reply.status, reply.json()) == (409, {"error": "state_conflict"})
+    assert (outside / "b.txt").read_bytes() == b"b\n"
+    moved = root.parent / "r-moved"
+    root.rename(moved)
+    root.symlink_to(moved)
+    reply = do_changes(control_client, changes_tar({"a.txt": blob_of(b"a\n")}, [], f("a.txt", b"evil")))
+    assert (reply.status, reply.json()) == (409, {"error": "state_conflict"})
+    assert (moved / "a.txt").read_bytes() == b"a\n"
+
+
+@pytest.mark.parametrize(("change", "content"), [("grows", b"abc"), ("shrinks", b"abcdef")])
+def test_a_blob_of_a_file_written_while_it_is_read_is_a_state_conflict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str, content: bytes
+) -> None:
+    """The session writes the file between its size and the end of its read: never a blob of a mix, never a read to
+    the end of a file that keeps growing."""
+    path = tmp_path / "f.txt"
+    path.write_bytes(content)
+    real_read = os.read
+    fd = os.open(path, os.O_RDONLY)
+
+    def written_meanwhile(descriptor: int, size: int) -> bytes:
+        if descriptor == fd and path.stat().st_size == len(content):
+            with open(path, "r+b") as writer:  # the session's write, after the size was taken
+                if change == "grows":
+                    writer.seek(0, os.SEEK_END)
+                    writer.write(b"more")
+                else:
+                    writer.truncate(2)
+        return real_read(descriptor, size)
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "read", written_meanwhile)
+            with pytest.raises(files.FilesError) as raised:
+                files.git_blob(fd)
+    finally:
+        os.close(fd)
+    assert raised.value.code == "state_conflict"
+
+
+def test_a_move_onto_a_directory_the_session_made_is_a_state_conflict(tmp_path: Path) -> None:
+    """The session created a directory at a written path after the check: the rename fails, `state_conflict`, and the
+    directory with its content stays."""
+    tree, target = tmp_path / "tree", tmp_path / "target"
+    tree.mkdir()
+    (tree / "c").write_text("new\n")
+    (target / "c").mkdir(parents=True)
+    (target / "c" / "keep").write_text("session\n")
+    owner = files.Owner(os.getuid(), os.getgid())
+    source, dest = os.open(tree, os.O_RDONLY | os.O_DIRECTORY), os.open(target, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with pytest.raises(files.FilesError) as raised:
+            files._move(source, dest, "c", owner)
+    finally:
+        os.close(source)
+        os.close(dest)
+    assert raised.value.code == "state_conflict"
+    assert (target / "c" / "keep").read_text() == "session\n"
 
 
 def test_an_import_of_changes_without_a_running_capture_updates_the_index(
@@ -806,6 +896,20 @@ def test_an_unlink_that_meets_a_directory_is_a_state_conflict(tmp_path: Path) ->
     finally:
         os.close(fd)
     assert raised.value.code == "state_conflict"
+
+
+def test_an_unlink_whose_directory_the_session_removed_meanwhile_is_done(tmp_path: Path) -> None:
+    """A file to delete whose directory the session removed after the check is gone with it: nothing to do, no
+    conflict; the same for a file that is gone itself."""
+    target = tmp_path / "target"
+    target.mkdir()
+    fd = os.open(target, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        files._unlink(fd, "gone/d.txt")
+        files._unlink(fd, "d.txt")
+    finally:
+        os.close(fd)
+    assert list(target.iterdir()) == []
 
 
 @pytest.mark.parametrize("kind", ["link", "file"])
