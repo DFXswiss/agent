@@ -94,7 +94,7 @@ admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration
   device, counting the `runner.operation` rows of the owner's sessions on that device for the DFX API sign-in. The
   log store's login is the hub's own, used for the queries of every device, so the hub must count all of them in its
   own store (`hub.log_query`), and the hub cannot import the runner (`tests/platform/test_import_boundaries.py`).
-- **Record** (`hub.log_query`, one row per attempt, migration `0100_production_logs`): task, session, task owner, the
+- **Record** (`hub.log_query`, one row per attempt, migration `0101_production_logs`): task, session, task owner, the
   person of the turn, device, workgroup, the LogQL text, time range, limit, direction, outcome and the number of
   entries; never a line, a label value or any other part of the result. The workgroup's readers see it newest first
   (`GET /v1/workgroups/{wg}/logs`, the web's "Production logs" section) - the same audience that reads the task

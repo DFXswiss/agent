@@ -606,7 +606,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "github_default": [("scope", T), ("scope_id", U), ("identity_id", U), ("set_by", U), ("set_at", TS)],
     # the workgroups a company GitHub record is enabled for (ADR-113, migration 0060)
     "github_enablement": [("identity_id", U), ("wg_id", U), ("set_by", U), ("set_at", TS)],
-    # production logs (ADR-775, migration 0100_production_logs): the released workgroups and the record of every query
+    # production logs (ADR-775, migration 0101_production_logs): the released workgroups and the record of every query
     # the hub ran for a session (the LogQL text and metadata, never a log line)
     "logs_release": [("wg_id", U), ("org_id", U), ("enabled", BOOL), ("set_by", U), ("set_at", TS)],
     "log_query": [
@@ -1402,7 +1402,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
         ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
         ("audit", "(agent_id, at) WHERE (agent_id IS NOT NULL)"),
-        # production logs, migration 0100_production_logs (ADR-775)
+        # production logs, migration 0101_production_logs (ADR-775)
         ("logs_release", "(org_id)"),
         ("log_query", "(wg_id, started_at DESC, operation_id DESC)"),
         ("log_query", "(owner_id, started_at DESC)"),
