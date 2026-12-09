@@ -83,6 +83,28 @@ def test_the_desired_state_lists_routed_operations(ops: Ops, monkeypatch: pytest
     assert _section(ops, device, now + timedelta(hours=1, seconds=1))["routed"] == []
 
 
+@pytest.mark.usefixtures("routed")
+def test_the_bound_of_routed_cuts_only_ended_operations(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`routed` lists the open operations first: at the bound `PAGE` an ended one is cut, never a newer open one."""
+    _task, session = ops.session()
+    ended = ops.request(session, "github.comment", dedupe="central-bound-1")
+    assert ops.register(ended).json()["executor_id"] == ops.scene.other_device.id
+    ops.step(ended["operation_id"], "expired", error_code="timeout")
+    newer = ops.request(session, "github.comment", dedupe="central-bound-2")
+    assert ops.register(newer).json()["executor_id"] == ops.scene.other_device.id
+    monkeypatch.setattr(central, "is_platform_device", lambda _connection, _device: True)
+    monkeypatch.setattr(central, "is_executor", lambda _connection, _found, _root: False)
+    now = ops.hub.clock()
+    both = _section(ops, ops.device.id, now)["routed"]
+    assert [(item["operation_id"], item["state"]) for item in both] == [
+        (newer["operation_id"], "accepted"),
+        (ended["operation_id"], "expired"),
+    ]
+    monkeypatch.setattr(device_state, "PAGE", 1)
+    [kept] = _section(ops, ops.device.id, now)["routed"]
+    assert (kept["operation_id"], kept["state"]) == (newer["operation_id"], "accepted")
+
+
 def test_a_routed_operation_names_its_executor(
     ops: Ops, routed: list[dict[str, Any]], published: MemoryPublisher
 ) -> None:

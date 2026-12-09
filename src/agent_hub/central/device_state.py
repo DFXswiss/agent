@@ -16,7 +16,8 @@
   decision first, at most `PAGE`; it reads each `operation.params` event, executes the operation with the acting
   person's credential and reports the result event and the steps in its own outbox (`operation_transition`);
 - `routed` - for the device of the sessions: its operations routed to a central executor that are open or ended within
-  the last `ROUTED_WINDOW`, with their state and result event, oldest decision first, at most `PAGE`.
+  the last `ROUTED_WINDOW`, with their state and result event, at most `PAGE`: the open ones first, each group oldest
+  decision first, so the bound cuts only ended operations while fewer than `PAGE` are open.
 """
 
 from __future__ import annotations
@@ -72,8 +73,8 @@ def _routed(request: StateRequest) -> list[dict[str, Any]]:
     rows = request.connection.execute(
         "SELECT id, executor_id, state, error_code, result_event_id FROM hub.operation"
         " WHERE device_id = %s AND executor_id IS NOT NULL AND (state = ANY(%s) OR finished_at > %s)"
-        " ORDER BY decided_at, id LIMIT %s",
-        (request.device_id, OPEN, request.now - ROUTED_WINDOW, PAGE),
+        " ORDER BY (state = ANY(%s)) DESC, decided_at, id LIMIT %s",
+        (request.device_id, OPEN, request.now - ROUTED_WINDOW, OPEN, PAGE),
     ).fetchall()
     return [
         {

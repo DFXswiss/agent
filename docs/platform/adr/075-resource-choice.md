@@ -466,8 +466,9 @@ belongs to exactly one workgroup for its life). Unassigning or archiving a workg
   (`GET`/`PUT /v1/workgroups/{wg}/placement`, `wg:write`, audit `wg.placement`), otherwise the choice is automatic.
   Who may write the workgroup may choose (E-11): the user, and therefore the user's agent
   (`agent-platform task create … --device … [--vm …]`).
-- The device must be a candidate of the workgroup (assigned directly or through the organization, active, member):
-  otherwise `403 placement_forbidden` – nobody chooses a device not assigned to the workgroup. A device a platform
+- The device must be a candidate of the workgroup (assigned directly or through the organization, active, member,
+  named in no central certificate as in section 3): otherwise `403 placement_forbidden` – nobody chooses a device not
+  assigned to the workgroup, and nobody a central executor (ADR-538 step P1). A device a platform
   operator closed for new sessions cannot be chosen anew (`409 placement_invalid`, addendum 11). A VM must be a live VM
   of that workgroup on that device (`409 placement_invalid`). A default whose device is no longer a candidate is
   ignored (automatic), never an error. The hub alone applies this rule and serves its result as `effective_placement`
