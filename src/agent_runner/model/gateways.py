@@ -241,19 +241,31 @@ async def _other_kind(env: SessionEnv, session: LocalSession, wanted: Any, order
     return found.stamp, found.credential
 
 
-async def taken(env: SessionEnv, session: LocalSession, stamp: Stamp) -> LocalSession:
-    """The session after a renewal. When its gateway took an access of another kind in place (a subagent,
-    `_other_kind`), its row follows: the access kind, and the label and access key of the ordered access
-    (`access.remember`), so the next renewal and the observations of its requests speak of the access it runs on
-    now. Any other session is returned as it is."""
-    if provisions(env.context).stamps.get(session.id) != stamp or stamp.access == session.model_access:
+async def taken(env: SessionEnv, session: LocalSession, stamp: Stamp, before: Stamp | None = None) -> LocalSession:
+    """The session after a renewal (`before`: the stamp its gateway held until then). When the renewal provisioned
+    the access its order names, the session's row follows: the label and the access key of the ordered access
+    (`access.remember`) whenever they differ from the stored ones - an order of the same kind moves a session in
+    place between the owner's own subscription and a subscription of the organization, which are both `subscription`
+    (`_ordered_entry`), and the usage of its requests, the continuation sentence and its next pause name the access
+    by that label and key (`model.served`, `model.fallback`) -, and for a gateway that took an access of another
+    kind in place (a subagent, `_other_kind`) the access kind as well. So the next renewal and the observations of
+    its requests speak of the access it runs on now. A session whose gateway holds what it held, and one without an
+    order - it keeps what it holds, renewed by the rules of its kind -, is returned as it is."""
+    if provisions(env.context).stamps.get(session.id) != stamp or before == stamp:
         return session
     wanted = desired_of(env, session)
     order = ordered.current(env, wanted)
-    assert order is not None  # only an order moves a gateway to another kind
+    if order is None:
+        return session
+    assert order.kind == stamp.access  # with an order only the ordered access is provisioned (`ordered_target`)
+    label, key = str(order.label), ordered.key_of(env, wanted, order)
+    if await access.stored_access(env, session) != (label, key):
+        await access.remember(env, session.id, label, key)
+        _line(env, f"order_access session_id={session.id} seq={order.seq} access={label}")
+    if stamp.access == session.model_access:
+        return session
     async with env.transaction() as conn:
         await records.update(conn, session.id, model_access=stamp.access)
-    await access.remember(env, session.id, str(order.label), ordered.key_of(env, wanted, order))
     _line(env, f"order_in_place session_id={session.id} seq={order.seq} from={session.model_access} to={stamp.access}")
     return replace(session, model_access=stamp.access)
 
@@ -463,8 +475,9 @@ async def refresh(env: SessionEnv, session: LocalSession) -> None:
             return
         if wanted != KEEP:
             assert not isinstance(wanted, str)
+            before = found.stamps.get(session.id)
             await _renew(env, session, *wanted)
-            note_order(env, await taken(env, session, wanted[0]), wanted[0])
+            note_order(env, await taken(env, session, wanted[0], before), wanted[0])
 
 
 async def _renew(env: SessionEnv, session: LocalSession, stamp: Stamp, body: dict[str, Any] | None) -> None:

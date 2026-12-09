@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from agent_runner.credentials import cache
-from agent_runner.model import access, fallback, gateways, limits, operator, ordered, orders, pauses, revocation
+from agent_runner.model import access, fallback, gateways, limits, operator, ordered, orders, pauses, revocation, served
 from agent_runner.model.operator import Entry, Use
 from agent_runner.model.orders import Order
 from agent_runner.prompts.resume import desired_of
@@ -681,6 +681,22 @@ async def renew(found: FKit, sid: str) -> None:
     await gateways.refresh(found.kit.session_env, await found.stored(sid))
 
 
+async def runs_on(found: FKit, sid: str) -> tuple[Any, str | None]:
+    """`(label, access key)` the session's row names (`access.stored_access`: the continuation sentence and its next
+    pause read them) and the subscription record the usage of its requests is reported for (`served.subscription`)."""
+    row = await found.stored(sid)
+    async with found.env.pool.connection() as conn:
+        return await access.stored_access(found.kit.session_env, row), await served.subscription(conn, row)
+
+
+async def own_record(found: FKit) -> str:
+    """The record ID of the owner's own subscription as this device caches it."""
+    async with found.env.pool.connection() as conn:
+        record = await served._own_record(conn, ALICE)
+    assert record is not None
+    return record
+
+
 def test_a_new_order_of_the_same_kind_moves_the_session_in_place(store_dsn: str, tmp_path: Path) -> None:
     async def body(found: FKit) -> None:
         env = found.kit.session_env
@@ -697,19 +713,33 @@ def test_a_new_order_of_the_same_kind_moves_the_session_in_place(store_dsn: str,
         assert f"order_entry session_id={sid} seq=2 file=b" in found.log()
         assert (await found.stored(sid)).state == "working"
         assert await found.pause_row(sid) is None
+        assert await runs_on(found, sid) == (("operator", limits.operator_key("b")), None)
         # the owner's own record after a subscription of the organization: same kind, in place
         found.set_desired(obeying(listed(1, order(3))))
         await renew(found, sid)
         assert found.pool.bindings == {}
         assert secret(found.credentials()[-1][1]) == TOKEN
         assert orders.memory(found.context).held == {sid: 3}
+        # ... and the session's row names the access it runs on now, not the former subscription: the usage of its
+        # requests, the continuation sentence and its next pause read the label and the key
+        own = (("subscription", limits.own_key(ALICE)), await own_record(found))
+        assert await runs_on(found, sid) == own
+        assert f"order_access session_id={sid} seq=3 access=subscription" in found.log()
         await renew(found, sid)
         assert len(found.credentials()) == 3
+        # the other direction - from the owner's own record onto a subscription of the organization - and back
+        found.set_desired(obeying(listed(1, on_file("a", 4))))
+        await renew(found, sid)
+        assert await runs_on(found, sid) == (("operator", limits.operator_key("a")), None)
+        found.set_desired(obeying(listed(1, order(5))))
+        await renew(found, sid)
+        assert (await runs_on(found, sid), len(found.credentials())) == (own, 5)
         # another kind is not provisioned in place: the gateway keeps what it holds until the session is suspended
-        found.set_desired(obeying(listed(1, order(4, "api_key"))))
+        found.set_desired(obeying(listed(1, order(6, "api_key"))))
         await renew(found, sid)
-        assert len(found.credentials()) == 3
-        assert orders.memory(found.context).held == {sid: 3}
+        assert len(found.credentials()) == 5
+        assert orders.memory(found.context).held == {sid: 5}
+        assert await runs_on(found, sid) == own
         # a session the hub sent no order for keeps what it holds, renewed from the same record only
         found.set_desired(obeying(listed(1, None)))
         store_record(
@@ -718,8 +748,50 @@ def test_a_new_order_of_the_same_kind_moves_the_session_in_place(store_dsn: str,
         await cache.refresh_owner(found.context, ALICE)
         await renew(found, sid)
         assert secret(found.credentials()[-1][1]) == token(9)
-        assert orders.memory(found.context).held == {sid: 3}
+        assert orders.memory(found.context).held == {sid: 5}
         assert ordered.away(env, "subscription", desired_of(env, await found.stored(sid))) is False
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_move_in_place_between_the_own_and_a_further_subscription_names_the_record_that_serves(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both are the access kind `subscription`, so the gateway takes the order in place - and the session's row must
+    follow in both directions: its usage items name the record that serves it now (`served.subscription`, the hub
+    shows who used how much of which subscription), never the former one."""
+
+    async def body(found: FKit) -> None:
+        pool = found.pool
+
+        async def read(_context: Any, _pool: Any, record: str, _owner: str) -> bool:
+            return record == RECORD
+
+        monkeypatch.setattr(operator, "_shared_entry", read)
+        shared = {"api": 6, "shared": [{"subscription_id": RECORD, "owner_id": ALICE, "orgs": [ORG]}]}
+        pool.shared[SHARED] = Entry((0, 0, 1, 0), SHARED_TOKEN, None)
+        pool.uses[SHARED] = Use(ALICE, False, frozenset({ORG}), 1)
+
+        def ordered_now(given: dict[str, Any]) -> None:
+            found.set_desired(obeying(listed(1, given), subscriptions=shared))
+
+        sid = await started(found, 1, order())
+        own = (("subscription", limits.own_key(ALICE)), await own_record(found))
+        assert await runs_on(found, sid) == own
+        # from the owner's own subscription onto the further one
+        ordered_now(on_record(2))
+        await renew(found, sid)
+        assert secret(found.credentials()[-1][1]) == SHARED_TOKEN
+        assert await runs_on(found, sid) == (("operator", limits.operator_key(SHARED)), RECORD)
+        # ... and back onto the owner's own
+        ordered_now(order(3))
+        await renew(found, sid)
+        assert secret(found.credentials()[-1][1]) == TOKEN
+        assert await runs_on(found, sid) == own
+        # a renewal that provisions nothing writes nothing: the row is as it was
+        lines = found.log().count("order_access ")
+        await renew(found, sid)
+        assert (found.log().count("order_access "), await runs_on(found, sid)) == (lines, own)
 
     case(store_dsn, tmp_path, body)
 
@@ -1165,7 +1237,8 @@ def test_a_child_starts_on_the_order_its_registration_answer_named(store_dsn: st
         orders.remember(found.context, child, orders.parse(on_file("b")))
         wanted = controller.child_desired(parent, child, None, orders.remembered(found.context, child))
         assert wanted.access == orders.parse(on_file("b"))
-        # no entry of the parent stands in for a decision: the parent's recorded access and model only fill the entry
+        # no entry of the parent stands in for a decision: the parent's recorded access only fills the entry, and an
+        # answer that names no model of the decision leaves the model its parent runs on, as a preference
         assert (wanted.model_access_pref, wanted.model_id_pref, wanted.model_required) == (
             "subscription",
             parent.model_id,
@@ -1184,3 +1257,119 @@ def test_a_child_starts_on_the_order_its_registration_answer_named(store_dsn: st
             await ordered.resolve(env, asked)
 
     case(store_dsn, tmp_path, body)
+
+
+SONNET = "claude-sonnet-5-5"
+
+
+def created_model(found: FKit, sid: str) -> object:
+    requests = [value for name, value in found.guest.calls if name == "create_session" and value["session_id"] == sid]
+    return requests[-1]["model"]["model_id"]
+
+
+def test_a_subagent_runs_on_the_tasks_model_unless_it_names_its_own(store_dsn: str, tmp_path: Path) -> None:
+    """ADR-641 section 2: the model chosen for a task is a required model of every session of the task, also of a
+    subagent that names none. The hub decides the child's access for that model and names it with the order
+    (`child_model` of the registration answer, ADR-818 section 5): the child starts on it as a required model."""
+
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        sid = await started(found, 1, order(), model_id_pref=SONNET, model_required=True)
+        main = await found.stored(sid)
+        assert main.model_id == SONNET
+        task_model = orders.ChildModel(SONNET, True)
+
+        def answered(n: int, given: dict[str, Any], model: orders.ChildModel | None) -> str:
+            orders.remember(found.context, session_id(n), orders.parse(given), model)
+            return session_id(n)
+
+        def wanted(n: int, asked: object = None) -> Any:
+            child = session_id(n)
+            order_, model = orders.remembered(found.context, child), orders.remembered_model(found.context, child)
+            return controller.child_desired(main, child, asked, order_, model)
+
+        # not listed yet: the task's model as the hub decided the child's access for it, as a required model
+        child = answered(2, on_file("b"), task_model)
+        desired_child = wanted(2)
+        assert (desired_child.model_id_pref, desired_child.model_required) == (SONNET, True)
+        report = await found.start(2, **vars(desired_child))
+        assert report.started, (report.reason, found.log())
+        assert created_model(found, child) == SONNET
+        # a resumed subagent the hub still does not list takes it the same way
+        row = await found.stored(child)
+        resumed = desired_of(env, row)
+        assert (resumed.model_id_pref, resumed.model_required) == (SONNET, True)
+        assert resumed.access == orders.parse(on_file("b"))
+        # one that names a model keeps it (HOT-31): the hub decided for that model, and names it
+        answered(3, on_file("b"), orders.ChildModel(OPUS, True))
+        own = wanted(3, OPUS)
+        assert (own.model_id_pref, own.model_required) == (OPUS, True)
+        # a task model the ordered access does not serve refuses the subagent's start, never another model
+        answered(4, order(), orders.ChildModel(FLASH, True))
+        refused = wanted(4)
+        assert (refused.model_id_pref, refused.model_required) == (FLASH, True)
+        with pytest.raises(ordered.Refused, match=orders.MODEL_NOT_SERVED):
+            await ordered.provide(env, refused, orders.parse(order()))
+        # a task without a model of its own: the owner's default, a preference as before
+        answered(5, on_file("b"), orders.ChildModel(OPUS, False))
+        plain = wanted(5)
+        assert (plain.model_id_pref, plain.model_required) == (OPUS, False)
+        # neither the request, the task nor the owner names a model: the model its parent runs on, a preference
+        answered(6, on_file("b"), orders.ChildModel(None, False))
+        assert (wanted(6).model_id_pref, wanted(6).model_required) == (SONNET, False)
+        # once the hub lists the child, its entry there names the model
+        found.set_desired(obeying(listed(2, on_file("b"), model_id_pref=SONNET, model_required=True)))
+        assert desired_of(env, row).model_required is True
+        orders.forget(found.context, {sid, child}, env.desired)
+        assert orders.remembered_model(found.context, child) is None
+        # a main session the hub does not list keeps its recorded model as a preference
+        found.set_desired(obeying())
+        assert (desired_of(env, main).model_id_pref, desired_of(env, main).model_required) == (SONNET, False)
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_the_model_of_a_child_is_parsed_strictly_and_kept_with_its_order() -> None:
+    assert orders.parse_model({"model_id": SONNET, "required": True}) == orders.ChildModel(SONNET, True)
+    assert orders.parse_model({"model_id": None, "required": False}) == orders.ChildModel(None, False)
+    malformed: tuple[Any, ...] = (
+        None,
+        SONNET,
+        {},
+        {"model_id": SONNET},
+        {"required": True},
+        {"model_id": SONNET, "required": "yes"},
+        {"model_id": 5, "required": True},
+        {"model_id": "", "required": True},
+        {"model_id": "a model", "required": True},
+    )
+    for wrong in malformed:
+        with pytest.raises(ValueError, match="model"):
+            orders.parse_model(wrong)
+    # what a child the device state does not list starts on: the decided model, else the fallback as a preference
+    assert orders.model_pref(orders.ChildModel(SONNET, True), OPUS) == (SONNET, True)
+    assert orders.model_pref(orders.ChildModel(SONNET, False), OPUS) == (SONNET, False)
+    assert orders.model_pref(orders.ChildModel(None, True), OPUS) == (OPUS, False)
+    assert orders.model_pref(None, OPUS) == (OPUS, False)
+    assert orders.model_pref(None, None) == (None, False)
+    # kept and dropped with the order: by the next answer, with the operation, once the state lists the child, and
+    # with the oldest order when too many starts never came
+    context = SimpleNamespace()
+    assert orders.remembered_model(None, "child") is None
+    assert orders.remembered_model(context, "child") is None
+    orders.remember(context, "child", orders.parse(order()), orders.ChildModel(SONNET, True))
+    assert orders.remembered_model(context, "child") == orders.ChildModel(SONNET, True)
+    orders.remember(context, "child", orders.parse(order()))
+    assert orders.remembered_model(context, "child") is None
+    orders.remember(context, "child", None, orders.ChildModel(OPUS, False))
+    orders.drop(context, "child")
+    assert (orders.remembered(context, "child"), orders.remembered_model(context, "child")) == (None, None)
+    orders.remember(context, "listed", orders.parse(order()), orders.ChildModel(SONNET, True))
+    orders.forget(context, {"listed"}, {"sessions": [{"session_id": "listed"}]})
+    assert orders.remembered_model(context, "listed") is None
+    orders.remember(context, "oldest", None, orders.ChildModel(SONNET, True))
+    for n in range(orders.MAX_CHILDREN):
+        orders.remember(context, f"child-{n}", None, orders.ChildModel(OPUS, False))
+    found = orders.memory(context)
+    assert (len(found.children), len(found.models)) == (orders.MAX_CHILDREN, orders.MAX_CHILDREN)
+    assert "oldest" not in found.models
