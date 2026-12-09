@@ -118,7 +118,7 @@
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "runner",
-      "reason": "Shards of the platform test gate (tests/platform) on GitHub-hosted ubuntu runners for pull requests to develop, staging and main and pushes to them; this public repository's GitHub checks run them (ADR-552) and A38 does not replace GitHub checks here. Not part of the author report, whose required jobs are pytest and platform-static."
+      "reason": "Shards of the platform test gate (tests/platform) on GitHub-hosted ubuntu runners for pull requests to develop, staging and main on request (the label CI, ADR-854) and for manual runs; this public repository's GitHub checks run them (ADR-552) and A38 does not replace GitHub checks here. Not part of the author report, whose required jobs are pytest and platform-static."
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
@@ -173,12 +173,12 @@
     {
       "workflow": ".github/workflows/platform-web.yml",
       "job": "web",
-      "reason": "Platform web gate (release checks, lint, types, Vitest with its coverage thresholds, build) on a GitHub-hosted runner for pull requests to develop, staging and main and pushes to them; a GitHub check of this public repository (ADR-552), not part of the author report."
+      "reason": "Platform web gate (release checks, lint, types, Vitest with its coverage thresholds, build), a light check on a GitHub-hosted runner for every push of pull requests to develop, staging and main and of these branches (ADR-854); a GitHub check of this public repository (ADR-552), not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-web-e2e.yml",
       "job": "e2e",
-      "reason": "Playwright suite of the platform web client against the real hub with the merged browser coverage gate; it takes far longer than ten minutes, so it runs every night on develop and by hand, never on a pull request or a push (ADR-552); not a pull-request test."
+      "reason": "Playwright suite of the platform web client against the real hub with the merged browser coverage gate; it takes far longer than ten minutes, so it runs only by hand (workflow_dispatch), never on a pull request, a push or a schedule (ADR-552, ADR-854); not a pull-request test."
     },
     {
       "workflow": ".github/workflows/test.yml",
@@ -214,11 +214,6 @@
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "review-1",
       "reason": "Trigger of the heavy jobs of a pull request run (ADR-823, amending ADR-692): runs scripts/review_hold.py of the default branch with the read-only token and tests nothing; the heavy jobs behind it start only when the pull request carries the label CI, is ready for review or has the defect-free Review 1 comment of its head."
-    },
-    {
-      "workflow": ".github/workflows/platform-web.yml",
-      "job": "review-1",
-      "reason": "Trigger of the job web of a pull request run (ADR-823): runs scripts/review_hold.py of the default branch with the read-only token and tests nothing; the job web starts only when the pull request carries the label CI, is ready for review or has the defect-free Review 1 comment of its head."
     }
   ]
 }

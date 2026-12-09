@@ -128,8 +128,14 @@ class Inbox:
         self.lock = asyncio.Lock()
         self.pulls = 0
         self.seen: set[str] = set()
-        self.drained: set[str] = set()
-        """The scopes this daemon pulled to the end at least once (a start reads settings only once they came)."""
+        self.started = 0
+        """The number of pulls begun (`pull_all`)."""
+        self.drained: dict[str, int] = {}
+        """Per scope the number (`started`) of the newest pull that left it drained: the hub had no event of it left
+        after the page (`more` false) and the scope was not blocked. Its keys are the scopes this daemon pulled to the
+        end at least once (a start reads settings only once they came, `skills.session_request`). A pull begun after a
+        moment that drained a scope has every event of the scope up to that moment (`subagents.remote`: a child waits
+        for its request only then)."""
 
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.inbox {text}\n")
@@ -165,6 +171,8 @@ class Inbox:
             async with book.lock:
                 await book.ensure_loaded(conn)
             run = Run(context=self.context, sync=sync, book=book)
+            self.started += 1
+            number = self.started
             handled = 0
             keys_refreshed = [False]
             blocked: set[str] = set()
@@ -183,7 +191,7 @@ class Inbox:
                 handled += advanced
                 if not more:
                     # the hub has nothing more of these scopes: the device knows every event of them up to now
-                    self.drained.update(scope_id for scope_id in scopes if scope_id not in blocked)
+                    self.drained.update(dict.fromkeys((scope for scope in scopes if scope not in blocked), number))
                     break
                 if advanced == 0:
                     break

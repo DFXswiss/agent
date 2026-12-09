@@ -103,7 +103,7 @@ def test_no_exception_of_the_telegram_code_holds_a_canary(
     owner_id, other_id = uuid.UUID(bot.user.id), uuid.UUID(other.user.id)
 
     def claim(connection: Connection) -> None:
-        found = store.Report("ok", 0, 0, (uuid.UUID(unclaimed["header"]["id"]), 1))
+        found = store.Report("ok", 0, 0, (uuid.UUID(unclaimed["header"]["id"]), 1), BOT_ID)
         store.report(connection, other_id, uuid.UUID(other.device.id), found, other.hub.clock())
 
     def stray_row(connection: Connection) -> None:

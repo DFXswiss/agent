@@ -270,6 +270,13 @@ class Estate:
                 (self.session, now, now, device.id),
             ),
             (
+                # a release request of the session and the device's answer (ADR-631, KONZEPT E-66)
+                "INSERT INTO hub.session_release (session_id, seq, kind, at, requested_at, target, cut, need_mib,"
+                " outcome) VALUES (%s, 1, 'requested', %s, %s, %s, false, 4096, NULL),"
+                " (%s, 2, 'answered', %s, %s, %s, false, 4096, 'busy')",
+                (self.session, now, now, device.id, self.session, now, now, device.id),
+            ),
+            (
                 "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib,"
                 " created_at, state_at) VALUES ('vm-0000000a', %s, %s, 'running', 'g1', 2, 4096, 20, %s, %s),"
                 " ('vm-0000000b', %s, NULL, 'pool', 'g1', 2, 4096, 20, %s, %s)",
@@ -290,6 +297,15 @@ class Estate:
                 "INSERT INTO hub.dedupe_slot (wg_id, epoch, tag, operation_id, expires_at)"
                 " VALUES (%s, 1, 'tag-1', %s, %s)",
                 (wg, operation, now + timedelta(days=1)),
+            ),
+            # an instruction routed to a child on another device (ADR-631 section 7; any session stands in for it)
+            (
+                "INSERT INTO hub.child_prompt (operation_id, session_id, routed_at) VALUES (%s, %s, %s)",
+                (operation, self.session, now),
+            ),
+            (
+                "INSERT INTO hub.child_jobs (id, session_id, reported_at) VALUES (%s, %s, %s)",
+                (new_id(), self.session, now),
             ),
             (
                 "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at)"

@@ -29,9 +29,12 @@ base to the head) against the file names of each directory on the base:
   `duplicate` (another new file of the pull request has it) or `gap` (a number would be skipped), with the number it
   has to take (`free`).
 
-Any finding blocks the merge (`Assessment.blocked`). `overlaps` names the other open pull requests on the same base
-whose new migrations take a number this one takes too: a hint, since only one of them can be merged first and the
-other then has to take the next number.
+Any finding blocks the merge (`Assessment.blocked`): `github.merge` assesses the pull request against the current tip
+of its base in its pre-check and again right before it merges, and refuses with `keeper_migrations.merge_refusal`
+(ADR-855), whether or not any CI runs; a byte-keeping rename of a repair the review decides (`REPAIR_TEXT`) does not
+block there, while the status stays red. `overlaps` names the other open pull requests on the same base whose new
+migrations take a number this one takes too: a hint, since only one of them can be merged first and the other then has
+to take the next number.
 
 **Series with IDs** (ADR-504 section 6). A second file of the base, `.agent/migration-ids.json` (`IDS_PATH`,
 `{"series": ["runner", "hub"]}`, names of declared series, each once), names the series whose new migrations take an

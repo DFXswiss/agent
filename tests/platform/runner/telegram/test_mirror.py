@@ -337,6 +337,62 @@ def test_a_gone_draft_fails_its_rows_and_sends_one_gap_text_per_chat(
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_chat_linked_again_fails_the_rows_of_its_former_link_without_a_text(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pending row of a chat that was unlinked and linked again belongs to the former link: its message is not due to
+    the current one. Whether its draft is read (a message older than the new `linked_at`) or not (a row last written
+    before the new link), it fails without a text - no gap text - and the pass keeps its high-water mark."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        rig.bot.scripted["sendMessage"] = [refusal(500, "Internal Server Error")]
+        await rig.output("first", "m1")
+        assert await once(rig) == 2.0
+        assert await out(rig) == {("m1", CHAT): (store.PENDING, 0, 1)}
+        async with rig.env.pool.connection() as conn:  # a row of the former link whose draft is gone
+            await store.put_out(conn, MAIN, "m0", CHAT, state=store.PENDING, parts_sent=0, attempts=3)
+        await rig.rows(
+            "UPDATE runner.telegram_out SET updated_at = '2026-11-25T10:30:00Z' WHERE message_id = 'm0' RETURNING 1"
+        )
+        relinked = [{"user_id": USER, "chat_id": CHAT, "linked_at": LATE}]
+        await rig.record(bot_body(accounts=relinked), version=2)
+        await rig.served()
+        await due_now(rig)
+        assert await once(rig) == 2.0
+        assert rig.bot.sent == []
+        assert {key: value[0] for key, value in (await out(rig)).items()} == {
+            ("m0", CHAT): store.FAILED,
+            ("m1", CHAT): store.FAILED,
+        }
+        assert "mirror_gap" not in rig.env.log()
+        assert (ALICE, MAIN) in mirror._marks(rig.context)
+        # a row written after the new link whose draft is gone is a gap all the same
+        async with rig.env.pool.connection() as conn:
+            await store.put_out(conn, MAIN, "m9", CHAT, state=store.PENDING, parts_sent=0, attempts=1)
+        assert await once(rig) == 2.0
+        assert rig.bot.sent == [(CHAT, texts.GAP)]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_revoked_token_on_a_gap_text_keeps_the_rows_pending(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Telegram refuses the token (`401`) for a gap text: nothing was delivered, so the chat's rows are `pending` again
+    as they were, for the bot's next token, and `Revoked` names the record."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        async with rig.env.pool.connection() as conn:
+            await store.put_out(conn, MAIN, "m1", CHAT, state=store.PENDING, parts_sent=0, attempts=4)
+        rig.bot.scripted["sendMessage"] = [refusal(401, "Unauthorized")]
+        with pytest.raises(Revoked):
+            await once(rig)
+        assert await out(rig) == {("m1", CHAT): (store.PENDING, 0, 4)}
+        assert rig.bot.sent == []
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_429_on_a_gap_text_loses_no_gap_text(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-706 section 6: a `429` on the first of two gap texts was not delivered: that chat's rows go back to
     `pending` as they were, the second chat's rows are not touched while the pause holds (the pass returns the pause),

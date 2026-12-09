@@ -60,6 +60,10 @@ merges itself, renames the branch's own migrations in the merge commit - nobody 
   new file name, and a suggested ID lies above the IDs the keeper just gave. `migration_numbers.describe` words the
   status of a pull request in at most 140 characters about its first finding; a notice names every finding and every
   rename (beyond `NAMED_MAX` as "and N more"), so it has its own wording.
+- **Merge refusal** (`merge_refusal`, ADR-855): `github.merge` refuses a pull request whose migrations do not fit the
+  current tip of its base with the same note, its renames computed from the pull request's files, cut to the length of
+  an operation's message; a byte-keeping rename of a repair the review decides (`REPAIR_TEXT`) does not block there,
+  while the status stays red for it.
 """
 
 from __future__ import annotations
@@ -81,10 +85,12 @@ from agent_runner.github.migration_numbers import (
     LAST_ID,
     NEW_STATUSES,
     RELEASED_NAME,
+    REPAIR_TEXT,
     SERIES_PATH,
     Assessment,
     Change,
     Finding,
+    Inputs,
     Released,
     Series,
     SeriesError,
@@ -316,17 +322,24 @@ def _numbered_renames(
 ) -> list[tuple[str, str]]:
     renames: list[tuple[str, str]] = []
     for entry in series:
-        if entry.ids or entry.name in assessment.repairs:
-            continue
-        new = sorted((name for name in _fresh(entry, o, head, base) if FILE_RE.fullmatch(name)), key=_order)
-        due = {item.file for item in assessment.findings if item.series == entry.name and item.code in RENUMBERABLE}
-        if not due & set(new):
-            continue
-        free = assessment.free[entry.name]
-        for index, name in enumerate(new):
-            target = f"{free + index:04d}{name[4:]}"
-            if target != name:
-                renames.append((f"{entry.dir}/{name}", f"{entry.dir}/{target}"))
+        if not entry.ids and entry.name not in assessment.repairs:
+            renames.extend(_renumbered(entry, _fresh(entry, o, head, base), assessment))
+    return renames
+
+
+def _renumbered(entry: Series, fresh: Iterable[str], assessment: Assessment) -> list[tuple[str, str]]:
+    """The renames of the branch's new migrations `fresh` of a numbered series: all of them from the free number in
+    their order, once one is `taken`, `duplicate` or `gap` (module docstring)."""
+    new = sorted((name for name in fresh if FILE_RE.fullmatch(name)), key=_order)
+    due = {item.file for item in assessment.findings if item.series == entry.name and item.code in RENUMBERABLE}
+    if not due & set(new):
+        return []
+    free = assessment.free[entry.name]
+    renames: list[tuple[str, str]] = []
+    for index, name in enumerate(new):
+        target = f"{free + index:04d}{name[4:]}"
+        if target != name:
+            renames.append((f"{entry.dir}/{name}", f"{entry.dir}/{target}"))
     return renames
 
 
@@ -741,3 +754,67 @@ def _closing(plan: Plan, base_ref: str) -> str:
         "Rename only this branch's own new migrations and the references to them in this branch's own files; never"
         f" change a migration or a reference to a migration or an ADR that is on {base_ref}."
     )
+
+
+MERGE_STEPS = (
+    "Bring the base in with github.merge_base, make these changes there, commit with merge: true, push, and merge the"
+    " new head."
+)
+MESSAGE_MAX = 1024
+"""The longest error message of an operation answer (`operations.extensions.message_text`: printable ASCII)."""
+
+
+def _ascii(text: str) -> str:
+    """`text` with every character that is not printable ASCII replaced by `?`."""
+    return "".join(char if " " <= char <= "~" else "?" for char in text)
+
+
+def merge_refusal(found: Inputs, assessment: Assessment, base_ref: str) -> str | None:
+    """The message `github.merge` refuses with (ADR-855) when the pull request's migrations (`found`: what
+    `migration_numbers.Reader.inputs` read, `assessment` its assessment against the current tip of `base_ref`) do not
+    fit the base; None when nothing blocks. It is the keeper's `note` - each finding with its own fix, the renames of a
+    numbered series from the free number in the branch's own order (`_renumbered`, here from the pull request's new
+    files instead of the trees), the closing sentence of a branch or of a repair - between a first sentence and the
+    way to make the change (`MERGE_STEPS`), cut to `MESSAGE_MAX` printable ASCII characters.
+
+    A rename of a repair whose `released.txt` cannot be trusted yet (`REPAIR_TEXT`: "the review decides which files
+    are unreleased", ADR-504 section 7) does not block when it keeps the file's bytes (in an ID series: changes only
+    its `-- requires:` lines) - which files are unreleased is the review's decision there. The status
+    `agent/migrations` stays red for it; the merge, which a person or a session asks for after the review, does not
+    refuse it. A rename that also changes the migration blocks."""
+    moved = {
+        (entry.name, change.previous.rpartition("/")[2])
+        for entry in found.series
+        for change in found.changes
+        if change.status == "renamed"
+        and change.previous is not None
+        and change.previous.rpartition("/")[0] == entry.dir
+        and (change.changes == 0 or (entry.ids and change.requirements_only))
+    }
+    blocking = tuple(
+        item for item in assessment.findings if item.repair != REPAIR_TEXT or (item.series, item.file) not in moved
+    )
+    if not blocking:
+        return None
+    judged = replace(assessment, findings=blocking)
+    renames: list[tuple[str, str]] = []
+    for entry in found.series:
+        if entry.ids or entry.name in judged.repairs:
+            continue
+        on_base = set(found.base.get(entry.name, ()))
+        fresh = [
+            name
+            for change in found.changes
+            if change.status in NEW_STATUSES
+            for directory, _, name in [change.path.rpartition("/")]
+            if directory == entry.dir and name not in on_base
+        ]
+        renames.extend(_renumbered(entry, fresh, judged))
+    plan = Plan(judged, tuple(renames), series_of=tuple((entry.dir, entry.name) for entry in found.series))
+    first = f"This merge would break the migration series of {base_ref}. "
+    last = f" {MERGE_STEPS}"
+    text = note(plan, base_ref, merged=False)
+    room = MESSAGE_MAX - len(first) - len(last)
+    if len(text) > room:
+        text = text[: room - 3] + "..."
+    return _ascii(first + text + last)

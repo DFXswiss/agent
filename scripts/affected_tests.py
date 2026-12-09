@@ -44,9 +44,9 @@ unknown revision the selection is the whole of `tests/platform`.
 the outputs of the job `plan` of `platform-runner.yml`): the platform targets and how many shards they need, the
 changed platform modules whose coverage is gated and whether the Linux guest tests run. The shards are the fewest among
 which the shard plugin's assignment by measured seconds (`tests/platform/shard_seconds.json`) keeps each within
-`SHARD_SECONDS`, at most `SHARDS`, the count of the whole suite. A push to `develop` does not
-use it: there every suite runs in full. The legacy suite (`test.yml`) and the web client (`platform-web.yml`) choose by
-the file list and the path filter of their own workflows.
+`SHARD_SECONDS`, at most `SHARDS`, the count of the whole suite. A manual run (`workflow_dispatch`, ADR-854) does
+not use it: there every suite runs in full. The legacy suite (`test.yml`) and the web client (`platform-web.yml`)
+choose by the file list and the path filter of their own workflows.
 """
 
 from __future__ import annotations
@@ -509,8 +509,9 @@ def _cover(paths: list[str], root: Path) -> list[str]:
     """The modules whose coverage a partial run gates: the changed platform modules, and the platform modules an
     existing changed test imports directly. No package reaches 100 % with its own tests alone (measured 2026-12-04:
     the guest 98 %, the agent tool 99 %), so a narrower gate cannot be whole: coverage a test change lowers elsewhere
-    (a deleted test, a module reached only indirectly) shows on the push to develop, where the whole gate runs (the
-    owner's decision of 2026-12-04, "Nur Auswahl, Prüfung auf develop")."""
+    (a deleted test, a module reached only indirectly) shows on the next manual run of the whole suite, where the
+    whole gate runs (the owner's decision of 2026-12-04, "Nur Auswahl, Prüfung auf develop"; since ADR-854 a push to
+    develop starts no suite)."""
     found = {path for path in paths if path.startswith(COVERED) and path.endswith(".py")}
     return sorted(found | set(_tested(paths, root)))
 

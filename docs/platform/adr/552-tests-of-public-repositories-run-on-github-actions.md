@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-03)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the session's guest makes both refusals and hands the runner the refusal code; the runner no longer reads the command or the working directory (§4a). Until then this decision holds as written.
 Extended by [ADR-817](817-ci-never-queues-for-hours.md) (2026-12-08): this repository's suites can be delegated to the platform CI (CI VMs of the CI controller, not work VMs); built switched off, switching on is the owner's decision.
+Amended by [ADR-854](854-only-lean-checks-run-automatically.md) (2026-12-09): a push to `develop` no longer runs the platform shards, the guest tests or the legacy suite, and the Playwright suite of the web client no longer runs every night; the heavy suites run only on request (the label `CI` or a manual run).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54)
 - Deviates from DESIGN.md: no
@@ -116,8 +117,8 @@ reconciles when any of these workflows completes (`workflow_run`).
   for example 20 on Free and 60 on Team). Several heads at once therefore queue on a small plan; the run then takes
   longer than ten minutes although no job does. The shard counts are the lever: fewer shards mean fewer parallel jobs
   and longer jobs. Since #621 a pull request that changes code runs only the platform shards its selection needs (job
-  `plan`, `scripts/ci_plan.py`, at most 4 minutes) and the guest tests only when the selection names them; a push to
-  `develop` runs all twenty-eight platform shards and the guest tests. The Playwright suite of the web client takes far
+  `plan`, `scripts/ci_plan.py`, at most 4 minutes) and the guest tests only when the selection names them; a manual run (ADR-854:
+  a push to `develop` no longer starts the suite) runs all twenty-eight platform shards and the guest tests. The Playwright suite of the web client takes far
   longer than ten minutes in one job, and its global
   teardown needs all of its browser coverage at once, so it runs every night on `develop` and by hand
   (`platform-web-e2e.yml`), never on a pull request or a push.

@@ -155,9 +155,14 @@ RULES: tuple[TableRule, ...] = (
     TableRule("task_pin", ORG_ROWS),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
+    # every release request of a main session and its answer, kept for good (ADR-631, KONZEPT E-66)
+    TableRule("session_release", SESSION_ROWS, append_only=True),
     TableRule("vm", "wg_id = ANY(%(wgs)s) OR (wg_id IS NULL AND device_id = ANY(%(devices)s))"),
     TableRule("operation", ORG_ROWS),
     TableRule("operation_transition", OPERATION_ROWS, append_only=True),
+    # instructions of a child on another device than its parent (ADR-631 section 7): they go with their child
+    TableRule("child_prompt", SESSION_ROWS),
+    TableRule("child_jobs", SESSION_ROWS),
     TableRule("dedupe_slot", WG_ROWS),
     TableRule("whiteboard_entry", ORG_ROWS),
     TableRule("session_ping", SESSION_ROWS),
@@ -283,6 +288,10 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "github_delivery_count": "hub-wide counters of received and refused GitHub deliveries per day: no org's data",
 }
+
+EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery"})
+"""The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
+table they cannot change, so `rebuild` neither locks nor digests them."""
 
 RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
 

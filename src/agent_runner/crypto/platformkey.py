@@ -23,6 +23,12 @@ only wraps and a root-signed certificate of its public half and never sees the k
   `info = P || "platform-cred\\0" || canonical({"cred_epoch": c, "platform_epoch": p, "user"})`; the wrapper signs
   `P || "platform-cred\\0" || canonical({"cred_epoch", "platform_epoch", "user", "wrap"})`. Who may wrap is decided
   by the verifiers (`agent_runner.platformkey`, `agent_hub.platformkey`), not here.
+- **A GitHub delivery's routed fields** (ADR-798 addendum 1): `canonical({head_sha, number, repo, state})` (each null
+  when the delivery names none) sealed by HPKE to `kem_pub` of epoch `e` with
+  `info = P || "platform-github-delivery\\0" || canonical({"epoch": e, "seq": seq})`, `seq` the delivery's place in the
+  hub's feed. The hub seals them at receipt and keeps only the ciphertext, so it stores no repository, commit or pull
+  request; a platform device opens them in the feed. The label binds the epoch and the `seq`: a ciphertext moved to
+  another row does not open.
 """
 
 from __future__ import annotations
@@ -38,6 +44,7 @@ from agent_runner.crypto.encoding import (
     b64u_decode,
     b64u_encode,
     canonical,
+    parse_json,
     require_bytes,
     require_int,
     require_keys,
@@ -58,6 +65,10 @@ PLATFORM_KEM = b"platform-kem"
 LABEL_CERT = b"platform-key-cert\x00"
 LABEL_WRAP = b"platform-wrap\x00"
 LABEL_CRED = b"platform-cred\x00"
+LABEL_DELIVERY = b"platform-github-delivery\x00"
+DELIVERY_KEYS = frozenset({"head_sha", "number", "repo", "state"})
+DELIVERY_TEXT_MAX = 140
+"""The longest routed text: an `owner/name` of GitHub (39 + 1 + 100 characters); a SHA and a state are shorter."""
 CERT_KEYS = frozenset({"cert", "sig"})
 CERT_BODY_KEYS = frozenset({"epoch", "kem", "seq", "v"})
 MAX_EPOCH = 2**31 - 1
@@ -202,3 +213,42 @@ def unwrap_cred_key(platform_key: bytes, *, user: str, cred_epoch: int, platform
     if len(key) != KEY_BYTES:
         fail("decrypt_failed")
     return key
+
+
+# -- the routed fields of a GitHub delivery sealed for the platform -------------------------------------------------
+
+
+def _delivery_info(epoch: int, seq: int) -> bytes:
+    return P + LABEL_DELIVERY + canonical({"epoch": require_int(epoch, 1, MAX_EPOCH), "seq": require_int(seq, 1)})
+
+
+def _delivery_fields(fields: object) -> dict[str, object]:
+    """The four routed fields, each null or of its form (`header_invalid` otherwise)."""
+    data = require_keys(fields, DELIVERY_KEYS)
+    for name in ("head_sha", "repo", "state"):
+        value = data[name]
+        if value is not None and (not isinstance(value, str) or not 1 <= len(value) <= DELIVERY_TEXT_MAX):
+            fail("header_invalid")
+    if data["number"] is not None:
+        require_int(data["number"], 1, MAX_EPOCH)
+    return data
+
+
+def seal_github_delivery(
+    platform_kem_pub: bytes,
+    *,
+    epoch: int,
+    seq: int,
+    fields: dict[str, object],
+    ephemeral: X25519PrivateKey | None = None,
+) -> str:
+    """Seal the routed fields `{head_sha, number, repo, state}` of the GitHub delivery `seq` to the platform key of
+    epoch `epoch` (the hub, which holds only the certificate's `kem`)."""
+    plaintext = canonical(_delivery_fields(fields))
+    return b64u_encode(hpke.seal(platform_kem_pub, _delivery_info(epoch, seq), plaintext, ephemeral))
+
+
+def open_github_delivery(platform_key: bytes, *, epoch: int, seq: int, sealed: str) -> dict[str, object]:
+    """Open the routed fields of delivery `seq` with `PK_epoch` (`hpke_short`, `decrypt_failed`, `header_invalid`)."""
+    plaintext = hpke.open_(platform_kem(platform_key), _delivery_info(epoch, seq), b64u_decode(sealed))
+    return _delivery_fields(parse_json(plaintext))

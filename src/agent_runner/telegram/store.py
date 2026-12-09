@@ -120,19 +120,21 @@ async def set_record(conn: AsyncConnection[Any], owner: str, version: int, bot_i
     is served again (the status tells the hub). Another bot
     starts its updates afresh: Telegram numbers the updates per bot, so the offset goes back to 0 and the rows of the
     former bot's updates are deleted (an update of the new bot with the same ID is never taken for one of the old), and
-    its counters start at 0 (the hub's row of another bot starts there too)."""
-    found = await poll(conn, owner)
-    other_bot = found is not None and found.bot_id not in (None, bot_id)  # the first record follows no former bot
-    await conn.execute(
-        "UPDATE runner.telegram_poll SET record_version = %s, bot_id = %s, record_id = %s, state = 'unchecked',"
-        " retired = false, served = false, confirmed_version = NULL,"
-        " update_offset = CASE WHEN %s THEN 0 ELSE update_offset END,"
-        " refused = CASE WHEN %s THEN 0 ELSE refused END, blocked = CASE WHEN %s THEN 0 ELSE blocked END,"
-        " updated_at = now() WHERE owner_id = %s",
-        (version, bot_id, record_id, other_bot, other_bot, other_bot, owner),
-    )
-    if other_bot:
-        await conn.execute("DELETE FROM runner.telegram_update WHERE owner_id = %s", (owner,))
+    its counters start at 0 (the hub's row of another bot starts there too). One transaction (a savepoint inside the
+    caller's): the offset never goes back to 0 without the former bot's rows going too."""
+    async with conn.transaction():
+        found = await poll(conn, owner)
+        other_bot = found is not None and found.bot_id not in (None, bot_id)  # the first record follows no former bot
+        await conn.execute(
+            "UPDATE runner.telegram_poll SET record_version = %s, bot_id = %s, record_id = %s, state = 'unchecked',"
+            " retired = false, served = false, confirmed_version = NULL,"
+            " update_offset = CASE WHEN %s THEN 0 ELSE update_offset END,"
+            " refused = CASE WHEN %s THEN 0 ELSE refused END, blocked = CASE WHEN %s THEN 0 ELSE blocked END,"
+            " updated_at = now() WHERE owner_id = %s",
+            (version, bot_id, record_id, other_bot, other_bot, other_bot, owner),
+        )
+        if other_bot:
+            await conn.execute("DELETE FROM runner.telegram_update WHERE owner_id = %s", (owner,))
 
 
 async def confirm_bot(conn: AsyncConnection[Any], owner: str, version: int) -> None:
@@ -182,6 +184,17 @@ async def set_state(conn: AsyncConnection[Any], owner: str, state: str, record: 
     )
 
 
+async def recovered(conn: AsyncConnection[Any], owner: str, record: tuple[int, str]) -> None:
+    """Telegram answered a `getUpdates` with the token of `record` (`(version, record ID)`): the state is `ok` again -
+    only while the row still belongs to that record and is not `STOPPED` (a `token_revoked` another path set
+    meanwhile, or a `mismatch`, stays until the record changes)."""
+    await conn.execute(
+        "UPDATE runner.telegram_poll SET state = 'ok', updated_at = now()"
+        " WHERE owner_id = %s AND record_version = %s AND record_id = %s AND state <> ALL(%s)",
+        (owner, *record, sorted(STOPPED)),
+    )
+
+
 COUNTER_MAX = 2**31 - 1
 """The counters stop there, the bound the hub takes (`device-telegram-put.request.json`)."""
 
@@ -210,11 +223,13 @@ async def renumbered(conn: AsyncConnection[Any], owner: str, lowest: int) -> Non
     below the stored offset): the offset starts again at the lowest ID it returned, and the rows of the former numbering
     are dropped, as for another bot (`set_record`) - an update of the new numbering with a former ID is never taken for
     the former one. Its prompt's event ID differs from the former one's all the same (the message date is its time,
-    `inbound.prompt_id`)."""
-    await conn.execute(
-        "UPDATE runner.telegram_poll SET update_offset = %s, updated_at = now() WHERE owner_id = %s", (lowest, owner)
-    )
-    await conn.execute("DELETE FROM runner.telegram_update WHERE owner_id = %s", (owner,))
+    `inbound.prompt_id`). One transaction (a savepoint inside the caller's), as `set_record`."""
+    async with conn.transaction():
+        await conn.execute(
+            "UPDATE runner.telegram_poll SET update_offset = %s, updated_at = now() WHERE owner_id = %s",
+            (lowest, owner),
+        )
+        await conn.execute("DELETE FROM runner.telegram_update WHERE owner_id = %s", (owner,))
 
 
 async def forget_confirmed(conn: AsyncConnection[Any], owner: str, offset: int) -> None:
@@ -241,6 +256,11 @@ async def unserve(conn: AsyncConnection[Any], owner: str) -> None:
     await conn.execute(
         "UPDATE runner.telegram_poll SET served = false, updated_at = now() WHERE owner_id = %s", (owner,)
     )
+
+
+async def unserve_all(conn: AsyncConnection[Any]) -> None:
+    """A start of the daemon (the bridge's first `align`): no row is `served` until the hub takes a status of it."""
+    await conn.execute("UPDATE runner.telegram_poll SET served = false, updated_at = now() WHERE served")
 
 
 async def retire(conn: AsyncConnection[Any], sent: Poll, session_id: str) -> bool:
@@ -348,14 +368,16 @@ OPEN_LIMIT = 1000
 """Open mirror rows one pass looks at; more are seen by the next passes."""
 
 
-async def open_out(conn: AsyncConnection[Any], session_id: str) -> list[tuple[str, int]]:
-    """`(message_id, chat_id)` of the session's mirror rows that are not final (`pending`)."""
+async def open_out(conn: AsyncConnection[Any], session_id: str) -> dict[tuple[str, int], datetime]:
+    """`(message_id, chat_id)` of the session's mirror rows that are not final (`pending`), each with the time it was
+    last written (`updated_at`: a row of a link the chat had before it was unlinked and linked again was last written
+    before that link, `mirror.pending`)."""
     cur = await conn.execute(
-        "SELECT message_id, chat_id FROM runner.telegram_out WHERE session_id = %s AND state = %s"
+        "SELECT message_id, chat_id, updated_at FROM runner.telegram_out WHERE session_id = %s AND state = %s"
         " ORDER BY updated_at, message_id, chat_id LIMIT %s",
         (session_id, PENDING, OPEN_LIMIT),
     )
-    return [(str(row[0]), int(row[1])) for row in await cur.fetchall()]
+    return {(str(row[0]), int(row[1])): row[2] for row in await cur.fetchall()}
 
 
 async def fail_out(conn: AsyncConnection[Any], session_id: str, message_id: str, chat_id: int) -> bool:

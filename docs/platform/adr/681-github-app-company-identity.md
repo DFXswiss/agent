@@ -78,7 +78,8 @@ both):
   the keeper's merge (`github.keeper_merge`): `contents` write and `pull_requests` read (the open pull requests of
   the base for an ID series);
   `github.merge`: `contents` write, and what its gates read: `pull_requests` for separate duties, verdicts and GitHub
-  approvals, `checks` and `statuses` for green checks and agent CI's gate (from the workgroup's settings);
+  approvals, `checks` and `statuses` for green checks and agent CI's gate (from the workgroup's settings); on a base
+  that declares migration series also `pull_requests` read for the migration check (ADR-855);
   `github.create_pull_request`, `github.update_pull_request`: `pull_requests` write (labels through `PATCH
   /issues/{n}` of a pull request, which GitHub accepts with it), with a `body` also `contents` read (the comment
   gate reads `CONTRIBUTING.md`);

@@ -24,13 +24,18 @@ import pytest
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, CommitStatus, Repo
+from agent_hub.crypto import platformkey as hub_platformkey
+from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.webhooks import deliveries
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.github import events, merge, quota
 from agent_runner.github.client import GitHubSettings
 from agent_runner.host import Host
 from agent_runner.metrics.textfile import _github
 from agent_runner.operations import drain
 from agent_runner.operations.extensions import OperationContext
+from agent_runner.platformkey.sync import SCOPE as PLATFORM_SCOPE
+from agent_runner.platformkey.sync import SCOPE_ID as PLATFORM_SCOPE_ID
 from agent_runner.store.pool import open_pool
 from agent_runner.sync.http import HubTransportError
 
@@ -48,7 +53,8 @@ def harness(store_dsn: str) -> Harness:
 
 
 def item(event: str, payload: dict[str, Any], seq: int = 1) -> dict[str, Any]:
-    """The feed item the hub makes of a delivery the double signed (`deliveries.extract`, `store._item`)."""
+    """A delivery the double signed as the device has it once its sealed fields are open (`deliveries.extract`,
+    `events.opened`)."""
     delivery = gh.deliver(event, payload, SECRET)
     assert deliveries.signature_valid(delivery.headers["X-Hub-Signature-256"], delivery.body, [SECRET]) == 0
     found = deliveries.extract(event, payload)
@@ -57,6 +63,26 @@ def item(event: str, payload: dict[str, Any], seq: int = 1) -> dict[str, Any]:
         if getattr(found, name) is not None:
             out[name] = getattr(found, name)
     return out
+
+
+PLATFORM_KEY = hub_platformkey.derive_platform_key(b"\x05" * 32, 1)
+ROUTED = ("head_sha", "number", "repo", "state")
+
+
+def sealed(opened: dict[str, Any], epoch: int = 1) -> dict[str, Any]:
+    """The feed item the hub serves of `opened` (`store.sealed_fields`, `store._item`): its routed fields sealed for
+    the platform key of `epoch`."""
+    fields: dict[str, object] = {name: opened.get(name) for name in ROUTED}
+    public = b64u_decode(hub_platformkey.platform_kem_public(PLATFORM_KEY), 32)
+    out = {name: value for name, value in opened.items() if name not in ROUTED}
+    out["epoch"] = epoch
+    out["sealed"] = hub_platformkey.seal_github_delivery(public, epoch=epoch, seq=opened["seq"], fields=fields)
+    return out
+
+
+async def hold_platform_key(env: Any) -> None:
+    """The device holds the platform key of epoch 1 (`platformkey.sync`)."""
+    await env.add_scope_key(PLATFORM_SCOPE_ID, 1, PLATFORM_KEY, scope=PLATFORM_SCOPE)
 
 
 def hello(github: GitHub) -> Repo:
@@ -212,10 +238,11 @@ DELIVERED = "2026-12-08T15:00:00.000Z"
 
 
 def feed_answer(
-    items: list[dict[str, Any]], following: int, *, more: bool = False, delivered: bool = True
+    items: list[dict[str, Any]], following: int, *, more: bool = False, delivered: bool = True, epoch: int | None = 1
 ) -> dict[str, Any]:
-    hook: dict[str, Any] = {"owner": "octo-org", **({"last_delivery_at": DELIVERED} if delivered else {})}
-    return {"events": items, "next": following, "more": more, "hooks": [hook]}
+    hook: dict[str, Any] = {"owner": "octo-org", **({"delivered_at": DELIVERED} if delivered else {})}
+    named = {} if epoch is None else {"epoch": epoch}
+    return {"events": items, "next": following, "more": more, **named, "hooks": [hook]}
 
 
 def test_a_hook_github_never_delivered_to_makes_nobody_live(harness: Harness, github: GitHub) -> None:
@@ -229,6 +256,15 @@ def test_a_hook_github_never_delivered_to_makes_nobody_live(harness: Harness, gi
             assert await events.pull(env.context) == 0
             assert not settings.cache.is_live(PATH, settings.wall())
             assert events.fallback_s(env.context, REPO) == quota.FRESH_CHECKS_S
+            # Review 1: the hook form of a hub before the sealing (`last_delivery_at`) makes nobody live either
+            await hold_platform_key(env)
+            before = {
+                **feed_answer([], 0, delivered=False),
+                "hooks": [{"owner": "octo-org", "last_delivery_at": DELIVERED}],
+            }
+            env.hub.scripted += [(200, before, {})]
+            assert await events.pull(env.context) == 0
+            assert not settings.cache.is_live(PATH, settings.wall())
 
     asyncio.run(body())
 
@@ -239,10 +275,11 @@ def test_the_feed_stops_at_its_page_limit_skips_what_is_no_event_and_survives_a_
     async def body() -> None:
         async with harness.env() as env:
             env.context.github_settings = settings_of(github)  # type: ignore[attr-defined]
+            await hold_platform_key(env)
             monkeypatch.setattr(events, "MAX_PAGES", 2)
             env.hub.scripted += [(200, feed_answer([], 1), {})]
             assert await events.pull(env.context) == 0
-            push = {"seq": 2, "event": "push", "repo": REPO, "received_at": DELIVERED}
+            push = sealed({"seq": 2, "event": "push", "repo": REPO, "received_at": DELIVERED})
             env.hub.scripted += [
                 (200, {**feed_answer([push], 2, more=True), "events": ["not an event", push]}, {}),
                 (200, feed_answer([], 2, more=True), {}),
@@ -293,16 +330,14 @@ def test_the_feed_is_read_page_by_page_and_marks_the_owner_live(harness: Harness
         async with harness.env() as env:
             settings = settings_of(github)
             env.context.github_settings = settings  # type: ignore[attr-defined]
+            await hold_platform_key(env)
             sha = head(github)
             suite = item("check_suite", gh.check_suite(hello(github), sha, "completed", 0, conclusion="success"), 5)
+            push = {"seq": 6, "event": "push", "repo": REPO, "received_at": suite["received_at"]}
             env.hub.scripted += [
                 (200, feed_answer([], 4), {}),
-                (200, feed_answer([suite], 5, more=True), {}),
-                (
-                    200,
-                    feed_answer([{"seq": 6, "event": "push", "repo": REPO, "received_at": suite["received_at"]}], 6),
-                    {},
-                ),
+                (200, feed_answer([sealed(suite)], 5, more=True), {}),
+                (200, feed_answer([sealed(push)], 6), {}),
             ]
             assert await events.pull(env.context) == 0  # the first read starts at the current end
             assert settings.cache.is_live(PATH, settings.wall())
@@ -327,6 +362,105 @@ def test_the_feed_is_read_page_by_page_and_marks_the_owner_live(harness: Harness
             assert "pull_invalid" in log
             assert "pull_refused status=503" in log
             assert "pull_refused status=403" in log
+
+    asyncio.run(body())
+
+
+def test_the_routed_fields_open_only_with_the_platform_key(
+    harness: Harness, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Option A of ADR-798 A1: the hub keeps no repository, commit or pull request in the clear; the device opens them
+    with the platform key it holds. What does not open here changes nothing and is logged."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            settings = settings_of(github)
+            env.context.github_settings = settings  # type: ignore[attr-defined]
+            feed = events.feed_for(env.context)
+            sha = head(github)
+            status = {"seq": 3, "event": "status", "repo": REPO, "head_sha": sha, "state": "success"}
+            env.hub.scripted += [(200, feed_answer([], 2), {})]
+            assert await events.pull(env.context) == 0
+            waiting = feed.waiters.add((PATH, sha))
+            # the device holds no platform key yet: the event does not open
+            env.hub.scripted += [(200, feed_answer([sealed({**status, "received_at": DELIVERED})], 3), {})]
+            assert await events.pull(env.context) == 0
+            assert not waiting.is_set()
+            assert "open_failed seq=3" in env.context.log.getvalue()
+            await hold_platform_key(env)
+            moved = {**sealed({**status, "seq": 4, "received_at": DELIVERED}), "seq": 5}  # another row's ciphertext
+            odd = {"seq": 6, "event": "status", "epoch": 1, "sealed": 7, "received_at": DELIVERED}
+            other_epoch = sealed({**status, "seq": 7, "received_at": DELIVERED}, epoch=2)
+            ping = {"seq": 8, "event": "ping", "received_at": DELIVERED}  # nothing sealed: routed as it is
+            right = sealed({**status, "seq": 9, "received_at": DELIVERED})
+            env.hub.scripted += [(200, feed_answer([moved, odd, other_epoch, ping, right], 9), {})]
+            assert await events.pull(env.context) == 1  # the ping names no repository: routed, not counted
+            assert waiting.is_set()
+            log = env.context.log.getvalue()
+            assert all(f"open_failed seq={seq}" in log for seq in (5, 6, 7))
+            assert set(feed.keys) == {1}
+            # a held key is kept: the next event opens without the store
+            monkeypatch.setattr(events, "load_scope_key", None)
+            env.hub.scripted += [(200, feed_answer([sealed({**status, "seq": 10, "received_at": DELIVERED})], 10), {})]
+            assert await events.pull(env.context) == 1
+            # a row of the store that does not open, and a context without a store, give no key
+            fresh = events.Feed()
+
+            async def refused(*_args: Any) -> bytes:
+                raise CryptoError("decrypt_failed")
+
+            monkeypatch.setattr(events, "load_scope_key", refused)
+            assert await events.platform_key(env.context, env.sync.storage_key, fresh, 1) is None
+            assert await events.platform_key(object(), env.sync.storage_key, fresh, 1) is None
+            assert fresh.keys == {}
+
+    asyncio.run(body())
+
+
+def test_the_owner_is_live_only_while_this_device_opens_what_comes(harness: Harness, github: GitHub) -> None:
+    """Review 2: deliveries that arrive but route nothing here must not stretch the fresh windows to the slow
+    fallback - no epoch certified on the hub, an epoch this device does not hold, an event of the answer that does not
+    open."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            settings = settings_of(github)
+            env.context.github_settings = settings  # type: ignore[attr-defined]
+            await hold_platform_key(env)
+            sha = head(github)
+            status = {"seq": 2, "event": "status", "repo": REPO, "head_sha": sha, "state": "success"}
+            env.hub.scripted += [(200, feed_answer([], 1, epoch=None), {})]
+            assert await events.pull(env.context) == 0
+
+            def not_live() -> bool:
+                return (
+                    not settings.cache.is_live(PATH, settings.wall())
+                    and events.fallback_s(env.context, REPO) == quota.FRESH_CHECKS_S
+                )
+
+            # no epoch certified: the hub keeps nothing routed
+            unsealed = {"seq": 2, "event": "status", "received_at": DELIVERED}
+            env.hub.scripted += [(200, feed_answer([unsealed], 2, epoch=None), {})]
+            assert await events.pull(env.context) == 0  # nothing named: not counted as applied
+            assert not_live()
+            # the hub seals for an epoch this device does not hold (yet)
+            newer = sealed({**status, "seq": 3, "received_at": DELIVERED}, epoch=2)
+            env.hub.scripted += [(200, feed_answer([], 2, epoch=2), {}), (200, feed_answer([newer], 3, epoch=2), {})]
+            assert await events.pull(env.context) == 0
+            assert await events.pull(env.context) == 0
+            assert not_live()
+            # the epoch is held, but an event of the answer does not open
+            moved = {**sealed({**status, "seq": 3, "received_at": DELIVERED}), "seq": 4}
+            env.hub.scripted += [(200, feed_answer([moved], 4), {})]
+            assert await events.pull(env.context) == 0
+            assert not_live()
+            # the epoch is held and everything opens: live
+            right = sealed({**status, "seq": 5, "received_at": DELIVERED})
+            env.hub.scripted += [(200, feed_answer([right], 5), {})]
+            assert await events.pull(env.context) == 1
+            assert settings.cache.is_live(PATH, settings.wall())
+            assert events.fallback_s(env.context, REPO) == quota.FRESH_LIVE_S
+            assert await events.opens(env.context, env.sync.storage_key, events.feed_for(env.context), True) is False
 
     asyncio.run(body())
 
