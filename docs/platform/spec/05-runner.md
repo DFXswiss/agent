@@ -2219,7 +2219,7 @@ What stays on the runner is execution, its own check, measurement and reporting:
   (`binding` of the device state); the runner chooses nothing here either. It reads a bound session with the model
   of its binding as its required model, whatever the entry's own fields say (`sessions.desired.parse`), and keeps the
   hub's binding with the session (`runner.session.bound_family`/`bound_model_id`, runner migration
-  `0077_session_model_binding`; `model.access.remember` - it binds nothing itself). What stays on the runner is its
+  `0078_session_model_binding`; `model.access.remember` - it binds nothing itself). What stays on the runner is its
   own check of what it serves: an ordered access of another family than the binding is refused like any order the check
   refuses (`model.access.serves`), and a session served across families - a binding of another family than the
   session's access, a binding to a model of the other family, or a `400` of its gateway for a model of the other
@@ -2924,8 +2924,16 @@ repair branch (ADR-504 §7) it renames nothing in the repaired series and its no
 **The central conflict watch** (`github.watch`, ADR-608) runs in the keeper's tick before the keeper. `GET
 /v1/device/pr-watch` names every link of an open task whose newest main session is on this device, whatever opened or
 linked the pull request and in whatever state that session is; the device opens each with the workgroup key and reads
-the pull request's merge state (GitHub's `mergeable`) and, for a conflict, its base tip. A new conflict - a base tip without a keeper
-row, a new head whose conflicting files differ or are not named (a fork's, or not computed here), or a conflict that
+the pull request's merge state (GitHub's `mergeable`) and, for a conflict, its base tip. GitHub's `mergeable` false only
+starts the check: GitHub keeps `mergeable` of an older base tip until it recomputed, so the conflict
+counts once the keeper's merge of the current base tip into the head confirms it - also for a pull request from a
+fork, whose head commit the repository holds (`refs/pull/<n>/head`); until then, and for `mergeable` null with the
+`mergeable_state` `dirty` of an earlier computation, the link is `checking` and nothing is told (c92f3ca0). The keeper's
+watch of a pull request from a fork decides the same way, and the notice of a fork's conflict names the files and the
+steps the rules allow - the pull request moved into the repository under a new branch name, then a signed merge
+commit -, never a rebase. Once the task moved it (a succeeded `github.create_branch` of the task in the repository at
+the fork's head commit, `keeper.moved`), the old pull request's conflict is `checking` and told no more. A new conflict - a base tip without a keeper
+row, a new head whose conflicting files differ or are not named (not computed here), or a conflict that
 comes back after the pull request was read `clean` - gets a `conflict` row with the files of the keeper's merge. An idle
 or suspended session is told by the keeper in the same tick (the assigned links are its candidates too); a session in a
 turn (`working`, `agent_starting`, `prompt_delivering`) gets the notice handed to its guest at once, which holds it
@@ -2937,7 +2945,7 @@ a task ran `github.merge_base` on (any of its sessions on this device; the devic
 session only and told by
 the watch in every live state - never by the keeper, which must not merge into another task's branch. An untold keeper
 notice of another outcome on the same tip waits only while the keeper will hand it (an idle or suspended session); a
-merge too large for the keeper (`too_many_blobs`, or a tree GitHub lists only truncated, `size_exceeded`) and a conflict GitHub reports in two rounds on the same base tip and head although the keeper's merge finds none (a rename on both sides, which it does not detect) are told without their file list. The links' rounds run at most eight at
+merge too large for the keeper (`too_many_blobs`, or a tree GitHub lists only truncated, `size_exceeded`) and a conflict GitHub reports in two rounds of the watch on the same base tip and head (the keeper's round counts none, c92f3ca0) although the keeper's merge finds none (a rename on both sides, which it does not detect) are told without their file list. The links' rounds run at most eight at
 a time (`watch.PARALLEL`). A session in a turn that holds or took a notice of the same conflicting files for an older base tip and the
 same head gets no second one until it is idle (a notice handed before the pull request was last read `clean` does not
 count: that conflict was fixed and came back). An idle or suspended session the keeper skips (no person of its last turn who still writes
@@ -3211,6 +3219,17 @@ installation, the repository and the permission set every token of that key shar
 keeper's and the conflict watch's rounds read their pull requests and the tips of their branches with one GraphQL query
 per repository and key on the `graphql` budget, REST for whatever it cannot answer (`github.pullbatch`, ADR-809
 section 3).
+GitHub's webhooks ([ADR-798](../adr/798-github-limit-never-holds-up-work.md) addendum 1, `github.events`, platform devices only): the
+daemon reads `GET /v1/device/github-events` on every hint `github_events` and at least every minute; each event ends
+exactly the kept answers it can change (the checks of its commit, or - a `push` - the whole repository) and wakes the
+waits for the checks of its commit; while the feed names a hook of the repository's owner that GitHub delivered to
+(three minutes after its last answer) the repository and the checks of a commit are answered from the kept answer for
+10 min (the slow fallback; a pull request never), and a `push` or `pull_request`
+event starts the branch keeper's next round early (at least 15 s after the last). `github.get_checks` with
+`wait_seconds` (≤ 1 800) waits while the checks are `pending` for such an event, reads again after it or after the
+fallback time (10 min live, else 60 s), and answers `wait_ended` `finished`, `no_checks` (a commit without checks is waited for until a read after the fallback
+time still finds none), `timed_out` or `restart` (a drain began;
+checked at least every 30 s).
 Error mapping of every GitHub type: `401` → `github_not_connected` (token revoked or expired; in a formal check that
 reaches GitHub this holds the operation for a new connection, §12 step 3); `404` → `not_found`; `410` (issues disabled in the repository) → `not_found` with
 "Issues are disabled in this repository."; `403` with `x-github-sso: required…` → `upstream_error` with a message
