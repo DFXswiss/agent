@@ -154,7 +154,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 30,
-          "description": "seconds to wait for a final state (at most 30)"
+          "description": "seconds to wait for a final state (at most 30; absent: 30)"
         }
       },
       "required": [
@@ -184,7 +184,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 30,
-          "description": "seconds to wait for the end of the newest instruction's turn or of the child (at most 30)"
+          "description": "seconds to wait for the end of the newest instruction's turn or of the child (at most 30; absent: 30)"
         }
       },
       "required": [

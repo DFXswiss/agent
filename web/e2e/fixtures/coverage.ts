@@ -2,7 +2,16 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CoverageReport, type CoverageReportOptions } from 'monocart-coverage-reports';
-import { coreCoverage, E2E_RAW, isAppSource, mergedCoverage, REQUIRED_PCT, VITEST_RAW } from './coverage-options.ts';
+import {
+  coreCoverage,
+  E2E_RAW,
+  isAppSource,
+  isUnitBranched,
+  mergedCoverage,
+  REQUIRED_PCT,
+  uiUnitCoverage,
+  VITEST_RAW,
+} from './coverage-options.ts';
 import { STATIC_DIR, WEB_DIR } from './env.ts';
 
 interface ScriptEntry {
@@ -38,22 +47,54 @@ export function appSources(webDir: string = WEB_DIR): string[] {
     .sort();
 }
 
+/** Covered and total of one measure. */
+export interface Counts {
+  readonly covered: number;
+  readonly total: number;
+}
+
+/** What the gate reads of a report file. */
+export interface FileCounts {
+  readonly sourcePath: string;
+  readonly summary: { readonly branches: Counts };
+}
+
+/**
+ * The branches of the gate: the merged report's for every file outside `src/ui/**`, the Vitest report's for the files
+ * of `src/ui/**` (decision WEB-03 18d).
+ */
+export function gateBranches(merged: readonly FileCounts[], uiUnit: readonly FileCounts[]): Counts {
+  const files = [
+    ...merged.filter((file) => !isUnitBranched(file.sourcePath)),
+    ...uiUnit.filter((file) => isUnitBranched(file.sourcePath)),
+  ];
+  return files.reduce(
+    (sum, file) => ({
+      covered: sum.covered + file.summary.branches.covered,
+      total: sum.total + file.summary.branches.total,
+    }),
+    { covered: 0, total: 0 },
+  );
+}
+
 /**
  * Merges the raw Vitest and Playwright data and enforces 100 % lines and branches over src/ outside the core (the core
- * is gated by Vitest's own thresholds); every source of src/ must have coverage data from one of the two.
+ * is gated by Vitest's own thresholds); the branches of `src/ui/**` count from Vitest alone (decision WEB-03 18d);
+ * every source of src/ must have coverage data from one of the two.
  */
 export async function mergedGate(
   options: CoverageReportOptions = mergedCoverage,
   core: CoverageReportOptions = coreCoverage,
+  ui: CoverageReportOptions = uiUnitCoverage,
 ): Promise<GateResult> {
   if (!existsSync(join(WEB_DIR, VITEST_RAW))) throw new Error(`${VITEST_RAW} missing: run npm run test:coverage first`);
   if (!existsSync(join(WEB_DIR, E2E_RAW))) throw new Error(`${E2E_RAW} missing: no browser coverage was collected`);
   const results = await new CoverageReport(options).generate();
   const summary = results!.summary;
   // Exact ratios from the counts (the reported percentages are rounded).
-  const pct = ({ covered, total }: { covered: number; total: number }) => (total ? (100 * covered) / total : 100);
+  const pct = ({ covered, total }: Counts) => (total ? (100 * covered) / total : 100);
   const lines = pct(summary.lines);
-  const branches = pct(summary.branches);
+  const branches = pct(gateBranches(results!.files, (await new CoverageReport(ui).generate())!.files));
   const coreFiles = (await new CoverageReport(core).generate())!.files;
   const reported = new Set([...results!.files, ...coreFiles].map((file) => file.sourcePath));
   const missing = appSources().filter((path) => !reported.has(path));

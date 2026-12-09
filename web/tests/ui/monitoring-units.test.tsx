@@ -1,34 +1,66 @@
-// U-WEB-monitoring-units: the value formatters of the monitoring screen (`ui/screens/monitoring/units.ts`) with the
-// active locale - the axis ticks of a chart (hours and minutes, with the date beyond a day) and the units of the CPU
-// health charts (CPU-HEALTH: busy share, pressure in percent, load).
+// U-WEB-ui-monitoring-units: the axis ticks of the monitoring charts (06-web.md section 9.1) in the active locale and
+// the browser's time zone – hours and minutes on the 24-hour clock, the date beyond a day – and their formats made once
+// per locale, time zone and span; and the units of the CPU health charts (CPU-HEALTH: busy share, pressure in percent,
+// load).
 import { renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
+import type { Locale } from '../../src/core/i18n/locale';
 import { I18nProvider } from '../../src/ui/i18n';
 import { useUnits } from '../../src/ui/screens/monitoring/units';
 
-const wrapper = ({ children }: { readonly children: ReactNode }) => (
-  <I18nProvider value={createI18n('en')}>{children}</I18nProvider>
-);
+const units = (locale: Locale) =>
+  renderHook(() => useUnits(), {
+    wrapper: ({ children }: { readonly children: ReactNode }) => (
+      <I18nProvider value={createI18n(locale)}>{children}</I18nProvider>
+    ),
+  }).result.current;
 
-describe('monitoring units', () => {
-  it('ticks an axis with hours and minutes, and with the date when the chart spans more than a day', () => {
-    const { result } = renderHook(() => useUnits(), { wrapper });
-    const at = Date.UTC(2026, 11, 7, 13, 45) / 1000;
-    const short = result.current.tick(at, 3600);
-    const long = result.current.tick(at, 7 * 86_400);
-    expect(short).toMatch(/^\d{2}:45$/);
-    expect(long).toMatch(/\d{2}\D\d{2}/);
-    expect(long).not.toBe(short);
-    // the same span again uses the kept format and gives the same text
-    expect(result.current.tick(at, 3600)).toBe(short);
+/** 4 December 2026, 13:05 on the clock of the browser's time zone, in unix seconds. */
+const AT = new Date(2026, 11, 4, 13, 5).getTime() / 1000;
+const HOUR = 3600;
+const DAY = 86_400;
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('axis ticks of the monitoring charts', () => {
+  it('names hours and minutes on the 24-hour clock, and the day too beyond a span of a day', () => {
+    const en = units('en');
+    expect(en.tick(AT, HOUR)).toBe('13:05');
+    expect(en.tick(AT, DAY)).toBe('13:05');
+    expect(en.tick(AT, DAY + 1)).toBe('12/04, 13:05');
+    const de = units('de');
+    expect(de.tick(AT, HOUR)).toBe('13:05');
+    expect(de.tick(AT, 7 * DAY)).toBe('04.12., 13:05');
   });
 
-  it('formats the units of the CPU health charts', () => {
-    const { result } = renderHook(() => useUnits(), { wrapper });
-    expect(result.current.of('ratio')(0.5)).toBe(result.current.percent(0.5));
-    expect(result.current.of('psi')(25)).toBe(result.current.psi(25));
-    expect(result.current.of('load')(1.25)).toBe('1.25');
+  it('makes each format once per locale, time zone and kind of span', async () => {
+    // a fresh module, so no earlier test has filled its cache (without a provider the locale is English)
+    vi.resetModules();
+    const fresh = await import('../../src/ui/screens/monitoring/units');
+    const made = vi.spyOn(Intl, 'DateTimeFormat');
+    const en = renderHook(() => fresh.useUnits()).result.current;
+    en.tick(AT, 30 * DAY);
+    en.tick(AT + 60, 2 * DAY);
+    en.tick(AT + 120, 3 * DAY);
+    en.tick(AT, HOUR);
+    const long = made.mock.calls.filter(([, options]) => options?.day === '2-digit' && options.hour === '2-digit');
+    expect(long).toHaveLength(1);
+    const before = made.mock.calls.length;
+    en.tick(AT, 30 * DAY);
+    en.tick(AT, HOUR);
+    expect(made.mock.calls.length).toBe(before);
+  });
+});
+
+describe('units of the CPU health charts', () => {
+  it('formats the busy share, the pressure and the load', () => {
+    const en = units('en');
+    expect(en.of('ratio')(0.5)).toBe(en.percent(0.5));
+    expect(en.of('psi')(25)).toBe(en.psi(25));
+    expect(en.of('load')(1.25)).toBe('1.25');
   });
 });

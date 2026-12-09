@@ -539,6 +539,46 @@ describe('the dashboard of ADR-455', () => {
     expect(screen.queryByTestId('tasks.not-unique-unknown')).toBeNull();
   });
 
+  it('says in the list that "not unique" is unknown when not every task of the topic could be read', async () => {
+    const { t } = await world();
+    const rowA = taskRow(t, { task_id: A, number: 1, topic_id: TOPIC, status: 'todo', main_session_id: null });
+    const rowB = taskRow(t, { task_id: B, number: 2, status: 'todo', main_session_id: null });
+    // the shown list answers; the topic's own list (read by the scan) fails
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+      if (target.includes(`topic=${TOPIC}`)) throw new HubError('unavailable', 503);
+      return { tasks: [rowA, rowB], next_before: null };
+    });
+    const LOOSE = '0190f000-0000-7000-8000-0000000000db';
+    putEvents(t.store, t.org, [
+      event(
+        t,
+        t.org,
+        { kind: 'topic.fields', ref: TOPIC },
+        { fields: [{ id: '0190f000-0000-7000-8000-0000000000f2', name: 'Key', type: 'text', unique: true }] },
+      ),
+      event(
+        t,
+        t.org,
+        { kind: 'view.profile', ref: LOOSE },
+        {
+          name: 'Doubled anywhere',
+          shared: false,
+          mode: 'list',
+          filters: { not_unique: true },
+          columns: [],
+          sort: { column: 'activity', direction: 'desc' },
+        },
+      ),
+    ]);
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    expect(screen.queryByTestId('tasks.not-unique-unknown')).toBeNull();
+    chooseView(LOOSE);
+    expect(await screen.findByTestId('tasks.not-unique-unknown')).toHaveTextContent(
+      'Not every task of the topic could be read',
+    );
+  });
+
   it('manages the labels of the organization', async () => {
     const { t } = await world();
     mount(t);
@@ -856,6 +896,48 @@ describe('the dashboard of ADR-455', () => {
     fireEvent.click(screen.getByTestId('tasks.mode.list'));
     expect(above()).toEqual(['status', 'urgency', 'assignee', 'topic']);
     expect(screen.getByTestId('tickets.filter.topic')).toHaveValue(TOPIC);
+  });
+
+  it("takes a chosen view's text filter into the shown column's input, and names a filter of an unknown field", async () => {
+    const { t } = await world();
+    const KEYED = '0190f000-0000-7000-8000-0000000000d9';
+    const GONE = '0190f000-0000-7000-8000-0000000000fe';
+    const view = (ref: string, name: string, mode: string, filters: Record<string, unknown>) =>
+      event(
+        t,
+        t.org,
+        { kind: 'view.profile', ref },
+        {
+          name,
+          shared: false,
+          mode,
+          filters: { ...NO_VIEW_FILTERS, topic: TOPIC, ...filters },
+          columns: ['title', fieldColumn(FIELD)],
+          sort: { column: 'title', direction: 'asc' },
+        },
+      );
+    const LISTED = '0190f000-0000-7000-8000-0000000000da';
+    putEvents(t.store, t.org, [
+      view(KEYED, 'Keyed table', 'table', { fields: { [FIELD]: { text: 'sec-' } } }),
+      // a filter of a field no topic defines any more
+      view(LISTED, 'Old list', 'list', { fields: { [GONE]: { text: 'x' } } }),
+    ]);
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    chooseView(SHARED);
+    const input = () => screen.getByTestId(`table.filter.${fieldColumn(FIELD)}`);
+    await waitFor(() => expect(input()).toHaveValue(''));
+    fireEvent.change(input(), { target: { value: 'typed' } });
+    expect(input()).toHaveValue('typed');
+    // another view sets the column's filter while its input stays: the input shows the view's text, not the typed one
+    chooseView(KEYED);
+    await waitFor(() => expect(input()).toHaveValue('sec-'));
+    // a view in the list names its filter of a field without a definition as an unknown field
+    chooseView(LISTED);
+    const entry = await waitFor(() =>
+      screen.getAllByTestId('tasks.active-filters.item').find((node) => node.dataset.column === fieldColumn(GONE))!,
+    );
+    expect(entry.firstElementChild).toHaveTextContent(/^Unknown field: “x”$/);
   });
 
   it('names a filter of a column the table does not show above it, with a button to clear it', async () => {
