@@ -61,7 +61,7 @@ src/core/                 framework-free, runs unchanged in Node (Vitest) and th
   i18n/                   message catalogs `de.json`, `en.json`, error-code catalog
 src/ui/                   React components, routes, hooks (`useStore(selector)` via useSyncExternalStore)
 src/main.tsx              bootstrap: config check (§10.4), restore session, router
-tests/                    Vitest unit tests (core 100 % on its own, ui via Testing Library)
+tests/                    Vitest unit tests (core and ui 100 % on their own, ui via Testing Library)
 e2e/                      Playwright specs for web-only flows against a hub test server (full E2E in e2e/platform)
 ```
 
@@ -733,7 +733,8 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   `POST /v1/tasks` as `placement`; "Automatic" as `placement: "automatic"`, so a workgroup default does not apply (one
   request). A preselected default device the person left untouched sends no `placement`: the hub applies its default
   itself, also one on a device closed for new sessions since, which waits as offline (ADR-075 addendum 11) instead of
-  the `409 placement_invalid` of a new choice.
+  the `409 placement_invalid` of a new choice. The stored default device picked explicitly goes into `placement` and
+  is kept as well: on a closed device the task waits as offline instead of the `409`.
 - **Model** ([ADR-641](../adr/641-choose-the-model-of-every-task.md) §7, `ui/composer/ModelChoice.tsx`): a select from
   the one list of the hub, `GET /v1/orgs/{org}/models` (`core/tasks/models.ts`; the client holds no list of models of
   its own). The first entry is "Default (settings)" / "Standard (Einstellungen)": no `model_id`, the person's default of
@@ -1084,7 +1085,8 @@ The Sessions tab marks a session `stopped` with `device_failed` "Cancelled becau
 Geräteausfall abgebrochen"; the error catalog has `device_failed` (session end reason, scheduling reason, operation
 error code).
 
-**A move off a device short of room** (ADR-631 §9; the hub writes it only with `AGENT_HUB_CAPACITY_MOVE=1`).
+**A move off a device short of room** (ADR-631 §9; the hub asks for a move only with `AGENT_HUB_CAPACITY_MOVE=1`
+and writes the row at its end, also for a session released before the gate went off).
 No step before a move: the person is not asked. Afterwards `TaskMoveNote`, below the device failure notice, shows the
 newest audit row `task.moved {from_device, to_device, reason, cut}` of the task (`core/sessions/moves.ts`, read from
 `GET /v1/orgs/{org}/audit?action=task.moved&task=`: when the page opens, when the
@@ -2700,8 +2702,9 @@ after the configuration check (`ui/app/boot.tsx`).
 - No test-only code paths in production builds: no `import.meta.env.MODE === 'test'` branches in `src/`; test
   configuration only through the public config and the hub test server. A build check fails if the production bundle
   contains the string `__TEST__` or exposes globals on `window`.
-- Coverage: `src/core` 100 % lines/branches in Vitest alone; whole `src` 100 % lines/branches merged from Vitest and
-  Playwright (monocart), gate details in `07-testing.md`.
+- Coverage: `src/core` and `src/ui` 100 % lines/branches in Vitest alone; whole `src` 100 % lines merged from
+  Vitest and Playwright (monocart), branches merged outside `src/core` and `src/ui` (whose branches count from Vitest
+  alone, decision WEB-03 18), gate details in `07-testing.md`.
 - Playwright coverage per screen (web-level specs; full-chain scenarios in `07-testing.md`): invitation (user/platform,
   PRF/no PRF, cancel variants), login/unlock, recovery, passkey add/remove, first task countdown (on time, delayed,
   offline), chat and controls, read-only rights, terminal follow/history, whiteboards and notify, notifications, members/rotation batch, workgroups, devices, GitHub connect,

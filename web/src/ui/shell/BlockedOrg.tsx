@@ -7,8 +7,8 @@ import { useI18n } from '../i18n';
 
 export function BlockedOrg({ block }: { readonly block: OrgBlock }) {
   const { t, error } = useI18n();
-  // an entry type of a newer version (ADR-060 decision 7): no evidence screen, just "reload" (no braces: the body runs
-  // in Vitest only, WEB-03 decision 18c)
+  // an entry type of a newer version (ADR-060 decision 7): no evidence screen, just "reload" (the body runs in Vitest
+  // only; the branches of src/ui count from Vitest alone, WEB-03 decision 18d)
   if (block.reason === 'outdated')
     return (
       <ErrorLayout

@@ -11,7 +11,7 @@ import { b64uEncode } from '../../src/core/encoding/b64u';
 import { committed } from '../../src/core/persist';
 import { DeviceKeys, openDeviceDatabase } from '../../src/core/persist/device-key';
 import { deviceKeys } from '../../src/ui/prf-missing/device';
-import { FakeAuthenticator } from '../core/account/authenticator';
+import { FakeAuthenticator, giveRecoveryCode } from '../core/account/authenticator';
 import { HubFailure, ORIGIN, SimHub } from '../core/account/hub';
 import { type makeApp, renderApp } from './harness';
 
@@ -85,6 +85,31 @@ describe('device key on sign-in', () => {
     fireEvent.click(screen.getByTestId('login.submit'));
     expect(await screen.findByTestId('prf-missing.explain')).toBeInTheDocument();
     await waitFor(async () => expect(await (await DeviceKeys.open(factory)).info(user.registration.userId)).toBeNull());
+  });
+});
+
+describe('recovery code on sign-in', () => {
+  it('unlocks a passkey without PRF with the recovery code and remembers this browser when asked', async () => {
+    const factory = new IDBFactory();
+    vi.stubGlobal('indexedDB', factory);
+    const hub = new SimHub();
+    const auth = new FakeAuthenticator();
+    let user: { registration: Registration; org: string } | null = null;
+    let code = '';
+    const { router } = await renderApp('/login', { hub, auth }, async (made) => {
+      user = await registeredUser(made, null);
+      code = await giveRecoveryCode(hub, user.registration);
+    });
+    const { registration, org } = user!;
+    // the passkey answers without PRF and this browser holds no device key: only the recovery code unlocks
+    auth.prf = false;
+    fireEvent.click(await screen.findByTestId('login.submit'));
+    fireEvent.change(await screen.findByTestId('prf-missing.recovery.input'), { target: { value: code } });
+    fireEvent.click(screen.getByTestId('prf-missing.remember'));
+    fireEvent.click(screen.getByTestId('prf-missing.recovery.submit'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${org}`));
+    // the next sign-in here needs no code: the device key holds the identity
+    expect(await (await DeviceKeys.open(factory)).info(registration.userId)).not.toBeNull();
   });
 });
 

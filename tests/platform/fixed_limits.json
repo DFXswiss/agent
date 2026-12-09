@@ -1521,12 +1521,14 @@
    "MAX_PATH": "size"
   },
   "src/agent_hub/crypto/platformkey.py": {
+   "DELIVERY_TEXT_MAX": "size",
    "MAX_EPOCH": "integer"
   },
   "src/agent_hub/platformkey/routes.py": {
    "MAX_WRAPS": "answer"
   },
   "src/agent_runner/crypto/platformkey.py": {
+   "DELIVERY_TEXT_MAX": "size",
    "MAX_EPOCH": "integer"
   },
   "src/agent_runner/platformkey/sync.py": {
