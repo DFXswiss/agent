@@ -2216,8 +2216,11 @@ What stays on the runner is execution, its own check, measurement and reporting:
 - **One model and provider family per session** (ADR-791, ADR-818 §11): a session is bound to one provider family -
   `claude` (the owner's own subscription and API key, the organization's subscriptions) or `openrouter` (`platform`) -
   and to one model for its lifetime. The hub binds it with its decision and orders only accesses of that family
-  (`binding` of the device state); the runner chooses nothing here either. What stays on the runner is its own check
-  of what it serves: an ordered access of another family than the binding is refused like any order the check
+  (`binding` of the device state); the runner chooses nothing here either. It reads a bound session with the model
+  of its binding as its required model, whatever the entry's own fields say (`sessions.desired.parse`), and keeps the
+  hub's binding with the session (`runner.session.bound_family`/`bound_model_id`, runner migration
+  `0077_session_model_binding`; `model.access.remember` - it binds nothing itself). What stays on the runner is its
+  own check of what it serves: an ordered access of another family than the binding is refused like any order the check
   refuses (`model.access.serves`), and a session served across families - a binding of another family than the
   session's access, a binding to a model of the other family, or a `400` of its gateway for a model of the other
   family (`model.usage`) - fails `model_not_allowed` and its guest session is stopped, also while it is `suspended`
