@@ -280,7 +280,8 @@ effects that decide (`limits.apply`, the marks) move to the hub with step 2.
 
 An architecture test, `tests/platform/test_runner_decides_nothing.py`, in the style of
 `tests/platform/test_text_only.py` and the import-boundary tests, fails when one of these names or a ranking over
-subscriptions is added to `src/agent_runner` again.
+subscriptions is added to `src/agent_runner` again. (Removed with step 5 of section 14, which lists what went with
+them and what stays as execution.)
 
 ### 11. Other open work
 
@@ -318,7 +319,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
 | e | Devices of an organization (D-538-1)? | Included: the decision moves no credential. |
 | f | A new runner towards an old hub? | Starts no session on a model access and says so. |
 | g | Should the room of the subscriptions influence the choice of the device (token files exist per device)? | No. The device is chosen as before. |
-| h | Should the hub order a quota read on demand? | Not yet: today only the runner's check after a `429` reads at once. The hub decides on the newest stored reading and the observations. |
+| h | Should the hub order a quota read on demand? | Not yet. The runner's own read after a `429` ended with step 5 (it fed the runner's marks); the hub decides on the newest stored reading and the observations. |
 
 ### 14. Implementation steps
 
@@ -401,7 +402,38 @@ Each is applied in its simplest reading until the owner decides otherwise.
    `model.revocation` in step 5; a session whose own record was removed is still withdrawn by the runner's cache
    listener before the hub's order arrives (step 5); a resume does not ask the hub for a new decision - it
    provisions the current order.
-5. The runner's logic removed, the architecture test, the rule for an old hub.
+5. The runner's logic removed, the architecture test, the rule for an old hub. Built. **Removed from
+   `src/agent_runner`:** everything section 10 lists, and what only served it - the module `model/exhaustion.py`
+   (the read after a `429`, the streaks, the marks), the pool's marks and their constants (`DEFER_S`, `GRACE_S`,
+   `LIMIT_S`, `observed`, `attach`, `keep_blocks`), the limits of `model/limits.py` (`Limit`, `load`, `mark`,
+   `release`, `prune`, `apply`, the methods of `Limits` that kept a mark), `access.decide`, `resolve` and the steps
+   of the walk, `selection.AUTO_ORDER`, `gateways.required_week`, `policy.Settings`, `pauses.report` and the
+   model-quota `session_wait`, and the runner's audit `session.model_switched`. What is left of those modules
+   executes: `model.ordered` and `model.gateways` provision the ordered access after the runner's check,
+   `model.fallback` pauses, resumes and continues as the order says, `model.revocation` keeps which session's last
+   request was refused so that its prompts wait, `model.limits` names the access keys and keeps the latest reading
+   of each token file for the report, and the pool reads and checks its entries (`usable` or `ignored`, nothing
+   else). **The rule for an old hub** (section 7): towards `subscriptions.api` below 6, and for a session whose
+   entry carries no `access`, the runner starts, resumes and continues no session on a model access - it fails with
+   `access_order_missing` - and a session that already runs keeps what its gateway holds. **The renewal in place**
+   of a refused own subscription and the sentences `RENEWED` and `MODEL_SERVED` stay as the execution of the hub's
+   order: the runner renews the provisioning of the ordered access and never another one, and settles the refusal as
+   soon as the order names another access, a wait or none. **A removed own record:** the runner withdraws the token
+   of a record its owner removed from the gateway at once - a removed credential is never kept, which is a security
+   property of the device and no choice - and picks no replacement; what the session runs on next is the hub's
+   order. **Runner tables:** `runner.access_limit` is neither read nor written any more; `runner.operator_binding`
+   and `runner.model_pause` record what was carried out. No row and no table of the runner is deleted in this step:
+   that is the strip of ADR-538 section 6. **Protocol forms:** the runner no longer produces `limited` of the
+   `quota` item, the states `exhausted`, `blocked` and `deferred` and the times `limited_at` and `until` of
+   `operator_quota`, the model-quota `session_wait` and the audit `session.model_switched`. The contracts keep
+   them, because the hub still takes them from a runner before this decision (section 7, old runner and new hub);
+   no form is removed from a contract here, so no fixture of a refused old form is added. The textfile metric
+   `agent_runner_operator_subscription_files` has the states `usable` and `ignored` only. **The architecture test**
+   `tests/platform/test_runner_decides_nothing.py` fails on each removed name, on the removed module and on a
+   function of the areas of the model access that ranks subscriptions, entries, readings or access kinds or names
+   itself a choice; what only orders a report is listed with its reason, and a planted choice proves the scan.
+   **Not yet, and where:** a resume does not ask the hub for a new decision - it provisions the current order; the
+   explanation on the session and the remaining documents are step 6.
 6. The explanation in the web client and the agent tool; specifications, contracts and documents.
 
 The migrations these steps need (a table of decisions, a table of limits) are named by their purpose here and take

@@ -373,8 +373,11 @@ wipe never changes the identity (legacy rule).
 
 Further runner tables added by later migrations (`profile_event`, `prompt_event`, `workgroup_settings`,
 `operation_result`, `metric_pending`, `read_event`, `operator_binding` – the operator's token file a session is bound
-to, file name only, ADR-052; KOR-50 / ADR-081: `access_limit` – used-up or blocked subscription accesses kept across
-restarts, `model_pause` – sessions paused for model quota; FIX-02 (migration 0041): `turn_retry` – turns a model rate
+to, file name only, ADR-052: what was carried out, nothing is decided with it; KOR-50 / ADR-081: `access_limit` –
+formerly the used-up or blocked subscription accesses of this device; since ADR-818 §10 the hub keeps the limits
+(`hub.access_limit`) and the runner neither reads nor writes this table, whose rows stay until the runner's tables
+are stripped (ADR-538 §6) -, `model_pause` – main sessions paused by an access order of the hub (kind `wait` with
+the hub's `until` and `dfx_choice`, kind `switch`); FIX-02 (migration 0041): `turn_retry` – turns a model rate
 limit ended and their continuation, and the cause `retry` of `platform_prompt`; `dfx_key` – the sealed envelope of an org device's DFX key
 per organization, `dfx_key_issued` – the requests an issuing platform device answered; KOR-35: `usage_pending` – the
 usage deltas of a session merged over 10 s before they become one outbox item `usage`, counts only, ADR-086; KOR-45:

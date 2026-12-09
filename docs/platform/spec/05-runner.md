@@ -2126,11 +2126,19 @@ registry of what a move closes is `agent_runner.sessions.moving`.
 ### 10.1 Selection
 
 **The hub decides** (KONZEPT [E-69](../KONZEPT.md#e-69),
-[ADR-818](../adr/818-the-hub-chooses-the-subscription-of-a-session.md) §5 to §7). Towards a hub whose device state
-announces `subscriptions.api >= 6` the runner selects nothing: every session entry carries its **access order**
-(`sessions[].access`; for a child that starts before a device state lists it, `child_access` of the registration
-answer of its `subagent.request`), and `agent_runner.model.ordered` carries it out. The runner announces the feature
-`model.access_order`.
+[ADR-818](../adr/818-the-hub-chooses-the-subscription-of-a-session.md) §5 to §7, §10). The runner selects nothing:
+it holds no walk over the access kinds, no order between them, no crossing rule, no ranking of subscriptions, no
+estimate, no limit of an access and no fallback (`tests/platform/test_runner_decides_nothing.py` keeps them out of
+`src/agent_runner`). Every session entry of a hub whose device state announces `subscriptions.api >= 6` carries its
+**access order** (`sessions[].access`; for a child that starts before a device state lists it, `child_access` of the
+registration answer of its `subagent.request`), and `agent_runner.model.ordered` carries it out. The runner announces
+the feature `model.access_order`.
+
+- **A hub that sends no orders** (`subscriptions.api` below 6, or an entry without `access`; ADR-818 §7): the runner
+  starts, resumes and continues no session on a model access - the session fails with the visible reason
+  `access_order_missing` - and a session that already runs keeps what its gateway holds (a bound token file is
+  renewed from the same file while the runner reads a token from it, `model.gateways.bound_target`). There is no
+  silent fallback to a resolution of its own.
 
 - **Start, resume, continuation** (`ordered.resolve`): exactly the ordered access is provisioned - the owner's own
   record of the kind, the further subscription `subscription_id`, the token file `file` of this device, or DFX
@@ -2143,7 +2151,7 @@ answer of its `subagent.request`), and `agent_runner.model.ordered` carries it o
   place: the start waits up to 30 s for the hub's next order (the hub decides again at once), at most three orders,
   then fails with `model_access_unavailable`. A session without an order starts on no model access and fails with
   `access_order_missing`; an order without an access fails it with the hub's reason. An order with a wait starts a
-  main session on the named access and records its pause with the hub's `until` and `dfx_choice` (§10.5).
+  main session on the named access and records its pause with the hub's `until` and `dfx_choice` (§10.7).
 - **Running sessions** (`model.gateways.ordered_target`, `model.fallback`): a new order of the same kind is
   provisioned in place (the model stays); another kind interrupts, suspends and resumes the session on the ordered
   access; an order without an access, and an ordered access the check refuses, are withdrawn at once - the gateway
@@ -2153,58 +2161,51 @@ answer of its `subagent.request`), and `agent_runner.model.ordered` carries it o
   model not in the plan) goes to the hub as `access_observation` under the `seq` of the order the gateway holds; the
   runner marks nothing (no block, no deferral, no streak).
 - **Moves, waits and their reports** (ADR-818 §6, step 4): the hub decides them and writes the session's wait and
-  the audit `session.model_switched` itself. The runner sends no model-quota `session_wait` (`pauses.report`) and no
-  `session.model_switched` to such a hub. The continuation sentence of a pause (§10.5) is rendered from the order's
+  the audit `session.model_switched` itself. The runner sends no model-quota `session_wait` and no
+  `session.model_switched`. The continuation sentence of a pause (§10.7) is rendered from the order's
   `cause.former` and nothing else: "used up until <time>" with the release time the hub names, the removal sentence
   when the hub says the owner's record was removed, else the neutral sentence; the continued turn keeps the acting
   user of the interrupted one. A main session whose access the provider refused (§10.7) is no longer renewed in
   place once its order names another access, a wait or none: the refusal is settled and the order carried out.
 
-The rest of this section describes the former resolution on the runner. It still applies towards a hub with
-`subscriptions.api` below 6 and is removed with step 5 of ADR-818 §14.
+What stays on the runner is execution, its own check, measurement and reporting:
 
-Inputs: owner's `user_settings.model_access` (from `GET /v1/device/state`), owner's credentials decryptable on
-this device, device kind. `auto` order: `claude_subscription` → `anthropic_api_key` → operator subscription → `platform` (only on
-platform devices with `OPENROUTER_KEY_FILE`). **Operator subscription** (ADR-052, runner only): on a platform device
-with `OPERATOR_SUBSCRIPTION_DIR`, a session of an organization granted in the verified platform log
-(`org_operator_subscriptions`, ADR-079; without such an entry: listed in `OPERATOR_SUBSCRIPTION_ORGS`) takes a usable
-token file of the operator's pool (the file with the fewest bound sessions, then the one unused the longest); the
-explicit preference `claude_subscription` takes it too when the owner has no own subscription on this device. The
-shared subscriptions of the pool (`sub-<record ID>`, ADR-090 §3) whose sealed use is `pool` serve only the
-organizations the hub's row names, which are those the verified platform log grants (ADR-788 §2 c, the one rule of the
-list and the placement; it ends the widening of 2026-12-01): an organization `OPERATOR_SUBSCRIPTION_ORGS` alone grants
-gets the token files only. **No wait while something is usable** (owner, 2026-12-01): a session starts
-on a used-up entry and waits (`model_wait`) only while no entry it may use is usable for its model; then the runner
-logs every entry with the reason it is no choice (`operator_pool_empty problem=… skipped=<name>:<reason>,…`, reasons
-`not_allowed`, `exhausted`, `blocked`, `deferred`, `ignored`, `refuses_model`), and the task shows the wait as
-`blocked/quota_wait` with its time, never as running. It is
-reported as `claude_subscription` (`session_transition`, web); only the runner log and the textfile metrics show the
-pool. Token files: regular files of the runner account, mode 0600, one access token in the format of §11.2, opened
-with `O_NOFOLLOW` and checked before reading (anything else is ignored, logged once by name and never read).
-**Shared subscriptions** (KOR-69, ADR-090 §3) join the pool as entries `sub-<record ID>`: the further subscriptions
-the desired state lists in `subscriptions.shared`, each fetched and verified like every record of its owner and used
-for a session only when its row's `orgs` names the session's organization (the hub's one rule of the list and the
-placement, ADR-788; a row without `orgs` releases nothing for a new session, while a session already on it stays by
-its sealed use) and the record's **sealed** `use` allows it as well (`orgs`
-names it, or `pool` while the owner holds the platform role `operator` and the organization may use the operator's
-pool); a record without a token or a use is no entry. They follow the rules of the files
-(choice, binding, renewal at a new record version, blocks, deferrals, exhaustion; a session whose entry no longer
-allows its organization moves to another one at its renewal). A session whose entry is no longer released for its
-organization on this device (also when the device lost the owner's key eligibility, so its row is gone) and that no
-other entry can take never keeps its token: the access is withdrawn at once, and a running
-main session gets a `switch` pause (another access kind is allowed) or a `wait` pause (the accesses it may use are
-used up), anything else fails with `model_access_unavailable` (ADR-788 §4); a list holding a row the runner cannot
-read is no complete projection and neither ends nor revokes an entry it does not name. Without `OPERATOR_SUBSCRIPTION_DIR` the pool holds them
-alone; metrics, `doctor` and `operator_quota` show the token files only. Other
-organizations see no difference; an empty pool changes nothing (`model_access_unavailable` or the next kind). An explicit preference that is unavailable → session `failed`
-reason `model_access_unavailable` (no silent fallback); the task's chat offers its owner the connection, and the
-hub continues the task by itself once the owner stored a model credential (ADR-079 §4). Model: the `model_id_pref`
-of the session's entry (the task's model, else the owner's `model_id`) if allowed for the access kind in the catalog,
-else the catalog default (`platform`: `deepseek/deepseek-v4.1-flash-1017`; API key/subscription: Claude Code default,
-no `--model`). A required model (the task's, `model_required`, or a subagent's own, §10.7) is never replaced by the
-default: only the kinds whose catalog allows it are tried. Chosen kind and model are reported in `session_transition`. Exhausted
-subscriptions are skipped and the crossing from the owner's own access to DFX access follows the owner's fallback
-settings and the task's consent (§10.7, ADR-081).
+- **The order of the kinds, the crossing rules and the choice within the organization's subscriptions** are the
+  hub's (`agent_hub.models.access`, 03-api.md `sessions[].access`): own subscription → own API key → the
+  organization's subscriptions → DFX platform access, the owner's preference, `fallback` and the task's
+  `model_consent`, the hosted orchestrator's organization, and among the organization's subscriptions the one with
+  the most free quota. The runner reads none of these inputs for a decision; `sessions[].fallback` and
+  `sessions[].model_consent` of the device state are not read any more.
+- **The operator's token files** (ADR-052, `model.operator`): on a platform device with
+  `OPERATOR_SUBSCRIPTION_DIR`, regular files of the runner account, mode 0600, one access token in the format of
+  §11.2, opened with `O_NOFOLLOW` and checked before reading (anything else is ignored, logged once by name and never
+  read). An entry is `usable` (the runner reads a token from it) or `ignored`, and nothing else: the runner keeps no
+  block, no deferral and no exhaustion of an entry. An order with `source: file` names the file; the runner checks
+  that the session's organization may use the operator's files - granted in the verified platform log
+  (`org_operator_subscriptions`, ADR-079; without such an entry: listed in `OPERATOR_SUBSCRIPTION_ORGS`) - and that
+  the file is its own and readable. The access is reported as `claude_subscription` (`session_transition`, web); only
+  the runner log and the textfile metrics show the file.
+- **Further subscriptions** (KOR-69, ADR-090 §3, ADR-788): the entries `sub-<record ID>` of `subscriptions.shared`.
+  Only the records an access order of this device names are fetched and opened; a listed record nobody is ordered
+  onto is never opened. The ordered record is used only when its row's `orgs` names an organization the session is
+  served for (its own; for the hosted orchestrator one of its owner, `model.hosted.served_for`) and the record's
+  **sealed** `use` allows it as well (`orgs` names it, or `pool` while the owner holds the platform role `operator`
+  and the organization may use the operator's files); a record without a token or a use, one that does not verify and
+  one whose token expired are refused (`access_refused`). A session whose entry is no longer released for its
+  organization on this device (also when the device lost the owner's key eligibility, so its row is gone) never
+  keeps its token: the access is withdrawn at once (ADR-788 §4), and what the session runs on next is the hub's
+  order; a list holding a row the runner cannot read is no complete projection and neither ends nor revokes an entry
+  it does not name. Without `OPERATOR_SUBSCRIPTION_DIR` the pool holds the further subscriptions alone; metrics,
+  `doctor` and `operator_quota` show the token files only.
+- **Model** (`model.selection.choose_model`): the `model_id_pref` of the session's entry (the task's model, else the
+  owner's `model_id`) if the catalog allows it for the ordered access kind, else the catalog default (`platform`:
+  `deepseek/deepseek-v4.1-flash-1017`; API key/subscription: Claude Code default, no `--model`). A required model
+  (the task's, `model_required`, or a subagent's own, §10.7) is never replaced by the default: an ordered access
+  whose catalog does not serve it is refused by the check (`model_not_served`). Access kind and model are reported
+  in `session_transition`.
+- **A removed own record** (§2.6): when the owner removed the record a session runs on, the runner withdraws its
+  token from the gateway at once, before any order of the hub arrives. This is a security property of the device and
+  no choice: the runner never picks a replacement. What the session runs on next is the hub's order (§10.7).
 
 ### 10.2 Gateway (`/model/…` in `agent-guest-api`)
 
@@ -2218,12 +2219,13 @@ settings and the task's consent (§10.7, ADR-081).
 - Operator subscription (ADR-052): the session is bound to its token file (`runner.operator_binding`), not to a value.
   The gateway runs in the guest and cannot read the file, so the runner provisions the file's current content again
   whenever the file's identity (device, inode, mtime, size) changes (daemon task `operator_subscriptions`, every 2 s,
-  and the reconcile step `model`); a token replaced in the file never ends the session. The upstream status of the
-  gateway's `usage` records feeds the pool: `401`/`403` for the content the session holds block the file until it
-  changes and move the session to another usable file at its next renewal (none: it keeps its token; refusals within
-  60 s after the gateway got a token are ignored, one session blocks at most one file per 10 min); `429` defers the
-  file for 300 s for new sessions only (the record carries no `retry-after`); running sessions stay on it until an
-  exhaustion is confirmed (§10.7). Blocks and confirmed exhaustions survive a restart (`runner.access_limit`).
+  and the reconcile step `model`); a token replaced in the file never ends the session. The binding records what was
+  carried out (the session's usage names the subscription that served it); nothing is decided with it. The upstream
+  status of the gateway's `usage` records feeds no pool: `401`, `403`, `429`, `402` and a model not in the plan go
+  to the hub as `access_observation` (§10.1), and the hub blocks, defers and marks the access used up
+  (`hub.access_limit`: the 60 s grace after a provisioning, one session against at most one subscription per 10 min,
+  the deferral of 300 s for new placements only; ADR-818 §6). The runner moves no session to another file; the
+  session's next order does.
 - No credential (it is memory only in `agent-guest-api`; a restart loses it): journal `guest.error
   credential_missing` and hold the request without a model slot, polling every 0.2 s, until the runner provisions
   again (it ignores reports within 10 s of its last provisioning), at most 22 s and only while the session is active;
@@ -2355,104 +2357,82 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 
 ### 10.7 Fallback, exhaustion and waits (ADR-081 sections 1–5)
 
-- **Cost classes.** `own`: the owner's subscription or API key; `dfx`: an operator subscription or `platform`
-  (OpenRouter, also the per-device key of §10.9). Inside a class the runner falls back by itself; from `own` to `dfx`
-  only when the owner's `fallback.own_to_dfx` (default off) or the task's `model_consent` allows it. From the operator
-  pool to `platform` only with `fallback.operator_to_platform` (default on). Both settings come with every session of
-  the owner in `GET /v1/device/state` (`sessions[].fallback`, `sessions[].model_consent`); an older hub that sends
-  neither means the defaults. An explicit `api_key` or `platform` preference has no fallback. A session the desired
-  state does not list yet – a subagent starts right after its `subagent.request`, before the hub names it in
-  `sessions` – takes the owner's preference, `fallback` and `model_consent` from its parent's entry, else from an entry
-  of the same task and owner (HOT-31): a subagent and a resumed session cross to `dfx` exactly when their main session
-  does, and never start on an access known to be used up while another allowed one is free.
-- **Required model** (HOT-31, ADR-641 §2). `sessions[].model_required` (optional, default false; anything but a
-  boolean fails the step) marks `model_id_pref` as the model chosen for the task: the session takes only the steps
-  whose catalog allows it, never another model; no step that serves it fails a main session
-  `model_access_unavailable`, a used-up one is a wait. A session not listed yet takes the task's model of the entry
-  it takes its preference from. A subagent's own `model_id` is required the same way.
-- **Exhaustion** (subscriptions only; access key `own:<owner_id>` or `operator:<file name>`). Trigger: a gateway
-  `usage` record with status `429`. Readable quota: the runner reads the usage endpoint with the same token at once
-  (at most once per access per 60 s); exhausted when `five_hour` or `seven_day` reports `used_percent >= 100` with
-  `resets_at` in the future, until the latest such `resets_at` (`weekly:<model>` does not count for the access as a
-  whole). A session with a required model also counts the week of that model's family (ADR-641 §6): an own
-  subscription or operator file whose latest reading shows a `weekly:<name>` window naming the family word
-  (`fable`, `opus`, `sonnet`, `haiku`) that the model ID names too at `used_percent >= 100` with `resets_at` in the
-  future - or without a known `resets_at`: then released at the reading's `fetched_at` plus `PROBE_S` (900 s), the
-  time the runner uses for an unknown release, and a newer reading that still shows it used up blocks again from its
-  own `fetched_at` - is skipped for that model - nothing is marked - and the latest such release is its release time
-  in the wait (a used-up file: the later of both). A running session on such an access (a required model: the task's
-  or a subagent's own) is handled as on a used-up access (Order, Wait and §10.7 steps of `model_fallback`: another
-  operator file with that week left by its renewal, else moved, paused or waiting until that release), because
-  Claude Code would change the model itself. Sessions without a required model count the whole windows only. A read the endpoint
-  does not answer (another status, its own `429` too, a malformed document, a transport error) is repeated by the step
-  `model_fallback` until it is answered or 900 s passed since the first unanswered read; every read keeps the wait the
-  endpoint demands (after its own `429` `max(Retry-After, 300 s)` as in §10.6, else 60 s). Not readable, or
-  below 100 %: 3 `429` records within 300 s without a success in between mark it until `now + 900 s`; a single `429`
-  marks nothing. The quota polls (§10.6, §10.8) mark and release with the same rule. Stored in
-  `runner.access_limit` (access key, `until`, `readable`, `limited_at`; the `401`/`403` block of an operator file with
-  the file's identity), read at start; a row whose `until` passed is released. A `402` of a `platform` session on an
-  org device marks `dfxkey:<device_id>` for 120 s, again at each further `402`; while the issuer's room of the day is
-  used up (below, **Measuring**) its limit stays until 00:00 UTC.
-- **Order** (`model.access.resolve`): the preference's steps, exhausted accesses skipped; the operator pool picks the
-  file with the lowest estimated load first - the known `used_percent` of its fullest window plus 10 points per session
-  bound since that reading and 2 points per older bound session; a file without a reading starts from the mean of the
-  known ones and counts 10 points per session bound to it (ADR-081 §3) -, then fewest bound sessions, unused
-  longest, name. Deterministic: stored limits, latest snapshots, bindings and settings only.
-- **The hosted orchestrator** (ADR-320, change of 2026-12-04; `model.hosted`): a main session whose effective profile
-  is the built-in `orchestrator` in the private organization of its owner (the owner its only active user member,
-  `orgs.book.private_refusal`) has one
-  step only - the operator pool for the first organization of the verified logs where the owner is an active user
-  member and the pool serves it; never the owner's own subscription or API key and never `platform`. The renewal and
-  the used-up check judge its binding for that organization (`hosted.org_for`). Without such an organization the
-  session walks the preference's steps like every other.
-- **Wait.** No allowed access left: `until` = the earliest release of the skipped accesses (an own credential that
-  cannot be used right now: `now + 300 s`), `choice` = a `dfx` access would be available but the crossing rule bars it
-  (never while the organization's credit is exhausted). Without any release time (only blocked files): `failed`
-  `model_access_unavailable` as before. A new main session starts on the access with the earliest release and is
-  suspended before its first prompt; a new subagent session fails with `model_quota_exhausted`.
-- **Wait reports.** Every wait of a session – a new main session waiting in its start chain as well as a later change
-  of a pause (a new release time, `dfx_choice` set or cleared, the end of the wait with `wait_until: null`) – is sent
-  as the outbox item `session_wait {session_id, wait_until: time|null, dfx_choice, at}` (only to a hub with
-  `model_fallback.api >= 1`); the hub keeps the newest report by `at`, only from the device the session runs on, and
-  derives the task's `quota_wait` / `quota_choice` from it.
+**Decided by the hub** (KONZEPT [E-69](../KONZEPT.md#e-69),
+[ADR-818](../adr/818-the-hub-chooses-the-subscription-of-a-session.md) §2, §3, §6): the cost classes and the
+crossing rules, the required model's access, the exhaustion of an access, the order, the hosted orchestrator's
+organization, the waits and the moves of running sessions. The rules and their values are those of ADR-081 §1 to §5,
+unchanged, and are specified with the hub (`agent_hub.models.access`, `models.limits`, `models.moves`,
+`models.occasions`; 03-api.md `sessions[].access`, `access_observation`, `access_refused`). This section describes
+what the runner does: it carries the order out and reports facts.
+
+- **Cost classes, order, required model, hosted orchestrator.** Not on the runner. `sessions[].fallback` and
+  `sessions[].model_consent` are inputs of the hub's decision; the runner reads neither. A session the device state
+  does not list yet - a subagent starts right after its `subagent.request` - starts on the order the registration
+  answer named for it (`child_access`) and on nothing else: no entry of its parent or of its task stands in for a
+  decision (the former stand-ins of HOT-31 ended). `sessions[].model_required` (optional, default false; anything
+  but a boolean fails the step) marks `model_id_pref` as the model chosen for the task: the runner never replaces
+  it, and its check refuses an ordered access whose catalog does not serve it (`model_not_served`). A subagent's own
+  `model_id` is required the same way; the registration names it to the hub (`child_model`).
+- **Exhaustion and limits.** The runner keeps none. A gateway `usage` record with status `401`, `403`, `429` or
+  `402`, or with `refusal: "model_not_in_plan"`, goes to the hub as the outbox item `access_observation {session_id,
+  seq, status, at}` (`model.orders.observed`; with `model_not_in_plan` also `model`); the quota polls (§10.6, §10.8)
+  send their readings. The streak of 3 `429` within 300 s, the mark of 900 s, the block after `401`/`403`, the
+  deferral of 300 s, the 60 s grace after a provisioning, the week of a required model's family (ADR-641 §6), the
+  6 h of a refused model and the 120 s of a `402` of a per-device DFX key are applied by the hub (`hub.access_limit`,
+  ADR-818 §6). The runner makes no read of the usage endpoint to confirm a `429` any more and marks nothing; the
+  table `runner.access_limit` is neither read nor written (02-data-model.md).
+- **Wait.** An order with `wait {until, dfx_choice}`: a new main session starts on the access the order names and is
+  suspended before its first prompt (`runner.model_pause`, kind `wait`, with the hub's `until` and `dfx_choice`); a
+  new subagent session fails with `model_quota_exhausted`; an order without an access fails the session with the
+  hub's reason (`model_access_unavailable`). The hub wrote the wait of the session with its order
+  (`hub.session.wait_until`, `dfx_choice`, `wait_at`); the runner sends no `session_wait` for a model wait (the item
+  stays for the wait on GitHub quota, cause `github_quota`).
 - **Running sessions** (reconcile step `model_fallback`, after `billing`, on every desired state and every 5 s; one
-  run at a time per daemon – a run that starts while another is still working waits for it, so two runs never pause,
-  move or resume the same session concurrently): an
-  exhausted operator file is replaced in place by another file of the pool (gateway renewal); a change of the model
-  kind pauses the session like a credit pause (`runner.model_pause`, interrupt, suspend under the deliverer's lock)
-  and resumes it at once on the newly resolved access; with nothing allowed the session is `suspended` with
-  `error_code` `model_quota_exhausted`, `wait_until` and `dfx_choice` (sent only to a hub with
-  `model_fallback.api >= 1`). The pause ends by itself at `until`, at an earlier release, or when the setting or the
-  consent allows a `dfx` access; the session then receives one fixed continuation sentence ("The platform switched
-  this session's model access from <from> to <to> because <from> is used up until <time>. Continue the interrupted
-  work." or "The model quota is available again. Continue the interrupted work."). A running main session whose own
-  record (subscription or API key) is deleted is withdrawn (§2.6) but, when another access is allowed now (without an
-  own credential the owner is no longer `own`), moved the same way instead of failing (a `switch` pause without
-  `until`; "The platform switched this session's model access from <from> to <to> because <from> was removed. Continue
-  the interrupted work."; audit cause `unusable`; ADR-081 §4 point 9). A subagent session is moved in
-  place but never paused; without another file its turn ends on the provider's refusal and is continued once its
-  access is free again (model rate limit, below). A running session is never moved back; a credit pause comes
-  first. Every switch writes the outbox audit `session.model_switched` `{from_access, to_access, from_model, to_model,
-  cause: exhausted|unusable|released|renewed, until}`; the access values are `subscription`, `operator` (an operator
-  subscription), `api_key` and `platform`. The hub tells the task's owner with the notification `model.switched`
-  (`ref` = `<from>:<to>:<until or empty>`), except for the cause `renewed`.
+  run at a time per daemon – a run that starts while another is still working waits for it, so two runs never pause
+  or resume the same session concurrently). The occasion to act is the session's access order:
+  a new order of the kind the session runs on is provisioned in place by the gateway renewal
+  (`model.gateways.ordered_target`: another subscription of the organization, or the owner's record after one; the
+  model stays); an order of another kind pauses the session like a credit pause (`runner.model_pause`, kind
+  `switch`; interrupt, suspend under the deliverer's lock) and resumes it at once on the ordered access after the
+  runner's check; an order with a wait suspends it with `error_code` `model_quota_exhausted` and the hub's
+  `wait_until` and `dfx_choice` in its transition (sent only to a hub with `model_fallback.api >= 1`); an order
+  without an access, and an ordered access the check refuses (`access_refused`), are withdrawn at once. The pause
+  ends when the order names an access without a wait; the runner computes no release time of its own. A session that
+  was interrupted then receives one fixed continuation sentence, rendered from the order's `cause.former` and nothing
+  else: "The platform switched this session's model access from <from> to <to> because <from> is used up until
+  <time>. Continue the interrupted work." (`why: exhausted`, the hub's release time), "… because <from> was removed.
+  Continue the interrupted work." (`why: removed`), "The platform switched this session's model access from <from>
+  to <to>. Continue the interrupted work." for any other cause, or "The model quota is available again. Continue the
+  interrupted work." when it continues on the access it ran on. A
+  subagent session is never paused: an order of the same kind is provisioned in place, and without one its turn ends
+  on the provider's refusal and is continued once its order waits no more (model rate limit, below). A session
+  without an order - a hub that sends none, or a session the device state does not list - is left as it is. A credit
+  pause comes first. The audit `session.model_switched` and the notification `model.switched` of the task's owner are
+  written by the hub with its order (`agent_hub.models.moves`); the runner writes neither.
+- **A removed own record** (§2.6, ADR-081 §4 point 9). The runner withdraws the token of a record its owner removed
+  from the gateway at once (the cache listener, and the renewal for a purge it missed): a removed credential is
+  never kept, whatever the hub's order says at that moment. It picks no replacement. A running main session
+  (`working`, `idle`) whose order names an access is paused (`switch`) and resumed on the ordered access after the
+  runner's check - while the order still names the removed record, the check refuses it (`access_refused`) and the
+  resume waits for the hub's next order; an order with a wait gives a `wait` pause. Without an order, with an order
+  without an access, for a subagent and for a session that is still starting the session fails with
+  `model_access_unavailable`.
 - **Model rate limit** (FIX-02, `model.retry`, in the same daemon task): a session (main session or subagent) whose
   turn Claude Code ended with `StopFailure` `rate_limit`, `overloaded` or `server_error` (guest `session.state idle`
   `stop_error`) is continued by the platform after 60 s, 180 s and 600 s - at most three continuations until a turn
-  ends normally; a `rate_limit` then every 15 minutes (`limits.PROBE_S`, the time for an unknown release) for up to 8 days, the
-  longest limit of a subscription -
+  ends normally; a `rate_limit` then every 15 minutes (`limits.PROBE_S`, the time for a release the runner does not
+  know) for up to 8 days, the longest limit of a subscription -
   with the sentence "The model provider refused the last request for a while (rate limit or overload), so your last
   turn ended early. Continue the interrupted work where you stopped." and the platform's sender line
-  (`runner.turn_retry`). A person's waiting prompt or an ended session drops it; while a credit or model pause holds
-  the session it stays due. A model pause counts the idle session as interrupted, so it continues the turn with its
-  own sentence at the release (and marks the retry handed over, so the turn is not continued twice; the same after a
-  renewal sentence); after a credit pause the retry continues the session itself. The wait shows in the task list
-  through the model pause's `session_wait` (its release time); the retry itself reports nothing to the hub, because
-  there a `wait_until` means the session holds its prompts. A subagent's turn ended this way stays its instruction's
-  turn (no `agent_exited`, no ping; the continuation bounds nothing); instead of the subagent being stopped, its
-  continuation waits while its access is used up - until the release, following a release that moves, and due at once
-  when the access is free again earlier (an earlier release, another file of the pool; `retry.align` at every run of
-  the model fallback) -, and when the platform gives up the turn ends and the subagent fails as before. The
+  (`runner.turn_retry`). It continues on the same access and ranks nothing (ADR-818 §6). A person's waiting prompt or
+  an ended session drops it; while a credit or model pause holds the session it stays due. A model pause counts the
+  idle session as interrupted, so it continues the turn with its own sentence when the pause ends (and marks the
+  retry handed over, so the turn is not continued twice; the same after a renewal sentence); after a credit pause the
+  retry continues the session itself. The retry itself reports nothing to the hub. A subagent's turn ended this way
+  stays its instruction's turn (no `agent_exited`, no ping; the continuation bounds nothing); instead of the subagent
+  being stopped, its continuation waits while its order waits - not before the hub's `until`, and at its own backoff
+  time again once the order waits no more (`retry.align` at every run of the step) -, and when the platform gives up
+  the turn ends and the subagent fails as before. The
   continuation acts for the person of the turn it continues like the other continuations below: it takes the
   session's `turn_actor` when it is handed over (`credentials.acting.turn_actor`) and is stored with that person
   (`runner.platform_prompt`, cause `retry`), so that turn keeps its person; its GitHub steps still act only with
@@ -2476,46 +2456,48 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   check (null: none);
   `continuation_id` is the ID of the continuation prompt (HOT-41: no audit detail key names a prompt).
 - **Refused access** (HOT-26, ADR-092 §5, `model/revocation.py`). A gateway `usage` record with status `401` of a main
-  session on a `subscription` access (own or operator pool) marks the session refused – in the daemon's memory: time,
-  provisioning stamp, access label, never a token; log `runner.model access_refused session_id=… access=…` – and holds
-  its prompts from that record on (`billing.pause.deferred`). A `2xx` of the session ends the mark
-  (`access_answered`). The step `model_fallback` carries the mark on: while the turn runs nothing happens; once the
-  session is `idle` and its credit allows it, the run renews the provisioning (`model.gateways.refresh`: the renewed
-  record or file of the same subscription, else – a file refused after the 60 s grace is blocked – another usable file
-  of the pool) and, when a valid access is there (a stamp other than the refused one, or a provisioning at most 60 s
-  before the refusal), registers the sentence "The platform renewed this session's model access; the last request was
-  refused with the former access. Continue the interrupted work." (prompt ID stable per refusal and try; log
-  `model_continued … cause=renewed`); the held prompts follow. Towards a hub with `model_fallback.api >= 2` it writes
-  the outbox audit `session.model_switched` with `cause: renewed`, `until: null` and the session's model on both
-  sides. Given up (`access_renewal_given_up reason=tries|no_access`, the error stays visible and the prompts are
-  delivered) after 3 continuations without a successful answer or without a valid access within 300 s; the marks of
-  ended sessions are dropped. A shared subscription whose token expired or was refused is fetched from the hub before
-  the pool uses it again (at most every 60 s; while the hub has nothing newer an expired entry is no entry), and the
-  guest removes Claude Code's own login file `home/.claude/.credentials.json` at every create, resume and restore, so
-  neither a missed hint nor a kept sandbox brings an old token back (ADR-092 §5). A restart of the daemon drops the
-  marks (the session stays as it is). Subagent sessions
-  and `api_key`/`platform` sessions are not marked. No `runner.model_pause` row, no suspension.
+  session on a `subscription` access goes to the hub as an observation (above), and the runner notes the session as
+  refused – in the daemon's memory: time, provisioning stamp, access label, never a token; log `runner.model
+  access_refused session_id=… access=…` – and holds its prompts from that record on (`billing.pause.deferred`). A
+  `2xx` of the session ends the note (`access_answered`). **The hub decides what the session runs on** (ADR-818 §6):
+  it keeps the order (the owner's own subscription whose record is being renewed) or sends another one. When the
+  order names another access, a wait or none, nothing is renewed in place: the note is settled
+  (`access_renewal_given_up reason=ordered`) and the order carried out as for any session. While the order stays, the
+  runner executes it without a person: once the session is `idle` and its credit allows it, the run renews the
+  provisioning (`model.gateways.refresh`: the renewed record or file of the ordered access, never another one) and,
+  when a valid access is there (a stamp other than the refused one, or a provisioning at most 60 s before the
+  refusal), registers the sentence "The platform renewed this session's model access; the last request was refused
+  with the former access. Continue the interrupted work." (prompt ID stable per refusal and try; log
+  `model_continued … cause=renewed`); the held prompts follow. The audit rows `session.model_switched` of the causes
+  `renewed` and `model_unavailable` are the hub's. Given up (`access_renewal_given_up reason=tries|no_access`, the
+  error stays visible and the prompts are delivered) after 3 continuations without a successful answer or without a
+  valid access within 300 s; the notes of ended sessions are dropped. A shared subscription whose token expired or
+  was refused is fetched from the hub before an order for it is carried out again (at most every 60 s; while the hub
+  has nothing newer the check refuses the order, `token_expired`), and the guest removes Claude Code's own login
+  file `home/.claude/.credentials.json` at every create, resume and restore, so neither a missed hint nor a kept
+  sandbox brings an old token back (ADR-092 §5). A restart of the daemon drops the notes (the session stays as it
+  is). Subagent sessions and `api_key`/`platform` sessions are not noted. No `runner.model_pause` row, no suspension.
 - **Model not in the plan** (HOT-26, ADR-081 §4 point 8). A `usage` record with `refusal: "model_not_in_plan"` (any
-  status, typically `429`) is neither a deferral of an operator file nor part of an exhaustion streak. The runner
-  remembers the refusal for the access key, the model and the identity of the refused content for 6 h
-  (`model.limits.Limits.refuses`, memory; log `runner.model model_refused session_id=… access=… model=…`). The pool's
-  choice (`Pool.choose`, `pick`, `peek`, `used_up`, the used-up check of a running session, the renewal of a bound
-  session) leaves such a file out for that model; it still serves other models. A refusal of the session's own model
-  also marks the session refused (prompts held). Once it is `idle` and its credit allows it, the run renews its
-  provisioning: a file that serves the model (the most room first) → the session is continued with "The platform
-  moved this session to a subscription that serves <model>; …" and the audit cause `renewed`. Without one the
-  session keeps its model (never another model) and waits; the wait is told once (log `model_access_wait`, audit
-  `session.model_switched` with `cause: model_unavailable`, the model on both sides, `until: null`) and ends when a
-  file that serves the model is usable, or when the refusal's 6 h passed (the access is tried again). No tries limit
-  and no 300 s limit for this cause. An own subscription that refuses the model waits the same way.
+  status, typically `429`) goes to the hub as the observation `model_not_in_plan` with the refused model; the hub
+  keeps for 6 h that the access does not cover the model (`hub.access_limit`) and decides. The runner remembers no
+  access as not covering a model and picks no other one (log `runner.model model_refused session_id=… access=…
+  model=…`). A refusal of the session's own model notes the session as refused (prompts held). When its next order
+  names another subscription of the organization, the renewal provisions it in place and the session is continued
+  with "The platform moved this session to a subscription that serves <model>; …". When the order waits (no
+  subscription covers the model) or names another access kind, the order is carried out as above. The session keeps
+  its model throughout (never another model). Without either within 300 s the refusal is given up as above.
 
 ### 10.8 Quotas of the operator's subscriptions (ADR-081 section 6)
 
 - A platform device with `OPERATOR_SUBSCRIPTION_DIR` polls the usage endpoint with every usable file's token every
-  900 s and at a confirmation (§10.7), parsed like §10.6. It sends the outbox item `operator_quota {at, subscriptions:
-  [{name, state: usable|exhausted|blocked|deferred|ignored, readable, windows, limited_at, until, fetched_at}]}` – the
+  900 s (a renewed file at once), parsed like §10.6. It sends the outbox item `operator_quota {at, subscriptions:
+  [{name, state, readable, windows, limited_at, until, fetched_at}]}` – the
   complete snapshot of the device, at most every 60 s and only when something changed; file names only, never a
-  token. The own subscription's `quota` item carries the latest observed limit `limited: {at, until, readable}`.
+  token. The runner measures and reports; it keeps no limit (ADR-818 §10): it sends `state` `usable` (it reads a
+  token from the file) or `ignored` only, `limited_at` and `until` are always null, and the own subscription's
+  `quota` item carries no `limited` any more. The hub derives the state of a subscription from the windows and from
+  its own limits (`hub.access_limit`). The other values of the contract (`exhausted`, `blocked`, `deferred`,
+  `limited`) stay accepted from a runner before ADR-818 (roll-out, ADR-818 §7: an old runner towards a new hub).
 - Accepted: the file names (labels) of the operator's subscriptions are shown to the members of every organization
   granted the operator's subscriptions; the operator names the files accordingly (no personal data in a file name).
 - The hub keeps the newest snapshot per device and serves `GET /v1/orgs/{org}/quotas` (03-api.md §4.3): the web shows
