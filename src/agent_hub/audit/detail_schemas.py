@@ -2094,6 +2094,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "context_unavailable",
                         "version_incompatible",
                         "restore_failed",
+                        "model_family_changed",
                     ],
                 }
             ]
@@ -2177,6 +2178,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "local_session_removed",
                         "device_short",
                         "skills_unavailable",
+                        "model_not_allowed",
                     ],
                 }
             ],
@@ -2299,6 +2301,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "local_session_removed",
                         "device_short",
                         "skills_unavailable",
+                        "model_not_allowed",
                     ],
                 }
             ],
@@ -2347,6 +2350,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "local_session_removed",
                         "device_short",
                         "skills_unavailable",
+                        "model_not_allowed",
                     ],
                 }
             ],

@@ -1696,22 +1696,11 @@ null only for such a session resolved before the label was stored. Deltas of dif
   `suspended`. Next prompt → `resuming` → start with `--resume <claude_session_id>` → deliver. When the workgroup's
   VM is no longer the session's VM (deleted, replaced, another VM), the session moves to it and is restored from its
   newest checkpoint (§6.6) instead of failing `vm_start_failed`.
-- Task's model changed (ADR-641 §3): a main session whose entry requires a model (`model_required`) other than the one
-  it runs on is suspended as above at once, without waiting for `SESSION_IDLE_SECONDS`, with the same exceptions (an
-  open prompt, the main orchestrator's session, an attached terminal); a prompt that reaches it `idle` first suspends
-  and then resumes it. The resume takes the new model (`--resume` with the new `--model`, the same conversation). A
-  `working` session finishes its turn on its model; a suspend the guest refused is not repeated at once for the same
-  model while the session stays idle (the prompt goes to it on its model; the idle rule applies), while one that did not
-  reach the guest (its VM does not run, or the guest did not answer) is tried again by the idle rule's next round or
-  the next prompt. A cleared task
-  model (back to the person's default, not required) applies from the next turn the same way: only when the session's
-  last resolution on this daemon was made with a required model (the task's) and its entry is no longer required, and
-  the session's access kind would resolve the person's default to another model than it runs (the catalog's choice
-  for that kind, the operator pool as `subscription`, Claude Code's default without `--model` included); the resume
-  stores exactly that model, so it never repeats. A changed personal default (`PUT /v1/me/settings`: the entry's
-  preference changes, never required) never switches a running session; it applies at the session's next start or
-  resume. A session whose last resolution this daemon does not know (resolved before a restart) keeps its model until
-  its next resume. The runner announces `task.model` (`Agent-Features`): it reads `model_required` and runs a
+- Task's model changed (ADR-791, superseding ADR-641 §3): a session never changes its model. A changed or cleared
+  task model, like a changed personal default, neither suspends a session early nor switches it before a prompt; the
+  resume after the idle rule's suspend runs the model the session is bound to (§10.1). The new model serves the task's
+  next main session. A suspend the guest refused counts the idle time again; one that did not reach the guest (its VM
+  does not run, or the guest did not answer) is tried again by the idle rule's next round. The runner announces `task.model` (`Agent-Features`): it reads `model_required` and runs a
   task's model as a required model (ADR-641).
 - Prompts of the platform (PROMPT-UNDELIVERED): the branch keeper (`github.keeper`) never resumes a session or hands
   over its notice while a prompt of a person waits for it - routed, or stored for the task and still on its way
@@ -1859,7 +1848,9 @@ null only for such a session resolved before the label was stored. Deltas of dif
   (`context_incomplete`): never sealed at the export, `context_invalid` (emergency path) at a restore. Audit
   `session.context_restored {object_id, workspace, stale}` once the guest reports `agent_starting`;
   otherwise `RESTART_LINE` and audit `session.context_fallback {reason}` (`context_missing`, `context_invalid`,
-  `context_unavailable`, `version_incompatible`, `restore_failed`). A start from a checkpoint that failed
+  `context_unavailable`, `version_incompatible`, `restore_failed`, `model_family_changed`: `context_refused` with the
+  reason `model_family`, ADR-791 - no checkpoint the hub holds and no cached one of a crossed session or of the other
+  family; a newer cached checkpoint of a healthy source is restored, as after a failed start). A start from a checkpoint that failed
   (`agent_start_failed` or `sandbox_failed` before the restored agent ran - also when the guest refused the request
   itself, which writes no journal record) marks the checkpoint: the next start of the task on this device goes without
   it (`restore_failed`, with the line to check out the task's branch and the web's sentence at the task), and after two
@@ -2168,6 +2159,32 @@ default: only the kinds whose catalog allows it are tried. Chosen kind and model
 subscriptions are skipped and the crossing from the owner's own access to DFX access follows the owner's fallback
 settings and the task's consent (§10.7, ADR-081).
 
+**One model and provider family per session** (ADR-791): the first resolution of a session binds it to the family of
+the access it chose - `claude` (the owner's own subscription and API key, the operator's pool and the shared
+subscriptions) or `openrouter` (`platform`) - and to its model (`runner.session.bound_family`/`bound_model_id`,
+runner migration `0077_session_model_binding`; the hub stores the same from the first transition, `binding` of the
+device state). Every later resolution of the session - a resume, a move after a used-up access, a probe of the
+reconcile step `model_fallback`, a successor after a failure on another device (the hub's `binding`) - walks only the
+kinds of that family (those of the preference, else all of the family in the order of `auto`) and runs the bound model
+as a required model (the family default when none is bound), whatever the preference, the fallback settings or the
+task's consent say. Without an access of its family a session waits like any session on a used-up access (a release
+time) or fails `model_access_unavailable`; DFX access is never the fallback of a session bound to `claude`, and no
+subscription serves a session bound to `openrouter`. A session served across families - a binding to a model of the
+other family (refused at the resolution), a binding of another family than the session's access, or a `400` of its
+gateway for a model of the other family (`model.usage`) - fails `model_not_allowed` and its guest session is stopped,
+also while it is `suspended` (`model.gateways.misbound`, run before every renewal); a model of its own family that
+this device's catalog does not list is a required model without an access, not such a case. A prompt then starts the
+task again in a new session with its own binding: no checkpoint of the crossed session is offered (`context_refused`
+with the reason `model_family`, `agent_hub.contexts.start_failures.conversation`), and the runner starts a new conversation
+at once, reporting the fallback reason `model_family_changed` (`contexts.restore`), unless a newer cached checkpoint of
+a healthy source is there, which it restores as after a failed start. The device that ended the session - every
+failure with `model_not_allowed`, at a renewal, a start or a resume (`sessions.events.fail`) - marks it
+(`runner.session.model_crossed`) and restores no cached checkpoint of it in any case, also when the hub held none of
+them and so refused nothing; the same for a cached checkpoint of a session from before the binding that ran a model
+of the other family than its access. A checkpoint whose
+conversation is of another family than the restoring session's binding (`context.family` of the hub, else the
+family of its session on this device) is not restored either: a new conversation with `model_family_changed`.
+
 ### 10.2 Gateway (`/model/…` in `agent-guest-api`)
 
 - Accepts only the session token (header `Authorization: Bearer` or `x-api-key`), maps to the session's
@@ -2325,8 +2342,15 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   neither means the defaults. An explicit `api_key` or `platform` preference has no fallback. A session the desired
   state does not list yet – a subagent starts right after its `subagent.request`, before the hub names it in
   `sessions` – takes the owner's preference, `fallback` and `model_consent` from its parent's entry, else from an entry
-  of the same task and owner (HOT-31): a subagent and a resumed session cross to `dfx` exactly when their main session
-  does, and never start on an access known to be used up while another allowed one is free.
+  of the same task and owner (HOT-31): a subagent and a resumed session follow the same rules as their main session,
+  and never start on an access known to be used up while another allowed one is free; a subagent that names no model
+  and runs no task's model takes its parent's binding (ADR-791 §2, `subagents.controller.inherited`), so it stays in
+  its parent's family. **Only inside the
+  session's provider family** (ADR-791, §10.1): the crossing rules decide among the accesses of the family a session
+  is bound to - from the owner's own subscription to the organization's pool, both `claude`; a session bound to
+  `claude` is never moved, paused towards or continued on `platform`, and a session bound to `openrouter` never on a
+  subscription. A session's first resolution, which binds it, follows these rules across both families; the DFX choice
+  of a wait (`dfx_choice`) counts only accesses of the session's family.
 - **Required model** (HOT-31, ADR-641 §2). `sessions[].model_required` (optional, default false; anything but a
   boolean fails the step) marks `model_id_pref` as the model chosen for the task: the session takes only the steps
   whose catalog allows it, never another model; no step that serves it fails a main session

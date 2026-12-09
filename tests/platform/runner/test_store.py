@@ -130,6 +130,11 @@ TABLES = {
         # subagent's last accepted prompt
         "resume_reason",
         "prompt_turn",
+        # 0077_session_model_binding (ADR-791): the provider family and model the session is bound to, and whether
+        # this device ended it for being served across families
+        "bound_family",
+        "bound_model_id",
+        "model_crossed",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
     # 0026 (KOR-46, ADR-083) adds via_agent
