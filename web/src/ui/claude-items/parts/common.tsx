@@ -28,8 +28,8 @@ export function useModel(id: string | null): string | null {
   const entry = useStore((state) => (id === null ? undefined : state.tasks.sessions[id]), app.store);
   const bound = binding(entry);
   if (bound !== null) {
-    const model = bound.modelId === null ? t('task.chat.binding.default') : modelName(bound.modelId);
-    return t(`task.chat.binding.${bound.family}`, { model });
+    const model = bound.modelId === null ? t('claude.binding.default') : modelName(bound.modelId);
+    return t(`claude.binding.${bound.family}`, { model });
   }
   const model = entry?.row.model_id ?? null;
   return model === null ? null : modelName(model);
