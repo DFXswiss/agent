@@ -290,6 +290,10 @@
       "group": "credential"
     },
     {
+      "action": "telegram.status",
+      "group": "credential"
+    },
+    {
       "action": "device_request.pending",
       "group": "device_request"
     },
@@ -659,6 +663,10 @@
     },
     {
       "action": "read.me.orchestrator",
+      "group": "read"
+    },
+    {
+      "action": "read.me.telegram",
       "group": "read"
     },
     {
@@ -1103,6 +1111,10 @@
     },
     {
       "action": "session.model_switched",
+      "group": "session"
+    },
+    {
+      "action": "session.skills",
       "group": "session"
     },
     {

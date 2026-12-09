@@ -9,15 +9,17 @@ makes by hand; what is new here:
   with `orchestrator: true` creates the user's hosted orchestrator only while the user has none (`check_new` under the
   user's lock before the insert, `mark` in the same transaction); a second one is `409 orchestrator_unavailable` with
   reason `exists`, whatever the state of the first one's task, also under concurrent requests (the lock serialises the
-  creations of one user). A repetition of the creating request answers it again (`replayed`). The user's other
-  orchestrators (local agents, ADR-432) are not touched. The table of 0053 (`hub.hosted_orchestrator`, one row per
-  user) keeps naming it for the hub code of the previous release during a rollout. Only in the user's private
-  organization (private, founded by the user, the user its only active user member; else `409
-  orchestrator_unavailable` with reason `not_private`), never together with an analysis or as a captured task (`400
-  request_invalid` `/orchestrator`). Closing it is closing its task: its session ends, its agent is revoked
-  (`session_ended`); the task stays the user's hosted orchestrator, and the next prompt reopens it with a new main
-  session (`status` `closed` is `resumable`). Users that got several before ADR-763 keep them all (nothing is closed
-  or deleted automatically); `view` names one of them (`THE_ONE_ORDER`).
+  creations of one user; the unique index on `user_id` of migration 0097_hosted_orchestrator_one_per_user holds it in
+  the database as well, and `mark` answers a row it meets with the same refusal). A repetition of the creating request
+  answers it again (`replayed`). The user's other orchestrators (local agents, ADR-432) are not touched. The table of
+  0053 (`hub.hosted_orchestrator`, one row per user) keeps naming it for the hub code of the previous release during a
+  rollout. Only in the user's private organization (private, founded by the user, the user its only active user
+  member; else `409 orchestrator_unavailable` with reason `not_private`), never together with an analysis or as a
+  captured task (`400 request_invalid` `/orchestrator`). Closing it is closing its task: its session ends, its agent is
+  revoked (`session_ended`); the task stays the user's hosted orchestrator, and the next prompt reopens it with a new
+  main session (`status` `closed` is `resumable`). `hub.hosted_orchestrator_task` holds at most one row per user (no
+  user had more when measured on 2026-12-08, ADR-763 section 2a); a user can still have two through a row only
+  the table of 0053 names (`hosted_rows`), and `view` then names one of them (`THE_ONE_ORDER`).
 - **Its fixed profile**: the task's snapshot is the built-in `orchestrator` (`profiles.model`), set at the creation and
   never changed or cleared afterwards (`locked`: `403 forbidden` with reason `orchestrator`, also for the user's agent;
   the snapshot comes only with this creation, never by a change of a task's profile, and the task's own snapshot
@@ -35,6 +37,9 @@ makes by hand; what is new here:
   as it is and derive nothing themselves, so a suspended session is never shown as starting (2026-12-04: the page said
   "Orchestrator wird gestartet" for two days while the session was paused for model quota). `orchestrators` names it
   once more while its task is not closed, for the web client of ADR-432 section 7 during a rollout.
+- **`newest_main`** and **`newest_main_device`**: the Telegram channel runs in the newest main session of the user's
+  hosted orchestrator - the row of `view` (`orchestrator`) - on its device (`agent_hub.telegram`, the
+  device request `telegram.link`).
 """
 
 from __future__ import annotations
@@ -68,8 +73,24 @@ _ANY = f"SELECT 1 FROM {ROWS} h WHERE h.user_id = %s LIMIT 1"
 
 THE_ONE_ORDER = "(t.state <> 'closed') DESC, h.created_at DESC, h.task_id DESC"
 """Which hosted orchestrator of a user is the one `view` names: the newest whose task is not closed, else the newest.
-A user created after ADR-763 has exactly one, so the order decides only for users that got several before (ADR-763
-section 4: nothing of theirs is closed or deleted automatically; the owner decides what happens to the others)."""
+`hub.hosted_orchestrator_task` holds at most one row per user (unique index of 0097_hosted_orchestrator_one_per_user),
+so the order decides only for a user whose second one is a row only the table of 0053 names (`hosted_rows`; ADR-763
+section 4: nothing is closed or deleted automatically)."""
+
+
+_HOSTED = f" FROM {ROWS} h JOIN hub.task t ON t.id = h.task_id"
+"""The user's hosted orchestrators with their tasks (`h`, `t`), the rows `view` and `newest_main` choose from."""
+_NEWEST_MAIN = (
+    " FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1"
+)
+"""The newest main session of the task `t` (the end of a lateral subquery whose select list the caller names)."""
+_THE_ONE = f" WHERE h.user_id = %s ORDER BY {THE_ONE_ORDER} LIMIT 1"
+"""The one hosted orchestrator of the user `view` names."""
+_NEWEST_MAIN_SQL = (
+    f"SELECT s.id, s.device_id{_HOSTED} LEFT JOIN LATERAL (SELECT s.id, s.device_id{_NEWEST_MAIN}) s ON true{_THE_ONE}"
+)
+"""`newest_main`: the session and device of the row of `view` (`_view_sql`), built from the same parts, without the
+columns only `status` judges."""
 
 
 def _view_sql() -> str:
@@ -82,13 +103,12 @@ def _view_sql() -> str:
         "SELECT t.id, t.org_id, t.wg_id, t.state, h.created_at, h.number, t.state_reason, t.state_at,"
         " s.id, s.state, s.device_id, s.state_reason, s.wait_until, s.since, s.interrupted,"
         " a.id, a.state, a.expires_at, a.last_used_at"
-        f" FROM {ROWS} h JOIN hub.task t ON t.id = h.task_id"
+        f"{_HOSTED}"
         " LEFT JOIN LATERAL (SELECT s.id, s.state, s.device_id, s.state_reason, s.wait_until,"
-        f" COALESCE({SINCE_SQL}, s.created_at) AS since, {INTERRUPTED_SQL} AS interrupted FROM hub.session s"
-        " WHERE s.task_id = t.id AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1) s ON true"
+        f" COALESCE({SINCE_SQL}, s.created_at) AS since, {INTERRUPTED_SQL} AS interrupted{_NEWEST_MAIN}) s ON true"
         " LEFT JOIN LATERAL (SELECT id, state, expires_at, last_used_at FROM hub.agent"
         " WHERE session_id = s.id AND user_id = h.user_id ORDER BY created_at DESC, id DESC LIMIT 1) a ON true"
-        f" WHERE h.user_id = %s ORDER BY {THE_ONE_ORDER} LIMIT 1"
+        f"{_THE_ONE}"
     )
 
 
@@ -110,16 +130,41 @@ def check_new(connection: Connection, user: UUID, wg_id: UUID) -> None:
 def mark(connection: Connection, user: UUID, task_id: UUID, now: datetime) -> None:
     """Record `task_id` as the user's hosted orchestrator (after `check_new`, in the creating transaction, under the
     user's lock; its number is 1, the default name "Orchestrator"); the table of 0053 names it for the previous hub
-    code."""
-    connection.execute(
-        "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, %s, 1)",
+    code. The unique index of `0097_hosted_orchestrator_one_per_user` holds one row per user in the database itself: a
+    row of the user that is there already, whichever path wrote it, is `409 orchestrator_unavailable` with reason
+    `exists`, as in `check_new`, and nothing is written."""
+    stored = connection.execute(
+        "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, %s, 1)"
+        " ON CONFLICT (user_id) DO NOTHING RETURNING task_id",
         (task_id, user, now),
-    )
+    ).fetchone()
+    if stored is None:
+        raise HubError(orchestrator.UNAVAILABLE, detail={"reason": EXISTS})
     connection.execute(
         "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)"
         " ON CONFLICT (user_id) DO UPDATE SET task_id = EXCLUDED.task_id, created_at = EXCLUDED.created_at",
         (user, task_id, now),
     )
+
+
+def newest_main(connection: Connection, user: UUID) -> tuple[UUID, UUID | None] | None:
+    """`(session, device)` of the newest main session of the user's hosted orchestrator (the row of `view`, which
+    `GET /v1/me/orchestrator` names as `orchestrator`, `THE_ONE_ORDER`; the device None before the session has one),
+    None without a hosted orchestrator or without a main session. The Telegram channel runs in
+    that session (its status, `agent_hub.telegram`). It reads only the session and its device (`_NEWEST_MAIN_SQL`, the
+    same parts as `_view_sql`), since every status report of a device asks it."""
+    row = connection.execute(_NEWEST_MAIN_SQL, (user,)).fetchone()
+    if row is None:
+        return None
+    session_id, device = row
+    return None if session_id is None else (cast(UUID, session_id), cast(UUID | None, device))
+
+
+def newest_main_device(connection: Connection, user: UUID) -> UUID | None:
+    """The device of `newest_main`, None without one: the Telegram channel runs there (also the link request
+    `telegram.link`, `agent_hub.requests.store`)."""
+    found = newest_main(connection, user)
+    return None if found is None else found[1]
 
 
 def is_hosted_task(connection: Connection, task_id: UUID) -> bool:

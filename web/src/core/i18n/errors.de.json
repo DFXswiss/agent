@@ -441,8 +441,8 @@
   },
   "model_not_allowed": {
     "title": "Modell nicht erlaubt",
-    "body": "Das gewählte Modell ist für diese Zugangsart nicht erlaubt.",
-    "action": "Wähle unter „KI-Abos › Modellzugang“ ein anderes Modell."
+    "body": "Das Modell ist für diese Zugangsart nicht erlaubt. Eine Session läuft nur bei der Anbieterfamilie, mit der sie gestartet wurde.",
+    "action": "Wähle unter „KI-Abos › Modellzugang“ ein anderes Modell, oder schreibe einen neuen Prompt: die Aufgabe geht in einer neuen Session weiter."
   },
   "model_quota_exhausted": {
     "title": "Modellkontingent erschöpft",
@@ -693,6 +693,11 @@
     "title": "Zu gross",
     "body": "Der Inhalt ist grösser als erlaubt.",
     "action": "Kürze den Inhalt und versuche es noch einmal."
+  },
+  "skills_unavailable": {
+    "title": "Skills der Organisation nicht verfügbar",
+    "body": "Die Skill-Quelle, die ein Admin für diese Organisation genannt hat, ließ sich nicht lesen, festlegen oder prüfen, oder die VM der Workgroup hat einen zu alten Guest; die Session ist nicht ohne die Skills gestartet.",
+    "action": "Bitte einen Admin, die Quelle unter Organisation → Skills der Organisation zu prüfen, und starte den Task dann noch einmal; nennt der Chat guest_outdated, muss die VM der Workgroup zuerst dem neuesten Golden folgen."
   },
   "stalled": {
     "title": "Session hing fest",

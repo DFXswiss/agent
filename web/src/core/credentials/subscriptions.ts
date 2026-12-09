@@ -12,7 +12,9 @@
 //   Most room first, unknown last.
 // - `subscriptionDevices`: the devices that may run the login of a further subscription – those of `connectDevices`
 //   (a fresh organization gets a device first) the hub says can serve it (`can`), in its order, its preferred one
-//   preselected (E-58).
+//   preselected (E-58). `loginDevices`: the same with the cause when none can (`noDeviceCause`: `login_cli_missing`
+//   when a device announced that its login program is missing, `device_outdated` when no device can run it), for
+//   the primary login of the settings and the flows of "My subscriptions".
 // - `startSubscriptionLogin`: `claude.login` with `subscription_id` (a new UUIDv7 for `newSubscriptionId`), `name`,
 //   `note` and, automatic only, `email`; the rest of the flow is the relay of `login.ts` (`sendCode`, `loginProgress`).
 // - `changeSubscription`: an own further subscription opened, changed and sealed again under the newest own `CK`
@@ -44,6 +46,7 @@ import { type Consent, EMAIL_RE, isLabel } from '../requests/bodies';
 import {
   type Capability,
   devicesFor,
+  eligibleDevices,
   type PreparedRequest,
   prepareRequest,
   RequestError,
@@ -342,6 +345,37 @@ export async function subscriptionDevices(context: TasksContext): Promise<{
   const devices = found.devices.filter((item) => item.can.includes(LOGIN));
   const chosen = devices.find((item) => item.device === found.preselected);
   return { devices, preselected: found.preselected, parallel: chosen?.can.includes(PARALLEL) === true };
+}
+
+/** The feature of a device whose login program is missing (`agent_runner.sync.ws.LOGIN_CLI_MISSING`): it serves no
+ *  login (`can` without `subscription_login`). */
+export const LOGIN_CLI_MISSING = 'login.cli_missing';
+
+/** Why no device takes a request of `purpose` (the twin of the agent tool's `devicereq.serving_reason`). */
+export type NoDeviceCause = 'login_cli_missing' | 'device_outdated' | null;
+
+/** Why no online device serves `purpose`, read with `GET /v1/me/devices`: null when a device can serve it (none of them
+ *  is online now) or the user has no device at all; `login_cli_missing` when a device announced `LOGIN_CLI_MISSING`
+ *  (install the login program there); else `device_outdated` (no device can serve it). */
+export async function noDeviceCause(context: RequestsContext, purpose: Capability): Promise<NoDeviceCause> {
+  const listed = await eligibleDevices(context);
+  if (listed.length === 0 || listed.some((item) => item.can.includes(purpose))) return null;
+  return listed.some((item) => item.features?.includes(LOGIN_CLI_MISSING) === true)
+    ? 'login_cli_missing'
+    : 'device_outdated';
+}
+
+/** The devices that may run a login (`subscriptionDevices`: never a device whose login program is missing; the agent
+ *  tool chooses alike) and, when none is preselected, why (`noDeviceCause`; read only then). The primary login of
+ *  "Connect Claude subscription" and the login of a further subscription use it. */
+export async function loginDevices(context: TasksContext): Promise<{
+  readonly devices: readonly DeviceChoice[];
+  readonly preselected: string | null;
+  readonly parallel: boolean;
+  readonly cause: NoDeviceCause;
+}> {
+  const found = await subscriptionDevices(context);
+  return { ...found, cause: found.preselected === null ? await noDeviceCause(context, LOGIN) : null };
 }
 
 /** Whether an online eligible device runs logins side by side (KOR-73: the hub prefers one for that purpose), read

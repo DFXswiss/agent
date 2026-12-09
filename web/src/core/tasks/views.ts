@@ -36,7 +36,7 @@ export const VIEW_NAME_MAX = 100;
 export const SEARCH_MAX = 200;
 /** The order of a view without one of its own: the latest activity first (the hub's default order). */
 export const DEFAULT_SORT: TableSort = { column: 'activity', direction: 'desc' };
-export const VIEW_MODES = ['list', 'table'] as const;
+export const VIEW_MODES = ['list', 'table', 'board'] as const;
 export type ViewMode = (typeof VIEW_MODES)[number];
 
 /** The dashboard's filters as a view keeps them ("" and [] = any). */
@@ -292,7 +292,7 @@ export function parseView(body: unknown): ViewBody | null {
   return {
     name: body.name,
     shared: body.shared === true,
-    mode: body.mode === 'table' ? 'table' : 'list',
+    mode: body.mode === 'table' || body.mode === 'board' ? body.mode : 'list',
     filters: parseFilters(body.filters),
     columns: texts(body.columns).filter(isColumn),
     sort: parseSort(body.sort),

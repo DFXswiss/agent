@@ -38,7 +38,17 @@ the general record of ADR-344 that the endpoints from before address; the audit 
 A company `github` record may hold a GitHub App (ADR-681): its public part, App ID and slug, is kept in `github_app`
 with the version that names it (removed by a version without it, gone with the record) and shown in the metadata.
 
-`delete_record` removes the row (hard delete: nothing of the record remains; the audit keeps kind and version). `rotate`
+**Telegram bot.** A write of the user's `telegram_bot` record names the bot's numeric ID (`bot_id`, the prefix of the
+sealed token) in plaintext; it is required for this kind and refused for every other kind (`request_invalid`, pointer
+`/bot_id`). `put_record` keeps it in the mirror `hub.telegram_bot_use` in the record's transaction
+(`agent_hub.telegram.store.mirror`: one bot per user and one user per claimed bot, `409 id_conflict` with reason
+`bot_in_use`; another bot marks the old mirror row `removed_at` and inserts a new one; a new version of the same bot
+sets its state `unchecked` again, audited as `telegram.status` by the writer); a repeat of the stored bytes
+under another `bot_id` is `request_invalid` (pointer `/bot_id`).
+
+`delete_record` removes the credential row by the existing path (a hard delete: the audit keeps kind and version); the
+mirror row of a `telegram_bot` record stays, marked `removed_at` and unclaimed (`telegram.store.remove`: the hub never
+deletes that row, E-66). `rotate`
 applies a `CK` rotation atomically: the new epoch (current + 1, else `409 version_conflict`), its wraps (W3 of
 `agent_hub.wraps.rules`, including the owner's self-wrap) and every stored record re-encrypted under the new epoch by
 the owner (same IDs and kinds, `version` + 1; a missing, extra or stale record is `409 version_conflict`). The rotation
@@ -67,6 +77,7 @@ from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import ERROR_STATUSES, HubError
+from agent_hub.telegram import store as telegram
 from agent_hub.wraps.rules import cred_epoch, org_cred_readers, store_wraps
 
 Connection = psycopg.Connection[Any]
@@ -76,6 +87,7 @@ GITHUB = "github"
 SUBSCRIPTION = "claude_subscription"
 MAILBOX = "mailbox"
 PERSONAL_RULES = "personal_rules"
+TELEGRAM_BOT = "telegram_bot"
 MULTI_KINDS = frozenset({GITHUB, SUBSCRIPTION, MAILBOX, PERSONAL_RULES})
 USER, ORG = "user", "org"
 MAX_GITHUB_RECORDS = 20
@@ -406,13 +418,19 @@ def put_record(
     author: Author,
     now: datetime,
     root_key: bytes,
+    bot_id: int | None = None,
 ) -> Change:
-    """Store a new version of the user's primary record of `kind` (module docstring)."""
+    """Store a new version of the user's primary record of `kind` (module docstring); `bot_id` the plaintext bot ID of
+    a `telegram_bot` record (required for it, refused for every other kind), mirrored in the same transaction."""
+    if (bot_id is not None) != (kind == TELEGRAM_BOT):
+        raise HubError("request_invalid", detail={"pointers": ["/bot_id"]})
     lock_owner(connection, owner)
     header = verify_record(record, owner=owner, kind=kind, author=author, epoch=cred_epoch(connection, str(owner)))
     content = _checked_content(record, header, expected_version)
     stored = _stored(connection, owner, kind, lock=True)
     if stored is not None and (stored.header_text, stored.ct, stored.sig) == content:
+        if bot_id is not None and telegram.stored_bot(connection, stored.id) != bot_id:
+            raise HubError("request_invalid", detail={"pointers": ["/bot_id"]})
         unchanged()
         return Change(version=stored.version, devices=())
     current = 0 if stored is None else stored.version
@@ -426,6 +444,9 @@ def put_record(
     else:
         record_id = stored.id
         _update(connection, record_id, header, content, now)
+    if bot_id is not None and telegram.mirror(connection, record_id, owner, bot_id, now):
+        detail = telegram.audit_detail(connection, owner)  # the state went back to `unchecked`
+        _audit(connection, "telegram.status", author, now, target_kind="user", target_id=str(owner), detail=detail)
     version = cast(int, header["version"])
     _put_audit(connection, author, user, record_id=record_id, version=version, now=now, kind=kind)
     devices = notices.note_change(connection, owner, [kind], now, root_key=root_key, except_device=author.device_id)
@@ -441,6 +462,8 @@ def delete_record(connection: Connection, *, owner: Author, kind: str, now: date
     ).fetchone()
     if row is None:
         raise HubError("not_found")
+    if kind == TELEGRAM_BOT:  # its mirror row stays, marked removed and unclaimed (E-66)
+        telegram.remove(connection, row[0], now)
     _audit(
         connection,
         "credential.delete",

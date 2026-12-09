@@ -961,7 +961,7 @@ def test_a_reading_command_asks_each_source_once() -> None:
 
 def test_checks_the_parser_guards(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(PlatformError) as error:
-        taskviews.view_save(None, ORG, "X", taskviews.ViewChange(mode="board"))  # type: ignore[arg-type]
+        taskviews.view_save(None, ORG, "X", taskviews.ViewChange(mode="kanban"))  # type: ignore[arg-type]
     assert _reason(error) == "mode_invalid"
     for given, reason in (
         ({"state": "later"}, "state_invalid"),

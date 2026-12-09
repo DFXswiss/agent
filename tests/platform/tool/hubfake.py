@@ -1128,6 +1128,9 @@ class HubFake:
         wg = found["task"]["wg_id"]
         if not self._task_events(wg, task, [body["event"]], ["prompt"]):
             return 400, {"error": "invalid"}
+        if body.get("running_only") is True and (found["task"].get("state") == "closed" or found.get("main_ended")):
+            # as `agent_hub.tasks.service.add_prompt`: no new main session and no reopening, nothing stored
+            return 409, {"error": "orchestrator_unavailable", "detail": {"reason": "not_running"}}
         if found["task"].get("status") == "todo":  # the first prompt of a captured task starts it (ADR-107 section 5)
             found["task"]["status"] = "inProgress"
         self.store_event(wg, body["event"])

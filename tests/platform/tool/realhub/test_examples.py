@@ -52,6 +52,8 @@ EXCEPTIONS = {
     "window new": "without --org it needs an account of one organization; this one has several (test_window)",
     "optimize adopt": "takes the answer of a process analysis task, which this account has none of (test_optimize)",
     "task view delete": "removes the view `Security` that the other view examples use (test_jira_realhub)",
+    "telegram-prompt": "the guest's own command in the hosted orchestrator's session VM, its input from the guest and "
+    "its hub requests through the relay (test_telegram_prompt, guest orchestrator test_telegram)",
 }
 # Commands that change the account for the ones after them: run in this order at the end.
 LAST = ("task view rename", "task close", "wg archive", "member remove", "org leave", "agents revoke", "recover")
@@ -183,6 +185,8 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
         "<mode>": "test",  # a working mode (ADR-098); the real hub of the test offers no test mode: refused 404
         "$KEY": "sk-test-" + "k" * 20,
         "$PASSWORD": "example-password",
+        "$TOKEN": "123456789:" + "A" * 35,  # a bot token of the form (`forms.TOKEN_PATTERN`), obviously fake
+        "<telegram_user_id>": "42",  # a Telegram account the bot does not name: refused on the merits
         "…": "Also the logout",
         "<author>": bob_id,
         "recovery_code": str(moved["recovery_code"]),

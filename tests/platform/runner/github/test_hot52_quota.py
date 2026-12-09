@@ -639,9 +639,12 @@ def test_a_round_names_a_github_refusal(store_dsn: str, start_github: Any, tmp_p
 
     async def body(r: R10) -> None:
         _sid, deliverer = await ready(r)
-        github.faults({"route": "GET /repos/{owner}/{repo}/pulls/{number}", **LIMITED})
+        # the round's GraphQL query fails, so the REST read of the pull request (the fallback) meets the refusal
+        unbatched = {"route": "POST /graphql", "kind": "error", "status": 502, "times": 1}
+        github.faults(unbatched, {"route": "GET /repos/{owner}/{repo}/pulls/{number}", **LIMITED})
         await keeper.run_once(deliverer)
-        github.faults({"route": "GET /repos/{owner}/{repo}/pulls/{number}", "kind": "error", "status": 502, "times": 1})
+        refused = {"route": "GET /repos/{owner}/{repo}/pulls/{number}", "kind": "error", "status": 502, "times": 1}
+        github.faults(unbatched, refused)
         github.clock.now += 601
         await keeper.run_once(deliverer)
         skipped = [line for line in r.ok.lines if "keeper skipped" in line]

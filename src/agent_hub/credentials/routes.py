@@ -33,6 +33,20 @@ owner's organizations nothing is stored (`409 subscription_duplicate_account`,
 `agent_hub.subscriptions.accounts.refuse_duplicate`); otherwise the naming is kept with the record, and a write without
 it forgets the previous naming until the next measurement names the account again.
 
+A `telegram_bot` write names the bot's plaintext ID (`bot_id`; required for this kind, `400 request_invalid` with
+pointer `/bot_id` for every other kind or when missing), mirrored in `hub.telegram_bot_use` in the record's
+transaction (`agent_hub.telegram.store`): another user's bot is `409 id_conflict` with reason `bot_in_use`. A device
+writes it only while answering the owner's `telegram.link` and names the stored `bot_id` unchanged (`400
+request_invalid`, pointer `/bot_id`, otherwise).
+
+The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
+orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
+Telegram chat texts in plaintext; ADR-538 already places the bridge, its token and `telegram.link` at the central
+executor (Summary, §1, §4), only their package step (a §2 row and an entry in P4) waits for the owner's decision, and
+the deviation ends at the latest with P6, whose strip removes the credential cache the bridge reads the record through;
+the chat texts it handles are session content under ADR-538 §4a / P7
+(D-538-3).
+
 **Personal rules per workgroup (ADR-478 section 3).** The general `personal_rules` record stays behind
 `/v1/me/credentials/personal_rules`; the routes `/v1/personal-rules/{id}` address the user's records of one workgroup
 (`agent_hub.credentials.personal_rules`): a browser write is signed by the caller or the caller's own-identity agent,
@@ -68,6 +82,7 @@ from agent_hub.sessions import model_retry
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import Audience, publish
 from agent_hub.subscriptions import accounts
+from agent_hub.telegram import store as telegram
 
 router = HubRouter()
 MAX_SAFE_INTEGER = 2**53 - 1
@@ -86,16 +101,23 @@ class RecordBody(BaseModel):
     expected_version: Version
 
 
+BotId = Annotated[int, Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)]
+"""The plaintext bot ID of a `telegram_bot` record (the numeric prefix of its sealed token)."""
+
+
 class PutBody(RecordBody):
-    """Body of `PUT /v1/me/credentials/{kind}`; `account_ref` only for `claude_subscription` (HOT-39)."""
+    """Body of `PUT /v1/me/credentials/{kind}`; `account_ref` only for `claude_subscription` (HOT-39), `bot_id` only and
+    always for `telegram_bot` (`records.put_record`)."""
 
     account_ref: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
+    bot_id: BotId | None = None
 
 
 class DevicePutBody(RecordBody):
-    """Body of `PUT /v1/device/credentials/{owner}/{kind}`."""
+    """Body of `PUT /v1/device/credentials/{owner}/{kind}`; `bot_id` the stored one for `telegram_bot`."""
 
     request_id: Annotated[str, Field(pattern=UUID7)]
+    bot_id: BotId | None = None
 
 
 class RulesPutBody(RecordBody):
@@ -178,6 +200,7 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             author=user_author(connection, principal),
             now=now,
             root_key=context.config.platform_root_key,
+            bot_id=body.bot_id,
         )
         if subscription:
             accounts.uploaded(connection, user, body.account_ref, now)
@@ -280,6 +303,9 @@ async def put_device_credential(
             connection, device, owner_id, request_id=UUID(body.request_id), kind=kind, now=now
         ):
             raise HubError("forbidden")
+        if kind == records.TELEGRAM_BOT:
+            # answering `telegram.link`: the device adds an account, never another bot
+            telegram.require_stored(connection, owner_id, body.bot_id)
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
         change = records.put_record(
             connection,
@@ -290,6 +316,7 @@ async def put_device_credential(
             author=author,
             now=now,
             root_key=context.config.platform_root_key,
+            bot_id=body.bot_id,
         )
         # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079)
         model_retry.after_credential(connection, owner_id, kind, now, effects)

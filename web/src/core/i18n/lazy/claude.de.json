@@ -1,6 +1,9 @@
 {
   "header.name": "Claude Code",
   "header.version": "v{version}",
+  "binding.claude": "{model} (Claude-Abos und API-Schlüssel)",
+  "binding.openrouter": "{model} (DFX-Zugang über OpenRouter)",
+  "binding.default": "Standardmodell",
   "group.read.one": "read {count} file",
   "group.read.other": "read {count} files",
   "group.searched.one": "searched for {count} pattern",

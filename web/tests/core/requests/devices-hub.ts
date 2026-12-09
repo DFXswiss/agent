@@ -7,10 +7,11 @@ import { isRecord } from '../../../src/core/registry';
 
 type Row = Record<string, unknown>;
 
-/** What a device with these announced features can serve (`purposes.can`). */
+/** What a device with these announced features can serve (`purposes.can`): no subscription purpose while it announced
+ *  that its login program is missing (`login.cli_missing`). */
 export function capabilities(features: readonly unknown[]): string[] {
   const announced = new Set(features);
-  const logins = announced.has('subscriptions');
+  const logins = announced.has('subscriptions') && !announced.has('login.cli_missing');
   const served: [string, boolean][] = [
     [
       'github_sign_in',
