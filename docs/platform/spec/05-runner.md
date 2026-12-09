@@ -2063,8 +2063,13 @@ registry of what a move closes is `agent_runner.sessions.moving`.
 - Operation results never reach the store in plaintext (ADR-776 §2a): `operations.records` seals each result and
   answer with the key of its task (`agent_runner.taskkeys`, `<home>/keys/tasks/<task>.key`, outside the store) into
   `result_ct`/`answer_ct`, keeps in `result` only the reference keys of its type and in `answer` `{operation_id,
-  status}`; a test run's row keeps no output. The wipe destroys the key in its deleting transaction, so every copy
-  PostgreSQL keeps of the ciphertext - dead row versions, WAL, the clone of an update - opens no more.
+  status}`; a test run's row keeps no output. The local event copies of a task are sealed with that key as well
+  (`agent_runner.taskseal`): the outbox keeps an event draft's body and the push's sealed event only under it (the
+  header stays in the clear, `task_tag` names the task by a digest), and the kept `operation.result` events
+  (`operation_result`) and chat (`read_event`) keep only their header next to the sealed event. The wipe waits until
+  the hub acknowledged the task's outbox items (gate `outbox`) and destroys the key in its deleting transaction, so
+  every copy PostgreSQL keeps - dead row versions, WAL, the clone of an update - opens no more, neither with the
+  storage key nor with a workgroup key.
 
 ## 7. Terminal recording (ADR-016)
 

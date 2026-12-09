@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner import taskseal
 from agent_runner.orgs.db import session as store_session
 from agent_runner.queries import common, device_api, projection
 from agent_runner.queries.consumers import keep_read_event
@@ -108,8 +109,13 @@ def test_events_that_do_not_open_are_left_out(rig: Rig) -> None:
             kept = {row.event_id: row for row in await projection._rows(conn, "true", [])}
             # an epoch the device holds no key for
             row = kept[first]
-            no_key = {**row.sealed, "header": {**row.sealed["header"], "epoch": 9}}
+            inner = taskseal.unwrap_event(row.sealed)  # the kept copy is sealed with the task's key as well
+            assert inner is not None
+            no_key = taskseal.wrap_event({**inner, "header": {**inner["header"], "epoch": 9}})
             assert await projection.open_body(conn, key, replace(row, sealed=no_key)) is None
+            # a header in the clear that is not the one sealed with the event
+            changed = {**row.sealed, "header": {**row.sealed["header"], "epoch": 9}}
+            assert await projection.open_body(conn, key, replace(row, sealed=changed)) is None
             # another signing key than the author's
             await conn.execute(
                 "UPDATE runner.read_event SET author_sig = %s WHERE event_id IN (%s, %s)", (wrong, first, entry)

@@ -73,7 +73,15 @@ TABLES = {
     "log_entry": ["org_id", "seq", "entry_text", "entry_hash"],
     "log_head": ["org_id", "seq", "hash"],
     "platform_log_entry": ["seq", "entry_text", "entry_hash"],
-    "outbox": ["origin_seq", "item_kind", "body_ct", "sealed", "created_at", "pushed_at"],
+    "outbox": [
+        "origin_seq",
+        "item_kind",
+        "body_ct",
+        "sealed",
+        "created_at",
+        "pushed_at",
+        "task_tag",  # 0081_sealed_results (ADR-776 section 2a): the digest of the item's task
+    ],
     "sync_state": ["key", "value"],
     "inbox_cursor": ["scope_id", "scope_seq"],
     "golden": [
@@ -283,6 +291,7 @@ TABLES = {
         "min_epoch",
         "created_at",
         "held_at",
+        "task_tag",  # 0081_sealed_results
     ],
     # 0011 (KOR-23, ADR-052): the operator's token file a session is bound to
     "operator_binding": ["session_id", "file_name", "bound_at"],

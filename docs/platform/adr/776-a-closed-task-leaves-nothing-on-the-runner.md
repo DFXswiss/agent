@@ -130,6 +130,18 @@ the mails of a `mail.find`, a test run's output - never reaches the store (crypt
   reference keys other rows are found by (`operations.records.REFERENCES`: pull request numbers, commit SHAs, branch
   and repository names, run IDs, the A38 check's `{run, head}`; `{}` for every other type), `answer` only
   `{operation_id, status}`. Reading a row opens both again.
+- The device keeps a task's events in three more places, each under keys it holds for good (the storage key, the
+  workgroup's epoch keys): the outbox (every event draft until the hub acknowledged it - among them
+  `operation.result` and the session's `session.tool` and `session.output` with what an operation answered - and the
+  push's sealed event), the verified `operation.result` events (`runner.operation_result`) and the kept chat
+  (`runner.read_event`). Each is sealed with the task's key as well (`taskseal`): a draft keeps its header in the
+  clear and its body only under the task's key, a sealed event only its header next to the whole event sealed with
+  the task's key - so the workgroup's key alone opens no local copy. The readers (the push, the scope queues, the
+  local drafts of `event_drafts`, `operations.stored.open_stored`, `projection.open_body`) open them with the
+  task's key first. An outbox item of a task carries `task_tag` (a digest, never the ID); the wipe waits while one is
+  not acknowledged or still held (gate `outbox`). The key is in memory once read (`TaskKeys.warm` at the daemon's
+  start); the session start, the pipeline and the inbox read or make it before their transactions. The sweep also
+  asks the hub about every task the device holds a key of (an event of a task that never ran here).
 - `runner.test_run.result` keeps the run's outcome without its output (`tail`, the last lines it printed; `summary`
   holds counts and `log` the reference of the sealed log object): the output is the operation's result.
 - Step 4 destroys the task's key inside the deleting transaction, before the commit: the file is overwritten with
@@ -167,21 +179,21 @@ no key opens it.
   again (§2 step 4).
 - The marks of the wiped task's scopes (`read_refetch`): a scope ID, a digest of the task ID and two sequence numbers -
   no ID of the task and no content; and the digests of its withdrawn prompts' event IDs (`read_refetch_withdrawn`).
-- Outbox items already written (sealed; the retention task deletes each an hour after the hub acknowledged it) and
-  items held for a newer key epoch (`outbox_held`: never touched by the wipe, even where a column names an event of
-  the task - the hub has not received them yet; they leave the same way once pushed). They are the device's channel
-  to the hub.
+- Outbox items already written and acknowledged (the retention task deletes each an hour after the hub acknowledged
+  it); a task's item is sealed with its key and opens no more after the wipe, which waits for the hub's
+  acknowledgement and for the task's items held for a newer key epoch (`outbox_held`, gate `outbox`). They are the
+  device's channel to the hub.
 - The GitHub archives (`<home>/github-archives`, HOT-52) and the blobs of the blob store (`contexts.gitpart`) another
   task of the device also used (§2 step 3), with that task's usage rows; an archive a caller without a task took is
   not recorded and goes with the first wipe of a task that used it (the next use downloads it again). The git trees
   (`contexts.gittree`) are rows of the task's sessions and go in step 4.
 - Deleted rows in the runner's PostgreSQL: the storage engine keeps them as dead row versions in its data files and
   WAL until the space is reused (normal autovacuum). Of an operation's result and answer they hold only the
-  ciphertext under the destroyed task key and the reference keys of its type (§2a). What else they hold is the
-  operation's parameters (the session's request, for example a query text) and IDs, codes and times; the event copies
-  (`read_event`, `prompt_event`, `operation_result`, `profile_event`) and outbox bodies are ciphertext under the
-  workgroup's epoch keys or the device's storage key - the same content the hub keeps encrypted and the device can
-  read there with the same keys as long as it is a member of the workgroup. The guest journal (SQLite) zeroes them
+  ciphertext under the destroyed task key and the reference keys of its type (§2a), and of the task's outbox items,
+  `operation_result` and `read_event` copies only their headers and the ciphertext under that key - no key the
+  device still holds opens them. What else they hold is the operation's parameters (the session's request, for
+  example a query text) and IDs, codes and times, and the copies of the task's prompts (`prompt_event`) and title
+  and agent name (`profile_event`) under the workgroup's epoch keys - never an operation's result or answer. The guest journal (SQLite) zeroes them
   instead (`secure_delete`, the WAL emptied after a purge).
 - The 32 bytes of a destroyed task key on a copy-on-write file system (APFS): the overwrite may go to new blocks, so
   the old bytes can remain in the disk's free space until reused - random bytes, not the results. The disk's own

@@ -66,6 +66,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import GuestClient
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
 from agent_runner.model import access, selection
+from agent_runner.operations import records as operation_records
 from agent_runner.prompts import speaker
 from agent_runner.queries import refetch
 from agent_runner.sessions import failure, harness, profiles, records
@@ -257,6 +258,8 @@ class Starter:
     async def _start(self, desired: Desired) -> StartReport:
         env = self.env
         sid = desired.session_id
+        # the task's key before the first transaction that writes its events (`taskseal`, ADR-776 section 2a)
+        await operation_records.task_key(desired.task_id)
         async with env.transaction() as conn:
             created = await records.insert(
                 conn,

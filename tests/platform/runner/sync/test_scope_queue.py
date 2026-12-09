@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner import taskseal
 from agent_runner.subagents.results import drafts
 from agent_runner.sync import outbox
 from agent_runner.sync.http import HubTransportError
@@ -347,7 +348,13 @@ def test_a_reseal_moves_the_later_items_of_its_scope_with_their_sealed_bytes(har
             assert event_ids(env) == [b1]
             async with env.pool.connection() as conn:
                 cur = await conn.execute("SELECT min_epoch, sealed FROM runner.outbox_held ORDER BY id")
-                assert await cur.fetchall() == [(2, None), (1, sent_a2)]
+                held = await cur.fetchall()
+                # kept as stored: sealed with the task's key as well (`taskseal`), the header alone in the clear
+                assert [(epoch, None if kept is None else taskseal.unwrap_event(kept)) for epoch, kept in held] == [
+                    (2, None),
+                    (1, sent_a2),
+                ]
+                assert set(held[1][1]) == {"header", taskseal.TASK_CT}
             await rotated.install(env, epoch=2, head=None)
             await env.sync.pusher.drain()
             assert event_ids(env) == [b1, a1, a2]

@@ -332,7 +332,9 @@ async def _serve(
                 (files.STATE_KEY, f"{open_files[0]} {open_files[1]}"),
             )
         # the keys that seal each task's operation results, destroyed by the task's wipe (ADR-776 section 2a)
-        taskkeys.install(taskkeys.TaskKeys.for_home(config.home))
+        keys = taskkeys.TaskKeys.for_home(config.home)
+        taskkeys.install(keys)
+        await asyncio.to_thread(keys.warm)  # into memory: no writer reads a key file inside its transaction
         context = DaemonContext(config=config, identity=identity, host=host, dsn=dsn, pool=pool, log=log)
         supervisor = Supervisor(
             specs,

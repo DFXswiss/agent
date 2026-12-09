@@ -63,6 +63,20 @@ class TaskKeys:
             raise ValueError("task ID must be a lower-case UUID")
         return self.directory / f"{task_id}.key"
 
+    def tasks(self) -> list[str]:
+        """The tasks this device holds a key of (file work: in the bulk-file pool)."""
+        if not self.directory.is_dir():
+            return []
+        names = (path.name.removesuffix(".key") for path in self.directory.iterdir() if path.name.endswith(".key"))
+        return sorted(name for name in names if _TASK_RE.fullmatch(name))
+
+    def warm(self) -> int:
+        """Read every key into memory (the daemon's start, off the event loop): a writer in a transaction then finds
+        the key of a task it already wrote for (`cached`). Returns the number of keys."""
+        for task_id in self.tasks():
+            self.key(task_id, create=False)
+        return len(self._known)
+
     def cached(self, task_id: str) -> bytes | None:
         """The task's key when this process already read or made it, without file work; else None."""
         return self._known.get(task_id)

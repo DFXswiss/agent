@@ -40,6 +40,7 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from agent_runner import taskseal
 from agent_runner.crypto.encoding import b64u_decode, parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.event import open_event
@@ -132,20 +133,25 @@ async def keep(
             header["ts"],
             received_at if _TIME_RE.fullmatch(received_at) else header["ts"],
             author_sig,
-            Jsonb(dict(sealed)),
+            # a task's chat is kept sealed with the task's key as well (`taskseal`, ADR-776 section 2a)
+            Jsonb(taskseal.wrap_event(dict(sealed))),
         ),
     )
     return cur.rowcount == 1
 
 
 async def open_body(conn: AsyncConnection[Any], storage_key: bytes, row: Stored) -> Mapping[str, Any] | None:
-    """The decrypted body of a kept event; None when the device holds no key for its epoch or it does not open."""
+    """The decrypted body of a kept event; None when the device holds no key for its epoch, the key of its task is gone
+    (`taskseal.unwrap_event`) or it does not open."""
+    sealed = taskseal.unwrap_event(row.sealed)
+    if sealed is None:
+        return None
     try:
-        header = row.sealed["header"]
+        header = sealed["header"]
         key = await load_scope_key(conn, storage_key, str(header["scope"]), str(header["scope_id"]), header["epoch"])
         if key is None:
             return None
-        body = parse_json(open_event(key, row.sealed, b64u_decode(row.author_sig)))
+        body = parse_json(open_event(key, sealed, b64u_decode(row.author_sig)))
     except (CryptoError, KeyError, TypeError, ValueError):
         return None
     return body if isinstance(body, dict) else None

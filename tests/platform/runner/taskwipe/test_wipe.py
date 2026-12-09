@@ -19,6 +19,7 @@ import asyncio
 import errno
 import fcntl
 import io
+import json
 import os
 import shutil
 import stat
@@ -33,12 +34,16 @@ import pytest
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from agent_runner import taskkeys
+from agent_runner import taskkeys, taskseal
+from agent_runner.crypto import event as crypto_event
 from agent_runner.crypto import storage
+from agent_runner.crypto.encoding import b64u_encode
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.keys import Identity
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused
-from agent_runner.operations import records
+from agent_runner.operations import records, results
 from agent_runner.queries import projection, refetch
 from agent_runner.store.pool import open_pool
 from agent_runner.sync import outbox
@@ -188,7 +193,7 @@ COVERED = [
     *("operator_binding", "operator_origin", "orchestrator", "orchestrator_state", "ping", "platform_prompt"),
     *("pr_outcome", "profile_event", "prompt_delivery", "prompt_event", "prompt_withdrawal", "read_event", "session"),
     *("session_profile", "subagent_instruction", "task_mode", "test_run", "turn_retry", "vm", "workspace_state"),
-    *("workvm", "workvm_mirror"),
+    *("telegram_out", "telegram_poll", "telegram_update", "workvm", "workvm_mirror"),
 ]
 """Every table the artefacts of `store_task` fill."""
 NOT_PER_TASK = {
@@ -217,6 +222,7 @@ NOT_PER_TASK = {
     "skill_settings": "the skill source settings of an organization or workgroup (ADR-433)",
     "subscription_cache": "subscription records",
     "subscription_renewal": "renewed subscription tokens owed to the hub",
+    "telegram_notice": "the one-time notice per linked Telegram account of a person",
     "usage_pending": "usage owed to the hub: a precondition of the wipe (`usage`), never deleted before it is written",
     "vm_broken": "a workgroup VM set aside",
     "vm_cordon": "a workgroup VM closed for new sessions",
@@ -418,6 +424,19 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
             "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, due_at)"
             " VALUES (%s, 'overloaded', %s, %s)",
             (ids.main, AT, AT),
+        ),
+        # the Telegram bridge of a hosted orchestrator's task: its main session, a prompt's event, a mirrored message
+        (
+            "INSERT INTO runner.telegram_poll (owner_id, session_id, session_created_at) VALUES (%s, %s, %s)",
+            (ids.user, ids.main, AT),
+        ),
+        (
+            "INSERT INTO runner.telegram_update (owner_id, update_id, state, event_id) VALUES (%s, 7, 'answered', %s)",
+            (ids.user, ids.prompt),
+        ),
+        (
+            "INSERT INTO runner.telegram_out (session_id, message_id, chat_id, state) VALUES (%s, 'm-1', 42, 'sent')",
+            (ids.main,),
         ),
         (
             "INSERT INTO runner.ping (id, session_id, kind, ref) VALUES (%s, %s, 'operation.finished', %s)",
@@ -681,12 +700,18 @@ def test_no_plaintext_of_a_result_outlives_the_wipe_in_the_database_or_wal(store
         keys = taskkeys.current()
         context = storage.operation_context(task.op_main, "result")
         assert keys.path(task.task).is_file()
+        copies = await local_copies(rig, task, result)  # the event copies: outbox, operation_result, read_event
 
         before = await cluster_bytes(rig)
         assert query.encode() in before  # the scan sees the plaintext a row holds
         assert line.encode() not in before  # the log line never reached the store in plaintext
+        for copy in copies:  # while the task's key exists, each copy opens to the log line
+            assert line in copy.opened(), copy.where
 
         await wiper(rig).note([task.task], [])
+        assert await wiper(rig).attempt(await rig.row(task.task), frozenset()) == "waiting"  # the hub lacks an item
+        async with rig.pool.connection() as conn, conn.transaction():
+            await outbox.acknowledge(conn, copies[0].seq)
         assert await wiper(rig).attempt(await rig.row(task.task), frozenset()) == "done"
 
         after = await cluster_bytes(rig)
@@ -696,8 +721,92 @@ def test_no_plaintext_of_a_result_outlives_the_wipe_in_the_database_or_wal(store
         assert not keys.path(task.task).exists()
         with pytest.raises(taskkeys.KeyGone):  # ... and no key opens it any more
             keys.open(task.task, context, bytes(sealed))
+        # every local copy as a dead row version keeps it: with the keys the device still holds - its storage key and
+        # the workgroup's epoch key - none of them opens to the log line any more
+        for copy in copies:
+            assert copy.opened() == "", copy.where
 
     run(store_dsn, tmp_path / "home", body)
+
+
+WG_KEY = bytes(range(32, 64))
+"""The workgroup's epoch key of `local_copies`: the device keeps it after the wipe."""
+
+
+@dataclass
+class Copy:
+    """One local copy of the result as its row holds it, and how the device would open it with its lasting keys."""
+
+    where: str
+    stored: Any
+    opener: Callable[[Any], str]
+    seq: int = 0
+
+    def opened(self) -> str:
+        """The plaintext the device reaches from the stored copy now ("" when no key it holds opens it)."""
+        return self.opener(self.stored)
+
+
+def _with_lasting_keys(stored: Any, author: Any) -> str:
+    """A sealed event copy opened with the workgroup key - after the task's key opened it, if it still can."""
+    event = taskseal.unwrap_event(stored)
+    if event is None:
+        return ""
+    try:
+        return crypto_event.open_event(WG_KEY, event, author).decode()
+    except (CryptoError, KeyError, TypeError, ValueError):
+        return ""
+
+
+async def local_copies(rig: Rig, task: TaskIds, result: dict[str, Any]) -> list[Copy]:
+    """The `operation.result` event of the task as the device keeps it beyond `runner.operation`: its draft and its
+    sealed copy in the outbox, the verified copy (`operation_result`) and a `session.output` that quotes it in the kept
+    chat (`read_event`); each copy's stored form is read back from its row."""
+    author = Identity.generate()
+    body = {"operation_id": task.op_main, "status": "succeeded", "result": result}
+    plain = json.dumps(body, separators=(",", ":"))
+
+    def sealed_event(kind: str, event_id: str, payload: str) -> dict[str, Any]:
+        header = crypto_event.new_header(
+            id=event_id, org=task.org, scope="wg", scope_id=task.wg, epoch=1, author=task.user, kind=kind,
+            ts="2026-12-09T10:00:01.000Z", lh=0, wg=task.wg, task=task.task, session=task.main,
+            ref=task.op_main if kind == "operation.result" else "",
+        )  # fmt: skip
+        return crypto_event.seal_event(WG_KEY, header, payload.encode(), author.sig)
+
+    result_event = sealed_event("operation.result", task.result_event, plain)
+    output = sealed_event("session.output", task.read, json.dumps({"text": f"the logs say {result}"}))
+    draft = outbox.event_draft(
+        id=task.result_event, org=task.org, scope="wg", scope_id=task.wg, kind="operation.result",
+        ts="2026-12-09T10:00:01.000Z", body=body, wg=task.wg, task=task.task, session=task.main, ref=task.op_main,
+    )  # fmt: skip
+    public = author.sig.public_key().public_bytes_raw()
+    async with rig.pool.connection() as conn, conn.transaction():
+        seq = await outbox.enqueue(conn, KEY, "event", draft)
+        await outbox.store_sealed(conn, seq, result_event)
+        await results.keep(
+            conn, operation_id=task.op_main, event_id=task.result_event, org_id=task.org, wg_id=task.wg,
+            author_sig=b64u_encode(public), sealed=result_event,
+        )  # fmt: skip
+        await projection.keep(
+            conn, header=output["header"], scope_seq=7, received_at="2026-12-09T10:00:02.000Z",
+            author_sig=b64u_encode(public), sealed=output,
+        )  # fmt: skip
+    [(blob, stored_sealed)] = await rig.rows("SELECT body_ct, sealed FROM runner.outbox WHERE origin_seq = %s", seq)
+    by_event = "SELECT sealed FROM runner.{} WHERE event_id = %s"
+    [(kept_result,)] = await rig.rows(by_event.format("operation_result"), task.result_event)
+    [(kept_output,)] = await rig.rows(by_event.format("read_event"), task.read)
+
+    def draft_body(stored: Any) -> str:
+        opened = taskseal.unwrap_draft(outbox.open_item(KEY, seq, "event", bytes(stored)))
+        return "" if opened is None else json.dumps(opened["body"])
+
+    return [
+        Copy("outbox draft", blob, draft_body, seq),
+        Copy("outbox sealed event", stored_sealed, lambda stored: _with_lasting_keys(stored, public)),
+        Copy("operation_result", kept_result, lambda stored: _with_lasting_keys(stored, public)),
+        Copy("read_event", kept_output, lambda stored: _with_lasting_keys(stored, public)),
+    ]
 
 
 def test_a_row_whose_key_is_gone_reads_its_references_only(store_dsn: str, tmp_path: Path) -> None:
@@ -874,6 +983,10 @@ LIVE: dict[str, str] = {
     "checkpoint": "UPDATE runner.context_session SET due_at = now() WHERE session_id = %(main)s",
     "upload": "UPDATE runner.context_object SET state = 'sealed' WHERE object_id = %(checkpoint)s",
     "usage": "INSERT INTO runner.usage_pending (session_id, item, first_wall) VALUES (%(child)s, '{}', 1)",
+    # an outbox item of the task held for a newer key epoch (its body is sealed with the task's key); the other half of
+    # the gate, an item the hub has not acknowledged, holds the first attempt of the proof test of the local copies
+    "outbox": "INSERT INTO runner.outbox_held (scope, scope_id, item_kind, event_id, body_ct, created_at, task_tag)"
+    f" VALUES ('wg', %(wg)s, 'event', %(read)s, '\\x00'::bytea, now(), {wipe._TAG})",
     "pr_link": "UPDATE runner.context_pr_link SET state = 'pending' WHERE operation_id = %(op_pull)s",
     "pr_involvement": "UPDATE runner.context_pr_involvement SET state = 'pending' WHERE operation_id = %(op_pull)s",
 }

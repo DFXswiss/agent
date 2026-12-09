@@ -101,7 +101,7 @@ from typing import IO, Any
 from psycopg import AsyncConnection, sql
 from psycopg.rows import dict_row
 
-from agent_runner import bulkio, taskkeys
+from agent_runner import bulkio, taskkeys, taskseal
 from agent_runner.contexts import gitpart
 from agent_runner.errors import RunnerError
 from agent_runner.queries import refetch
@@ -156,6 +156,8 @@ _CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
 _SESSIONS = "(SELECT id FROM runner.session WHERE task_id = %(task)s)"
 _OPERATIONS = "(SELECT id FROM runner.operation WHERE task_id = %(task)s)"
+_TAG = f"sha256('\\x{taskseal.TAG_PREFIX.hex()}'::bytea || convert_to(%(task)s::text, 'UTF8'))"
+"""`taskseal.tag` of the task in SQL: the outbox names a task only by it."""
 GATES: tuple[tuple[str, str], ...] = (
     ("session", "SELECT 1 FROM runner.session WHERE task_id = %(task)s AND state NOT IN ('stopped', 'failed')"),
     ("workvm", "SELECT 1 FROM runner.workvm WHERE task_id = %(task)s AND state <> 'deleted'"),
@@ -184,6 +186,13 @@ GATES: tuple[tuple[str, str], ...] = (
         " AND (n.created_at, n.object_id) > (o.created_at, o.object_id)))))",
     ),
     ("usage", f"SELECT 1 FROM runner.usage_pending WHERE session_id IN {_SESSIONS}"),
+    (
+        "outbox",
+        # an outbox item of the task the hub has not acknowledged, or one still held for a newer key epoch: its body is
+        # sealed with the task's key (`taskseal`), which the wipe destroys
+        f"SELECT 1 FROM runner.outbox WHERE task_tag = {_TAG} AND pushed_at IS NULL"
+        f" UNION ALL SELECT 1 FROM runner.outbox_held WHERE task_tag = {_TAG}",
+    ),
     ("pr_link", f"SELECT 1 FROM runner.context_pr_link WHERE state = 'pending' AND operation_id IN {_OPERATIONS}"),
     (
         "pr_involvement",
@@ -667,9 +676,11 @@ class Wiper:
         if self.swept_at is not None and now - self.swept_at < SWEEP_S:
             return []
         self.swept_at = now
+        keyed = await bulkio.run(self.keys.tasks)
         async with self.pool.connection() as conn:
             cursor = await conn.execute(
-                f"SELECT held.task FROM ({HELD}) held WHERE held.task <> ALL(%(listed)s::text[])"
+                f"SELECT held.task FROM ({HELD} UNION SELECT unnest(%(keyed)s::text[])) held"
+                " WHERE held.task <> ALL(%(listed)s::text[])"
                 " AND held.task > %(after)s"
                 " AND NOT EXISTS (SELECT 1 FROM runner.task_wipe w WHERE w.task_id::text = held.task)"
                 " ORDER BY held.task LIMIT %(batch)s",
@@ -678,6 +689,8 @@ class Wiper:
                     "after": self.cursor,
                     "batch": SWEEP_BATCH,
                     "profile_kinds": [refetch.TITLE, refetch.AGENT_NAME],
+                    # the tasks this device holds a key of: their kept event copies are sealed with it
+                    "keyed": keyed,
                 },
             )
             found = [str(row[0]) for row in await cursor.fetchall()]
