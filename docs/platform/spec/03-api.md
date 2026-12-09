@@ -1122,18 +1122,27 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
 | `audit` | `{action,result,task_id?,session_id?,target_kind,target_id,detail}` (closed list `contracts/enums/outbox-audit-actions.json`: `hook.denied`, `read.session.<tool>`, `ping.delivered` (for a hub ping, `whiteboard.entry`, also marks the `session_ping` row delivered; the runner's own `subagent.finished`/`operation.finished` pings are audited without a hub row, KOR-07), `session.prompt_refused`, `model.provider_outside_allowlist`, `runner.inbound_rejected`, `runner.log_rollback`, `runner.log_fork`, `runner.alert`, `session.context_restored`, `session.context_fallback` (both also set `context_restore`/`context_reason` on the main session and send its `session` frame, §4.6.3)) | audit row |
 | `wrap` | `{wrap}` | as `POST /v1/device/wraps` |
 | `runtime` | `{session_id,vm_id,vm_kind:"session"|"work"|"ci"|"mac",size,from,to,runtime_ms,triggered_by?,cpus?,memory_mib?,disk_gib?}` | runtime charge of a platform device (`12-billing.md` §4); `triggered_by` (KOR-46): the person of the consumption, null when unknown; from `billing.api` 2 every device sends it and `reservation_counter` records the reserved capacity (`cpus`, `memory_mib`, `disk_gib` of the VM) for the USD equivalent at the market price of its time (ADR-477 §7) |
-| `operator_quota` | `{at,subscriptions:[{name,state,readable,windows,limited_at,until,fetched_at}]}` (≤ 64; platform devices only) | `hub.operator_quota` (the newest snapshot of the device; ADR-081 §6) |
+| `operator_quota` | `{at,subscriptions:[{name,state,readable,windows,limited_at,until,fetched_at}]}` (≤ 64; platform devices only; a runner that obeys access orders sends `state` `usable` or `ignored` and `limited_at`, `until` null - the other states are accepted from a runner before ADR-818, below) | `hub.operator_quota` (the newest snapshot of the device; ADR-081 §6) |
 | `dfx_key_state` | `{issuer}` (platform devices only; target of [ADR-538](../adr/538-a-runner-is-only-hardware.md), rule [E-62](../KONZEPT.md#e-62), P3: central executors only, never a runner device) | `hub.dfx_issuer` (ADR-081 §7) |
 | `dfx_key_issued` | `{request_id,org_id,device_id,key_ref,envelope}` (from the elected issuer) | `hub.dfx_key` (the envelope as an opaque string) |
 | `dfx_key_usage` | `{key_ref,org_id,device_id,spent_micro_usd,at}` (cumulative; from the issuer) | booking of the difference (`12-billing.md` §4a) |
-| `session_wait` | `{session_id,wait_until:time\|null,dfx_choice,cause?,at}` (the model-quota wait of a session in any live state, also a new main session in its start chain; `null` ends it; `cause:"github_quota"`, HOT-52, only to a hub with `model_fallback.api` ≥ 3: instead the earliest end of the GitHub quota waits of the session's operations) | the session's wait (newest by `at`, only from the device the session runs on); a main session with a wait gives the task `quota_wait` / `quota_choice` (ADR-081 §§3–5); a GitHub quota wait of a live session gives it `working/github_wait` |
+| `session_wait` | `{session_id,wait_until:time\|null,dfx_choice,cause?,at}` (without `cause`: the model-quota wait of a session in any live state, also a new main session in its start chain, `null` ends it - only from a runner before ADR-818, accepted for compatibility (below): the hub writes that wait itself; `cause:"github_quota"`, HOT-52, only to a hub with `model_fallback.api` ≥ 3: instead the earliest end of the GitHub quota waits of the session's operations) | the session's wait (newest by `at`, only from the device the session runs on); a main session with a wait gives the task `quota_wait` / `quota_choice` (ADR-081 §§3–5); a GitHub quota wait of a live session gives it `working/github_wait` |
 
 A hub that decides the model access (`subscriptions.api` ≥ 6, ADR-818 §6) writes the model-quota wait of a session
 and the audit `session.model_switched` itself, with the access order it makes (`agent_hub.models.moves`): a runner
 that obeys the orders sends neither the model-quota `session_wait` nor an audit item with that action (the GitHub
-quota wait, `cause:"github_quota"`, stays the runner's). Both are still taken from a runner that chooses itself.
+quota wait, `cause:"github_quota"`, stays the runner's).
 
-ADR-081 also adds the optional `limited:{at,until,readable}` to `quota` (stored in `hub.quota_limit`), the optional
+**Accepted for compatibility, no longer current** (ADR-818 §7 and §14 step 5: an old runner towards a new hub). A
+runner that obeys access orders (feature `model.access_order`) has no choice, no limit and no wait of its own and
+never sends the following forms; the hub still takes them from a runner before ADR-818, and nothing is removed from a
+contract: the model-quota `session_wait` (an item without `cause`), the audit item `session.model_switched` from a
+runner, `limited` of `quota`, and in `operator_quota` the states `exhausted`, `blocked` and `deferred` and any
+`limited_at` or `until` other than null (such a runner sends `usable` or `ignored`, and null). The limits of an
+access are the hub's own (`hub.access_limit`), made from `access_observation` and the readings.
+
+ADR-081 also adds the optional `limited:{at,until,readable}` to `quota` (stored in `hub.quota_limit`; only a runner
+before ADR-818 sends it, above), the optional
 `wait_until` and `dfx_choice` to `session_transition` (not `failed`) with the reason `model_quota_exhausted`, and the
 outbox audit action `session.model_switched` `{from_access,to_access,from_model,to_model,cause,until}` (access values
 `subscription`, `operator`, `api_key`, `platform`); the hub then notifies the task's owner with the notification kind

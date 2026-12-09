@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-08; rule E-69 of the owner). Amends ADR-052 §4 and §6, ADR-081 §2 to §5, ADR-090 §3,
 ADR-538 §3, ADR-641 §2 and §6, ADR-703 §1 and ADR-788 §1, §3, §4 and §5; section 12 lists each part. Built in the
-steps of section 14; until a step is released, the part of the older decisions it replaces describes the built state.
+six steps of section 14, all of them built.
 
 - [KONZEPT](../KONZEPT.md): [E-69](../KONZEPT.md#e-69), [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
@@ -303,8 +303,8 @@ them and what stays as execution.)
 | [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) | §1, §3, §4, §5 | the placement on a released subscription, and the move when a release ends, happen on the runner | the hub places and orders the move; the runner's check and "never keeps the token" stay (sections 5, 6, 7) |
 
 Each of these decisions carries a dated note that points here. Specifications, contracts and docstrings change with
-the step that changes the code (section 14); until then they describe the built state, and the difference is an open
-deviation in [KONZEPT part D](../KONZEPT.md#d-offen).
+the step that changes the code (section 14). All six steps are built, so the open deviation this decision had in
+[KONZEPT part D](../KONZEPT.md#d-offen) is closed.
 
 ### 13. Open decisions for the owner
 
@@ -434,7 +434,32 @@ Each is applied in its simplest reading until the owner decides otherwise.
    itself a choice; what only orders a report is listed with its reason, and a planted choice proves the scan.
    **Not yet, and where:** a resume does not ask the hub for a new decision - it provisions the current order; the
    explanation on the session and the remaining documents are step 6.
-6. The explanation in the web client and the agent tool; specifications, contracts and documents.
+6. The explanation in the web client and the agent tool; specifications, contracts and documents. Built.
+   **Hub** (`agent_hub.models.explain`): `subscriptions.decision` of `GET /v1/sessions/{session}` - no new endpoint,
+   the right stays `task:read` - is the newest row of the session in `hub.access_decision`: the ordered access, the
+   chosen subscription with the figure "net free" the decision was made with (`figure.free_percent` of
+   `GET /v1/me/subscriptions/summary`), the placements counted and its rank, the trigger and the time, the wait and
+   the reason, and every other candidate with its figure or the reason it was excluded. `most_free` is the hub's
+   statement that no eligible candidate ranked before the chosen one - false for a session that keeps its
+   subscription while another became freer (section 6) -, so no client compares figures (E-58). A subscription
+   carries its name only where the pages show it to the reader: the record ID of a further subscription that is the
+   reader's own or that the list of "My subscriptions" shows the reader (ADR-703, ADR-788), the label of a token
+   file for an active member of the session's organization while the platform log grants it the operator's
+   subscriptions (ADR-081 section 6); any other one is listed without a name, with its source and figures. Never an
+   owner or a sealed name. **Web client** (`SessionAccess.tsx`): one line on the session's page below the
+   subscriptions that served it - "Runs on <name> – 72.5% free, the most of the subscriptions it may use.", the
+   sentences of a kept subscription, an own access, DFX access, a wait and no access, the count of the other
+   candidates and a link to "My subscriptions"; no second list (section 8, `one-place.test.tsx`). **Agent tool**:
+   `agent-platform session show` carries the same in `subscriptions.decision` with `text`, the same line, and the
+   figure as `subscriptions summary` writes it (`net_free`, `net_free_percent`). **Documents:** 03-api.md, 06-web.md,
+   11-agent-access.md and the contract change note describe the new field; the forms only a runner before this
+   decision sends (the model-quota `session_wait`, the runner's audit item `session.model_switched`, `limited` of
+   `quota`, the limit states of `operator_quota`) are described as accepted for compatibility, not as current
+   (section 7). The rule [E-69](../KONZEPT.md#e-69) is built; its open deviation in
+   [KONZEPT part D](../KONZEPT.md#d-offen) is closed. **What stays open, and
+   where:** the rows of `runner.access_limit` go with the strip of ADR-538 section 6 (rule E-62); a resume
+   provisions the current order without asking the hub for a new decision; the open decisions of section 13 are
+   applied in their simplest reading until the owner decides.
 
 The migrations these steps need (a table of decisions, a table of limits) are named by their purpose here and take
 their number when they merge.
