@@ -9,7 +9,8 @@ holds no credential; every read and write is an operation the frame requests for
   nothing on GitHub.
 - **The head** comes from the newest `github.get_pull_request` `brief` of that pull request that was requested after
   the newest `github.push` or `github.rebase` of the task finished (`_usable`); without such a read the step requests
-  one and decides at the next step.
+  one and decides at the next step - none while one is on its way, and after `READS_FAILED` failed reads in a row it
+  asks the person.
 - **A review run** is the driver's own `subagent.request` whose purpose is `PURPOSE` (the run, the pull request, the
   first `SHORT` digits of the head), requested after the driver started (counter `epoch`); its child is the session
   of the result, its verdict the one of that child on that head in the newest `github.list_reviews`.
@@ -43,6 +44,8 @@ REVIEW_WAIT = 4 * 3600
 FIX_WAIT = 2 * 3600
 CHECKS_WAIT = 6 * 3600
 ROUNDS = 10
+READS_FAILED = 5
+"""Failed reads of the pull request in a row after which the person is asked."""
 SHORT = 12
 
 READ = "github.get_pull_request"
@@ -53,6 +56,7 @@ STOP_RUN = "subagent.stop"
 ASK = "human.question"
 PUSHES = frozenset({"github.push", "github.rebase"})
 FAILED = frozenset({"rejected", "denied", "failed", "expired"})
+PENDING = frozenset({"received", "accepted", "executing"})
 OUTCOMES = frozenset({"passed", "rejected"})
 
 PURPOSE = "coordinator run {run} {repo}#{number} {short}"
@@ -78,6 +82,7 @@ REASONS = {
     "not_started": "a review run could not be started",
     "checks": "the checks of the head did not finish within 6 hours",
     "no_push": "no new push came within 2 hours after the session was woken",
+    "no_read": f"the pull request could not be read {READS_FAILED} times in a row",
 }
 
 Request = tuple[str, Mapping[str, Any]]
@@ -135,16 +140,26 @@ def _reads(records: Sequence[Record], pull: Pull) -> list[Read]:
             continue
         result = record.result or {}
         mergeable, checks = result.get("mergeable"), result.get("checks")
+        checks_state = checks.get("state") if isinstance(checks, Mapping) else None
         found.append(
             Read(
                 head=sha,
                 open=result.get("state") == "open",
                 mergeable=mergeable if isinstance(mergeable, bool) else None,
-                checks=checks if isinstance(checks, str) else None,
+                checks=checks_state if isinstance(checks_state, str) else None,
                 at=record.created_at,
             )
         )
     return found
+
+
+def _read_states(records: Sequence[Record], pull: Pull) -> list[str]:
+    """The states of the driver's `brief` reads of the pull request, newest first."""
+    return [
+        record.state
+        for record in records
+        if record.type == READ and record.params.get("brief") is True and _ours(record, pull)
+    ]
 
 
 def _pushed(records: Sequence[Record]) -> datetime | None:
@@ -274,7 +289,19 @@ class _Pass:
 
     # -- steps
 
-    def review(self, run: int, read: Read) -> Step:
+    def unread(self, step: str) -> Step:
+        """No read after the last push: one is requested - none while one is on its way; after `READS_FAILED` failed
+        reads in a row the person is asked, and then one read an hour is tried."""
+        step = OBSERVE if step == START else step
+        states = _read_states(self.current.records, self.pull)
+        if states and states[0] in PENDING:
+            return Step(step, self.counters, POLL)
+        if len(states) >= READS_FAILED and all(found in FAILED for found in states[:READS_FAILED]):
+            return self.stay(ASKED) if step == ASKED else self.ask("no_read")
+        every = CLOSED_POLL if step in (DONE, ASKED, CLOSED) else POLL
+        return self.go(step, (self.read_op(),), every=every)
+
+    def review(self, run: int, read: Read) -> Step:  # noqa: PLR0911 - one return per outcome of the run
         found = self.run_of(run, read.head)
         if found is None:  # a new head: this run is over
             old = next((item for item in self.runs if item.run == run), None)
@@ -313,7 +340,7 @@ class _Pass:
             return self.ask("checks")
         return self.stay(CHECKS)
 
-    def waiting(self, step: str, read: Read) -> Step | None:
+    def waiting(self, step: str, read: Read) -> Step | None:  # noqa: PLR0911 - one return per way out of the wait
         """`fixing`, `conflict` and `asked` once the turn has ended; None: go on as `observe`."""
         if self.moved(read):
             if step == ASKED:
@@ -332,7 +359,7 @@ class _Pass:
             return self.ask("no_push")
         return self.stay(step)
 
-    def observe(self, step: str, read: Read) -> Step:
+    def observe(self, step: str, read: Read) -> Step:  # noqa: PLR0911 - one return per state of the head's runs
         if read.mergeable is False:
             merge = (MERGE_BASE, {"repo": self.pull.repo, "number": self.pull.number})
             return self.findings((), merge, CONFLICT)
@@ -356,7 +383,7 @@ class _Pass:
         return self.go(CHECKS, (self.read_op(),), since=self.now)
 
 
-def decide(current: Current) -> Step:
+def decide(current: Current) -> Step:  # noqa: PLR0911 - one return per step of the machine
     """The next step (module docstring)."""
     at = current.at or datetime.now(UTC)
     counters = {key: int(value) for key, value in current.counters.items()}
@@ -367,7 +394,7 @@ def decide(current: Current) -> Step:
     one = _Pass(current, pull, at, counters)
     read = one.read
     if read is None:
-        return Step(OBSERVE if current.step == START else current.step, counters, POLL, (one.read_op(),))
+        return one.unread(current.step)
     if not read.open:
         running = next((run for run in one.runs if current.step == (REVIEW_1 if run.run == 1 else REVIEW_2)), None)
         return Step(CLOSED, counters, CLOSED_POLL, (*one.stop(running), one.read_op()))

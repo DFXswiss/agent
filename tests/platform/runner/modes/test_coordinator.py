@@ -63,8 +63,8 @@ def read(
     op_state: str = "succeeded",
 ) -> Record:
     result = {"number": number, "state": state, "head": {"ref": "feature", "sha": head}, "mergeable": mergeable}
-    if checks is not None:
-        result["checks"] = checks
+    if checks is not None:  # the brief answer's `checks` (`github/pulls.py`): absent when GitHub refused reading them
+        result["checks"] = {"state": checks}
     params = {"repo": REPO.upper(), "number": number, "brief": brief}
     return record(c.READ, params, result, at, state=op_state)
 
@@ -139,7 +139,8 @@ def test_without_a_pull_request_the_driver_rests_and_reads_nothing() -> None:
 
 def test_without_a_time_the_pass_takes_the_clock() -> None:
     step = decide(Current(TASK, c.MODE, CHOOSER, START, {}))
-    assert step.step == START and step.counters["epoch"] >= ts(NOW)
+    assert step.step == START
+    assert step.counters["epoch"] >= ts(NOW)
 
 
 def test_the_pull_request_with_the_highest_number_is_driven() -> None:
@@ -163,6 +164,43 @@ def test_without_a_read_after_the_last_push_the_step_reads_first() -> None:
         record(c.READ, {"repo": REPO, "number": NUMBER, "brief": True}, None, ago(1)),
     ]
     assert decide(current(c.OBSERVE, others)).requests[0][0] == c.START_RUN  # the read of ago(10) is the head
+
+
+def test_no_new_read_while_one_is_on_its_way() -> None:
+    on_its_way = [read(ago(10)), push(ago(5)), read(ago(1), op_state="executing")]
+    assert decide(current(c.OBSERVE, on_its_way)) == Step(c.OBSERVE, counters(), c.POLL)
+
+
+def test_reads_that_keep_failing_ask_the_person() -> None:
+    failing = [read(ago(minute), op_state="failed") for minute in range(1, c.READS_FAILED + 1)]
+    assert decide(current(c.OBSERVE, failing)) == Step(
+        c.ASKED, counters(since=ts(NOW)), c.CLOSED_POLL, (question("no_read"), READ_OP)
+    )
+    # asked already: one read an hour
+    assert decide(current(c.ASKED, failing)) == Step(c.ASKED, counters(), c.CLOSED_POLL, (READ_OP,))
+    # fewer failures, or a waiting step: a read, every hour where nothing is expected soon
+    assert decide(current(c.OBSERVE, failing[1:])).requests == (READ_OP,)
+    assert decide(current(c.DONE, failing[1:])) == Step(c.DONE, counters(), c.CLOSED_POLL, (READ_OP,))
+
+
+def test_checks_in_another_shape_are_unknown() -> None:
+    odd = record(
+        c.READ,
+        {"repo": REPO, "number": NUMBER, "brief": True},
+        {"state": "open", "head": {"sha": HEAD}, "mergeable": True, "checks": "success"},
+        ago(1),
+    )
+    records = [*passed_runs(), odd]
+    assert decide(current(c.CHECKS, records, since=ts(ago(30)))) == Step(
+        c.CHECKS, counters(since=ts(ago(30))), c.POLL, (READ_OP,)
+    )
+    numbered = record(
+        c.READ,
+        {"repo": REPO, "number": NUMBER, "brief": True},
+        {"state": "open", "head": {"sha": HEAD}, "checks": {"state": 1}},
+        ago(1),
+    )
+    assert decide(current(c.CHECKS, [*passed_runs(), numbered], since=ts(ago(30)))).step == c.CHECKS
 
 
 # -- closed and reopened
@@ -213,7 +251,9 @@ def test_a_new_head_starts_review_run_1_with_the_fixed_prompt() -> None:
     )
     prompt = step.requests[0][1]["prompt"]
     assert "Read CONTRIBUTING.md and REVIEW.md at the base revision." in prompt
-    assert '"a38_review": true' in prompt and "first run" in prompt and HEAD in prompt
+    assert '"a38_review": true' in prompt
+    assert "first run" in prompt
+    assert HEAD in prompt
     assert "profile" not in step.requests[0][1]  # the child can post the A38 comment (ADR-840 section 3)
 
 
@@ -430,7 +470,7 @@ def test_fixing_goes_on_with_a_new_head() -> None:
 
 def test_fixing_without_a_push_asks_the_person_after_the_wait() -> None:
     records = [run(1, ago(200)), reviews(ago(150), (CHILD1, HEAD, "rejected")), read(ago(130)), read(ago(1))]
-    since = ts(ago(125))
+    since = ts(ago(100))  # within FIX_WAIT
     assert decide(current(c.FIXING, records, since=since)) == Step(
         c.FIXING, counters(since=since), c.POLL, (READ_OP,)
     )
@@ -477,7 +517,8 @@ def test_asked_waits_for_a_new_head_and_then_starts_the_rounds_again() -> None:
 
 def test_the_driver_declares_what_it_needs() -> None:
     driver = CoordinatorDriver()
-    assert driver.reads_github is True and driver.pulls is True
+    assert driver.reads_github is True
+    assert driver.pulls is True
     assert driver.watches == frozenset({c.READ, c.REVIEWS, c.START_RUN, "github.push", "github.rebase"})
     assert asyncio.run(driver.step(current(START, pulls=frozenset()))) == Step(START, counters(), c.POLL)
     assert all(len(text) <= 4000 for text in (c.QUESTION.format(repo=REPO, number=NUMBER, reason=r)

@@ -109,8 +109,9 @@ as acting user:
   `done`, `asked` and `closed`), a review run waits 4 h for its verdict and is started once more, a wake waits 2 h for a
   push, checks 6 h, at most 10 rounds of findings and red checks.
 - It decides on the newest `github.get_pull_request` `brief` requested after the task's last `github.push` or
-  `github.rebase` finished, and acts on the session's work only once the turn has ended; review runs are followed
-  whatever the session does.
+  `github.rebase` finished (its `checks.state` is the state of the head's checks), and acts on the session's work only
+  once the turn has ended; review runs are followed whatever the session does. It requests no read while one is on its
+  way, and asks the person after 5 failed reads in a row.
 - A review run is a `subagent.request` without a profile, purpose `coordinator run <n> <repo>#<number> <first 12
   digits of the head>`, with a fixed prompt: review against `CONTRIBUTING.md` and `REVIEW.md` at the base revision,
   change nothing, post the A38 review comment of run 1 or 2 and give `review.verdict` for exactly that head. Its
@@ -127,6 +128,9 @@ as acting user:
 - A guest feature flag for `task.mode` on older goldens (they refuse the unknown type locally).
 - Sealed driver events beside the metadata state – with the first driver that needs content.
 - D7 and D9 of ADR-098 §7 stay open decisions of the owner; nothing of this package depends on them.
+- The refusal of a replacement pull request while the mode `coordinator` is on (ADR-840 section 5): a pre-check of
+  `github.create_pull_request`, built separately (https://github.com/DFXswiss/agent/pull/843); until it is merged
+  only the brief tells the session.
 - The rest of the mode `coordinator` (ADR-840, section "Open"): pickup of issues, mentions and orders, preconditions,
   the duplicate check across tasks, the assessment before the round limit, conflict mandates, leaving draft without a
   guard.

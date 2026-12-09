@@ -20,7 +20,8 @@ from agent_runner.credentials import acting
 from agent_runner.errors import RunnerError
 from agent_runner.modes import drivers, state
 from agent_runner.modes.coordinator import CoordinatorDriver
-from agent_runner.modes.drivers import Budget, Current, Step, TestDriver
+from agent_runner.modes.drivers import Budget, TestDriver
+from agent_runner.modes.steps import START, Current, Step
 from agent_runner.operations import results
 from agent_runner.pings.send import stable_ping_id
 from agent_runner.prompts.resume import RESUMED
@@ -107,7 +108,7 @@ def _run(store_dsn: str, body: Any) -> None:
 
 def test_the_test_driver() -> None:
     driver = TestDriver()
-    first = asyncio.run(driver.step(Current(TASK, "test", CHOOSER, drivers.START, {})))
+    first = asyncio.run(driver.step(Current(TASK, "test", CHOOSER, START, {})))
     assert first == Step("woken", {"runs": 1}, None, (("github.list_identities", {}),), wake=True)
     again = asyncio.run(driver.step(Current(TASK, "test", CHOOSER, "woken", {"runs": 1})))
     assert again == Step("woken", {"runs": 1}, None)
@@ -264,7 +265,7 @@ def test_a_device_takes_over_the_reported_state(store_dsn: str, rig_factory: Any
         await rig.store(section({TASK: [entry(driver=reported)]}))
         assert await drivers.run_once(rig.context, now=NOW) == 0  # nothing left to do in that step
         assert await rig.rows("SELECT count(*) FROM runner.operation") == [(0,)]
-        later = {**reported, "step": drivers.START, "next_at": "2026-11-26T11:00:00.000Z"}
+        later = {**reported, "step": START, "next_at": "2026-11-26T11:00:00.000Z"}
         await rig.store(section({TASK: [entry(driver=later)]}))
         assert await drivers.run_once(rig.context, now=NOW) == 0  # not due yet
         assert await drivers.run_once(rig.context, now=NOW + timedelta(hours=2)) == 1
@@ -388,7 +389,8 @@ def test_a_step_sees_the_watched_records_the_turn_and_the_pull_requests(
             await records.update(conn, MAIN, state="idle")
             main = await records.get(conn, MAIN)
             other = await records.get(conn, "0193000c-0000-7000-8000-000000000012")
-            assert main is not None and other is not None
+            assert main is not None
+            assert other is not None
             for minute, (owner, op_type) in enumerate(
                 [(main, "github.push"), (main, "github.push"), (main, "github.commit"), (other, "github.push"),
                  (main, "github.push")]
@@ -405,7 +407,8 @@ def test_a_step_sees_the_watched_records_the_turn_and_the_pull_requests(
             ("github.push", {"n": 4}),
             ("github.push", {"n": 1}),
         ]
-        assert seen.records[0].state == "received" and seen.records[0].result is None
+        assert seen.records[0].state == "received"
+        assert seen.records[0].result is None
         # no pull request on this device: the hub's registration of another device
         assert seen.pulls == frozenset({("example-org/example-repo", 7)})
         assert asked == [(TASK, WG, b"key", False), (TASK, WG, b"key", True)]
@@ -416,14 +419,15 @@ def test_a_step_sees_the_watched_records_the_turn_and_the_pull_requests(
         asked.clear()
         assert await drivers.run_once(rig.context, now=NOW) == 0
         assert await rig.rows("SELECT step, next_at FROM runner.mode_driver") == [
-            (drivers.START, NOW + timedelta(seconds=60))
+            (START, NOW + timedelta(seconds=60))
         ]
         assert watcher.seen[-1].pulls == frozenset({("example-org/example-repo", 9)})
         assert asked == [(TASK, WG, b"key", False)]  # this device knows one: the hub is not asked
         assert hub.calls == []
         # not due: nothing is read, not even the pull requests
         assert await drivers.run_once(rig.context, now=NOW + timedelta(seconds=30)) == 0
-        assert len(watcher.seen) == 2 and len(asked) == 1
+        assert len(watcher.seen) == 2
+        assert len(asked) == 1
         # a working session: its turn has not ended
         async with pool.connection() as conn:
             await records.update(conn, MAIN, state="working")
@@ -452,7 +456,8 @@ def test_the_pull_requests_need_a_main_session_and_the_sync_runtime(
         monkeypatch.setattr(drivers, "runtime", lambda _c: None)
         assert await drivers._pulls(rig.context, main) == frozenset()
         assert await drivers.run_once(rig.context, now=NOW) == 0
-        assert watcher.seen[-1].pulls == frozenset() and watcher.seen[-1].turn_ended is False
+        assert watcher.seen[-1].pulls == frozenset()
+        assert watcher.seen[-1].turn_ended is False
 
     _run(store_dsn, body)
 

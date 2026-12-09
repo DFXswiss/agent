@@ -395,8 +395,8 @@ async def _one(context: Any, mode: TaskMode, driver: Driver, at: datetime, budge
         outcome = await driver.step(current)
         if outcome.step == step_name and dict(outcome.counters) == counters and not outcome.requests:
             if outcome.next_in is not None:  # a driver that rests keeps the time of its next look (no report)
-                later = at + timedelta(seconds=outcome.next_in)
-                await _save(conn, mode, step=step_name, counters=counters, next_at=later, at=at)
+                look = at + timedelta(seconds=outcome.next_in)
+                await _save(conn, mode, step=step_name, counters=counters, next_at=look, at=at)
             return False
         refs = [await request(conn, session, mode.chosen_by, op_type, params) for op_type, params in outcome.requests]
         later = None if outcome.next_in is None else at + timedelta(seconds=outcome.next_in)
