@@ -448,8 +448,11 @@ class Starter:
         """Access kind, model and credential of the session: what its access order names (`model.ordered`, ADR-818
         section 5); without an order the start fails (`access_order_missing`). An order the runner's own check
         refused is followed by the hub's next one: a start takes the time for it here, in the session's own task
-        (`wait`, `ordered.resolve`). A caller inside a reconcile step - a resume, a start set up again - never waits
-        (`wait` false, `ordered.attempt`): `OrderPending` tells it to come back with its next run."""
+        (`wait`, `ordered.resolve`) - also a start the start guard sets up again (`restart`), which runs in a
+        background task of the session (`startguard.reconcile`: `service.schedule`), outside the reconcile engine. Only
+        a resume, which runs inside reconcile steps (`prompts.resume`: `model_fallback`, `billing`, the delivery of a
+        prompt), never waits (`wait` false, `ordered.attempt`): `OrderPending` tells it to come back with its next
+        run."""
         try:
             resolved = await (ordered.resolve if wait else ordered.attempt)(self.env, desired)
         except access.AccessRefused as exc:

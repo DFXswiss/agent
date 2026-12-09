@@ -101,6 +101,13 @@ def _choice(env: Any, desired: Desired, order: Order) -> selection.Choice:
     return found
 
 
+def model_of(env: Any, desired: Desired, order: Order) -> selection.Choice:
+    """The access kind and model `provide` gives the session on the ordered access (`_choice`), without opening,
+    binding or provisioning anything: for a caller that must know the model before it provisions
+    (`model.gateways._other_kind`). `Refused` when the catalog of the ordered access does not serve the model."""
+    return _choice(env, desired, order)
+
+
 async def _own(env: Any, desired: Desired, order: Order, choice: selection.Choice) -> Resolved:
     kind = str(order.kind)
     status = await access.owner_status(env, desired.owner_id, provision.CREDENTIAL_KINDS[kind])
@@ -212,11 +219,13 @@ def _refusals(env: Any) -> dict[str, orders.Refusal]:
 
 async def attempt(env: Any, desired: Desired) -> Resolved:
     """One try to give a start or resume the access its order names (module docstring). **It never waits**: it runs
-    inside reconcile steps as well (a resume of the step `model_fallback`, a start set up again by the start guard),
-    and no new device state - the only thing that brings the hub's next order - can arrive while a step of the
-    engine waits. So a refused order is reported, remembered (`orders.Memory.refusals`: the refused `seq`, the refused
-    orders so far and the time) and answered with `Pending`; the caller tries again - a start in its own task
-    (`resolve`), a resume with its next run (`prompts.resume`: `retry`) -, and that try takes the hub's newer order.
+    inside reconcile steps as well (a resume: of the step `model_fallback`, of `billing`, of the delivery of a
+    prompt), and no new device state - the only thing that brings the hub's next order - can arrive while a step of
+    the engine waits. So a refused order is reported, remembered (`orders.Memory.refusals`: the refused `seq`, the
+    refused orders so far and the time) and answered with `Pending`; the caller tries again - a start in its own task
+    (`resolve`; also a start the start guard sets up again, `sessions.start.Starter.restart`, which runs in a
+    background task), a resume with its next run (`prompts.resume`: `retry`) -, and that try takes the hub's newer
+    order.
     While the order is still the refused one it is `Pending` again until `NEXT_S` passed since the refusal.
     `AccessRefused` with the session failure reason when the session gets no access: without an order, with an order
     without an access, after `TRIES` refused orders - at once, the last refusal is not waited on - and without a new
@@ -253,8 +262,9 @@ async def attempt(env: Any, desired: Desired) -> Resolved:
 async def resolve(env: Any, desired: Desired) -> Resolved:
     """The model access of a start by the session's order (module docstring): `attempt`, tried again every `POLL_S`
     while the hub's next order is awaited. Only for a caller that may wait - a start runs in the session's own task
-    (`sessions.service.SessionService.schedule_start`), outside the reconcile engine and its locks; a caller inside
-    a reconcile step calls `attempt` and comes back with its next run. `AccessRefused` with the session failure
+    (`sessions.service.SessionService.schedule_start`; one the start guard sets up again in a background task,
+    `SessionService.schedule`), outside the reconcile engine and its locks; a caller inside a reconcile step - a
+    resume - calls `attempt` and comes back with its next run. `AccessRefused` with the session failure
     reason when the session gets no access."""
     while True:
         try:
