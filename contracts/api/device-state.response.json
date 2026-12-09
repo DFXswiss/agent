@@ -248,7 +248,7 @@
               },
               "child_prompts": {
                 "type": "array",
-                "description": "ADR-631 section 7, only with parent_elsewhere: the instructions of this child that its device has not accepted yet, oldest first (common.json#/$defs/child_prompt); the device hands them over one per turn and answers each with the outbox item child_prompt (step accepted). Absent: none",
+                "description": "ADR-631 section 7, only with parent_elsewhere: the instructions of this child that its device has neither accepted nor refused yet, while their operation is accepted or executing, oldest first (common.json#/$defs/child_prompt); the device hands them over one per turn and answers each with the outbox item child_prompt (step accepted). Absent: none",
                 "items": {
                   "$ref": "../common.json#/$defs/child_prompt"
                 },

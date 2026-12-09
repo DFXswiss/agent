@@ -45,7 +45,7 @@
 - `restore_reports: true`, always sent: this hub reads `restored_object` of a failed `session_transition`
   (`agent_hub.contexts.start_failures`).
 - per child whose parent runs on another device (ADR-631 section 7, `agent_hub.operations.remote.placed`):
-  `parent_elsewhere: true`, while some are open `child_prompts`, its instructions the device has not accepted yet, and
+  `parent_elsewhere: true`, while some are open `child_prompts`, its instructions the device has not answered yet, and
   `jobs: true` while the hub keeps a job of it reported running (`agent_hub.operations.remote.with_jobs`).
 """
 

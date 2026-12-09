@@ -93,7 +93,7 @@ def record_start(connection: Connection, child_id: UUID, operation_id: UUID, now
 
 
 def placed(connection: Connection, session_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
-    """For each of `session_ids` whose parent runs on another device: its instructions not accepted yet, oldest first
+    """For each of `session_ids` whose parent runs on another device: its instructions not answered yet, oldest first
     (`child_prompts`, module docstring)."""
     found: dict[str, list[dict[str, Any]]] = {
         str(row[0]): []

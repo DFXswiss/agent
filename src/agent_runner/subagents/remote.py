@@ -43,7 +43,7 @@ never stop, suspend, read or report it.
   `instructions.result_message`), so a turn a person typed into the child's pane, during the turn or afterwards, is
   not the instruction's result (KONZEPT E-56).
 
-**On the child's device** the hub lists the child with `parent_elsewhere` and its instructions not accepted yet
+**On the child's device** the hub lists the child with `parent_elsewhere` and its instructions not answered yet
 (`child_prompts`). Their text is the parent's sealed `operation.params` event, which the inbox keeps
 (`keep`, `runner.child_params`); an instruction is taken only when the hub lists it for that child, the event names the
 child's parent as its session and the operation as its `ref`, and its type is `subagent.request` (only as the first,
