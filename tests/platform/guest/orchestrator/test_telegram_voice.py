@@ -329,6 +329,22 @@ def test_two_hand_overs_of_one_voice_message_never_run_at_once(
     assert not ready._transcribing.locked()  # a failed transcription frees the transcriber as well
 
 
+def test_the_end_of_the_orchestrator_drops_every_kept_transcript(
+    ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool
+) -> None:
+    """The user's content does not outlive the orchestrator it was for: its end (`_end`, here by the runner's
+    `end_pairing`) drops every kept transcript at once, not only at the next voice message."""
+    tool.fail[COMMAND] = "hub_unreachable"
+    refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID))
+    del tool.fail[COMMAND]
+    assert list(ready._transcripts) == [PROMPT_ID]
+    record = ready.record()
+    assert record is not None
+    ready.end_pairing(SESSION_ID, record.pairing_id)
+    assert ready.record() is None
+    assert ready._transcripts == {}
+
+
 def test_a_kept_transcript_serves_only_the_same_audio(
     ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool
 ) -> None:

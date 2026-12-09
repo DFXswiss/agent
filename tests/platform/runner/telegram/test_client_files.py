@@ -161,7 +161,14 @@ def test_an_empty_download_is_invalid() -> None:
     ],
 )
 def test_a_refused_download_takes_the_kind_of_its_status(answer: httpx.Response, kind: str) -> None:
-    assert failure(Telegram(answer), lambda client: client.download(PATH)).kind == kind
+    """The kind of its status, and the status itself: a `404` is `invalid` like any other unknown status, and only
+    `status` tells it apart (the inbound side answers it like a `400`)."""
+    error = failure(Telegram(answer), lambda client: client.download(PATH))
+    assert (error.kind, error.status) == (kind, answer.status_code)
+
+
+def test_a_failure_without_an_answer_has_no_status() -> None:
+    assert failure(Telegram(httpx.ReadTimeout), lambda client: client.download(PATH)).status is None
 
 
 def test_a_refusal_larger_than_the_bound_is_classified_without_its_body() -> None:

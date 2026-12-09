@@ -1,7 +1,7 @@
 #!/bin/bash
 # The transcription of a Telegram voice message (ADR-835 section 3; agent_guest/transcribe.py runs it).
-# Runs in a transient systemd unit with a dynamic user, no network, a private /tmp and a bound on the size of every file
-# it writes (LimitFSIZE). stdin: the Ogg audio of the voice message; stdout: the transcript. Nothing is logged.
+# Runs in a transient systemd unit with a dynamic user, no network, a private work directory in RAM (TMPDIR, where
+# mktemp puts its files) and a bound on the size of every file it writes (LimitFSIZE). stdin: the Ogg audio of the voice message; stdout: the transcript. Nothing is logged.
 # Exit TOO_LONG (3): longer than MAX_SECONDS. Exit NO_TRANSCRIPT (65, EX_DATAERR): this audio has no transcript - the
 # Ogg reader, the decoder, the WAV reader or the engine failed (whisper-cli 1.9.6 exits 3 itself when it cannot find
 # its model, so no child's code passes through), a length is no whole number, or the engine printed nothing. Any other

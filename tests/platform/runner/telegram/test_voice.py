@@ -206,18 +206,19 @@ def test_exactly_the_bounds_are_transcribed(store_dsn: str, monkeypatch: pytest.
         ({"getFile": [refusal(400, "Bad Request: file is too big")]}, texts.FILE_TOO_LARGE),
         ({"getFile": [refusal(400, "Bad Request: wrong file_id")]}, texts.NOT_FETCHED),
         ({"download": [refusal(400, "Bad Request")]}, texts.NOT_FETCHED),
+        ({"download": [refusal(404, "Not Found")]}, texts.NOT_FETCHED),  # a file path Telegram no longer serves
         ({"download": [httpx.Response(200, stream=httpx.ByteStream(AUDIO), headers=ENCODED)]}, None),
     ],
-    ids=["get_file_size", "download_cap", "too_big", "wrong_file", "download_refused", "encoded"],
+    ids=["get_file_size", "download_cap", "too_big", "wrong_file", "download_refused", "download_gone", "encoded"],
 )
 def test_a_voice_message_telegram_will_not_give_gets_its_text(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, scripted: dict[str, list[Any]], text: str | None
 ) -> None:
     """Larger than Telegram's bound by `getFile`'s size, by the download's cap or by Telegram's own refusal: "too
-    large"; any other `400`: "could not be fetched" (`texts.NOT_FETCHED`: Telegram will not give the file, so it can
-    only be sent again - not "not delivered", which says the orchestrator did not get it). Nothing was handed over. A
-    download with a `Content-Encoding` other than identity is refused, not decoded (`invalid`): kept for a later
-    pass, without a text."""
+    large"; any other `400` and a `404` of the download: "could not be fetched" (`texts.NOT_FETCHED`: Telegram will
+    not give the file, so it can only be sent again - not "not delivered", which says the orchestrator did not get
+    it). Nothing was handed over. A download with a `Content-Encoding` other than identity is refused, not decoded
+    (`invalid`): kept for a later pass, without a text."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
@@ -417,8 +418,9 @@ def test_the_transcription_cause_holds_only_a_voice_message(store_dsn: str, monk
 def test_an_unknown_outcome_hands_the_same_voice_message_over_again(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A lost answer of the guest (the transcription may have been sent as a prompt): the audio is downloaded again and
-    handed over with the same event ID; the hub's `prompt_taken` settles it without a second prompt."""
+    """A lost answer of the guest (the transcription may have been sent as a prompt): after `VOICE_HOLD_S` the audio is
+    downloaded again and handed over with the same event ID; the hub's `prompt_taken` settles it without a second
+    prompt."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
@@ -427,13 +429,59 @@ def test_an_unknown_outcome_hands_the_same_voice_message_over_again(
         taken = GuestRefused("orchestrator", 409, "id_conflict", cause="prompt_taken")
         delivery.env.failures = [GuestUnreachable("orchestrator"), taken]
         rig.bot.updates = [voice(1)]
-        assert await poll(rig) == bridge.HOLD_S
+        assert await poll(rig) == inbound.VOICE_HOLD_S
+        rig.env.clock.now += inbound.VOICE_HOLD_S
         assert await poll(rig) == 0.0
         assert len(delivery.env.voices) == 2
         assert len(set(delivery.env.prompt_ids)) == 1
         assert rig.bot.calls.count("download") == 2
         assert (await updates(rig))[1][0] == store.ACCEPTED
         assert rig.bot.sent == []
+
+    run(store_dsn, monkeypatch, body)
+
+
+@pytest.mark.parametrize(
+    ("failure", "unknown", "text"),
+    [
+        (GuestUnreachable("orchestrator"), True, texts.MAY_NOT_HAVE_ARRIVED),  # an outcome nobody can tell
+        (GuestRefused("orchestrator", 503, "unavailable", cause="tool_failed"), True, texts.MAY_NOT_HAVE_ARRIVED),
+        (GuestRefused("orchestrator", 404, "not_found"), False, texts.NOT_DELIVERED),  # `KEEP`
+        (
+            GuestRefused("orchestrator", 409, "state_conflict", cause="orchestrator_starting"),
+            False,
+            texts.NOT_DELIVERED,
+        ),
+    ],
+    ids=["unreachable", "unavailable", "not_found", "starting"],
+)
+def test_every_hold_after_a_hand_over_of_a_voice_message_is_spaced_by_the_voice_hold(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, failure: Exception, unknown: bool, text: str
+) -> None:
+    """An outcome nobody can tell and a refusal that keeps the update (`KEEP`): the voice message is neither downloaded
+    nor handed over again before `VOICE_HOLD_S` (a pass before it downloads nothing), and `MAX_HOLDS` still ends the
+    hold - `MAX_HOLDS` hand-overs, then "may not have arrived" after an unknown outcome, else "not delivered"."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        delivery.env.failures = [failure] * (inbound.MAX_HOLDS + 5)
+        rig.bot.updates = [voice(1)]
+        assert await poll(rig) == inbound.VOICE_HOLD_S
+        found = await rig.rows("SELECT state, attempts, unknown FROM runner.telegram_update WHERE update_id = 1")
+        assert found == [(store.HELD, 1, unknown)]
+        rig.env.clock.now += inbound.VOICE_HOLD_S - 10  # a pass before the wait ran out: nothing downloaded
+        assert await poll(rig) == 10.0
+        assert (rig.bot.calls.count("download"), len(delivery.env.voices)) == (1, 1)
+        rig.env.clock.now += 10
+        while (wait := await poll(rig)) != 0.0:
+            assert wait == inbound.VOICE_HOLD_S
+            assert rig.bot.sent == []
+            rig.env.clock.now += wait
+        # the pass before the wait counted as one of the `MAX_HOLDS` passes, without a hand-over
+        assert len(delivery.env.voices) == rig.bot.calls.count("download") == inbound.MAX_HOLDS - 1
+        assert rig.bot.sent == [(CHAT, text)]
 
     run(store_dsn, monkeypatch, body)
 
@@ -472,7 +520,7 @@ def test_a_hand_over_still_running_in_the_guest_waits_without_a_new_download(
         assert (rig.bot.calls.count("download"), len(delivery.env.voices)) == (2, 2)
         assert len(set(delivery.env.prompt_ids)) == 1
         assert rig.bot.sent == []
-        assert inbound.voice_wait(rig.context, ALICE) == 0.0  # settled: no wait left for the poller
+        assert inbound.voice_wait(rig.context, ALICE, BOT_ID, 1) == 0.0  # settled: no wait left for the poller
 
     run(store_dsn, monkeypatch, body)
 
@@ -623,21 +671,26 @@ def test_a_final_text_kept_for_the_pause_goes_without_a_new_hand_over(
     run(store_dsn, monkeypatch, body)
 
 
-def test_the_voice_waits_name_the_owners_next_hand_over_and_are_dropped_long_after_their_budget() -> None:
-    """The waits are by owner, bot and update ID (driven through `_hand_over` with two bots in
-    `test_another_bots_update_with_the_same_id_has_no_wait_of_the_first`)."""
+def test_the_voice_wait_is_the_waiting_updates_own_and_dropped_long_after_its_budget() -> None:
+    """The poller asks for the wait of the one update that stopped its batch, by owner, bot and update ID: a wait of
+    another bot, of another update (for example one settled on another path) or of another owner never counts (driven
+    through `_hand_over` with two bots in `test_another_bots_update_with_the_same_id_has_no_wait_of_the_first`)."""
     now = [1000.0]
     context = SimpleNamespace(host=SimpleNamespace(clock=lambda: now[0]))
-    assert inbound.voice_wait(context, "owner-1") == 0.0
+    assert inbound.voice_wait(context, "owner-1", 1, 1) == 0.0
     waits = inbound._voice_waits(context)
     waits[("owner-1", 1, 1)] = inbound._VoiceWait(until=1500.0, next_at=1020.0)
-    waits[("owner-1", 2, 1)] = inbound._VoiceWait(until=1500.0, next_at=1010.0)
+    waits[("owner-1", 2, 1)] = inbound._VoiceWait(until=1500.0, next_at=1050.0)  # another bot, the same update ID
+    waits[("owner-1", 1, 7)] = inbound._VoiceWait(until=1500.0, next_at=1060.0)  # another update, settled meanwhile
     waits[("owner-2", 1, 1)] = inbound._VoiceWait(until=1500.0, next_at=1029.0)
-    assert inbound.voice_wait(context, "owner-1") == 20.0  # only the owner's own
+    assert inbound.voice_wait(context, "owner-1", 1, 1) == 20.0  # only the waiting update's own
+    assert inbound.voice_wait(context, "owner-1", 2, 1) == 50.0
+    assert inbound.voice_wait(context, "owner-1", 1, 2) == 0.0  # an update without a wait
+    assert inbound.voice_wait(context, "owner-1", None, 1) == 0.0
     now[0] = 1025.0
-    assert inbound.voice_wait(context, "owner-1") == 0.0  # its turn has come: never a negative wait
-    now[0] = 1500.0 + inbound.VOICE_HOLD_MAX_S  # a spent wait stays until twice its budget, then it is dropped
-    assert inbound.voice_wait(context, "owner-2") == 0.0
+    assert inbound.voice_wait(context, "owner-1", 1, 1) == 0.0  # its turn has come: never a negative wait
+    now[0] = 1500.0 + inbound.VOICE_HOLD_MAX_S  # a spent wait stays until `VOICE_HOLD_MAX_S` past `until`, then goes
+    assert inbound.voice_wait(context, "owner-2", 1, 1) == 0.0
     assert waits == {}
 
 

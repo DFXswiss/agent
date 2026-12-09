@@ -64,8 +64,9 @@ The hosted orchestrator's guest transcribes a voice message of a linked Telegram
 (`src/agent_guest/transcribe.py`). The image carries for it, readable by every account:
 
 - `/opt/agent-transcribe/whisper-cli`: whisper.cpp (MIT) of `whisper_cpp` in `versions.json`, built by `install.sh` from
-  its pinned source tarball (`GGML_NATIVE=OFF`, static, only the target `whisper-cli`; the build tools are purged
-  again);
+  its pinned source tarball (`GGML_NATIVE=OFF`; whisper and ggml linked into it with `BUILD_SHARED_LIBS=OFF`, while it
+  still links the system's C and C++ libraries and `libgomp1` dynamically; only the target `whisper-cli`; the build
+  tools are purged again);
 - `/opt/agent-transcribe/ggml-small.bin`: the multilingual Whisper model `small` (MIT), pinned by URL and sha256;
 - `opusdec` of the Ubuntu package `opus-tools` (BSD), for the OGG/Opus audio;
 - `/usr/local/lib/agent-transcribe/transcribe.sh` (from `files/`, 0755): reads the length from the Ogg data with

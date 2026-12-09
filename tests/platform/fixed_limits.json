@@ -200,7 +200,8 @@
    "MAX_OUTPUT_BYTES": "size",
    "MAX_SECONDS": "size",
    "PROMPT_MAX": "size",
-   "TASKS_MAX": "resource"
+   "TASKS_MAX": "resource",
+   "TMP_SIZE_MAX": "resource"
   },
   "src/agent_guest/transcript.py": {
    "MAX_COUNT": "integer",

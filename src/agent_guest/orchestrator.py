@@ -120,14 +120,14 @@ TRANSCRIPTS_MAX = 8
 bounding the process's memory; ``telegram_voice``): the runner
 hands over one update at a time per owner, so a few cover every voice message still waiting; each is kept as the
 prompt's text, already cut to ``transcribe.PROMPT_MAX`` (64 Ki characters), so at most that many characters each."""
-TRANSCRIPT_KEEP_MAX_S = 1800.0
+TRANSCRIPT_KEEP_MAX_S = 3600.0
 """How long a kept transcript is used for a repeat of its voice message (``telegram_voice``): the runner hands a voice
-message whose transcript is kept over again within its holds (60 passes of 5 s, or the voice hold of up to the guest
-link's voice timeout and 30 s more), far inside this; the 60 passes of 30 s after a failed call
-(``transcribe.UNAVAILABLE``) keep no transcript. The bound is checked at every voice message's lookup and keep
-(``_expire_transcripts``): then every kept transcript older than it is dropped, whichever voice message it belongs to.
-Between two voice messages nothing runs, so an expired transcript stays in memory until the next one (at most
-``TRANSCRIPTS_MAX`` of them)."""
+message over again after its hand-over at most every 30 s, for at most 81 passes in all (its ``MAX_VOICE_HOLDS``, about
+40 minutes), inside this; one held longer would be transcribed again, and the hub still refuses its second prompt. The
+bound is checked at every voice message's lookup and keep (``_expire_transcripts``): then every kept transcript older
+than it is dropped, whichever voice message it belongs to. Between two voice messages nothing runs, so an expired
+transcript stays in memory until the next one (at most ``TRANSCRIPTS_MAX`` of them); the end of the orchestrator drops
+them all (``_end``)."""
 TRANSCRIBER_BUSY = "transcriber_busy"
 """``detail.cause`` of the ``state_conflict`` for a voice message that would be transcribed while another one is
 (``telegram_voice``: one transcription at a time - two would share the VM's CPU and memory with the orchestrator)."""
@@ -791,8 +791,11 @@ class Orchestrator:
         self.spawn(lambda: self._reload_when_idle(claimed))
 
     def _end(self, record: Record) -> None:
+        """End the orchestrator (module docstring): its tool stopped, its record removed, and every kept transcript
+        dropped - the user's content does not outlive the orchestrator it was for."""
         self.tool.stop()
         self._save(None)
+        self._transcripts.clear()
 
 
 def _depth(context: Any, session_id: str) -> int | None:

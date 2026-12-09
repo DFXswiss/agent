@@ -155,15 +155,20 @@ logging.getLogger("httpx").addFilter(_NoBotApiRecords())
 
 class TelegramError(Exception):
     """A refused or failed Bot API request: closed `kind`, `retry_after` seconds of `rate_limited` and Telegram's
-    `description` without anything that looks like a token. `args` holds the kind only."""
+    `description` without anything that looks like a token, and the HTTP `status` of a refusal (None for a failure
+    without one): a `404` of a download is `invalid` like any other unknown status, and only its status tells it apart
+    (`inbound._audio`). `args` holds the kind only."""
 
-    def __init__(self, kind: str, retry_after: float | None = None, description: str | None = None) -> None:
+    def __init__(
+        self, kind: str, retry_after: float | None = None, description: str | None = None, status: int | None = None
+    ) -> None:
         if kind not in KINDS:
             raise ValueError(f"unknown Telegram error kind: {kind!r}")
         super().__init__(kind)
         self.kind = kind
         self.retry_after = retry_after
         self.description = description
+        self.status = status
 
 
 class AnswerTooLarge(TelegramError):
@@ -510,7 +515,7 @@ class TelegramClient:
             kind = _status_kind(status)
         description = _redacted(body.get("description"), token) if body is not None else None
         wait = self._retry_after(headers, body) if kind == "rate_limited" else None
-        return TelegramError(kind, retry_after=wait, description=description)
+        return TelegramError(kind, retry_after=wait, description=description, status=status)
 
     def _retry_after(self, headers: httpx.Headers, body: dict[str, Any] | None) -> float:
         parameters = body.get("parameters") if body is not None else None

@@ -61,21 +61,23 @@ offers it again):
   long", "too large"). Only a guest with the change `ADR-835` (`VOICE_GUEST`, the route
   `.../orchestrator/telegram/voice`) takes it; an older golden keeps it like any prompt. Right before each hand-over the
   audio is downloaded (`media.fetch`, held in memory for that hand-over only): `FileTooLarge` and Telegram's own refusal
-  of a file that is too big get the "too large" text, any other `400` the text that the voice message could not be
-  fetched from Telegram (`texts.NOT_FETCHED`: Telegram will not give this file - an unknown or expired `file_id`, a path
-  it no longer serves -, and the person can only send it again), a `401` raises `Revoked`, every other failure keeps
-  the update (nothing was handed over). The guest
+  of a file that is too big get the "too large" text, any other `400` and a `404` (`NOT_FOUND`) the text that the voice
+  message could not be fetched from Telegram (`texts.NOT_FETCHED`: Telegram will not give this file - an unknown or
+  expired `file_id`, a path it no longer serves -, and the person can only send it again), a `401` raises `Revoked`,
+  every other failure keeps the update (nothing was handed over). The guest
   transcribes it and its tool signs the transcript as the prompt; the guest's `request_invalid` with the cause
   `untranscribable` or `voice_too_long` (the decoded audio is longer than the bound) gets that fixed text - nothing was
   sent; its `unavailable` with the cause `transcriber_unavailable` (the transcription's call failed, the audio was not
-  judged) keeps the update without an unknown outcome for `MAX_HOLDS` passes, neither downloaded nor handed over again
-  before `VOICE_HOLD_S` (`_voice_unavailable`). The guest's `state_conflict` with the
-  cause `voice_in_progress` (a former hand-over of the same voice message still transcribes) keeps the update with an
-  unknown outcome, the cause `transcriber_busy` (another voice message is being transcribed; the guest runs one at a
-  time) without one; either way it is neither downloaded nor handed over again for `VOICE_HOLD_S` (the poller waits that
-  long, `voice_wait`), for `VOICE_HOLD_MAX_S` from the first such refusal outside `MAX_HOLDS`, then "may not have
-  arrived", or "not delivered" when no hand-over of it had an unknown outcome (`_voice_busy`); such a final text kept
-  for the bot's pause goes at a later pass without a new download or hand-over (`_VoiceWait.spent`). The waits live
+  judged) keeps the update without an unknown outcome for `MAX_HOLDS` passes. Every hold of a voice message after its
+  hand-over - that one, a refusal of `KEEP` and an outcome nobody can tell - is neither downloaded nor handed over again
+  before `VOICE_HOLD_S` (`_hold_handed`; the poller waits that long, `voice_wait`), still bounded by `MAX_HOLDS`. The
+  guest's `state_conflict` with the cause `voice_in_progress` (a former hand-over of the same voice message still
+  transcribes) keeps the update with an unknown outcome, the cause `transcriber_busy` (another voice message is being
+  transcribed; the guest runs one at a time) without one; either way it is neither downloaded nor handed over again
+  for `VOICE_HOLD_S`, for `VOICE_HOLD_MAX_S` outside `MAX_HOLDS` from the first such refusal since the last hand-over
+  with another outcome (or since a restart), then "may not have arrived", or "not delivered" when no hand-over of it
+  had an unknown outcome (`_voice_busy`); such a final text kept for the bot's pause goes at a later pass without a
+  new download or hand-over (`_VoiceWait.spent`). The waits live
   in the daemon's memory and start anew after a restart; the update's stored passes bound them across a restart
   (`MAX_VOICE_HOLDS` in all). An update found `delivering` (the daemon stopped after the hand-over) is handed over
   again the same way. A kept update gets `MAX_HOLDS` passes, then the fixed "not delivered"
@@ -132,7 +134,7 @@ TRANSCRIBER_UNAVAILABLE = "transcriber_unavailable"
 """`detail.cause` of the guest's `503 unavailable` when the transcription's call failed (the unit could not be run, did
 not start or ended with any other status): nothing about the audio is known and nothing was sent, so the update is
 held - without an unknown outcome - and handed over again, as after another `unavailable`, until `MAX_HOLDS`, but every
-`VOICE_HOLD_S`, not every `bridge.HOLD_S` (`_voice_unavailable`). Only for
+`VOICE_HOLD_S`, not every `bridge.HOLD_S` (`_hold_handed`). Only for
 a voice message: the text route never transcribes, so there the cause is a tool's code like any other, and its
 `unavailable` an unknown outcome."""
 REFUSED_VOICE = {"untranscribable": texts.UNTRANSCRIBABLE, "voice_too_long": texts.VOICE_TOO_LONG}
@@ -140,6 +142,9 @@ REFUSED_VOICE = {"untranscribable": texts.UNTRANSCRIBABLE, "voice_too_long": tex
 its fixed text."""
 TOO_BIG = "too big"
 """What Telegram's description of a `400` of `getFile` says for a file over its download bound ("file is too big")."""
+NOT_FOUND = 404
+"""The status of a download Telegram no longer serves (an expired file path): answered like a `400`, with
+`texts.NOT_FETCHED` (`_audio`)."""
 SERVICE_FIELDS = frozenset(
     {
         "new_chat_members",
@@ -178,14 +183,15 @@ VOICE_IN_PROGRESS = "voice_in_progress"
 """`detail.cause` of the guest's `409 state_conflict` while a former hand-over of the same voice message still
 transcribes (`_voice_busy`)."""
 VOICE_HOLD_S = 30.0
-"""The wait before a voice message the guest still transcribes (`VOICE_IN_PROGRESS`), held while it transcribes
-another (`TRANSCRIBER_BUSY`) or whose transcription's call failed (`TRANSCRIBER_UNAVAILABLE`) is downloaded and handed
-over again: no download and no hand-over of 20 MB every `bridge.HOLD_S`."""
+"""The wait before a voice message held after its hand-over is downloaded and handed over again - the guest still
+transcribes it (`VOICE_IN_PROGRESS`) or another one (`TRANSCRIBER_BUSY`), its transcription's call failed
+(`TRANSCRIBER_UNAVAILABLE`), a refusal of `KEEP` or an outcome nobody can tell (`_hold_handed`): no download and no
+hand-over of 20 MB every `bridge.HOLD_S`."""
 VOICE_HOLD_MAX_S = VOICE_TIMEOUT_S + VOICE_HOLD_S
-"""How long after its first `VOICE_IN_PROGRESS` (or `TRANSCRIBER_BUSY`) a voice message is kept for it: the former
-hand-over ends within `guestlink.VOICE_TIMEOUT_S` of its start, which was before, and one more `VOICE_HOLD_S` gives the
-hand-over after it its turn; outside `MAX_HOLDS`, whose passes of `bridge.HOLD_S` (300 s) would end it after about half
-of that."""
+"""How long after the first `VOICE_IN_PROGRESS` (or `TRANSCRIBER_BUSY`) since its last hand-over with another outcome a
+voice message is kept for it: the former hand-over ends within `guestlink.VOICE_TIMEOUT_S` of its start, which was
+before, and one more `VOICE_HOLD_S` gives the hand-over after it its turn; outside `MAX_HOLDS`, whose passes of
+`bridge.HOLD_S` (300 s) would end it after about half of that."""
 MAX_VOICE_HOLDS = MAX_HOLDS + math.ceil(VOICE_HOLD_MAX_S / VOICE_HOLD_S)
 """The most passes of an update in all (its stored `attempts`) before a voice hold settles it whatever its budget in
 memory says: the budget of `VOICE_HOLD_MAX_S` lives in the daemon's memory and starts anew after a restart, the stored
@@ -232,17 +238,18 @@ class Verdict:
 
 @dataclass(frozen=True)
 class _VoiceWait:
-    """A voice message the guest still transcribes (`_voice_busy`) or whose transcription's call failed
-    (`_voice_unavailable`), on the host's monotonic clock: handed over again not before `next_at`; for the former kept
-    until `until` (its `VOICE_HOLD_MAX_S` from the first `VOICE_IN_PROGRESS` or `TRANSCRIBER_BUSY`, `budget`)."""
+    """A voice message the guest still transcribes (`_voice_busy`) or held after its hand-over otherwise
+    (`_hold_handed`), on the host's monotonic clock: handed over again not before `next_at`; for the former kept
+    until `until` (its `VOICE_HOLD_MAX_S` from the first `VOICE_IN_PROGRESS` or `TRANSCRIBER_BUSY` since its last
+    hand-over with another outcome, `budget`)."""
 
     until: float
     next_at: float
     unknown: bool = True
     """Whether a hand-over of it may still send the prompt (`VOICE_IN_PROGRESS`); not for `TRANSCRIBER_BUSY`."""
     budget: bool = True
-    """Whether `until` is the budget of `VOICE_HOLD_MAX_S` (`_voice_busy`); not for the spacing of a hold after
-    `TRANSCRIBER_UNAVAILABLE` (`_voice_unavailable`), which `MAX_HOLDS` bounds."""
+    """Whether `until` is the budget of `VOICE_HOLD_MAX_S` (`_voice_busy`); not for the spacing of another hold after
+    the hand-over (`_hold_handed`), which `MAX_HOLDS` bounds - the next `VOICE_IN_PROGRESS` starts a new budget."""
     spent: bool = False
     """The budget ran out and the final text is due (`_voice_busy`): a text kept for the bot's pause is sent at a later
     pass without a new download or hand-over (`_voice_audio`)."""
@@ -267,14 +274,17 @@ def _voice_key(item: _Item) -> VoiceKey:
     return (item.owner, item.poll.bot_id, item.update_id)
 
 
-def voice_wait(context: Any, owner: str) -> float:
-    """The seconds until the owner's next voice message the guest still transcribes may be handed over again (0 for
-    none): the poller offers the kept update after them, not after `bridge.HOLD_S`. A wait left behind by an update
-    settled on another path is dropped once its budget ran out twice over (until then `_voice_busy` still reads it)."""
+def voice_wait(context: Any, owner: str, bot_id: int | None, update_id: int) -> float:
+    """The seconds until the kept update `update_id` of the owner's bot `bot_id` - the one that stopped the poller's
+    batch, not yet settled - may be handed over again (0 when it has no wait): the poller offers it after them, not
+    after `bridge.HOLD_S`. Only that update's own wait counts: no wait of another bot, of another update or of one
+    settled meanwhile. A wait left behind by an update settled on another path is dropped once its `until` lies
+    `VOICE_HOLD_MAX_S` behind (until then `_voice_busy` may still read it)."""
     waits, now = _voice_waits(context), context.host.clock()
     for key in [key for key, wait in waits.items() if wait.until + VOICE_HOLD_MAX_S <= now]:
         del waits[key]
-    return max(0.0, max((wait.next_at - now for (found, _b, _u), wait in waits.items() if found == owner), default=0.0))
+    found = waits.get((owner, bot_id, update_id))
+    return 0.0 if found is None else max(0.0, found.next_at - now)
 
 
 @dataclass(frozen=True)
@@ -641,10 +651,10 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
         return await _refused(item, refused)
     except (GuestError, RunnerError) as error:
         log_line(item.context, f"deliver_unknown owner={item.owner} error={type(error).__name__}")
-        return await _hold(item, unknown=True)
+        return await _hold_handed(item, unknown=True)
     except Exception as exc:  # an outcome nobody can tell: handed over again with the same event ID
         log_line(item.context, f"deliver_error owner={item.owner} error={type(exc).__name__}")
-        return await _hold(item, unknown=True)
+        return await _hold_handed(item, unknown=True)
     await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, _event_id(answer))
     return True
 
@@ -675,7 +685,7 @@ async def _audio(item: _Item, voice: media.Voice) -> bytes | bool:
         if error.kind == "unauthorized":
             raise Revoked from None
         log_line(item.context, f"voice_download_failed owner={item.owner} kind={error.kind}")
-        if error.kind == "bad_request":
+        if error.kind == "bad_request" or error.status == NOT_FOUND:
             too_big = TOO_BIG in (error.description or "").lower()
             return await _final(item, texts.FILE_TOO_LARGE if too_big else texts.NOT_FETCHED)
         return await _hold(item)
@@ -685,7 +695,8 @@ async def _voice_busy(item: _Item, former: _VoiceWait | None, *, unknown: bool) 
     """The guest transcribes now: a former hand-over of this voice message (`VOICE_IN_PROGRESS`, `unknown`: it may still
     send the prompt) or another voice message (`TRANSCRIBER_BUSY`: nothing was sent for this one). Kept without a text,
     and neither downloaded nor handed over again before `VOICE_HOLD_S` passed (`_hand_over`, `voice_wait`). Its budget
-    is `VOICE_HOLD_MAX_S` from the first such refusal, outside `MAX_HOLDS`, and its stored passes `MAX_VOICE_HOLDS` in
+    is `VOICE_HOLD_MAX_S` from the first such refusal since its last hand-over with another outcome (`former` without
+    a budget, or none after a restart), outside `MAX_HOLDS`, and its stored passes `MAX_VOICE_HOLDS` in
     all (a restart forgets the budget, not the passes); once either ran out the update is settled with "may not have
     arrived", or with "not delivered" when no hand-over of it had an unknown outcome."""
     now = item.context.host.clock()
@@ -708,14 +719,16 @@ async def _voice_final(item: _Item, *, unknown: bool) -> bool:
     return await _answer(item, texts.NOT_DELIVERED)
 
 
-async def _voice_unavailable(item: _Item) -> bool:
-    """The guest's `TRANSCRIBER_UNAVAILABLE`: held as after another `unavailable` (`_hold`, without an unknown outcome;
-    `MAX_HOLDS` passes), but neither downloaded nor handed over again before `VOICE_HOLD_S` (a wait without a budget,
-    `voice_wait`), so up to 20 MB are not downloaded every `bridge.HOLD_S`."""
-    now = item.context.host.clock()
-    wait = _VoiceWait(until=now + VOICE_HOLD_S, next_at=now + VOICE_HOLD_S, unknown=False, budget=False)
-    _voice_waits(item.context)[_voice_key(item)] = wait
-    return await _hold(item)
+async def _hold_handed(item: _Item, *, unknown: bool = False) -> bool:
+    """Keep an update after its hand-over (`_hold`): a voice message - downloaded for that hand-over - is held as any
+    other update, by `MAX_HOLDS`, but neither downloaded nor handed over again before `VOICE_HOLD_S` (a wait without a
+    budget, `voice_wait`), so up to 20 MB are not downloaded every `bridge.HOLD_S`: after the guest's
+    `TRANSCRIBER_UNAVAILABLE`, a refusal of `KEEP` and an outcome nobody can tell (`unknown`)."""
+    if item.verdict.voice is not None:
+        now = item.context.host.clock()
+        wait = _VoiceWait(until=now + VOICE_HOLD_S, next_at=now + VOICE_HOLD_S, unknown=unknown, budget=False)
+        _voice_waits(item.context)[_voice_key(item)] = wait
+    return await _hold(item, unknown=unknown)
 
 
 async def _refused(item: _Item, refused: GuestRefused) -> bool:
@@ -726,13 +739,13 @@ async def _refused(item: _Item, refused: GuestRefused) -> bool:
         await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, item.prompt_id)
         return True
     if refused.error in KEEP:
-        return await _hold(item)
+        return await _hold_handed(item)
     voice = item.verdict.voice is not None
     if voice and refused.error == "unavailable" and refused.cause == TRANSCRIBER_UNAVAILABLE:  # nothing was sent
-        return await _voice_unavailable(item)
+        return await _hold_handed(item)
     if refused.error == "request_invalid":  # nothing was sent now, and this text never will be
         return await _final(item, REFUSED_VOICE.get(refused.cause or "", texts.NOT_DELIVERED))
-    return await _hold(item, unknown=True)
+    return await _hold_handed(item, unknown=True)
 
 
 async def _hold(item: _Item, *, unknown: bool = False) -> bool:

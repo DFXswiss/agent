@@ -9,12 +9,15 @@ WAV, checks the decoded length again and prints the transcript. Nothing of it re
 
 `LinuxTranscriber.transcribe(audio)` runs that script as a transient systemd unit with its own dynamic user (never
 root, never `agent-orch`, whose state directory holds the agent's keys), no network and no socket family at all, a
-private `/tmp` and no devices, a read-only system, the system call set of a service, no capabilities, no other
-processes visible, no kernel tunables, modules or logs and no namespaces, at most `TASKS_MAX` tasks and files of at
-most `FILE_SIZE_MAX`, no core dump and no swap (either would put the audio on a disk), `CPU_QUOTA` and `MEMORY_MAX`
-(an engine the kernel ends for memory fails the script like any other engine failure: `OOMPolicy=continue`), ended
-after `TIMEOUT_SECONDS` (`RuntimeMaxSec`, killed `STOP_SECONDS` later at the latest; the call itself gives up after
-`GRACE_SECONDS` more). The audio goes in on stdin and the
+private work directory in RAM of `TMP_SIZE_MAX` (`TMP_DIR`, `TemporaryFileSystem`), no devices and no shared IPC, a
+read-only system, the system call set of a service for the native architecture only, no capabilities, no other
+processes visible, no kernel tunables, modules, logs, clock, host name or control groups to change, no namespaces, no
+realtime scheduling, a locked personality, files only for its own user (`UMask=0077`), at most `TASKS_MAX` tasks and
+files of at most `FILE_SIZE_MAX`, no core dump and no swap (either would put the audio on a disk; with the work
+directory in RAM the audio and its WAV never reach one), `CPU_QUOTA` and `MEMORY_MAX` (an engine the kernel ends for
+memory fails the script like any other engine failure: `OOMPolicy=continue`), ended after `TIMEOUT_SECONDS`
+(`RuntimeMaxSec`, killed `STOP_SECONDS` later at the latest; the call itself gives up after `GRACE_SECONDS` more).
+The audio goes in on stdin and the
 transcript comes back on stdout, of which at most `MAX_OUTPUT_BYTES` are kept (`run_capped`, the rest is read and
 dropped); neither is written to a log.
 
@@ -75,10 +78,18 @@ NO_SOCKETS = "RestrictAddressFamilies="
 it `none`, which systemd-run 255 refuses as a transient property ("Invalid argument")."""
 TASKS_MAX = 64
 """The unit's processes and threads: the script, the decoder and the engine's `THREADS` with its helpers."""
-FILE_SIZE_MAX = 32 * 1024 * 1024
+FILE_SIZE_MAX = 40 * 1024 * 1024
 """The largest file the unit writes (`LimitFSIZE`): the audio (at most `MAX_AUDIO_BYTES`) and its decoded WAV (16 kHz,
-16 bit, mono: 19.2 MB for `MAX_SECONDS`). A sender whose Ogg data claims a shorter length than it holds cannot fill the
-VM's disk: the decoder is stopped at this size (no transcript)."""
+16 bit, up to two channels - `opusdec` keeps a stereo voice message stereo: 44 + 600 * 16000 * 2 * 2 bytes, 38.4 MB,
+for `MAX_SECONDS`). A sender whose Ogg data claims a shorter length than it holds cannot fill the unit's `TMP_DIR`: the
+decoder is stopped at this size (no transcript)."""
+TMP_DIR = "/dev/shm"
+"""The script's work directory (`TMPDIR`): a file system in RAM of the unit's own (`TemporaryFileSystem` over the
+private `/dev` of `PrivateDevices`). Not `/tmp`: `DynamicUser` always gives the unit a private `/tmp` on the disk,
+which hides a `TemporaryFileSystem` there (measured on systemd 255)."""
+TMP_SIZE_MAX = FILE_SIZE_MAX + MAX_AUDIO_BYTES + 4 * 1024 * 1024
+"""The size of `TMP_DIR`: the WAV of `FILE_SIZE_MAX`, the audio of `MAX_AUDIO_BYTES` and 4 MiB for the transcript. Its
+pages count to the unit's `MEMORY_MAX` and, with no swap, never reach a disk."""
 MAX_OUTPUT_BYTES = 512 * 1024
 """The most of the unit's output that is kept (`run_capped`): far above a transcript of `MAX_SECONDS` of speech."""
 READ_BYTES = 64 * 1024
@@ -136,10 +147,16 @@ def run_capped(
     argv: list[str], *, input: bytes, timeout: float, env: Mapping[str, str], limit: int
 ) -> subprocess.CompletedProcess[bytes]:
     """Run `argv` with `input` on stdin and keep at most `limit` bytes of its stdout: the rest is read and dropped as it
-    comes, so the output never takes more memory than that; stderr is dropped. Ended (killed) after `timeout` seconds
-    with `subprocess.TimeoutExpired`. A process that stops reading its stdin early is no failure of its own."""
+    comes, so the output never takes more memory than that; stderr is dropped. A process that stops reading its stdin
+    early is no failure of its own.
+
+    `timeout` bounds the whole call: the process is killed when it has not ended by then (`subprocess.TimeoutExpired`),
+    and so is a call whose pipes are still open then although the process ended (a child of it that holds them). The
+    pipes are unbuffered (`bufsize=0`), so closing them never waits for a lock that a blocked read or write of the
+    feeding threads holds; those daemon threads end with their pipe."""
+    deadline = time.monotonic() + timeout
     with subprocess.Popen(
-        argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=dict(env)
+        argv, bufsize=0, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=dict(env)
     ) as process:
         assert process.stdin is not None
         assert process.stdout is not None
@@ -147,25 +164,31 @@ def run_capped(
         kept = bytearray()
 
         def feed() -> None:
-            with contextlib.suppress(OSError):  # a closed pipe: the process ended without reading all of it
-                writer.write(input)
-            with contextlib.suppress(OSError):
+            view = memoryview(input)
+            # a closed pipe: the process ended without reading all of it, or the call closed it at its deadline
+            with contextlib.suppress(OSError, ValueError):
+                while view:  # a raw write may take a part only
+                    view = view[writer.write(view) or 0 :]
+            with contextlib.suppress(OSError, ValueError):
                 writer.close()
 
         def drain() -> None:
-            while chunk := reader.read(READ_BYTES):
-                kept.extend(chunk[: max(0, limit - len(kept))])
+            with contextlib.suppress(OSError, ValueError):  # the pipe closed under it after the deadline
+                while chunk := reader.read(READ_BYTES):
+                    kept.extend(chunk[: max(0, limit - len(kept))])
 
         threads = [threading.Thread(target=feed, daemon=True), threading.Thread(target=drain, daemon=True)]
         for thread in threads:
             thread.start()
         try:
             returncode = process.wait(timeout=timeout)
+            for thread in threads:
+                thread.join(max(0.0, deadline - time.monotonic()))
+            if any(thread.is_alive() for thread in threads):
+                raise subprocess.TimeoutExpired(argv, timeout)
         except subprocess.TimeoutExpired:
             process.kill()
             raise
-        for thread in threads:
-            thread.join()
         return subprocess.CompletedProcess(argv, returncode, bytes(kept), b"")
 
 
@@ -183,17 +206,26 @@ class LinuxTranscriber:
             "PrivateNetwork=yes",
             NO_SOCKETS,
             "PrivateTmp=yes",
+            f"TemporaryFileSystem={TMP_DIR}:size={TMP_SIZE_MAX},mode=1777",
             "PrivateDevices=yes",
+            "PrivateIPC=yes",
             "ProtectSystem=strict",
             "ProtectHome=yes",
             "NoNewPrivileges=yes",
             "SystemCallFilter=@system-service",
+            "SystemCallArchitectures=native",
             "CapabilityBoundingSet=",
             "ProtectProc=invisible",
             "ProtectKernelTunables=yes",
             "ProtectKernelModules=yes",
             "ProtectKernelLogs=yes",
+            "ProtectClock=yes",
+            "ProtectHostname=yes",
+            "ProtectControlGroups=yes",
             "RestrictNamespaces=yes",
+            "RestrictRealtime=yes",
+            "LockPersonality=yes",
+            "UMask=0077",
             f"TasksMax={TASKS_MAX}",
             f"LimitFSIZE={FILE_SIZE_MAX}",
             "LimitCORE=0",
@@ -209,6 +241,7 @@ class LinuxTranscriber:
             f"THREADS={THREADS}",
             f"ENGINE_DIR={ENGINE_DIR}",
             f"OGG_READER={OGG_READER}",
+            f"TMPDIR={TMP_DIR}",
         )
         return [
             "systemd-run",

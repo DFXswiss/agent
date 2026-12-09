@@ -9,6 +9,7 @@ import os
 import struct
 import subprocess
 import sys
+import time
 import wave
 from collections.abc import Callable
 from pathlib import Path
@@ -60,22 +61,33 @@ def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
         "--property=PrivateNetwork=yes",
         "--property=RestrictAddressFamilies=",  # over the bus: the empty allow list, no socket family at all
         "--property=PrivateTmp=yes",
+        # the work directory in RAM (`TMPDIR`): the WAV of 40 MiB, the audio of 20 MiB and 4 MiB more; not `/tmp`,
+        # which `DynamicUser` keeps on the disk
+        "--property=TemporaryFileSystem=/dev/shm:size=67108864,mode=1777",
         "--property=PrivateDevices=yes",
+        "--property=PrivateIPC=yes",
         "--property=ProtectSystem=strict",
         "--property=ProtectHome=yes",
         "--property=NoNewPrivileges=yes",
         "--property=SystemCallFilter=@system-service",
+        "--property=SystemCallArchitectures=native",
         "--property=CapabilityBoundingSet=",  # no capability at all
         "--property=ProtectProc=invisible",
         "--property=ProtectKernelTunables=yes",
         "--property=ProtectKernelModules=yes",
         "--property=ProtectKernelLogs=yes",
+        "--property=ProtectClock=yes",
+        "--property=ProtectHostname=yes",
+        "--property=ProtectControlGroups=yes",
         "--property=RestrictNamespaces=yes",
+        "--property=RestrictRealtime=yes",
+        "--property=LockPersonality=yes",
+        "--property=UMask=0077",
         "--property=OOMPolicy=continue",  # an engine ended for memory fails the script, never the unit
         f"--property=TasksMax={transcribe.TASKS_MAX}",
-        "--property=LimitFSIZE=33554432",
+        "--property=LimitFSIZE=41943040",
         "--property=LimitCORE=0",  # no core dump, which would hold the audio
-        "--property=MemorySwapMax=0",  # no swap either: the audio and its WAV never reach a disk that way
+        "--property=MemorySwapMax=0",  # no swap either: in RAM the audio and its WAV never reach a disk
         f"--property=CPUQuota={transcribe.CPU_QUOTA}",
         f"--property=MemoryMax={transcribe.MEMORY_MAX}",
         "--property=RuntimeMaxSec=420",
@@ -84,12 +96,15 @@ def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
         f"--setenv=THREADS={transcribe.THREADS}",
         f"--setenv=ENGINE_DIR={transcribe.ENGINE_DIR}",
         f"--setenv=OGG_READER={transcribe.OGG_READER}",
+        "--setenv=TMPDIR=/dev/shm",  # `mktemp -d` of the script: the work directory in RAM
     ):
         assert setting in argv
     assert not any("agent-orch" in word for word in argv)  # never the account that holds the agent's keys
-    # the bound of a file holds the largest audio and the WAV of the longest voice message (16 kHz, 16 bit, mono)
-    needed = max(transcribe.MAX_AUDIO_BYTES, 44 + transcribe.MAX_SECONDS * 16000 * 2)
+    # the bound of a file holds the largest audio and the WAV of the longest voice message (16 kHz, 16 bit, two
+    # channels: `opusdec` keeps a stereo voice message stereo), and the work directory holds both at once
+    needed = max(transcribe.MAX_AUDIO_BYTES, 44 + transcribe.MAX_SECONDS * 16000 * 2 * 2)
     assert needed <= transcribe.FILE_SIZE_MAX
+    assert transcribe.FILE_SIZE_MAX + transcribe.MAX_AUDIO_BYTES < transcribe.TMP_SIZE_MAX
     assert kwargs == {
         "input": AUDIO,
         "timeout": transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS,
@@ -168,6 +183,26 @@ def test_run_capped_ends_a_process_that_outlives_its_time_and_tolerates_unread_i
     # a process that reads none of its stdin: the closed pipe is no failure of the call
     done = transcribe.run_capped(["true"], input=b"z" * 4_000_000, timeout=30, env=transcribe.SYSTEM_ENV, limit=10)
     assert (done.returncode, done.stdout) == (0, b"")
+
+
+@pytest.mark.timing
+@pytest.mark.parametrize(
+    "script",
+    [
+        "sleep 5 & sleep 5",  # outlives its time, and a child holds the pipes, reading none of its 4 MB of input
+        "sleep 5 &",  # ends at once, but a child holds the pipes open beyond the deadline
+    ],
+    ids=["outlives", "child_holds_pipes"],
+)
+def test_run_capped_stops_at_its_timeout_whatever_holds_the_pipes(script: str) -> None:
+    """A process that ignores its pipes: the call ends at its timeout (`subprocess.TimeoutExpired`), not when the last
+    holder of the pipes lets go - closing the unbuffered pipes never waits for a blocked read or write."""
+    started = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        transcribe.run_capped(
+            ["sh", "-c", script], input=b"z" * 4_000_000, timeout=0.5, env=transcribe.SYSTEM_ENV, limit=10
+        )
+    assert time.monotonic() - started < 3.0
 
 
 @pytest.mark.parametrize("audio", [b"", b"\0" * (transcribe.MAX_AUDIO_BYTES + 1)])

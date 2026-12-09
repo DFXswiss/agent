@@ -7,7 +7,7 @@
   "properties": {
     "audio": {
       "type": "string",
-      "description": "the OGG/Opus bytes of the voice message as base64url without padding: at most 20 MiB (Telegram's download bound, 27962027 characters); the guest decodes it strictly and refuses anything else as request_invalid",
+      "description": "the OGG/Opus bytes of the voice message as base64url without padding: at most 20 MiB (Telegram's download bound, 27962027 characters); the pattern admits only the base64url alphabet, and the guest refuses a length base64url cannot have as request_invalid",
       "minLength": 2,
       "maxLength": 27962027,
       "pattern": "^[A-Za-z0-9_-]+$"

@@ -92,14 +92,21 @@ against ADR-538 §4a / P7). The options before the owner:
 - The guest (`agent_guest.transcribe`) runs `images/files/usr/local/lib/agent-transcribe/transcribe.sh` as a transient
   systemd unit: its own dynamic user (never root, never `agent-orch`, whose state directory holds the agent's keys), no
   network and no socket family at all (`RestrictAddressFamilies=` - over systemd-run's bus the empty allow list; the
-  unit-file form `none` is refused by systemd-run 255), a private `/tmp`, no devices, a read-only system, the system
-  call set `@system-service`, no capabilities (an empty `CapabilityBoundingSet=`), no other process visible
-  (`ProtectProc=invisible`), kernel tunables, modules and logs protected, no namespaces (`RestrictNamespaces=yes`), its
-  own out-of-memory end without stopping anything else (`OOMPolicy=continue`), at most 64 tasks, files of at most 32 MiB (`LimitFSIZE`), no core dump (`LimitCORE=0`:
-  one would hold the audio), no swap (`MemorySwapMax=0`: the audio and its WAV never reach a disk that way), 2
-  threads, `CPUQuota=200%`,
-  `MemoryMax=1536M`, ended after 420 s and stopped within 10 s more (`TimeoutStopSec=10`, below the guest's grace of
-  30 s) - measured with the real engine on aarch64; the hardened unit was checked on systemd 255 with the engine. The script reads the length from the
+  unit-file form `none` is refused by systemd-run 255), a private work directory in RAM of 64 MiB
+  (`TemporaryFileSystem=/dev/shm:size=…,mode=1777` and `TMPDIR=/dev/shm`, `transcribe.TMP_DIR` and `TMP_SIZE_MAX`: the
+  WAV, the audio and 4 MiB more; not `/tmp`, which `DynamicUser` keeps as a private directory on the disk, measured on
+  systemd 255), no
+  devices and no shared IPC (`PrivateIPC=yes`), a read-only system, the system call set `@system-service` for the
+  native architecture only (`SystemCallArchitectures=native`), no capabilities (an empty `CapabilityBoundingSet=`), no
+  other process visible (`ProtectProc=invisible`), kernel tunables, modules and logs, the clock, the host name and the
+  control groups protected, no namespaces (`RestrictNamespaces=yes`), no realtime scheduling, a locked personality,
+  files for its own user only (`UMask=0077`), its own out-of-memory end without stopping anything else
+  (`OOMPolicy=continue`), at most 64 tasks, files of at most 40 MiB (`LimitFSIZE`: the WAV of a stereo voice message of
+  10 minutes at 16 kHz is 38.4 MB, as `opusdec` keeps two channels), no core dump (`LimitCORE=0`: one would hold the
+  audio), no swap (`MemorySwapMax=0`: with the work directory in RAM, whose pages count to the unit's memory, the
+  audio and its WAV never reach a disk), 2 threads, `CPUQuota=200%`, `MemoryMax=1536M`, ended after 420 s and stopped within 10 s
+  more (`TimeoutStopSec=10`, below the guest's grace of 30 s) - measured with the real engine on aarch64; the hardened
+  unit was checked on systemd 255 with the engine. The script reads the length from the
   Ogg data (`agent_guest.ogg`, run by the unit as a standard-library script: the granule position at 48 kHz of the
   valid page that ends the data - searched from the end within the largest page size, its header fields, its length
   from the segment table and its CRC checked, so an `OggS` inside the audio is passed over) and refuses a voice
@@ -110,20 +117,23 @@ against ADR-538 §4a / P7). The options before the owner:
 - A repeat is not transcribed again: the runner hands a voice message over again with the same event ID after an
   outcome it cannot know or a hold. The guest keeps the prompt's text made of the transcript (already cut to the
   prompt's 65,536 characters) in the control process's memory for that event ID and the same audio (SHA-256), at most
-  8 (`orchestrator.TRANSCRIPTS_MAX`, the oldest dropped first), and uses none older than 30 minutes
-  (`orchestrator.TRANSCRIPT_KEEP_MAX_S`): at every voice message's lookup and keep, every kept transcript older than
-  that is dropped, whichever voice message it belongs to (between two voice messages nothing runs, so an expired one
-  stays in memory until the next). It keeps it also after the prompt went out, since that answer may be the one
+  8 (`orchestrator.TRANSCRIPTS_MAX`, the oldest dropped first), and uses none older than an hour
+  (`orchestrator.TRANSCRIPT_KEEP_MAX_S`; the runner's repeats come within the 81 passes of 30 s of a voice message,
+  about 40 minutes): at every voice message's lookup and keep, every kept transcript older than that is dropped,
+  whichever voice message it belongs to (between two voice messages nothing runs, so an expired one stays in memory
+  until the next). It keeps it also after the prompt went out, since that answer may be the one
   the runner lost: the repeat sends the kept text, the hub answers `prompt_taken`, and only then (`id_conflict`), or
-  after `request_invalid`, is it dropped; a restart of the control process forgets it. One hand-over of an event ID runs
+  after `request_invalid`, is it dropped; the end of the orchestrator drops every kept transcript, and a restart of the
+  control process forgets them. One hand-over of an event ID runs
   at a time: a repeat while it runs is `409 state_conflict` with the cause `voice_in_progress`, which the runner keeps
   for a later pass, so two transcriptions of one voice message never run at once. One transcription runs at a time in
   the guest, across all voice messages (two would share the VM's CPU and memory with the orchestrator): a voice message
   that needs one while another runs is `409 state_conflict` with the cause `transcriber_busy`, and transcribes nothing;
   one whose transcript is kept needs none and goes on. The runner then waits 30 s (`inbound.VOICE_HOLD_S`) before it
-  downloads and hands the voice message over again, not the 5 s of every other hold, and keeps it for that reason up
-  to the guest link's whole voice timeout and one wait more (`inbound.VOICE_HOLD_MAX_S`) from the first such refusal,
-  outside the 60 passes of every other hold, then sends "may not have arrived" after `voice_in_progress` (the former
+  downloads and hands the voice message over again, as after every hold that follows a hand-over of a voice message,
+  not the 5 s of other holds, and keeps it for that reason up to the guest link's whole voice timeout and one wait
+  more (`inbound.VOICE_HOLD_MAX_S`) from the first such refusal since its last hand-over with another outcome (or since
+  a restart), outside the 60 passes of every other hold, then sends "may not have arrived" after `voice_in_progress` (the former
   hand-over may still send the prompt), or "not delivered" when no hand-over of it had an unknown outcome
   (`transcriber_busy` sent nothing). That budget lives in the daemon's memory and starts anew after a restart; the
   update's stored passes do not, and end the hold after 81 passes in all (`inbound.MAX_VOICE_HOLDS`: the 60 passes and
@@ -153,8 +163,9 @@ against ADR-538 §4a / P7). The options before the owner:
   nothing; the runner holds a voice message for it without a new unknown outcome (nothing was sent) and hands it over
   again, as after another `unavailable`, until its 60 passes (`inbound.MAX_HOLDS`) end with "not delivered" - or with
   "may not have arrived" when an earlier hand-over of it had an unknown outcome. These passes are spaced by the voice
-  hold's 30 s (`inbound.VOICE_HOLD_S`, a wait without a budget), not the 5 s of every other hold, so up to 20 MB are
-  not downloaded every 5 s: at most 60 hand-overs over about 30 minutes.
+  hold's 30 s (`inbound.VOICE_HOLD_S`, a wait without a budget, `inbound._hold_handed`), as are the holds after a
+  refusal that keeps the update (`not_found`, another `state_conflict`) and after an outcome nobody can tell, not the
+  5 s of other holds, so up to 20 MB are not downloaded every 5 s: at most 60 hand-overs over about 30 minutes.
 - Residual risk, stated: Whisper may write a word for pure silence (measured: 5 s of silence gave "you"); such a
   prompt reaches the orchestrator with the fixed first line that it is an automatic transcript.
 
@@ -170,8 +181,9 @@ against ADR-538 §4a / P7). The options before the owner:
   `ADR-835`), held in memory for that hand-over only and never written to the runner's disk or log. Before any
   download, a voice message whose `duration` is over 10 minutes or whose `file_size` is over 20 MB gets its fixed text.
   `FileTooLarge` (by `getFile`'s size or by the cap) and Telegram's own refusal of a file that is too big get the
-  "too large" text; any other `400` (an unknown or expired `file_id`, a path Telegram no longer serves) the text that
-  the voice message could not be fetched from Telegram and should be sent again (`texts.NOT_FETCHED`); a `401` stops
+  "too large" text; any other `400` and a `404` of the download (an unknown or expired `file_id`, a path Telegram no
+  longer serves) the text that the voice message could not be fetched from Telegram and should be sent again
+  (`texts.NOT_FETCHED`; the client names the status of a refusal, `TelegramError.status`); a `401` stops
   the bridge (`token_revoked`); every other failure keeps the update without an unknown outcome (nothing was handed
   over).
 - A repeat after an unknown outcome (ADR-706 §4) downloads it again and hands it over with the same event ID, so the
@@ -200,9 +212,11 @@ against ADR-538 §4a / P7). The options before the owner:
   - `client.DOWNLOAD_MAX_S` next to `DOWNLOAD_TIMEOUT_S`: the latter bounds each read, the former the whole download,
     so a sender that trickles bytes within each read's timeout cannot hold the poller.
   - `inbound.VOICE_HOLD_S` (30 s) next to `bridge.HOLD_S` (5 s), and `inbound.VOICE_HOLD_MAX_S` with
-    `inbound.MAX_VOICE_HOLDS` next to `inbound.MAX_HOLDS`: a voice message the guest still transcribes is neither
-    downloaded (up to 20 MB) nor handed over every 5 s, and it is kept for the guest link's whole voice timeout, which
-    the 60 passes of 5 s would cut to about half; the stored passes bound that budget across a restart.
+    `inbound.MAX_VOICE_HOLDS` next to `inbound.MAX_HOLDS`: a voice message held after its hand-over (the guest still
+    transcribes it or another one, its call failed, a refusal that keeps it, an outcome nobody can tell) is neither
+    downloaded (up to 20 MB) nor handed over every 5 s, and one the guest still transcribes is kept for the guest
+    link's whole voice timeout, which the 60 passes of 5 s would cut to about half; the stored passes bound that budget
+    across a restart.
   - `guestlink.client.TRANSCRIBE_TIMEOUT_S`, `TRANSCRIBE_GRACE_S` and `VOICE_TIMEOUT_S` next to `TELEGRAM_TIMEOUT_S`:
     the voice route transcribes (up to 420 s and a grace of 30 s, the guest's `transcribe.TIMEOUT_SECONDS` and
     `GRACE_SECONDS`, a test keeps them equal) before the tool's run that `TELEGRAM_TIMEOUT_S` bounds with the margin
@@ -230,7 +244,7 @@ against ADR-538 §4a / P7). The options before the owner:
   carries the texts. Its end is the same (the central executor, at the latest P6; the content under ADR-538 §4a / P7).
 - E-57 stays open as in ADR-706: Telegram sees the voice messages the user sends.
 - E-66: nothing is deleted at the hub; the runner's rows still hold IDs and states only (no migration); the decoded
-  audio exists only in the unit's private `/tmp` while it runs.
+  audio exists only in the unit's private work directory in RAM while it runs.
 
 ## Consequences
 - Runner: `telegram.client` (`getFile`, `download`), `telegram.media`, `telegram.inbound` (the verdicts `VOICE` and
