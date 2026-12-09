@@ -272,14 +272,14 @@ def _tool(body: Mapping[str, Any] | None) -> str | None:
 
 
 def _pre_tool_use(
-    context: ApiContext, session_id: str, body: dict[str, Any] | None, box: _Answer | None = None
+    context: ApiContext, session_id: str, body: dict[str, Any] | None, box: _Answer
 ) -> tuple[dict[str, Any], str]:
     decision: dict[str, Any]
     reduced: dict[str, Any] = {}
     if body is not None:
         tool_input = body["tool_input"]
         reduced = {key: tool_input[key] for key in (*PATH_KEYS, *PATTERN_KEYS.values()) if key in tool_input}
-    closed = box is not None and box.closed_sent()
+    closed = box.closed_sent()
     if body is None or closed or len(json.dumps(reduced)) > MAX_POLICY_INPUT:
         # an unreadable call, or one Claude Code already got the closed `deny` for (HOT-51 stage 2): no decision is
         # asked for any more (no question is created for it); the journal records the deny Claude Code got
@@ -298,8 +298,7 @@ def _pre_tool_use(
         question = question_text(body["tool_input"]) if body["tool_name"] == ASK_TOOL else ""
         if question:
             args["question"] = question
-        if box is not None:
-            args["answer_by"] = box.answer_by
+        args["answer_by"] = box.answer_by
         decision = context.control.call("hook.pre_tool_use", args)
     output: dict[str, Any] = {"hookEventName": "PreToolUse", "permissionDecision": decision["decision"]}
     if decision["decision"] == "deny":
@@ -309,17 +308,15 @@ def _pre_tool_use(
 
 
 def _user_prompt_submit(
-    context: ApiContext, session_id: str, body: dict[str, Any] | None, box: _Answer | None = None
+    context: ApiContext, session_id: str, body: dict[str, Any] | None, box: _Answer
 ) -> tuple[dict[str, Any], str]:
     prompt = body["prompt"] if body is not None else None
-    args: dict[str, Any] = {"session_id": session_id, "prompt": prompt}
-    if box is not None:
+    args: dict[str, Any] = {"session_id": session_id, "prompt": prompt, "answer_by": box.answer_by}
+    if box.closed_sent():
         # Claude Code already saw the closed `block` (HOT-51 stage 2): the check is the refusal (`prompt` null), so
         # the registered prompt stays unused; a check that is still under way refuses after `answer_by` by itself
-        if box.closed_sent():
-            args["prompt"] = None
-            box.refused = True
-        args["answer_by"] = box.answer_by
+        args["prompt"] = None
+        box.refused = True
     answer = context.control.call("prompt.check", args)
     if answer["accepted"]:
         speaker = answer.get("speaker")
@@ -382,8 +379,10 @@ def _decide(
     box: _Answer | None = None,
 ) -> tuple[dict[str, Any], str]:
     if event == "PreToolUse":
+        assert box is not None  # `handle` gives every decision hook its answer
         return _pre_tool_use(context, session["id"], body, box)
     if event == "UserPromptSubmit":
+        assert box is not None  # `handle` gives every decision hook its answer
         return _user_prompt_submit(context, session["id"], body, box)
     if event in TURN_EVENTS:
         try:
@@ -698,10 +697,9 @@ def _late(context: ApiContext, session_id: str, event: str, decision: str) -> No
                 context.control.call("session.hook_failed", args)
                 return
             except ApiSockError:
-                if wait is None:
-                    sys.stderr.write("agent-guest-api: a late accepted prompt could not be reported\n")
-                    return
-            SLEEP(wait or 0.0)
+                if wait is not None:
+                    SLEEP(wait)
+        sys.stderr.write("agent-guest-api: a late accepted prompt could not be reported\n")
 
 
 def _handle(
