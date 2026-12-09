@@ -7,9 +7,15 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 from agent_hub.models import access, moves
 from agent_hub.models.access import MISSING, OPERATOR, SHARED, USED_UP, Order, Settings, Step
+from agent_hub.scheduler import settings as scheduler_settings
+from agent_hub.scheduler.core import Placement
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.lifecycle import NOTHING, Continues, create_main_session
+from agent_hub.sessions.taskstate import HUB, lock_task
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     DEEPSEEK,
@@ -21,11 +27,13 @@ from tests.platform.hub.models.test_access import (
     _decide,
     _further,
     _log,
+    _obeys,
     _session,
     _settings,
     _task,
 )
 from tests.platform.hub.models.test_choice import _record
+from tests.platform.hub.orgs.support import new_id
 
 CLAUDE, OPENROUTER = "claude", "openrouter"
 PRO = "deepseek/deepseek-v4-pro"
@@ -258,15 +266,39 @@ def test_the_hub_sets_the_binding_with_its_first_order_a_runner_carries_out(keys
     assert _bound(keys, plain) == (CLAUDE, None)
 
 
+def _placed(keys: Keys, first: str, continues: Continues = NOTHING) -> str:
+    """The next main session of the task of `first` as the hub creates it (`lifecycle.create_main_session`): its row
+    with the marks of the session it continues, then the placement on the scene's device, which decides its model
+    access in the same transaction."""
+    hub = keys.hub
+    scheduler_settings.bind(hub.config)
+    session = UUID(new_id())
+    [(task_id,)] = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", first)
+    with hub.pool.connection() as connection, connection.transaction():
+        task = lock_task(connection, task_id)
+        assert task is not None
+        placement = Placement(keys.device.id, 0)
+        create_main_session(connection, task, session, placement, T0, actor=HUB, effects=Effects(), continues=continues)
+    return str(session)
+
+
 def test_a_successor_and_a_child_take_the_binding_over(keys: Keys) -> None:
     writer = keys.bill.scene.writer.id
     pooled = _further(keys, writer, 20)
     _dfx(keys)
     first = _session(keys, bound_family=OPENROUTER, bound_model_id=PRO)
-    # the session that continues it after a device failure: its binding, although a subscription is free
-    successor = _session(keys, failover_of=first)
-    assert _decide(keys, successor, T0, applied=True) == Order("platform")
+    _obeys(keys, first)
+    # the session that continues it after a device failure: its binding, although a subscription is free - by the
+    # decision of its placement, which reads the session it continues from its row
+    successor = _placed(keys, first, Continues(failover_of=UUID(first)))
+    assert _log(keys, successor)[0][1:5] == ("start", "platform", None, None)
     assert _bound(keys, successor) == (OPENROUTER, PRO)
+    assert _decide(keys, successor, T0, again=True) == Order("platform")
+    assert len(_log(keys, successor)) == 1
+    # a new main session of the task that continues nothing gets a binding of its own (ADR-791 section 2)
+    fresh = _placed(keys, first)
+    assert _log(keys, fresh)[0][1:5] == ("start", "subscription", SHARED, pooled)
+    assert _bound(keys, fresh) == (CLAUDE, None)
     # a child nobody chose a model for takes its parent's binding (ADR-791 section 2): family and model
     child = _child(keys, first)
     assert _decide(keys, child, T0, applied=True, trigger=access.CHILD) == Order("platform")
