@@ -536,6 +536,60 @@ def test_a_renewed_record_locks_every_task_row_before_the_lock_of_the_audit_chai
     assert [[row["cause"] for row in _switches(keys, session)] for session in (one, other)] == [["renewed"]] * 2
 
 
+# --- a running child session ---
+
+
+def test_a_running_child_is_never_ordered_onto_another_upstream(keys: Keys) -> None:
+    """Nothing suspends and resumes a child session for its access, so its runner can only provision an access of
+    the upstream its gateway reaches in place (`access.GATEWAY`: the own subscription, the own API key and the
+    organization's subscriptions go to one upstream, DFX access to another). A running child whose subscription is
+    used up is therefore not ordered onto DFX access, though that is free and a main session moves there: it waits
+    for the release, and its runner aligns its continuation with that wait. On the same upstream it is moved like any
+    session, and it fails only with nothing at all and no release."""
+    writer = keys.bill.scene.writer.id
+    device = keys.bill.platform(keys.device)  # DFX access is free on a platform device
+    pooled = _further(keys, writer, 20)
+    parent, order = _placed(keys, device)
+    assert order == Order("subscription", SHARED, pooled)
+    child = _child(keys, parent, device, model_id=OPUS)
+    unstarted = _child(keys, parent, device, model_id=OPUS)
+    for session in (child, unstarted):
+        assert _decide(keys, session, _now(keys), applied=True, trigger=access.CHILD) == order
+    # the runner reported the access kind of the child's gateway with its start
+    keys.execute("UPDATE hub.session SET model_access = 'subscription' WHERE id = %s", child)
+    until = _now(keys) + timedelta(hours=2)
+    _mark(keys, pooled, "exhausted", child, until=until)
+    for session in (parent, child, unstarted):
+        _again(keys, session, access.READING)
+    # the main session is suspended and resumed on DFX access; so is the order of a child that has not started
+    assert _current(keys, parent)[:3] == (2, "platform", None)
+    assert _current(keys, unstarted)[:3] == (2, "platform", None)
+    # the running child waits for the release of the subscription its gateway holds
+    wait = {"until": format_time(until), "dfx_choice": False}
+    cause = {"trigger": "reading", "reason": access.QUOTA, "former": _former("exhausted", "operator", until)}
+    assert _current(keys, child)[:6] == (2, None, None, None, wait, cause)
+    # the wait keeps what its gateway holds: the next look does not order DFX access either
+    _again(keys, child)
+    assert _current(keys, child)[0] == 2
+    # an access of the same upstream is free: the child is moved in place, as any session is
+    _record(keys, writer, "anthropic_api_key")
+    _again(keys, child, access.STORED)
+    assert _current(keys, child)[:3] == (3, "api_key", "own")
+    keys.execute("UPDATE hub.session SET model_access = 'api_key' WHERE id = %s", child)
+    # nothing at all on its upstream and no release: the child gets no access - DFX access is still not ordered
+    keys.execute("DELETE FROM hub.credential WHERE owner_id = %s AND kind = 'anthropic_api_key'", writer)
+    _end_limits(keys, pooled)
+    _mark(keys, pooled, "blocked", child)
+    _again(keys, child, access.STORED)
+    assert _current(keys, child)[:5] == (4, None, None, None, None)
+    assert _current(keys, child)[5]["reason"] == access.UNAVAILABLE
+    # a child that runs on DFX access stays on its upstream as well: a free subscription does not take it
+    _end_limits(keys, pooled)
+    keys.execute("UPDATE hub.session SET model_access = 'platform' WHERE id = %s", unstarted)
+    _again(keys, unstarted)
+    assert _current(keys, unstarted)[:3] == (2, "platform", None)
+
+
 # --- the occasions ---
 
 

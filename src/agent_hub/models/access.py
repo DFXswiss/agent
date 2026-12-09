@@ -139,6 +139,11 @@ OWN_STEPS = ("subscription", "api_key")
 DFX_STEPS = frozenset({OPERATOR, "platform"})
 KIND_OF = {"subscription": "subscription", "api_key": "api_key", OPERATOR: "subscription", "platform": "platform"}
 """The access kind of each step (the catalog's, and the order's `kind`)."""
+GATEWAY = {"subscription": "anthropic", "api_key": "anthropic", "platform": "openrouter"}
+"""The upstream the gateway of a session reaches by its access kind. A runner provisions another access of the same
+upstream into a running gateway in place - the model stays -, and can only suspend and resume a session for an access
+of another upstream. A child session is never suspended for its access, so a running one is never ordered onto
+another upstream (`Reader.gateway`)."""
 CREDENTIAL = {"subscription": "claude_subscription", "api_key": "anthropic_api_key"}
 """The credential kind of the owner's own record of each own step."""
 
@@ -824,10 +829,19 @@ class Reader:
     """The access of each step the walk asked, read once per decision."""
     locked: bool = True
     """The step of the organization's subscriptions is read under the advisory locks (`pool`)."""
+    gateway: str | None = None
+    """The upstream of the gateway a running child session holds (`GATEWAY`, `_gateway`), None for every other
+    session: a step of another upstream does not serve it, because its runner could not carry such an order out -
+    nothing suspends and resumes a child. With nothing free on its upstream it waits for the earliest release there
+    (`order_of`), and fails only without any."""
 
     def serves(self, step: str) -> bool:
-        """The catalog allows the session's model for the step's access kind: always, unless the model is required."""
-        return not self.facts.required or self.facts.model in self.catalog.allowed[KIND_OF[step]]
+        """The step can serve the session: its access kind is of the upstream a running child's gateway holds
+        (`gateway`), and the catalog allows the session's model for it - always, unless the model is required."""
+        kind = KIND_OF[step]
+        if self.gateway is not None and GATEWAY[kind] != self.gateway:
+            return False
+        return not self.facts.required or self.facts.model in self.catalog.allowed[kind]
 
     def model(self) -> str | None:
         """The model the session runs on a subscription: the model it prefers when the catalog allows it there, else
@@ -1050,7 +1064,9 @@ def _judge(
     # access that runner put it on, since the session started
     runs, since = _running(connection, facts, current) if adopting else (current, None)
     keep = None if runs is None else runs[2]
-    reader = Reader(connection, facts, catalog, hosted or facts.org, keep, locked=locked)
+    reader = Reader(
+        connection, facts, catalog, hosted or facts.org, keep, locked=locked, gateway=_gateway(connection, facts)
+    )
     if hosted is not None:
         out = pooled(reader.serves, reader.look)
     else:
@@ -1087,6 +1103,18 @@ USED = (
 )
 """The tokens of a session as `agent_hub.subscriptions.sessions` counts them, and when the hub received its latest
 `usage` item."""
+
+
+def _gateway(connection: Connection, facts: Facts) -> str | None:
+    """The upstream of the gateway a running child session holds (`GATEWAY`): by the access kind its runner reported
+    (`hub.session.model_access`, set with its start and kept through a wait, when its order names no access). None
+    for a main session - its runner suspends and resumes it on any kind - and for a child that has not started: its
+    first access may be of any kind."""
+    if facts.depth == 0:
+        return None
+    row = connection.execute(RUNS, (facts.session,)).fetchone()
+    assert row is not None  # `facts_of` found the session
+    return GATEWAY.get(row[0])
 
 
 def _latest(connection: Connection, session: UUID) -> dict[str, Any] | None:
