@@ -598,22 +598,26 @@ def test_a_vm_that_answers_late_does_not_lose_the_check(world: World, spool: Pat
         ("heard", 6, True, False),
     ]
     assert not any("runner.ci unresponsive" in line for line in world.logs)
+    assert world.sleeps == [0.0] * 4  # each silent poll waits `poll_s` (0 here) before it asks again
 
 
 def test_a_vm_silent_for_lost_s_loses_the_check(world: World, spool: Path) -> None:
+    """Silence counts from the last answer, not from the job's start: nine answered polls take longer than `lost_s`,
+    and only `lost_s` of silence after them ends the check."""
     world.scripts[PASSING] = (TAIL, "running", None)
 
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> tuple[str, dict[str, Any], int]:
-        budgets = _polls(area, lambda n, _job: LATE if n >= 2 else None)
+        budgets = _polls(area, lambda n, _job: LATE if n >= 10 else None)
         check_id = (await area.handle("check", request()))["check_id"]
         return check_id, await _ended(area, check_id), len(budgets)
 
-    check_id, found, polls = _run(world, body, spool=spool, clock=Ticks(10.0), lost_s=60.0)
+    check_id, found, polls = _run(world, body, spool=spool, clock=Ticks(10.0), lost_s=60.0, poll_s=0.5)
     assert (found["state"], found["reason"]) == ("error", "vm_lost")
-    assert polls > 2  # the first silent polls were asked again
+    # each silent poll reads the clock once (10 s): the fifth silent poll is the first at `lost_s` (at, not after it)
+    assert polls == 9 + 5
     (line,) = [line for line in world.logs if "runner.ci unresponsive" in line]
-    assert line.startswith(f"runner.ci unresponsive check_id={check_id} ")
-    assert 60 <= int(line.rsplit("silent_s=", 1)[1]) < 80  # silence counts from the last answer
+    assert line == f"runner.ci unresponsive check_id={check_id} silent_s=60"
+    assert world.sleeps == [0.5] * 4  # the silent polls before the last waited `poll_s` each
 
 
 @pytest.mark.parametrize(
