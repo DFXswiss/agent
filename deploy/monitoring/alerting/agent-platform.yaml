@@ -233,6 +233,20 @@
 # minutes. One refusal is enough; nothing reached GitHub with that account. The
 # runner log line runner.alert github_identity_foreign names the operation, the
 # task, the session and the source of the choice.
+#
+# agent-runner-hub-unreachable (critical, 0m). A lane of the runner's hub
+# client (control: the requests that steer the device, bulk: large transfers)
+# has failed hub_unreachable for more than 10 minutes without one answer
+# (agent_runner_hub_unreachable_seconds over 600; the runner counts the time
+# itself while the failures go on, at least one every 2 minutes, so an idle
+# lane with one old failure never fires). After a minute of failures the runner
+# probes the hub on a fresh connection and builds the lane's pool anew when the
+# hub answers (runner log line runner.alert hub_client_rebuilt, counter
+# agent_runner_hub_client_rebuilds_total); a rebuild does not reset the time,
+# only an answer does. So this fires when the hub or the network does not
+# answer (runner.sync hub_probe_failed) or the rebuilds did not help. On 2026-12-08 a runner failed every hub request with PoolTimeout
+# for over an hour while the hub answered other devices; five tasks showed no
+# event and their prompts did not arrive until the daemon was restarted.
 
 apiVersion: 1
 
@@ -1890,6 +1904,64 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: lt, params: [0.2] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-hub-unreachable
+        title: Agent runner cannot reach the hub
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: A lane of a runner's hub client has had no answer for more than 10 minutes
+          description: >-
+            agent_runner_hub_unreachable_seconds of a lane (control, bulk) is
+            over 600: every hub request of that lane failed hub_unreachable for
+            10 minutes. Prompts, events and results of the device's sessions do
+            not arrive meanwhile. The runner probes and rebuilds the lane's pool
+            itself once a minute (runner.alert hub_client_rebuilt), and only an
+            answer resets the time, so rebuild lines while this fires mean the
+            rebuilds did not help; runner.sync hub_probe_failed means the hub or
+            the network does not answer a fresh connection either. Then restart
+            the runner daemon and keep its log for the analysis.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, lane) (agent_runner_hub_unreachable_seconds)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [600] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }

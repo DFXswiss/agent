@@ -1,0 +1,27 @@
+{
+  "events": [
+    {
+      "seq": 42,
+      "event": "check_suite",
+      "action": "completed",
+      "repo": "example-org/example-repo",
+      "head_sha": "0123456789abcdef0123456789abcdef01234567",
+      "number": 7,
+      "state": "success",
+      "received_at": "2026-12-08T15:00:00.000Z"
+    },
+    {
+      "seq": 43,
+      "event": "ping",
+      "received_at": "2026-12-08T15:00:01.000Z"
+    }
+  ],
+  "next": 43,
+  "more": false,
+  "hooks": [
+    {
+      "owner": "example-org",
+      "last_delivery_at": "2026-12-08T15:00:01.000Z"
+    }
+  ]
+}
