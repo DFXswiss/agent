@@ -3,8 +3,8 @@ the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/
 when closed), naming that session and the record version it checked, writes state, counters, `state_at` and the device
 (audit `telegram.status` on every change, also of the counters alone, nothing on an unchanged report); with `ok`
 the `bot_id` the device confirmed, which must be the row's. Another
-device or session and an unknown, malformed or foreign owner are `403 device_not_assigned` alike (also another hosted
-orchestrator row's session on the same device: of rows from before ADR-763 an open one comes first), the serving device
+device or session and an unknown, malformed or foreign owner are `403 device_not_assigned` alike (also an older main
+session of the hosted orchestrator on the same device), the serving device
 of an owner without a `telegram_bot` record `404`. `GET /v1/me/telegram` answers `{"telegram": null}` or the metadata,
 with the read audit `read.me.telegram`."""
 
@@ -371,33 +371,25 @@ def test_no_device_and_no_other_user_reads_the_status(world: World, fleet: Fleet
 
 
 def test_only_the_session_the_hub_names_reports(bot: Bot) -> None:
-    """ADR-706 sections 4 and 10: the status names its session. Two hosted orchestrator rows of the owner on one
-    device (as rows from before ADR-763 can be): only the newest main session of the one the hub names (`THE_ONE_ORDER`)
-    reports (the other's session on the same device is refused, as an older main session of the named one is), and
-    when the named one's task closes, the open one is named and its session reports again."""
+    """ADR-706 sections 4 and 10: the status names its session. Only the newest main session of the user's one hosted
+    orchestrator (ADR-763) reports; an older main session of it on the same device is refused, also after its task
+    closed, which the hub still names (a prompt reopens it)."""
     bot.created()
     first = bot.scene.session
     assert bot.status(session=first).status_code == 200
-    # a second, newer hosted orchestrator on the same device takes the channel over
+    # a newer main session of the same task on the same device takes the channel over
     bot.hub.clock.advance(1)
-    task, second = insert_session(bot.hub, bot.scene.draft, bot.user, bot.device)
-    bot.hosted(task, 2)
-    assert bot.serving_session() == second
+    _task, newer = insert_session(bot.hub, bot.scene.draft, bot.user, bot.device, task=bot.scene.task)
+    assert bot.serving_session() == newer
     refused(bot.status("unreachable", session=first), 403, "device_not_assigned")
-    assert bot.status("unreachable", session=second).status_code == 200
-    # an older main session of the newest orchestrator is refused as well
-    bot.hub.clock.advance(1)
-    _task, newer = insert_session(bot.hub, bot.scene.draft, bot.user, bot.device, task=task)
-    refused(bot.status("ok", session=second), 403, "device_not_assigned")
-    assert bot.status("ok", session=newer).status_code == 200
-    # the named one's task closes: the hub names the open one, and its session reports again
-    execute(bot.hub, "UPDATE hub.task SET state = 'closed', closed_at = state_at WHERE id = %s", task)
-    assert bot.serving_session() == first
-    refused(bot.status("conflict", session=newer), 403, "device_not_assigned")
-    assert bot.status("conflict", session=first).status_code == 200
+    assert bot.status("unreachable", session=newer).status_code == 200
+    # the user's only task closes: the hub still names it, and its newest main session reports
+    execute(bot.hub, "UPDATE hub.task SET state = 'closed', closed_at = state_at WHERE id = %s", bot.scene.task)
+    assert bot.serving_session() == newer
+    refused(bot.status("conflict", session=first), 403, "device_not_assigned")
+    assert bot.status("conflict", session=newer).status_code == 200
     assert [row[5] for row in audits(bot)] == [
-        {"state": state, "refused": 0, "blocked": 0, "claimed": True}
-        for state in ("ok", "unreachable", "ok", "conflict")
+        {"state": state, "refused": 0, "blocked": 0, "claimed": True} for state in ("ok", "unreachable", "conflict")
     ]
 
 
@@ -552,7 +544,8 @@ def test_a_stale_report_of_any_state_never_overwrites_a_newer_record(bot: Bot) -
 
 
 def test_a_hosted_orchestrator_without_a_main_session_serves_nobody(bot: Bot) -> None:
-    """`hosted.newest_main` is None for a hosted orchestrator whose task has no main session yet."""
+    """`hosted.newest_main` is None when the user's one hosted orchestrator row names a task that has no main session
+    yet (ADR-763: the row replaces the former one here, which a user never has twice)."""
     bot.created()
     bot.hub.clock.advance(1)
     task = uuid7()
@@ -569,6 +562,7 @@ def test_a_hosted_orchestrator_without_a_main_session_serves_nobody(bot: Bot) ->
         now,
         now,
     )
-    bot.hosted(task, 2)
+    bot.forget()
+    bot.hosted(task, 1)
     assert bot.serving_session() is None
     refused(bot.status(session=bot.scene.session), 403, "device_not_assigned")

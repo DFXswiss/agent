@@ -8,6 +8,7 @@ Real PostgreSQL, the credential hub of the RUN-09 kit with the status route, the
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
@@ -510,6 +511,63 @@ def test_a_row_not_served_sends_its_counters_at_once(store_dsn: str, monkeypatch
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_late_accept_never_serves_the_session_another_pass_moved_to(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The poller and the mirror both send statuses of one owner. They go one at a time (`bridge._sending`): the second
+    status waits until the first one's answer is stored. And an accept for a status whose row another pass moved on
+    meanwhile (retired after a `403`, now naming the next candidate session) marks nothing served and keeps no counter
+    time (`store.reported` names the session, the record and its version)."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        await rig.served()
+        client = rig.env.sync.client
+        original = client.request
+        inside: list[int] = []
+        overlapped: list[bool] = []
+        entered, gate = asyncio.Event(), asyncio.Event()
+
+        async def held(*args: Any, **kwargs: Any) -> Any:
+            overlapped.append(bool(inside))
+            inside.append(len(overlapped))
+            try:
+                if len(overlapped) == 1:  # the first status waits for its answer until the test lets it go
+                    entered.set()
+                    await gate.wait()
+                return await original(*args, **kwargs)
+            finally:
+                inside.pop()
+
+        monkeypatch.setattr(client, "request", held)
+        first = asyncio.create_task(bridge.report(rig.context, ALICE, force=True))
+        second = asyncio.create_task(bridge.report(rig.context, ALICE, force=True))
+        await entered.wait()
+        await asyncio.sleep(0.2)
+        assert overlapped == [False]  # the second status waits for the lock while the first one's answer is out
+        gate.set()
+        assert await first
+        assert await second
+        assert overlapped == [False, False]
+        monkeypatch.setattr(client, "request", original)
+        # a status read before another pass retired the row (`403`, the next candidate) is accepted late by the hub
+        stale = replace(await row(rig), refused=5)
+        async with rig.env.pool.connection() as conn:
+            await store.retire(conn, ALICE, NEWER)
+        bridge._counted(rig.context).pop(ALICE, None)
+        assert await bridge._send_status(rig.context, rig.env.sync, stale) == bridge.REFUSED
+        assert rig.hub.statuses[-1] == (ALICE, {"state": "ok", "refused": 5, "blocked": 0})
+        found = await row(rig)
+        assert (found.retired, found.served, found.session_id) == (True, False, NEWER)
+        assert found.reported == ("ok", 0, 0)
+        assert ALICE not in bridge._counted(rig.context)
+        assert "status_stale owner=" in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
 async def _unreachable(*_args: Any, **_kwargs: Any) -> Any:
     raise HubTransportError("hub_unreachable")
 
@@ -768,7 +826,9 @@ def test_the_passes_of_an_owner(store_dsn: str, monkeypatch: pytest.MonkeyPatch)
         async with rig.env.pool.connection() as conn:
             # a row whose record is not there (yet): `targets` makes none, a row left from an earlier record is one
             await store.serve(conn, ALICE, MAIN, datetime(2026, 11, 25, tzinfo=UTC))
-            await store.reported(conn, ALICE, ("ok", 0, 0))  # the hub took a status with the session: served
+            first = await store.poll(conn, ALICE)
+            assert first is not None
+            assert await store.reported(conn, first, ("ok", 0, 0))  # the hub took a status with the session: served
         assert await found.poll_pass(ALICE, backoff()) == bridge.IDLE_S  # no record
         assert await found.mirror_pass(ALICE, backoff()) == bridge.IDLE_S
         await rig.record()

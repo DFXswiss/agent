@@ -1,8 +1,8 @@
 """Test support of the hub's Telegram suite (ADR-706).
 
 `Bot` is the owner of a hosted orchestrator (ADR-320; one per user, ADR-763: the Telegram channel runs on the device of
-the user's hosted orchestrator, `GET /v1/me/orchestrator` `orchestrator`, also when closed; `hosted(...)` adds rows of
-a further one only as the rows from before ADR-763) whose newest main session works on a platform device, built on
+the user's hosted orchestrator, `GET /v1/me/orchestrator` `orchestrator`, also when closed) whose newest main session
+works on a platform device, built on
 the scene of `tests/platform/hub/agents/test_orchestrator.py` (private organization, platform device, session); the
 device is assigned to the organization's default workgroup (as a platform device's own `device_assign_org` projects it,
 ADR-471), so it is eligible for the owner's `CK`, which is stored as epoch 1. It adds
@@ -14,7 +14,8 @@ ADR-471), so it is eligible for the owner's `CK`, which is stored as epoch 1. It
 - `link(...)` / `answer(...)`: the `telegram.link` envelope (payload `{code_hash}`) and the device's final response;
 - `status(...)`: the bridge's report `PUT /v1/device/telegram/{owner}` (for the session the hub names unless a test
   names another), `serving_session()` and `claimed()`;
-- `hosted(...)` / `forget()`: one more hosted orchestrator of the owner, and none at all.
+- `hosted(...)` / `forget()`: the owner's one hosted orchestrator (a user has at most one row, ADR-763 and the index of
+  `0097_hosted_orchestrator_one_per_user`: to name another task, `forget()` first), and none at all.
 """
 
 from __future__ import annotations
@@ -108,9 +109,9 @@ class Bot:
         return made
 
     def hosted(self, task: str, number: int) -> None:
-        """`task` as one more hosted orchestrator of the owner, now, with `number` (the rows `hosted.mark` writes: one
-        row of `hub.hosted_orchestrator_task`, and the table of `0053_hosted_orchestrator` names the newest one, ADR-432
-        section 7)."""
+        """`task` as the owner's one hosted orchestrator, now, with `number` (the rows `hosted.mark` writes: the row of
+        `hub.hosted_orchestrator_task`, at most one per user since ADR-763, and the table of `0053_hosted_orchestrator`
+        names it)."""
         now = self.hub.clock()
         execute(
             self.hub,

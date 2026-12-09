@@ -1652,7 +1652,7 @@ same pair and kind under another link ID).
 | Ceremony TTL | 300 s |
 | Session certificate | ≤ 12 h (43080 s issued) |
 | Invitation expiry | user 72 h, device 24 h, max 30 d (UI-selectable) |
-| Device request expiry | 15 min |
+| Device request expiry | 15 min (12 hours for `terminal.attach`, 10 minutes for `telegram.link`, ADR-706) |
 | Event ciphertext | ≤ 256 KiB; terminal ≤ 64 KiB |
 | SSE heartbeat / WS heartbeat | 15 s / 15 s; device online window 30 s (a device's last heartbeat time is kept after it, §6.2) |
 | Open browser live streams | 8 per user and hub process (`429 rate_limited`, `Retry-After: 15`) |

@@ -338,6 +338,9 @@ ADR-071 §3; the recovering agent then holds the identity again.
       a primary record whose current version a former agent of the user wrote (replaced or disconnected) is not
       written over (`credentials._put` refuses with `author_not_writer`, so no kept field - name, purpose, release - is
       lost; the rotation re-signs it under §9.5's rule).
+    - *Addendum (ADR-706 §3):* `credentials.read_record` admits a device entitled to the owner's `CK` as author for the
+      kind `telegram_bot` only - the device that links a Telegram account writes that record's next version; every
+      other kind stays as above.
     - **The re-signer's rule for further records** (`agent_platform.resign`), used only to re-sign them: an agent A of
       user U is *replaced* when, in a verified log, an `agent_add` (or the `agent` member of `genesis`/`accept`) of a
       higher generation of U removed A at the same `seq` (`verify._add_agent`) and no removal by its owner (a

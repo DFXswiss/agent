@@ -172,41 +172,57 @@ def test_the_text_becomes_a_signed_prompt_of_the_orchestrators_task_with_the_cha
     assert SECRET not in json.dumps(document)
 
 
-@pytest.mark.parametrize(
-    "found",
-    [
-        "NONE",
-        "OTHER_TASK",
-        "OTHER_SESSION",
-        "NO_SESSION",
-        "MALFORMED",
-        "SESSION_NOT_OBJECT",
-        "NO_STATUS",
-        "STATUS_NOT_OBJECT",
-    ],
-)
+@pytest.mark.parametrize("found", ["NONE", "OTHER_TASK", "OTHER_SESSION", "NO_SESSION"])
 def test_no_hosted_orchestrator_of_this_session_and_task_writes_nothing(
     orch: Tool, hub: HubFake, placed: dict[str, str], found: str
 ) -> None:
+    """A well-formed answer that names no orchestrator, another task, another session or no session:
+    `not_orchestrator`, nothing written."""
     bodies: dict[str, object] = {
         "NONE": view(None, None),
         "OTHER_TASK": view(OTHER, SESSION),
         "OTHER_SESSION": view(placed["task"], OTHER),
         "NO_SESSION": view(placed["task"], None),
-        "MALFORMED": {"orchestrator": "x"},
-        "SESSION_NOT_OBJECT": {"orchestrator": {**view(placed["task"], SESSION)["orchestrator"], "session": "s"}},
-        "NO_STATUS": {
-            "orchestrator": {
-                key: value for key, value in view(placed["task"], SESSION)["orchestrator"].items() if key != "status"
-            }
-        },
-        "STATUS_NOT_OBJECT": {"orchestrator": {**view(placed["task"], SESSION)["orchestrator"], "status": "running"}},
     }
     answer(hub, bodies[found])
     events = len(hub.events[placed["wg"]])
     since = len(hub.requests)
     code, document = orch.run("telegram-prompt", "--session", stdin=stdin(placed["task"]))
     assert (code, document["error"]) == (1, "not_orchestrator")
+    assert writes(hub, since) == []
+    assert len(hub.events[placed["wg"]]) == events
+
+
+def _without(key: str) -> dict[str, Any]:
+    found = view(TASK_PLACEHOLDER, SESSION)["orchestrator"]
+    return {"orchestrator": {name: value for name, value in found.items() if name != key}}
+
+
+TASK_PLACEHOLDER = "0190f0f0-0000-7000-8000-0000000000f1"
+MALFORMED: dict[str, object] = {
+    "NOT_AN_OBJECT": [],
+    "NO_ORCHESTRATOR_KEY": {},
+    "ORCHESTRATOR_NOT_OBJECT": {"orchestrator": "x"},
+    "NO_TASK_ID": _without("task_id"),
+    "NO_STATUS": _without("status"),
+    "STATUS_NOT_OBJECT": {"orchestrator": {**_without("status")["orchestrator"], "status": "running"}},
+    "PHASE_NOT_TEXT": {"orchestrator": {**_without("status")["orchestrator"], "status": {"phase": 1}}},
+    "SESSION_NOT_OBJECT": {"orchestrator": {**_without("session")["orchestrator"], "session": "s"}},
+    "SESSION_WITHOUT_ID": {"orchestrator": {**_without("session")["orchestrator"], "session": {"state": "idle"}}},
+}
+
+
+@pytest.mark.parametrize("found", sorted(MALFORMED))
+def test_an_answer_of_another_shape_is_hub_refused_and_writes_nothing(
+    orch: Tool, hub: HubFake, placed: dict[str, str], found: str
+) -> None:
+    """`GET /v1/me/orchestrator` of another shape is `hub_refused` (`response_invalid`), as `telegrambot.hub_state`
+    answers one - never `not_orchestrator`, which would tell the chat that the orchestrator does not run."""
+    answer(hub, MALFORMED[found])
+    events = len(hub.events[placed["wg"]])
+    since = len(hub.requests)
+    code, document = orch.run("telegram-prompt", "--session", stdin=stdin(placed["task"]))
+    assert (code, document["error"], document["reason"]) == (1, "hub_refused", "response_invalid")
     assert writes(hub, since) == []
     assert len(hub.events[placed["wg"]]) == events
 
@@ -351,7 +367,10 @@ def test_another_refusal_of_the_prompt_stays_as_it_was(
 
 
 def test_named_phase_needs_an_object_answer() -> None:
-    assert telegramprompt.named_phase([], SESSION, OTHER) is None
+    with pytest.raises(PlatformError) as refused:
+        telegramprompt.named_phase([], SESSION, OTHER)
+    assert (refused.value.code, refused.value.fields.get("reason")) == ("hub_refused", "response_invalid")
+    assert telegramprompt.named_phase(view(None, None), SESSION, OTHER) is None
     assert telegramprompt.named_phase(view(OTHER, SESSION), SESSION, OTHER) in telegrambot.LINK_PHASES
 
 

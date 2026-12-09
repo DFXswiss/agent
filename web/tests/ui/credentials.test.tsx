@@ -215,6 +215,20 @@ describe('credentials list', () => {
     noSecrets();
   });
 
+  it('summarises the personal rules by their length and points to their page', async () => {
+    const t = await world();
+    await seed(t, 'personal_rules', { text: 'Be brief.' });
+    // the credential world routes the record reads of its own kinds; the personal rules' read is added here
+    t.client.on('GET /v1/me/credentials/personal_rules', () => ({
+      record: t.hub.records.get('personal_rules')!.record,
+    }));
+    credentialsPage(t);
+    expect(await screen.findByTestId('credentials.item.personal_rules.detail')).toHaveTextContent(
+      '9 characters (edit them under Personal rules)',
+    );
+    expect(document.body.innerHTML).not.toContain('Be brief.');
+  });
+
   it('shows the origin and expiry of a subscription token, an expired one highlighted (ADR-056 section 7)', async () => {
     const t = await world();
     await seed(t, 'claude_subscription', { ...LOGIN_TOKEN, expires_at: '2000-01-01T00:00:00.000Z' });

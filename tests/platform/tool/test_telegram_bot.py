@@ -368,6 +368,34 @@ def test_status_of_a_record_that_does_not_open(tool: Tool, hub: HubFake, account
     assert tool.run("telegram", "status")[1]["bot"] == {"verified": False, "reason": "unverifiable"}
 
 
+def test_only_the_telegram_bot_record_opens_with_a_device_as_author(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-082 section 9.5 admits no device as the author of a record the tool opens; ADR-706 section 3 makes the
+    `telegram_bot` record, whose next version the linking device writes, the one exception: a `personal_rules` record
+    signed by a device entitled to the user's `CK` stays unopened."""
+    _org, _wg, device = assign_device(tool, hub, account)
+    with opened_account(tool) as opened_by:
+        epoch, key = opened_by.cred_key()
+        header = new_header(
+            id=uuid7(),
+            owner=opened_by.user_id,
+            kind="personal_rules",
+            version=1,
+            epoch=epoch,
+            author=device,
+            ts=LINKED_AT,
+        )
+        sealed = seal_credential(key, header, body_json({"text": "Be brief."}), hub.platform_devices[device].sig)
+    hub.credentials[(account.id, "personal_rules")] = {"record": sealed, "version": 1}
+    with opened_account(tool) as opened_by:
+        record, body = credentials.read_record(opened_by, "personal_rules")
+        assert record is not None
+        assert body is None
+        assert credentials._reader_key(opened_by, device, "personal_rules") is None
+        assert credentials._reader_key(opened_by, device, telegrambot.KIND) == hub.platform_devices[device].sig_public()
+        # `credentials list` keeps its rule (ADR-082 section 9.5): an entitled device is an author there
+        assert credentials.author_key(opened_by, device) == hub.platform_devices[device].sig_public()
+
+
 def test_a_sealed_body_of_another_form_is_never_shown_linked_or_unlinked(
     tool: Tool, hub: HubFake, account: User
 ) -> None:

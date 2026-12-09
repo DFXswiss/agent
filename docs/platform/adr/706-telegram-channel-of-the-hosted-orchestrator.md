@@ -122,6 +122,10 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   batch of updates it is handling: the rest is judged at the next pass with the record that names the new account; the
   runner keeps the version it wrote and polls again only once it holds that version (it fetches the record first and
   waits while the fetch fails). The account is added only to a record of the bot that received the `/start`.
+- So the device is the author of that version. The user's own clients open it: the agent tool's
+  `credentials.read_record` admits a device entitled to the user's `CK` as author for the kind `telegram_bot` only, an
+  exception to ADR-082 §9.14, under which that reader admits no device (its addendum names this exception); every other
+  kind stays without a device author there.
 - Removing an account is a new record version written in the browser; the next reconcile of the device stops
   answering that account.
 
@@ -140,7 +144,8 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   and its device - also when the user has no such session on a device, so the route tells no device whether a user
   has a hosted orchestrator; then nothing is polled, handled or confirmed, and Telegram keeps the updates for the
   device that serves. So a device whose orchestrator session moved stops at its next pass, whatever its own state, and
-  a device with several main sessions of the orchestrator (or of rows from before ADR-763) serves only the one the hub
+  a device with several main sessions of the orchestrator (an older main session, or one of a row only the table of
+  `0053_hosted_orchestrator` names, ADR-763 §4) serves only the one the hub
   names (after a `403` it asks with its next such session). A device the hub refused keeps asking every 30 seconds, without
   opening the token (except once for a cached record version newer than the one its row belongs to: that version is
   opened and checked with `getMe` first), and serves again once the hub takes its status (§10). The rule stays the same for any executor
@@ -305,8 +310,9 @@ counters only. Telegram keeps its own copy of the chat under its own terms (§5)
 ### 10. The bot serves the user's hosted orchestrator
 A user holds exactly one hosted orchestrator ([ADR-763](763-one-hosted-orchestrator-per-user.md)). The bot is one per
 user and serves the hosted orchestrator `GET /v1/me/orchestrator` names as `orchestrator` (`THE_ONE_ORDER`: also when
-its task is closed - a Telegram text then gets the fixed "not running" text; of rows from before ADR-763 an open one
-before a closed one, the newest first), whose newest main session runs the bot on its device (`agents.hosted.newest_main`,
+its task is closed - a Telegram text then gets the fixed "not running" text; `hub.hosted_orchestrator_task` holds one
+row per user, `0097_hosted_orchestrator_one_per_user`, and the order decides only for a row only the table of
+`0053_hosted_orchestrator` names, ADR-763 §4), whose newest main session runs the bot on its device (`agents.hosted.newest_main`,
 which reads the same row). When the hub names another session or device (the session moved, or another row became the
 one named), the former device asks the hub every 30 seconds while it is refused and serves again once the hub takes its
 status (§4). This ADR adds no limit of orchestrators made by hand and changes no rule of agents.

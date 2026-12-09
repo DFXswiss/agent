@@ -209,13 +209,18 @@ async def forget_confirmed(conn: AsyncConnection[Any], owner: str, offset: int) 
     await conn.execute("DELETE FROM runner.telegram_update WHERE owner_id = %s AND update_id < %s", (owner, offset))
 
 
-async def reported(conn: AsyncConnection[Any], owner: str, status: tuple[str, int, int]) -> None:
-    """The hub took the status: this device serves the owner with the row's session (`served`, no longer retired)."""
-    await conn.execute(
+async def reported(conn: AsyncConnection[Any], sent: Poll, status: tuple[str, int, int]) -> bool:
+    """The hub took the status `sent` was the row of: this device serves the owner with that session (`served`, no
+    longer retired) - only while the row still names that session, record and record version; True when it did. A row
+    that moved on meanwhile (another pass retired it after a `403`, or took another record) stays as it is: a late
+    accept never marks the next session served."""
+    cur = await conn.execute(
         "UPDATE runner.telegram_poll SET reported_state = %s, reported_refused = %s, reported_blocked = %s,"
-        " served = true, retired = false WHERE owner_id = %s",
-        (*status, owner),
+        " served = true, retired = false WHERE owner_id = %s AND session_id = %s"
+        " AND record_id IS NOT DISTINCT FROM %s AND record_version IS NOT DISTINCT FROM %s",
+        (*status, sent.owner_id, sent.session_id, sent.record_id, sent.record_version),
     )
+    return cur.rowcount == 1
 
 
 async def unserve(conn: AsyncConnection[Any], owner: str) -> None:

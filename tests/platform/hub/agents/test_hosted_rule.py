@@ -149,8 +149,9 @@ def test_beside_the_hosted_one_a_user_holds_several_orchestrators_made_by_hand(w
 
 
 def test_the_hosted_rows_add_no_limit_to_agents(world: World) -> None:
-    """No unique index on the user alone in `hub.agent` (ADR-432) or in `hub.hosted_orchestrator_task` (one row per
-    task); the table of `0053_hosted_orchestrator` keeps one row per user (the newest) and per task."""
+    """No unique index on the user alone in `hub.agent` (ADR-432); `hub.hosted_orchestrator_task` holds one row per
+    task and one hosted orchestrator per user (ADR-763, the index of `0097_hosted_orchestrator_one_per_user`); the
+    table of `0053_hosted_orchestrator` keeps one row per user (the newest) and per task."""
 
     def unique(table: str) -> list[tuple[Any, ...]]:
         return rows(
@@ -167,7 +168,7 @@ def test_the_hosted_rows_add_no_limit_to_agents(world: World) -> None:
         " AND attname = 'user_id')",
     )
     assert per_user == []
-    assert unique("hub.hosted_orchestrator_task") == [("task_id",)]
+    assert unique("hub.hosted_orchestrator_task") == [("task_id",), ("user_id",)]
     assert unique("hub.hosted_orchestrator") == [("task_id",), ("user_id",)]
 
 

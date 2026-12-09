@@ -296,7 +296,9 @@ class Rig:
             await store.set_record(conn, owner, version, self.hub.bot_ids[owner], record_id)
             await store.confirm_bot(conn, owner, version)
             await store.set_state(conn, owner, "ok")
-            await store.reported(conn, owner, ("ok", 0, 0))
+            row = await store.poll(conn, owner)
+            assert row is not None
+            assert await store.reported(conn, row, ("ok", 0, 0))
 
     async def rows(self, sql: str, *params: object) -> list[tuple[Any, ...]]:
         return await self.env.rows(sql, *params)

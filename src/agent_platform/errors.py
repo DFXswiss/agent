@@ -471,7 +471,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "connect`."
     ),
     ("not_found", "account_not_linked"): (
-        "This Telegram account is not linked to the bot: list the linked accounts with their user IDs with "
+        "This Telegram account is not linked to the bot: list the linked accounts with their Telegram IDs with "
         "`agent-platform telegram status`."
     ),
 }

@@ -7,7 +7,8 @@
   and no fixed text.
 - The runner serves only the session the hub names (the newest main session of the user's hosted orchestrator,
   ADR-763): the status names the session, and with two hosted orchestrator main sessions of the owner on this device (an
-  older main session, or rows from before ADR-763) a `403` moves the row to the next one (`bridge.candidates`,
+  older main session, or one of a row only the table of `0053_hosted_orchestrator` names, ADR-763 §4) a `403` moves
+  the row to the next one (`bridge.candidates`,
   `bridge.following`).
 - A retired owner keeps asking the hub every `IDLE_S` without opening the record, and serves again once the hub takes
   its status (the session the hub names comes back to this device).

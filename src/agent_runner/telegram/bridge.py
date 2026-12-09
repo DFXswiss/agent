@@ -109,6 +109,9 @@ RETIRING = frozenset({403})
 orchestrator, or when the user has none (`404` - no record at the hub - retires nothing: the next record version is
 reported again)."""
 ATTRIBUTE = "telegram_bridge"
+SENDING = "telegram_sending"
+"""The attribute of the daemon's context that holds, per owner, the lock that sends one status at a time
+(`_send_status`)."""
 COUNTED = "telegram_counted"
 """The attribute of the daemon's context that holds, per owner, when the hub last took higher counters of this device
 (`outgoing`, on the host's monotonic clock)."""
@@ -408,7 +411,27 @@ async def _send_status(context: Any, sync: Any, poll: store.Poll) -> str:
     `ok` only while `getMe` confirmed that version (`confirmed_version == record_version`); every other state was set
     for the row's record - `set_record` starts each new record at `unchecked`, which is never reported, and a state
     learned with another record's token is not written to the row (`store.set_state` with `record`). The counters are
-    the ones `outgoing` lets go out; when the hub took other counters than the reported ones, their time is kept."""
+    the ones `outgoing` lets go out; when the hub took other counters than the reported ones, their time is kept.
+
+    The poller and the mirror both send statuses of one owner: they go one after the other (`_sending`), so each answer
+    is stored before the next status goes, and an accept is stored only on the row it was sent for (`store.reported`):
+    when another pass retired the row or took another record meanwhile, the accept is `REFUSED` here, marks nothing
+    served and keeps no counter time."""
+    async with _sending(context, poll.owner_id):
+        return await _send_locked(context, sync, poll)
+
+
+def _sending(context: Any, owner: str) -> asyncio.Lock:
+    """The owner's lock of `_send_status` (`SENDING`), in this daemon's memory."""
+    found = getattr(context, SENDING, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, SENDING, found)
+    return cast(dict[str, asyncio.Lock], found).setdefault(owner, asyncio.Lock())
+
+
+async def _send_locked(context: Any, sync: Any, poll: store.Poll) -> str:
+    """`_send_status` under the owner's lock."""
     owner = poll.owner_id
     status = outgoing(context, poll)
     state, refused, blocked = status
@@ -437,7 +460,10 @@ async def _send_status(context: Any, sync: Any, poll: store.Poll) -> str:
         inbound.log_line(context, f"status_unreachable owner={owner} reason={error.reason}")
         return UNREACHABLE
     async with session(context.pool) as conn:
-        await store.reported(conn, owner, status)
+        taken = await store.reported(conn, poll, status)
+    if not taken:  # the row moved on meanwhile: the accept was for a session or record it no longer names
+        inbound.log_line(context, f"status_stale owner={owner}")
+        return REFUSED
     if (refused, blocked) != poll.reported[1:]:
         _counted(context)[owner] = context.host.clock()
     return SENT

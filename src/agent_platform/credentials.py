@@ -6,7 +6,11 @@
 A record is written as the user: encrypted under the user's newest verified `CK` (self-wraps signed by the identity
 only), signed by the identity as author, `PUT /v1/me/credentials/{kind}` with `expected_version` (the stored version;
 0 for a new record, which keeps the record ID of the stored one). A stored record is read back only when its author is
-the user or the actor and its signature verifies under that key; its body is opened with the `CK` epoch of its header. A
+the user, the actor or another active agent of the user (ADR-432) - for the kind `telegram_bot` also a device
+entitled to the user's `CK`, which writes the
+record's next version when it links a Telegram account (ADR-706 section 3; ADR-082 section 9.14 admits no device here
+for any other kind) - and its signature verifies under that key; its body is opened with the `CK` epoch of its header.
+A
 `guard` may decide from the stored record not to write; a `409 version_conflict` is retried once on a re-read record.
 A stored version that a former agent of the user wrote (replaced or disconnected, `Account.former_agents`) is not
 written over: the write is refused (`author_not_writer`) - the rotation re-signs such a primary record (ADR-082 section
@@ -335,24 +339,43 @@ def valid_body(kind: str, body: object) -> bool:
 
 def author_key(account: Account, author: object) -> bytes | None:
     """The signing key of a record's author by the reader's rule of ADR-082 section 9.5, as the web client's
-    `authorKey`: the user, the actor, any other active agent of the user that no verified log revokes (ADR-432) or a
-    device the verified logs entitle to the user's `CK` (`devicereq.device_keys`); None for anybody else. A record of a
-    replaced agent is re-signed by the rotation of `CK` (`credkey`)."""
+    `authorKey` (`credentials list`, `creds.open_record`): the user, the actor, any other active agent of the user that
+    no verified log revokes (ADR-432) or a device the verified logs entitle to the user's `CK`
+    (`devicereq.device_keys`); None for anybody else. A record of a replaced agent is re-signed by the rotation of `CK`
+    (`credkey`). `read_record` has its narrower rule (`_reader_key`)."""
     if isinstance(author, str) and author in (account.user_id, account.actor):
         return account.key_of(author)
     sibling = account.sibling_key(author)
     if sibling is not None:
         return sibling
+    return _device_key(account, author)
+
+
+def _device_key(account: Account, author: object) -> bytes | None:
     from agent_platform.devicereq import device_keys  # noqa: PLC0415 - devicereq imports this module
 
     found = device_keys(account, author) if isinstance(author, str) else None
     return None if found is None else found[1]
 
 
+def _reader_key(account: Account, author: object, kind: str) -> bytes | None:
+    """The author rule of `read_record` (ADR-082 section 9.14): the user, this agent (the actor) or any other active
+    agent of the user (ADR-432) - and for the kind `telegram_bot` only, also a device entitled to the user's `CK`,
+    which writes that record's next version when it links a Telegram account (ADR-706 section 3, the addendum of
+    ADR-082 section 9.14); None for anybody else."""
+    if isinstance(author, str) and author in (account.user_id, account.actor):
+        return account.key_of(author)
+    sibling = account.sibling_key(author)
+    if sibling is not None or kind != BOT_KIND:
+        return sibling
+    return _device_key(account, author)
+
+
 def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """`(stored record, its body)`: the body only when a writer the reader's rule admits authored it (`author_key`: the
-    user, this agent, another active agent of the user or a device entitled to the user's `CK`, such as the device that
-    linked a Telegram account) and a verified `CK` opens it - ADR-082 section 9.5; a record a former agent wrote is
+    """`(stored record, its body)`: the body only when the user, this agent (the actor) or another active agent of the
+    user authored it - for `telegram_bot` also a device entitled to the user's `CK`, the device that linked a Telegram
+    account (`_reader_key`, ADR-706 section 3) - and a verified `CK` opens it - ADR-082 section 9.5; a record a former
+    agent wrote is
     opened again once the rotation of `CK` re-signed it (section 9.14), so nothing it wrote is kept or shown before."""
     try:
         answer = account.call("GET", f"/v1/me/credentials/{kind}")
@@ -366,7 +389,7 @@ def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dic
     found = record.get("header")
     writer = found.get("author") if isinstance(found, dict) else None
     try:
-        author = author_key(account, writer)
+        author = _reader_key(account, writer, kind)
         if author is None:
             return record, None
         header = verify_credential(record, author)
