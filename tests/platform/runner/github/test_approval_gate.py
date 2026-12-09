@@ -431,6 +431,21 @@ def test_facts_of_a_list_of_checks_read_only_in_part_are_marked(monkeypatch: pyt
     assert approval_gate.TRUNCATED in approval_gate.evaluate(RULE, found).reasons
 
 
+def test_a_commit_with_more_statuses_than_listed_is_marked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """GitHub's combined status lists a page of contexts; a red one beyond it must not leave the head green."""
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: ((), False, HEAD))
+    routes = routes_of(pull(), [run("build")], [{"context": A38, "state": "success"}])
+    routes[("GET", f"/repos/{REPO}/commits/{HEAD}/status")] = {
+        "sha": HEAD,
+        "total_count": 101,
+        "statuses": [{"context": A38, "state": "success"}],
+    }
+    client: Any = FakeClient(routes)
+    found = asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval"))
+    assert found.truncated is True
+    assert ("GET", f"/repos/{REPO}/commits/{HEAD}/status", {"per_page": 100}) in client.calls
+
+
 def test_facts_of_a_head_that_moved_while_they_were_read_count_for_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     status = [{"context": A38, "state": "success"}]
     moved = pull()
@@ -537,13 +552,15 @@ def held(run_id: Any, **changes: Any) -> dict[str, Any]:
         "head_sha": HEAD,
         "run_attempt": 1,
         "event": "pull_request",
+        "status": "completed",
+        "conclusion": "action_required",
     }
     found.update(changes)
     return found
 
 
 def test_only_initial_held_pull_request_runs_of_the_head_are_released() -> None:
-    listing = f"/repos/{REPO}/actions/runs?head_sha={HEAD}&status=action_required&event=pull_request"
+    listing = f"/repos/{REPO}/actions/runs"
     runs = [
         held(1),
         held(2, head_sha=OTHER),
@@ -553,10 +570,12 @@ def test_only_initial_held_pull_request_runs_of_the_head_are_released() -> None:
         held(6, path=None),
         held("7"),
         held(8, path=".github/workflows/other.yml@refs/pull/5/merge"),
+        held(9, status="in_progress", conclusion=None),  # not held, whatever the listing says
+        held(10, conclusion="success"),
     ]
     client = FakeClient(
         {
-            ("ITEMS", listing): runs,
+            ("GET", listing): {"total_count": len(runs), "workflow_runs": runs},
             ("POST", f"/repos/{REPO}/actions/runs/1/approve"): {},
             ("POST", f"/repos/{REPO}/actions/runs/8/approve"): {},
         }
@@ -569,6 +588,15 @@ def test_only_initial_held_pull_request_runs_of_the_head_are_released() -> None:
         f"/repos/{REPO}/actions/runs/1/approve",
         f"/repos/{REPO}/actions/runs/8/approve",
     ]
+    # the filters go as parameters (a query inside the path would be replaced by the client's `per_page`)
+    assert client.calls[0] == (
+        "GET",
+        listing,
+        {"head_sha": HEAD, "status": "action_required", "event": "pull_request", "per_page": 100},
+    )
+    odd: Any = FakeClient({("GET", listing): {"workflow_runs": None}})
+    with pytest.raises(GitHubError):
+        asyncio.run(approval_gate.release(odd, gate, rule, facts()))
 
 
 def test_judge_reads_releases_and_publishes_and_a_closed_pull_request_gets_no_check(
@@ -648,6 +676,10 @@ def test_events_wake_the_gate_with_what_they_name_but_not_its_own_check() -> Non
     context = SimpleNamespace()
     gate = approval_gate.gate_for(context)
     assert gate is approval_gate.gate_for(context)
+    # where the gate does not run, nothing is queued: nothing would ever take the queue
+    assert not approval_gate.wake(context, {"event": "pull_request", "repo": REPO, "number": 5})
+    assert gate.wanted == set()
+    gate.active = True
     now = [10.0]
     gate.clock = lambda: now[0]
     gate.quiet[(REPO.lower(), OTHER)] = 20.0
@@ -666,6 +698,16 @@ def test_events_wake_the_gate_with_what_they_name_but_not_its_own_check() -> Non
     assert gate.wanted == {(REPO, 5, None), (REPO, None, HEAD), (REPO, 6, OTHER), (REPO, None, OTHER)}
     assert gate.known == {REPO.lower(): None}
     assert gate.wake.is_set()
+
+
+def test_the_queue_of_named_pull_requests_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(approval_gate, "MAX_KEPT", 2)
+    context = SimpleNamespace()
+    approval_gate.gate_for(context).active = True
+    assert approval_gate.wake(context, {"event": "pull_request", "repo": REPO, "number": 1})
+    assert approval_gate.wake(context, {"event": "pull_request", "repo": REPO, "number": 2})
+    assert not approval_gate.wake(context, {"event": "pull_request", "repo": REPO, "number": 3})  # the sweep finds it
+    assert len(approval_gate.gate_for(context).wanted) == 2
 
 
 def test_the_feed_hands_every_event_to_the_gate(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -774,7 +816,7 @@ def test_judge_repo_finds_pull_requests_of_commits_and_of_a_sweep(monkeypatch: p
         {
             ("GET", f"/repos/{REPO}"): {"default_branch": "develop"},
             ("ITEMS", f"/repos/{REPO}/commits/{HEAD}/pulls"): [listed(6), listed(7, state="closed"), listed(True)],
-            ("ITEMS", f"/repos/{REPO}/pulls?state=open"): [listed(9), listed(10), listed(11), listed(12)],
+            ("ITEMS", f"/repos/{REPO}/pulls"): [listed(9), listed(10), listed(11), listed(12)],
         }
     )
     count = asyncio.run(
@@ -957,6 +999,7 @@ def test_the_task_runs_rounds_on_events_and_sweeps_in_dev(monkeypatch: pytest.Mo
     context = daemon("https://dev-agent.dfx.swiss", 2)
     asyncio.run(approval_gate.run(context))
     assert sweeps == [False, True]
+    assert approval_gate.gate_for(context).active is True
     log = context.log.getvalue()
     assert "approval_gate on environment=dev" in log
     assert "round_crashed error=RuntimeError" in log

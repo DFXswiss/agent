@@ -154,15 +154,19 @@ async def checks_of(github: GitHubClient, repo: str, ref: str) -> dict[str, Any]
     check runs and one for the statuses; also the gate of `github.merge` and the `checks` of a brief
     `github.get_pull_request`). A commit can carry far more than a hundred check runs (every run of a workflow on
     `issue_comment` or `schedule` adds one to the default branch's tip, the head of its release pull request), so every
-    page is read: a failed run on a later page must not leave the state `success`."""
+    page is read: a failed run on a later page must not leave the state `success`. The combined status is read with
+    `per_page` 100; a commit with more status contexts than it lists (`total_count`) is `truncated` (ADR-871)."""
     found_runs = await github.items(
         f"/repos/{repo}/commits/{ref}/check-runs", key="check_runs", max_pages=CHECKS_SHOWN // PER_PAGE
     )
-    status_answer = await github.request("GET", f"/repos/{repo}/commits/{ref}/status")
+    # the combined status lists 30 contexts unless asked for more (at most 100); `total_count` names them all
+    status_answer = await github.request("GET", f"/repos/{repo}/commits/{ref}/status", params={"per_page": PER_PAGE})
     combined = ops.obj(status_answer.data)
     found_statuses = combined.get("statuses")
     if not isinstance(found_statuses, list):
         raise ops.invalid()
+    total = combined.get("total_count")
+    unseen = isinstance(total, int) and not isinstance(total, bool) and total > len(found_statuses)
     runs = [
         {
             "name": str(ops.obj(run).get("name"))[:NAME_LENGTH] or "check",
@@ -180,7 +184,7 @@ async def checks_of(github: GitHubClient, repo: str, ref: str) -> dict[str, Any]
         }
         for item in found_statuses
     ]
-    truncated = len(runs) > CHECKS_SHOWN or len(statuses) > CHECKS_SHOWN
+    truncated = len(runs) > CHECKS_SHOWN or len(statuses) > CHECKS_SHOWN or unseen
     return {
         "sha": ops.text(combined.get("sha"), ops.SHA_RE),
         "state": checks_state(runs, statuses),

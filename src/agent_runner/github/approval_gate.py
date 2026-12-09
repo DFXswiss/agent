@@ -456,6 +456,8 @@ class Gate:
     wanted: set[tuple[str, int | None, str | None]] = field(default_factory=set)
     """(repository, number, head) the events named since the last round."""
     wake: asyncio.Event = field(default_factory=asyncio.Event)
+    active: bool = False
+    """Set by `run` once the gate runs on this device: before, events are not queued."""
     clock: Callable[[], float] = time.monotonic
 
 
@@ -486,6 +488,8 @@ def wake(context: Any, item: Mapping[str, Any]) -> bool:
     if found[1] is None and found[2] is None:
         return False
     gate = gate_for(context)
+    if not gate.active or len(gate.wanted) >= MAX_KEPT:
+        return False  # the gate does not run here (nothing would ever take the queue), or the sweep covers the rest
     own = event == "check_suite" and found[1] is None
     if own and gate.quiet.get((repo.lower(), str(found[2])), 0.0) > gate.clock():
         return False  # the suite event of the gate's own check run; a status or workflow run always wakes
@@ -553,11 +557,16 @@ async def withdraw_repo(client: GitHubClient, gate: Gate, check_name: str, *, re
 
 async def release(client: GitHubClient, gate: Gate, rule: approval_policy.Rule, facts: Facts) -> list[int]:
     """Approve the held initial `pull_request` runs of the head (module docstring); the run IDs approved."""
-    runs = await client.items(
-        f"/repos/{facts.repo}/actions/runs?head_sha={facts.head_sha}&status=action_required&event=pull_request",
-        key="workflow_runs",
-        max_pages=3,
+    # the filters go as parameters: a query inside the path is replaced by the client's own (`per_page`); one page of
+    # 100 runs, more held runs of one head wait for the next judgment
+    answer = await client.request(
+        "GET",
+        f"/repos/{facts.repo}/actions/runs",
+        params={"head_sha": facts.head_sha, "status": "action_required", "event": "pull_request", "per_page": 100},
     )
+    runs = ops.obj(answer.data).get("workflow_runs")
+    if not isinstance(runs, list):
+        raise ops.invalid()
     approved: list[int] = []
     for raw in runs:
         run = ops.obj(raw)
@@ -566,6 +575,8 @@ async def release(client: GitHubClient, gate: Gate, rule: approval_policy.Rule, 
             continue
         if run.get("head_sha") != facts.head_sha or run.get("run_attempt") != 1 or run.get("event") != "pull_request":
             continue
+        if run.get("status") != "completed" or run.get("conclusion") != "action_required":
+            continue  # only a run GitHub holds; the filter of the listing is checked again here
         if not isinstance(path, str) or path.split("@", 1)[0] in rule.never_release:
             continue
         await client.request("POST", f"/repos/{facts.repo}/actions/runs/{run_id}/approve")
@@ -684,7 +695,7 @@ async def _swept(client: GitHubClient, gate: Gate, repo: str) -> set[int]:
     """The open pull requests a sweep judges: a head not judged yet, or judged longer than `REJUDGE_S` ago."""
     now = gate.clock()
     chosen: set[int] = set()
-    for number, head in (await _open_numbers(client, f"/repos/{repo}/pulls?state=open")).items():
+    for number, head in (await _open_numbers(client, f"/repos/{repo}/pulls")).items():  # GitHub lists open ones
         last = gate.judged.get((repo.lower(), number))
         if last is None or last[0] != head or now - last[1] >= REJUDGE_S:
             chosen.add(number)
@@ -798,6 +809,7 @@ async def run(context: Any) -> None:
         return
     _line(context, f"on environment={environment}")
     gate = gate_for(context)
+    gate.active = True
     while not context.stopping.is_set():
         woke = await events.until(context, gate.wake, SWEEP_S)
         if woke:

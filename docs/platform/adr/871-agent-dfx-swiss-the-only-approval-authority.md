@@ -208,7 +208,11 @@ no session can ask for an approval, and a person or session influences it only t
   that changes workflows. It never dispatches,
   re-runs or cancels a run, so a heavy suite (ADR-863: manual start only) is never started by it.
 - **State.** What the daemon remembers (verdicts published, heads judged, runs released) is bounded at 10 000 entries
-  per map, the oldest dropped first.
+  per map, the oldest dropped first; events are queued only while the gate runs on the device, and the queue holds at
+  most 10 000 (the sweep finds what it leaves out).
+- **Reads.** Check runs are read page by page (`merge.checks_of`); the combined status 100 contexts at a time, and a
+  commit with more contexts than listed (`total_count`) counts as not read whole - so does it for `github.get_checks`
+  and the merge gate, which share the read. The held runs are listed with their filters as parameters.
 
 ### 5. Quota
 
@@ -216,11 +220,11 @@ no session can ask for an approval, and a person or session influences it only t
   installation's budget is at least 5 000 and, with about ninety repositories in DFXswiss, the documented formula gives
   more (at most 12 500).
 - The gate costs per judgment, counted from its code paths (not measured in production yet, follow-up 5): the pull
-  request (1), the head's check runs and status (2), the base's rules (1), the open pull requests of the head commit
-  (1), for an `a38` base the guard's reads (the pull request, the default branch's commit and `pr-guard.json`, the
-  comments, the files, the review rules, the head commit and the commits that cover earlier review heads: about 7 to
-  10 `core`, and the review threads as one GraphQL query on the `graphql` budget), one check run when the verdict
-  changed: about 12 to 15 counted requests in the worst case, fewer where conditional reads of unchanged things are
+  request (2: again after every other read), the head's check runs and status (2), the base's rules (1), the open pull
+  requests of the head commit (1), for an `a38` base its own read of the files (1) and the guard's reads (the pull
+  request, the default branch's commit and `pr-guard.json`, the comments, the files, the review rules, the head commit
+  and the commits that cover earlier review heads: about 7 to 10 `core`, and the review threads as one GraphQL query on
+  the `graphql` budget), one check run when the verdict changed: about 15 to 18 counted requests in the worst case, fewer where conditional reads of unchanged things are
   free (ADR-370) and the App's kept answers survive the hourly token (ADR-809). A sweep costs one list per repository
   an event named and judges only new heads and heads not judged within the hour. With about 30 open pull requests,
   each pushed a few times and its CI finishing once per head, that is a few hundred to about 1 500 requests per hour on
