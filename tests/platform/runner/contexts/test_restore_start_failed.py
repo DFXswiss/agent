@@ -27,7 +27,7 @@ from agent_runner.sessions.start import Starter, without_speaker
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig
-from ..sessions.kit import TASK, desired, session_id, wire
+from ..sessions.kit import TASK, deciding, desired, session_id, wire
 from .kit import CKit, archive, ckit, context_json
 from .test_checkpoint import due_now, objects, observe
 from .test_restore import TS, checkpointed, fallback_reasons, forge, name_context, start
@@ -168,9 +168,9 @@ def test_a_checkpoint_the_hub_refuses_is_left_out_on_another_device_at_once(rig:
         ck = await ckit(env)
         object_id = forge(ck)
         refused = {"object_id": object_id}
-        ck.pk.kit.session_env.desired = {
-            "sessions": [{**wire(desired(2)), "resume_from": session_id(1), "context_refused": refused}]
-        }
+        ck.pk.kit.session_env.desired = deciding(
+            {"sessions": [{**wire(desired(2)), "resume_from": session_id(1), "context_refused": refused}]}
+        )
         sleeps = len(env.clock.sleeps)
         request = await start(ck)
         assert "restore" not in request
@@ -193,7 +193,9 @@ def test_a_refused_checkpoint_is_not_replaced_by_an_older_one(rig: Rig) -> None:
         ck, older = await checkpointed(env)
         refused = forge(ck)
         name_context(ck, 2, refused)
-        ck.pk.kit.session_env.desired = {"sessions": [{**wire(desired(2)), "context_refused": {"object_id": refused}}]}
+        ck.pk.kit.session_env.desired = deciding(
+            {"sessions": [{**wire(desired(2)), "context_refused": {"object_id": refused}}]}
+        )
         request = await start(ck)
         assert "restore" not in request
         assert older != refused
@@ -217,7 +219,7 @@ async def sealed(env: Any, ck: CKit, sid: str) -> str:
 def refuse(ck: CKit, n: int, object_id: str) -> None:
     """The hub refuses `object_id` to main session `n`, which continues session 1."""
     entry = {"resume_from": session_id(1), "context_refused": {"object_id": object_id}}
-    ck.pk.kit.session_env.desired = {"sessions": [{**wire(desired(n)), **entry}]}
+    ck.pk.kit.session_env.desired = deciding({"sessions": [{**wire(desired(n)), **entry}]})
 
 
 def test_a_refused_checkpoint_leaves_a_pending_one_of_the_source_in_place(rig: Rig) -> None:

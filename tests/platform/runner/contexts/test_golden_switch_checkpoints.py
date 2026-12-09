@@ -338,8 +338,12 @@ def test_an_older_hub_gets_no_moved_field(rig: Rig) -> None:
                 " VALUES ('vm-0000ffff', %s, 'g2', now())",
                 (new_vm,),
             )
-        ck.pk.kit.session_env.desired = None
-        assert await Resumer(ck.pk.kit.session_env).resume(await ck.pk.session(sid)) == "resumed"
+        # a device state without `vm_switch`; the session keeps its entry with its access order, without which no
+        # session is resumed (ADR-818 section 7)
+        senv = ck.pk.kit.session_env
+        assert senv.desired is not None
+        assert "vm_switch" not in senv.desired
+        assert await Resumer(senv).resume(await ck.pk.session(sid)) == "resumed"
         [create] = [value for name, value in ck.guest.calls if name == "create_session"]
         assert "on the new version of the workgroup VM" in create["restore"]["note"]
         await observe(ck, sid, state="agent_starting", at=TS)
