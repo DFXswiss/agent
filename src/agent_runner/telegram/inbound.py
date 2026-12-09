@@ -85,7 +85,9 @@ offers it again):
   lasts; its wait goes when the update settles, whatever it reads as then, and at the owner's next update after a
   record of another bot (`handle`). The waits live in the daemon's memory and start anew after a restart, which also
   forgets an owed text: the next pass downloads and hands the voice message over again. The update's stored passes
-  bound them across a restart (`MAX_HOLDS`, `MAX_VOICE_HOLDS` in all). An update found `delivering` (the daemon
+  bound such repeats across restarts: a voice message without a wait whose stored passes reached `MAX_VOICE_HOLDS` is
+  settled with "not delivered" ("may not have arrived" after an unknown outcome) without a download
+  (`_voice_prompt`). An update found `delivering` (the daemon
   stopped after the hand-over) is handed over again the same way. A kept update gets `MAX_HOLDS` passes, then the
   fixed "not delivered" text, or "may not have arrived" (`uncertain`) once any hand-over had an unknown outcome.
   Such an update (`unknown` on its row, also one found `delivering`) is never told "not running" or "not delivered":
@@ -110,7 +112,7 @@ import hmac
 import math
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
 from agent_runner.billing import pause
@@ -138,7 +140,8 @@ HANDED = frozenset({PROMPT, VOICE})
 """The verdicts whose update is handed over to the orchestrator."""
 TRANSCRIBER_UNAVAILABLE = "transcriber_unavailable"
 """`detail.cause` of the guest's `503 unavailable` when the transcription's call failed (the unit could not be run, did
-not start or ended with any other status): nothing about the audio is known and nothing was sent, so the update is
+not start, its engine was killed or it ended with any other status, or the call's own wait ran out): nothing about the
+audio is known and nothing was sent, so the update is
 held - without an unknown outcome - and handed over again, as after another `unavailable`, until `MAX_HOLDS`, but every
 `VOICE_HOLD_S`, not every `bridge.HOLD_S` (`_hold_handed`). Only for
 a voice message: the text route never transcribes, so there the cause is a tool's code like any other, and its
@@ -734,29 +737,40 @@ async def _voice_text(item: _Item, text: str, *, unknown: bool = False) -> bool:
     """Settle a voice message with a fixed text after its download or hand-over: "may not have arrived" once any
     hand-over of it had an unknown outcome (`unknown` now, or on its row), else `text` (`_fixed`). A text kept for the
     bot's pause is owed: a wait without a budget carries it (`_VoiceWait.owed`), so the next pass sends only that text
-    (`_act`) - no new download or hand-over, however long the pause lasts. Settled, the update's wait is dropped."""
+    (`_act`) - no new download or hand-over, however long the pause lasts; so is one Telegram refused for the token
+    (`401`, `Revoked`: kept for the bot's next token). Settled, the update's wait is dropped."""
     unknown = unknown or item.unknown
-    settled = await (_uncertain(item) if unknown else _answer(item, text))
     waits, key = _voice_waits(item.context), _voice_key(item)
+    now = item.context.host.clock()
+    owed = _VoiceWait(until=now, next_at=now, unknown=unknown, budget=False, owed=text)
+    try:
+        settled = await (_uncertain(item) if unknown else _answer(item, text))
+    except Revoked:
+        waits[key] = owed
+        raise
     if settled:
         waits.pop(key, None)
     else:
-        now = item.context.host.clock()
-        waits[key] = _VoiceWait(until=now, next_at=now, unknown=unknown, budget=False, owed=text)
+        waits[key] = owed
     return settled
 
 
 async def _hold_voice(item: _Item, *, unknown: bool = False, spaced: bool = False) -> bool:
     """`_hold` for a voice message after its download or hand-over: after `MAX_HOLDS` passes its fixed text goes as
     `_voice_text` (owed when kept for the bot's pause); before that it is kept, and with `spaced` neither downloaded
-    nor handed over again before `VOICE_HOLD_S` (a wait without a budget, `voice_wait`)."""
+    nor handed over again before `VOICE_HOLD_S` (a wait without a budget, `voice_wait`). A wait with a budget that is
+    there already (`_voice_busy`: a download that failed while a former hand-over may still run) keeps its budget and
+    its unknown outcome; only its next pass moves, so a failed download never starts the budget anew."""
     unknown = unknown or item.unknown
     if item.attempts + 1 >= MAX_HOLDS:
         return await _voice_text(item, texts.NOT_DELIVERED, unknown=unknown)
     if spaced:
-        now = item.context.host.clock()
-        wait = _VoiceWait(until=now + VOICE_HOLD_S, next_at=now + VOICE_HOLD_S, unknown=unknown, budget=False)
-        _voice_waits(item.context)[_voice_key(item)] = wait
+        now, waits, key = item.context.host.clock(), _voice_waits(item.context), _voice_key(item)
+        existing = waits.get(key)
+        if existing is not None and existing.budget:
+            waits[key] = replace(existing, next_at=now + VOICE_HOLD_S)
+        else:
+            waits[key] = _VoiceWait(until=now + VOICE_HOLD_S, next_at=now + VOICE_HOLD_S, unknown=unknown, budget=False)
     return await _keep(item, unknown=unknown)
 
 
@@ -838,6 +852,16 @@ async def _once_per_album(item: _Item, text: str) -> bool:
     return settled
 
 
+def forget(context: Any, owner: str) -> None:
+    """Drop what this daemon keeps in memory for the owner: the voice waits (also an owed text) and the albums answered
+    - when the owner's bridge stops (`bridge.Bridge.stop`), whose updates are not polled any more."""
+    waits, albums = _voice_waits(context), _albums(context)
+    for key in [key for key in waits if key[0] == owner]:
+        del waits[key]
+    for album in [album for album in albums if album[0] == owner]:
+        del albums[album]
+
+
 def _albums(context: Any) -> dict[tuple[str, int, str, str], None]:
     """The albums answered already with each text, oldest first (`_once_per_album`, `ALBUMS`)."""
     found = getattr(context, ALBUMS, None)
@@ -866,13 +890,18 @@ async def _act(item: _Item, bot: Bot) -> bool:
 
 async def _voice_prompt(item: _Item, voice: media.Voice) -> bool:
     """Hand a voice message over (`_prompt`): one too long or too large gets its fixed text at once, and one whose
-    fixed text was kept for the bot's pause only that text (`_VoiceWait.owed`), without a new download or hand-over."""
+    fixed text was kept for the bot's pause only that text (`_VoiceWait.owed`), without a new download or hand-over.
+    Without a wait in memory - after a restart, which forgets the waits and an owed text - an update whose stored
+    passes reached `MAX_VOICE_HOLDS` is settled with "not delivered" ("may not have arrived" after an unknown outcome)
+    without a download: the stored passes bound the repeats across restarts."""
     early = media.too_long_or_large(voice)
     if early is not None:
         return await _final(item, early)
     waiting = _voice_waits(item.context).get(_voice_key(item))
     if waiting is not None and waiting.owed is not None:
         return await _voice_text(item, waiting.owed, unknown=waiting.unknown)
+    if waiting is None and item.attempts + 1 >= MAX_VOICE_HOLDS:
+        return await _voice_text(item, texts.NOT_DELIVERED)
     return await _prompt(item)
 
 

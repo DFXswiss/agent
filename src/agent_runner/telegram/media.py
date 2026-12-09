@@ -1,8 +1,8 @@
 """Voice messages and files of a linked account (ADR-835, Telegram step 2; 05-runner.md section 17.8).
 
-The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision D1, where the token is opened): step 2 widens
-it by the bytes of a voice message, which the runner device downloads with the token and carries to the guest as it
-carries the texts (ADR-835 section 6).
+The deviation from E-62 / ADR-538 named in ADR-706 (the owner's open decision of ADR-706, options A or B, where the
+token is opened): step 2 widens it by the bytes of a voice message, which the runner device downloads with the token
+and carries to the guest as it carries the texts (ADR-835 section 6).
 
 - `voice_of(message)`: the voice message of a message (`voice` with a `file_id` and a `duration`), else None. Its
   caption is not read: the transcript is the prompt's text.

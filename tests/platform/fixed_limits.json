@@ -195,10 +195,12 @@
    "MAX_SET_BYTES": "size"
   },
   "src/agent_guest/transcribe.py": {
+   "CPU_MAX_PERCENT": "resource",
    "FILE_SIZE_MAX": "size",
    "MAX_AUDIO_BYTES": "external",
    "MAX_OUTPUT_BYTES": "size",
    "MAX_SECONDS": "size",
+   "MEMORY_MAX": "resource",
    "PROMPT_MAX": "size",
    "TASKS_MAX": "resource",
    "TMP_SIZE_MAX": "resource"

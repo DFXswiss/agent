@@ -37,7 +37,7 @@ def test_a_real_last_page_names_its_seconds() -> None:
     assert ogg.seconds(page(48000 * 5) + REAL_LAST_PAGE) == 2
 
 
-def test_the_last_valid_page_counts_and_a_negative_granule_is_none() -> None:
+def test_the_last_valid_page_counts_and_a_negative_granule_is_zero_seconds() -> None:
     assert ogg.seconds(page(48000) + page(48000 * 601)) == 601
     assert ogg.seconds(page(48000 * 3) + page(-1)) == 0
 

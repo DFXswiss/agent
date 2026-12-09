@@ -795,8 +795,9 @@ class Bridge:
         """End the owner's tasks and forget what this daemon learned for the owner: a later start checks the token with
         `getMe` again, sends the status once at its first pass (`report` with `force`), holds no higher counters for
         a window of the former service (`_counted`, as after a start of the daemon) and tries a refused fetch once more
-        (`_refused_fetches`). The row is no longer `served`: the mirror of a later start sends nothing before the hub
-        took a status again."""
+        (`_refused_fetches`), and drops the owner's voice waits (also an owed text) and the albums answered
+        (`inbound.forget`: its updates are not polled any more). The row is no longer `served`: the mirror of a later
+        start sends nothing before the hub took a status again."""
         found = self.tasks.pop(owner, [])
         for task in found:
             task.cancel()
@@ -808,6 +809,7 @@ class Bridge:
         self.reported.discard(owner)
         _counted(self.context).pop(owner, None)
         _refused_fetches(self.context).pop(owner, None)
+        inbound.forget(self.context, owner)
 
     async def poll_pass(self, owner: str, backoff: Backoff) -> float:
         return await poll_once(self.context, owner, backoff, self.checked)

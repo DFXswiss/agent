@@ -14,12 +14,11 @@ read-only system, the system call set of a service for the native architecture o
 processes visible, no kernel tunables, modules, logs, clock, host name or control groups to change, no namespaces, no
 realtime scheduling, a locked personality, files only for its own user (`UMask=0077`), at most `TASKS_MAX` tasks and
 files of at most `FILE_SIZE_MAX`, no core dump and no swap (either would put the audio on a disk; with the work
-directory in RAM the audio and its WAV never reach one), `CPU_QUOTA` and `MEMORY_MAX` (an engine the kernel ends for
-memory fails the script like any other engine failure: `OOMPolicy=continue`), ended after `TIMEOUT_SECONDS`
-(`RuntimeMaxSec`, killed `STOP_SECONDS` later at the latest; the call itself gives up after `GRACE_SECONDS` more).
-The audio goes in on stdin and the
-transcript comes back on stdout, of which at most `MAX_OUTPUT_BYTES` are kept (`run_capped`, the rest is read and
-dropped); neither is written to a log.
+directory in RAM the audio and its WAV never reach one), `CPU_MAX_PERCENT` and `MEMORY_MAX` (an engine the kernel
+ends for memory fails the script, `EXIT_ENGINE_KILLED`, not the unit: `OOMPolicy=continue`), ended after
+`TIMEOUT_SECONDS` (`RuntimeMaxSec`, killed `STOP_SECONDS` later at the latest; the call itself gives up after
+`GRACE_SECONDS` more). The audio goes in on stdin and the transcript comes back on stdout, of which at most
+`MAX_OUTPUT_BYTES` are kept (`run_capped`, the rest is read and dropped); neither is written to a log.
 
 Two kinds of failure are told apart. This audio has no transcript - the script's own `EXIT_NO_TRANSCRIPT` (the Ogg
 reader, the decoder, the WAV reader or the engine failed, or the engine printed nothing), output without a spoken line,
@@ -27,13 +26,16 @@ or the unit ran its whole `TIMEOUT_SECONDS` (`RuntimeMaxSec` ended it; final, as
 again) - is `TranscribeFailed(UNTRANSCRIBABLE)`, and audio longer than the bound `TranscribeFailed(VOICE_TOO_LONG)`:
 the voice message is answered and settled. The call failed - `systemd-run` could not be run (`OSError`, another
 `SubprocessError`), the call's own wait of `TIMEOUT_SECONDS` + `GRACE_SECONDS` ran out (`subprocess.TimeoutExpired`:
-systemd-run or the bus hung, since the unit itself is ended after `TIMEOUT_SECONDS` and stopped within `STOP_SECONDS`),
-the unit did not start or ended with any other status (`systemd-run` exits 1 itself when it cannot start the unit) - is
-`TranscribeFailed(UNAVAILABLE)`: nothing about the audio is known, so the guest answers `unavailable` and the runner
-hands the voice message over again later. Residual risk, stated: whether the unit ran its whole time is measured over
-the whole call, from before `systemd-run` starts the unit (the unit's own start is not reported with `--quiet`), so a
-unit that failed for another reason after a start so slow that both together took `TIMEOUT_SECONDS` is taken as ran
-out - `UNTRANSCRIBABLE` (the person is asked to send it again or write) instead of a later hand-over.
+systemd-run or the bus hung, since the unit itself is ended after `TIMEOUT_SECONDS` and stopped within `STOP_SECONDS`;
+the unit, named `UNIT_PREFIX` and a random part, is then stopped by that name - `systemctl stop`, `stop_unit` - so one
+that started late never outlives the call), the engine was killed (`EXIT_ENGINE_KILLED`: the out-of-memory killer, also
+one of the whole VM), the unit did not start or ended with any other status (`systemd-run` exits 1 itself when it
+cannot start the unit) - is `TranscribeFailed(UNAVAILABLE)`: nothing about the audio is known, so the guest answers
+`unavailable` and the runner hands the voice message over again later. Residual risk, stated: whether the unit ran its
+whole time is measured over the whole call, from before `systemd-run` starts the unit (the unit's own start is not
+reported with `--quiet`), so a unit that failed for another reason after a start so slow that both together took
+`TIMEOUT_SECONDS` is taken as ran out - `UNTRANSCRIBABLE` (the person is asked to send it again or write) instead of
+a later hand-over.
 
 `prompt_text(transcript)` is the prompt's text: the fixed first line `LINE`, a blank line and the transcript, cut to the
 agent tool's `PROMPT_MAX` characters with the fixed note `CUT` at its end.
@@ -49,6 +51,7 @@ import contextlib
 import subprocess
 import threading
 import time
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Protocol
@@ -72,9 +75,10 @@ STOP_SECONDS = 10.0
 `GRACE_SECONDS`, so a unit that ran out of time has ended before the call's own wait does."""
 THREADS = 2
 """The engine's threads: half of a VM of 4 vCPU, so the orchestrator's own work goes on."""
-CPU_QUOTA = "200%"
-MEMORY_MAX = "1536M"
-"""Twice the measured memory of the engine with the `small` model."""
+CPU_MAX_PERCENT = 200
+"""The unit's CPU share (`CPUQuota`, percent of one CPU): the engine's `THREADS`."""
+MEMORY_MAX = 1536 * 1024 * 1024
+"""The unit's memory (`MemoryMax`, bytes): twice the measured memory of the engine with the `small` model."""
 NO_SOCKETS = "RestrictAddressFamilies="
 """No socket family at all: over systemd-run's bus an empty value is an empty allow list, so every `socket()` fails with
 `EAFNOSUPPORT` (measured on systemd 255 of the golden's Ubuntu 24.04 for `AF_INET` and `AF_UNIX`). A unit file writes
@@ -106,6 +110,13 @@ EXIT_NO_TRANSCRIPT = 65
 the Ogg reader, the decoder, the WAV reader or the engine failed - whisper-cli 1.9.6 exits 3 itself for a model it
 cannot find, so every child ends with this code, never with 3 -, or the engine printed nothing. Neither 1 (what
 `systemd-run` exits when it cannot start the unit) nor 255 (a unit that ended abnormally) nor a shell's own codes."""
+EXIT_ENGINE_KILLED = 75
+"""The script's exit code for an engine killed by `SIGKILL` (`ENGINE_KILLED` of the script, `EX_TEMPFAIL`): the
+kernel's out-of-memory killer, also one of the whole VM - no verdict on the audio, so `UNAVAILABLE` (the runner hands
+the voice message over again)."""
+UNIT_PREFIX = "agent-transcribe-"
+"""The name of a transcription's unit before its own random part (`systemd-run --unit`): a call whose own wait ran out
+stops its unit by that name (`stop_unit`)."""
 UNTRANSCRIBABLE, VOICE_TOO_LONG = "untranscribable", "voice_too_long"
 UNAVAILABLE = "transcriber_unavailable"
 """The call failed (module docstring): the guest answers `503 unavailable` with this cause and keeps nothing."""
@@ -201,15 +212,33 @@ def run_capped(
     return subprocess.CompletedProcess(argv, returncode, bytes(kept), b"")
 
 
+def stop_unit(argv: list[str]) -> None:
+    """Run `argv` (`systemctl stop <unit>`) within `STOP_SECONDS` and a grace; a failure of it changes nothing (the
+    unit's own `RuntimeMaxSec` still ends it)."""
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=dict(SYSTEM_ENV),
+            timeout=STOP_SECONDS + GRACE_SECONDS,
+            check=False,
+        )
+
+
 @dataclass
 class LinuxTranscriber:
-    """The engine in a transient systemd unit (module docstring); the tests replace `run_command` and `clock`."""
+    """The engine in a transient systemd unit (module docstring); the tests replace `run_command`, `stop_command` and
+    `clock`."""
 
     script: str = SCRIPT
     run_command: Callable[..., subprocess.CompletedProcess[bytes]] = run_capped
+    stop_command: Callable[[list[str]], None] = stop_unit
     clock: Callable[[], float] = time.monotonic
 
-    def argv(self) -> list[str]:
+    def argv(self, unit: str) -> list[str]:
+        """The command line of the unit named `unit` (`UNIT_PREFIX` and a random part)."""
         properties = (
             "DynamicUser=yes",
             "PrivateNetwork=yes",
@@ -239,7 +268,7 @@ class LinuxTranscriber:
             f"LimitFSIZE={FILE_SIZE_MAX}",
             "LimitCORE=0",
             "MemorySwapMax=0",
-            f"CPUQuota={CPU_QUOTA}",
+            f"CPUQuota={CPU_MAX_PERCENT}%",
             f"MemoryMax={MEMORY_MAX}",
             "OOMPolicy=continue",
             f"RuntimeMaxSec={int(TIMEOUT_SECONDS)}",
@@ -258,6 +287,7 @@ class LinuxTranscriber:
             "--collect",
             "--pipe",
             "--wait",
+            f"--unit={unit}",
             *(f"--property={value}" for value in properties),
             *(f"--setenv={value}" for value in environment),
             "--",
@@ -268,23 +298,30 @@ class LinuxTranscriber:
         """The transcript of `audio` (module docstring); `TranscribeFailed` without one."""
         if not 1 <= len(audio) <= MAX_AUDIO_BYTES:
             raise TranscribeFailed(UNTRANSCRIBABLE)
+        unit = f"{UNIT_PREFIX}{uuid.uuid4().hex}"
         started = self.clock()
         try:
             done = self.run_command(
-                self.argv(),
+                self.argv(unit),
                 input=audio,
                 timeout=TIMEOUT_SECONDS + GRACE_SECONDS,
                 env=SYSTEM_ENV,
                 limit=MAX_OUTPUT_BYTES,
             )
+        except subprocess.TimeoutExpired:
+            # the call's own wait ran out (systemd-run or the bus hung, or the unit started so late that it still
+            # runs): the unit is stopped by its name, so it never outlives the call, and the call failed, not the audio
+            self.stop_command(["systemctl", "stop", f"{unit}.service"])
+            raise TranscribeFailed(UNAVAILABLE) from None
         except (OSError, subprocess.SubprocessError):
-            # systemd-run could not be run, or the call's own wait ran out (systemd-run or the bus hung: the unit ends
-            # after `TIMEOUT_SECONDS` and `STOP_SECONDS`, inside this wait): the call failed, not the audio
+            # systemd-run could not be run: the call failed, not the audio
             raise TranscribeFailed(UNAVAILABLE) from None
         if done.returncode == EXIT_TOO_LONG:
             raise TranscribeFailed(VOICE_TOO_LONG)
         if done.returncode == EXIT_NO_TRANSCRIPT:
             raise TranscribeFailed(UNTRANSCRIBABLE)
+        if done.returncode == EXIT_ENGINE_KILLED:
+            raise TranscribeFailed(UNAVAILABLE)  # killed for memory: the same audio may well run another time
         if done.returncode != 0:
             # `RuntimeMaxSec` ended the unit (final: the same audio would run out of time again), or it did not start or
             # failed otherwise. The time is the whole call's, from before `systemd-run` started the unit: a unit that

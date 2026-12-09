@@ -47,7 +47,8 @@ session users (and Claude Code) can neither read the key nor start the tool.
   (``transcribe``: offline, in a sandboxed unit of its own, never as ``agent-orch``) and hands the transcript, after the
   fixed first line, to the tool exactly as a text. No transcript from this audio is ``request_invalid`` with the cause
   ``untranscribable`` or ``voice_too_long`` (nothing was sent); a failed call of the transcription (its unit could not
-  be run, did not start or ended with any other status) is ``unavailable`` with the cause ``transcriber_unavailable``
+  be run, did not start, its engine was killed or it ended with any other status, or the call's own wait ran out) is
+  ``unavailable`` with the cause ``transcriber_unavailable``
   (nothing sent, nothing kept; the runner holds the voice message). One transcription runs at a time: while one runs,
   another voice message is ``state_conflict`` with the cause ``transcriber_busy`` (the runner holds it). The audio and
   the transcript are the user's content: never on a command line, in a log or in the journal.
@@ -589,12 +590,12 @@ class Orchestrator:
         after the fixed first line (``transcribe.prompt_text``), signed as a text is (module docstring). Audio without
         a transcript is ``request_invalid`` with the cause ``untranscribable`` or ``voice_too_long``: nothing was sent,
         and the runner answers the chat. A transcription whose call failed (``transcribe.UNAVAILABLE``: the unit could
-        not be run, did not start or ended with any other status) is ``unavailable`` with that cause and keeps
-        nothing: nothing is known about the audio, and the runner hands it over again later. One transcription runs at
-        a time (``_transcribing``): a voice message that needs one while another runs is ``state_conflict`` with the
-        cause ``transcriber_busy`` and transcribes nothing (a kept transcript needs no transcription and goes on). The
-        session is checked before the transcription (nothing is transcribed for a session that cannot take it) and
-        again after it (it may have ended meanwhile).
+        not be run, did not start, its engine was killed or it ended with any other status, or the call's own wait ran
+        out) is ``unavailable`` with that cause and keeps nothing: nothing is known about the audio, and the runner
+        hands it over again later. One transcription runs at a time (``_transcribing``): a voice message that needs
+        one while another runs is ``state_conflict`` with the cause ``transcriber_busy`` and transcribes nothing (a
+        kept transcript needs no transcription and goes on). The session is checked before the transcription (nothing
+        is transcribed for a session that cannot take it) and again after it (it may have ended meanwhile).
 
         The runner hands a voice message over again with the same ``prompt_id`` after an outcome it cannot know (a
         lost answer, a hold): the transcript is kept in this process's memory (``_transcripts``, never on a disk, at

@@ -106,7 +106,7 @@ against ADR-538 §4a / P7). The options before the owner:
   (`OOMPolicy=continue`), at most 64 tasks, files of at most 40 MiB (`LimitFSIZE`: the WAV of a stereo voice message of
   10 minutes at 16 kHz is 38.4 MB, as `opusdec` keeps two channels), no core dump (`LimitCORE=0`: one would hold the
   audio), no swap (`MemorySwapMax=0`: with the work directory in RAM, whose pages count to the unit's memory, the
-  audio and its WAV never reach a disk), 2 threads, `CPUQuota=200%`, `MemoryMax=1536M`, ended after 420 s and stopped within 10 s
+  audio and its WAV never reach a disk), 2 threads, `CPUQuota=200%` (`transcribe.CPU_MAX_PERCENT`), `MemoryMax` of 1536 MiB (`transcribe.MEMORY_MAX`, in bytes), ended after 420 s and stopped within 10 s
   more (`TimeoutStopSec=10`, below the guest's grace of 30 s) - measured with the real engine on aarch64; the hardened
   unit was checked on systemd 255 with the engine. The script reads the length from the
   Ogg data (`agent_guest.ogg`, run by the unit as a standard-library script: the granule position at 48 kHz of the
@@ -149,15 +149,19 @@ against ADR-538 §4a / P7). The options before the owner:
   meanwhile too), and at the owner's next update after a record of another bot (the former bot's updates are not
   polled any more). It lives in the daemon's memory as well: a restart forgets the owed text, and the next pass
   downloads and hands the voice message over again - the guest answers it again (a transcript it still keeps is not
-  transcribed again) - bounded, as every repeat, by the update's stored passes (`inbound.MAX_HOLDS`,
-  `inbound.MAX_VOICE_HOLDS` in all). The transcript is not kept in the runner
+  transcribed again). The update's stored passes bound such repeats across restarts: a voice message without a wait
+  in memory whose stored passes reached 81 (`inbound.MAX_VOICE_HOLDS`) is settled with "not delivered" ("may not
+  have arrived" after an unknown outcome) without a download (`inbound._voice_prompt`). The transcript is not kept
+  in the runner
   store: the runner tables hold IDs, offsets, states and counters only, never a text (ADR-706 §5, §9), and keeping
   transcripts at rest on the runner device would widen the E-62 deviation.
-- The script has two exit codes of its own: 3 means "longer than 10 minutes" and nothing else, 65 (`EX_DATAERR`)
+- The script has three exit codes of its own: 3 means "longer than 10 minutes" and nothing else, 65 (`EX_DATAERR`)
   means "this audio has no transcript" - the Ogg reader, the decoder, the WAV reader or the engine failed (whisper-cli
   1.9.6 itself exits 3 when it cannot find its model or set up its context, so every child ends with 65, never with
-  its own code), a length is no whole number, or the engine printed nothing. Neither is 1, which `systemd-run` exits
-  itself when it cannot start the unit, or 255, a unit that ended abnormally. The guest reads the unit's output capped
+  its own code), a length is no whole number, or the engine printed nothing -, and 75 (`EX_TEMPFAIL`) means the
+  engine was killed (`SIGKILL`: the out-of-memory killer, also one of the whole VM), no verdict on the audio, so a
+  failed call (below). None is 1, which `systemd-run` exits itself when it cannot start the unit, or 255, a unit that
+  ended abnormally. The guest reads the unit's output capped
   at 512 KiB (`transcribe.run_capped`): the rest is read and dropped.
 - Model and cost, measured on the build's architecture (aarch64, 4 vCPU, 2 threads, synthetic German and English
   speech): `small` transcribes at about a third of real time (61 s of German in 20 s, 48 s of English in 19 s; so 10
@@ -170,9 +174,12 @@ against ADR-538 §4a / P7). The options before the owner:
   the same audio would run out of time again. Residual risk, stated: that time is measured over the whole call, from
   before `systemd-run` starts the unit, so a unit that failed for another reason after a start so slow that both
   together took 420 s is taken as ran out (`untranscribable`) instead of a failed call that is handed over again.
-- A failed call is not a verdict on the audio: `systemd-run` could not be run, the unit did not start, it ended with
-  any other status, or the guest's own wait of 450 s (the 420 s and the grace of 30 s) ran out - which only a hung
-  `systemd-run` or bus can cause, since the unit itself ends after 420 s and its stop within 10 s more. The guest answers `503 unavailable` with the cause `transcriber_unavailable` and keeps
+- A failed call is not a verdict on the audio: `systemd-run` could not be run, the unit did not start, the engine
+  was killed (exit 75), the unit ended with any other status, or the guest's own wait of 450 s (the 420 s and the
+  grace of 30 s) ran out - which only a hung `systemd-run` or bus, or a start so late that the unit still runs, can
+  cause, since the unit itself ends after 420 s and its stop within 10 s more; the unit has a name of its own
+  (`transcribe.UNIT_PREFIX` and a random part), and the guest then stops it by that name (`systemctl stop`), so it
+  never outlives the call. The guest answers `503 unavailable` with the cause `transcriber_unavailable` and keeps
   nothing; the runner holds a voice message for it without a new unknown outcome (nothing was sent) and hands it over
   again, as after another `unavailable`, until its 60 passes (`inbound.MAX_HOLDS`) end with "not delivered" - or with
   "may not have arrived" when an earlier hand-over of it had an unknown outcome. These passes are spaced by the voice
@@ -254,8 +261,8 @@ against ADR-538 §4a / P7). The options before the owner:
 - No added permission: `ORCHESTRATION_WRITES`, the relay's `relay_allowed`, `relay.SESSION_ALLOWED` and the profile
   `orchestrator` are unchanged; the voice route is the guest's, not the model's; the engine runs without network and
   without access to the agent's keys.
-- E-62 / ADR-538 (ADR-706's open deviation; its decision D1, where the token is opened, stays the owner's open
-  decision): step 2 widens it - the runner device downloads the audio with the token and carries it to the guest, as it
+- E-62 / ADR-538 (ADR-706's open deviation; where the token is opened stays the owner's open decision of ADR-706,
+  options A or B): step 2 widens it - the runner device downloads the audio with the token and carries it to the guest, as it
   carries the texts. Its end is the same (the central executor, at the latest P6; the content under ADR-538 §4a / P7).
 - E-57 stays open as in ADR-706: Telegram sees the voice messages the user sends.
 - E-66: nothing is deleted at the hub; the runner's rows still hold IDs and states only (no migration); the decoded

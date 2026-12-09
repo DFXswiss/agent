@@ -4,12 +4,15 @@
 # mktemp puts its files) and a bound on the size of every file it writes (LimitFSIZE). stdin: the Ogg audio of the voice message; stdout: the transcript. Nothing is logged.
 # Exit TOO_LONG (3): longer than MAX_SECONDS. Exit NO_TRANSCRIPT (65, EX_DATAERR): this audio has no transcript - the
 # Ogg reader, the decoder, the WAV reader or the engine failed (whisper-cli 1.9.6 exits 3 itself when it cannot find
-# its model, so no child's code passes through), a length is no whole number, or the engine printed nothing. Any other
-# non-zero exit (the work directory, stdin) is a failure of the call, which agent_guest.transcribe keeps apart from
-# both, as it keeps apart what systemd-run exits itself (1 when the unit does not start).
+# its model, so no child's code passes through), a length is no whole number, or the engine printed nothing. Exit
+# ENGINE_KILLED (75, EX_TEMPFAIL): the engine was killed (SIGKILL: the kernel's out-of-memory killer, also one of the
+# whole VM) - no verdict on the audio, the voice message is handed over again. Any other non-zero exit (the work
+# directory, stdin) is a failure of the call, which agent_guest.transcribe keeps apart from both, as it keeps apart
+# what systemd-run exits itself (1 when the unit does not start).
 set -euo pipefail
 
-readonly TOO_LONG=3 NO_TRANSCRIPT=65
+readonly TOO_LONG=3 NO_TRANSCRIPT=65 ENGINE_KILLED=75
+readonly SIGKILL_STATUS=137 # 128 + 9: the status of a child killed by SIGKILL
 : "${MAX_SECONDS:?}" "${THREADS:?}" "${ENGINE_DIR:?}" "${OGG_READER:?}"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -25,7 +28,10 @@ seconds=$(python3 -I -c 'import sys, wave; w = wave.open(sys.argv[1]); print(w.g
   "$work/voice.wav" 2>/dev/null) || exit "$NO_TRANSCRIPT"
 [[ $seconds =~ ^[0-9]+$ ]] || exit "$NO_TRANSCRIPT"
 [ "$seconds" -le "$MAX_SECONDS" ] || exit "$TOO_LONG"
+status=0
 "$ENGINE_DIR/whisper-cli" -m "$ENGINE_DIR/ggml-small.bin" -l auto -t "$THREADS" -nt -np -f "$work/voice.wav" \
-  >"$work/transcript.txt" 2>/dev/null || exit "$NO_TRANSCRIPT"
+  >"$work/transcript.txt" 2>/dev/null || status=$?
+[ "$status" -ne "$SIGKILL_STATUS" ] || exit "$ENGINE_KILLED"
+[ "$status" -eq 0 ] || exit "$NO_TRANSCRIPT"
 grep -q '[^[:space:]]' "$work/transcript.txt" || exit "$NO_TRANSCRIPT"
 cat "$work/transcript.txt"

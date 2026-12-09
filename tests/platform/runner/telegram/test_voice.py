@@ -566,6 +566,39 @@ def test_a_hand_over_still_running_in_the_guest_waits_without_a_new_download(
         assert len(set(delivery.env.prompt_ids)) == 1
         assert rig.bot.sent == []
         assert inbound.voice_wait(rig.context, ALICE, BOT_ID, 1) == 0.0  # settled: no wait left for the poller
+        assert inbound._voice_waits(rig.context) == {}
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_download_that_does_not_reach_telegram_keeps_the_budget_of_a_hand_over_still_running(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`voice_in_progress`, then a download that does not reach Telegram, then a hand-over that is `voice_in_progress`
+    again: the failed download moves only the next pass (`VOICE_HOLD_S`); the budget of `VOICE_HOLD_MAX_S` from the
+    first refusal and its unknown outcome stay, so a failed download never starts the budget anew."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        delivery.env.failures = [BUSY, BUSY]
+        rig.bot.updates = [voice(1)]
+        assert await poll(rig) == inbound.VOICE_HOLD_S
+        (first,) = inbound._voice_waits(rig.context).values()
+        assert (first.budget, first.unknown) == (True, True)
+        rig.bot.scripted["download"] = ["unreachable"]
+        rig.env.clock.now += inbound.VOICE_HOLD_S
+        assert await poll(rig) == inbound.VOICE_HOLD_S
+        (spaced,) = inbound._voice_waits(rig.context).values()
+        assert (spaced.until, spaced.budget, spaced.unknown) == (first.until, True, True)
+        assert spaced.next_at == rig.env.clock.now + inbound.VOICE_HOLD_S
+        rig.env.clock.now += inbound.VOICE_HOLD_S
+        assert await poll(rig) == inbound.VOICE_HOLD_S
+        (again,) = inbound._voice_waits(rig.context).values()
+        assert (again.until, again.budget, again.unknown) == (first.until, True, True)
+        assert (rig.bot.calls.count("download"), len(delivery.env.voices)) == (3, 2)
+        assert (await updates(rig))[1][:2] == (store.HELD, 3)
 
     run(store_dsn, monkeypatch, body)
 
@@ -634,7 +667,8 @@ def test_another_voice_message_being_transcribed_holds_this_one_without_an_unkno
 def test_a_restart_does_not_make_the_voice_hold_endless(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """The voice waits live in the daemon's memory: a restart (here: before every pass) starts a new budget of
     `VOICE_HOLD_MAX_S` each time, but the update's stored passes do not start anew, so after `MAX_VOICE_HOLDS` passes in
-    all it is settled - "may not have arrived" after `voice_in_progress`."""
+    all it is settled - "may not have arrived" after `voice_in_progress`; the last pass, without a wait in memory,
+    settles it without a download or hand-over (`_voice_prompt`)."""
     assert inbound.MAX_VOICE_HOLDS == 81  # the 60 passes of `MAX_HOLDS` and the 21 waits of one budget
     assert math.ceil(inbound.VOICE_HOLD_MAX_S / inbound.VOICE_HOLD_S) == inbound.MAX_VOICE_HOLDS - inbound.MAX_HOLDS
 
@@ -648,7 +682,7 @@ def test_a_restart_does_not_make_the_voice_hold_endless(store_dsn: str, monkeypa
             assert rig.bot.sent == []
             inbound._voice_waits(rig.context).clear()  # the restart: its budget is gone, its passes are stored
             rig.env.clock.now += wait
-        assert len(delivery.env.voices) == inbound.MAX_VOICE_HOLDS
+        assert len(delivery.env.voices) == rig.bot.calls.count("download") == inbound.MAX_VOICE_HOLDS - 1
         assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
         assert (await updates(rig))[1][0] == store.UNCERTAIN
 
@@ -769,6 +803,47 @@ async def owe_a_text(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> Any:
     return delivery
 
 
+def test_a_text_telegram_refuses_for_the_token_is_owed_as_well(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The voice message's fixed text gets a `401` (the token was revoked): the bridge stops (`token_revoked`), the
+    update is kept, and its text is owed (`_VoiceWait.owed`), so the bot's next token sends only that text - without a
+    new download or hand-over."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        delivery.env.failures = [GuestRefused("orchestrator", 400, "request_invalid", cause="untranscribable")]
+        rig.bot.scripted["sendMessage"] = [refusal(401, "Unauthorized")]
+        rig.bot.updates = [voice(1)]
+        assert await poll(rig) == bridge.IDLE_S
+        assert (await row(rig)).state == "token_revoked"
+        assert (await updates(rig))[1][0] == store.HELD
+        assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (1, 1)
+        (owed,) = inbound._voice_waits(rig.context).values()
+        assert (owed.owed, owed.unknown, owed.budget) == (texts.UNTRANSCRIBABLE, False, False)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_stopped_bridge_forgets_the_owners_voice_waits_and_albums(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`Bridge.stop` ends the owner's service: its updates are not polled any more, so the owner's voice waits (also
+    an owed text) and the albums answered go with it (`inbound.forget`); another owner's stay."""
+
+    async def body(rig: Rig) -> None:
+        await owe_a_text(rig, monkeypatch)
+        albums = inbound._albums(rig.context)
+        albums[(ALICE, CHAT, "g1", texts.FILES_NOT_YET)] = None
+        albums[("bob", CHAT, "g1", texts.FILES_NOT_YET)] = None
+        inbound._voice_waits(rig.context)[("bob", BOT_ID, 1)] = inbound._VoiceWait(until=0.0, next_at=0.0)
+        await bridge.Bridge(rig.context).stop(ALICE)
+        assert list(inbound._voice_waits(rig.context)) == [("bob", BOT_ID, 1)]
+        assert list(albums) == [("bob", CHAT, "g1", texts.FILES_NOT_YET)]
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_an_owed_text_goes_with_its_update_when_the_account_is_unlinked_in_the_pause(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -791,7 +866,8 @@ def test_a_restart_forgets_an_owed_text_and_hands_the_voice_message_over_again(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The owed text lives in the daemon's memory: after a restart the next pass downloads and hands the voice message
-    over again, the guest answers it again and its text goes - one more pass of the update's stored ones."""
+    over again, the guest answers it again and its text goes - one more pass of the update's stored ones, which bound
+    such repeats (`test_restarts_in_the_bots_pause_hand_a_voice_message_over_a_bounded_number_of_times`)."""
 
     async def body(rig: Rig) -> None:
         delivery = await owe_a_text(rig, monkeypatch)
@@ -802,6 +878,40 @@ def test_a_restart_forgets_an_owed_text_and_hands_the_voice_message_over_again(
         assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (2, 2)
         assert rig.bot.sent == [(CHAT, texts.UNTRANSCRIBABLE)]
         assert (await updates(rig))[1][:2] == (store.ANSWERED, 1)
+
+    run(store_dsn, monkeypatch, body)
+
+
+@pytest.mark.parametrize("unknown", [False, True], ids=["answered", "may_not_have_arrived"])
+def test_restarts_in_the_bots_pause_hand_a_voice_message_over_a_bounded_number_of_times(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, unknown: bool
+) -> None:
+    """A restart in every pause of the bot (`429` on each fixed text): each forgets the owed text, so the next pass
+    downloads and hands the voice message over again - until its stored passes reach `MAX_VOICE_HOLDS`; then it is
+    settled with "not delivered" without a download, or "may not have arrived" once a hand-over of it had an unknown
+    outcome."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        refused = GuestRefused("orchestrator", 400, "request_invalid", cause="untranscribable")
+        lost: list[Exception] = [RuntimeError("the answer got lost")] if unknown else []  # an outcome nobody can tell
+        delivery.env.failures = [*lost, *[refused] * inbound.MAX_VOICE_HOLDS]
+        texts_refused = inbound.MAX_VOICE_HOLDS - 1 - len(lost)  # every pass but the last that handed over sent a text
+        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)] * texts_refused
+        rig.bot.updates = [voice(1)]
+        for _ in range(inbound.MAX_VOICE_HOLDS + 5):
+            await poll(rig)
+            if rig.bot.sent:
+                break
+            inbound._voice_waits(rig.context).clear()  # the restart in the bot's pause
+            rig.env.clock.now += 3
+        handed = inbound.MAX_VOICE_HOLDS - 1  # the last pass downloads nothing
+        assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (handed, handed)
+        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED if unknown else texts.NOT_DELIVERED)]
+        assert (await updates(rig))[1][0] == (store.UNCERTAIN if unknown else store.ANSWERED)
+        assert inbound._voice_waits(rig.context) == {}
 
     run(store_dsn, monkeypatch, body)
 

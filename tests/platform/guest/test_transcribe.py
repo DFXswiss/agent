@@ -56,6 +56,8 @@ def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
     assert LinuxTranscriber(run_command=runs).transcribe(AUDIO) == "Hello orchestrator."
     ((argv, kwargs),) = runs.calls
     assert argv[:5] == ["systemd-run", "--quiet", "--collect", "--pipe", "--wait"]
+    assert argv[5].startswith(f"--unit={transcribe.UNIT_PREFIX}")  # a name of its own, to stop it by (`stop_unit`)
+    assert len(argv[5]) == len(f"--unit={transcribe.UNIT_PREFIX}") + 32
     assert argv[-2:] == ["--", transcribe.SCRIPT]
     for setting in (
         "--property=DynamicUser=yes",
@@ -89,7 +91,7 @@ def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
         "--property=LimitFSIZE=41943040",
         "--property=LimitCORE=0",  # no core dump, which would hold the audio
         "--property=MemorySwapMax=0",  # no swap either: in RAM the audio and its WAV never reach a disk
-        f"--property=CPUQuota={transcribe.CPU_QUOTA}",
+        f"--property=CPUQuota={transcribe.CPU_MAX_PERCENT}%",
         f"--property=MemoryMax={transcribe.MEMORY_MAX}",
         "--property=RuntimeMaxSec=420",
         "--property=TimeoutStopSec=10",
@@ -147,7 +149,7 @@ PINNED_PROPERTIES = (
     "LimitCORE=0",
     "MemorySwapMax=0",
     "CPUQuota=200%",
-    "MemoryMax=1536M",
+    "MemoryMax=1610612736",
     "OOMPolicy=continue",
     "RuntimeMaxSec=420",
     "TimeoutStopSec=10",
@@ -166,12 +168,13 @@ PINNED_ENVIRONMENT = (
 def test_the_unit_s_settings_are_exactly_the_pinned_ones() -> None:
     """Smoke test of the sandbox: every property and every variable of the unit, in order, and nothing else (the real
     unit with these settings: `tests/platform/guest_linux/test_transcribe_linux.py`)."""
-    argv = LinuxTranscriber().argv()
+    argv = LinuxTranscriber().argv("agent-transcribe-x")
+    assert argv[5] == "--unit=agent-transcribe-x"
     assert [word.removeprefix("--property=") for word in argv if word.startswith("--property=")] == list(
         PINNED_PROPERTIES
     )
     assert [word.removeprefix("--setenv=") for word in argv if word.startswith("--setenv=")] == list(PINNED_ENVIRONMENT)
-    assert len(argv) == 5 + len(PINNED_PROPERTIES) + len(PINNED_ENVIRONMENT) + 2
+    assert len(argv) == 6 + len(PINNED_PROPERTIES) + len(PINNED_ENVIRONMENT) + 2
 
 
 @pytest.mark.parametrize(
@@ -188,16 +191,31 @@ def test_the_unit_s_settings_are_exactly_the_pinned_ones() -> None:
         ((1, b"partial"), transcribe.UNAVAILABLE),  # systemd-run could not start the unit, or the script failed
         ((255, b""), transcribe.UNAVAILABLE),  # a unit that ended abnormally before its time ran out
         ((2, b""), transcribe.UNAVAILABLE),
+        ((transcribe.EXIT_ENGINE_KILLED, b""), transcribe.UNAVAILABLE),  # the engine killed for memory
         (OSError("no systemd-run"), transcribe.UNAVAILABLE),
         (subprocess.SubprocessError("broken"), transcribe.UNAVAILABLE),
     ],
     ids=[
         "too_long", "no_transcript", "empty", "silence", "timeout",
-        "exit_1", "exit_255", "exit_2", "oserror", "subprocess_error",
+        "exit_1", "exit_255", "exit_2", "engine_killed", "oserror", "subprocess_error",
     ],
 )  # fmt: skip
 def test_the_audio_and_the_call_fail_apart(answer: tuple[int, bytes] | BaseException, code: str) -> None:
-    assert failed(LinuxTranscriber(run_command=Runs(answer))) == code
+    """Every outcome of the call; only a call whose own wait ran out stops its unit by name (`systemctl stop`), so a
+    unit that started late never outlives the call."""
+    runs, stops = Runs(answer), list[list[str]]()
+    assert failed(LinuxTranscriber(run_command=runs, stop_command=stops.append)) == code
+    ((argv, _kwargs),) = runs.calls
+    unit = argv[5].removeprefix("--unit=")
+    expected = [["systemctl", "stop", f"{unit}.service"]] if isinstance(answer, subprocess.TimeoutExpired) else []
+    assert stops == expected
+
+
+def test_stop_unit_runs_its_command_and_never_fails() -> None:
+    """`stop_unit` runs the stop command within its time and lets no failure of it through: the unit's own
+    `RuntimeMaxSec` still ends it."""
+    transcribe.stop_unit(["true"])
+    transcribe.stop_unit(["/nonexistent/systemctl", "stop", "x.service"])  # cannot be run: `OSError`, swallowed
 
 
 @pytest.mark.parametrize(
@@ -367,10 +385,23 @@ def _unit(env: dict[str, str]) -> Callable[..., subprocess.CompletedProcess[byte
 
 
 def test_the_script_names_the_exit_codes_of_the_guest() -> None:
-    assert f"readonly TOO_LONG={transcribe.EXIT_TOO_LONG} NO_TRANSCRIPT={transcribe.EXIT_NO_TRANSCRIPT}\n" in (
-        SCRIPT.read_text(encoding="utf-8")
+    codes = (
+        f"readonly TOO_LONG={transcribe.EXIT_TOO_LONG} NO_TRANSCRIPT={transcribe.EXIT_NO_TRANSCRIPT}"
+        f" ENGINE_KILLED={transcribe.EXIT_ENGINE_KILLED}\n"
     )
-    assert transcribe.EXIT_NO_TRANSCRIPT not in (0, 1, transcribe.EXIT_TOO_LONG, 255)  # none of systemd-run's own
+    assert codes in SCRIPT.read_text(encoding="utf-8")
+    for code in (transcribe.EXIT_NO_TRANSCRIPT, transcribe.EXIT_ENGINE_KILLED):
+        assert code not in (0, 1, transcribe.EXIT_TOO_LONG, 255)  # none of systemd-run's own
+    assert transcribe.EXIT_NO_TRANSCRIPT != transcribe.EXIT_ENGINE_KILLED
+
+
+def test_an_engine_killed_by_sigkill_is_a_failed_call(tmp_path: Path) -> None:
+    """The out-of-memory killer (also one of the whole VM) ends the engine with `SIGKILL`: the script exits
+    `EXIT_ENGINE_KILLED`, no verdict on the audio, and `LinuxTranscriber` takes it for a failed call (`UNAVAILABLE`),
+    so the runner hands the voice message over again."""
+    env = _stubs(tmp_path, 10, says="kill -9 $$")
+    assert (_script(env).returncode, _script(env).stdout) == (transcribe.EXIT_ENGINE_KILLED, b"")
+    assert failed(LinuxTranscriber(run_command=_unit(env)), ogg(10)) == transcribe.UNAVAILABLE
 
 
 def test_the_script_decodes_checks_the_length_and_runs_the_engine(tmp_path: Path) -> None:
