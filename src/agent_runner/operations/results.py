@@ -204,14 +204,15 @@ _PULL_URL_RE = re.compile(r"^https://[^/]+/([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,
 
 
 async def task_pulls(
-    context: Any, pool: Any, task_id: str, *, wg_id: str, storage_key: bytes, hub: bool = False
+    context: Any, pool: Any, task_id: str, *, wg_id: str, storage_key: bytes, hub: bool = False, strict: bool = False
 ) -> set[tuple[str, int]]:
     """The pull requests of the task as `(repo in lower case, number)` (`github.rerun`, ADR-552): every pull request a
     `github.create_pull_request` of the task opened or found open (`existing`, the pull request a person or another
     device opened) on this device - a succeeded operation, or a duplicate whose original of its workgroup with its
     dedupe tag succeeded (`original_outcome`) - and, with `hub`, those of its operations the hub registered on another
     device of the workgroup (a session that moved devices; the repository from the pull request's `url` of the signed
-    result, `_attested_results`). A hub that does not answer adds nothing (fail closed)."""
+    result, `_attested_results`). A hub that does not answer adds nothing (fail closed); with `strict` it raises
+    `device_api.HUB_UNAVAILABLE` instead (`device_api.succeeded_operations`)."""
     found: set[tuple[str, int]] = set()
     async with store_session(pool) as conn:
         cur = await conn.execute(
@@ -232,7 +233,7 @@ async def task_pulls(
                 found.add((str(repo).lower(), number))
     if not hub:
         return found
-    attested = await device_api.succeeded_operations(context, task_id, (PULL_TYPE,))
+    attested = await device_api.succeeded_operations(context, task_id, (PULL_TYPE,), strict=strict)
     async with store_session(pool) as conn:
         results = await _attested_results(
             conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=attested, types=(PULL_TYPE,)

@@ -13,7 +13,8 @@ the requesting session has the mode `coordinator` on (`modes.state.active`) - th
 4. otherwise `rights_denied` with `REFUSED`, naming the newest of them: registered `rejected`, never executed.
 
 Without the mode nothing is read. A GitHub error while reading fails the check (`upstream_error` and the refusals of
-`reach`), it never refuses the request as a replacement.
+`reach`), and so does a hub that does not answer (`results.task_pulls` with `strict`, `HUB_FAILED`); neither refuses
+the request as a replacement, and neither lets it through as the task's first pull request.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from agent_runner.modes import state
 from agent_runner.operations import results
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 from agent_runner.orgs.db import session as store_session
+from agent_runner.queries.rights import ReadRefused
 from agent_runner.sync.runtime import SyncRuntime, runtime
 
 MODE = "coordinator"
@@ -35,6 +37,7 @@ REFUSED = (
     " updated, never replaced: push to its branch and resolve a conflict there (github.merge_base, or github.rebase for"
     " your own fork branch). A person may switch the mode off for a new pull request."
 )
+HUB_FAILED = "The platform could not be asked for the pull requests of this task; try again later."
 
 
 async def checked(request: PrecheckRequest) -> PrecheckResult:
@@ -62,12 +65,22 @@ async def refuse_replacement(request: PrecheckRequest) -> None:
 
 
 async def _numbers(request: PrecheckRequest, repo: str, *, hub: bool) -> list[int]:
-    """The numbers of the task's pull requests in `repo`, newest (highest) first."""
+    """The numbers of the task's pull requests in `repo`, newest (highest) first. The hub is read strictly: a hub that
+    does not answer fails the check (`upstream_error`) instead of letting a replacement through as "no pull request"."""
     session = request.session
     storage_key = cast(SyncRuntime, runtime(request.context)).storage_key
-    found = await results.task_pulls(
-        request.context, request.context.pool, session.task_id, wg_id=session.wg_id, storage_key=storage_key, hub=hub
-    )
+    try:
+        found = await results.task_pulls(
+            request.context,
+            request.context.pool,
+            session.task_id,
+            wg_id=session.wg_id,
+            storage_key=storage_key,
+            hub=hub,
+            strict=True,
+        )
+    except ReadRefused:
+        raise CheckFailed("upstream_error", message=HUB_FAILED) from None
     return sorted((number for name, number in found if name == repo), reverse=True)
 
 

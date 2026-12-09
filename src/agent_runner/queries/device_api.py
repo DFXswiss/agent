@@ -241,15 +241,21 @@ async def task(context: Any, scope: ReadScope, task_id: str) -> TaskDetail | Non
     )
 
 
-async def succeeded_operations(context: Any, task_id: str, types: Collection[str]) -> list[Attested]:
+async def succeeded_operations(
+    context: Any, task_id: str, types: Collection[str], *, strict: bool = False
+) -> list[Attested]:
     """The task's succeeded operations of `types` with their result event, as the hub registered them (the same
     `GET /v1/device/tasks/{task}`; `results.task_commits` uses them to attribute the commits a session made on another
     device). Not a read of a session: no read scope applies, and nothing of it reaches a session. Fail closed - an
     unreachable hub, a refusal, a task with another ID or a row without the contract's form yield nothing, so the
-    attribution falls back to this device's own operations."""
+    attribution falls back to this device's own operations. With `strict` an unreachable hub (no sync runtime, a
+    transport error, a refusal other than 403/404) raises `HUB_UNAVAILABLE` instead: for a caller that must not take
+    the hub's silence for "none" (`replacement`, ADR-840 section 5)."""
     try:
         answer = await _get(context, f"/v1/device/tasks/{quote(task_id)}")
     except ReadRefused:
+        if strict:
+            raise
         return []
     raw = None if answer is None else answer.get("task")
     operations = None if answer is None else answer.get("operations")

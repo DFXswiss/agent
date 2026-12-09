@@ -19,6 +19,7 @@ from agent_runner.operations import journal, records, results, settings
 from agent_runner.operations.settings import DEFAULTS, UNREADABLE, SettingsInvalid, WorkgroupSettings
 from agent_runner.operations.stored import open_stored
 from agent_runner.queries import device_api
+from agent_runner.queries.rights import ReadRefused
 from agent_runner.sessions.journal import JournalRecordInvalid
 
 from ..reconcile.rig import Rig, seal
@@ -804,10 +805,10 @@ def test_task_pulls_on_this_device_and_from_the_hub(rig: Rig, monkeypatch: pytes
             records.Attested(op, "github.create_pull_request", await event_of(env, op))
             for op in (remote, wrong_number, not_a_pull)
         ]
-        asked: list[tuple[str, tuple[str, ...]]] = []
+        asked: list[tuple[str, tuple[str, ...], bool]] = []
 
-        async def hub(_context: Any, task_id: str, types: Any) -> list[records.Attested]:
-            asked.append((task_id, tuple(types)))
+        async def hub(_context: Any, task_id: str, types: Any, *, strict: bool = False) -> list[records.Attested]:
+            asked.append((task_id, tuple(types), strict))
             return attested
 
         monkeypatch.setattr(device_api, "succeeded_operations", hub)
@@ -817,7 +818,11 @@ def test_task_pulls_on_this_device_and_from_the_hub(rig: Rig, monkeypatch: pytes
         assert asked == []
         every = await results.task_pulls(None, env.pool, TASK, wg_id=WG, storage_key=key, hub=True)
         assert every == here | {(REPO, 8)}
-        assert asked == [(TASK, ("github.create_pull_request",))]
+        assert asked == [(TASK, ("github.create_pull_request",), False)]
+        # strict (ADR-840 section 5): the hub's silence must not read as "none"; the flag reaches the hub read
+        strict = await results.task_pulls(None, env.pool, TASK, wg_id=WG, storage_key=key, hub=True, strict=True)
+        assert strict == every
+        assert asked[-1] == (TASK, ("github.create_pull_request",), True)
 
     run(rig, body)
 
@@ -904,6 +909,25 @@ def test_the_hub_s_succeeded_operations_of_a_task(monkeypatch: pytest.MonkeyPatc
     assert first == filtered_first == [commit]
     assert rest == [[]] * 5
     assert newest_kept == [commit] * device_api.MAX_OPERATIONS  # the oldest commit is the one cut
+
+
+def test_a_strict_read_of_the_hub_s_operations_raises_when_the_hub_does_not_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-840 section 5: with `strict` an unreachable hub is an error, a 403/404 (no registration) still names none."""
+    answers: list[Any] = [device_api.HUB_UNAVAILABLE, None]
+
+    async def get(_context: Any, _target: str) -> Any:
+        found = answers.pop(0)
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    monkeypatch.setattr(device_api, "_get", get)
+    with pytest.raises(ReadRefused) as refused:
+        asyncio.run(device_api.succeeded_operations(None, TASK, ("github.create_pull_request",), strict=True))
+    assert refused.value is device_api.HUB_UNAVAILABLE
+    assert asyncio.run(device_api.succeeded_operations(None, TASK, ("github.create_pull_request",), strict=True)) == []
 
 
 def test_without_an_enrolled_device_the_hub_names_no_operation() -> None:
