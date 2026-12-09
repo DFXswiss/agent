@@ -91,8 +91,14 @@ compromised hub (or a compromised web client release) could show commit A and ha
 challenge off as a sign-in. The authenticator shows the person no content, only which credential is used. The answers:
 
 - **A dedicated approval passkey** (section 5): a credential of its own, named for its purpose, never used to sign in
-  and never with PRF. A sign-in never asks for it, so an OS prompt that names it always means an approval; a sign-in
-  credential produces nothing a target accepts, because it is in no allowed-signers list.
+  and never with PRF. A sign-in credential produces nothing a target accepts, because it is in no allowed-signers
+  list. The approval credential is discoverable, so the sign-in's chooser (empty `allowCredentials`,
+  `POST /v1/passkeys/login/begin` of 03-api.md) lists it among the person's entries, and the hub refuses it there. What marks an
+  approval is a prompt that offers **only** the approval credential (`allowCredentials` naming only it, section 1), not
+  a prompt that names it. A compromised hub can still serve a sign-in whose challenge is an approval blob: when the
+  person picks the approval entry there, that gesture is an approval without the approval page. The settings section
+  of section 5 tells the person never to pick that entry at sign-in, and T3 limits this case like every other case of
+  blind signing.
 - **At most one passkey approval counts** (target requirement T3, section 6): the target counts approvals of **platform passkey
   keys** – type `sk-ecdsa-sha2-nistp256@openssh.com` with an `application` equal to the platform's RP ID – as at most
   one of its required approvals (an ordinary FIDO key of an approver device has another `application` and is not
@@ -312,7 +318,7 @@ values of the record that are secret never enter them (above).
   ceremony: `pubKeyCredParams` only ES256 (`-7`), `userVerification: "required"`, `residentKey: "required"`, a
   **user handle of its own** (not the account's) and a `user.name`/`displayName` that names the purpose ("agent.dfx.swiss
   deploy approval – <person>"), so authenticators keep it as an entry of its own and their prompts name it; no PRF and
-  no other extension.
+  no other extension. The section tells the person never to pick that entry when signing in (section 2).
 - The hub (`agent_core.passkey`) verifies the attestation as for sign-in passkeys and refuses anything else: another
   algorithm, a missing user-verification flag or an extension output (`credential_invalid`, `user_verification_missing`).
   It stores the credential with the purpose `approval`: the sign-in refuses it (`credential_invalid`), the approval
@@ -421,8 +427,9 @@ Each is answered with yes or no; this decision assumes yes for all three.
   platform's chat, not a signature the target can verify.
 - **A FIDO security key with `ssh-keygen -t ecdsa-sk` on the person's computer:** needs a terminal and OpenSSH on the
   person's side, which the owner excluded.
-- **Using the sign-in passkey:** an approval prompt and a sign-in prompt would look alike; a compromised page could
-  pass an approval off as a sign-in.
+- **Using the sign-in passkey:** every sign-in would be a gesture of the key that approves, so any sign-in a
+  compromised page serves could be an approval. With a dedicated credential only a prompt that offers it alone is an
+  approval, and a sign-in yields one only when the person picks the approval entry (section 2).
 
 ## Deviation from DESIGN.md
 None.
