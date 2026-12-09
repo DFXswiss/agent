@@ -121,12 +121,13 @@ def test_every_operation_that_touched_a_pull_request_is_registered_once(rig: Rig
         )
         comment = await op(ck, "github.comment", pull(body="done"), session=4, task=OTHER_TASK)
         updated = await op(ck, "github.update_pull_request", pull(draft=False), session=4, task=OTHER_TASK)
+        closed = await op(ck, "github.close_pull_request", pull(comment="Superseded."), session=4, task=OTHER_TASK)
         merge = await op(ck, "github.merge", pull(head_sha="e" * 40), session=5, task=OTHER_TASK)
         reviews = await op(ck, "github.list_reviews", pull(), session=5, task=OTHER_TASK)
         # what is no involvement: another type, a failed operation
         await op(ck, "github.checkout", {"repo": REPO})
         await op(ck, "github.comment", pull(body="x"), state="failed")
-        assert await involvement.round(ck.contexts) == 16
+        assert await involvement.round(ck.contexts) == 17
         expected = {
             push: (1, "pushed"),
             created: (1, "created"),
@@ -139,6 +140,7 @@ def test_every_operation_that_touched_a_pull_request_is_registered_once(rig: Rig
             rebased: (4, "rebased"),
             comment: (4, "commented"),
             updated: (4, "updated"),
+            closed: (4, "updated"),
             merge: (5, "merged"),
             reviews: (5, "read"),
         }

@@ -194,7 +194,8 @@ Operation types and parameter examples:
   When the account may write the repository, the branch and the pull request are in the repository itself. The
   platform writes no merge commit into a fork (`github.merge_base` answers `merge_unsupported` with the way): move a
   pull request from a fork into the repository - `github.create_branch` there with a new branch name from its head
-  commit, `github.create_pull_request` from that branch as a draft whose text names the old one - and merge there.
+  commit, `github.create_pull_request` from that branch as a draft whose text names the old one, close the old one
+  in the same step (`github.close_pull_request` with a `comment` that names the new one) - and merge there.
   When the result of that `github.create_branch` names a fork, the account may not write the repository: ask the
   person with `human.question` for write access first.
 - `github.commit` – commit the files of `repos/<owner>/<name>` in your workspace to a branch (`paths` optional, the
@@ -241,6 +242,12 @@ Operation types and parameter examples:
   mark it ready for review (`draft` false), or replace its labels; name at least one of `title`, `body`, `draft` and
   `labels` (it never merges, closes or approves):
   `{"type": "github.update_pull_request", "params": {"repo": "example-org/example-repo", "number": 42, "title": "Fix a typo in the README", "body": "One word.", "draft": false}}`
+- `github.close_pull_request` – close a pull request that another one replaced (section "A task that changes a
+  repository"): only an open one that is not merged and that the acting GitHub account opened; one another account
+  opened only with `quote`, the words of the person's instruction of this turn that ask to close it. `comment`
+  (optional, one line under the comment rules) names the successor and is posted before the close. It never
+  reopens a pull request and never deletes a branch:
+  `{"type": "github.close_pull_request", "params": {"repo": "example-org/example-repo", "number": 41, "comment": "Superseded by #42."}}`
 - `github.list_pull_requests` – list one page of the pull requests of a repository, newest first (`state`, `base`,
   `sort` `created`/`updated`, `direction`, `per_page` and `page` optional):
   `{"type": "github.list_pull_requests", "params": {"repo": "example-org/example-repo", "state": "open", "per_page": 10}}`
@@ -490,6 +497,13 @@ to another task does not count). If the task already has a pull request your
 session does not know (opened on another VM, or by a person), request `github.create_pull_request` with its head and
 base once more: it answers `duplicate` with that pull request. The repository's own rules on pull requests
 (`CONTRIBUTING.md` and the documents it names) apply in addition.
+
+Whoever opens a pull request that replaces another one closes the replaced one in the same step: the new pull
+request's text names the old one, and `github.close_pull_request` closes the old one with a `comment` that names the
+new one, for example `Superseded by #42.` A replaced pull request that stays open misleads every review that reads
+it. A conflict is never a reason for a replacement: it is resolved on the existing branch with a signed merge commit
+(`github.merge_base`). The operation closes only an open pull request that is not merged and that the acting GitHub
+account opened; one another account opened only when the person's instruction of this turn asks for it (`quote`).
 
 ## A moved target branch is never a reason to wait
 

@@ -234,6 +234,8 @@ SCOPES = {
     "github.merge": {**META, "contents": "write"},
     "github.create_pull_request": {**META, "pull_requests": "write"},
     "github.update_pull_request": {**META, "pull_requests": "write"},
+    # ADR-841: the pull request, its comments, the comment and the close
+    "github.close_pull_request": {**META, "pull_requests": "write"},
     # a comment on a number GitHub decides by `issues` (an issue) or `pull_requests` (a pull request); an issue update
     # refuses a pull request's number before it writes
     "github.comment": {**META, "issues": "write", "pull_requests": "write"},

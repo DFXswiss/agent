@@ -1,0 +1,7 @@
+{
+  "summary": "The new operation type github.close_pull_request (a session closes an open pull request it replaced, with a one-line comment that names the successor).",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result",
+    "contracts/ops/objects.json#/$defs/result_github_close_pull_request"
+  ]
+}

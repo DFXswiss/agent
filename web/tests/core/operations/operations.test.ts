@@ -608,6 +608,10 @@ describe('subjectOf and factsOf', () => {
       { label: 'state', text: 'open' },
     ]);
     expect(factsOf('github.update_pull_request', { state: 'merged' }, none)).toEqual([]);
+    expect(factsOf('github.close_pull_request', { number: 7, url: pull, state: 'closed' }, none)).toEqual([
+      { label: 'pull_request', text: '#7', href: pull },
+      { label: 'state', text: 'closed' },
+    ]);
   });
 });
 

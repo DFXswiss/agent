@@ -772,6 +772,13 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
+    # ADR-841: no state, merge or branch field
+    "github.close_pull_request": (
+        "repo number comment quote github_identity",
+        "number url state comment_url",
+        "",
+        None,
+    ),
     "github.list_pull_requests": (
         "repo state base sort direction per_page page github_identity",
         "pull_requests next_page truncated",

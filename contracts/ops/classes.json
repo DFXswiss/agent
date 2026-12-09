@@ -18,6 +18,7 @@
     "dfx.debug": "read",
     "github.bundle": "read",
     "github.checkout": "read",
+    "github.close_pull_request": "write",
     "github.comment": "write",
     "github.commit": "write",
     "github.create_branch": "write",

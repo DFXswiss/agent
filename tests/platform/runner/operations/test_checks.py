@@ -75,6 +75,7 @@ VALID: dict[str, dict[str, Any]] = {
     "github.create_issue": {"repo": REPO, "title": "Login fails", "body": "", "labels": ["bug"]},
     "github.update_issue": {"repo": REPO, "number": 7, "state": "closed", "state_reason": "not_planned"},
     "github.update_pull_request": {"repo": REPO, "number": 7, "title": "Fix", "body": "", "draft": False, "labels": []},
+    "github.close_pull_request": {"repo": REPO, "number": 7, "comment": "Superseded by #8.", "quote": "close 7"},
     "github.list_pull_requests": {"repo": REPO, "state": "closed", "base": "develop", "sort": "updated"},
     "github.request_connection": {},
     "github.list_identities": {},
@@ -587,6 +588,33 @@ def test_job_logs_name_exactly_one_run_or_head(params: dict[str, Any], pointers:
 def test_job_logs_with_one_source_pass(params: dict[str, Any]) -> None:
     full = {"repo": REPO, **params}
     assert checks.check(request("github.get_job_logs", full)) == full
+
+
+@pytest.mark.parametrize(
+    ("params", "pointers"),
+    [
+        ({"comment": "Superseded by #8.\nAnd more."}, ["/params/comment"]),
+        ({"comment": "tab\tinside"}, ["/params/comment"]),
+        ({"comment": ""}, ["/params/comment"]),
+        ({"comment": "c" * 1001}, ["/params/comment"]),
+        ({"quote": "ab"}, ["/params/quote"]),
+        ({"state": "open"}, ["/params/state"]),
+        ({"delete_branch": True}, ["/params/delete_branch"]),
+        ({"merge": True}, ["/params/merge"]),
+    ],
+)
+def test_a_close_takes_one_line_of_comment_and_cannot_reopen_merge_or_delete(
+    params: dict[str, Any], pointers: list[str]
+) -> None:
+    """ADR-841: the comment is one line; there is no field that reopens, merges or deletes a branch."""
+    failed = refused("github.close_pull_request", {"repo": REPO, "number": 7, **params})
+    assert (failed.code, failed.pointers) == ("params_invalid", pointers)
+
+
+@pytest.mark.parametrize("params", [{}, {"comment": "c" * 1000}, {"quote": "close it"}])
+def test_a_close_without_or_with_a_comment_passes(params: dict[str, Any]) -> None:
+    full = {"repo": REPO, "number": 7, **params}
+    assert checks.check(request("github.close_pull_request", full)) == full
 
 
 def test_a_rerun_names_its_run() -> None:

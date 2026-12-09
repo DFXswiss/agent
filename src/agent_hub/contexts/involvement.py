@@ -64,6 +64,7 @@ ROLES: dict[str, frozenset[str]] = {
     "github.comment": frozenset({"commented", "reviewed"}),
     "review.verdict": frozenset({"reviewed"}),
     "github.update_pull_request": frozenset({"updated"}),
+    "github.close_pull_request": frozenset({"updated"}),  # ADR-841: the close of a replaced pull request
     "github.merge": frozenset({"merged"}),
     "github.get_pull_request": frozenset({"read"}),
     "github.list_commits": frozenset({"read"}),

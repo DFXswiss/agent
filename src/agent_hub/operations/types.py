@@ -38,6 +38,7 @@ OPERATION_TYPES = frozenset(
         "github.create_issue",
         "github.update_issue",
         "github.update_pull_request",
+        "github.close_pull_request",
         "github.list_pull_requests",
         "github.request_connection",
         "human.question",

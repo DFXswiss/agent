@@ -34,6 +34,7 @@ CLASSES: Mapping[str, str] = MappingProxyType(
         "dfx.debug": READ,
         "github.bundle": READ,
         "github.checkout": READ,
+        "github.close_pull_request": WRITE,
         "github.comment": WRITE,
         "github.commit": WRITE,
         "github.create_branch": WRITE,

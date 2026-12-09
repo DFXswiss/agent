@@ -12,6 +12,7 @@ ADR-012).
   the empty text), so the same issue is not opened twice within the window of `contracts/ops/dedupe-fields.json`;
 - types without dedupe fields (`github.list_repositories`, `github.get_pull_request`, the reading and connection types
   of KOR-25, `github.update_issue` and `github.update_pull_request` (HOT-30) - setting values is idempotent -,
+  `github.close_pull_request` (ADR-841: its pre-check refuses a pull request that is no longer open),
   `task.set_title`, `human.question`, `human.approval`) have a slot only with an idempotency key:
   `{"idempotency_key": key, "task": task_id}`, which the hub holds for 24 h.
 

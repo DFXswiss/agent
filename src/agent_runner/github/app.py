@@ -134,6 +134,8 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     "github.merge": BRANCH,  # PUT /pulls/{n}/merge; the gates' reads come from the settings (`reading`)
     "github.create_pull_request": {**META, "pull_requests": "write"},  # with a body also CONTRIBUTING (`TEXT`)
     "github.update_pull_request": {**META, "pull_requests": "write"},  # labels: PATCH /issues/{n} of a pull request
+    # GET /user is not an App's (`client.bot_id`); the comments of a pull request, its comment and PATCH /pulls/{n}
+    "github.close_pull_request": {**META, "pull_requests": "write"},
     # POST /issues/{n}/comments: GitHub decides by `issues` on an issue and by `pull_requests` on a pull request, so
     # both (`EITHER`); an A38 review comment is always on a pull request (`wanted`)
     "github.comment": EITHER,

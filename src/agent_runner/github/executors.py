@@ -5,7 +5,8 @@ person is `credentials.acting.identity_user`'s); checkout, commit and push (RUN-
 types, the pull-request list and the connection request (KOR-25) in `issues`, `pull_list` and `connection`; the
 identity list (KOR-47) in `listing`; the merge of a pull request's base into the workspace (KOR-48) in
 `merge_base`; reviews, checks and the merge of a pull request (KOR-51) in `merge`; the change of a pull request's
-title, text, draft state and labels (HOT-30) in `pull_update`; the commits of a repository as a Git bundle (HOT-58)
+title, text, draft state and labels (HOT-30) in `pull_update`; the close of a replaced pull request (ADR-841) in
+`pull_close`; the commits of a repository as a Git bundle (HOT-58)
 in `bundle`; the commits of a pull request with GitHub's verification (FIX-03) in `push`; the logs of failed GitHub
 Actions jobs and the re-run of a run (ADR-552) in `actions`."""
 
@@ -27,6 +28,7 @@ from agent_runner.github import (
     merge,
     merge_base,
     ops,
+    pull_close,
     pull_list,
     pull_update,
     pulls,
@@ -49,6 +51,7 @@ EXECUTORS: dict[str, Callable[..., Any]] = {
     "github.create_issue": issues.execute_create,
     "github.update_issue": issues.execute_update,
     "github.update_pull_request": pull_update.execute,
+    "github.close_pull_request": pull_close.execute,
     "github.list_pull_requests": pull_list.execute,
     "github.request_connection": connection.execute,
     "github.list_identities": listing.execute,

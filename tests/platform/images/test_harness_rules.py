@@ -34,6 +34,8 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "github.update_issue": ({"repo", "number"}, {"state", "state_reason", "title", "body", "labels"}),
     # HOT-30
     "github.update_pull_request": ({"repo", "number"}, {"title", "body", "draft", "labels"}),
+    # ADR-841
+    "github.close_pull_request": ({"repo", "number"}, {"comment", "quote"}),
     "github.list_pull_requests": ({"repo"}, {"state", "base", "sort", "direction", "per_page", "page"}),
     "github.request_connection": (set(), set()),
     "subagent.request": ({"purpose", "prompt"}, {"model_id"}),
@@ -323,6 +325,11 @@ MANDATORY = [
     "the jobs that test something are skipped - no failure, no defect of the change -",
     "workflow `platform-review-hold` then sets `CI` and starts the held run again by itself",
     "a new head cancels the runs of the old one.",
+    # ADR-841: whoever opens a successor closes the replaced pull request in the same step, never for a conflict
+    "Whoever opens a pull request that replaces another one closes the replaced one in the same step",
+    "A conflict is never a reason for a replacement: it is resolved on the existing branch with a signed merge commit",
+    "close the old one in the same step (`github.close_pull_request` with a `comment` that names the new one)",
+    "It never reopens a pull request and never deletes a branch",
 ]
 FORBIDDEN = [
     "say so in your answer",

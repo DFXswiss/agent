@@ -23,7 +23,8 @@ rejection (05-runner.md section 12 step 2), so the hub records it in the task's 
 slot is taken and the corrected text can be sent at once. Nothing is rewritten. A failure to read the rule at GitHub
 is `upstream_error` (a pre-check is not retried; the session may request the operation again).
 
-Before all of this, and for every type of `TEXT_FIELDS` (also issues and commit messages), `vendor_free` refuses a
+Before all of this, and for every type of `TEXT_FIELDS` (also issues, commit messages and the comment that closes a
+pull request, whose rule is `pull_close.close_check`'s), `vendor_free` refuses a
 text that names a vendor or model of AI, carries a generated-with footer or a co-author trailer of AI (ADR-657), with
 the pointer of the parameter and the place in the text; the GitHub client refuses such a text once more for every
 write request (`client.TextRefused`).
@@ -54,13 +55,14 @@ TEXT_FIELDS: dict[str, tuple[str, ...]] = {
     "github.create_issue": ("title", "body", "labels"),
     "github.update_issue": ("title", "body", "labels"),
     "github.commit": ("message",),
+    "github.close_pull_request": ("comment",),
 }
 """Every operation type a session sends a text to GitHub with, and the parameters that hold it (ADR-657; a test
 compares them with the contracts)."""
 
 
-def refused(broken: list[text_rules.Broken]) -> CheckFailed:
-    return CheckFailed("params_invalid", pointers=[POINTER], message=text_rules.message(broken))
+def refused(broken: list[text_rules.Broken], pointer: str = POINTER) -> CheckFailed:
+    return CheckFailed("params_invalid", pointers=[pointer], message=text_rules.message(broken))
 
 
 def vendor_free(request: PrecheckRequest) -> None:

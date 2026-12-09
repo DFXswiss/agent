@@ -16,7 +16,8 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    `state` (`reopened` with `open`, `completed`/`not_planned` with `closed`; `params_invalid`; the contract leaves
    this to the runner, KOR-25); `github.update_pull_request` names at least one of `title`, `body`, `draft`,
    `labels` (`params_invalid`, HOT-30; it has no field that merges, closes or approves); `github.get_job_logs` names
-   exactly one of `run_id`, `ref` and `number` (`params_invalid`, ADR-552);
+   exactly one of `run_id`, `ref` and `number` (`params_invalid`, ADR-552); the comment of
+   `github.close_pull_request` is one line (ADR-841);
 2. commit paths (`path_invalid`, with pointers): relative, no empty, `.`, `..` or `.git` segment;
 3. repository allow-list of the workgroup settings when it is set (`repo_not_allowed`; every repository a request
    names: `repo` of every type with it, so not `github.list_repositories` and `github.request_connection`, and the
@@ -207,6 +208,8 @@ _TIME_RE = re.compile(
 _MAILBOX_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _MAIL_TEXT_RE = re.compile(r"[ !#-\[\]-~]{1,200}")
 _MAIL_ID_RE = re.compile(r"(inbox|spam):[1-9][0-9]{0,9}")
+CLOSE_COMMENT_RE = re.compile(r"[^\x00-\x1f\x7f]{1,1000}")
+"""The comment of `github.close_pull_request` (ADR-841): one line without control characters, at most 1000."""
 
 
 def _matches(pattern: re.Pattern[str]) -> Rule:
@@ -411,6 +414,18 @@ TYPES: Mapping[str, TypeRules] = {
             "body": _text(0, rules.PULL_REQUEST_LIMITS["body_max_length"]),
             "draft": BOOL,
             "labels": _labels,
+            "github_identity": UUID,
+        },
+        ("repo", "number"),
+    ),
+    # ADR-841: close an open pull request, with a one-line comment; whether it is open, not merged and the acting
+    # account's, or the person's instruction quotes the close, is the pre-check's (`github.pull_close`)
+    "github.close_pull_request": TypeRules(
+        {
+            "repo": REPO,
+            "number": _number,
+            "comment": _matches(CLOSE_COMMENT_RE),
+            "quote": _text(3, 1000),
             "github_identity": UUID,
         },
         ("repo", "number"),

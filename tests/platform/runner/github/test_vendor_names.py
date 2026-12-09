@@ -349,6 +349,7 @@ def test_every_write_request_of_the_runner_is_judged_or_carries_no_text() -> Non
 _NAMED_WRITE = re.compile(r"""request\(\s*"(POST|PATCH|PUT|DELETE)",\s*([A-Za-z_][\w.]*)\s*,""")
 VARIABLE_WRITES: dict[tuple[str, str], tuple[str, str] | None] = {
     ("pull_update.py", "path"): ("PATCH", "/repos/o/r/pulls/1"),  # title and text of a pull request
+    ("pull_close.py", "path"): ("PATCH", "/repos/o/r/pulls/1"),  # the close of a pull request (ADR-841)
     ("merge.py", "path"): ("PUT", "/repos/o/r/pulls/1/merge"),  # the merge, with its commit title and message
     ("rebase.py", "path"): None,  # the ref of the rebased branch
     ("keeper.py", "ref"): None,  # the ref of the kept branch
@@ -552,7 +553,7 @@ def test_a_review_title_with_the_review_session_passes_the_rule() -> None:
 def test_every_type_that_sends_a_text_to_github_is_judged() -> None:
     """Every `github.*` type with a text parameter (a title, a text, a message, labels) is in `TEXT_FIELDS`, with
     exactly those parameters; the types that only read or move refs carry none."""
-    texts = {"title", "body", "message", "labels"}
+    texts = {"title", "body", "message", "labels", "comment"}
     found = {
         op_type: tuple(name for name in rules.fields if name in texts)
         for op_type, rules in checks.TYPES.items()

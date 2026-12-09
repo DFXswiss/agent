@@ -1918,6 +1918,9 @@
           "$ref": "#/$defs/result_github_update_pull_request"
         },
         {
+          "$ref": "#/$defs/result_github_close_pull_request"
+        },
+        {
           "$ref": "#/$defs/result_github_list_pull_requests"
         },
         {
@@ -2212,6 +2215,38 @@
           "minItems": 0,
           "maxItems": 20,
           "description": "replaces every label of the pull request"
+        },
+        "github_identity": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the GitHub identity to act with (ADR-078 section 3); must be usable by the human the session works for"
+        }
+      },
+      "required": [
+        "repo",
+        "number"
+      ],
+      "additionalProperties": false
+    },
+    "params_github_close_pull_request": {
+      "type": "object",
+      "description": "ADR-841: closes an open pull request that is not merged, which the acting GitHub account opened (or another one when quote is part of the person's instruction of the turn: the pre-check of the runner), with an optional comment that names the successor. There is no field that reopens, merges, approves or deletes a branch",
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "number": {
+          "$ref": "#/$defs/number"
+        },
+        "comment": {
+          "type": "string",
+          "description": "one line posted on the pull request before it is closed, under the comment rules (ADR-382), e.g. Superseded by #43.",
+          "pattern": "^[^\u0000-\u001f\u007f]{1,1000}$"
+        },
+        "quote": {
+          "type": "string",
+          "description": "the words of the person's instruction of this turn that ask to close the pull request; needed only for a pull request another account opened",
+          "minLength": 3,
+          "maxLength": 1000
         },
         "github_identity": {
           "$ref": "../common.json#/$defs/uuid",
@@ -2697,6 +2732,34 @@
         "state",
         "draft",
         "labels"
+      ],
+      "additionalProperties": false
+    },
+    "result_github_close_pull_request": {
+      "type": "object",
+      "description": "ADR-841: the pull request after the close; comment_url is the comment this operation posted (or found from an earlier attempt), absent without one",
+      "properties": {
+        "number": {
+          "$ref": "#/$defs/number"
+        },
+        "url": {
+          "$ref": "#/$defs/url"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "closed"
+          ]
+        },
+        "comment_url": {
+          "$ref": "#/$defs/url"
+        }
+      },
+      "required": [
+        "number",
+        "url",
+        "state"
       ],
       "additionalProperties": false
     },

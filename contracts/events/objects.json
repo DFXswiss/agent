@@ -1935,6 +1935,30 @@
             },
             "type": {
               "type": "string",
+              "const": "github.close_pull_request"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_github_close_pull_request"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
               "const": "github.list_pull_requests"
             },
             "params": {

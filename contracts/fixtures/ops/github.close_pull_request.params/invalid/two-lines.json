@@ -1,0 +1,5 @@
+{
+  "repo": "example-org/example-repo",
+  "number": 41,
+  "comment": "Superseded by #42.\nThe old branch stays."
+}

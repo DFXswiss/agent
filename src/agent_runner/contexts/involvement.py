@@ -15,7 +15,7 @@ learns the role and the time but never the repository or the number.
 | `github.merge_base` | `params.repo`, `params.number`; not when `result.up_to_date` | `resolved_conflicts` |
 | `github.comment` | `params.repo`, `params.number` | `reviewed` with `a38_review`, else `commented` |
 | `review.verdict` | `params.repo`, `params.number` | `reviewed` |
-| `github.update_pull_request` | `params.repo`, `params.number` | `updated` |
+| `github.update_pull_request`, `github.close_pull_request` (ADR-841) | `params.repo`, `params.number` | `updated` |
 | `github.merge` | `params.repo`, `params.number` | `merged` |
 | `github.get_pull_request`, `github.list_commits`, `github.list_reviews` | `params.repo`, `params.number` | `read` |
 
@@ -58,6 +58,7 @@ NUMBERED = {
     "github.merge_base": "resolved_conflicts",
     "review.verdict": "reviewed",
     "github.update_pull_request": "updated",
+    "github.close_pull_request": "updated",
     "github.merge": "merged",
     "github.get_pull_request": "read",
     "github.list_commits": "read",

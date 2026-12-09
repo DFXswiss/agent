@@ -668,6 +668,7 @@ INVOLVEMENT_TYPES = (
     "github.comment",
     "review.verdict",
     "github.update_pull_request",
+    "github.close_pull_request",
     "github.merge",
     "github.get_pull_request",
     "github.list_commits",
