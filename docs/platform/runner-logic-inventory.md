@@ -88,7 +88,7 @@ are their own tasks already and only referenced here.
 | [WP-05](runner-logic-inventory/work-packages.md) | Dedicated Macs: the hub holds the stock, the queue and every release | 12 | WP-00, ADR-538 P4 (VM-48, VM-50, VM-55) | planned |
 | [WP-06](runner-logic-inventory/work-packages.md) | Session start, failure classes and recovery are decided by the hub | 14 | WP-00, WP-01, WP-SUB, ADR-538 P3 (SE-21), ADR-538 P4 (SE-11, MI-30), ADR-538 P7 (SE-22) | planned |
 | [WP-07](runner-logic-inventory/work-packages.md) | Prompt order, idle suspend, resume and subagents follow the hub's orders | 22 | WP-00, WP-01, WP-06, WP-SUB, ADR-538 P3 (SE-28), ADR-538 P7 (SE-32, SE-59, AS-01) | planned |
-| [WP-08](runner-logic-inventory/work-packages.md) | Operations: checks, settings, expiry and retry schedule arrive with the operation | 12 | WP-00, ADR-538 P1 (SE-42, SE-64), ADR-538 P4 (SE-40, SE-43, SE-44, SE-46), ADR-538 P7 (SE-41, SE-50, CR-58) | planned |
+| [WP-08](runner-logic-inventory/work-packages.md) | Operations: checks, settings, expiry and retry schedule arrive with the operation | 12 | WP-00, WP-07, ADR-538 P1 (SE-42, SE-64), ADR-538 P4 (SE-40, SE-43, SE-44, SE-46), ADR-538 P7 (SE-41, SE-50, CR-58) | planned |
 | [WP-09](runner-logic-inventory/work-packages.md) | Rights profiles: the hub sends the effective profile, a missing one fails closed | 3 | WP-00, ADR-538 P7 (MI-32) | planned |
 | [WP-10](runner-logic-inventory/work-packages.md) | The guest takes its tools, rights, limits and rules from the session start | 15 | WP-00, WP-06, WP-09, ADR-538 P4 (GU-22, GU-24), ADR-538 P7 (GU-06, GU-07, AG-01) | planned |
 | [WP-11](runner-logic-inventory/work-packages.md) | Checkpoints and restores: the hub holds the ledger and names the object | 20 | WP-06, WP-00, ADR-538 P4 (CT-24), ADR-538 P7 (CT-07, CT-08, CT-09, CT-11, CT-17, CT-18, CT-20) | planned |
@@ -1392,7 +1392,7 @@ covers that.
 | `src/agent_runner/subagents/op_prechecks.py` | SE-54 |
 | `src/agent_runner/subagents/query_tools.py` | none - tool wiring only |
 | `src/agent_runner/subagents/reconcile.py` | none - step wiring only |
-| `src/agent_runner/subagents/remote.py` | AR-04, DV-05, DX-01, MI-19, SE-15, SE-54, SE-56 |
+| `src/agent_runner/subagents/remote.py` | AR-04, AS-01, DV-05, DX-01, MI-19, SE-15, SE-37, SE-40, SE-53, SE-54, SE-56 |
 | `src/agent_runner/subagents/results.py` | AS-01 |
 | `src/agent_runner/subagents/rules.py` | SE-11, SE-55 |
 | `src/agent_runner/subagents/session_request.py` | none - amender wiring only |

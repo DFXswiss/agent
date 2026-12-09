@@ -4,7 +4,7 @@ Every hunk of the diff ceded4c..20cb08e of the device packages (`src/agent_runne
 
 ## Modules
 
-`src/agent_runner/subagents/remote.py` | AR-04, DV-05, DX-01, MI-19, SE-15, SE-54, SE-56
+`src/agent_runner/subagents/remote.py` | AR-04, AS-01, DV-05, DX-01, MI-19, SE-15, SE-37, SE-40, SE-53, SE-54, SE-56
 `src/agent_runner/subagents/consumers.py` | none - registers the inbox consumer of the subagent area
 `src/agent_runner/subagents/texts.py` | none - message texts shared by the subagent modules
 
@@ -26,10 +26,13 @@ Every hunk of the diff ceded4c..20cb08e of the device packages (`src/agent_runne
 ## Existing items the range extends
 
 - MI-19 (stays): `agent_runner.subagents.remote:KEEP_PARAMS` (137) keeps the `operation.params` events of other devices for the window of the received prompt events (`prompts.retention.RETAIN_S`), never one the hub still lists; the device's own store pruning.
-- DV-05 (moves, WP-07): a child placed here for a parent on another device starts bound to the binding the hub lists for it (`Remote.place`, `prompts.resume`), not to a local row of its parent.
+- DV-05 (moves, WP-07): a child placed here for a parent on another device, whose request names no model, starts bound to the binding the hub lists for it (`Remote._start`, 900-917), not to a local row of its parent.
+- SE-53, SE-37 (moves, WP-SUB): when the sealed request names a model, the device drops the binding the hub listed and starts the child with that model as a required model (`Remote._start` 913-917, `prompts.resume:requested`), and does the same at a resume from the request it kept (`prompts.resume:child_model`, `instructions.requested_model`).
+- AS-01 (moves, WP-07): the parent's device chooses which message of a remote child is an instruction's result by a rule of its own for such a child: the outputs between the instruction's start mark and the next one, the run after its end mark, the cut at `turn_ceiling`, and the child's newest message when no mark names the instruction (`remote.turn_message` 440-485, `remote.final_text` 422-437, `results.text_of`).
+- SE-40 (moves, WP-08): the target checks of `subagent.instruct`, `subagent.stop` and `get_subagent_result` refuse `not_found` for a remote child from the device's own `runner.remote_child` row (parent, task, an ending state): `target_checks._target`, `Remote._own` (611-613), `Remote.stop` (651-656), `Remote.view` (850-853).
 - CT-08 (moves, WP-11): a checkpoint leaves out the git bundles of `github.bundle` under `bundles/` (`gitpart.bundle_dir`, `BUNDLE_FILE`), and the restore names them to fetch again (`restore`).
 - AR-04 (moves, WP-07): a remote child is watched like a local one: its kept events are dropped an hour after its end (`MAX_ENDED_AGE` (142), `Remote.reconcile` 686-694; then `get_subagent_result` answers its final state with an empty `final_text`), and a daemon that starts pings again within `store.RECENT_S` (`Remote._restore`, 758-770).
-- SE-56 (moves, WP-07): the turn ends and the end of a remote child settle with the controller's `SETTLE_S` and `SETTLE_MAX_S` (`Remote._settled` 810-829, `Remote._end_settled` 795-808).
-- SE-15 (moves, WP-07): `Remote.reconcile` (676) leaves a remote child the hub does not list yet alone for `FRESH_S` after its creation (`created_at`), then records it `stopped`, and `Remote.report_jobs` (960) sends its jobs report again after it.
+- SE-56 (moves, WP-07): the turn ends and the end of a remote child settle with the controller's `SETTLE_S` and `SETTLE_MAX_S` (`Remote._settled` 810-828, `Remote._end_settled` 795-808).
+- SE-15 (moves, WP-07): `Remote.reconcile` (676) leaves a remote child the hub does not list yet alone for `FRESH_S` after its creation (`created_at`), then records it `stopped`, and `Remote.report_jobs` (953, the check at 975) sends its jobs report again after it.
 - SE-54 (removed, WP-07): `store.counts` now counts the `runner.remote_child` rows in the device's own pre-check of the subagent limits.
 - MQ-37 (moves, WP-22): when `model.retry` gives up a turn of a child, it ends the turn first (`instructions.turn_ended`).
