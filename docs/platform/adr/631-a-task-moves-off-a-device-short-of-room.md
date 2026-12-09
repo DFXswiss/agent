@@ -663,7 +663,7 @@ open, it is recorded here; the sections above stay as accepted.
      state `idle`, reason `instruction_ended` and the instruction's ID, with `turn_ceiling` when the child accepted
      another prompt during that turn. Only an end mark above the instruction's start mark in the child's event order
      ends that instruction's turn. The parent's device reads no `session.hook` event of a remote child (unlike
-     Implementation 4, "Result and notice"): a `Stop` or `StopFailure` ends no turn there, so a turn the platform
+     section 7 item 4, "Result and notice"): a `Stop` or `StopFailure` ends no turn there, so a turn the platform
      continues after a retryable model error stays the instruction's turn.
    - A child whose instruction cannot be handed over answers `refused` with a code, which fails the parent's
      `subagent.instruct`. A placed child whose request does not arrive fails after 600 s from a drained inbox pull, at
