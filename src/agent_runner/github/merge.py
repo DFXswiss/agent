@@ -31,9 +31,10 @@
   changed base migration is `merge_outdated` with the number to take, worded as the branch keeper's note
   (`keeper_migrations.merge_refusal`; a repair the review decides does not block) - also while no CI runs. On such a
   base the executor merges one pull request at a time per repository and base (`serialised`, a bounded wait, then a
-  retryable `merge_outdated`) and reads the gates and the migrations only once it holds that lock, so two merges of
-  this executor's store never pass the check against the same tip (executors with separate stores are not
-  serialised, ADR-855 section 1). GitHub's refusals are passed on: `405` (not
+  retryable `timeout`) and reads the gates and the migrations only once it holds that lock, so two merges of this
+  executor's store never pass the check against the same tip (executors with separate stores are not serialised,
+  ADR-855 section 1); a base that changed since the executor's first read is `merge_outdated` (`RETARGETED`).
+  GitHub's refusals are passed on: `405` (not
   mergeable by GitHub's own rules - protection, required reviews or checks, conflicts) is `rights_denied` with GitHub's
   message, `409` (the head moved) `merge_outdated`. A company account's GitHub App merges a pull request whose changes
   reach below `.github/workflows/` with a token that holds `workflows: write` (`_app_widens`, `ops.widened_client`,
@@ -520,16 +521,15 @@ async def _try(conn: Any, key: str) -> bool:
 
 
 def _busy(base_ref: str) -> OperationFailed:
-    return OperationFailed(
-        "merge_outdated", retryable=True, retry_after=LOCK_POLL_S, message=BUSY.format(base=base_ref)
-    )
+    # `timeout`, not `merge_outdated`: nothing about the pull request is wrong, and auto-merge counts no refusal for it
+    return OperationFailed("timeout", retryable=True, retry_after=LOCK_POLL_S, message=BUSY.format(base=base_ref))
 
 
 @contextlib.asynccontextmanager
 async def serialised(pool: Any, key: str, base_ref: str) -> AsyncIterator[None]:
     """One merge of this executor at a time per repository and base (`lock_key`; ADR-855 section 1): the in-process
     lock (`here`), then the store's session advisory lock (`TRY_LOCK`), polled - each wait bounded by `LOCK_WAIT_S`,
-    then a retryable `merge_outdated` (`BUSY`). Only the merge that holds both uses a store connection, and no store
+    then a retryable `timeout` (`BUSY`). Only the merge that holds both uses a store connection, and no store
     transaction stays open across GitHub's calls. When the unlock fails, the connection is closed, which releases the
     lock; a failure while the lock is let go after the merge call does not fail the merge (`merge`). Merges of
     executors with separate stores are not serialised against each other."""
@@ -679,7 +679,8 @@ async def merge(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
 
         base_ref = str((await _pull(reader, repo, number))["base_ref"])
         if not await _declares(reader, repo, base_ref):
-            await decide()
+            if await decide() != base_ref:  # retargeted since the first read, maybe onto a base with series
+                raise OperationFailed("merge_outdated", message=RETARGETED)
             return await _put(ctx, github, repo, number)
         done: dict[str, Any] | None = None
         try:

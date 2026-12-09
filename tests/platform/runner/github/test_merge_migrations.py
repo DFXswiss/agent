@@ -341,7 +341,7 @@ def test_a_merge_waits_a_bounded_time(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held: str
 ) -> None:
     """The other merge keeps the lock - in the store, or in this process (`merge.here`): after `LOCK_WAIT_S` the merge
-    gives up with a retryable `merge_outdated` (`BUSY`), retried by the pipeline and then answered; nothing merged."""
+    gives up with a retryable `timeout` (`BUSY`), retried by the pipeline and then answered; nothing merged."""
     github = start_github(world=world(**{MINE: "CREATE TABLE mine ();\n"}))
     declaring(github)
     monkeypatch.setattr(merge, "LOCK_WAIT_S", 0.2)
@@ -360,7 +360,7 @@ def test_a_merge_waits_a_bounded_time(
                 op = await r.run(sid, "github.merge", merge_params(github))
             finally:
                 lock.release()
-        assert failed(op) == merge.BUSY.format(base="main")
+        assert failed(op, "timeout") == merge.BUSY.format(base="main")
         assert op.answer is not None
         assert op.answer["error"]["retryable"] is True
         assert repo(github).pulls[1].state == "open"
@@ -368,12 +368,15 @@ def test_a_merge_waits_a_bounded_time(
     run10(store_dsn, github, tmp_path, body)
 
 
+@pytest.mark.parametrize("declared", [True, False])
 def test_the_base_changes_while_the_merge_waits(
-    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, declared: bool
 ) -> None:
-    """The pull request was retargeted while the merge waited: the lock it holds is the old base's, so it refuses."""
+    """The pull request was retargeted after the executor's first read: on a declaring base the lock it holds is the
+    old base's; on a base without series the new base may declare some and was not checked - refused either way."""
     github = start_github(world=world(**{MINE: "CREATE TABLE mine ();\n"}))
-    declaring(github)
+    if declared:
+        declaring(github)
     real = merge._decide
 
     async def retargeted(client: Any, **kw: Any) -> str:
