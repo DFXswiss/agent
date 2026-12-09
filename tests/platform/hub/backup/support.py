@@ -270,6 +270,13 @@ class Estate:
                 (self.session, now, now, device.id),
             ),
             (
+                # a release request of the session and the device's answer (ADR-631, KONZEPT E-66)
+                "INSERT INTO hub.session_release (session_id, seq, kind, at, requested_at, target, cut, need_mib,"
+                " outcome) VALUES (%s, 1, 'requested', %s, %s, %s, false, 4096, NULL),"
+                " (%s, 2, 'answered', %s, %s, %s, false, 4096, 'busy')",
+                (self.session, now, now, device.id, self.session, now, now, device.id),
+            ),
+            (
                 "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib,"
                 " created_at, state_at) VALUES ('vm-0000000a', %s, %s, 'running', 'g1', 2, 4096, 20, %s, %s),"
                 " ('vm-0000000b', %s, NULL, 'pool', 'g1', 2, 4096, 20, %s, %s)",

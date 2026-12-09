@@ -163,7 +163,7 @@
         },
         "brief": {
           "type": "boolean",
-          "description": "true: only state, draft, head, base, url, mergeable and the state of the head's checks - no body, files or comments (HOT-52: the full answer of a large pull request is too long to read)"
+          "description": "true or absent: only state, draft, head, base, url, mergeable and the state of the head's checks - no body, files or comments (HOT-52: the full answer of a large pull request is too long to read); false: also body, files and comments"
         }
       },
       "required": [
@@ -768,7 +768,7 @@
         },
         "brief": {
           "const": true,
-          "description": "the answer of brief: true - body null, files and comments empty, truncated only for a cut title; checks set unless GitHub refused reading them"
+          "description": "the brief answer (brief true or absent) - body null, files and comments empty, truncated only for a cut title; checks set unless GitHub refused reading them"
         },
         "checks": {
           "type": "object",

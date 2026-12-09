@@ -64,6 +64,7 @@ MODES_TEST = "AGENT_HUB_MODES_TEST"
 LOKI_URL = "AGENT_HUB_LOKI_URL"
 LOKI_USER = "AGENT_HUB_LOKI_USER"
 LOKI_PASSWORD = "AGENT_HUB_LOKI_PASSWORD"
+CAPACITY_MOVE = "AGENT_HUB_CAPACITY_MOVE"
 
 TEST_PREFIX = "AGENT_HUB_TEST_"
 KNOWN_VARIABLES = frozenset(
@@ -103,6 +104,7 @@ KNOWN_VARIABLES = frozenset(
         LOKI_URL,
         LOKI_USER,
         LOKI_PASSWORD,
+        CAPACITY_MOVE,
     }
 )
 RETIRED_VARIABLES = frozenset({"AGENT_HUB_VMS_PER_WG", "AGENT_HUB_SUBAGENT_MAX_RUNNING"})
@@ -337,6 +339,12 @@ class HubConfig:
     loki: LokiLogin | None = None
     """`AGENT_HUB_LOKI_URL`, `…_USER` (default `agent-hub`), `…_PASSWORD`: the hub's read login at the log store for
     `loki.query` (ADR-775 section 2); None = every log query is refused `upstream_error`, nothing is read."""
+    capacity_move: bool = False
+    """`AGENT_HUB_CAPACITY_MOVE` (`1`): the gate of ADR-631 - the hub sends `capacity_move`, lists release requests to
+    the devices and asks for the moves of `agent_hub.capacity` (default `0`: no release is asked and no operation
+    refused, and an open mark holds no prompt back; a session `stopping` for a move that no person asked to stop still
+    holds its prompts for the next session; an open mark is still cleared - the job's `marks.expire`, the end's
+    carry-over, which completes the move of a session released before - so switching the gate off strands no mark)."""
 
     def signer(self) -> HubSigner:
         """The hub's response and checkpoint signer (reused `agent_core.signing.HubSigner`)."""
@@ -642,10 +650,11 @@ def load_model_catalog(path: Path) -> ModelCatalog:
         raise ConfigError(f"{MODEL_CATALOG} is not a valid model catalog: {error}") from None
 
 
-def _modes_test(environ: Mapping[str, str]) -> bool:
-    value = _value(environ, MODES_TEST)
+def _switch(environ: Mapping[str, str], name: str) -> bool:
+    """A switch setting: `0` or `1`, default `0`."""
+    value = _value(environ, name)
     if value not in (None, "0", "1"):
-        raise ConfigError(f"{MODES_TEST} must be 0 or 1")
+        raise ConfigError(f"{name} must be 0 or 1")
     return value == "1"
 
 
@@ -759,6 +768,7 @@ def load_config(environ: Mapping[str, str]) -> HubConfig:
         context_closed_days=_bounded_int(
             environ, CONTEXT_CLOSED_DAYS, DEFAULT_CONTEXT_CLOSED_DAYS, _SECONDS_RE, MAX_CONTEXT_CLOSED_DAYS
         ),
-        modes_test=_modes_test(environ),
+        modes_test=_switch(environ, MODES_TEST),
+        capacity_move=_switch(environ, CAPACITY_MOVE),
         loki=_loki(environ),
     )

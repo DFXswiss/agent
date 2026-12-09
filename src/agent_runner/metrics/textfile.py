@@ -70,6 +70,12 @@ queue of session starts and resumes (HOT-42, `sessions.gate`, once the session s
 `agent_runner_device_session_starts{state}` (`running`, `waiting`) and
 `agent_runner_device_session_start_wait_seconds_max`.
 
+The lanes of the hub client (c92f3ca0, `sync.http`; `lane` = `control`, `bulk`; while the device is enrolled):
+`agent_runner_hub_requests_in_flight{lane}`, `agent_runner_hub_connections_max{lane}`,
+`agent_runner_hub_failure_streak{lane}`, `agent_runner_hub_unreachable_seconds{lane}` (the alert
+`agent-runner-hub-unreachable` fires above 600), and the counters `agent_runner_hub_pool_timeouts_total{lane}`,
+`agent_runner_hub_deadlines_total{lane}` and `agent_runner_hub_client_rebuilds_total{lane}`.
+
 GitHub's quota (HOT-52, `github.quota`, once the daemon made a GitHub request):
 `agent_runner_github_requests_total{type,endpoint,outcome}` (`type`: the operation type, `keeper`, `outcomes` or
 `other`; `endpoint`: method and path with names, numbers and SHAs replaced; `outcome`: `counted`, `not_modified`,
@@ -364,6 +370,40 @@ def _starts(snapshot: Snapshot) -> list[Metric]:
     return [starts, longest]
 
 
+def _hub(snapshot: Snapshot) -> list[Metric]:
+    """The lanes of the hub client (c92f3ca0, `sync.http.HubClient.stats`): requests in flight and the connection
+    bound, the `hub_unreachable` failures in a row and since when (alert `agent-runner-hub-unreachable`), and the
+    counts of pool timeouts, deadlines and rebuilt pools."""
+    in_flight = _gauge("agent_runner_hub_requests_in_flight", "Hub requests of the daemon in flight by lane.")
+    bound = _gauge("agent_runner_hub_connections_max", "Largest number of hub connections of the lane's pool.")
+    streak = _gauge("agent_runner_hub_failure_streak", "Hub requests of the lane that failed hub_unreachable in a row.")
+    unreachable = _gauge(
+        "agent_runner_hub_unreachable_seconds",
+        "Seconds since the lane's first hub_unreachable failure in a row (0 after an answer or 2 quiet minutes).",
+    )
+    timeouts = Metric(
+        "agent_runner_hub_pool_timeouts_total", "counter", "Hub requests that got no connection of the lane in time."
+    )
+    deadlines = Metric(
+        "agent_runner_hub_deadlines_total", "counter", "Hub requests of the lane ended by their deadline."
+    )
+    rebuilds = Metric(
+        "agent_runner_hub_client_rebuilds_total",
+        "counter",
+        "Pools of the lane built anew because the hub answered a fresh connection while the lane failed.",
+    )
+    for lane in snapshot.hub:
+        labels: Labels = (("lane", lane.lane),)
+        in_flight.add(labels, lane.in_flight)
+        bound.add(labels, lane.max_connections)
+        streak.add(labels, lane.failure_streak)
+        unreachable.add(labels, lane.unreachable_s)
+        timeouts.add(labels, lane.pool_timeouts)
+        deadlines.add(labels, lane.deadlines)
+        rebuilds.add(labels, lane.rebuilds)
+    return [in_flight, bound, streak, unreachable, timeouts, deadlines, rebuilds]
+
+
 def _github(snapshot: Snapshot) -> list[Metric]:
     """GitHub's quota (HOT-52, `github.quota`): requests by type of work, endpoint and outcome, counted requests per
     session, and per account and resource the limit, the rest and the reset GitHub named last."""
@@ -576,6 +616,7 @@ def metrics_of(
     found = [
         *_device(snapshot, spend),
         *_store(snapshot),
+        *_hub(snapshot),
         *_github(snapshot),
         *_workvm_slots(snapshot),
         *_vms(snapshot),
