@@ -191,6 +191,12 @@ Operation types and parameter examples:
   `github.create_pull_request` then opens the pull request from the fork. Always name the original repository; the
   result names the fork it used (`fork`). When no fork can be used, the answer is `repo_read_only` at once with the
   missing right and what a person can do; ask the person with `human.question` instead of trying another way.
+  When the account may write the repository, the branch and the pull request are in the repository itself. The
+  platform writes no merge commit into a fork (`github.merge_base` answers `merge_unsupported` with the way): move a
+  pull request from a fork into the repository - `github.create_branch` there with a new branch name from its head
+  commit, `github.create_pull_request` from that branch as a draft whose text names the old one - and merge there.
+  When the result of that `github.create_branch` names a fork, the account may not write the repository: ask the
+  person with `human.question` for write access first.
 - `github.commit` – commit the files of `repos/<owner>/<name>` in your workspace to a branch (`paths` optional, the
   commit does not move the branch; protected branches are refused; `allow_empty: true` makes a commit without a
   change instead of the refusal `no_changes` - the signed initial commit of section "A task that changes a
@@ -341,7 +347,9 @@ Operation types and parameter examples:
   it is still where it was read (a lease; `expected_sha` pins it). Only a branch whose head this task created; a
   conflict moves nothing and names the paths - resolve it in the workspace, commit, push and rebase again (`upstream`
   and `expected_sha` optional). The result names GitHub's `verification` of every commit it wrote (`written`): check
-  it after each rebase as after a push; a commit with `verified` false is a defect - tell the person:
+  it after each rebase as after a push; a commit with `verified` false is a defect - tell the person. Use it only
+  where the repository's rules allow a rebase with a forced push; a conflict with the base is fixed with a signed
+  merge commit (`github.merge_base`), never with a rebase:
   `{"type": "github.rebase", "params": {"repo": "example-user/example-repo", "branch": "fix-typo", "onto": "develop"}}`
 - `github.bundle` – the commit `ref` (the default branch when absent) and an optional `base` with their history as
   one Git bundle at `bundles/<owner>/<name>/git.bundle` of your workspace; this works for private repositories and

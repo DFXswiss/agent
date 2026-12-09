@@ -6,7 +6,8 @@ Pre-check (after the identity resolution of ADR-078; no dedupe slot - every call
 
 1. `GET /repos/{r}` (access, write); `GET /repos/{r}/pulls/{n}` (`404` -> `not_found`): open, not merged, and the head
    in the same repository - a closed or merged pull request or a head in another repository (a fork) is
-   `merge_unsupported`; the head branch must not be protected by the workgroup settings (`branch_protected`);
+   `merge_unsupported`, for a fork with the way that works (`FORK`: move the pull request into the repository, then
+   merge there; c92f3ca0); the head branch must not be protected by the workgroup settings (`branch_protected`);
 2. the **base tip** `GET /repos/{r}/git/ref/heads/{base}` (GitHub's `base.sha` of the pull request can lag behind;
    missing -> `not_found`) and the merge base `GET /repos/{r}/compare/{tip}...{head}` (`merge_base_commit`; no
    common history -> `merge_unsupported`); `up_to_date` iff the merge base is the tip - nothing else happens then;
@@ -101,7 +102,24 @@ TIMED_OUT = (
     "The merge took longer than 10 minutes and was stopped; the workspace is unchanged. Call github.merge_base again."
 )
 NOT_OPEN = "The pull request is not open."
-FORK = "The head branch of the pull request is in another repository (a fork); fixing its conflicts is not supported."
+FORK = (
+    "The head branch of pull request #{number} is in the fork {fork}, where the platform writes no merge commit. Move"
+    " the pull request into {repo}: github.create_branch in {repo} with a new branch name from its head commit {sha},"
+    " github.create_pull_request from that new branch as a draft that names #{number}, then github.merge_base on the"
+    " new pull request. If the result of github.create_branch names a fork, the GitHub account may not write to"
+    " {repo}: ask the person with human.question to give it write access, then create the branch again with another"
+    " new name."
+)
+"""The refusal of a pull request from a fork (c92f3ca0): it names the way that works - the pull request moved into the
+repository, whose branch takes the signed merge commit -, never a rebase."""
+DELETED_FORK = "(a deleted fork)"
+
+
+def fork_refusal(repo: str, number: int, fork: str | None, sha: str) -> str:
+    """The message of `merge_unsupported` for a head in a fork (`FORK`), at most 1024 characters."""
+    return FORK.format(number=number, fork=fork or DELETED_FORK, repo=repo, sha=sha)[:1024]
+
+
 NO_HISTORY = "The head and the base of the pull request have no common history."
 MISSING_BASE = "The base branch of the pull request does not exist."
 TOO_MANY_BLOBS = "The merge needs more single file reads than allowed."
@@ -137,7 +155,9 @@ async def _pull(github: GitHubClient, repo: str, number: int) -> dict[str, Any]:
     head_repo = head.get("repo")
     name = ops.obj(head_repo).get("full_name") if head_repo is not None else None
     if not isinstance(name, str) or name.lower() != repo.lower():
-        raise CheckFailed("merge_unsupported", message=FORK)
+        found = name if isinstance(name, str) else None
+        sha = ops.text(head.get("sha"), ops.SHA_RE)
+        raise CheckFailed("merge_unsupported", message=fork_refusal(repo, number, found, sha))
     refs = (head.get("ref"), base.get("ref"))
     if not all(branch_valid(ref) for ref in refs):
         raise ops.invalid()
