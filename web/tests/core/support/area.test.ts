@@ -210,6 +210,7 @@ describe('reading a released workgroup', () => {
     expect(await pullSupport(s.context, s.w.org, s.one, { kinds: ['prompt', INFO_KIND] })).toBe(3);
     const entries = [...s.store.getState().events[s.one]!.entries.values()];
     expect(entries.map((entry) => entry.status)).toEqual(['verified', 'verified', 'unverifiable']);
+    expect(entries.map((entry) => entry.authorKind)).toEqual(['user', 'user', undefined]);
     expect(entries[2]!.code).toBe('header_invalid');
     const info = selectInfo(s.one)(s.store.getState())!;
     expect(info).toMatchObject({ orgName: 'DFX AG', wgName: 'Team', author: s.a.ada.id });

@@ -133,6 +133,16 @@ describe('timeline', () => {
     });
   });
 
+  it('carries the verified author kind of an event (the channel mark of a prompt, core/chat/channel.ts)', () => {
+    const items = buildTimeline({
+      task: task(),
+      sessions: {},
+      scope: scope({ ...event(1, 'prompt'), authorKind: 'agent' }, event(2, 'prompt')),
+    });
+    expect(items[0]!.authorKind).toBe('agent');
+    expect(items[1]).not.toHaveProperty('authorKind');
+  });
+
   it('places unverifiable rows without a usable time at their receipt, else at the start', () => {
     const broken = { ...event(1, 'x', { status: 'unverifiable' }), event: { header: { task: TASK, ts: 'no' } } };
     const bare = { ...event(2, 'x', { status: 'unverifiable' }), receivedAt: null, event: { header: { task: TASK } } };

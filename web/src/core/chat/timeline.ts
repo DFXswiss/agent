@@ -84,6 +84,8 @@ export interface TimelineItem {
   readonly seq: number;
   readonly sessionId: string | null;
   readonly author: string | null;
+  /** The verified kind of the event's author (`EventEntry.authorKind`; events only). */
+  readonly authorKind?: string;
   /** The event ID of a verified event (the queue's withdrawals name prompts by it). */
   readonly eventId?: string;
   /** The decrypted body (events) or the system row's data. */
@@ -136,6 +138,7 @@ function eventItem(entry: EventEntry, nodes: ReadonlyMap<string, SessionNode>, f
     seq: entry.scopeSeq,
     sessionId: session,
     author: header.author as string,
+    ...(entry.authorKind !== undefined && { authorKind: entry.authorKind }),
     eventId: header.id as string,
     body: entry.body,
     code: null,

@@ -128,6 +128,10 @@
                 "type": "boolean",
                 "description": "model_id_pref is the model chosen for the task (ADR-641 section 2): the session runs only on an access whose catalog allows it, never silently on another model; absent or false: model_id_pref is a preference - for a child with parent_elsewhere the model its parent runs on (ADR-631 section 7, as a local child), else the owner's default (settings.model_id)"
               },
+              "binding": {
+                "$ref": "../common.json#/$defs/model_binding",
+                "description": "ADR-791: the provider family and model the session is bound to (its own, else that of the session it continues after a device failure or a failed attempt, failover_of); the runner serves it only from that family and on that model; absent while the session is not bound"
+              },
               "resume_from": {
                 "$ref": "../common.json#/$defs/uuid"
               },
@@ -146,6 +150,10 @@
                   },
                   "size": {
                     "$ref": "../common.json#/$defs/positive"
+                  },
+                  "family": {
+                    "$ref": "../common.json#/$defs/model_family",
+                    "description": "ADR-791: the provider family of the checkpoint's conversation (its session's binding, else the family of the access that session reported); the runner starts a new conversation when the restoring session is bound to the other family; absent when unknown"
                   }
                 },
                 "required": [
@@ -158,10 +166,17 @@
               },
               "context_refused": {
                 "type": "object",
-                "description": "instead of context: the checkpoint this main session must not restore, because the start of the task's previous main session from it failed or two starts from it failed (agent_hub.contexts.start_failures); the runner takes the emergency path restore_failed at once. Absent from an older hub",
+                "description": "instead of context: the checkpoint this main session must not restore, because the start of the task's previous main session from it failed or two starts from it failed (agent_hub.contexts.start_failures); the runner takes the emergency path restore_failed at once. With reason model_family (ADR-791): the checkpoint's conversation crossed provider families (its own session failed model_not_allowed, or ran a model of the other family than its access before the binding); the runner starts a new conversation at once (emergency path model_family_changed), unless a newer cached checkpoint of a healthy source is there, which it restores as after a failed start. Absent from an older hub",
                 "properties": {
                   "object_id": {
                     "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "model_family"
+                    ],
+                    "description": "ADR-791: why the checkpoint is refused when it is not a failed start (absent: a failed start)"
                   }
                 },
                 "required": [

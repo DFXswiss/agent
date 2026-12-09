@@ -16,6 +16,12 @@ const UI_DIR = join(WEB_DIR, 'src/ui');
 const ID_MESSAGES: Readonly<Record<string, string>> = {
   'names.id.value': 'the ID shown on request, beside the name or the sentence',
   'operations.duplicate-of': 'an operation is technical and has no name; the ID is what the user compares',
+  'telegram-bot.bot.id':
+    "the Telegram bot's own numeric ID, which @BotFather and the token show: no ID of the platform; its username, " +
+    'when known, is shown beside it (ADR-706)',
+  'telegram-bot.accounts.item':
+    'a linked Telegram account is known by its numeric Telegram user ID only: the record keeps no Telegram name ' +
+    '(ADR-706 §2), and the user compares it with the ID the agent tool lists',
 };
 
 /** Source lines under `src/ui` that may cut an ID, with the reason. */
