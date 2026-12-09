@@ -1,0 +1,36 @@
+{
+  "name": "coordinator",
+  "version": 1,
+  "title": {
+    "de": "Issue-Koordinator",
+    "en": "Issue coordinator"
+  },
+  "summary": {
+    "de": "Ein Treiber führt den Pull-Request der Aufgabe.",
+    "en": "A driver runs the task's pull request."
+  },
+  "brief": "Working mode: coordinator",
+  "operations": [
+    "github.get_pull_request",
+    "github.list_reviews",
+    "github.merge_base",
+    "subagent.request",
+    "subagent.stop",
+    "human.question"
+  ],
+  "drivers": [
+    "coordinator"
+  ],
+  "settings": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "needs": {
+    "modes": [],
+    "prerequisites": []
+  },
+  "accesses": [],
+  "passes_on": false,
+  "test": false
+}

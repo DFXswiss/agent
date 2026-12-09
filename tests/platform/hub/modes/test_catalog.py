@@ -77,10 +77,21 @@ def test_needs_all_is_the_transitive_closure(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_offered_and_found_only_where_configured() -> None:
-    assert [entry["name"] for entry in catalog.offered(True)] == ["test"]
-    assert catalog.offered(False) == []
+    assert [entry["name"] for entry in catalog.offered(True)] == ["test", "coordinator"]
+    assert [entry["name"] for entry in catalog.offered(False)] == ["coordinator"]
     found = catalog.find("test", True)
     assert found is not None
     assert (found.name, found.version, found.needs, found.passes_on) == ("test", 1, (), True)
     assert catalog.find("test", False) is None
     assert catalog.find("a38", True) is None
+
+
+def test_the_coordinator_is_offered_everywhere_and_switches_nothing_on() -> None:
+    """ADR-840 section 1: the mode `coordinator` is a production entry (`test` false) with its driver and no needs;
+    being offered is no choice (ADR-098 section 2)."""
+    found = catalog.find("coordinator", False)
+    assert found is not None
+    assert (found.name, found.version, found.needs, found.passes_on) == ("coordinator", 1, (), False)
+    assert found.entry["drivers"] == ["coordinator"]
+    assert found.entry["accesses"] == []
+    assert catalog.needs_all("coordinator") == []

@@ -42,6 +42,45 @@ CATALOG: tuple[Mapping[str, Any], ...] = (
             "test": True,
         }
     ),
+    MappingProxyType(
+        {
+            "name": "coordinator",
+            "version": 1,
+            "title": {"de": "Issue-Koordinator", "en": "Issue coordinator"},
+            "summary": {
+                "de": (
+                    "Ein Treiber führt den Pull-Request der Aufgabe: Er startet beide Review-Läufe, liest Urteile,"
+                    " Checks und Konflikte und weckt die Sitzung nur für Befunde, rote Checks, Konflikte und den"
+                    " Abschlusskommentar."
+                ),
+                "en": (
+                    "A driver runs the task's pull request: it starts both review runs, reads verdicts, checks and"
+                    " conflicts, and wakes the session only for findings, red checks, conflicts and the closing"
+                    " comment."
+                ),
+            },
+            "brief": "Working mode: coordinator",
+            "operations": [
+                "github.get_pull_request",
+                "github.list_reviews",
+                "github.merge_base",
+                "subagent.request",
+                "subagent.stop",
+                "human.question",
+                "github.commit",
+                "github.push",
+                "github.rebase",
+                "github.get_job_logs",
+                "github.comment",
+            ],
+            "drivers": ["coordinator"],
+            "settings": {"type": "object", "properties": {}, "additionalProperties": False},
+            "needs": {"modes": [], "prerequisites": []},
+            "accesses": [],
+            "passes_on": False,
+            "test": False,
+        }
+    ),
 )
 """The entries of `contracts/modes/INDEX.json`, in its order (`contracts/modes/<name>.json` each)."""
 
