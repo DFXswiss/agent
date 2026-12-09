@@ -2165,8 +2165,9 @@ the feature `model.access_order`.
   provisioned in place (the model stays); another kind interrupts, suspends and resumes the session on the ordered
   access; an order without an access, and an ordered access the check refuses, are withdrawn at once - the gateway
   never keeps the token of a subscription the order no longer names. A subagent is never suspended for its access
-  (§10.7): its gateway keeps the access while its order waits without one, and loses it at once when the order
-  names another kind. The runner moves no session to another entry by itself.
+  (§10.7): its gateway keeps the access while its order waits without one, takes another kind of the same upstream
+  in place, and loses its access only for an order that cannot be carried out in place. The runner moves no session
+  to another entry by itself.
 - **Observations** (`model.orders.observed`): what the gateway observed of a request (`401`, `403`, `429`, `402`, a
   model not in the plan) goes to the hub as `access_observation` under the `seq` of the order the gateway holds; the
   runner marks nothing (no block, no deferral, no streak).
@@ -2424,9 +2425,15 @@ what the runner does: it carries the order out and reports facts.
   subagent session is never paused: an order of the same kind is provisioned in place, and without one its turn ends
   on the provider's refusal and is continued once its order waits no more (model rate limit, below). While its order
   waits - no access, with the hub's `until` - its gateway keeps the access it runs on, because that is what the
-  continuation runs on; an order without an access and without a wait, and an order of another kind (nothing
-  suspends and resumes a subagent, and its gateway must not keep the former token), take its access away at once
-  and end it with `model_access_unavailable` (`model.gateways.ordered_target`). A session
+  continuation runs on. An order of another kind is carried out in place where the same gateway upstream serves
+  both kinds - the owner's own subscription, the own API key and a subscription of the organization
+  (`model.gateways.IN_PLACE`): the ordered access is provisioned into the running gateway after the runner's own
+  check, the model stays, and the session's access kind, label, binding and order `seq` follow (`order_in_place`).
+  DFX access goes through another upstream: the hub never orders a running subagent onto a kind its gateway cannot
+  take in place and orders a wait instead (ADR-818 §6). The runner takes a subagent's access away - and ends it
+  with `model_access_unavailable` - only for an order it cannot carry out in place: no access and no wait, a check
+  of its own that fails, or such a kind arriving all the same; it never keeps the former token silently
+  (`model.gateways.ordered_target`). A session
   without an order - a hub that sends none, or a session the device state does not list - is left as it is. A credit
   pause comes first. The audit `session.model_switched` and the notification `model.switched` of the task's owner are
   written by the hub with its order (`agent_hub.models.moves`); the runner writes neither.

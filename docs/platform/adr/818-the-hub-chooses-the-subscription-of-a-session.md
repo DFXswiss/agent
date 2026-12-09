@@ -234,6 +234,22 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   renewal, the model stays). Another kind: interrupt, suspend and resume as today (ADR-081 §4 point 2). None with a
   `wait`: it withdraws the access and pauses the session with the hub's `wait`. An order that ends an access is
   executed at once: the gateway never keeps the token of a subscription the order no longer names (ADR-788 §4).
+- **A running child session.** Nothing interrupts, suspends and resumes a child session for its access: its turn
+  ends on the provider's refusal and the platform continues it (ADR-081 §4). So the two sides divide the work by
+  the **upstream of its gateway**: the owner's own subscription, the own API key and the organization's
+  subscriptions go to one upstream, DFX platform access to another (`agent_hub.models.access.GATEWAY`,
+  `agent_runner.model.gateways.IN_PLACE`). *Hub:* a child that runs - its runner reported the access kind of its
+  gateway, `hub.session.model_access` - is never ordered onto a kind of another upstream; a step of another
+  upstream does not serve it. With nothing free on its upstream it gets an order without an access and with a
+  `wait` until the earliest release there, and its runner aligns its continuation with that wait; it gets no access
+  at all (`model_access_unavailable`) only when nothing on its upstream has a release either. A child that has not
+  started is ordered onto any kind, as before. *Runner:* an order for another kind of the same upstream is
+  provisioned into the running gateway in place, after the runner's own check, and the model stays - as an order
+  of the same kind is; while the order waits the gateway keeps what it holds, because the continuation runs on it;
+  and the runner withdraws a child's access only for an order it cannot carry out in place - none and no wait, a
+  failed check of its own, or a kind of another upstream arriving all the same -, never keeping the former token
+  silently. Before this decision a child stayed on its access and was continued there; it still does, and it is
+  no longer ended because another kind is free.
 - **What the hub writes.** The audit `session.model_switched`, the wait of the session in the existing columns
   `hub.session.wait_until`, `dfx_choice` and `wait_at` (so the web client and the derivation of the task's attention
   stay as they are) and the reasons (section 8).

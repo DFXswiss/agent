@@ -841,17 +841,77 @@ def test_the_gateway_of_a_subagent_follows_its_order_without_a_pause(store_dsn: 
         await renew(found, parent)
         assert holds(parent) == [token(1)]
         assert parent not in access.provisions(found.context).withdrawn
-        # ... a subagent is never suspended, so the token of the former access leaves its gateway at once
+        # ... a subagent is never suspended. A kind its gateway cannot take in place - DFX access goes through
+        # another upstream - takes the token of the former access out of its gateway at once (the hub orders a
+        # wait instead of this for a running subagent)
         moved = await child(3)
-        ordered_now(3, order(2, "api_key"))
+        ordered_now(3, order(2, "platform", None))
         await renew(found, moved)
         assert holds(moved) == [token(2), "withdrawn"]
-        assert f"order_of_another_kind session_id={moved} seq=2 kind=api_key" in found.log()
+        assert f"order_of_another_kind session_id={moved} seq=2 kind=platform" in found.log()
         cause = f"access_withdrawn session_id={moved} access=subscription cause={gateways.MOVED}"
         assert cause in found.log()
         assert f"{cause} paused=true" not in found.log()
         assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(moved)
         assert await found.pause_row(moved) is None
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_subagent_is_moved_between_the_kinds_of_one_upstream_in_place(store_dsn: str, tmp_path: Path) -> None:
+    """The owner's own subscription, the own API key and the organization's subscriptions reach one upstream
+    (`gateways.IN_PLACE`). A subagent whose order names another of these kinds is not ended: the ordered access is
+    provisioned into its running gateway after the runner's own check, the model stays, and its row, its binding and
+    the `seq` its observations are reported under follow. Only a check that fails takes the access away."""
+
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        store_record(found.env, "anthropic_api_key", api_key_body())
+        parent = await started(found, 1, on_file("a"))
+        sid = await started(found, 2, on_file("b"), depth=1, parent_session_id=parent)
+        model = (await found.stored(sid)).model_id
+
+        def holds(session: str) -> list[str]:
+            return [secret(credential) for target, credential in found.credentials() if target == session]
+
+        async def ordered_now(n: int, given: dict[str, Any]) -> None:
+            found.set_desired(obeying(listed(n, given, depth=1, parent_session_id=parent)))
+            await renew(found, session_id(n))
+
+        # from a token file of the organization to the owner's own API key: the gateway holds the key now
+        await ordered_now(2, order(2, "api_key"))
+        assert holds(sid) == [token(2), API_KEY]
+        stored = await found.stored(sid)
+        assert (stored.state, stored.model_access, stored.model_id) == ("working", "api_key", model)
+        assert await access.stored_access(env, stored) == ("api_key", None)
+        assert sid not in found.pool.bindings
+        assert orders.memory(found.context).held[sid] == 2
+        assert f"order_in_place session_id={sid} seq=2 from=subscription to=api_key" in found.log()
+        assert await found.kit.of_kind("access_refused") == []
+        # the same order again: nothing is provisioned again
+        await renew(found, sid)
+        assert len(holds(sid)) == 2
+        # and back onto a token file, also after the gateway lost its credential (a restarted guest process)
+        found.set_desired(obeying(listed(2, on_file("a", 3), depth=1, parent_session_id=parent)))
+        await gateways.reprovision(env, sid)
+        assert holds(sid) == [token(2), API_KEY, token(1)]
+        stored = await found.stored(sid)
+        assert (stored.state, stored.model_access, stored.model_id) == ("working", "subscription", model)
+        assert await access.stored_access(env, stored) == ("operator", limits.operator_key("a"))
+        assert (found.pool.bindings[sid], orders.memory(found.context).held[sid]) == ("a", 3)
+        assert ("failed", access.UNAVAILABLE) not in await found.kit.transitions(sid)
+        # the ordered access would run another model than the subagent runs: refused like every failed check - the
+        # model is never replaced, the hub is told, and the token of the former access leaves the gateway
+        other = await started(found, 3, on_file("b"), depth=1, parent_session_id=parent)
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET model_id = 'claude-of-its-own' WHERE id = %s", (other,))
+        await ordered_now(3, order(2, "api_key"))
+        assert holds(other) == [token(2), "withdrawn"]
+        assert await found.kit.of_kind("access_refused") == [
+            {"session_id": other, "seq": 2, "reason": orders.MODEL_NOT_SERVED}
+        ]
+        assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(other)
+        assert (await found.stored(other)).model_access == "subscription"
 
     case(store_dsn, tmp_path, body)
 

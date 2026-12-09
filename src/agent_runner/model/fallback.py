@@ -17,9 +17,10 @@ between the access kinds and looks for no other access. The occasion to act is t
    (`model.retry`, the same as a main session's turn); every run aligns its continuation with the wait its order
    names (`retry.align`): not before the hub's `until`, and at its own backoff time again once the order waits no
    more. While its order waits - no access, with the hub's `until` - it keeps the access it runs on: that is what
-   its continuation runs on. An order without an access and without a wait, and an order of another kind, are
-   withdrawn by the renewal, which fails it (`model.gateways.ordered_target`: nothing suspends and resumes a
-   subagent, so its gateway would keep the former token);
+   its continuation runs on. An order of another kind of the same upstream (own subscription, own API key, a
+   subscription of the organization) is provisioned in place by the renewal as well. An order without an access
+   and without a wait, and an order its gateway cannot take in place - the hub orders a wait instead of that one
+   for a running subagent -, are withdrawn by the renewal, which fails it (`model.gateways.ordered_target`);
 3. **another kind** (`model.ordered.away`) - the session is paused like a credit pause (guest `interrupt` when a turn
    runs, `suspend`; reason `model_switched`) and resumed at once; the resume provisions the ordered access after the
    runner's own check (`model.ordered.attempt`) and, when a turn was interrupted, the session gets the sentence

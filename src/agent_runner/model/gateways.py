@@ -48,9 +48,10 @@ A session's gateway holds the credential it was provisioned with at the start (`
   withdrawn at once - the gateway never keeps the token of a subscription the order no longer names - and the session
   is paused (a `switch` pause, or a `wait` pause with the hub's `until`) or, when its order names nothing, fails.
   A **subagent** is never paused or suspended for its access (`model.fallback`): one whose order waits without an
-  access keeps its gateway - its continuation is aligned with the hub's `until` -, and one whose order names another
-  kind loses its access at once and ends, because nothing would resume it on the ordered kind and its gateway must
-  not keep the former token.
+  access keeps its gateway - its continuation is aligned with the hub's `until` -; one whose order names another
+  kind of the same upstream (own subscription, own API key, a subscription of the organization) gets the ordered
+  access in place, with its model; and only an order its gateway cannot take in place - which the hub does not
+  make for a running subagent - takes its access away at once, because its gateway must not keep the former token.
   **This device moves no session to another entry by itself**: it knows no other entry to take.
 - **Bound entry** (`bound_target`; `model.operator`, KOR-23, ADR-052): a session bound to a token file of the
   operator's subscriptions is renewed from that file, not from an owner record: its stamp carries the file's name and
@@ -90,7 +91,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from agent_runner.credentials import cache
@@ -99,7 +100,7 @@ from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.model import access, hosted, operator, ordered, orders, pauses, provision, revocation
 from agent_runner.model.access import Stamp, provisions
 from agent_runner.orgs.db import session as store_session
-from agent_runner.prompts.resume import desired_of
+from agent_runner.prompts.resume import child_model, desired_of
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail
@@ -123,9 +124,14 @@ ORDERED = "order_withdrawn"
 """`target` of a session whose access order names no access (ADR-818 section 6); also the cause of its withdrawal."""
 REFUSED = "order_refused"
 """`target` of a session whose ordered access the runner's own check refused; also the cause of its withdrawal."""
+IN_PLACE = frozenset(provision.CREDENTIAL_KINDS)
+"""The access kinds one gateway upstream serves (`subscription`: the owner's own or one of the organization, and
+`api_key`; `access.upstream_anthropic`): an order from one to the other is provisioned into a running gateway in
+place. DFX access goes through another upstream, with other model names: a session reaches it only by a resume."""
 MOVED = "order_other_kind"
-"""`target` of a subagent whose access order names another access kind than it runs on: nothing suspends and resumes
-a subagent, so its gateway would keep the former token; also the cause of its withdrawal."""
+"""`target` of a subagent whose access order names a kind its gateway cannot take in place (`IN_PLACE`): nothing
+suspends and resumes a subagent, so its gateway would keep the former token; also the cause of its withdrawal. The
+hub does not order this for a running subagent (ADR-818 section 6: it orders a wait instead)."""
 WITHDRAWALS = frozenset({ENDED, ORDERED, REFUSED, MOVED})
 """The targets that take the access away at once without a deleted record."""
 ACCESS_OF = {credential: kind for kind, credential in provision.CREDENTIAL_KINDS.items()}
@@ -179,9 +185,11 @@ async def ordered_target(env: SessionEnv, session: LocalSession, wanted: Any, or
       it continues on. Only an order without an access **and without a wait** takes a subagent's access away;
     - an order of another kind than the session runs on: `KEEP` for a main session - the step `model_fallback`
       suspends it and its resume provisions the order (`model.ordered.away`). A **subagent** is never suspended by
-      that step, so nothing would ever take the token of the former access out of its gateway: `MOVED` - the access
-      is withdrawn at once (the gateway never keeps the token of an access the order no longer names) and the
-      subagent ends, as with any withdrawn access; its parent learns it and may ask again;
+      that step. A kind of the upstream its gateway reaches (`IN_PLACE`: the own subscription, the own API key, a
+      subscription of the organization) is provisioned in place like a renewal, the model stays (`_other_kind`,
+      `taken`). A kind its gateway cannot take in place (DFX access) is not ordered by the hub for a running
+      subagent - it orders a wait instead (ADR-818 section 6); should such an order arrive, the token of the former
+      access is never silently kept: `MOVED` - the access is withdrawn at once and the subagent ends;
     - a subscription of the organization: the ordered entry after the runner's own check (`ordered.entry`), in place -
       the session is bound to it and its token provisioned when the gateway holds another one. A failed check is
       reported (`access_refused`) and answers `REFUSED`: the gateway never keeps the token of a subscription the
@@ -191,20 +199,59 @@ async def ordered_target(env: SessionEnv, session: LocalSession, wanted: Any, or
       is refused as above."""
     child = session.depth > 0
     if order.kind is None:
-        if child and order.until is not None:
-            return KEEP  # it waits on the access it runs on: its continuation is aligned with the order's `until`
-        _line(env, f"order_without_access session_id={session.id} seq={order.seq}")
-        return ORDERED
-    if order.kind != session.model_access:
-        if not child:
-            return KEEP
+        return _without_access(env, session, order)
+    same = order.kind == session.model_access
+    if not same and not child:
+        return KEEP
+    if not same and not {order.kind, session.model_access} <= IN_PLACE:
         _line(env, f"order_of_another_kind session_id={session.id} seq={order.seq} kind={order.kind}")
         return MOVED
+    carried = _ordered_entry if same else _other_kind
     try:
-        return await _ordered_entry(env, session, wanted, order)
+        return await carried(env, session, wanted, order)
     except ordered.Refused as refused:
         await ordered.report(env, session.id, order, refused.reason)
         return REFUSED
+
+
+def _without_access(env: SessionEnv, session: LocalSession, order: orders.Order) -> str:
+    """`ordered_target` of an order without an access: `KEEP` for a subagent whose order waits - it waits on the
+    access it runs on, and its continuation is aligned with the order's `until` -, else `ORDERED`."""
+    if session.depth > 0 and order.until is not None:
+        return KEEP
+    _line(env, f"order_without_access session_id={session.id} seq={order.seq}")
+    return ORDERED
+
+
+async def _other_kind(env: SessionEnv, session: LocalSession, wanted: Any, order: orders.Order) -> Target:
+    """`ordered_target` of a subagent whose order names another kind of the upstream its gateway reaches
+    (`IN_PLACE`): the ordered access is provisioned in place, after the runner's own check, as a start provisions
+    it (`ordered.provide`) - the session is bound to an ordered entry of the organization's subscriptions, or its
+    binding ends. The model stays: the subagent keeps the model it asked for (`child_model`), and an access that
+    would run another one is refused (`ordered.Refused`), like every failed check."""
+    found = await ordered.provide(env, await child_model(env, wanted), order, start=False)
+    if found.choice.model_id != session.model_id:
+        raise ordered.Refused(orders.MODEL_NOT_SERVED)
+    if found.stamp.operator is None:
+        await operator.unbind(env.context, session.id)
+    return found.stamp, found.credential
+
+
+async def taken(env: SessionEnv, session: LocalSession, stamp: Stamp) -> LocalSession:
+    """The session after a renewal. When its gateway took an access of another kind in place (a subagent,
+    `_other_kind`), its row follows: the access kind, and the label and access key of the ordered access
+    (`access.remember`), so the next renewal and the observations of its requests speak of the access it runs on
+    now. Any other session is returned as it is."""
+    if provisions(env.context).stamps.get(session.id) != stamp or stamp.access == session.model_access:
+        return session
+    wanted = desired_of(env, session)
+    order = ordered.current(env, wanted)
+    assert order is not None  # only an order moves a gateway to another kind
+    async with env.transaction() as conn:
+        await records.update(conn, session.id, model_access=stamp.access)
+    await access.remember(env, session.id, str(order.label), ordered.key_of(env, wanted, order))
+    _line(env, f"order_in_place session_id={session.id} seq={order.seq} from={session.model_access} to={stamp.access}")
+    return replace(session, model_access=stamp.access)
 
 
 async def _ordered_entry(env: SessionEnv, session: LocalSession, wanted: Any, order: orders.Order) -> Target | None:
@@ -413,7 +460,7 @@ async def refresh(env: SessionEnv, session: LocalSession) -> None:
         if wanted != KEEP:
             assert not isinstance(wanted, str)
             await _renew(env, session, *wanted)
-            note_order(env, session, wanted[0])
+            note_order(env, await taken(env, session, wanted[0]), wanted[0])
 
 
 async def _renew(env: SessionEnv, session: LocalSession, stamp: Stamp, body: dict[str, Any] | None) -> None:
@@ -592,6 +639,6 @@ async def reprovision(env: SessionEnv, session_id: str) -> None:
         if await put(env, session, body):
             found.stamps[session_id] = stamp
             reprovisions(env.context).done_at[session_id] = env.clock()
-            note_order(env, session, stamp)
+            note_order(env, await taken(env, session, stamp), stamp)
             revocation.provisioned(env.context, session_id, env.clock())
             _line(env, f"credential_reprovisioned session_id={session_id} access={stamp.access}")
