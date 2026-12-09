@@ -18,6 +18,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -26,11 +27,12 @@ import pytest
 
 from agent_runner.credentials import cache
 from agent_runner.crypto.ids import uuid7
+from agent_runner.guestlink.client import JournalRecord
 from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.profiles import state as profiles
 from agent_runner.prompts import deliver
 from agent_runner.prompts import resume as resume_module
-from agent_runner.sessions import records
+from agent_runner.sessions import journal, records
 from agent_runner.subagents import guest_features
 from agent_runner.sync import outbox
 from agent_runner.sync.runtime import runtime
@@ -193,6 +195,9 @@ def _normal(found: FakeBot, method: str, params: Json) -> httpx.Response:
         return ok({"id": me, "is_bot": found.me_is_bot, "username": "fake_test_bot"})
     if method == "getUpdates":
         return _get_updates(found, params)
+    if method == "deleteWebhook":
+        assert params == {"drop_pending_updates": False}  # the pending updates are kept
+        return ok(True)
     assert method == "sendMessage"
     return _send_message(found, params)
 
@@ -412,6 +417,22 @@ class Rig:
         async with self.env.pool.connection() as conn:
             await records.update(conn, sid, state=state)
 
+    async def agent_ready(self, sid: str = MAIN) -> list[tuple[str, object]]:
+        """The guest reports the session's resumed agent ready (`session.state` `prompt_delivering`) through the real
+        journal rule (`sessions.journal.session_state`); the transitions it wrote, `(state, reason)`."""
+        written = _Transitions()
+        reader = _Reader(written)
+        record = JournalRecord(
+            seq=1,
+            ts=OUTPUT_TS,
+            session_id=sid,
+            kind="session.state",
+            body={"state": "prompt_delivering", "at": OUTPUT_TS},
+        )
+        async with self.env.pool.connection() as conn:
+            await journal.session_state(reader, conn, record)
+        return written.items
+
     async def output(self, text: str, message_id: str, *, sid: str = MAIN, ts: str = OUTPUT_TS) -> None:
         """An assistant message of the session as the session area keeps it: a sealed event draft of the outbox."""
         body = {"message_id": message_id, "role": "assistant", "text": text, "turn": 1}
@@ -429,6 +450,35 @@ class Rig:
         )
         async with self.env.pool.connection() as conn, conn.transaction():
             await outbox.enqueue(conn, sync.storage_key, "event", draft)
+
+
+class _Transitions:
+    """The outbox `records.advance` writes a session's transition to: the `(state, reason)` of each."""
+
+    def __init__(self) -> None:
+        self.items: list[tuple[str, object]] = []
+
+    async def enqueue(self, _conn: Any, item_kind: str, body: Any) -> int:
+        assert item_kind == "session_transition"
+        self.items.append((body["state"], body.get("reason")))
+        return len(self.items)
+
+
+class _Reader:
+    """What the journal rule reads of its VM's journal reader (`sessions.consume.VmJournal`): the session of the record
+    (every session of these tests runs on this VM), the device time, the outbox and no observers."""
+
+    def __init__(self, outbox: _Transitions) -> None:
+        self.env = SimpleNamespace(at=lambda: OUTPUT_TS, outbox=outbox, context=None, log=lambda _line: None)
+        self.vm = SimpleNamespace(id=VM)
+        self.observers: list[Any] = []
+        self.states: list[tuple[str, str]] = []
+
+    async def session(self, conn: Any, record: JournalRecord) -> Any:
+        return await records.get(conn, str(record.session_id))
+
+    def reached(self, session_id: str, target: str) -> None:
+        self.states.append((session_id, target))
 
 
 @asynccontextmanager
@@ -521,6 +571,7 @@ class Deliverer:
         self.outcome = outcome
         self.resumed_state = resumed_state
         self.resumed: list[str] = []
+        self.reasons: list[str | None] = []
         self.locks: dict[str, asyncio.Lock] = {}
         self.wanted: dict[str, int] = {}
         self.backoffs: list[str] = []
@@ -537,13 +588,17 @@ class Deliverer:
     def backing_off(self, session_id: str) -> bool:
         return session_id in self.waiting
 
-    async def resume(self, session: Any) -> str:
+    async def resume(self, session: Any, amend: Any = None, reason: str | None = None) -> str:
         """As `prompts.resume.Resumer.resume`: a `retry` counts an attempt, except a wait for room (outcome
         `vm_full`, answered `retry` and not counted); `resumed` and a failure reason clear the count; `ended` (the
-        session ended or is stopping) leaves it, as the real one does."""
+        session ended or is stopping) leaves it, as the real one does. The `resuming` state it leaves keeps `reason` as
+        the session's `resume_reason`, which the real journal rule reads (`Rig.agent_ready`)."""
+        assert amend is None
         self.resumed.append(session.id)
+        self.reasons.append(reason)
         if self.resumed_state is not None:
-            await self.rig.state(session.id, self.resumed_state)
+            async with self.rig.env.pool.connection() as conn:
+                await records.update(conn, session.id, state=self.resumed_state, resume_reason=reason)
         if self.outcome == resume_module.VM_FULL:
             return resume_module.RETRY
         if self.outcome == resume_module.RETRY:

@@ -82,8 +82,8 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   `CK` rotation in the browser deletes, as for every record, a record whose current version a device wrote (the link)
   when that device was removed (`web/src/core/credentials/rotation.ts`, the existing rule): the bot is then gone, and
   the user connects it and links the accounts again. The state and counters of the row not removed follow each report
-  of the serving device (§6; a report that names another bot is stored as the state `mismatch` with the counters kept
-  and the claim released, audited `telegram.status` with result `rejected`, and answered `400 request_invalid`
+  of the serving device (§6; a report that names another bot is stored as the state `mismatch` with the counters and
+  the device that counted them kept and the claim released, audited `telegram.status` with result `rejected`, and answered `400 request_invalid`
   `/bot_id`; the same mismatch again writes nothing), every change of the state,
   the claim, the reporting device or the counters audited as `telegram.status`: every report that replaces the
   counters or the reporting device names the device and the counters the row held before (`previous_device_id`,
@@ -118,7 +118,8 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`. The code itself goes to no server of the platform: the
   browser shows it with the deep link; the agent tool gives it only in its answer, named in `secret_fields` (`code`,
   `send`, `link`, the guide's "Secrets and codes") and never on stderr, for the user, who sends it to the bot from the
-  Telegram account to link.
+  Telegram account to link. Both give the deep link only while the state of §6 is `ok` (§7); in every other state the
+  agent tool answers `link` null and only the line `send` (`/start <code>`).
 - The user sends `/start <code>` to the bot in a private chat (the deep link `https://t.me/<bot>?start=<code>`). The
   runner compares the hash of the received code with `code_hash` in constant time; on a match it writes the record's
   next version with the account (`user_id`, `chat_id`, `linked_at`) added and answers the request. It writes that
@@ -127,7 +128,12 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   between is never lost (the credential cache's own write, which seals one body for every attempt, is not used). The
   open request and its wrong attempts are kept in the runner's memory only. Wrong codes are counted per sender (the
   Telegram user ID): a sender's fifth wrong code bars that sender from the request, never the request itself, so a
-  stranger who writes to the bot cannot end the user's link; the request ends by a match or its expiry. One request
+  stranger who writes to the bot cannot end the user's link; the request ends by a match, its expiry or the user's
+  cancel. The cancel is the request's one follow-up `{cancel: true}` (the web sends it when the user closes the link
+  flow): the runner drops the code, so a later `/start` with it links nothing, and answers the request `failed`
+  `timeout` - the code expires early, and the closed list of failure codes has no closer fitting one; a cancel while a
+  matching `/start` writes the record changes nothing (that write answers the request), and any other follow-up body
+  is ignored. One request
   counts the wrong codes of at most 1000 senders; any further sender is barred at once (bounded memory), except the
   owner's own linked accounts, which strangers who fill the count never bar. An answered
   request never links again. A code sent by a group, a channel or a bot never links. A `/start` without a code from an
@@ -204,7 +210,11 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   the update waits meanwhile) and then hands the text to the guest. A resume that answers `retry` (the guest not
   reachable now) leaves the session `resuming` with a failed attempt counted; the runner backs off as a prompt delivery
   does and resumes it again at a later pass while that count holds (a resume of any path that goes through clears it;
-  a restart of the daemon forgets it, and the text then gets "not delivered" after `MAX_HOLDS` passes). It never resumes while `billing.pause.deferred`
+  a restart of the daemon forgets it, and the text then gets "not delivered" after `MAX_HOLDS` passes). The resume
+  carries the reason `telegram_wake` (kept as the session's `resume_reason`): no prompt of the runner's queue follows
+  it, so - as for a session woken for a terminal (ADR-544, `terminal_wake`) - the journal makes the session `idle` once
+  its guest reports the resumed agent ready, and the next pass hands the text over (before, the session stayed
+  `resuming` and every text to a paused orchestrator ended "not delivered"). It never resumes while `billing.pause.deferred`
   holds the session (the organization's credit is used up, or a model pause holds it), as a prompt delivery and a wake
   do not: the session stays paused, the update is held, and after `MAX_HOLDS` passes the chat gets the fixed "not
   delivered" text. The hand-over is `POST /v1/sessions/{id}/orchestrator/telegram {text, prompt_id}`, only for the
@@ -239,7 +249,9 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   was not delivered - or, when any hand-over of the update had an unknown outcome (`unknown` on its row), that it may
   not have arrived; this holds for every hold, also `orchestrator_starting`. That hold is the serving device's: while the newest main session of the orchestrator has no
   device, no device serves the bot, nothing polls and Telegram itself keeps the update (at most 24 hours, Telegram's
-  own limit) until a device serves it again.
+  own limit) until a device serves it again. The 60 passes of `HOLD_S` (5 s, `inbound.MAX_HOLDS`) match the hub's
+  bound of an undelivered prompt (`failover.watchdog.PROMPT_SECONDS`, 300 s): a text is not held longer than a prompt
+  of the web would wait for an idle or suspended main session.
   An unknown outcome (a timeout, a lost answer, the guest's `503 unavailable`, or an update found `delivering` after
   a restart) is handed over again with the same event ID: the hub refuses a repeat (`prompt_taken`), so the text
   arrives at most once (but for the residual risk above); after 60 such passes the runner settles it `uncertain` and sends the fixed text that the
@@ -305,13 +317,23 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   which is never sent again (at most once); `401` – state `token_revoked` (no polling, no sending
   until the record changes); `403` on a chat – that message `blocked` for that chat (counted); `400` on a send – that
   message failed for that chat; `409` (another consumer of the same token) – state `conflict` with backoff on a poll;
+  a `409` whose description names a webhook (one set for the bot elsewhere: Telegram then refuses every `getUpdates`)
+  makes the poller delete the webhook once per owner and daemon start (`deleteWebhook`, the pending updates kept) and
+  poll again at once - the bot is the user's, connected to the orchestrator on purpose, and a webhook would leave the
+  channel dead without a word; a webhook set again afterwards stays `conflict`, which the section "Telegram" shows;
   `5xx` and timeouts – backoff (`unreachable`), a message that cannot be sent stays pending until its draft is gone
   (§5); a `sendMessage` answered with the wrong form (`invalid`) or `409` waits with the same backoff and fails the
   message for that chat at its eighth attempt (`MAX_ATTEMPTS`), without a gap text – that chat never gets it, the web
   conversation is the record; a `getMe`
   answer whose ID is not `bot_id`, or that names no bot (`is_bot` false: the token of a user account) – state
   `mismatch`. A state the runner learned with a former record's token (a `401`
-  the mirror got with it) is never written to the row of a newer record.
+  the mirror got with it) is never written to the row of a newer record, and a `getUpdates` Telegram answered sets `ok`
+  again only while the row is not `token_revoked` or `mismatch` (a `401` of the mirror meanwhile stays). A `401` on a
+  fixed text or a gap text delivered nothing: the update or the gap rows are kept as they were, for the next token.
+- The hub's word on the service: a status the hub refuses with a `5xx` or `429` says nothing about who serves the owner
+  - the poller waits its backoff, as for an unreachable hub, and the row stays `served`; any other refusal ends
+  `served` until the hub takes a status again. The first alignment of a daemon and the stop of an owner's tasks end
+  `served` too: the hub took those statuses before, and the mirror sends nothing until it takes one of this daemon.
 - The device reports the state as metadata, when it changed and before every poll (§4): `PUT
   /v1/device/telegram/{owner}` `{session_id, state, refused, blocked, record_id, record_version}` (with every state the
   record and version the reported state belongs to: a report of another record or of another version than the stored
@@ -333,15 +355,25 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   `mismatch` (the hub shows `unchecked` until a device reports, and again after each new version of the record with
   the same bot written through `PUT /v1/me/credentials/telegram_bot` or the device write of a link, with `state_at` and
   audited, so a reconnect never shows the old `token_revoked`; a `CK` rotation (`records.rotate`) keeps the token and
-  the state, unless it deletes the record because a removed device wrote its version, §2); `ok` claims the bot when its `bot_id` is the stored one (another
+  the state, unless it deletes the record because a removed device wrote its version, §2); `ok` claims the bot when
+  its `bot_id` is the stored one and the newest main session has not ended (the device of an ended one still reports
+  and answers the chat "not running", but takes no new claim; a held claim stays) (another
   one is stored as the state `mismatch`, releases the claim and is refused: the owner's write named another bot than
-  its token's; the same mismatch again changes and audits nothing), `token_revoked` and
+  its token's; the same mismatch again changes and audits nothing; a stored mismatch keeps the row's counters together
+  with the device that counted them, so the next report's `previous_*` audit fields name that device, never the
+  device of the mismatch, E-66), `token_revoked` and
   `mismatch` release the claim (§2). The web reads `GET /v1/me/telegram` → `{telegram: null | {bot_id, state, state_at,
   refused, blocked}}` (read audit `read.me.telegram`).
 
 ### 7. The web
 One settings section "Telegram" (`06-web.md` §8.4): the end-to-end notice with its confirmation, the token entry, the
-link code with its deep link, the linked accounts with removal and the status of §6. The chat marks prompts that came
+link code with its deep link, the linked accounts with removal and the status of §6. The record's `bot_username` is
+what the user typed when connecting, never checked against `getMe`, so the deep link `https://t.me/<bot_username>`
+waits for the state `ok` of §6 (the device's `getMe` accepted the token): while the state is any other, the section
+shows the code with the text to send `/start <code>` to the bot, as without a username. The status refreshes itself
+while it is `unchecked`. A username verified by `getMe` would need the status to carry it (a hub column next to
+`bot_id`); that is left for later. "Close" of an open link sends the cancel of §3 (best effort) before it returns to
+the button. The chat marks prompts that came
 over Telegram "via Telegram" - only when the reader verified an agent as the prompt's author and its body names the
 channel `telegram`; the `channel` field alone marks nothing, so a person cannot make a prompt of their own look as if
 it came through Telegram. Runner and web apply the same rule: the runner names Telegram only for a prompt the hub
@@ -351,7 +383,13 @@ reports as `via_agent`, the web only for a prompt whose verified author kind is 
 guide: the agent never asks for the token in the chat). An agent never runs `telegram connect` through the connector (the
 `USERS_OWN` refusal, reason `users_own_command`); the only exception is an account that is only an agent, whose agent
 runs `agent-platform telegram connect` on its own command line with the token on stdin, never in a conversation. So a
-token pasted into the chat never reaches the tool through the model.
+token pasted into the chat never reaches the tool through the model. `telegram link` answers the code at once (a wait
+before the answer would hold back the code the user must send); `telegram link --request <id> --wait N` follows the
+request, and `--wait` without `--request` is refused before anything is sent (`wait_needs_request`).
+`telegram disconnect` and `credentials delete telegram_bot` both delete the record (`DELETE
+/v1/me/credentials/telegram_bot`); they stay two commands on purpose - `telegram disconnect` is the step of the
+section "Telegram" and answers a missing record as done, `credentials delete` is the general command of every stored
+credential kind (ADR-642 §6).
 
 ### 8. No added working permission
 The profile `orchestrator` (no operation type), `ORCHESTRATION_WRITES`, the runner's `relay_allowed`, the tools the
@@ -378,6 +416,13 @@ which reads the same row). When the hub names another session or device (the ses
 one named), the former device asks the hub every 30 seconds while it is refused and serves again once the hub takes its
 status (§4). This ADR adds no limit of orchestrators made by hand and changes no rule of agents.
 
+A link (§3) while the hosted orchestrator is not running, connecting or paused on an execution device is refused by
+the agent tool as `no_device` with the reason `no_orchestrator`, not with the existing reason `session_not_running`:
+the two name different steps. `session_not_running` is for a named session that the agent tool itself starts again
+(`agent-platform task prompt`); the hosted orchestrator is started only from the person's browser
+([ADR-082](082-agent-own-identity.md) §6.4), so `no_orchestrator` sends the person to the page Orchestrator instead of
+naming a command an agent alone cannot carry out.
+
 ## Security
 
 - **Zero knowledge kept.** The hub sees the kind `telegram_bot` with the record's metadata, the plaintext `bot_id`, the
@@ -403,7 +448,8 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
   confirmed or refused the token, two users may hold an unconfirmed row of one bot, and of two users who both hold a
   bot's real token the first confirmed claim wins (the other's report `ok` is `409 id_conflict` (`bot_in_use`)). A device that reports
   `ok` for a token it never checked is outside this rule: a device acts for its operator, as for every status it
-  reports. A claim is not released when the claimant's orchestrator stops running: only the claimant's disconnect
+  reports. A claim is not released when the claimant's orchestrator stops running (its device then takes no new
+  claim, but the held one stays): only the claimant's disconnect
   (the record deleted, also with a released orphaned registration), a record of another bot, or a failed check
   (`token_revoked`, `mismatch`) releases it. Another user who holds the same bot's real token resolves it at Telegram:
   a new token from @BotFather (`/revoke`) makes the claimant's token fail its next check, which releases the claim,
@@ -416,6 +462,9 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
   mail. The one exception is the hosted orchestrator's explicitly linked Telegram accounts: their texts become prompts
   signed by the user's agent, and the orchestrator's texts reach their chats - pending the owner's E-57 decision
   (below).
+- [ADR-083](083-who-speaks-in-a-shared-session.md) §1: the sender line of a Telegram text names the channel instead
+  of "through their agent" (`speaker.VIA_TELEGRAM`: only with the hub's report that the user's agent sent it and a
+  signed body that names `"channel": "telegram"`; an amendment note there).
 - [ADR-320](320-hosted-orchestrator.md) §3: the orchestrator asks the user in its own chat; that chat is now also
   mirrored to the user's linked Telegram chats. Its profile, operations, tools and routes are unchanged.
 - [ADR-082](082-agent-own-identity.md) §9.14: the agent tool's `credentials.read_record` admits, for the kind
@@ -440,10 +489,10 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
 - Hub: credential kind `telegram_bot` (one per user, `bot_id` mirror), `hub.telegram_bot_use`, device request kind
   `telegram.link`, `PUT /v1/device/telegram/{owner}`, `GET /v1/me/telegram`; hub migration `0099_telegram_bot`.
 - Contracts: the record body, the optional `channel` of the `prompt` body, the device request, the status routes.
-- Runner: the Telegram client (`getMe`, `getUpdates`, `sendMessage` only, closed error kinds; since
-  [ADR-835](835-telegram-voice-messages-and-files.md) also `getFile` and the download of a linked account's voice
-  message, whose audio the device carries in memory, for the one hand-over only, to the orchestrator's guest, which
-  transcribes it offline) and the bridge (a
+- Runner: the Telegram client (`getMe`, `getUpdates`, `sendMessage` and `deleteWebhook` only - the last one only to
+  remove a webhook set elsewhere, §6 -, closed error kinds; since [ADR-835](835-telegram-voice-messages-and-files.md)
+  also `getFile` and the download of a linked account's voice message, whose audio the device carries in memory, for the
+  one hand-over only, to the orchestrator's guest, which transcribes it offline) and the bridge (a
   reconcile step, the link, the inbound and the mirror; runner migration `0077_telegram`).
 - Guest and agent tool: the route `.../orchestrator/telegram` and the command `telegram-prompt --session`.
 - Runner prompts: the sender line `VIA_TELEGRAM`.

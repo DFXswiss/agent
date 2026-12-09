@@ -131,6 +131,15 @@ SENT, REFUSED, UNREACHABLE = "sent", "refused", "unreachable"
 """The outcomes of one status report to the hub (`_send_status`)."""
 REPLACED, KEPT, LATER = "replaced", "kept", "later"
 """The outcomes of replacing the cached record with the hub's one of another ID (`_replaced`)."""
+WEBHOOKS = "telegram_webhooks"
+"""The attribute of the daemon's context that holds the owners whose bot's webhook this daemon deleted once
+(`_webhook_deleted`)."""
+TRANSIENT = frozenset({429})
+"""Refusals of a status the hub answers for a passing reason (with every `5xx`): the poller waits its backoff, as for an
+unreachable hub, and the row stays `served` (`_send_locked`); a `429` waits at least its `Retry-After`."""
+HUB_WAITS = "telegram_hub_waits"
+"""The attribute of the daemon's context that holds, per owner, the end of the `Retry-After` of the hub's last passing
+refusal (`_hub_waits`)."""
 
 
 async def hosted(context: Any, conn: AsyncConnection[Any], current: LocalSession) -> bool:
@@ -193,7 +202,34 @@ async def _set_state(context: Any, owner: str, state: str, record: tuple[int, st
         await store.set_state(conn, owner, state, record)
 
 
-async def _failed(context: Any, owner: str, error: TelegramError, backoff: Backoff) -> float:
+def _webhooks(context: Any) -> set[str]:
+    """The owners whose bot's webhook this daemon deleted once (`WEBHOOKS`), in this daemon's memory."""
+    found = getattr(context, WEBHOOKS, None)
+    if not isinstance(found, set):
+        found = set()
+        setattr(context, WEBHOOKS, found)
+    return cast(set[str], found)
+
+
+async def _webhook_deleted(context: Any, owner: str, error: TelegramError, client: TelegramClient | None) -> bool:
+    """A `409` that names a webhook (a webhook set for the bot elsewhere makes every `getUpdates` a conflict): delete it
+    once per owner and daemon start (`deleteWebhook`, the pending updates kept) and ask again at once; True when it was
+    deleted. A webhook set again afterwards stays `conflict` until the daemon starts again (ADR-706 section 6)."""
+    if client is None or "webhook" not in (error.description or "").lower() or owner in _webhooks(context):
+        return False
+    _webhooks(context).add(owner)
+    try:
+        await client.delete_webhook()
+    except TelegramError as failed:
+        inbound.log_line(context, f"webhook_delete_failed owner={owner} kind={failed.kind}")
+        return False
+    inbound.log_line(context, f"webhook_deleted owner={owner}")
+    return True
+
+
+async def _failed(
+    context: Any, owner: str, error: TelegramError, backoff: Backoff, client: TelegramClient | None = None
+) -> float:
     """The wait after a failed `getMe` or `getUpdates` (module docstring)."""
     inbound.log_line(context, f"poll_failed owner={owner} kind={error.kind}")
     if error.kind == "unauthorized":
@@ -201,6 +237,8 @@ async def _failed(context: Any, owner: str, error: TelegramError, backoff: Backo
         return IDLE_S
     if error.kind == "rate_limited":
         return float(error.retry_after or 1)
+    if error.kind == "conflict" and await _webhook_deleted(context, owner, error, client):
+        return 0.0
     await _set_state(context, owner, "conflict" if error.kind == "conflict" else "unreachable")
     return backoff.next()
 
@@ -310,7 +348,9 @@ async def _pass(
         return answer
     backoff.reset()
     async with session(context.pool) as conn:
-        await store.set_state(conn, owner, "ok")
+        # Telegram answered: `ok` again after a conflict or an unreachable Telegram - never over a `token_revoked` the
+        # mirror set meanwhile (a `401` of a send), nor for a newer record the poller has not checked yet
+        await store.recovered(conn, owner, (found.version, found.record_id))
         current = await store.poll(conn, owner)
         assert current is not None
         if _renumbered(answer, current.update_offset):
@@ -358,7 +398,7 @@ async def _long_poll(
                 raise
             skipped = large.first_update_id
     except TelegramError as error:
-        return await _failed(context, owner, error, backoff)
+        return await _failed(context, owner, error, backoff, client)
     return await _skip(context, owner, client, backoff, skipped)
 
 
@@ -543,6 +583,12 @@ async def _send_locked(context: Any, sync: Any, poll: store.Poll) -> str:
         await sync.client.request("PUT", f"/v1/device/telegram/{owner}", body)
     except HubRefusal as refusal:
         inbound.log_line(context, f"status_refused owner={owner} code={refusal.code}")
+        if refusal.status >= 500 or refusal.status in TRANSIENT:
+            # a passing refusal (a server error, a rate limit) says nothing about who serves the owner: waited out with
+            # the backoff like an unreachable hub, and the row stays `served`; a `Retry-After` is the least wait
+            if refusal.retry_after is not None:
+                _hub_waits(context)[owner] = context.host.clock() + float(refusal.retry_after)
+            return UNREACHABLE
         async with session(context.pool) as conn:
             if refusal.status not in RETIRING:  # the hub did not take it: the mirror stops until it takes one again
                 await store.unserve(conn, owner)
@@ -683,12 +729,29 @@ async def serving(context: Any, owner: str, backoff: Backoff, *, sent: list[stor
     `IDLE_S` for a retired owner (module docstring): None when the hub took the status, so this device runs the newest
     main session of the user's hosted orchestrator; else the wait - `IDLE_S` when the hub means another session or
     none (`403`, retired here with the next candidate), the hub has no record (`404`) or refuses the status, or no
-    status can be sent, the backoff when the hub could not be reached. `sent` (when given) receives the row the status
+    status can be sent, the backoff when the hub could not be reached or refused it for a passing reason (`5xx`,
+    `429`: at least its `Retry-After`). `sent` (when given) receives the row the status
     was sent for (`_send_status`)."""
     outcome = await _send_status(context, owner, retired=True, sent=sent)
     if outcome == SENT:
         return None
-    return backoff.next() if outcome == UNREACHABLE else IDLE_S
+    if outcome != UNREACHABLE:
+        return IDLE_S
+    # a hub that asked for a wait (`Retry-After` of a `429`) is not asked again before it ran out; a wait stored by an
+    # earlier `report` that already ran out is dropped, only its rest counts
+    until = _hub_waits(context).pop(owner, None)
+    rest = 0.0 if until is None else max(0.0, until - context.host.clock())
+    return max(backoff.next(), rest)
+
+
+def _hub_waits(context: Any) -> dict[str, float]:
+    """Per owner the end of the `Retry-After` of the hub's last passing refusal of a status (`HUB_WAITS`), on the
+    host's monotonic clock in this daemon's memory; `serving` takes it once, with only the rest that has not passed."""
+    found = getattr(context, HUB_WAITS, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, HUB_WAITS, found)
+    return cast(dict[str, float], found)
 
 
 class Bridge:
@@ -700,15 +763,23 @@ class Bridge:
         self.checked: dict[str, int] = {}
         self.reported: set[str] = set()
         self.aligning = asyncio.Lock()
+        self.aligned = False
+        """The first `align` of this daemon ran: it took `served` from every row (`store.unserve_all`)."""
 
     async def align(self) -> None:
         """Start the tasks of the owners served here, stop those of the others (the reconcile step and the bridge's
         own tick both call it; one at a time). Once the daemon stops (`context.stopping`), nothing starts: a reconcile
-        run after `run` stopped every owner's tasks starts none again."""
+        run after `run` stopped every owner's tasks starts none again. The first one of a daemon takes `served` from
+        every row: the hub took those statuses before the daemon stopped and may name another device's session since,
+        so the mirror sends nothing until the hub took a status of this daemon (`serving`)."""
         async with self.aligning:
             stopping: asyncio.Event | None = getattr(self.context, "stopping", None)
             if stopping is not None and stopping.is_set():
                 return
+            if not self.aligned:
+                async with session(self.context.pool) as conn:
+                    await store.unserve_all(conn)
+                self.aligned = True
             wanted = set(await targets(self.context))
             for owner in sorted(set(self.tasks) - wanted):
                 await self.stop(owner)
@@ -722,11 +793,15 @@ class Bridge:
         """End the owner's tasks and forget what this daemon learned for the owner: a later start checks the token with
         `getMe` again, sends the status once at its first pass (`report` with `force`), holds no higher counters for
         a window of the former service (`_counted`, as after a start of the daemon) and tries a refused fetch once more
-        (`_refused_fetches`)."""
+        (`_refused_fetches`). The row is no longer `served`: the mirror of a later start sends nothing before the hub
+        took a status again."""
         found = self.tasks.pop(owner, [])
         for task in found:
             task.cancel()
         await asyncio.gather(*found, return_exceptions=True)
+        with contextlib.suppress(Exception):  # a store that fails here leaves it to the first `align` of the next start
+            async with session(self.context.pool) as conn:
+                await store.unserve(conn, owner)
         self.checked.pop(owner, None)
         self.reported.discard(owner)
         _counted(self.context).pop(owner, None)

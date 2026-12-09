@@ -6,9 +6,12 @@ books it (`pulls_done`); a subagent may not book it."""
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 from agent_hub.attention import jobs
 from agent_hub.crypto.encoding import format_time
+from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import completion
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
@@ -253,3 +256,28 @@ def test_the_recheck_books_a_report_once_the_captured_task_is_closed(ops: Ops) -
     )
     jobs.recheck(ops.hub.app.state.hub)
     assert _task(ops, task) == ("closed", "completed", "agent")
+
+
+def test_the_recheck_leaves_a_task_that_changed_after_it_was_listed(ops: Ops) -> None:
+    """`attention.recheck` lists the candidates in one transaction and books each in its own: a candidate that is no
+    longer idle (a prompt started the next turn) or no longer there (deleted with its org) is left alone."""
+    task, session = ops.session()
+    _person_request(ops, task, session, state="idle")
+    done, _answer = ops.decide(session, COMPLETE)
+    ops.finish(done)
+    _end_turn(ops, session)
+    ops.desk.execute(
+        "UPDATE hub.task SET state = 'closed', closed_at = now() WHERE request_operation_id IN"
+        " (SELECT id FROM hub.operation WHERE task_id = %s AND type = 'person.request')",
+        task,
+    )
+    context = ops.hub.app.state.hub
+    with context.pool.connection() as connection:
+        with connection.transaction():
+            assert UUID(task) in completion.pending_reports(connection)
+        ops.desk.execute("UPDATE hub.task SET state = 'working' WHERE id = %s", task)
+        with connection.transaction():
+            assert completion.recheck_reports(connection, UUID(task), context.clock(), Effects()) is False
+            assert completion.recheck_reports(connection, UUID(new_id()), context.clock(), Effects()) is False
+    assert _task(ops, task)[0] == "working"
+    assert _closes(ops, task) == []

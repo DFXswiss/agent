@@ -20,10 +20,13 @@ version as `expected`; nothing written: the device checks the newer version firs
 overwrites the `unchecked` of a new token; a device learns a version only from the hub, so a higher one is a former
 record under an ID written again). With `ok` the device also names the `bot_id` its `getMe` confirmed (`400
 request_invalid` `/bot_id` when it is missing, and when it is sent with any other state). A `bot_id` that is not the
-row's is stored as the state `mismatch` (the record's claim on its bot released, `state_at` moved, the counters kept)
-and answered `400 request_invalid` `/bot_id` (the owner's write named another bot than its sealed token's). The report
+row's is stored as the state `mismatch` (the record's claim on its bot released, `state_at` moved, the counters and
+the device that counted them kept) and answered `400 request_invalid` `/bot_id` (the owner's write named another bot
+than its sealed token's). The report
 also decides the claim (`store.report`: `409 id_conflict` with reason `bot_in_use` when another user's claim holds the
-bot). Every change of the state, the claim, the reporting device or the counters is audited as `telegram.status`
+bot); a new claim is taken only while that newest main session has not ended (`stopped`, `failed`): the device of an
+ended one still reports, and answers the chat "not running", but takes no new claim (a held one stays). Every change
+of the state, the claim, the reporting device or the counters is audited as `telegram.status`
 (state, counters and the claim afterwards; a stored mismatch with result `rejected` and the counters it reported,
 `reported_*`, which the row does not take); one that replaces counters or the device carries the former device and the
 counters the row held (`previous_*`), so every value the counters had at the hub stays in the audit (E-66). The device
@@ -64,6 +67,7 @@ from agent_hub.http.context import Context, CurrentPrincipal
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.platform.routes import in_transaction
+from agent_hub.sessions.derive import FINAL
 from agent_hub.telegram import store
 
 router = HubRouter()
@@ -101,7 +105,10 @@ async def put_status(context: Context, principal: ActiveDevice, owner: str, body
         serving = None if owner_id is None else hosted.newest_main(connection, owner_id)
         if owner_id is None or serving != (session, device):
             raise HubError(NOT_SERVING)
-        outcome = store.report(connection, owner_id, device, found, now)
+        # an ended newest main session still serves the chat ("not running"), but its device takes no claim
+        ended = connection.execute("SELECT state FROM hub.session WHERE id = %s", (session,)).fetchone()
+        may_claim = ended is None or ended[0] not in FINAL
+        outcome = store.report(connection, owner_id, device, found, now, may_claim=may_claim)
         if outcome is None:
             raise HubError("not_found")
         if not outcome.changed:  # also a repeated mismatch: nothing written, only the pipeline's `request.write`

@@ -17,6 +17,7 @@ from agent_runner.billing import pause
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.orchestrator import store as orchestrator_store
+from agent_runner.sessions import records
 from agent_runner.sync.backoff import Backoff
 from agent_runner.telegram import bot, bridge, inbound, store, texts
 from agent_runner.telegram.bot import Account, Bot
@@ -123,6 +124,47 @@ def test_every_update_kind(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> N
         assert rig.bot.offsets == [0, 22, 22]
         assert await updates(rig) == {}
         assert delivery.env.handed == [(MAIN, "hello orchestrator")]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_only_a_prompt_derives_its_event_id(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The HMAC of `prompt_id` is derived only for an update handed over as a prompt, never for a text-only answer or a
+    stranger's update."""
+    derived: list[int] = []
+    real = inbound.prompt_id
+
+    def counting(found: Any, update: Any) -> str:
+        derived.append(int(update["update_id"]))
+        return real(found, update)
+
+    monkeypatch.setattr(inbound, "prompt_id", counting)
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [media(1, "voice"), message(2, "a stranger", user=9999, chat=9999), message(3, "hello")]
+        assert await poll(rig) == 0.0
+        assert derived == [3]
+        assert delivery.env.handed == [(MAIN, "hello")]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_revoked_token_on_a_fixed_text_keeps_the_update(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Telegram refuses the token (`401`) for the fixed text of an update: nothing was delivered, so the update is kept
+    (`held`, its offset not confirmed) instead of settled without its text, and the owner is `token_revoked`."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        rig.bot.updates = [media(1, "voice")]
+        rig.bot.scripted["sendMessage"] = [refusal(401, "Unauthorized")]
+        assert await poll(rig) == bridge.IDLE_S
+        current = await row(rig)
+        assert (current.state, current.update_offset) == ("token_revoked", 0)
+        assert (await updates(rig))[1][:2] == (store.HELD, 1)
+        assert rig.bot.sent == []
 
     run(store_dsn, monkeypatch, body)
 
@@ -419,8 +461,15 @@ def test_a_paused_orchestrator_is_resumed_and_a_starting_one_awaited(
         # resuming after a resume that went through (its agent is starting): kept, not resumed twice
         assert await poll(rig) == bridge.HOLD_S
         assert delivery.resumed == [MAIN]
+        assert delivery.reasons == [records.TELEGRAM_WAKE]
         assert delivery.backoffs == []
-        await rig.state(MAIN, "idle")
+        # its resumed agent is ready: the real journal rule makes the session `idle` (no prompt of the runner's queue
+        # follows a resume for a Telegram text), so the text is handed over
+        assert await rig.agent_ready(MAIN) == [("idle", None)]
+        async with rig.env.pool.connection() as conn:
+            now = await records.get(conn, MAIN)
+        assert now is not None
+        assert (now.state, now.resume_reason) == ("idle", records.TELEGRAM_WAKE)
         guest(rig, monkeypatch, vm=False)
         assert await poll(rig) == bridge.HOLD_S
         monkeypatch.setattr(inbound, "deliverer_for", lambda _context: None)

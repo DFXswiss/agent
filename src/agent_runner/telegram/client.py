@@ -11,13 +11,14 @@ the chat texts it handles are session content under ADR-538 §4a / P7
 and the download) and carries the audio in memory, for the one hand-over only, to the orchestrator's guest, which
 transcribes it offline; the transcript becomes the prompt.
 
-Four methods and no other: `getMe` (`get_me`), `getUpdates` (`get_updates`, long polling), `sendMessage`
-(`send_message`, plain text: no parse mode, no link preview) and `getFile` (`get_file`, ADR-835: the path of a file a
-linked account sent); and the download of such a path (`download`, `GET <API_URL>/file/bot<token>/<path>`, read with a
-hard cap: a larger file is `FileTooLarge` and its bytes are not kept; `Accept-Encoding: identity`, and a bound on the
-whole download, `DOWNLOAD_MAX_S`). Every method call is a `POST` with a JSON body
-through one `httpx.AsyncClient` per bot (`verify=tls_context()`, one TLS context per process; redirects never followed;
-no proxy or certificate variables of the environment). The long poll's HTTP timeout is its poll timeout plus
+Five methods and no other: `getMe` (`get_me`), `getUpdates` (`get_updates`, long polling), `sendMessage`
+(`send_message`, plain text: no parse mode, no link preview), `deleteWebhook` (`delete_webhook`, keeping the pending
+updates: a webhook set for the bot elsewhere makes every `getUpdates` a `409`, ADR-706 section 6) and `getFile`
+(`get_file`, ADR-835: the path of a file a linked account sent); and the download of such a path (`download`, `GET
+<API_URL>/file/bot<token>/<path>`, read with a hard cap: a larger file is `FileTooLarge` and its bytes are not kept;
+`Accept-Encoding: identity`, and a bound on the whole download, `DOWNLOAD_MAX_S`). Every method call is a `POST` with a
+JSON body through one `httpx.AsyncClient` per bot (`verify=tls_context()`, one TLS context per process; redirects never
+followed; no proxy or certificate variables of the environment). The long poll's HTTP timeout is its poll timeout plus
 `POLL_MARGIN_S`; it asks only for the update kinds of `ALLOWED_UPDATES`, so the bridge can refuse every other kind.
 
 The token is checked against `TOKEN_RE` once, kept in the client until `aclose` and used only to build the request URL.
@@ -78,7 +79,7 @@ from agent_runner.telegram.forms import TOKEN_PATTERN
 
 API_HOST = "api.telegram.org"
 API_URL = f"https://{API_HOST}"
-METHODS = frozenset({"getMe", "getUpdates", "sendMessage", "getFile"})
+METHODS = frozenset({"getMe", "getUpdates", "sendMessage", "deleteWebhook", "getFile"})
 """The Bot API methods this client can call; there is no other."""
 FILE_MAX_BYTES = 20 * 1024 * 1024
 """Telegram's own bound of a file a bot may download (the Bot API's 20 MB; below `attachment.MAX_BYTES`, so the bound
@@ -362,6 +363,13 @@ class TelegramClient:
                 raise TelegramError("invalid")
             updates.append(update)
         return updates
+
+    async def delete_webhook(self) -> None:
+        """Remove the bot's webhook (`deleteWebhook` without `drop_pending_updates`: Telegram keeps the updates for the
+        next `getUpdates`)."""
+        result = await self._call("deleteWebhook", {"drop_pending_updates": False}, self._options.timeout)
+        if result is not True:
+            raise TelegramError("invalid")
 
     async def send_message(self, chat_id: int, text: str) -> int:
         """Send `text` as plain text without a link preview (`sendMessage`); the message's ID. A text that is empty or

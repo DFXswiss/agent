@@ -27,7 +27,8 @@
 //   device gives its device; none, any other phase (also `closed`), or one without a session or device is
 //   `no_orchestrator`.
 //   `newLinkCode` draws the 8-character Crockford-32 code, `codeHash` is
-//   `b64u(SHA-256("telegram-link\0" || code))`, `startLink` seals and posts `{code_hash}`; the code itself never leaves
+//   `b64u(SHA-256("telegram-link\0" || code))`, `startLink` seals and posts `{code_hash}`, `cancelLink` its follow-up
+//   `{cancel: true}`; the code itself never leaves
 //   the browser except in the deep link the user opens (`deepLink`). The bodies of `telegram.link` are checked here and
 //   registered with `requests/bodies.ts` when this module loads (`registerKind`): it is not part of the first load
 //   (06-web.md section 12.2), and the link is sent only through it.
@@ -56,10 +57,14 @@ import { B64U_32_RE, keysAre, matches, registerKind } from '../requests/bodies';
 import { currentKey, listOwnKeys } from './records';
 import { botIdOf, isTelegramBotBody, type TelegramBotBody, USERNAME_RE } from './telegram-body';
 
-// the request: the hash of the link code the user sends to the bot; the answer: the account is linked (the record's
-// next version, which the runner wrote, names it)
+// the request: the hash of the link code the user sends to the bot; its one follow-up `{cancel: true}` (`cancelLink`),
+// valid only as a follow-up; the answer: the account is linked (the record's next version, which the runner wrote,
+// names it)
 registerKind('telegram.link', {
-  request: (body, followUp) => !followUp && keysAre(body, ['code_hash']) && matches(body.code_hash, B64U_32_RE),
+  request: (body, followUp) =>
+    followUp
+      ? keysAre(body, ['cancel']) && body.cancel === true
+      : keysAre(body, ['code_hash']) && matches(body.code_hash, B64U_32_RE),
   response: (body) => body.step === 'done' && keysAre(body, ['step']),
 });
 
@@ -362,4 +367,16 @@ export async function startLink(context: RequestsContext, device: string, code: 
   });
   await submitRequest(context, prepared);
   return prepared;
+}
+
+/** Seals and posts the follow-up `{cancel: true}` of the link request `original` (the user closed the flow): the device
+ *  ends the open request (`failed` `timeout`) and drops its code, so a later `/start` with it links nothing. */
+export async function cancelLink(context: RequestsContext, original: PreparedRequest): Promise<void> {
+  const prepared = await prepareRequest(context, {
+    device: original.device.device,
+    kind: 'telegram.link',
+    body: { cancel: true },
+    follows: original,
+  });
+  await submitRequest(context, prepared);
 }

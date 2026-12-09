@@ -110,6 +110,22 @@ def test_workgroup_settings(tool: Tool, hub: HubFake, account: User) -> None:
     foreign = tool.run("wg", "settings", "--wg", wg)[1]
     assert (foreign["status"], foreign["unverified"]) == ("none", len(org_events))
     del hub.hooks[("GET", f"/v1/scopes/{wg}/events")]
+    # one event per page: the reader follows `next_after` to the newest one
+    stored = [item for item in hub.events[wg] if item["event"]["header"]["kind"] == wgsettings.KIND]
+    assert len(stored) > 1
+
+    def one_per_page(body: Any, request: Any) -> tuple[int, Any]:
+        after = int(request.query["after"])
+        rest = [item for item in stored if item["scope_seq"] > after]
+        return 200, {"events": rest[:1], "next_after": rest[0]["scope_seq"] if len(rest) > 1 else None}
+
+    hub.hooks[("GET", f"/v1/scopes/{wg}/events")] = one_per_page
+    paged = tool.run("wg", "settings", "--wg", wg)[1]
+    assert (paged["settings"], paged["seq"]) == (only, stored[-1]["scope_seq"])
+    # a page without its list of events does not verify
+    hub.hooks[("GET", f"/v1/scopes/{wg}/events")] = lambda body, request: (200, {"events": "x"})
+    assert tool.run("wg", "settings", "--wg", wg)[1]["reason"] == "response_invalid"
+    del hub.hooks[("GET", f"/v1/scopes/{wg}/events")]
     assert tool.run("wg", "settings", "--wg", wg, "--protected-branch", "bad branch")[1]["reason"] == "pattern_invalid"
     many = [arg for index in range(wgsettings.MAX_PATTERNS + 1) for arg in ("--protected-branch", f"b{index}")]
     assert tool.run("wg", "settings", "--wg", wg, *many)[1]["reason"] == "too_many"
