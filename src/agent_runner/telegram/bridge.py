@@ -251,7 +251,8 @@ async def _settle_updates(
     link: the rest of the batch is judged at the next pass with the record that names the new account. So does a pause
     of the bot (a `429` of a fixed text, or of the mirror meanwhile): the rest waits for its end, so no fixed text is
     lost to it. An update that must wait is offered again after `HOLD_S`, or after the pause when it waits for a longer
-    one (a `429` of its own fixed text). The new offset goes to Telegram at once (`_acknowledge`)."""
+    one (a `429` of its own fixed text), or after the wait of a voice message the guest still transcribes
+    (`inbound.voice_wait`). The new offset goes to Telegram at once (`_acknowledge`)."""
     wait, offset = 0.0, poll.update_offset
     pause = bot.pause_of(context, owner, found.bot_id)
     for update in updates:
@@ -260,7 +261,7 @@ async def _settle_updates(
             break
         outcome = await inbound.handle(context, poll, found, client, update)
         if outcome == inbound.WAIT:
-            wait = max(HOLD_S, pause.remaining())
+            wait = max(HOLD_S, pause.remaining(), inbound.voice_wait(context, owner))
             break
         offset = int(update["update_id"]) + 1
         async with session(context.pool) as conn:

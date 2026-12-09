@@ -14,7 +14,8 @@ transcribes it offline; the transcript becomes the prompt.
 Four methods and no other: `getMe` (`get_me`), `getUpdates` (`get_updates`, long polling), `sendMessage`
 (`send_message`, plain text: no parse mode, no link preview) and `getFile` (`get_file`, ADR-835: the path of a file a
 linked account sent); and the download of such a path (`download`, `GET <API_URL>/file/bot<token>/<path>`, read with a
-hard cap: a larger file is `FileTooLarge` and its bytes are not kept). Every method call is a `POST` with a JSON body
+hard cap: a larger file is `FileTooLarge` and its bytes are not kept; `Accept-Encoding: identity`, and a bound on the
+whole download, `DOWNLOAD_MAX_S`). Every method call is a `POST` with a JSON body
 through one `httpx.AsyncClient` per bot (`verify=tls_context()`, one TLS context per process; redirects never followed;
 no proxy or certificate variables of the environment). The long poll's HTTP timeout is its poll timeout plus
 `POLL_MARGIN_S`; it asks only for the update kinds of `ALLOWED_UPDATES`, so the bridge can refuse every other kind.
@@ -60,6 +61,7 @@ request, so the poller, the mirror and the fixed texts all wait, whichever of th
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -82,7 +84,11 @@ FILE_MAX_BYTES = 20 * 1024 * 1024
 """Telegram's own bound of a file a bot may download (the Bot API's 20 MB; below `attachment.MAX_BYTES`, so the bound
 of a prompt's file is Telegram's, ADR-835 section 5): `download` reads at most this many bytes."""
 DOWNLOAD_TIMEOUT_S = 120.0
-"""Timeout of one download: a file of `FILE_MAX_BYTES` at about 1.4 Mbit/s."""
+"""Timeout of each step of a download (connect, every read): httpx's timeouts bound each read, not the whole
+download."""
+DOWNLOAD_MAX_S = 180.0
+"""The whole download from the request to its last byte (`unreachable` beyond it): a file of `FILE_MAX_BYTES` at about
+1 Mbit/s, so a server that sends a byte now and then cannot hold the bridge for `DOWNLOAD_TIMEOUT_S` per read."""
 FILE_ID_MAX_CHARS = 256
 """The longest `file_id` this client asks for (Telegram's are under 100 characters)."""
 FILE_PATH_RE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}(/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}){0,3}")
@@ -383,8 +389,10 @@ class TelegramClient:
 
     async def download(self, path: str, limit: int = FILE_MAX_BYTES) -> bytes:
         """The bytes of a file `get_file` named, at most `limit` of them: a larger file is `FileTooLarge` (its bytes
-        are dropped as they arrive), an empty one `invalid`. The bot's pause and the error kinds are those of a method
-        call (module docstring); the URL, which holds the token, never leaves `_exchange`."""
+        are dropped as they arrive), an empty one `invalid`, one not complete within `DOWNLOAD_MAX_S` `unreachable`.
+        It asks for the bytes as stored (`Accept-Encoding: identity`): the cap counts what arrives, and nothing is
+        decompressed on the way. The bot's pause and the error kinds are those of a method call (module docstring); the
+        URL, which holds the token, never leaves `_exchange`."""
         if FILE_PATH_RE.fullmatch(path) is None:
             raise ValueError("not a Telegram file path")
         if self._token is None:
@@ -392,7 +400,14 @@ class TelegramClient:
         token = self._token
         self._check_pause("download")
         url = f"{API_URL}/file/bot{token}/{path}"
-        answer = await self._exchange(self._client.build_request("GET", url, timeout=DOWNLOAD_TIMEOUT_S), limit)
+        request = self._client.build_request(
+            "GET", url, timeout=DOWNLOAD_TIMEOUT_S, headers={"Accept-Encoding": "identity"}
+        )
+        try:
+            async with asyncio.timeout(DOWNLOAD_MAX_S):
+                answer = await self._exchange(request, limit)
+        except TimeoutError:
+            answer = None
         if answer is None:
             logger.info("telegram download: unreachable")
             raise TelegramError("unreachable")

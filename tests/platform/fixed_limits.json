@@ -1402,6 +1402,7 @@
    "MAX_LIST_ITEMS": "page"
   },
   "src/agent_runner/telegram/client.py": {
+   "DOWNLOAD_MAX_S": "time",
    "FILE_ID_MAX_CHARS": "size",
    "FILE_MAX_BYTES": "external",
    "MAX_BODY_BYTES": "size",
@@ -1416,7 +1417,8 @@
    "MAX_BOT_ID": "integer"
   },
   "src/agent_runner/telegram/inbound.py": {
-   "MAX_HOLDS": "retry"
+   "MAX_HOLDS": "retry",
+   "VOICE_HOLD_MAX_S": "time"
   },
   "src/agent_runner/telegram/linking.py": {
    "MAX_MISSES": "retry",

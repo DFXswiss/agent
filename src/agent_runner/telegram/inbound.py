@@ -61,10 +61,16 @@ offers it again):
   ("too long", "too large"). Only a guest with the change `ADR-835` (`VOICE_GUEST`, the route
   `.../orchestrator/telegram/voice`) takes it; an older golden keeps it like any prompt. Right before each hand-over the
   audio is downloaded (`media.fetch`, held in memory for that hand-over only): `FileTooLarge` and Telegram's own
-  refusal of a file that is too big get the "too large" text, any other `400` "not delivered", a `401` raises
-  `Revoked`, every other failure keeps the update (nothing was handed over). The guest transcribes it and its tool
-  signs the transcript as the prompt; the guest's `request_invalid` with the cause `untranscribable` or
-  `voice_too_long` (the decoded audio is longer than the bound) gets that fixed text - nothing was sent. An update
+  refusal of a file that is too big get the "too large" text, any other `400` "not delivered" (Telegram will not give
+  this file - an unknown or expired `file_id`, a path it no longer serves -, so the message cannot reach the
+  orchestrator, and the person can only send it again: exactly what "not delivered" says; no other fixed text names a
+  cause the person could act on), a `401` raises `Revoked`, every other failure keeps the update (nothing was handed
+  over). The guest transcribes it and its tool signs the transcript as the prompt; the guest's `request_invalid` with
+  the cause `untranscribable` or `voice_too_long` (the decoded audio is longer than the bound) gets that fixed text -
+  nothing was sent. The guest's `state_conflict` with the cause `voice_in_progress` (a former hand-over of the same
+  voice message still transcribes) keeps the update with an unknown outcome, neither downloaded nor handed over again
+  for `VOICE_HOLD_S` (the poller waits that long, `voice_wait`), for `VOICE_HOLD_MAX_S` from the first such refusal
+  outside `MAX_HOLDS`, then "may not have arrived" (`_voice_busy`; the waits live in the daemon's memory). An update
   found `delivering` (the daemon stopped
   after the hand-over) is handed over again the same way. A kept update gets `MAX_HOLDS` passes, then the fixed "not
   delivered" text, or "may not have arrived" (`uncertain`) once any hand-over had an unknown outcome. Such an update
@@ -95,6 +101,7 @@ from typing import Any, cast
 from agent_runner.billing import pause
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
+from agent_runner.guestlink.client import VOICE_TIMEOUT_S
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.orgs.db import session
@@ -153,6 +160,18 @@ SENT, LATER, DROPPED = "sent", "later", "dropped"
 MAX_HOLDS = 60
 """Passes an update waits for the orchestrator (a resume, a start, a guest that is not ready) before the fixed "not
 delivered" text; the poller offers a kept update again every `bridge.HOLD_S` seconds."""
+VOICE_IN_PROGRESS = "voice_in_progress"
+"""`detail.cause` of the guest's `409 state_conflict` while a former hand-over of the same voice message still
+transcribes (`_voice_busy`)."""
+VOICE_HOLD_S = 30.0
+"""The wait before a voice message the guest still transcribes (`VOICE_IN_PROGRESS`) is downloaded and handed over
+again: no download and no hand-over of 20 MB every `bridge.HOLD_S`."""
+VOICE_HOLD_MAX_S = VOICE_TIMEOUT_S + VOICE_HOLD_S
+"""How long after its first `VOICE_IN_PROGRESS` a voice message is kept for it: the former hand-over ends within
+`guestlink.VOICE_TIMEOUT_S` of its start, which was before, and one more `VOICE_HOLD_S` gives the hand-over after it its
+turn; outside `MAX_HOLDS`, which would end it after a fifth of that."""
+VOICE_WAITS = "telegram_voice_waits"
+"""The attribute of the daemon's context that holds the `_VoiceWait` of each update the guest still transcribes."""
 KEEP = frozenset({"state_conflict", "not_found"})
 """Refusals of the guest route that leave the update for a later pass (the session is not the claimed running one)."""
 NOT_ORCHESTRATOR = "not_orchestrator"
@@ -179,6 +198,35 @@ class Verdict:
     """The message text of a `/start` (never in a `repr`)."""
     voice: media.Voice | None = None
     """The voice message of a `VOICE` verdict."""
+
+
+@dataclass(frozen=True)
+class _VoiceWait:
+    """A voice message the guest still transcribes (`_voice_busy`), on the host's monotonic clock: kept until `until`
+    (its `VOICE_HOLD_MAX_S` from the first `VOICE_IN_PROGRESS`), handed over again not before `next_at`."""
+
+    until: float
+    next_at: float
+
+
+def _voice_waits(context: Any) -> dict[tuple[str, int], _VoiceWait]:
+    """The `_VoiceWait` of each update by owner and update ID, in this daemon's memory (`VOICE_WAITS`): after a restart
+    a voice message the guest still transcribes is held by the rule of every other hold (`MAX_HOLDS`) again."""
+    found = getattr(context, VOICE_WAITS, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, VOICE_WAITS, found)
+    return cast(dict[tuple[str, int], _VoiceWait], found)
+
+
+def voice_wait(context: Any, owner: str) -> float:
+    """The seconds until the owner's next voice message the guest still transcribes may be handed over again (0 for
+    none): the poller offers the kept update after them, not after `bridge.HOLD_S`. A wait left behind by an update
+    settled on another path is dropped once its budget ran out twice over (until then `_voice_busy` still reads it)."""
+    waits, now = _voice_waits(context), context.host.clock()
+    for key in [key for key, wait in waits.items() if wait.until + VOICE_HOLD_MAX_S <= now]:
+        del waits[key]
+    return max(0.0, max((wait.next_at - now for (found, _u), wait in waits.items() if found == owner), default=0.0))
 
 
 @dataclass(frozen=True)
@@ -505,11 +553,13 @@ async def _resume(item: _Item, deliverer: Deliverer) -> None:
 
 async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> bool:
     """Store `delivering`, then let the guest sign the text as a prompt of its own task (module docstring); a voice
-    message is downloaded first and handed over for its transcription."""
+    message is downloaded first and handed over for its transcription - not before the `_VoiceWait.next_at` of a former
+    hand-over the guest still transcribes (kept without a download meanwhile)."""
     voice = item.verdict.voice
     audio = b""
+    waiting = _voice_waits(item.context).get((item.owner, item.update_id))
     if voice is not None:
-        fetched = await _audio(item, voice)
+        fetched = await _voice_audio(item, voice, waiting)
         if isinstance(fetched, bool):
             return fetched
         audio = fetched
@@ -523,6 +573,8 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
             else:
                 answer = await guest.orchestrator_telegram_voice(session_id, audio, item.prompt_id)
     except GuestRefused as refused:
+        if voice is not None and refused.error == "state_conflict" and refused.cause == VOICE_IN_PROGRESS:
+            return await _voice_busy(item, waiting)
         return await _refused(item, refused)
     except (GuestError, RunnerError) as error:
         log_line(item.context, f"deliver_unknown owner={item.owner} error={type(error).__name__}")
@@ -532,6 +584,19 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
         return await _hold(item, unknown=True)
     await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, _event_id(answer))
     return True
+
+
+async def _voice_audio(item: _Item, voice: media.Voice, waiting: _VoiceWait | None) -> bytes | bool:
+    """The audio for a hand-over of a voice message (`_audio`), or the update's outcome: kept without a download while
+    a former hand-over the guest still transcribes has its wait (`_VoiceWait.next_at`). A downloaded voice message is
+    handed over anew, so its wait is dropped here; `_voice_busy` puts it back, with its first budget, if that former
+    hand-over still runs."""
+    if waiting is not None and item.context.host.clock() < waiting.next_at:
+        return await _keep(item, unknown=True)
+    fetched = await _audio(item, voice)
+    if not isinstance(fetched, bool):
+        _voice_waits(item.context).pop((item.owner, item.update_id), None)
+    return fetched
 
 
 async def _audio(item: _Item, voice: media.Voice) -> bytes | bool:
@@ -549,6 +614,21 @@ async def _audio(item: _Item, voice: media.Voice) -> bytes | bool:
             too_big = TOO_BIG in (error.description or "").lower()
             return await _final(item, texts.FILE_TOO_LARGE if too_big else texts.NOT_DELIVERED)
         return await _hold(item)
+
+
+async def _voice_busy(item: _Item, former: _VoiceWait | None) -> bool:
+    """A former hand-over of this voice message still transcribes in the guest (`VOICE_IN_PROGRESS`): kept without a
+    text, with an unknown outcome (that hand-over may still send the prompt), and neither downloaded nor handed over
+    again before `VOICE_HOLD_S` passed (`_hand_over`, `voice_wait`). Its budget is `VOICE_HOLD_MAX_S` from the first
+    such refusal, outside `MAX_HOLDS`; once it ran out the update is settled with "may not have arrived"."""
+    now = item.context.host.clock()
+    until = now + VOICE_HOLD_MAX_S if former is None else former.until
+    waits = _voice_waits(item.context)
+    if now >= until:  # the wait stays, spent: a text kept for the bot's pause does not start a new budget
+        waits[(item.owner, item.update_id)] = _VoiceWait(until=until, next_at=now)
+        return await _uncertain(item)
+    waits[(item.owner, item.update_id)] = _VoiceWait(until=until, next_at=now + VOICE_HOLD_S)
+    return await _keep(item, unknown=True)
 
 
 async def _refused(item: _Item, refused: GuestRefused) -> bool:
@@ -571,7 +651,9 @@ async def _hold(item: _Item, *, unknown: bool = False) -> bool:
     update found `delivering`), "may not have arrived" (`uncertain`) - never "not delivered" for a text that may have
     arrived. A kept update is handed over again with the same event ID: the hub refuses a repeat (`prompt_taken`), so
     nothing arrives twice. Every hold of a prompt ends here (the orchestrator starting, `orchestrator_starting`, a
-    resume, an older guest, `state_conflict`, `not_found`, an unknown outcome), so each ends by this rule."""
+    resume, an older guest, `state_conflict`, `not_found`, an unknown outcome), so each ends by this rule - but for a
+    voice message the guest still transcribes (`voice_in_progress`), which has its own budget in time
+    (`_voice_busy`)."""
     unknown = unknown or item.unknown
     if item.attempts + 1 >= MAX_HOLDS:
         return await (_uncertain(item) if unknown else _answer(item, texts.NOT_DELIVERED))

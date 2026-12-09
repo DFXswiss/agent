@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 from collections.abc import Callable
 from functools import partial
+from pathlib import Path
 
 import pytest
 
 from agent_guest import orchestrator, transcribe
 from agent_guest.control import ControlContext
+from agent_guest.control_routes import orchestrator as routes
 from agent_guest.orchestrator import Orchestrator, Record
 from agent_guest.state import Session
 from agent_guest.transcribe import TranscribeFailed
@@ -42,6 +45,20 @@ def b64u(data: bytes) -> str:
 
 
 BODY = {"audio": b64u(AUDIO), "prompt_id": PROMPT_ID}
+ROOT = Path(__file__).resolve().parents[4]
+
+
+def test_the_routes_bounds_follow_the_largest_audio() -> None:
+    """The request schema's `maxLength` is exactly the base64url length of `transcribe.MAX_AUDIO_BYTES`, and the
+    route's `VOICE_MAX_BODY` holds that audio with its JSON frame and little more: none of the three can change
+    alone."""
+    contract = ROOT / "contracts/guest/orchestrator-telegram-voice.request.json"
+    schema = json.loads(contract.read_text(encoding="utf-8"))
+    largest = len(b64u(b"\0" * transcribe.MAX_AUDIO_BYTES))
+    assert largest == (4 * transcribe.MAX_AUDIO_BYTES + 2) // 3
+    assert schema["properties"]["audio"]["maxLength"] == largest
+    framed = len(json.dumps({"audio": "a" * largest, "prompt_id": PROMPT_ID}).encode())
+    assert framed <= routes.VOICE_MAX_BODY < largest + 2 * 1024 * 1024
 
 
 class FakeTranscriber:

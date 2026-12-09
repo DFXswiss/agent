@@ -5,12 +5,15 @@ token canary in exceptions and logs."""
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 
 import httpx
 import pytest
 
+from agent_runner.telegram import client as client_module
 from agent_runner.telegram.client import (
     API_URL,
+    DOWNLOAD_MAX_S,
     DOWNLOAD_TIMEOUT_S,
     FILE_ID_MAX_CHARS,
     FILE_MAX_BYTES,
@@ -85,6 +88,48 @@ def test_download_gets_the_file_below_the_bots_file_path() -> None:
     assert request.url.path == f"/file/bot{TOKEN}/{PATH}"
     assert str(request.url).startswith(API_URL)
     assert request.extensions["timeout"]["read"] == DOWNLOAD_TIMEOUT_S
+    assert request.headers["Accept-Encoding"] == "identity"  # the bytes as stored: the cap counts what arrives
+
+
+async def chunks(*parts: bytes, pause: float = 0.0) -> AsyncIterator[bytes]:
+    """A body that arrives in `parts`, `pause` seconds apart."""
+    for part in parts:
+        if pause:
+            await asyncio.sleep(pause)
+        yield part
+
+
+def test_the_cap_counts_a_body_that_arrives_in_several_chunks() -> None:
+    """The cap holds across chunks: exactly the limit in three chunks is the file, one byte more in the last chunk is
+    `FileTooLarge`, and a body over the cap is not read past the chunk that crossed it."""
+    exact = Telegram(httpx.Response(200, content=chunks(b"abc", b"def", b"gh")))
+    assert call(exact, lambda client: client.download(PATH, 8)) == b"abcdefgh"
+    over = Telegram(httpx.Response(200, content=chunks(b"abc", b"def", b"ghi")))
+    assert isinstance(failure(over, lambda client: client.download(PATH, 8)), FileTooLarge)
+    read: list[bytes] = []
+
+    async def counted() -> AsyncIterator[bytes]:
+        for part in (b"a" * 5, b"b" * 5, b"c" * 5):
+            read.append(part)
+            yield part
+
+    assert isinstance(
+        failure(Telegram(httpx.Response(200, content=counted())), lambda c: c.download(PATH, 8)), FileTooLarge
+    )
+    assert len(read) == 2
+
+
+def test_a_download_slower_than_its_total_bound_is_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every read is within its own timeout, but the whole download is not within `DOWNLOAD_MAX_S`: `unreachable`,
+    without the URL; one within the bound is the file."""
+    assert DOWNLOAD_MAX_S > DOWNLOAD_TIMEOUT_S
+    monkeypatch.setattr(client_module, "DOWNLOAD_MAX_S", 0.2)
+    slow = Telegram(httpx.Response(200, content=chunks(b"a", b"b", b"c", b"d", pause=0.1)))
+    error = failure(slow, lambda client: client.download(PATH))
+    assert error.kind == "unreachable"
+    assert_clean(error)
+    quick = Telegram(httpx.Response(200, content=chunks(b"a", b"b", pause=0.01)))
+    assert call(quick, lambda client: client.download(PATH)) == b"ab"
 
 
 def test_download_takes_exactly_the_limit_and_refuses_one_byte_more() -> None:
