@@ -262,14 +262,14 @@ The 460 items with the verdict `moves` or `removed` (the ten area files and the 
 WP-00 comes first and blocks everything else. After it, packages of different lanes run at the same time; inside a lane the order is the one written.
 
 - Lane VM (no ADR-538 dependency): WP-LOAD (#819) -> WP-01 -> WP-02; WP-04 -> WP-03 (after WP-LOAD).
-- Lane sessions: WP-01 and WP-SUB (#818) -> WP-06 -> WP-07 -> WP-12; WP-09 -> WP-10 (after WP-06).
-- Lane single packages (start right after WP-00, in parallel with everything): WP-14, WP-16, WP-05, WP-08, WP-13, WP-15, WP-18, WP-23. Their items without an ADR-538 dependency can be merged at once; the items that name a package of ADR-538 wait for it (a package may be delivered in two pull requests along that line, never mixed with another package).
+- Lane sessions: WP-01 and WP-SUB (#818) -> WP-06 -> WP-07 -> WP-12 and WP-08; WP-09 -> WP-10 (after WP-06).
+- Lane single packages (start right after WP-00, in parallel with everything): WP-14, WP-16, WP-05, WP-13, WP-15, WP-18, WP-23. Their items without an ADR-538 dependency can be merged at once; the items that name a package of ADR-538 wait for it (a package may be delivered in two pull requests along that line, never mixed with another package).
 - Lane contexts (after WP-06): WP-11 -> WP-17.
 - Lane Telegram (develop #706, after ADR-538 P4): WP-34 after WP-07, WP-13, WP-17 and WP-24.
 - Lane model access (after ADR-538 P3 and WP-SUB): WP-22 -> WP-21 -> WP-24 (also needs P2 and WP-26); WP-31 -> WP-25 (P2).
 - Lane GitHub (after ADR-538 P4): WP-26, WP-20 and WP-28 (after WP-07 and WP-11) in parallel; WP-19 (after WP-03) and WP-20 -> WP-29; WP-26, WP-28 and WP-29 -> WP-27 -> WP-30.
 
-Up to 12 packages can be open at the same time directly after WP-00 (WP-04, WP-05, WP-08, WP-09, WP-13, WP-14, WP-15, WP-16, WP-18, WP-23, WP-26, WP-31), as far as their ADR-538 packages are live; WP-01 and WP-20 follow WP-LOAD (#819), WP-22 follows WP-SUB (#818), WP-11 follows WP-06 (DV-04), and WP-32 starts after WP-02, WP-16 and ADR-538 P6.
+Up to 11 packages can be open at the same time directly after WP-00 (WP-04, WP-05, WP-09, WP-13, WP-14, WP-15, WP-16, WP-18, WP-23, WP-26, WP-31), as far as their ADR-538 packages are live; WP-01 and WP-20 follow WP-LOAD (#819), WP-22 follows WP-SUB (#818), WP-11 follows WP-06 (DV-04), WP-08 follows WP-07 (SE-40 in `subagents/remote.py`), and WP-32 starts after WP-02, WP-16 and ADR-538 P6.
 
 The critical path without ADR-538 is WP-00 -> WP-LOAD -> WP-01 -> WP-06 -> WP-07 -> WP-12 (five packages after the foundation; WP-06 also waits for WP-SUB). The longest path overall ends in the GitHub lane: WP-00 -> WP-LOAD -> WP-01 -> WP-06 -> WP-07 -> WP-28 -> WP-27 -> WP-30, gated by ADR-538 P4 from WP-28 on, with WP-27 (36 items) as its largest pull request; ADR-538 P7 closes the last items of WP-04, WP-06, WP-07, WP-08, WP-09, WP-10, WP-11, WP-12, WP-15, WP-17, WP-18, WP-19, WP-20, WP-22, WP-27, WP-29, WP-31 and WP-32.
 
