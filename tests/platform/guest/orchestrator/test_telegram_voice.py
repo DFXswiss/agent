@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import subprocess
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -162,8 +163,7 @@ def test_a_repeat_after_an_open_outcome_reuses_the_transcript(
     ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool, code: str
 ) -> None:
     """An outcome the runner cannot know (`unavailable`), or one it holds the update for (`state_conflict`): the
-    runner hands the same voice message over again, which is not transcribed again; once the prompt went out the
-    transcript is dropped, so a new hand-over would transcribe afresh."""
+    runner hands the same voice message over again, which is not transcribed again."""
     tool.fail[COMMAND] = code
     refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID))
     assert list(ready._transcripts) == [PROMPT_ID]
@@ -171,9 +171,84 @@ def test_a_repeat_after_an_open_outcome_reuses_the_transcript(
     assert ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID) == ANSWER
     assert engine.audio == [AUDIO]
     assert tool.inputs[-1]["text"] == f"{transcribe.LINE}\n\n{TRANSCRIPT}"
+
+
+def test_a_sent_prompt_keeps_its_transcript_for_the_repeat_of_a_lost_answer(
+    ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool
+) -> None:
+    """The prompt went out, but its answer may be the one the runner lost: the transcript stays, the repeat sends the
+    kept text without a new transcription, and the hub's `prompt_taken` drops it; a new hand-over then transcribes."""
+    assert ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID) == ANSWER
+    assert list(ready._transcripts) == [PROMPT_ID]
+    tool.fail[COMMAND] = "prompt_taken"
+    error = refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID))
+    assert (error.code, error.cause) == ("id_conflict", "prompt_taken")
+    assert engine.audio == [AUDIO]  # the repeat was not transcribed again
+    assert tool.inputs[-1]["text"] == f"{transcribe.LINE}\n\n{TRANSCRIPT}"
     assert ready._transcripts == {}
+    del tool.fail[COMMAND]
     assert ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID) == ANSWER
     assert engine.audio == [AUDIO, AUDIO]
+
+
+def test_a_kept_transcript_serves_for_at_most_its_time(
+    ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool
+) -> None:
+    """A kept transcript is used for `TRANSCRIPT_KEEP_MAX_S` from its transcription (a repeat does not extend it);
+    later it is dropped and the voice message transcribed again."""
+    now = [100.0]
+    ready.monotonic = lambda: now[0]
+    assert ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID) == ANSWER
+    now[0] += orchestrator.TRANSCRIPT_KEEP_MAX_S - 1
+    assert ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID) == ANSWER
+    assert engine.audio == [AUDIO]
+    now[0] += 1
+    assert ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID) == ANSWER
+    assert engine.audio == [AUDIO, AUDIO]
+    assert ready._transcripts[PROMPT_ID][2] == now[0]  # kept anew
+
+
+def test_a_failed_call_of_the_transcription_is_unavailable_and_keeps_nothing(
+    ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool
+) -> None:
+    """`transcribe.UNAVAILABLE` (the unit could not be run or did not start) says nothing about the audio: `503
+    unavailable` with that cause, nothing sent and nothing kept, so the runner's repeat transcribes it again."""
+    engine.fail = transcribe.UNAVAILABLE
+    calls = len(tool.calls)
+    error = refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID))
+    assert (error.code, error.cause) == ("unavailable", transcribe.UNAVAILABLE)
+    assert (ready._transcripts, len(tool.calls)) == ({}, calls)
+    engine.fail = None
+    assert ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID) == ANSWER
+    assert engine.audio == [AUDIO, AUDIO]
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        (OSError("no systemd-run"), ("unavailable", transcribe.UNAVAILABLE)),
+        # systemd-run could not start the unit, or the script failed by itself
+        ((1, b""), ("unavailable", transcribe.UNAVAILABLE)),
+        ((transcribe.EXIT_NO_TRANSCRIPT, b""), ("request_invalid", transcribe.UNTRANSCRIBABLE)),
+        ((transcribe.EXIT_TOO_LONG, b""), ("request_invalid", transcribe.VOICE_TOO_LONG)),
+    ],
+    ids=["oserror", "exit_1", "no_transcript", "too_long"],
+)
+def test_the_unit_s_outcome_reaches_the_route_as_its_refusal(
+    ready: Orchestrator, tool: FakeTool, answer: tuple[int, bytes] | BaseException, expected: tuple[str, str]
+) -> None:
+    """The real `LinuxTranscriber` with the unit's double: a unit that cannot be run or does not start (exit 1) holds
+    the voice message (`unavailable`); the script's own codes settle it (`request_invalid`)."""
+
+    def unit(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        if isinstance(answer, BaseException):
+            raise answer
+        return subprocess.CompletedProcess(argv, answer[0], answer[1], b"")
+
+    ready.transcriber = transcribe.LinuxTranscriber(run_command=unit)
+    error = refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID))
+    assert (error.code, error.cause) == expected
+    assert ready._transcripts == {}
 
 
 def test_a_kept_transcript_is_cut_to_the_prompts_bound(
@@ -184,7 +259,7 @@ def test_a_kept_transcript_is_cut_to_the_prompts_bound(
     engine.transcript = "x" * (transcribe.PROMPT_MAX * 2)
     tool.fail[COMMAND] = "hub_unreachable"
     refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID))
-    digest, kept = ready._transcripts[PROMPT_ID]
+    digest, kept, _kept_at = ready._transcripts[PROMPT_ID]
     assert len(kept) == transcribe.PROMPT_MAX
     assert kept == transcribe.prompt_text(engine.transcript)
     assert digest == hashlib.sha256(AUDIO).hexdigest()
@@ -216,8 +291,8 @@ def test_two_hand_overs_of_one_voice_message_never_run_at_once(
     assert passed == [ANSWER]
     assert len(engine.audio) == 2  # the first one and the other one; the repeat transcribed nothing
     assert ready._voices == set()
-    engine.fail = transcribe.UNTRANSCRIBABLE
-    refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID))
+    engine.fail = transcribe.UNTRANSCRIBABLE  # other audio: the kept transcript of the first one does not serve it
+    refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO + b"other", PROMPT_ID))
     assert ready._voices == set()
 
 
@@ -275,9 +350,16 @@ def test_the_route_over_the_control_socket(
     reply = control_client.request("POST", PATH, BODY)
     assert (reply.status, reply.json()) == (200, ANSWER)
     assert engine.audio == [AUDIO]
+    orch._transcripts.clear()  # as after the repeat's `prompt_taken`: the next hand-over transcribes again
     engine.fail = transcribe.UNTRANSCRIBABLE
     reply = control_client.request("POST", PATH, BODY)
     assert (reply.status, reply.json()) == (400, {"error": "request_invalid", "detail": {"cause": "untranscribable"}})
+    engine.fail = transcribe.UNAVAILABLE
+    reply = control_client.request("POST", PATH, BODY)
+    assert (reply.status, reply.json()) == (
+        503,
+        {"error": "unavailable", "detail": {"cause": "transcriber_unavailable"}},
+    )
     engine.fail = None
     tool.fail[COMMAND] = "hub_unreachable"
     reply = control_client.request("POST", PATH, BODY)
@@ -297,7 +379,7 @@ def test_the_route_over_the_control_socket(
         {"audio": BODY["audio"], "prompt_id": "not-a-uuid"},
     ):
         assert control_client.request("POST", PATH, body).status == 400, body
-    assert len(engine.audio) == 3
+    assert len(engine.audio) == 4
     reply = control_client.request("POST", f"/v1/sessions/{OTHER_ID}/orchestrator/telegram/voice", BODY)
     assert reply.status == 404
 

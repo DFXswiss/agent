@@ -1,27 +1,31 @@
 #!/bin/bash
 # The transcription of a Telegram voice message (ADR-835 section 3; agent_guest/transcribe.py runs it).
 # Runs in a transient systemd unit with a dynamic user, no network, a private /tmp and a bound on the size of every file
-# it writes (LimitFSIZE). stdin: the Ogg audio of the voice message; stdout: the transcript; exit 3: longer than
-# MAX_SECONDS; any other non-zero exit: no transcript. Nothing is logged.
-# Exit 3 is this script's own answer to its two length checks and nothing else's: every child ends with `|| exit 1`
-# (whisper-cli 1.9.6 itself exits 3 when its model is not found or its context cannot be set up), and a length that is
-# no whole number is exit 1, never a comparison that fails into exit 3.
+# it writes (LimitFSIZE). stdin: the Ogg audio of the voice message; stdout: the transcript. Nothing is logged.
+# Exit TOO_LONG (3): longer than MAX_SECONDS. Exit NO_TRANSCRIPT (65, EX_DATAERR): this audio has no transcript - the
+# Ogg reader, the decoder, the WAV reader or the engine failed (whisper-cli 1.9.6 exits 3 itself when it cannot find
+# its model, so no child's code passes through), a length is no whole number, or the engine printed nothing. Any other
+# non-zero exit (the work directory, stdin) is a failure of the call, which agent_guest.transcribe keeps apart from
+# both, as it keeps apart what systemd-run exits itself (1 when the unit does not start).
 set -euo pipefail
 
+readonly TOO_LONG=3 NO_TRANSCRIPT=65
 : "${MAX_SECONDS:?}" "${THREADS:?}" "${ENGINE_DIR:?}" "${OGG_READER:?}"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cat >"$work/voice.oga"
 # The length before anything is decoded: the granule position of the valid last Ogg page (header, length and CRC
 # checked; agent_guest/ogg.py), so a long voice message is refused without writing its decoded audio.
-seconds=$(python3 -I "$OGG_READER" "$work/voice.oga" 2>/dev/null) || exit 1
-[[ $seconds =~ ^[0-9]+$ ]] || exit 1
-[ "$seconds" -le "$MAX_SECONDS" ] || exit 3
-opusdec --quiet --rate 16000 "$work/voice.oga" "$work/voice.wav" 2>/dev/null || exit 1
+seconds=$(python3 -I "$OGG_READER" "$work/voice.oga" 2>/dev/null) || exit "$NO_TRANSCRIPT"
+[[ $seconds =~ ^[0-9]+$ ]] || exit "$NO_TRANSCRIPT"
+[ "$seconds" -le "$MAX_SECONDS" ] || exit "$TOO_LONG"
+opusdec --quiet --rate 16000 "$work/voice.oga" "$work/voice.wav" 2>/dev/null || exit "$NO_TRANSCRIPT"
 # The decoded length again: the granule position is the sender's word; LimitFSIZE bounds the WAV meanwhile.
 seconds=$(python3 -I -c 'import sys, wave; w = wave.open(sys.argv[1]); print(w.getnframes() // w.getframerate())' \
-  "$work/voice.wav" 2>/dev/null) || exit 1
-[[ $seconds =~ ^[0-9]+$ ]] || exit 1
-[ "$seconds" -le "$MAX_SECONDS" ] || exit 3
+  "$work/voice.wav" 2>/dev/null) || exit "$NO_TRANSCRIPT"
+[[ $seconds =~ ^[0-9]+$ ]] || exit "$NO_TRANSCRIPT"
+[ "$seconds" -le "$MAX_SECONDS" ] || exit "$TOO_LONG"
 "$ENGINE_DIR/whisper-cli" -m "$ENGINE_DIR/ggml-small.bin" -l auto -t "$THREADS" -nt -np -f "$work/voice.wav" \
-  2>/dev/null || exit 1
+  >"$work/transcript.txt" 2>/dev/null || exit "$NO_TRANSCRIPT"
+grep -q '[^[:space:]]' "$work/transcript.txt" || exit "$NO_TRANSCRIPT"
+cat "$work/transcript.txt"

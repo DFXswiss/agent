@@ -57,27 +57,28 @@ offers it again):
   outcome nobody can tell - keeps it too, and it is handed over again with the same event ID: the hub refuses a repeat
   (`prompt_taken`, then `accepted`), so the text arrives at most once (but for the residual risk above).
 - **voice** (ADR-835): the same path as a prompt, with three differences. A voice message longer than
-  `media.VOICE_MAX_SECONDS` or larger than Telegram's download bound by its named size gets its fixed text at once
-  ("too long", "too large"). Only a guest with the change `ADR-835` (`VOICE_GUEST`, the route
+  `media.VOICE_MAX_SECONDS` or larger than Telegram's download bound by its named size gets its fixed text at once ("too
+  long", "too large"). Only a guest with the change `ADR-835` (`VOICE_GUEST`, the route
   `.../orchestrator/telegram/voice`) takes it; an older golden keeps it like any prompt. Right before each hand-over the
-  audio is downloaded (`media.fetch`, held in memory for that hand-over only): `FileTooLarge` and Telegram's own
-  refusal of a file that is too big get the "too large" text, any other `400` "not delivered" (Telegram will not give
-  this file - an unknown or expired `file_id`, a path it no longer serves -, so the message cannot reach the
-  orchestrator, and the person can only send it again: exactly what "not delivered" says; no other fixed text names a
-  cause the person could act on), a `401` raises `Revoked`, every other failure keeps the update (nothing was handed
-  over). The guest transcribes it and its tool signs the transcript as the prompt; the guest's `request_invalid` with
-  the cause `untranscribable` or `voice_too_long` (the decoded audio is longer than the bound) gets that fixed text -
-  nothing was sent. The guest's `state_conflict` with the cause `voice_in_progress` (a former hand-over of the same
-  voice message still transcribes) keeps the update with an unknown outcome, neither downloaded nor handed over again
-  for `VOICE_HOLD_S` (the poller waits that long, `voice_wait`), for `VOICE_HOLD_MAX_S` from the first such refusal
-  outside `MAX_HOLDS`, then "may not have arrived" (`_voice_busy`; the waits live in the daemon's memory). An update
-  found `delivering` (the daemon stopped
-  after the hand-over) is handed over again the same way. A kept update gets `MAX_HOLDS` passes, then the fixed "not
-  delivered" text, or "may not have arrived" (`uncertain`) once any hand-over had an unknown outcome. Such an update
-  (`unknown` on its row, also one found `delivering`) is never told "not running" or "not delivered": an ended or not
-  relaying session, `not_orchestrator` and `request_invalid` settle it `uncertain` with "may not have arrived" and
-  nothing else; an account no longer linked settles it `uncertain` with no text (the chat is no longer linked), never
-  counted `refused`.
+  audio is downloaded (`media.fetch`, held in memory for that hand-over only): `FileTooLarge` and Telegram's own refusal
+  of a file that is too big get the "too large" text, any other `400` "not delivered" (Telegram will not give this file
+  - an unknown or expired `file_id`, a path it no longer serves -, so the message cannot reach the orchestrator, and the
+  person can only send it again: exactly what "not delivered" says; no other fixed text names a cause the person could
+  act on), a `401` raises `Revoked`, every other failure keeps the update (nothing was handed over). The guest
+  transcribes it and its tool signs the transcript as the prompt; the guest's `request_invalid` with the cause
+  `untranscribable` or `voice_too_long` (the decoded audio is longer than the bound) gets that fixed text - nothing was
+  sent; its `unavailable` with the cause `transcriber_unavailable` (the transcription's call failed, the audio was not
+  judged) keeps the update without an unknown outcome, for a later hand-over. The guest's `state_conflict` with the
+  cause `voice_in_progress` (a former hand-over of the same voice message still transcribes) keeps the update with an
+  unknown outcome, neither downloaded nor handed over again for `VOICE_HOLD_S` (the poller waits that long,
+  `voice_wait`), for `VOICE_HOLD_MAX_S` from the first such refusal outside `MAX_HOLDS`, then "may not have arrived"
+  (`_voice_busy`; the waits live in the daemon's memory). An update found `delivering` (the daemon stopped after the
+  hand-over) is handed over again the same way. A kept update gets `MAX_HOLDS` passes, then the fixed "not delivered"
+  text, or "may not have arrived" (`uncertain`) once any hand-over had an unknown outcome. Such an update (`unknown` on
+  its row, also one found `delivering`) is never told "not running" or "not delivered": an ended or not relaying
+  session, `not_orchestrator` and `request_invalid` settle it `uncertain` with "may not have arrived" and nothing else;
+  an account no longer linked settles it `uncertain` with no text (the chat is no longer linked), never counted
+  `refused`.
 - the fixed texts go at most once: the update's state is stored first, then the text is sent (`_fixed`). A text that
   fails otherwise is logged and not tried again (a `403` counts a blocked chat; a timeout or a server error may have
   delivered it), and a `401` raises `Revoked` (the poller stops until the record changes). The bot's pause after a
@@ -121,6 +122,10 @@ VOICE, FILES = "voice", "files"
 """A voice message (a prompt whose text the guest transcribes) and a file (not accepted yet; ADR-835)."""
 HANDED = frozenset({PROMPT, VOICE})
 """The verdicts whose update is handed over to the orchestrator."""
+TRANSCRIBER_UNAVAILABLE = "transcriber_unavailable"
+"""`detail.cause` of the guest's `503 unavailable` when the transcription's call failed (the unit could not be run or
+did not start): nothing about the audio is known and nothing was sent, so the update is held - without an unknown
+outcome - and handed over again, as after another `unavailable`, until `MAX_HOLDS`."""
 REFUSED_VOICE = {"untranscribable": texts.UNTRANSCRIBABLE, "voice_too_long": texts.VOICE_TOO_LONG}
 """`detail.cause` of the guest's `request_invalid` for a voice message that is not transcribed (nothing was sent), with
 its fixed text."""
@@ -652,6 +657,8 @@ async def _refused(item: _Item, refused: GuestRefused) -> bool:
         await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, item.prompt_id)
         return True
     if refused.error in KEEP:
+        return await _hold(item)
+    if refused.error == "unavailable" and refused.cause == TRANSCRIBER_UNAVAILABLE:  # the call failed, nothing was sent
         return await _hold(item)
     if refused.error == "request_invalid":  # nothing was sent now, and this text never will be
         return await _final(item, REFUSED_VOICE.get(refused.cause or "", texts.NOT_DELIVERED))

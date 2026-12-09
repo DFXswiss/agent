@@ -104,8 +104,10 @@ against ADR-538 §4a / P7). The options before the owner:
 - A repeat is not transcribed again: the runner hands a voice message over again with the same event ID after an
   outcome it cannot know or a hold. The guest keeps the prompt's text made of the transcript (already cut to the
   prompt's 65,536 characters) in the control process's memory for that event ID and the same audio (SHA-256), at most
-  8 (`orchestrator.TRANSCRIPTS_MAX`, the oldest dropped first), and drops it once the prompt went out or never will
-  (`id_conflict`, `request_invalid`); a restart of the control process forgets it. One hand-over of an event ID runs
+  8 (`orchestrator.TRANSCRIPTS_MAX`, the oldest dropped first) and for at most 30 minutes
+  (`orchestrator.TRANSCRIPT_KEEP_MAX_S`). It keeps it also after the prompt went out, since that answer may be the one
+  the runner lost: the repeat sends the kept text, the hub answers `prompt_taken`, and only then (`id_conflict`), or
+  after `request_invalid`, is it dropped; a restart of the control process forgets it. One hand-over of an event ID runs
   at a time: a repeat while it runs is `409 state_conflict` with the cause `voice_in_progress`, which the runner keeps
   for a later pass, so two transcriptions of one voice message never run at once. The runner then waits 30 s
   (`inbound.VOICE_HOLD_S`) before it downloads and hands the voice message over again, not the 5 s of every other
@@ -114,17 +116,25 @@ against ADR-538 §4a / P7). The options before the owner:
   "may not have arrived": the former hand-over may still send the prompt. The transcript is not kept in the runner
   store: the runner tables hold IDs, offsets, states and counters only, never a text (ADR-706 §5, §9), and keeping
   transcripts at rest on the runner device would widen the E-62 deviation.
-- Exit 3 of the transcription script means "longer than 10 minutes" and nothing else: whisper-cli 1.9.6 itself exits
-  3 when it cannot find its model or set up its context, so the script ends every child with exit 1 on failure and
-  checks that each length is a whole number before it compares it.
+- The script has two exit codes of its own: 3 means "longer than 10 minutes" and nothing else, 65 (`EX_DATAERR`)
+  means "this audio has no transcript" - the Ogg reader, the decoder, the WAV reader or the engine failed (whisper-cli
+  1.9.6 itself exits 3 when it cannot find its model or set up its context, so every child ends with 65, never with
+  its own code), a length is no whole number, or the engine printed nothing. Neither is 1, which `systemd-run` exits
+  itself when it cannot start the unit, or 255, a unit that ended abnormally. The guest reads the unit's output capped
+  at 512 KiB (`transcribe.run_capped`): the rest is read and dropped.
 - Model and cost, measured on the build's architecture (aarch64, 4 vCPU, 2 threads, synthetic German and English
   speech): `small` transcribes at about a third of real time (61 s of German in 20 s, 48 s of English in 19 s; so 10
   minutes in about 200 s) with about 800 MB of memory; `base` was three times faster but its German was not usable.
   The image grows by the model (487.6 MB) and the engine (2.8 MB) plus `opus-tools` and `libgomp1`.
-- No transcript (the decoder refuses the audio, the engine fails or runs out of time, the output is empty or names only
-  silence) is the guest's `400 request_invalid` with the cause `untranscribable`, and the chat gets the fixed text that
-  the voice message could not be transcribed; audio longer than 10 minutes after decoding is the cause
-  `voice_too_long` with its fixed text. Nothing was sent in either case.
+- No transcript from this audio (the script's exit 65, or output that names only silence) is the guest's `400
+  request_invalid` with the cause `untranscribable`, and the chat gets the fixed text that the voice message could not
+  be transcribed; audio longer than 10 minutes is the cause `voice_too_long` with its fixed text. Nothing was sent in
+  either case. Running out of time is final as well (`untranscribable`): the guest's own wait of 450 s ran out, or the
+  unit ran its 420 s (`RuntimeMaxSec`) - the same audio would run out of time again.
+- A failed call is not a verdict on the audio: `systemd-run` could not be run, the unit did not start, or it ended
+  with any other status. The guest answers `503 unavailable` with the cause `transcriber_unavailable` and keeps
+  nothing; the runner holds the update without an unknown outcome (nothing was sent) and hands it over again, as after
+  another `unavailable`, until its 60 passes end with "not delivered".
 - Residual risk, stated: Whisper may write a word for pure silence (measured: 5 s of silence gave "you"); such a
   prompt reaches the orchestrator with the fixed first line that it is an automatic transcript.
 

@@ -8,7 +8,9 @@ from __future__ import annotations
 import os
 import struct
 import subprocess
+import sys
 import wave
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -80,26 +82,81 @@ def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
     # the bound of a file holds the largest audio and the WAV of the longest voice message (16 kHz, 16 bit, mono)
     needed = max(transcribe.MAX_AUDIO_BYTES, 44 + transcribe.MAX_SECONDS * 16000 * 2)
     assert needed <= transcribe.FILE_SIZE_MAX
-    assert kwargs["input"] == AUDIO
-    assert kwargs["timeout"] == transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS
-    assert kwargs["env"] == transcribe.SYSTEM_ENV
-    assert kwargs["capture_output"] is True
-    assert kwargs["check"] is False
+    assert kwargs == {
+        "input": AUDIO,
+        "timeout": transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS,
+        "env": transcribe.SYSTEM_ENV,
+        "limit": transcribe.MAX_OUTPUT_BYTES,  # the unit's output is read capped (`run_capped`)
+    }
+    assert LinuxTranscriber().run_command is transcribe.run_capped
 
 
 @pytest.mark.parametrize(
     ("answer", "code"),
     [
-        ((3, b""), transcribe.VOICE_TOO_LONG),
-        ((1, b"partial"), transcribe.UNTRANSCRIBABLE),
+        # the audio: settled with its fixed text
+        ((transcribe.EXIT_TOO_LONG, b""), transcribe.VOICE_TOO_LONG),
+        ((transcribe.EXIT_NO_TRANSCRIPT, b""), transcribe.UNTRANSCRIBABLE),
         ((0, b""), transcribe.UNTRANSCRIBABLE),
         ((0, b"[BLANK_AUDIO]\n \n"), transcribe.UNTRANSCRIBABLE),
-        (subprocess.TimeoutExpired(["systemd-run"], 450), transcribe.UNTRANSCRIBABLE),
-        (OSError("no systemd-run"), transcribe.UNTRANSCRIBABLE),
+        (subprocess.TimeoutExpired(["systemd-run"], 450), transcribe.UNTRANSCRIBABLE),  # final: it would run out again
+        # the call: the voice message is held and handed over again
+        ((1, b"partial"), transcribe.UNAVAILABLE),  # systemd-run could not start the unit, or the script failed
+        ((255, b""), transcribe.UNAVAILABLE),  # a unit that ended abnormally before its time ran out
+        ((2, b""), transcribe.UNAVAILABLE),
+        (OSError("no systemd-run"), transcribe.UNAVAILABLE),
+        (subprocess.SubprocessError("broken"), transcribe.UNAVAILABLE),
+    ],
+    ids=[
+        "too_long", "no_transcript", "empty", "silence", "timeout",
+        "exit_1", "exit_255", "exit_2", "oserror", "subprocess_error",
+    ],
+)  # fmt: skip
+def test_the_audio_and_the_call_fail_apart(answer: tuple[int, bytes] | BaseException, code: str) -> None:
+    assert failed(LinuxTranscriber(run_command=Runs(answer))) == code
+
+
+@pytest.mark.parametrize(
+    ("ran", "code"),
+    [
+        (transcribe.TIMEOUT_SECONDS, transcribe.UNTRANSCRIBABLE),
+        (transcribe.TIMEOUT_SECONDS - 1, transcribe.UNAVAILABLE),
     ],
 )
-def test_every_failure_is_one_of_two_codes(answer: tuple[int, bytes] | BaseException, code: str) -> None:
-    assert failed(LinuxTranscriber(run_command=Runs(answer))) == code
+def test_a_unit_that_ran_its_whole_time_is_final(ran: float, code: str) -> None:
+    """`RuntimeMaxSec` ended the unit (it ran `TIMEOUT_SECONDS`): as final as the call's own timeout, whatever status
+    systemd-run reports; one second less is a failed call."""
+    now = [50.0]
+
+    def unit(argv: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        now[0] += ran
+        return subprocess.CompletedProcess(argv, 1, b"", b"")
+
+    assert failed(LinuxTranscriber(run_command=unit, clock=lambda: now[0])) == code
+
+
+# -- the capped read of the unit's output --------------------------------------------------------------------------
+
+
+def test_run_capped_keeps_at_most_the_limit_and_reads_the_rest() -> None:
+    """A process that writes far more than the limit: only the limit is kept, and the process is not blocked by a full
+    pipe (it ends with its own status); stderr is dropped; stdin reaches it in full."""
+    writer = "import sys; sys.stderr.write('noise'); sys.stdout.write('a' * 300000); sys.exit(7)"
+    done = transcribe.run_capped(
+        [sys.executable, "-I", "-c", writer], input=b"", timeout=30, env=transcribe.SYSTEM_ENV, limit=1000
+    )
+    assert (done.returncode, done.stdout, done.stderr) == (7, b"a" * 1000, b"")
+    data = b"x" * 200_000
+    echoed = transcribe.run_capped(["cat"], input=data, timeout=30, env=transcribe.SYSTEM_ENV, limit=len(data) + 1)
+    assert (echoed.returncode, echoed.stdout) == (0, data)
+
+
+def test_run_capped_ends_a_process_that_outlives_its_time_and_tolerates_unread_input() -> None:
+    with pytest.raises(subprocess.TimeoutExpired):
+        transcribe.run_capped(["sleep", "30"], input=b"", timeout=0.2, env=transcribe.SYSTEM_ENV, limit=10)
+    # a process that reads none of its stdin: the closed pipe is no failure of the call
+    done = transcribe.run_capped(["true"], input=b"z" * 4_000_000, timeout=30, env=transcribe.SYSTEM_ENV, limit=10)
+    assert (done.returncode, done.stdout) == (0, b"")
 
 
 @pytest.mark.parametrize("audio", [b"", b"\0" * (transcribe.MAX_AUDIO_BYTES + 1)])
@@ -140,11 +197,21 @@ def _wav(path: Path, seconds: int) -> None:
         found.writeframes(b"\0\0" * 16000 * seconds)
 
 
+SAYS = 'echo " spoken words"\necho "args: $*"'
+"""The engine double's output: a spoken line and its arguments."""
+
+
 def _stubs(
-    tmp_path: Path, seconds: int, *, decoder_fails: bool = False, decoder_exit: int = 1, engine_exit: int = 0
+    tmp_path: Path,
+    seconds: int,
+    *,
+    decoder_fails: bool = False,
+    decoder_exit: int = 1,
+    engine_exit: int = 0,
+    says: str = SAYS,
 ) -> dict[str, str]:
-    """A `opusdec` that writes a WAV of `seconds` (or fails with `decoder_exit`) and an engine that prints its
-    arguments and exits `engine_exit` (whisper-cli 1.9.6 exits 3 itself for a missing model or a failed context)."""
+    """A `opusdec` that writes a WAV of `seconds` (or fails with `decoder_exit`) and an engine that runs `says` and
+    exits `engine_exit` (whisper-cli 1.9.6 exits 3 itself for a missing model or a failed context)."""
     bin_dir, engine = tmp_path / "bin", tmp_path / "engine"
     bin_dir.mkdir()
     engine.mkdir()
@@ -152,7 +219,7 @@ def _stubs(
     _wav(source, seconds)
     decoder = f"exit {decoder_exit}" if decoder_fails else f'touch "{tmp_path}/decoded"; cp "{source}" "$5"'
     (bin_dir / "opusdec").write_text(f'#!/bin/bash\n[ "$1 $2 $3" = "--quiet --rate 16000" ] || exit 9\n{decoder}\n')
-    (engine / "whisper-cli").write_text(f'#!/bin/bash\necho " spoken words"\necho "args: $*"\nexit {engine_exit}\n')
+    (engine / "whisper-cli").write_text(f"#!/bin/bash\n{says}\nexit {engine_exit}\n")
     for path in (bin_dir / "opusdec", engine / "whisper-cli"):
         path.chmod(0o755)
     return {
@@ -173,6 +240,25 @@ def ogg(seconds: int, *, granule: int | None = None) -> bytes:
 def _script(env: dict[str, str], audio: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
     data = ogg(10) if audio is None else audio
     return subprocess.run(["bash", str(SCRIPT)], input=data, capture_output=True, check=False, env=env, timeout=30)
+
+
+def _unit(env: dict[str, str]) -> Callable[..., subprocess.CompletedProcess[bytes]]:
+    """The unit's double for `LinuxTranscriber`: the image's script itself, run with the stubs' environment."""
+
+    def unit(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        assert argv[-1] == transcribe.SCRIPT
+        return transcribe.run_capped(
+            ["bash", str(SCRIPT)], input=kwargs["input"], timeout=30, env=env, limit=kwargs["limit"]
+        )
+
+    return unit
+
+
+def test_the_script_names_the_exit_codes_of_the_guest() -> None:
+    assert f"readonly TOO_LONG={transcribe.EXIT_TOO_LONG} NO_TRANSCRIPT={transcribe.EXIT_NO_TRANSCRIPT}\n" in (
+        SCRIPT.read_text(encoding="utf-8")
+    )
+    assert transcribe.EXIT_NO_TRANSCRIPT not in (0, 1, transcribe.EXIT_TOO_LONG, 255)  # none of systemd-run's own
 
 
 def test_the_script_decodes_checks_the_length_and_runs_the_engine(tmp_path: Path) -> None:
@@ -216,38 +302,50 @@ def test_a_negative_granule_position_counts_as_no_length(tmp_path: Path) -> None
 @pytest.mark.parametrize("audio", [b"no ogg at all", b"\x00" * 30 + b"OggS\x00\x00\x01"], ids=["no_page", "cut_page"])
 def test_audio_without_a_readable_ogg_page_is_refused_before_decoding(tmp_path: Path, audio: bytes) -> None:
     done = _script(_stubs(tmp_path, 1), audio)
-    assert done.returncode not in (0, transcribe.EXIT_TOO_LONG)
-    assert done.stdout == b""
+    assert (done.returncode, done.stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
     assert not (tmp_path / "decoded").exists()
 
 
 def test_the_script_fails_when_the_decoder_refuses_the_audio(tmp_path: Path) -> None:
     done = _script(_stubs(tmp_path, 1, decoder_fails=True))
-    assert done.returncode not in (0, transcribe.EXIT_TOO_LONG)
-    assert done.stdout == b""
+    assert (done.returncode, done.stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
 
 
 @pytest.mark.parametrize("code", [1, 3, 9])
 def test_an_engine_that_fails_is_untranscribable_also_with_exit_3(tmp_path: Path, code: int) -> None:
-    """whisper-cli 1.9.6 exits 3 itself for a model it cannot find or a context it cannot set up: the script answers 1
-    for every failure of the engine, so only its own length checks are `VOICE_TOO_LONG` - run end to end through
-    `LinuxTranscriber`, with the unit replaced by the script itself."""
+    """whisper-cli 1.9.6 exits 3 itself for a model it cannot find or a context it cannot set up: the script answers
+    `EXIT_NO_TRANSCRIPT` for every failure of the engine and passes none of its output on, so only its own length checks
+    are `VOICE_TOO_LONG` - run end to end through `LinuxTranscriber`, with the unit replaced by the script itself."""
     env = _stubs(tmp_path, 10, engine_exit=code)
-    done = _script(env)
-    assert (done.returncode, done.stdout.startswith(b" spoken words")) == (1, True)
+    assert (_script(env).returncode, _script(env).stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
+    assert failed(LinuxTranscriber(run_command=_unit(env)), ogg(10)) == transcribe.UNTRANSCRIBABLE
 
-    def unit(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
-        assert argv[-1] == transcribe.SCRIPT
-        return subprocess.run(
-            ["bash", str(SCRIPT)], input=kwargs["input"], capture_output=True, check=False, env=env, timeout=30
-        )
 
-    assert failed(LinuxTranscriber(run_command=unit), ogg(10)) == transcribe.UNTRANSCRIBABLE
+@pytest.mark.parametrize("says", ["true", "echo", 'printf " \\n\\t\\n"'], ids=["nothing", "empty_line", "blanks"])
+def test_an_engine_that_prints_nothing_is_no_transcript(tmp_path: Path, says: str) -> None:
+    env = _stubs(tmp_path, 10, says=says)
+    assert (_script(env).returncode, _script(env).stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
+    assert failed(LinuxTranscriber(run_command=_unit(env)), ogg(10)) == transcribe.UNTRANSCRIBABLE
+
+
+def test_a_script_that_fails_by_itself_is_a_failed_call(tmp_path: Path) -> None:
+    """A failure that is none of the audio's - here the work directory cannot be made - ends the script with another
+    status (1), which `LinuxTranscriber` takes for a failed call: the guest answers `unavailable` and the runner holds
+    the voice message."""
+    env = _stubs(tmp_path, 10)
+    env["TMPDIR"] = str(tmp_path / "missing")
+    assert _script(env).returncode == 1
+    assert failed(LinuxTranscriber(run_command=_unit(env)), ogg(10)) == transcribe.UNAVAILABLE
+
+
+def test_the_script_s_transcript_reaches_the_guest_through_the_capped_read(tmp_path: Path) -> None:
+    env = _stubs(tmp_path, 10)
+    assert LinuxTranscriber(run_command=_unit(env)).transcribe(ogg(10)).startswith("spoken words\nargs: -m ")
 
 
 def test_a_decoder_that_exits_3_is_no_length_refusal(tmp_path: Path) -> None:
     done = _script(_stubs(tmp_path, 1, decoder_fails=True, decoder_exit=3))
-    assert (done.returncode, done.stdout) == (1, b"")
+    assert (done.returncode, done.stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
 
 
 @pytest.mark.parametrize(
@@ -257,22 +355,22 @@ def test_a_decoder_that_exits_3_is_no_length_refusal(tmp_path: Path) -> None:
 )
 def test_a_length_that_is_no_whole_number_is_no_length_refusal(tmp_path: Path, reader: str) -> None:
     """The Ogg reader's answer is checked to be digits before it is compared: anything else - or the reader's own exit
-    3 - is exit 1, never a failed comparison that reads as "too long"."""
+    3 - is `EXIT_NO_TRANSCRIPT`, never a failed comparison that reads as "too long"."""
     env = _stubs(tmp_path, 1)
     script = tmp_path / "reader.py"
     script.write_text(reader + "\n")
     env["OGG_READER"] = str(script)
     done = _script(env)
-    assert (done.returncode, done.stdout) == (1, b"")
+    assert (done.returncode, done.stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
     assert not (tmp_path / "decoded").exists()
 
 
 def test_a_decoded_length_that_cannot_be_read_is_no_length_refusal(tmp_path: Path) -> None:
-    """A decoder that writes no WAV the script can read: exit 1, the engine never runs."""
+    """A decoder that writes no WAV the script can read: `EXIT_NO_TRANSCRIPT`, the engine never runs."""
     env = _stubs(tmp_path, 1)
     (tmp_path / "bin" / "opusdec").write_text('#!/bin/bash\necho "not a wav" > "$5"\n')
     done = _script(env)
-    assert (done.returncode, done.stdout) == (1, b"")
+    assert (done.returncode, done.stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
 
 
 def test_the_script_is_where_the_image_installs_it() -> None:

@@ -47,7 +47,9 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   session is mirrored to every linked chat. There is no second session, no second task and no separate history: the
   web chat shows the Telegram prompts (marked "via Telegram") and the answers, Telegram shows the answers to web
   prompts as well.
-- Text only in both directions (step 1): a voice message, a file, a photo, a sticker, a location, an edit of an earlier
+- Text only in both directions (step 1; voice messages and files are handled by
+  [ADR-835](835-telegram-voice-messages-and-files.md) since step 2): a voice message, a file, a photo, a sticker, a
+  location, an edit of an earlier
   message, a forwarded message (`forward_origin`: its text was written by another person) or any other message of a
   linked account in its private chat gets one fixed text that only text the user writes is understood (English and
   German) and becomes no prompt; every other sender is refused silently (§6). The orchestrator writes only text; tool

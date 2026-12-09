@@ -116,6 +116,10 @@ TRANSCRIPTS_MAX = 8
 """The most transcripts the control process keeps for a repeat of their voice message (``telegram_voice``): the runner
 hands over one update at a time per owner, so a few cover every voice message still waiting; each is kept as the
 prompt's text, already cut to ``transcribe.PROMPT_MAX`` (64 Ki characters), so at most that many characters each."""
+TRANSCRIPT_KEEP_MAX_S = 1800.0
+"""How long a kept transcript is used for a repeat of its voice message (``telegram_voice``): the runner hands a voice
+message over again within its holds (60 passes of 5 s, or the voice hold of up to the guest link's voice timeout and
+30 s more), far inside this; an older one is dropped, so a transcript never outlives the repeats it is kept for."""
 VOICE_IN_PROGRESS = "voice_in_progress"
 """``detail.cause`` of the ``state_conflict`` for a voice message whose hand-over runs already (``telegram_voice``)."""
 SETTLING_REFUSALS = frozenset({"id_conflict", "request_invalid"})
@@ -388,9 +392,10 @@ class Orchestrator:
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False)
     _voices: set[str] = field(default_factory=set, init=False)
     """The ``prompt_id`` of every voice message being handed over now (``telegram_voice``)."""
-    _transcripts: dict[str, tuple[str, str]] = field(default_factory=dict, init=False)
-    """The kept transcripts by ``prompt_id``: the SHA-256 of their audio and the prompt's text made of the transcript
-    (``transcribe.prompt_text``, at most ``transcribe.PROMPT_MAX`` characters; ``telegram_voice``)."""
+    _transcripts: dict[str, tuple[str, str, float]] = field(default_factory=dict, init=False)
+    """The kept transcripts by ``prompt_id``: the SHA-256 of their audio, the prompt's text made of the transcript
+    (``transcribe.prompt_text``, at most ``transcribe.PROMPT_MAX`` characters) and when it was kept (``monotonic``;
+    ``telegram_voice``)."""
     _reloading: set[str] = field(default_factory=set, init=False)
 
     # -- record -----------------------------------------------------------------------------------------------
@@ -562,16 +567,20 @@ class Orchestrator:
 
     def telegram_voice(self, session_id: str, audio: bytes, prompt_id: str) -> dict[str, Any]:
         """A voice message: its transcript (``transcribe``, outside the lock: it takes minutes) as the prompt's text
-        after the fixed first line (``transcribe.prompt_text``), signed as a text is (module docstring). No transcript
-        is ``request_invalid`` with the cause ``untranscribable`` or ``voice_too_long``: nothing was sent. The session
-        is checked before the transcription (nothing is transcribed for a session that cannot take it) and again
-        after it (it may have ended meanwhile).
+        after the fixed first line (``transcribe.prompt_text``), signed as a text is (module docstring). Audio without
+        a transcript is ``request_invalid`` with the cause ``untranscribable`` or ``voice_too_long``: nothing was sent,
+        and the runner answers the chat. A transcription whose call failed (``transcribe.UNAVAILABLE``: the unit could
+        not be run or did not start) is ``unavailable`` with that cause and keeps nothing: nothing is known about the
+        audio, and the runner hands it over again later. The session is checked before the transcription (nothing is
+        transcribed for a session that cannot take it) and again after it (it may have ended meanwhile).
 
         The runner hands a voice message over again with the same ``prompt_id`` after an outcome it cannot know (a
         lost answer, a hold): the transcript is kept in this process's memory (``_transcripts``, never on a disk, at
-        most ``TRANSCRIPTS_MAX``, the oldest dropped first) for that ``prompt_id`` and the same audio, so such a repeat
-        is not transcribed again. It is dropped once the prompt went out or will never go (``id_conflict``,
-        ``request_invalid``); a restart of the control process forgets it.
+        most ``TRANSCRIPTS_MAX``, the oldest dropped first, each used for at most ``TRANSCRIPT_KEEP_MAX_S``) for that
+        ``prompt_id`` and the same audio, so such a repeat is not transcribed again - also after the prompt went out,
+        whose answer may be the one that got lost: its repeat sends the kept text, the hub answers ``prompt_taken``
+        (``id_conflict``) and only then is it dropped, as after ``request_invalid``; a restart of the control process
+        forgets it.
 
         One hand-over of a ``prompt_id`` at a time: while one runs (a repeat the runner sent after it gave up waiting),
         another is ``state_conflict`` with the cause ``voice_in_progress`` - the runner keeps the update and hands it
@@ -591,33 +600,41 @@ class Orchestrator:
     def _telegram_voice(self, session_id: str, audio: bytes, prompt_id: str) -> dict[str, Any]:
         """`telegram_voice` while it holds its ``prompt_id``."""
         digest = hashlib.sha256(audio).hexdigest()
-        with self._lock:
-            kept = self._transcripts.get(prompt_id)
-        if kept is not None and kept[0] == digest:
-            text = kept[1]
-        else:
+        text = self._kept_transcript(prompt_id, digest)
+        if text is None:
             transcriber = self.transcriber if self.transcriber is not None else transcribe.LinuxTranscriber()
             try:
                 transcript = transcriber.transcribe(audio)
             except transcribe.TranscribeFailed as failed:
-                raise OrchestratorError("request_invalid", failed.code) from None
+                error = "unavailable" if failed.code == transcribe.UNAVAILABLE else "request_invalid"
+                raise OrchestratorError(error, failed.code) from None
             # kept as the prompt's text, cut to the prompt's bound, so a kept entry is never larger than a prompt
             text = transcribe.prompt_text(transcript)
             self._keep_transcript(prompt_id, digest, text)
         task_id = self._telegram_task(session_id)
         try:
-            answer = self._telegram_prompt(session_id, task_id, text, prompt_id, TELEGRAM_VOICE_ANSWER)
+            return self._telegram_prompt(session_id, task_id, text, prompt_id, TELEGRAM_VOICE_ANSWER)
         except OrchestratorError as error:
             if error.code in SETTLING_REFUSALS:
                 self._drop_transcript(prompt_id)
             raise
-        self._drop_transcript(prompt_id)
-        return answer
+
+    def _kept_transcript(self, prompt_id: str, digest: str) -> str | None:
+        """The kept prompt's text of ``prompt_id`` for the same audio, while ``TRANSCRIPT_KEEP_MAX_S`` holds (an older
+        one is dropped)."""
+        with self._lock:
+            kept = self._transcripts.get(prompt_id)
+            if kept is None:
+                return None
+            if self.monotonic() - kept[2] >= TRANSCRIPT_KEEP_MAX_S:
+                del self._transcripts[prompt_id]
+                return None
+            return kept[1] if kept[0] == digest else None
 
     def _keep_transcript(self, prompt_id: str, digest: str, transcript: str) -> None:
         with self._lock:
             self._transcripts.pop(prompt_id, None)
-            self._transcripts[prompt_id] = (digest, transcript)
+            self._transcripts[prompt_id] = (digest, transcript, self.monotonic())
             while len(self._transcripts) > TRANSCRIPTS_MAX:
                 del self._transcripts[next(iter(self._transcripts))]
 

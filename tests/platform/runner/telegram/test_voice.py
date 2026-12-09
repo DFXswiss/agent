@@ -234,6 +234,32 @@ def test_a_voice_message_the_guest_did_not_transcribe_gets_its_text(
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_failed_call_of_the_transcription_holds_the_voice_message(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guest's `503 unavailable` with the cause `transcriber_unavailable` (its unit could not be run, did not start,
+    or the script failed by itself): nothing was sent and nothing about the audio is known, so the update is held -
+    without an unknown outcome and without a text - and handed over again at the next pass."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        failed = GuestRefused("orchestrator", 503, "unavailable", cause=inbound.TRANSCRIBER_UNAVAILABLE)
+        delivery.env.failures = [failed]
+        rig.bot.updates = [voice(1)]
+        assert await poll(rig) == bridge.HOLD_S
+        found = await rig.rows("SELECT state, attempts, unknown FROM runner.telegram_update WHERE update_id = 1")
+        assert found == [(store.HELD, 1, False)]
+        assert rig.bot.sent == []
+        assert await poll(rig) == 0.0
+        assert (await updates(rig))[1][0] == store.ACCEPTED
+        assert len(delivery.env.voices) == 2
+        assert rig.bot.sent == []
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_an_unknown_outcome_hands_the_same_voice_message_over_again(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -432,6 +458,8 @@ def test_the_bounds_of_runner_and_guest_are_equal() -> None:
     assert transcribe.TIMEOUT_SECONDS == guestlink.TRANSCRIBE_TIMEOUT_S
     assert transcribe.PROMPT_MAX == tasks.PROMPT_MAX
     assert transcribe.GRACE_SECONDS == guestlink.TRANSCRIBE_GRACE_S
+    assert transcribe.UNAVAILABLE == inbound.TRANSCRIBER_UNAVAILABLE  # the cause the runner holds the update for
+    assert set(inbound.REFUSED_VOICE) == {transcribe.UNTRANSCRIBABLE, transcribe.VOICE_TOO_LONG}
     # the runner waits for the guest's worst case - the transcription with its grace, then the tool's run - and the
     # margin of the guest's answer: it never gives up on a guest that is still within its own bounds
     worst = transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS + guest_orchestrator.TOOL_TIMEOUT_SECONDS

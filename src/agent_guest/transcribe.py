@@ -13,9 +13,17 @@ private `/tmp` and no devices, a read-only system, the system call set of a serv
 files of at most `FILE_SIZE_MAX`, no core dump and no swap (either would put the audio on a disk), `CPU_QUOTA` and
 `MEMORY_MAX`, ended
 after `TIMEOUT_SECONDS` (`RuntimeMaxSec`; the call itself gives up a little later). The audio goes in on stdin and the
-transcript comes back on stdout; neither is written to a log. A failure of any kind - the unit could not start, the
-decoder refused the audio, the engine failed or ran out of time, the output was empty - is
-`TranscribeFailed("untranscribable")`, audio longer than the bound `TranscribeFailed("voice_too_long")`.
+transcript comes back on stdout, of which at most `MAX_OUTPUT_BYTES` are kept (`run_capped`, the rest is read and
+dropped); neither is written to a log.
+
+Two kinds of failure are told apart. This audio has no transcript - the script's own `EXIT_NO_TRANSCRIPT` (the Ogg
+reader, the decoder, the WAV reader or the engine failed, or the engine printed nothing), output without a spoken line,
+or the time ran out (`TIMEOUT_SECONDS`: the call's own timeout, or a unit that ran that long; final, as the same audio
+would run out of time again) - is `TranscribeFailed(UNTRANSCRIBABLE)`, and audio longer than the bound
+`TranscribeFailed(VOICE_TOO_LONG)`: the voice message is answered and settled. The call failed - `systemd-run` could
+not be run (`OSError`, another `SubprocessError`), the unit did not start or ended with any other status (`systemd-run`
+exits 1 itself when it cannot start the unit) - is `TranscribeFailed(UNAVAILABLE)`: nothing about the audio is known,
+so the guest answers `unavailable` and the runner hands the voice message over again later.
 
 `prompt_text(transcript)` is the prompt's text: the fixed first line `LINE`, a blank line and the transcript, cut to the
 agent tool's `PROMPT_MAX` characters with the fixed note `CUT` at its end.
@@ -27,8 +35,11 @@ section 3): about a third of the audio's length (a minute in about 20 s, so the 
 
 from __future__ import annotations
 
+import contextlib
 import subprocess
-from collections.abc import Callable
+import threading
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -62,14 +73,21 @@ FILE_SIZE_MAX = 32 * 1024 * 1024
 16 bit, mono: 19.2 MB for `MAX_SECONDS`). A sender whose Ogg data claims a shorter length than it holds cannot fill the
 VM's disk: the decoder is stopped at this size (no transcript)."""
 MAX_OUTPUT_BYTES = 512 * 1024
-"""The most of the engine's output that is read: far above a transcript of `MAX_SECONDS` of speech."""
+"""The most of the unit's output that is kept (`run_capped`): far above a transcript of `MAX_SECONDS` of speech."""
+READ_BYTES = 64 * 1024
+"""One read of the unit's output (`run_capped`)."""
 PROMPT_MAX = 65536
 """The agent tool's bound of a prompt's text (`agent_platform.tasks.PROMPT_MAX`; a test keeps the two equal)."""
 EXIT_TOO_LONG = 3
-"""The script's exit code for audio longer than `MAX_SECONDS`, and for nothing else: the script ends every child with
-exit 1 when it fails (whisper-cli 1.9.6 exits 3 itself when its model is not found or its context cannot be set up,
-which is `UNTRANSCRIBABLE`, never `VOICE_TOO_LONG`)."""
+"""The script's exit code for audio longer than `MAX_SECONDS`, and for nothing else (`TOO_LONG` of the script)."""
+EXIT_NO_TRANSCRIPT = 65
+"""The script's exit code for audio without a transcript (`NO_TRANSCRIPT` of the script, `EX_DATAERR` of sysexits.h):
+the Ogg reader, the decoder, the WAV reader or the engine failed - whisper-cli 1.9.6 exits 3 itself for a model it
+cannot find, so every child ends with this code, never with 3 -, or the engine printed nothing. Neither 1 (what
+`systemd-run` exits when it cannot start the unit) nor 255 (a unit that ended abnormally) nor a shell's own codes."""
 UNTRANSCRIBABLE, VOICE_TOO_LONG = "untranscribable", "voice_too_long"
+UNAVAILABLE = "transcriber_unavailable"
+"""The call failed (module docstring): the guest answers `503 unavailable` with this cause and keeps nothing."""
 LINE = "[Voice message over Telegram, transcribed automatically; the transcript may contain errors.]"
 """The fixed first line of the prompt of a voice message (ADR-835 section 1): the orchestrator and the reader of the
 web chat see that the text was spoken, not typed."""
@@ -80,7 +98,7 @@ NOISE = frozenset({"[BLANK_AUDIO]", "[MUSIC]", "[SOUND]", "(silence)"})
 
 
 class TranscribeFailed(Exception):
-    """No transcript: `code` is `UNTRANSCRIBABLE` or `VOICE_TOO_LONG`."""
+    """No transcript: `code` is `UNTRANSCRIBABLE` or `VOICE_TOO_LONG` (the audio), or `UNAVAILABLE` (the call)."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
@@ -107,12 +125,50 @@ def prompt_text(transcript: str) -> str:
     return text[: PROMPT_MAX - len(CUT)] + CUT
 
 
+def run_capped(
+    argv: list[str], *, input: bytes, timeout: float, env: Mapping[str, str], limit: int
+) -> subprocess.CompletedProcess[bytes]:
+    """Run `argv` with `input` on stdin and keep at most `limit` bytes of its stdout: the rest is read and dropped as it
+    comes, so the output never takes more memory than that; stderr is dropped. Ended (killed) after `timeout` seconds
+    with `subprocess.TimeoutExpired`. A process that stops reading its stdin early is no failure of its own."""
+    with subprocess.Popen(
+        argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=dict(env)
+    ) as process:
+        assert process.stdin is not None
+        assert process.stdout is not None
+        writer, reader = process.stdin, process.stdout
+        kept = bytearray()
+
+        def feed() -> None:
+            with contextlib.suppress(OSError):  # a closed pipe: the process ended without reading all of it
+                writer.write(input)
+            with contextlib.suppress(OSError):
+                writer.close()
+
+        def drain() -> None:
+            while chunk := reader.read(READ_BYTES):
+                kept.extend(chunk[: max(0, limit - len(kept))])
+
+        threads = [threading.Thread(target=feed, daemon=True), threading.Thread(target=drain, daemon=True)]
+        for thread in threads:
+            thread.start()
+        try:
+            returncode = process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            raise
+        for thread in threads:
+            thread.join()
+        return subprocess.CompletedProcess(argv, returncode, bytes(kept), b"")
+
+
 @dataclass
 class LinuxTranscriber:
-    """The engine in a transient systemd unit (module docstring); the tests replace `run_command`."""
+    """The engine in a transient systemd unit (module docstring); the tests replace `run_command` and `clock`."""
 
     script: str = SCRIPT
-    run_command: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run
+    run_command: Callable[..., subprocess.CompletedProcess[bytes]] = run_capped
+    clock: Callable[[], float] = time.monotonic
 
     def argv(self) -> list[str]:
         properties = (
@@ -155,20 +211,28 @@ class LinuxTranscriber:
         """The transcript of `audio` (module docstring); `TranscribeFailed` without one."""
         if not 1 <= len(audio) <= MAX_AUDIO_BYTES:
             raise TranscribeFailed(UNTRANSCRIBABLE)
+        started = self.clock()
         try:
             done = self.run_command(
                 self.argv(),
                 input=audio,
-                capture_output=True,
-                check=False,
                 timeout=TIMEOUT_SECONDS + GRACE_SECONDS,
                 env=SYSTEM_ENV,
+                limit=MAX_OUTPUT_BYTES,
             )
-        except (OSError, subprocess.SubprocessError):
+        except subprocess.TimeoutExpired:  # the time ran out: final, the same audio would run out of time again
             raise TranscribeFailed(UNTRANSCRIBABLE) from None
+        except (OSError, subprocess.SubprocessError):  # systemd-run could not be run: the call failed
+            raise TranscribeFailed(UNAVAILABLE) from None
         if done.returncode == EXIT_TOO_LONG:
             raise TranscribeFailed(VOICE_TOO_LONG)
-        transcript = clean(done.stdout) if done.returncode == 0 else ""
-        if not transcript:
+        if done.returncode == EXIT_NO_TRANSCRIPT:
+            raise TranscribeFailed(UNTRANSCRIBABLE)
+        if done.returncode != 0:
+            # `RuntimeMaxSec` ended the unit (final, as the call's own timeout), or it did not start or failed otherwise
+            ran_out = self.clock() - started >= TIMEOUT_SECONDS
+            raise TranscribeFailed(UNTRANSCRIBABLE if ran_out else UNAVAILABLE)
+        transcript = clean(done.stdout)
+        if not transcript:  # only lines for audio without speech
             raise TranscribeFailed(UNTRANSCRIBABLE)
         return transcript

@@ -150,6 +150,7 @@
    "RELOAD_MAX_SECONDS": "time",
    "STATE_MAX_BYTES": "size",
    "STATE_MAX_FILES": "answer",
+   "TRANSCRIPT_KEEP_MAX_S": "time",
    "TRANSCRIPTS_MAX": "size"
   },
   "src/agent_guest/pings.py": {
