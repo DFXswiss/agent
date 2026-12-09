@@ -8,7 +8,9 @@ newest `task.meta` event of the task. A session row also names how a new main se
 (`context_restore`: `restored` from the task's checkpoint, `fallback` with `context_reason` when it had to start a new
 conversation, null while nothing was reported; ADR-072 section 7). `github_identity` is the GitHub identity chosen
 for the session (ADR-078 section 3, null without a choice); a task row's `model_id` the model chosen for the task
-(KONZEPT E-65, ADR-641 section 1; null: the owner's default), a session row's `model_id` the model it runs on;
+(KONZEPT E-65, ADR-641 section 1; null: the owner's default), a session row's `model_id` the model it runs on and
+`binding` the provider family and model it is bound to for its lifetime (`{family, model_id}`, ADR-791; null until
+its first transition that reported a model access);
 `triggered_by` who triggered it (the author of the prompt
 a main session was created for, the triggering person of a child session's `subagent.request`, null when unknown;
 ADR-083 section 2). `interrupted_at` is set while the session's device has failed (ADR-087 section 2, null otherwise
@@ -175,6 +177,7 @@ SESSION_FIELDS = (
     "recovery_of",
     "recovery_cause",
     "recovery_attempt",
+    "binding",
 )
 SESSION_COLUMNS = (
     "id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id, origin_operation_id, depth, state,"
@@ -183,7 +186,9 @@ SESSION_COLUMNS = (
     f" CASE WHEN state NOT IN ({', '.join(repr(state) for state in sorted(FINAL))})"
     " AND (interruption_ended_at IS NULL OR interruption_ended_at < interrupted_at) THEN interrupted_at END,"
     f" failover_of, {failover_cut_sql('hub.session.failover_of')}, agent_profile, agent_path, recovery_of,"
-    " recovery_cause, recovery_attempt"
+    " recovery_cause, recovery_attempt,"
+    " CASE WHEN bound_family IS NOT NULL THEN jsonb_build_object('family', bound_family, 'model_id', bound_model_id)"
+    " END"
 )
 USAGE_FIELDS = (
     "requests",

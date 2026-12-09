@@ -1,33 +1,37 @@
-"""The pull request CI of this repository waits for the defect-free Review 1 comment of its head (ADR-692).
+"""The heavy pull request CI of this repository starts only with the label `CI`, ready for review, or Review 1
+(ADR-823, amending ADR-692).
 
-ADR-655 runs the full suite of a pull request only after the defect-free Review 1 comment of the same head, and the
-CI controller already holds the checks of `.agent/ci.json` that way. This repository's own suites run on GitHub
-Actions (ADR-552); this script brings the same rule there in two halves that decide with the same guard function,
-`agent_cli.a38_review.first_review_on_head_at` (the guard's record `first_on_head_at`: the oldest first-run comment of
-the pull request's author, counted by the guard, that names exactly the head - a first run counts only with
-`defects` 0):
+The owner's rule of 2026-12-08: a draft without the label `CI` gets no heavy CI on a push; the heavy suites start when
+the pull request carries the label `CI` or is ready for review, and an agent sets `CI` once the defect-free Review 1
+comment of the head is posted. Light checks (`platform-static`: lint, format, types) run on every push. A run whose
+trigger is not met starts no heavy job: its jobs are skipped, never started only to fail or to be cancelled. This
+script brings that rule to the suites of `CONFIG.workflows` in two halves; the Review 1 comment is judged with the
+guard's own function, `agent_cli.a38_review.first_review_on_head_at` (the guard's record `first_on_head_at`: the oldest
+first-run comment of the pull request's author, counted by the guard, that names exactly the head - a first run counts
+only with `defects` 0):
 
-- **gate** (`python3 -P scripts/review_hold.py gate`): the step `review 1` at the start of every held workflow, run on
-  `pull_request` from a checkout of the default branch (never the pull request's code) with the workflow's read-only
-  token. It passes when `CONFIG` of the default branch is off, for a release pull request (`develop` -> `staging` or
-  `staging` -> `main` from this repository itself, ADR-758), while the release workflow is not active (then nothing
-  would start a held run again) and
-  once the comment of exactly the event's head exists; otherwise it fails with `HELD`, and the jobs behind it do not
-  run. A failed step is never green: the guard's lifecycle refuses it, and every job of a held workflow that is not a
-  matrix and that the change's scope needs (`pytest`, `timing`, `combine`, `guest-linux`, `docs`, `static`, `web`)
-  fails with it instead of being skipped; the `scope` jobs and the job `plan` of platform-runner, which test nothing,
-  pass.
+- **gate** (`python3 -P scripts/review_hold.py gate --output "$GITHUB_OUTPUT"`): the step `CI trigger` of the job
+  `review 1` of every held workflow, run on `pull_request` from a checkout of the default branch (never the pull
+  request's code) with the workflow's read-only token. It answers `released=true` when `CONFIG` of the default branch
+  is off, for a release pull request (`develop` -> `staging` or `staging` -> `main` from this repository itself,
+  ADR-758), while the release workflow is not active (then nothing would start a held run again), when the pull
+  request carries the label `CI`, when it is ready for review (not a draft), and when the defect-free Review 1 comment
+  of exactly the event's head exists; otherwise `released=false`, and the heavy jobs of the run are skipped. A fact it
+  cannot read fails the step, and the deciding jobs fail with it. Without `--output` it answers with its exit code as
+  before ADR-823 (0 starts the run, 1 holds it), for workflow files that still call it that way.
 - **release** (`python3 -P scripts/review_hold.py release`): the release workflow (`platform-review-hold.yml`), which
-  runs from the default branch with a token that may re-run workflows, on every review comment and twice an hour (the
-  sweep, for a comment that came while a gate was deciding). Once the comment of a pull request's current head
-  exists, it re-runs the newest
-  completed run of each held workflow for that head whose step `review 1` did not pass. A re-run keeps the
-  `pull_request` event, its head, its read-only token and the privileges of the actor who started it, so a fork's code
-  never runs with more.
+  runs from the default branch with a token that may re-run workflows and set labels, on every review comment, when the
+  label `CI` is set or a pull request becomes ready for review (the completion of the permissionless signal workflow
+  `platform-ci-signal.yml`, `workflow_run`: GitHub restricts `pull_request_target` on public repositories), and twice
+  an hour (the sweep). On a review comment whose Review 1 the guard counts for the current head it sets the label
+  `CI`; once the pull request carries `CI`, is ready for review or has that comment, it re-runs the newest completed
+  run of each held workflow for the current head whose step `review 1` did not run. A re-run keeps the `pull_request`
+  event, its head, its read-only token and the privileges of the actor who started it, so a fork's code never runs
+  with more, and a fork's run that GitHub holds for approval never ran a gate and is never re-run here.
 
 `CONFIG` is the configuration: the copy of this file on the default branch is the one both halves run, so a pull
-request cannot change it for itself. A new head is a new event: its runs wait for its own comment, and the
-concurrency group of each workflow cancels the runs of the older head as before.
+request cannot change it for itself. A new head is a new event, and the concurrency group of each workflow cancels the
+runs of the older head (the owner's correction of 2026-12-08: superseded runs on GitHub are cancelled).
 """
 
 from __future__ import annotations
@@ -47,7 +51,6 @@ from agent_cli.a38_guard import GitHubApi
 from agent_cli.a38_review import (
     ReviewError,
     _head_committed_at,
-    _pull_facts,
     first_review_on_head_at,
     parse_review_block,
     review_rules_bound,
@@ -55,48 +58,54 @@ from agent_cli.a38_review import (
 from agent_cli.readme_only import pull_is_markdown_only
 
 STEP = "review 1"
-"""The name of the gate step in every held workflow; the release looks for it in the jobs of a run."""
-HELD = "waiting for the defect-free Review 1 comment of this head"
+"""The name of the step that runs only in a released run; the release looks for it in the jobs of a run."""
+LABEL = "CI"
+"""The label that starts the heavy CI of a pull request (GitHub compares label names without case)."""
+HELD = "no label CI, a draft, and no defect-free Review 1 comment of this head"
 RELEASED = "the defect-free Review 1 comment of this head exists"
+LABELLED = "the pull request carries the label CI"
+READY = "the pull request is ready for review"
 OFF = "the default branch holds no pull request CI"
 RELEASE_PULL = "the release pull request is not held"
 NO_RELEASE = "the release workflow is not active, so nothing would start a held run again"
 MAX_ATTEMPTS = 3
 """A run is re-run by the release while its attempt is below this; a gate that keeps failing stays failed."""
 LIST_RUNS = 100
-"""One page of workflow runs: the runs of one head, or the newest failed and cancelled ones for the sweep."""
-SWEEP_CHECKS = 40
-"""The sweep reads the comments of at most this many pull requests, those with the newest held runs (one read each)."""
+"""One page of workflow runs: the runs of one head, or the newest completed runs of one held workflow for the sweep."""
+SWEEP_READS = 60
+"""The sweep reads at most this many job lists and comment lists (one read each) to confirm a held run and its
+trigger."""
 SWEEP_PULLS = 20
-"""The sweep releases at most this many of them, those with a candidate Review 1 comment (about ten reads each)."""
+"""The sweep releases at most this many pull requests, each with a confirmed held run (about ten reads each)."""
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-_HELD_CONCLUSIONS = ("cancelled", "failure")
 _HELD_STEP = frozenset({"cancelled", "failure", "skipped"})
-"""How the step `review 1` of a held pull request run ends: failed, cancelled, or skipped when the checkout of the
-default branch before it failed (on a pull request nothing else skips it)."""
+"""How the step `review 1` of a held pull request run ends: skipped when the trigger was not met or the gate could not
+decide (ADR-823), failed or cancelled under the gate before ADR-823."""
 
 
 class HoldError(Exception):
-    """A fact the hold needs could not be read or is malformed; the gate then holds, the release re-runs nothing."""
+    """A fact the hold needs could not be read or is malformed; the gate then fails, the release re-runs nothing."""
 
 
 @dataclass(frozen=True)
 class HoldConfig:
-    """Which workflows wait for Review 1, the workflow that releases them, and the release pull requests that never
-    wait (ADR-655 section 4): `release_pairs` names each as (base, head) of this repository's own branches."""
+    """Which workflows wait for their trigger, the workflow that releases them, and the release pull requests that
+    never wait (ADR-655 section 4): `release_pairs` names each as (base, head) of this repository's own branches."""
 
     enabled: bool
     workflows: tuple[str, ...]
     release_workflow: str
     release_pairs: tuple[tuple[str, str], ...]
+    signal_workflow: str = ".github/workflows/platform-ci-signal.yml"
+    """The permissionless workflow whose completion signals the label `CI` or ready for review (ADR-823)."""
 
 
 CONFIG = HoldConfig(
     enabled=True,
+    # platform-static (lint, format, types) is a light check and runs on every push (ADR-823)
     workflows=(
         ".github/workflows/test.yml",
-        ".github/workflows/platform-static.yml",
         ".github/workflows/platform-web.yml",
         ".github/workflows/platform-runner.yml",
     ),
@@ -137,15 +146,58 @@ def _candidate(comment: object, head: str, author_id: int) -> bool:
     return payload.get("head") == head and type(defects) is int and defects == 0
 
 
-def review_1_at(api: Any, *, repo: str, number: int, head: str) -> str:
+def labelled(pull: Mapping[str, Any]) -> bool:
+    """Whether the pull request carries the label `CI` (any case, as GitHub compares label names)."""
+    labels = pull.get("labels")
+    if not isinstance(labels, list):
+        return False
+    return any(
+        isinstance(item, Mapping) and isinstance(item.get("name"), str) and item["name"].casefold() == LABEL.casefold()
+        for item in labels
+    )
+
+
+def triggered(pull: Mapping[str, Any]) -> str:
+    """Why the pull request's heavy CI may start without a Review 1 comment: the label `CI` or ready for review; ""
+    for a draft without the label. Only `draft` false is ready: a pull request that does not say is a draft."""
+    if labelled(pull):
+        return LABELLED
+    if pull.get("draft") is False:
+        return READY
+    return ""
+
+
+def _pull(api: Any, repo: str, number: int) -> Mapping[str, Any]:
+    status, data, _headers = api.request("GET", f"/repos/{repo}/pulls/{number}")
+    if status != 200 or not isinstance(data, Mapping):
+        raise HoldError("pull request unavailable")
+    return data
+
+
+def _facts(pull: Mapping[str, Any]) -> tuple[str, str, int]:
+    """Head SHA, base SHA and author ID of the pull request, as the guard's `_pull_facts` reads them."""
+    head = pull.get("head")
+    base = pull.get("base")
+    user = pull.get("user")
+    head_sha = head.get("sha") if isinstance(head, Mapping) else None
+    base_sha = base.get("sha") if isinstance(base, Mapping) else None
+    author = user.get("id") if isinstance(user, Mapping) else None
+    if not isinstance(head_sha, str) or _SHA_RE.fullmatch(head_sha) is None:
+        raise HoldError("pull request unavailable")
+    if not isinstance(base_sha, str) or _SHA_RE.fullmatch(base_sha) is None:
+        raise HoldError("pull request unavailable")
+    if type(author) is not int or author < 1:
+        raise HoldError("pull request unavailable")
+    return head_sha, base_sha, author
+
+
+def review_1_at(api: Any, *, repo: str, number: int, head: str, pull: Mapping[str, Any] | None = None) -> str:
     """`created_at` of the defect-free Review 1 comment of exactly `head` as the guard records it, "" when it has none.
 
     Only the pull request's current head can have one: a head the pull request has moved past answers "". The guard's
-    own `first_review_on_head_at` judges the comments, with the facts the guard reads for it."""
-    facts = _pull_facts(api, repo, number)
-    if facts is None:
-        raise HoldError("pull request unavailable")
-    current, base_sha, author_id = facts
+    own `first_review_on_head_at` judges the comments, with the facts the guard reads for it. `pull` is the pull
+    request when the caller has read it already."""
+    current, base_sha, author_id = _facts(_pull(api, repo, number) if pull is None else pull)
     if current != head:
         return ""
     comments = [
@@ -173,7 +225,8 @@ def review_1_at(api: Any, *, repo: str, number: int, head: str) -> str:
 
 
 def gate(api: Callable[[], Any], config: HoldConfig, event: PullEvent) -> tuple[bool, str]:
-    """Whether the jobs of `event` may start, and why (module docstring). `api` makes the client only when needed."""
+    """Whether the heavy jobs of `event` may start, and why (module docstring). `api` makes the client only when
+    needed."""
     if not config.enabled:
         return True, OFF
     if event.head_repo == event.repo and (event.base_ref, event.head_ref) in config.release_pairs:
@@ -181,7 +234,11 @@ def gate(api: Callable[[], Any], config: HoldConfig, event: PullEvent) -> tuple[
     client = api()
     if not release_active(client, event.repo, config):
         return True, NO_RELEASE
-    if review_1_at(client, repo=event.repo, number=event.number, head=event.head):
+    pull = _pull(client, event.repo, event.number)
+    reason = triggered(pull)
+    if reason:
+        return True, reason
+    if review_1_at(client, repo=event.repo, number=event.number, head=event.head, pull=pull):
         return True, RELEASED
     return False, HELD
 
@@ -215,7 +272,7 @@ def _runs(api: Any, repo: str, query: str) -> list[Mapping[str, Any]]:
 
 
 def _held(api: Any, repo: str, run_id: int) -> bool:
-    """Whether the latest attempt of the run has a job whose step `review 1` failed, was cancelled or was skipped."""
+    """Whether the latest attempt of the run has a job whose step `review 1` was skipped, failed or was cancelled."""
     data = _object(api.get_json(f"/repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100"), "job list")
     for job in _list(data.get("jobs"), "jobs"):
         for item in _list(_object(job, "job").get("steps") or [], "steps"):
@@ -232,7 +289,7 @@ def _run_key(run: Mapping[str, Any]) -> tuple[str, int]:
 
 def _held_runs(api: Any, config: HoldConfig, *, repo: str, sha: str, head_repo: str) -> list[tuple[int, int]]:
     """`(id, attempt)` of the newest completed run of each held workflow for `sha` and `head_repo` whose step `review 1`
-    did not pass and whose attempt is below `MAX_ATTEMPTS`."""
+    did not run and whose attempt is below `MAX_ATTEMPTS`."""
     runs = [
         run
         for run in _runs(api, repo, f"head_sha={sha}&event=pull_request")
@@ -253,12 +310,25 @@ def _held_runs(api: Any, config: HoldConfig, *, repo: str, sha: str, head_repo: 
     return held
 
 
-def release_pull(api: Any, config: HoldConfig, *, repo: str, number: int, dry_run: bool = False) -> list[str]:
-    """Re-run the held runs of the current head of pull request `number` once its Review 1 comment exists.
+def _set_label(api: Any, repo: str, number: int, dry_run: bool) -> list[str]:
+    """Set the label `CI` on the pull request (GitHub creates the label when the repository has none)."""
+    if dry_run:
+        return [f"dry-run:label:{LABEL}"]
+    status, _data, _headers = api.request("POST", f"/repos/{repo}/issues/{number}/labels", body={"labels": [LABEL]})
+    if status != 200:
+        raise HoldError(f"label {LABEL} answered HTTP {status}")
+    return [f"label:{LABEL}"]
 
-    The held runs are found first and the comment is checked only when there is one: a reviewed head whose suites ran
-    and failed on their own stays among the failed runs the sweep reads, and costs then a few reads instead of the
-    guard's whole check of the comment."""
+
+def release_pull(
+    api: Any, config: HoldConfig, *, repo: str, number: int, dry_run: bool = False, review: bool = False
+) -> list[str]:
+    """Release the held runs of the current head of pull request `number` once its trigger is met.
+
+    The trigger is the label `CI`, ready for review, or the defect-free Review 1 comment of the current head; that
+    comment also sets the label. The comment is checked only when the label and ready do not release already and there
+    is a held run, or `review` asks for it (the event is a review comment): a reviewed head whose suites ran stays
+    among the runs the sweep reads, and costs then a few reads instead of the guard's whole check of the comment."""
     pull = _object(api.get_json(f"/repos/{repo}/pulls/{number}"), "pull request")
     if pull.get("state") != "open":
         return []
@@ -270,9 +340,14 @@ def release_pull(api: Any, config: HoldConfig, *, repo: str, number: int, dry_ru
     if not isinstance(sha, str) or _SHA_RE.fullmatch(sha) is None or not isinstance(head_repo, str):
         raise HoldError("pull request head unreadable")
     held = _held_runs(api, config, repo=repo, sha=sha, head_repo=head_repo)
-    if not held or not review_1_at(api, repo=repo, number=number, head=sha):
-        return []
+    released = bool(triggered(pull))
     writes: list[str] = []
+    wanted = not labelled(pull) and (review or (held and not released))
+    if wanted and review_1_at(api, repo=repo, number=number, head=sha, pull=pull):
+        writes.extend(_set_label(api, repo, number, dry_run))
+        released = True
+    if not held or not released:
+        return writes
     for run_id, attempt in held:
         if dry_run:
             writes.append(f"dry-run:rerun:{run_id}")
@@ -295,15 +370,18 @@ def _restarted(api: Any, repo: str, run_id: int, attempt: int) -> bool:
     return run.get("status") != "completed" or (type(newer) is int and newer > attempt)
 
 
-def sweep_numbers(api: Any, config: HoldConfig, repo: str) -> list[int]:
-    """Open pull requests whose current head has a failed or cancelled run of a held workflow among the newest and a
-    comment of the author that may be its Review 1 (`_candidate`).
+def _completed_runs(api: Any, repo: str, path: str) -> list[Mapping[str, Any]]:
+    """The newest completed `pull_request` runs of one held workflow: one page per workflow, so the runs of other
+    workflows never push a held run out of the sweep's window."""
+    name = path.rsplit("/", 1)[-1]
+    query = f"event=pull_request&status=completed&per_page={LIST_RUNS}"
+    data = _object(api.get_json(f"/repos/{repo}/actions/workflows/{name}/runs?{query}"), "workflow run list")
+    return [_object(run, "workflow run") for run in _list(data.get("workflow_runs"), "workflow runs")]
 
-    Every push leaves held runs, so the newest held runs belong mostly to pull requests still being pushed, without a
-    Review 1; a reviewed head whose release was missed has older runs. The sweep therefore reads the comments of at
-    most `SWEEP_CHECKS` pull requests, those with the newest held runs, and names at most `SWEEP_PULLS` of them that
-    have such a comment: every read shares the repository's hourly token quota with the guard."""
-    heads: dict[str, tuple[int, int]] = {}
+
+def _open_heads(api: Any, repo: str) -> dict[str, tuple[int, int, bool]]:
+    """Current head SHA -> (number, author ID, label `CI` or ready) of every readable open pull request."""
+    heads: dict[str, tuple[int, int, bool]] = {}
     for item in api.paginate(f"/repos/{repo}/pulls?state=open"):
         pull = _object(item, "pull request")
         sha = _object(pull.get("head"), "pull request head").get("sha")
@@ -311,27 +389,81 @@ def sweep_numbers(api: Any, config: HoldConfig, repo: str) -> list[int]:
         user = pull.get("user")
         author = user.get("id") if isinstance(user, Mapping) else None
         if isinstance(sha, str) and type(number) is int and type(author) is int:
-            heads[sha] = (number, author)
-    found = sorted(
-        (
-            run
-            for conclusion in _HELD_CONCLUSIONS
-            for run in _runs(api, repo, f"event=pull_request&status={conclusion}")
-            if run.get("path") in config.workflows and run.get("head_sha") in heads
-        ),
-        key=_run_key,
-        reverse=True,
-    )
-    checked: list[int] = []
-    numbers: list[int] = []
-    for run in found:
-        sha = str(run.get("head_sha"))
-        number, author = heads[sha]
-        if number in checked:
+            heads[sha] = (number, author, bool(triggered(pull)))
+    return heads
+
+
+def _newest_runs(api: Any, config: HoldConfig, repo: str, heads: Mapping[str, object]) -> dict[str, list[Any]]:
+    """Head SHA -> the newest completed run of each held workflow for that head, newest first."""
+    newest: dict[tuple[str, str], Mapping[str, Any]] = {}
+    for path in config.workflows:
+        for run in _completed_runs(api, repo, path):
+            sha = run.get("head_sha")
+            if isinstance(sha, str) and sha in heads:
+                key = (sha, path)
+                if key not in newest or _run_key(run) > _run_key(newest[key]):
+                    newest[key] = run
+    by_head: dict[str, list[Any]] = {}
+    for (sha, _path), run in newest.items():
+        by_head.setdefault(sha, []).append(run)
+    return {sha: sorted(runs, key=_run_key, reverse=True) for sha, runs in by_head.items()}
+
+
+@dataclass
+class _Budget:
+    """The reads the sweep may still spend on job and comment lists (`SWEEP_READS`)."""
+
+    left: int
+
+    def take(self) -> bool:
+        if self.left <= 0:
+            return False
+        self.left -= 1
+        return True
+
+
+def _any_held(api: Any, repo: str, runs: Sequence[Mapping[str, Any]], budget: _Budget) -> bool:
+    """Whether one of the runs, below `MAX_ATTEMPTS`, is held; a job list that cannot be read counts as held, so the
+    release names the error."""
+    for run in runs:
+        run_id, attempt = run.get("id"), run.get("run_attempt")
+        if type(run_id) is not int or type(attempt) is not int or attempt >= MAX_ATTEMPTS:
             continue
-        if len(checked) >= SWEEP_CHECKS or len(numbers) >= SWEEP_PULLS:
+        if not budget.take():
+            return False
+        try:
+            if _held(api, repo, run_id):
+                return True
+        except (HoldError, GuardError):
+            return True
+    return False
+
+
+def sweep_numbers(api: Any, config: HoldConfig, repo: str) -> list[int]:
+    """Open pull requests whose current head has a confirmed held run and whose trigger may be met.
+
+    For each open pull request the newest completed run of each held workflow for its current head is taken from one
+    page of each held workflow's completed runs. A pull request is named only when one of those runs is held (`_held`,
+    one read each, below `MAX_ATTEMPTS`) and its trigger may be met: the label `CI` or ready for review (from the list,
+    no read), or a comment of the author that may be its Review 1 (`_candidate`, one read). Pull requests with the
+    newest runs come first; the job and comment reads are bounded by `SWEEP_READS` and the names by `SWEEP_PULLS`, so a
+    pull request whose runs are all released never takes a place: every read shares the repository's hourly token quota
+    with the guard. A read that fails names the pull request, so its release names the error."""
+    heads = _open_heads(api, repo)
+    by_head = _newest_runs(api, config, repo, heads)
+    budget = _Budget(SWEEP_READS)
+    numbers: list[int] = []
+    for sha in sorted(by_head, key=lambda head: _run_key(by_head[head][0]), reverse=True):
+        if len(numbers) >= SWEEP_PULLS or budget.left <= 0:
             break
-        checked.append(number)
+        number, author, released = heads[sha]
+        if not _any_held(api, repo, by_head[sha], budget):
+            continue
+        if released:
+            numbers.append(number)
+            continue
+        if not budget.take():
+            break
         try:
             comments = api.paginate(f"/repos/{repo}/issues/{number}/comments")
         except GuardError:
@@ -348,6 +480,34 @@ def _comment_numbers(api: Any, config: HoldConfig, payload: Mapping[str, Any], r
     return [number] if "pull_request" in issue and type(number) is int else []
 
 
+def _signal_numbers(api: Any, config: HoldConfig, payload: Mapping[str, Any], repo: str) -> list[int]:
+    """`workflow_run`: the open pull requests whose head is the head of a successful run of the signal workflow (the
+    label `CI` set or ready for review). Only the run's head SHA and head repository are taken from the event; the pull
+    requests come from the API, never from the run's own pull request links (empty for a fork)."""
+    run = _object(payload.get("workflow_run"), "workflow run")
+    path = str(run.get("path") or "").split("@", 1)[0]
+    if path != config.signal_workflow or run.get("conclusion") != "success" or run.get("event") != "pull_request":
+        return []
+    sha = run.get("head_sha")
+    head_repo = _object(run.get("head_repository"), "run head repository").get("full_name")
+    if not isinstance(sha, str) or _SHA_RE.fullmatch(sha) is None or not isinstance(head_repo, str):
+        return []
+    numbers: list[int] = []
+    for item in api.paginate(f"/repos/{repo}/pulls?state=open"):
+        pull = _object(item, "pull request")
+        head = _object(pull.get("head"), "pull request head")
+        where = head.get("repo")
+        number = pull.get("number")
+        if (
+            head.get("sha") == sha
+            and isinstance(where, Mapping)
+            and where.get("full_name") == head_repo
+            and type(number) is int
+        ):
+            numbers.append(number)
+    return sorted(numbers)
+
+
 def _dispatch_numbers(api: Any, config: HoldConfig, payload: Mapping[str, Any], repo: str) -> list[int]:
     inputs = _object(payload.get("inputs") or {}, "inputs")
     if inputs.get("all_open") in (True, "true"):
@@ -362,6 +522,7 @@ def _schedule_numbers(api: Any, config: HoldConfig, payload: Mapping[str, Any], 
 
 _EVENTS: dict[str, Callable[[Any, HoldConfig, Mapping[str, Any], str], list[int]]] = {
     "issue_comment": _comment_numbers,
+    "workflow_run": _signal_numbers,
     "workflow_dispatch": _dispatch_numbers,
     "schedule": _schedule_numbers,
 }
@@ -377,7 +538,8 @@ def release(
     api: Any, config: HoldConfig, *, event_name: str, payload: Mapping[str, Any], repo: str, dry_run: bool = False
 ) -> dict[str, Any]:
     """Release every pull request the event names; one that fails does not stop the others, and a failure to find them
-    is an error of the result as well, never an exception (main turns errors into warnings)."""
+    is an error of the result as well, never an exception (main turns errors into warnings). A review comment also
+    sets the label `CI` once the guard counts its Review 1 for the current head."""
     writes: list[str] = []
     errors: list[str] = []
     if not config.enabled:
@@ -386,9 +548,10 @@ def release(
         numbers = event_numbers(api, config, event_name=event_name, payload=payload, repo=repo)
     except (HoldError, GuardError) as exc:
         return {"ok": False, "writes": writes, "errors": [f"{event_name}: {exc}"]}
+    review = event_name == "issue_comment"
     for number in numbers:
         try:
-            writes.extend(release_pull(api, config, repo=repo, number=number, dry_run=dry_run))
+            writes.extend(release_pull(api, config, repo=repo, number=number, dry_run=dry_run, review=review))
         except (HoldError, GuardError) as exc:
             errors.append(f"#{number}: {exc}")
     return {"ok": not errors, "writes": writes, "errors": errors}
@@ -427,7 +590,7 @@ def _summary(env: Mapping[str, str], text: str) -> None:
     path = env.get("GITHUB_STEP_SUMMARY")
     if path:
         with open(path, "a", encoding="utf-8") as handle:
-            handle.write(f"### {STEP}\n\n{text}\n")
+            handle.write(f"### CI trigger\n\n{text}\n")
 
 
 def main(
@@ -437,9 +600,11 @@ def main(
     api_factory: Callable[[str], Any] | None = None,
     config: HoldConfig = CONFIG,
 ) -> int:
-    """`gate`: exit 0 lets the jobs start, 1 holds them. `release`: exit 0 also when a pull request failed to release or
-    the pull requests could not be found (a warning names it, and the next event or the schedule tries again), 1 only
-    when its own setup fails (no token, an event file that cannot be read).
+    """`gate --output FILE`: writes `released=true` or `released=false` to FILE (`$GITHUB_OUTPUT`) and exits 0; exit 1
+    when it cannot decide. `gate` without `--output`: exit 0 lets the jobs start, 1 holds them (before ADR-823).
+    `release`: exit 0 also when a pull request failed to release or the pull requests could not be found (a warning
+    names it, and the next event or the schedule tries again), 1 only when its own setup fails (no token, an event file
+    that cannot be read).
 
     The release's runs carry the default branch's tip, the head of the release pull request, so a red run there would
     mark that pull request as failing wherever every check counts."""
@@ -448,11 +613,24 @@ def main(
     parser = argparse.ArgumentParser(prog="review_hold.py")
     parser.add_argument("command", choices=("gate", "release"))
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--output", default="")
     args = parser.parse_args(argv)
     try:
         if args.command == "gate":
             event = pull_event(environ)
             passed, reason = gate(lambda: factory(_token(environ)), config, event)
+            if args.output:
+                with open(args.output, "a", encoding="utf-8") as handle:
+                    handle.write(f"released={'true' if passed else 'false'}\n")
+                print(f"CI trigger: {reason} ({event.head[:12]}): heavy CI {'starts' if passed else 'held'}")
+                if not passed:
+                    _summary(
+                        environ,
+                        f"{HELD} (`{event.head}`): the heavy jobs are skipped. Set the label `{LABEL}`, mark the pull "
+                        "request ready for review, or post the defect-free Review 1 comment; platform-review-hold "
+                        "then starts this run again.",
+                    )
+                return 0
             if passed:
                 print(f"{STEP}: {reason} ({event.head[:12]})")
                 return 0

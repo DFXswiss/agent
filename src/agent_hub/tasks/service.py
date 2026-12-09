@@ -43,6 +43,13 @@ which re-reads only the bookings). While a main session is released - its mark i
 prompt is stored and routed to it as always,
 but the hub sends no hint and creates no session: the session's end creates the next one, which takes it. After a
 person's stop the end creates no next session, so a prompt creates the next main session at once.
+With `running_only` (ADR-706: the agent tool sends it with every prompt whose sealed body names a `channel`, a text
+the user sent over Telegram) the prompt never starts a main session and never reopens the task: when the task has no
+main session, its main session is `stopping`, `stopped` or `failed`, or the task is closed, nothing is stored and the
+answer is `409 orchestrator_unavailable` with reason `not_running`, decided under the same locks as the start. The hub
+cannot read the sealed body; the flag only narrows what the sender's own write may do, so it needs no right. A prompt
+with `running_only` to a main session released for a move is held like any other: the move continues the running task,
+so it starts no session of its own.
 
 **`close_task`** (`POST /v1/tasks/{task}/close`, `task:write`): the task becomes `closed` (audit `task.close`), every
 live session `stopping` (the device gets `session.control {action:"stop"}`), a session that never got a device
@@ -603,9 +610,16 @@ def _start_progress(connection: Connection, task: TaskRow, actor: Actor, now: da
 
 
 def add_prompt(
-    context: HubContext, user: UUID, task_id: UUID, event: dict[str, Any], *, author: str | None = None
+    context: HubContext,
+    user: UUID,
+    task_id: UUID,
+    event: dict[str, Any],
+    *,
+    author: str | None = None,
+    running_only: bool = False,
 ) -> Outcome:
-    """`POST /v1/tasks/{task}/prompts` (module docstring; `author` as for `create_task`)."""
+    """`POST /v1/tasks/{task}/prompts` (module docstring; `author` as for `create_task`; `running_only`: the prompt
+    never starts a main session and never reopens the task)."""
     actor = Actor("user", user)
     with context.pool.connection() as connection, connection.transaction():
         found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task_id,)).fetchone()
@@ -651,6 +665,9 @@ def add_prompt(
             waiting = False
             refresh_task(connection, task, now, actor, outcome.effects)
         elif main is None or main.state in ENDING or task.state == "closed":
+            if running_only:
+                # decided under the task lock and the prompt lock, and the stored event rolls back with the refusal
+                raise HubError("orchestrator_unavailable", detail={"reason": "not_running"})
             reopen = _start_progress(connection, task, actor, now)
             move, decision = _follow_up_placement(connection, task, main, now, window, plan=planned)
             new_id = new_session_id(now)

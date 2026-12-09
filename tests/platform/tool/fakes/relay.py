@@ -4,11 +4,15 @@
 - `POST /v1/device-requests {envelope}`: the envelope verifies with the caller's identity (crypto codes as the hub
   answers them), `header.user` is the caller (`403 forbidden`), the kind is a known one (`400 header_invalid`), a
   follow-up names an earlier request of the same user, device and kind (`400 params_invalid`), the device may read the
-  user's `CK` by the logs (`403 device_not_assigned`); a plaintext `org_id` (a company account, KOR-47) is accepted
-  for a `github.connect` of an admin of that org only (`403 forbidden`) and kept with the request; the same ID again
-  is `replayed` when identical, else `409 id_conflict`; a new root request ends an active one of the same user, device,
-  kind and plaintext `slot` (`failed`; KOR-73: roots of different slots run side by side); a follow-up is accepted only
-  while its root is active and is itself no follow-up (`400 params_invalid`, `agent_hub.requests.store`);
+  user's `CK` by the logs (`403 device_not_assigned`); a plaintext `org_id` (a company account, KOR-47) is accepted for
+  a `github.connect` of an admin of that org only (`403 forbidden`) and kept with the request; the same ID again is
+  `replayed` when identical, else `409 id_conflict`; a new root request ends an active one of the same user, device,
+  kind and plaintext `slot` (`failed`; KOR-73: roots of different slots run side by side) - a `telegram.link` ends the
+  user's open one on any device, and goes only to the device of the newest main session of the user's hosted
+  orchestrator (`403 device_not_assigned` otherwise, `agent_hub.requests.store._telegram_slot`); a follow-up is accepted
+  only while its root is active and is itself no follow-up (`400 params_invalid`, `agent_hub.requests.store`); a
+  `telegram.link` of the user's agent is taken as the hub takes it (the hosted orchestrator's agent, which the hub
+  refuses at its gate, runs no command of the tool, `relay.SESSION_ALLOWED`);
 - `GET /v1/device-requests/{id}` (owner, else `404`): state, expiry and the responses in `seq` order;
 - `GET /v1/me/devices` without seeded rows lists the devices the logs make eligible (assigned to a workgroup the user
   can access), online unless named in `offline`, with the `features` set for them.
@@ -20,16 +24,19 @@ a new request at once, `opened` opens a request as the device does.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any, cast
 
+from agent_hub.requests import store as hub_requests
 from agent_runner.crypto.encoding import body_json, canonical, parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.wraps import cred_readers
 from agent_runner.crypto.request import ENC_ALG, open_request, seal_response, verify_request
 
 from ..hubfake import HubFake, Json, Request, now_ms_text
+from . import telegram as telegram_fake
 
 KINDS = (
     "github.connect",
@@ -41,8 +48,15 @@ KINDS = (
     "mac.restore",
     "process.profile",
     "terminal.attach",
+    "telegram.link",
 )
 ACTIVE = ("pending", "delivered")
+LINK = "telegram.link"
+LIFETIME: Mapping[str, timedelta] = hub_requests.TTL_BY_KIND
+"""The kinds that live another time than `TTL` (03-api.md section 4.10): the hub's own table (`terminal.attach` 12 h,
+`telegram.link` the pairing window), the runner keeps the same (`agent_runner.requests.service.EXPIRY_BY_KIND`)."""
+DEFAULT_LIFETIME = hub_requests.TTL
+"""Every other kind: the hub's 15 minutes."""
 
 
 @dataclass
@@ -98,6 +112,14 @@ def opened(hub: HubFake, request: str) -> object:
     return parse_json(
         open_request(hub.platform_devices[stored["device_id"]].kem, stored["envelope"], user.identity.sig_public())
     )
+
+
+def newest_main_device(hub: HubFake, user: str) -> str | None:
+    """The device of the newest main session of the user's hosted orchestrator as the hub names it
+    (`agent_hub.agents.hosted.newest_main_device`; here the `orchestrator` the Telegram fake answers), None without."""
+    hosted = telegram_fake.state(hub).hosted.get(user)
+    session = hosted.get("session") if isinstance(hosted, dict) else None
+    return cast(str | None, session.get("device_id")) if isinstance(session, dict) else None
 
 
 def eligible(hub: HubFake, user: str) -> list[Json]:
@@ -166,10 +188,15 @@ def install(hub: HubFake) -> None:
                 return 400, {"error": "params_invalid"}
         if header["device"] not in {row["device_id"] for row in eligible(hub, user.id)}:
             return 403, {"error": "device_not_assigned"}
+        link = header["kind"] == LINK
+        if link and header["device"] != newest_main_device(hub, user.id):
+            return 403, {"error": "device_not_assigned"}  # only the device of the hub's newest main session
         if not follows:
             for other in found.requests.values():
-                same = (other["user"], other["device_id"], other["kind"]) == (user.id, header["device"], header["kind"])
-                if same and other["state"] in ACTIVE and not other["follows"] and other["slot"] == body.get("slot"):
+                # one open root per device, kind and slot; a `telegram.link` is one per user on any device
+                mine = (other["user"], other["kind"]) == (user.id, header["kind"])
+                here = link or (other["device_id"], other["slot"]) == (header["device"], body.get("slot"))
+                if mine and here and other["state"] in ACTIVE and not other["follows"]:
                     other["state"] = "failed"
         found.requests[cast(str, header["id"])] = {
             "request_id": header["id"],
@@ -177,7 +204,7 @@ def install(hub: HubFake) -> None:
             "device_id": header["device"],
             "state": "pending",
             "created_at": now_ms_text(),
-            "expires_at": now_ms_text(timedelta(minutes=15)),
+            "expires_at": now_ms_text(LIFETIME.get(header["kind"], DEFAULT_LIFETIME)),
             "responses": [],
             "envelope": envelope,
             "user": user.id,
