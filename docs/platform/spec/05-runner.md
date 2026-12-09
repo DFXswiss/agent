@@ -1061,8 +1061,10 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   `workvm_unavailable` with the volume's sentence, a tool call the tool error `unavailable` with "The stopped work VM
   could not start yet: " and that sentence; no pool entry gives its slot back while the volume is away (13 §6.1). A VM
   that does not start is deleted (`failed`) and the call obtains a new one - one whose instance Lima did not find only
-  when a fresh look finds the volume in place and its slot listed again lacks it, else it stays stopped
-  (`deletion_held step=resume`, answered as above); a
+  when a fresh look finds the volume in place and its slot listed again lacks it, and one whose start failed otherwise
+  only with the volume in place, else it stays stopped (`deletion_held step=resume`, answered as above - when the
+  second listing failed or still names the instance, with the sentence that the stopped VM could not be started yet
+  and is kept instead of the volume's; 13 §6.1); a
   call whose stopped VM still waits when the queue time ends answers `unavailable` ("The stopped work VM could not
   start yet: …") and the VM stays stopped. A stopped VM is deleted after `WORKVM_KEEP_STOPPED_SECONDS` (`idle`), with
   its session or task (above), when the disk quota needs its space for a waiting request (the oldest first, `idle`),

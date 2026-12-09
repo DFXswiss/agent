@@ -110,12 +110,26 @@ Each is closed as a class (rule [E-19](../KONZEPT.md#e-19)); nothing beyond that
      reconciliation, the sweep) looks once, not once per VM; the sweep looks outside the VM locks. The one exception
      is the boundary guard (`guard_pass`): a boundary that no longer holds tears every VM down at once, whatever the
      volume. The teardowns of one VM that its own event decides (a release, a pause or the end of its session, the
-     end of its task, test run, login or CI job, a failed start or resize, a start that makes room) are no passes and
-     go on; an instance a deletion leaves on the volume is deleted by the sweep as an orphan once it is back (point
+     end of its task, test run, login or CI job, the failed start of a new VM, a resize, a start that makes room - by
+     deleting a pool entry or a stopped VM only while the volume is in place) are
+     no passes and go on - the failed start of a stopped VM is held, as the end of this point says; an instance a
+     deletion leaves on the volume is deleted by the sweep as an orphan once it is back (point
      4). A start waits up to 90 s for the volume, a tool call not (13-work-vm.md §6). So does the resume of a stopped
      VM: before, it went ahead without the volume, Lima found no instance and the start deleted the VM with the disk
      the session kept (Review 2 of #604). Now it waits, gives no pool entry's slot back while the volume is away, and a
      start that finds no instance deletes the VM only when `instance_gone` lets it go (`deletion_held step=resume`).
+     Review 2 of #742: a start of a stopped VM that fails otherwise, for no transient reason, deletes it only with the
+     volume in place (the cached answer and a fresh look; else `deletion_held step=resume`, the VM stopped again); the
+     row goes back from `starting` to `stopped` also when the caller is cancelled during the looks, where the slot
+     pass deleted the VM before; a new start that waits in the queue gives no pool entry's slot back while the volume
+     is away either; and a hold whose cause is not the volume (`relist_failed`, `instance_present`) is answered that
+     the stopped VM could not be started yet and is kept, no longer that the volume is not mounted.
+     Review 1 of #759: the row goes back to `stopped`, shielded, also when the caller is cancelled during `limactl
+     start` or the ready check (the instance stopped once `limactl start` has ended, log `resume_cancelled`) or during
+     the stop of a start kept for a transient reason, where it stayed `starting` and the slot pass deleted the VM
+     (`start_interrupted`), or between the queue's update to `starting` and the start (the admission, the removal
+     from the queue's mirror, the wait for the VM's lock); the update to `running` after a start that succeeded is
+     shielded too; and a new start in the queue deletes no stopped VM for its disk while the volume is away.
    - `uninstall` removes the entry with the volume and reports one that stays (`fstab`).
 
 4. **Deleting a work VM is idempotent.** A slot without its home has no Lima home and so no instance:
