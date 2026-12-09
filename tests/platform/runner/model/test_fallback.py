@@ -24,7 +24,7 @@ from agent_runner.sessions.records import time_text
 
 from ..sessions.kit import ORG, desired, session_id
 from .fallback_kit import AT, HOUR, FKit, listed, on_file, order, state
-from .kit import api_key_body, store_record
+from .kit import ALICE, api_key_body, store_record
 from .test_operator import pool_dir, put, token
 from .test_orders import case, obeying, ran_on, secret, started, waiting
 
@@ -286,6 +286,30 @@ def test_a_wait_that_ends_before_the_guest_was_suspended_ends_without_a_suspensi
     case(store_dsn, tmp_path, body)
 
 
+def test_a_purge_leaves_a_bound_session_and_a_starting_session_is_never_paused(store_dsn: str, tmp_path: Path) -> None:
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        store_record(found.env, "anthropic_api_key", api_key_body())
+        bound = await started(found, 1, on_file("a"))
+        # the owner's own subscription record is removed: a session bound to a subscription of the organization does
+        # not run on it, so nothing is withdrawn from it
+        credentials = len(found.credentials())
+        await gateways.on_purge(found.context, ALICE, "claude_subscription")
+        assert len(found.credentials()) == credentials
+        assert (await found.stored(bound)).state == "working"
+        # a session that is still starting is not paused when its access is withdrawn - it fails, whatever its order
+        # names: only a running main session is carried over to its next order
+        starting = await started(found, 2, order())
+        await found.state(starting, "agent_starting")
+        found.set_desired(obeying(listed(2, order(2, "api_key"))))
+        await gateways.withdraw(env, await found.stored(starting), "credential_deleted")
+        assert await found.pause_row(starting) is None
+        assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(starting)
+        assert secret(found.credentials()[-1][1]) == "withdrawn"
+
+    case(store_dsn, tmp_path, body)
+
+
 def test_the_reconcile_steps_run_only_with_a_device_state_and_their_area(
     store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -357,8 +381,8 @@ def test_the_daemon_task_runs_every_few_seconds_and_logs_failing_rounds(monkeypa
     asyncio.run(main())
 
 
-def test_the_task_of_the_token_files_renews_bound_sessions_and_logs_failing_rounds(
-    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_the_task_of_the_token_files_renews_bound_sessions_and_drops_ended_bindings(
+    store_dsn: str, tmp_path: Path
 ) -> None:
     async def body(found: FKit) -> None:
         context = found.context
@@ -379,9 +403,22 @@ def test_the_task_of_the_token_files_renews_bound_sessions_and_logs_failing_roun
         found.guest.fail["put_credential"] = RuntimeError("boom")
         await tasks.tick(context)
         assert f"operator_refresh_failed session_id={bound} error=RuntimeError" in found.log()
+        # a session that is no longer live loses its binding: no gateway holds the token of its file any more
+        del found.guest.fail["put_credential"]
+        assert found.pool.bindings == {bound: "a"}
+        await found.state(bound, "stopped")
+        await gateways.refresh_all(found.kit.session_env, set())
+        assert found.pool.bindings == {}
+        assert int((await found.env.rows("SELECT count(*) FROM runner.operator_binding"))[0][0]) == 0
+        # and nothing of all this left a mark: the table of the former marks stays empty
+        assert await found.limits() == 0
 
     case(store_dsn, tmp_path, body)
 
+
+def test_the_task_of_the_token_files_ends_at_once_without_them_and_logs_failing_rounds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     async def main() -> None:
         stopping = asyncio.Event()
         sleeps: list[float] = []
@@ -397,8 +434,7 @@ def test_the_task_of_the_token_files_renews_bound_sessions_and_logs_failing_roun
         await tasks.run(off)
         assert sleeps == []
         await tasks.tick(off)
-        (tmp_path / "second").mkdir()
-        directory = pool_dir(tmp_path / "second")
+        directory = pool_dir(tmp_path)
         on = SimpleNamespace(
             config=SimpleNamespace(
                 operator_subscription_dir=directory, operator_subscription_orgs=frozenset({desired().org_id})
@@ -421,6 +457,24 @@ def test_the_task_of_the_token_files_renews_bound_sessions_and_logs_failing_roun
         assert [spec.name for spec in tasks.TASKS] == ["operator_subscriptions", "model_fallback", "usage_merge"]
 
     asyncio.run(main())
+
+
+def test_after_a_restart_the_binding_is_read_on_the_connection_of_the_journal(store_dsn: str, tmp_path: Path) -> None:
+    """The binding says which subscription served a request (`model.usage`). A restarted daemon reads the bindings
+    of its store once - also when the first to ask is the journal consumer, inside its transaction: it reads them on
+    the connection it holds and takes no second one (review of HOT-42)."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_file("a"))
+        # a restarted daemon: the pool knows no binding until it has read the store
+        found.pool.bindings.clear()
+        found.pool.loaded = False
+        found.emit(200, sid)
+        await found.consume()
+        assert found.pool.loaded
+        assert found.pool.bindings == {sid: "a"}
+
+    case(store_dsn, tmp_path, body)
 
 
 def test_the_first_prompt_of_a_start_that_waits_is_kept_back(store_dsn: str, tmp_path: Path) -> None:

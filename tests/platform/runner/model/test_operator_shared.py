@@ -402,6 +402,51 @@ def test_a_bound_session_whose_use_no_longer_allows_its_organization_is_never_mo
     assert bound == []
 
 
+def test_a_bound_session_whose_organization_no_entry_serves_any_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-788 section 4 for a session without an order (a hub that sends none, ADR-818 section 7) when nothing of the
+    pool serves its organization any more: an ended release takes the token away (`ENDED`); a list with a row the
+    runner cannot read leaves it unknown, so the gateway keeps what it holds (`KEEP`, told once); an organization that
+    may no longer use the operator's subscriptions loses the access (None). This device looks for no other entry."""
+    pool = shared_pool()
+    add_shared(pool, "sub-a", orgs=(OTHER,))
+    pool.files["f"] = Entry((1, 2, 3, 4), VALID, None)
+    lines: list[str] = []
+    pool.log = lines.append
+
+    async def refreshed(_context: Any) -> Pool:
+        return pool
+
+    monkeypatch.setattr(operator, "refreshed", refreshed)
+    context = SimpleNamespace(log=io.StringIO())
+    env = SimpleNamespace(context=context, catalog=None, desired=None, log=lambda text: context.log.write(text + "\n"))
+    session = SimpleNamespace(id="s1", org_id=ORG, owner_id=ALICE, model_id=None, parent_id=None, depth=1)
+
+    def target(name: str) -> Any:
+        return asyncio.run(gateways.bound_target(cast(Any, env), cast(Any, session), name))
+
+    assert not pool.serves(ORG)
+    # the only entry is sealed for another organization: the release of `sub-a` ended for this session
+    assert target("sub-a") == gateways.ENDED
+    assert "shared_release_ended session_id=s1 file=sub-a" in context.log.getvalue()
+    # the hub's list held a row the runner could not read and does not name the entry: unknown, the gateway keeps it
+    pool.released = {}
+    pool.partial = True
+    assert target("sub-a") == gateways.KEEP
+    assert target("sub-a") == gateways.KEEP
+    assert lines == ["runner.model shared_list_unreadable session_id=s1 file=sub-a"]
+    assert "sub-a" in pool.shared  # nothing was taken away, and nothing else was taken
+    # a token file whose organization may no longer use the operator's subscriptions: the access is revoked
+    assert target("f") is None
+    assert "operator_access_revoked session_id=s1" in context.log.getvalue()
+
+
+def test_the_end_of_a_token_is_read_from_the_record_or_not_known() -> None:
+    assert operator._expiry("2026-12-01T00:00:00.000Z") == 1796083200.0
+    # a record without the field, or with a text that is no time: the end is not known, the entry is used as it is
+    assert operator._expiry(None) is None
+    assert operator._expiry("soon") is None
+
+
 def test_a_token_file_may_not_use_the_shared_prefix(tmp_path: Path) -> None:
     directory = pool_dir(tmp_path)
     put(directory, "sub-x", token(2))
