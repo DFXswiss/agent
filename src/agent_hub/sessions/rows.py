@@ -41,6 +41,8 @@ pull requests linked to the task (`hub.pr_link`, a device's and a person's links
 without an outcome (open, or nothing reported; `agent_hub.contexts.store`): a client shows a task's links from these
 counts and the task's own list (`GET /v1/workgroups/{wg}/pr-links?task=`) and never filters the links of the whole
 workgroup (contracts/changes/PR-LINKS.md, rule E-58 of the concept, `KONZEPT.md#e-58`).
+`cut` (ADR-631 section 6 step 4): with `failover_of`, it names a session whose turn was cut on a device short of room,
+so this session repeats it after a move, not after a device failure.
 
 The facts the clients show are computed here once and served with every row (KONZEPT E-58, contracts/changes/
 TASK-SESSION-FACTS.md); web client and agent tool show them and compute none of them:
@@ -77,7 +79,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.sessions.controls import INTERRUPTIBLE
-from agent_hub.sessions.derive import CLOSED, ENDING, FINAL, SUSPENDED
+from agent_hub.sessions.derive import CLOSED, ENDING, FINAL, SUSPENDED, failover_cut_sql
 
 Connection = psycopg.Connection[Any]
 TASK_ACTIONS = ("close", "rename_agent", "set_identity", "set_profile", "set_modes", "start_agent")
@@ -169,6 +171,7 @@ SESSION_FIELDS = (
     "triggered_by",
     "interrupted_at",
     "failover_of",
+    "cut",
     "agent_profile",
     "agent_path",
     "recovery_of",
@@ -182,7 +185,8 @@ SESSION_COLUMNS = (
     " first_working_at, ended_at, context_restore, context_reason, github_identity, triggered_by,"
     f" CASE WHEN state NOT IN ({', '.join(repr(state) for state in sorted(FINAL))})"
     " AND (interruption_ended_at IS NULL OR interruption_ended_at < interrupted_at) THEN interrupted_at END,"
-    " failover_of, agent_profile, agent_path, recovery_of, recovery_cause, recovery_attempt,"
+    f" failover_of, {failover_cut_sql('hub.session.failover_of')}, agent_profile, agent_path, recovery_of,"
+    " recovery_cause, recovery_attempt,"
     " CASE WHEN bound_family IS NOT NULL THEN jsonb_build_object('family', bound_family, 'model_id', bound_model_id)"
     " END"
 )

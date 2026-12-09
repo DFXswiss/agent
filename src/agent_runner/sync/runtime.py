@@ -10,11 +10,19 @@ storage key is derived from the device's Ed25519 seed (`crypto.storage.storage_k
 has no runtime (None): the sync tasks then end at once.
 
 Tests may set `sync_options` on the context (`SyncOptions`) to inject the HTTP transport, the wall clock, the jitter
-source, the WebSocket connector, the discovery package, the sealer and the hardware name (`agent_runner.hardware`).
+source, the WebSocket connector, the discovery package, the sealer, the hardware name (`agent_runner.hardware`) and
+settings of the hub client (`client_settings`).
+
+The self-healing of the hub client (`sync.http`, c92f3ca0) reports here (`report_event`): a rebuilt lane as the fact
+line `runner.alert hub_client_rebuilt lane=<lane> failures=<n> seconds=<s> cause=<class>` and the outbox audit
+`runner.alert` `{alert: "hub_client_rebuilt", value: <failures>}` with target `hub_client`/`<lane>` (the hub is
+reachable again, so the audit arrives); a probe that failed too as `runner.sync hub_probe_failed lane=<lane>
+failures=<n> seconds=<s> cause=<class>` (the hub or the network is the fault; nothing is rebuilt and nothing audited).
 """
 
 from __future__ import annotations
 
+import functools
 import random
 import time
 from collections.abc import Callable, Mapping
@@ -29,12 +37,13 @@ from agent_runner.crypto.storage import storage_key
 from agent_runner.encoding import b64u_decode
 from agent_runner.sync import extensions, outbox
 from agent_runner.sync.backoff import Backoff
-from agent_runner.sync.http import HubClient
+from agent_runner.sync.http import HubClient, HubEvent, LaneStats
 from agent_runner.sync.push import Pusher
 from agent_runner.sync.seal import Sealer, StoreSealer
 from agent_runner.sync.ws import Connector, WsClient, websocket_connect
 
 ATTRIBUTE = "sync_runtime"
+REBUILT_ALERT = "hub_client_rebuilt"
 
 
 @dataclass
@@ -47,6 +56,8 @@ class SyncOptions:
     package: str | None = None
     pusher_settings: Mapping[str, Any] = field(default_factory=dict)
     device_name: Callable[[], str | None] = hardware.suggestion
+    client_settings: Mapping[str, Any] = field(default_factory=dict)
+    """Settings of the hub client (`HubClient`: deadlines, the thresholds of its self-healing, its clock)."""
 
 
 @dataclass
@@ -65,6 +76,39 @@ class SyncRuntime:
         await self.client.aclose()
 
 
+async def report_event(context: Any, key: bytes, event: HubEvent) -> None:
+    """The fact line of a self-healing step of the hub client and, for a rebuilt lane, its audit (module docstring).
+    The line is written first: a store that cannot take the audit leaves it and the line
+    `runner.alert hub_client_rebuilt_unrecorded error=<class>`."""
+    facts = f"lane={event.lane} failures={event.failures} seconds={event.seconds:.0f} cause={event.cause}"
+    if event.kind != "rebuilt":
+        context.log.write(f"runner.sync hub_probe_failed {facts}\n")
+        context.log.flush()
+        return
+    context.log.write(f"runner.alert {REBUILT_ALERT} {facts}\n")
+    context.log.flush()
+    alert = {
+        "action": "runner.alert",
+        "result": "failed",
+        "target_kind": "hub_client",
+        "target_id": event.lane,
+        "detail": {"alert": REBUILT_ALERT, "value": event.failures},
+    }
+    try:
+        async with context.pool.connection() as conn, conn.transaction():
+            await outbox.enqueue(conn, key, "audit", alert)
+    except Exception as exc:
+        context.log.write(f"runner.alert {REBUILT_ALERT}_unrecorded error={type(exc).__name__}\n")
+        context.log.flush()
+
+
+def hub_lanes(context: Any) -> tuple[LaneStats, ...]:
+    """The figures of the hub client's lanes (`HubClient.stats`); none while the device has no hub client."""
+    built = vars(context).get(ATTRIBUTE)
+    client = getattr(built, "client", None)
+    return client.stats() if isinstance(client, HubClient) else ()
+
+
 def build(context: Any, options: SyncOptions) -> SyncRuntime:
     identity = context.identity
     host = context.host
@@ -78,6 +122,8 @@ def build(context: Any, options: SyncOptions) -> SyncRuntime:
         hub_key=b64u_decode(identity.device.hub_key),
         transport=options.transport,
         wall=options.wall,
+        on_event=functools.partial(report_event, context, key),
+        **dict(options.client_settings),
     )
     sealer = options.sealer or StoreSealer(
         storage_key=key, device_id=identity.device.device_id, signing_key=signing_key

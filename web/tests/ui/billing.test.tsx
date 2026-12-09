@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { marketPrices } from '../../src/core/consumption/prices';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setActiveOrg } from '../../src/core/store/slices/session';
+import { routes as billingRoutes } from '../../src/ui/screens/billing/routes';
 import { BillingSection, section } from '../../src/ui/settings/sections/billing';
 import { CreditBadge, headerItem, REFRESH_MS } from '../../src/ui/shell/header/billing';
 import { ChargesTab } from '../../src/ui/task-tabs/charges/ChargesTab';
@@ -67,6 +68,21 @@ describe('credit and usage', () => {
     };
     fireEvent.click(screen.getByTestId('billing.reload'));
     expect(await screen.findByTestId('billing.load-failed')).toHaveAttribute('data-code', 'not_found');
+  });
+
+  it('shows the section on the page "Credit and usage" of the organization (/o/:org/billing)', async () => {
+    const t = await credWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/billing`, () => BILLING);
+    act(() => setActiveOrg(t.store, t.org));
+    mount(
+      t,
+      billingRoutes.map((route) => ({ path: route.path!, element: route.element })),
+      `/o/${t.org}/billing`,
+    );
+    expect(await screen.findByTestId('settings.page')).toHaveAttribute('data-page', 'billing');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Credit and usage');
+    expect(await screen.findByTestId('billing.balance')).toHaveTextContent('Balance: $4.55');
+    expect(screen.queryByTestId('settings.sign-out')).toBeNull();
   });
 });
 

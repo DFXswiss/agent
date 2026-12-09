@@ -188,9 +188,12 @@ stops the hub from storing what it does not need. Two changes:
   `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` defaults to 33554432 (8 GiB before), the value the production hub runs with. A
   larger checkpoint is refused as before (`413 quota_exceeded`, scope `object`) and stays on its runner device: the
   runner keeps its local copy and reports it (ADR-072 §6). Refusing to store is no deletion; the refusal writes the
-  audit row `session.context_refused` as before and removes nothing. The limit bounds checkpoints only: a log
-  (ADR-080, up to `AGENT_RUNNER_LOG_MAX_MIB`, 256 MiB) has its own object limit `AGENT_HUB_LOG_MAX_OBJECT_BYTES`
-  (default 8 GiB, the former shared limit, so logs are unchanged); a refusal names the limit that applied.
+  audit row `session.context_refused` as before and removes nothing. A later checkpoint of the same session above that
+  limit is not sent again: the runner keeps it local the same way (`upload_skipped`, ADR-072 §6), so each such session
+  is audited at its first refusal and does not send 30 MiB every 10 minutes for nothing. The limit bounds checkpoints
+  only: a log (ADR-080, up to `AGENT_RUNNER_LOG_MAX_MIB`, 256 MiB) has its own object limit
+  `AGENT_HUB_LOG_MAX_OBJECT_BYTES` (default 8 GiB, the former shared limit, so logs are unchanged); a refusal names the
+  limit that applied.
 
 No migration and no change of the hub API or the contracts; the guest and the runner leave the file history out
 (ADR-072 addendum 2026-12-08). Nothing is deleted: the checkpoints already stored stay under the rules of section 1,

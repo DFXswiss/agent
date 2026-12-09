@@ -10,6 +10,9 @@ and 4; ADR-027 section 4: `<area>/device_state.py:SECTION`).
   hub ended with `device_failed`. The runner hands the instruction `from_session` accepted over once more; when
   `from_session` is the session it continues, it does not wait for a final checkpoint of it (it will not come) and
   says in the session notice that the session continues after a device failure. Old runners ignore the fields.
+  `cut: true` (ADR-631 section 6 step 4): `from_session` was a turn cut on a device short of room and continued by a
+  move (`agent_hub.sessions.prompts.carry_over`); the runner reopens the row `from_session` accepted as for a failover,
+  but its restore still waits for the final checkpoint, which the cut session uploads.
 """
 
 from __future__ import annotations
@@ -18,26 +21,32 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.device.state import Section, StateRequest
-from agent_hub.sessions.derive import DEVICE_FAILED
+from agent_hub.sessions.derive import DEVICE_FAILED, failover_cut_sql
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The two fields for the device of `request` (module docstring)."""
     rows = request.connection.execute(
         "SELECT s.id, s.failover_of, s.wg_id, (SELECT count(*) FROM hub.operation o WHERE o.session_id = s.failover_of"
-        " AND o.type = 'test.run' AND o.state = 'failed' AND o.error_code = %s) FROM hub.session s"
+        " AND o.type = 'test.run' AND o.state = 'failed' AND o.error_code = %s),"
+        f" {failover_cut_sql('s.failover_of')}"
+        " FROM hub.session s"
         " WHERE s.device_id = %s AND s.depth = 0 AND s.failover_of IS NOT NULL AND s.state NOT IN ('stopped', 'failed')"
         " ORDER BY s.created_at, s.id",
         (DEVICE_FAILED, request.device_id),
     ).fetchall()
     return {
         "failover_seconds": request.config.device_failover_seconds,
-        "failovers": [
-            {"session_id": str(row[0]), "from_session": str(row[1]), "cancelled_runs": int(row[3])}
-            for row in rows
-            if request.view.reads_wg(row[2])
-        ],
+        "failovers": [_entry(row) for row in rows if request.view.reads_wg(row[2])],
     }
+
+
+def _entry(row: tuple[Any, ...]) -> dict[str, Any]:
+    """One `failovers` entry; `cut: true` when `from_session` was cut on a device short of room (module docstring)."""
+    found: dict[str, Any] = {"session_id": str(row[0]), "from_session": str(row[1]), "cancelled_runs": int(row[3])}
+    if row[4]:
+        found["cut"] = True
+    return found
 
 
 SECTION = Section(fields=("failover_seconds", "failovers"), provide=provide)

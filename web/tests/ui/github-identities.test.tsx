@@ -161,6 +161,16 @@ describe('own accounts in the settings', () => {
     await waitFor(() => expect(screen.getAllByTestId('github.accounts.item')).toHaveLength(1));
   });
 
+  it("lists only the user's own accounts, never a company account of the organization", async () => {
+    const { t, hub } = await setup();
+    own(hub, OWN, await sealed(t), { primary: true });
+    company(hub, COMPANY);
+    settings(t);
+    const items = await screen.findAllByTestId('github.accounts.item');
+    expect(items.map((item) => item.dataset.identity)).toEqual([OWN]);
+    expect(items[0]).toHaveAttribute('data-status', 'verified');
+  });
+
   it('says a minted token is revoked, shows unverifiable accounts and a failed change', async () => {
     const { t, hub } = await setup();
     own(hub, OWN, await sealed(t, { body: { ...BODY, token: 'ghu_minted' } }));
@@ -487,6 +497,48 @@ describe('which account writes (ADR-113)', () => {
     await waitFor(() => expect(screen.getByTestId('company-github.workgroups')).toHaveTextContent('Enabled for: Main'));
     const puts = t.client.of(`PUT /v1/github-identities/${COMPANY}/workgroups`);
     expect(puts.at(-1)!.body).toEqual({ wg_ids: [t.wg] });
+  });
+
+  it('opens the choice of workgroups with those the account is enabled for already chosen', async () => {
+    const { t, hub } = await setup();
+    company(hub, COMPANY);
+    hub.enablement = [{ identity_id: COMPANY, wg_id: t.wg }];
+    companyPage(t);
+    fireEvent.click(await screen.findByTestId('company-github.workgroups.edit'));
+    const option = screen.getAllByTestId('company-github.workgroups.option').find((item) => item.dataset.wg === t.wg)!;
+    expect(option).toBeChecked();
+    // saved unchanged: the same workgroups again
+    fireEvent.click(screen.getByTestId('company-github.workgroups.save'));
+    await waitFor(() =>
+      expect(t.client.of(`PUT /v1/github-identities/${COMPANY}/workgroups`).at(-1)!.body).toEqual({ wg_ids: [t.wg] }),
+    );
+  });
+
+  it('orders workgroups of the same name by their ID', async () => {
+    const { t, hub } = await setup();
+    company(hub, COMPANY);
+    hub.enablement = [];
+    // two workgroups named alike: the ID decides, whichever order the log and the names come in
+    const twin = '0190f000-0000-7000-8000-000000000001';
+    await t.world.batch(t.me, [{ type: 'wg_create', wg: twin, epoch: 1 }]);
+    setLog(t.store, t.org, t.world.log!);
+    const profile = (seq: number, wg: string) => ({
+      org: t.org,
+      scopeId: t.org,
+      scopeSeq: seq,
+      receivedAt: null,
+      event: {},
+      status: 'verified' as const,
+      code: null,
+      header: { id: `w${seq}`, kind: 'wg.profile', wg, author: t.me.id },
+      body: { name: 'Main' },
+    });
+    putEvents(t.store, t.org, [profile(1, t.wg), profile(2, twin)]);
+    companyPage(t);
+    fireEvent.click(await screen.findByTestId('company-github.workgroups.edit'));
+    const options = screen.getAllByTestId('company-github.workgroups.option');
+    expect(options.map((option) => option.dataset.wg)).toEqual([twin, t.wg].sort());
+    expect(options.map((option) => option.closest('label')!.textContent)).toEqual(['Main', 'Main']);
   });
 
   it('shows members the enabled workgroups without controls', async () => {

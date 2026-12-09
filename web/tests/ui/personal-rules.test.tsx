@@ -7,6 +7,7 @@ import { loadPersonalRules, removePersonalRules, savePersonalRules } from '../..
 import { RULES_MAX_CHARS, isPersonalRulesBody, summarize, validBody } from '../../src/core/credentials/records';
 import { parseJson } from '../../src/core/encoding/json';
 import { HubError } from '../../src/core/net/signedFetch';
+import { CredentialsSection } from '../../src/ui/settings/sections/credentials';
 import { PersonalRulesSection, section } from '../../src/ui/settings/sections/personal-rules';
 import { credWorld as baseWorld, type CredWorld, seed } from '../core/credentials/world';
 import { actor } from '../core/log/world';
@@ -79,6 +80,19 @@ describe('core', () => {
     const t = await credWorld();
     t.store.update('me', (me) => ({ ...me, userId: null }));
     await expect(loadPersonalRules(t.context)).rejects.toMatchObject({ code: 'unauthorized' });
+  });
+});
+
+describe('credentials list', () => {
+  it('lists the rules with their length and where they are edited, never their text', async () => {
+    const t = await credWorld();
+    t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
+    await seed(t, 'personal_rules', { text: TEXT });
+    mount(t, [{ path: '/settings', element: <CredentialsSection /> }], '/settings');
+    expect(await screen.findByTestId('credentials.item.personal_rules.detail')).toHaveTextContent(
+      `${[...TEXT].length} characters (edit them under Personal rules)`,
+    );
+    expect(document.body.innerHTML).not.toContain('Answer in German');
   });
 });
 
