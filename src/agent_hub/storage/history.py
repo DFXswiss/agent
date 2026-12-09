@@ -388,6 +388,19 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "platform_key_wrap": ("kept", "never deleted or changed"),
         "support_access": ("kept", "never deleted or changed"),
         "task_pin": ("kept", "never deleted; an unpin sets unpinned_at, pinning again adds a row (0096_task_pins)"),
+        "telegram_bot_use": (
+            "kept",
+            "never deleted; a removed or replaced bot keeps its row with removed_at, every change of the state, the"
+            " claim, the device or the counters is audited as telegram.status with the values it replaced"
+            " (0099_telegram_bot, telegram/store.py)",
+        ),
+        "github_hook": (
+            "kept",
+            "never deleted; retired_at is set by a retire or a rotation, both audited (github_hook.retire,"
+            " github_hook.create with rotated; 0100_github_webhooks)",
+        ),
+        "github_delivery": ("kept", "never deleted or changed: the writer may only insert (0100_github_webhooks)"),
+        "github_delivery_count": ("additive", "an update only adds (0100_github_webhooks)"),
     }
 )
 """Tables without a copy: table -> (class, reason) (module docstring)."""
