@@ -11,10 +11,10 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner.credentials import cache
-from agent_runner.model import limits, operator
+from agent_runner.model import limits, operator, orders
 from agent_runner.model.limits import Limit
+from agent_runner.quota import further, tasks
 from agent_runner.quota import operator as operator_quota
-from agent_runner.quota import tasks
 from agent_runner.quota.subscription import SubscriptionPoller
 from agent_runner.sync.outbox import open_item
 
@@ -70,6 +70,32 @@ def test_every_file_is_polled_and_marked_or_released(store_dsn: str, tmp_path: P
         (directory / "b.token").unlink()
         await poller.tick(T0 + operator_quota.POLL_S)
         assert sorted(poller.next_at) == ["a"]
+
+    run(store_dsn, tmp_path, body, own=False)
+
+
+def test_measuring_does_not_depend_on_what_the_hub_orders(store_dsn: str, tmp_path: Path) -> None:
+    """ADR-818 section 5: towards a hub that decides the model access the pool opens only the further subscriptions
+    an access order names. Measuring is reporting, not choice: every token file is still read and reported while no
+    session is ordered onto anything, and the readings of the further subscriptions never came from the pool - the
+    measuring device reads those records itself (`quota.further`)."""
+
+    async def body(found: FKit) -> None:
+        listed = [{"subscription_id": "01930060-0000-7000-8000-000000000060", "owner_id": ALICE, "orgs": []}]
+        decides = {**API, "subscriptions": {"api": 6, "shared": listed, "duplicates": []}}
+        found.set_desired(decides)
+        assert orders.obeys(decides)
+        await operator.refresh_shared(found.context, found.pool)
+        assert found.pool.shared == {}  # listed, but ordered for nobody: its record is not opened
+        poller = operator_quota.OperatorPoller(context=found.context)
+        await poller.tick(T0)
+        assert reads(found) == 2
+        assert sorted(poller.next_at) == ["a", "b"]
+        assert await operator_quota.report(found.context, decides, T0)
+        (item,) = await items(found, "operator_quota")
+        assert [(entry["name"], entry["readable"]) for entry in item["subscriptions"]] == [("a", True), ("b", True)]
+        # the measurement of the further subscriptions does not go through the pool at all
+        assert not hasattr(further, "operator")
 
     run(store_dsn, tmp_path, body, own=False)
 
