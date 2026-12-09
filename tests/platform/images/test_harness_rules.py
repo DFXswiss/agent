@@ -319,14 +319,27 @@ MANDATORY = [
     "Review 2 may run in parallel to the full suite or after it.",
     "The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`)",
     "The A38 guard refuses a local CI report whose run started before that comment.",
-    # ADR-823: DFXswiss/agent holds its heavy GitHub Actions checks until the label CI or ready for review; the Review 1
-    # comment sets the label; a held run skips its heavy jobs and is no defect
-    "DFXswiss/agent holds its own heavy GitHub Actions checks (its ADR-823)",
-    "the jobs that test something are skipped - no failure, no defect of the change -",
-    "workflow `platform-review-hold` then sets `CI` and starts the held run again by itself",
-    "a new head cancels the runs of the old one.",
+    # ADR-863: DFXswiss/agent runs only fast checks on its pull requests; its heavy suites run only on an explicit
+    # manual start that a person asked for; the label CI only starts the fast checks again; that a heavy suite did not
+    # run is no defect
+    "DFXswiss/agent runs only fast checks on its pull requests (its ADR-863)",
+    "a pull request becomes ready on them alone.",
+    "run only on an explicit manual start (`workflow_dispatch`), never on a pull request event, a label, ready for"
+    " review, a Review 1 comment, a push or a schedule;",
+    "that they did not run is no failure and no defect of the change.",
+    "Never set the label `CI` or any other label to start a heavy suite, and never start one yourself: start it by hand"
+    " only when a person asks you to.",
+    "The label `CI` only starts the fast checks of the current head again.",
+    "In DFXswiss/agent nothing is held, and no re-run, label or comment starts a heavy suite there.",
 ]
 FORBIDDEN = [
+    # ADR-863: neither the Review 1 comment nor ready for review starts the heavy checks of DFXswiss/agent any more
+    "then sets `CI`",
+    "or is ready for review",
+    # ADR-863 (owner's correction of 2026-12-09): no session sets the label CI to start a heavy suite, nothing is held
+    "set the label `CI` yourself",
+    "platform-review-hold",
+    "until the pull request carries the label `CI`",
     "say so in your answer",
     "Request it once",
     "deleted with the task anyway",

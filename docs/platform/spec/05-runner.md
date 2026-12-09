@@ -2585,8 +2585,9 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 > `github.connect`, `github.pull_status`) is answered by the central executor, never by a runner device of the
 > platform; such a device holds no credential record. `telegram.link` (ADR-706) also needs a credential, so ADR-538
 > already places it there ("every device request of that kind", §4); only its package step (a §2 row and an entry in
-> P4) waits for the owner's decision, and the open deviation of ADR-706 ends at the latest with P6, whose strip
-> removes the credential cache. Devices of an organization are the recorded exception of
+> P4) waits for the owner's decision (options A and B of ADR-706: a named, open deviation until then, or holding the
+> bridge back until the central executor exists), and the open deviation of ADR-706 ends at the latest with P6, whose
+> strip removes the credential cache. Devices of an organization are the recorded exception of
 > ADR-538 §6 until open decision D-538-1. This section describes the state built today until the packages P2–P6 of
 > ADR-538 change it.
 
@@ -3101,7 +3102,8 @@ Pipeline for every `request_operation`:
    included; `metadata` read always): branch writes and `github.merge_base` `contents` write; the keeper's merge
    (`keeper.MERGE_TYPE`, `github.keeper_merge`) `contents` write and `pull_requests` read; `github.merge` `contents`
    write plus what its gates read (`merge.gate_reads`, `app.reading`: `pull_requests` for separate duties, verdicts
-   and approvals, `checks` and `statuses` for green checks and agent CI's gate); `github.create_pull_request` and
+   and approvals, `checks` and `statuses` for green checks and agent CI's gate) and, on a base that declares migration
+   series, `pull_requests` read for the pull request's files of the migration check (`merge.MIGRATION_READS`, ADR-855); `github.create_pull_request` and
    `github.update_pull_request` `pull_requests` write, with a `body` also `contents` read (`app.reads_of`);
    `github.comment` `issues` write and `pull_requests` write (`app.EITHER`: GitHub decides a comment on an issue
    number by `issues` on an issue and by `pull_requests` on a pull request, and refuses `issues` alone there), an A38
@@ -3772,12 +3774,15 @@ Telegram chat texts in plaintext; ADR-538 already places the bridge, its token a
 executor (Summary, §1, §4), only their package step (a §2 row and an entry in P4) waits for the owner's decision, and
 the deviation ends at the latest with P6, whose strip removes the credential cache the bridge reads the record through;
 the chat texts it handles are session content under ADR-538 §4a / P7
-(D-538-3).
+(D-538-3). The owner's options (ADR-706): A - a named, open deviation until the central executor runs the bridge, at
+the latest until P6, with its package step added to ADR-538; B - hold back polling, sending and linking until the
+central executor exists and ship only the parts without the token.
 
-**Client** (`agent_runner.telegram.client`): only `getMe`, `getUpdates` (long polling; never a webhook – the runner has
-no inbound port; it asks only for the update kinds `message` and `edited_message` - a `channel_post` would only be
-refused, and one that arrives anyway is) and `sendMessage`
-(plain text, no parse mode, no link preview: `link_preview_options` `{"is_disabled": true}`). `split_text` cuts a longer text into parts of at most 4096 UTF-16 code
+**Client** (`agent_runner.telegram.client`): only four Bot API methods - `getMe`, `getUpdates` (long polling; never a
+webhook – the runner has no inbound port; it asks only for the update kinds `message` and `edited_message` - a
+`channel_post` would only be refused, and one that arrives anyway is), `sendMessage`
+(plain text, no parse mode, no link preview: `link_preview_options` `{"is_disabled": true}`) and `deleteWebhook`
+(`drop_pending_updates` false: only to remove a webhook set for the bot elsewhere, item 5; it never sets one). `split_text` cuts a longer text into parts of at most 4096 UTF-16 code
 units, preferably after a blank line, a line break or a space, never inside a character, and leaves out a part of only
 whitespace (Telegram refuses an empty text with `400`). Telegram's answers are a
 closed list of kinds (`unreachable`, `bad_request` 400, `unauthorized` 401, `forbidden` 403, `conflict` 409,
@@ -3808,7 +3813,11 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    retired owner is asked of the hub again every 30 s with that session, before the record is opened (unless the
    cached record is newer: then it is opened and checked first), and is served again once the hub takes the status -
    so the channel comes back when the hub names this device's session again (ADR-706 §10); a newer session clears the
-   retirement too. A `404` (no record at the hub) or an unreachable hub skips the poll. An owner without a cached
+   retirement too. A `404` (no record at the hub) or an unreachable hub skips the poll. A `5xx` or `429` of the hub
+   to the status says nothing about who serves the owner: the poller waits its backoff (a `429` at least its
+   `Retry-After`), as for an unreachable hub, and the row stays `served`; any other refusal ends `served` until the hub
+   takes a status again. The first alignment of a daemon (`Bridge.align`) and `Bridge.stop` of an owner end `served`
+   too: the hub took those statuses before, so the mirror sends nothing until it takes one of this daemon. An owner without a cached
    `telegram_bot` record gets no task and no hub request, only the row that remembers its newest hosted orchestrator
    main session while that one runs (the hub lists the profile of a running session only), so a session that ended
    before the credential refresh brought the record in is served all the same and answers with the "not running"
@@ -3857,7 +3866,10 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      constant time. The open request and its wrong attempts are kept in the daemon's memory only (one per owner; a
      newer request replaces it). Wrong codes are counted per sender (the Telegram user ID): a sender's fifth wrong code
      bars that sender from the request (counted `refused`, nothing compared any more), never the request itself, so a
-     stranger cannot end the owner's link; its expiry (10 minutes) ends it `timeout`. A request counts the wrong
+     stranger cannot end the owner's link; its expiry (10 minutes) ends it `timeout`, and so does its follow-up
+     `{cancel: true}` (the web's "Close": the open link is dropped and the request answered `failed` `timeout` at once;
+     a cancel that comes while a matching `/start` already writes the record is ignored, any other follow-up body too).
+     A request counts the wrong
      codes of at most 1000 senders; any further sender is barred at once, except the owner's own linked accounts
      (`on_start`'s `linked`), which strangers who fill the count never bar. On a
      match the device writes the record's next version itself with the account (`user_id`, `chat_id`, `linked_at`)
@@ -3886,8 +3898,12 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      lock, with the session read again under that lock: resumed only while it is still resumable there
      (`deliver.RESUMABLE`), never a second time after a delivery or a wake resumed it, never while its backoff after a
      `retry` runs (`Deliverer.backoff`, as a prompt delivery backs off), and never while `billing.pause.deferred` holds
-     it - its organization's credit used up or a model pause, as a prompt delivery and a wake, §6.3: it stays paused)
-     and the update `held`; starting or resuming (after a resume that went through), running while its
+     it - its organization's credit used up or a model pause, as a prompt delivery and a wake, §10.7: it stays paused)
+     and the update `held`. The resume carries the reason `telegram_wake` (`records.TELEGRAM_WAKE`, kept as the
+     session's `resume_reason`): no prompt of the runner's queue follows it, so - as for a session woken for a
+     terminal (`terminal_wake`) - the journal makes the session `idle` once its guest reports the resumed agent ready
+     (`prompt_delivering`, `sessions.journal`), and a later pass hands the text over; starting or resuming (after a
+     resume that went through, until its agent is ready), running while its
      orchestrator's keys are not registered yet (no `runner.orchestrator` row), no running VM, or a guest without the change `ADR-706` (an older golden, no Telegram route;
      `guest_features.Change("ADR-706")`) → `held`; running → the
      update is stored `delivering` with its event ID and handed to the guest (`POST
@@ -3956,9 +3972,14 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
 5. Telegram's answers: `429` - to the poller, the mirror or a fixed text - pauses the whole bot for `retry_after`: none
    of them calls Telegram meanwhile (the client's shared pause, in memory, one per owner and bot); `401` → state
    `token_revoked` (a `401` the mirror got with a former record's token sets no state on the row of a newer record,
-   `store.set_state` with `record`); `403` on a chat →
+   `store.set_state` with `record`; a `401` on a fixed text keeps its update `held` as it was, a `401` on a gap text
+   puts the chat's rows back to `pending`: nothing was delivered, it goes with the bot's next token; a `getUpdates`
+   Telegram answered sets `ok` again only through `store.recovered`, never over a `token_revoked` or `mismatch` another
+   path set meanwhile); `403` on a chat →
    that message `blocked` for that chat (counted `blocked`); `400` on a send → that message `failed` for that chat;
-   `409` on a poll (another consumer of the token) → state `conflict` with backoff; `5xx`, timeouts, an unreachable
+   `409` on a poll (another consumer of the token) → state `conflict` with backoff; a `409` whose description names a
+   webhook (one set for the bot elsewhere) makes the poller delete the webhook once per owner and daemon start
+   (`deleteWebhook`, the pending updates kept) and poll again at once, a webhook set again stays `conflict`; `5xx`, timeouts, an unreachable
    Telegram and answers of the wrong form → backoff (`unreachable` on a poll). A send that fails with `429`, `5xx`, a
    timeout or an unreachable Telegram stays `pending` and is retried with backoff until its draft is gone (item 4: then
    `failed` with the gap text); its later messages for that chat wait behind it, so the order holds. A send answered
@@ -3990,7 +4011,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    them in the order their rows were read (an older state never after a newer one); an accept or a `403` is stored
    only while the row still names the session, record and record version the status was sent for (`store.reported`,
    `store.retire`), so a late answer for a former session never serves or retires the session `store.serve` put into
-   the row meanwhile. `ok` claims the bot at the hub,
+   the row meanwhile. `ok` claims the bot at the hub (not from the device of an ended newest main session, which takes
+   no new claim; a held claim stays),
    `token_revoked` and `mismatch` release the claim (ADR-706 §2); a `409 id_conflict` (`bot_in_use`: another user's
    claim holds the bot) or a `400` (the hub's stored `bot_id` is not the confirmed bot) skips the poll like a `404`; a
    `409 version_conflict` (`record_outdated`: the hub holds a newer version or another record than the one `getMe`

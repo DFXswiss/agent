@@ -149,6 +149,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/subscriptions/manage` | manage the Claude subscriptions: add, log in, name, use, log out, remove (§8.2) | user |
 | `/subscriptions/access` | model access, credentials, model access of the organization (§8.2) | user |
 | `/o/:org/billing` | credit and usage of the organization (12-billing.md §9) | org:member |
+| `/o/:org/skills` | the organization's skill source and the source of each workgroup (§8.2b, ADR-433) | org:member |
 | `/platform/invites` | platform invitations (§7.4) | platform:inviter |
 | `/platform/fleet` | every platform and org device with its VMs and the memory inside them (§7.6) | platform:admin |
 | `/security` | security page (§10.5) | anon |
@@ -2150,7 +2151,10 @@ there).
 - Credentials list with version and "Delete". A `claude_subscription` record shows its origin ("long-lived token" for
   `setup_token`, "from the Claude Code login" for `login_token`, ADR-056) and, for a login token, its expiry
   (an expired one highlighted). A `telegram_bot` record is named only, with a link to the section "Telegram" (§8.4)
-  instead of "Delete".
+  instead of "Delete". The link names the section's anchor (`/settings/connections#settings-telegram`, the ID of its
+  heading); a settings page opened with the anchor of a section scrolls that section into view once it is on the page,
+  and again while the page's lazy sections render, until the user scrolls, touches, clicks or types
+  (`settings/useHashScroll.ts`).
 
 **Claude subscriptions (KOR-69, [ADR-090](../adr/090-every-subscription-logged-in-centrally.md)).** Settings section
 "Claude subscriptions" (`settings/subscription-logins`, components `ui/subscriptions/`): every own subscription
@@ -2287,10 +2291,13 @@ and loaded lazily inside its own `ChunkBoundary` (`LazyTelegramSection`):
   also when closed) while it is running, connecting or paused (its `status` of `GET /v1/me/orchestrator`, `03-api.md`
   §4.6; the request `telegram.link`, §4.10); otherwise the section says that linking needs the
   orchestrator and links to the page "Orchestrator". It shows the code, the deep link `https://t.me/<bot>?start=<code>`
-  (without a username: to send the code by hand) and the expiry the hub keeps for the request (`expires_at` of the
-  request, once read). The request ends only when the code matches or it expires (the device counts wrong codes per
-  Telegram sender); its answer says whether the account was linked, the code expired (the countdown's own text
-  `countdown.code.expired`, §12.3), or another failure with its reason.
+  and the expiry the hub keeps for the request (`expires_at` of the request, once read). The record's username is what
+  the user typed, not checked by `getMe`: the deep link is offered only while the status (below) is `ok`; without a
+  username or in any other state the section asks to send the code to the bot by hand. The request ends when the code
+  matches, it expires (the device counts wrong codes per Telegram sender) or the user closes the flow: "Close" of a
+  request that is still open sends its follow-up `{cancel: true}` (best effort, a refusal is ignored), so the device
+  drops the code (ADR-706 §3), then leads back to the button. Its answer says whether the account was linked, the code
+  expired (the countdown's own text `countdown.code.expired`, §12.3), or another failure with its reason.
 - **Linked accounts.** Each with its Telegram user ID and when it was linked (from the opened record); "Remove" writes
   the record's next version without it (nothing when the stored record no longer names it; not while the section
   reads the record again). At most 10 accounts; then "Link a Telegram account" is not offered.
@@ -2298,7 +2305,8 @@ and loaded lazily inside its own `ChunkBoundary` (`LazyTelegramSection`):
   `unreachable`, `mismatch`) with its time and the counters of refused messages and of answers refused because an
   account blocked the bot, each state in the words of the catalogs (English and German; `unchecked` reads "waiting for
   the check", also right after a new token of the same bot, which the hub sets `unchecked`); the client derives
-  nothing.
+  nothing. While the state is `unchecked` the section reads it again every 5 s (the state only, not the record) and
+  stops at any other state or answer and when the section goes; a failed read keeps the shown state.
 
 The chat marks prompts that came over Telegram (§5.2). The stored credentials (§8.2) name the bot only, with a link to
 this section instead of "Delete". Nothing else of the app shows the bot. The user's agent does the same with

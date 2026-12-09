@@ -9,6 +9,9 @@ numbered series keep this ADR, amended by ADR-504 §7 for the repair of a duplic
 [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (2026-12-07): `pr show` passes `migrations` on
 only when it reads the pull request through a device (`--fresh`, a kept conflict, no current state; amendment
 "2026-12-07, ADR-608").
+Amended by [ADR-855](855-the-merge-checks-migration-numbers-itself.md) (2026-12-09): §1 - `github.merge` itself
+refuses a collision at the merge, against the current tip of the base, also while no CI runs (amendment "2026-12-09,
+ADR-855").
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §3 - the keeper's renumbering merge commit is computed, signed and pushed by the central executor, with the workspace export and import sealed between the guest and the central executor (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
@@ -215,3 +218,11 @@ platform keeps while the hub calls it current and then read no pull request thro
 kept `conflict`), so they carry no `pull` and no `migrations`; with `--fresh` both carry them. `pr show` passes `migrations` on when it reads the pull request through a device: with `--fresh`,
 for a kept `conflict`, and for a link without a current state. The web reads every link without an outcome through a
 device and shows the field as before.
+
+## Amendment (2026-12-09, ADR-855)
+
+Section 1, "collisions are refused at the merge": besides the required check, `github.merge` assesses the pull request
+against the current tip of its base in its pre-check and again right before the merge call, one merge at a time per
+repository and base, and refuses a finding with `merge_outdated` and the keeper's note - also while no CI runs. A
+merge on GitHub's page stays guarded only by the required check; whether `agent/migrations` becomes one is open
+decision D-855-1 of [ADR-855](855-the-merge-checks-migration-numbers-itself.md).

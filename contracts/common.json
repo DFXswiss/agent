@@ -401,7 +401,7 @@
     },
     "handed_run": {
       "type": "object",
-      "description": "a test.run the hub handed from the session's device to another device with room (ADR-631 section 8): the operation, its session, task and workgroup, the object that holds the encrypted copy of the workspace the run uses, decided_at - the hub time of the operation's acceptance (the hub expires it 30 minutes later while it has not started; absent from a hub before this field), and cancel - the run must end: task_closed (its task closed) or session_ended (the session it runs for ended); absent: it may run",
+      "description": "a test.run the hub handed from the session's device to another device with room (ADR-631 section 8): the operation, its session, task and workgroup, the object that holds the encrypted copy of the workspace the run uses, decided_at - the hub time of the operation's acceptance (the hub expires it 30 minutes later while it has not started; absent from a hub before this field), and cancel - this operation's run must end (another run of the same session goes on): task_closed (its task closed), session_ended (the session it runs for ended) or operation_ended (the hub or the session's device ended the operation while its session and task live on); absent: it may run",
       "properties": {
         "operation_id": {
           "$ref": "#/$defs/uuid"
@@ -425,7 +425,8 @@
           "type": "string",
           "enum": [
             "task_closed",
-            "session_ended"
+            "session_ended",
+            "operation_ended"
           ]
         }
       },
