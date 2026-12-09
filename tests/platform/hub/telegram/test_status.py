@@ -12,12 +12,15 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
-from datetime import timedelta
-from typing import get_args
+from datetime import UTC, datetime, timedelta
+from typing import Any, cast, get_args
+
+import pytest
 
 from agent_hub.audit.generic_routes import GENERIC
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.errors import HubError
 from agent_hub.http.writelog import UNAUDITED
 from agent_hub.telegram import routes, store
 from agent_platform import telegrambot
@@ -279,16 +282,40 @@ def test_ok_names_the_bot_the_device_confirmed(world: World, fleet: Fleet, bot: 
     assert owner_of_v.claimed()
 
 
+def test_the_store_itself_refuses_ok_without_a_bot() -> None:
+    """`store.report` refuses an `ok` without the confirmed `bot_id` before it reads anything, whoever calls it (the
+    route checks it too)."""
+    found = store.Report("ok", 0, 0, (uuid.uuid4(), 1))
+    with pytest.raises(HubError) as refused:
+        store.report(cast(Any, None), uuid.uuid4(), uuid.uuid4(), found, datetime.now(UTC))
+    assert (refused.value.code, refused.value.detail) == ("request_invalid", {"pointers": ["/bot_id"]})
+
+
+def test_the_device_of_an_ended_orchestrator_claims_no_bot(bot: Bot) -> None:
+    """The newest main session ended (`stopped`, `failed`): its device still reports (it answers the chat "not
+    running"), but an `ok` takes or renews no claim; once a running main session reports `ok`, the bot is claimed."""
+    bot.created()
+    bot.rows("UPDATE hub.session SET state = 'stopped' WHERE id = %s RETURNING 1", bot.scene.session)
+    assert bot.status("ok").status_code == 200
+    assert bot.stored()[0][2] == "ok"
+    assert not bot.claimed()
+    bot.rows("UPDATE hub.session SET state = 'idle' WHERE id = %s RETURNING 1", bot.scene.session)
+    bot.hub.clock.advance(1)
+    assert bot.status("ok", 1, 0).status_code == 200
+    assert bot.claimed()
+
+
 def test_a_first_report_naming_another_bot(bot: Bot) -> None:
     """ADR-706 section 6: the very first report of a new record is an `ok` that names another bot. It is
-    stored as `mismatch` (from `unchecked`: `state_at` set, nothing claimed, the row's counters kept) and audited once
-    with result `rejected` and the counters it reported (E-66: the hub discards no value it received); the same
-    mismatch again changes nothing and is neither written nor audited, and is refused again."""
+    stored as `mismatch` (from `unchecked`: `state_at` set, nothing claimed, the row's counters kept and with them its
+    device - none yet, no device counted them) and audited once with result `rejected` and the counters it reported
+    (E-66: the hub discards no value it received); the same mismatch again changes nothing and is neither written nor
+    audited, and is refused again."""
     record = bot.created()
     first = bot.hub.clock()
     response = bot.status("ok", 2, 1, bot_id=BOT_ID + 1)
     assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/bot_id"]})
-    assert bot.stored() == [(record["header"]["id"], BOT_ID, "mismatch", 0, 0, first, bot.device.id)]
+    assert bot.stored() == [(record["header"]["id"], BOT_ID, "mismatch", 0, 0, first, None)]
     assert not bot.claimed()
     mismatch = {"state": "mismatch", "refused": 0, "blocked": 0, "claimed": False}
     assert [row[5] for row in audits(bot)] == [{**mismatch, "reported_refused": 2, "reported_blocked": 1}]
@@ -301,10 +328,12 @@ def test_a_first_report_naming_another_bot(bot: Bot) -> None:
     assert results(bot) == ["rejected"]
 
 
-def test_a_mismatch_of_another_device_keeps_every_counter_in_the_audit(bot: Bot) -> None:
-    """E-66: a mismatch of another device than the row's last one keeps the row's counters and replaces its device. Its
-    `telegram.status` row carries the former device with the counters the row holds (`previous_*`) and the counters
-    the mismatched report sent (`reported_*`): no value the hub received is lost."""
+def test_a_mismatch_of_another_device_keeps_every_counter_with_its_device(bot: Bot) -> None:
+    """E-66: a mismatch of another device than the row's last one keeps the row's counters and the device that counted
+    them. Its `telegram.status` row (actor and `device_id`: the reporting device) carries the counters the mismatched
+    report sent (`reported_*`) and replaces nothing; the next report of that device replaces the counters and names the
+    device that counted them (`previous_*`), never the device of the mismatch: no value the hub received is lost or
+    given to another device."""
     bot.created()
     assert bot.status("ok", 4, 0).status_code == 200
     moved = bot.other_device()
@@ -313,12 +342,19 @@ def test_a_mismatch_of_another_device_keeps_every_counter_in_the_audit(bot: Bot)
     response = bot.status("ok", 1, 2, device=moved, bot_id=BOT_ID + 1)
     assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/bot_id"]})
     assert bot.stored()[0][2:5] == ("mismatch", 4, 0)
-    assert bot.stored()[0][6] == moved.id
-    previous = {"previous_device_id": bot.device.id, "previous_refused": 4, "previous_blocked": 0}
+    assert bot.stored()[0][6] == bot.device.id  # the counters' device, not the mismatch's
     reported = {"reported_refused": 1, "reported_blocked": 2}
-    mismatch = {"state": "mismatch", "refused": 4, "blocked": 0, "claimed": False, **previous, **reported}
+    mismatch = {"state": "mismatch", "refused": 4, "blocked": 0, "claimed": False, **reported}
     assert audits(bot)[1:] == [("device", moved.id, moved.id, "user", bot.user.id, mismatch)]
     assert results(bot) == ["ok", "rejected"]
+    # the moved device's next report replaces the counters the first device counted, and its audit row says so
+    bot.hub.clock.advance(1)
+    assert bot.status("ok", 1, 2, device=moved).status_code == 200
+    assert bot.stored()[0][2:7] == ("ok", 1, 2, bot.hub.clock(), moved.id)
+    previous = {"previous_device_id": bot.device.id, "previous_refused": 4, "previous_blocked": 0}
+    taken = {"state": "ok", "refused": 1, "blocked": 2, "claimed": True, **previous}
+    assert audits(bot)[2:] == [("device", moved.id, moved.id, "user", bot.user.id, taken)]
+    assert results(bot) == ["ok", "rejected", "ok"]
 
 
 def test_an_unchanged_report_is_declared_not_generic(bot: Bot) -> None:

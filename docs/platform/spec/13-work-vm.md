@@ -957,8 +957,11 @@ whose device would not start its VM now may run on another device:
   and registers the run with `workspace_copy {object_id, memory_mib}` (03-api.md §8.3). Any failure on the way keeps
   the run here.
 - **Hub** (`agent_hub.handover`): while the session's device is short it books the run on the first device with room
-  for `memory_mib` (03-api.md §4.6.2; `operation.handed_to`) and answers `handed_to`; otherwise it deletes the copy and
-  the run starts on the session's device as before. The copy is deleted when the operation ends.
+  for `memory_mib` (03-api.md §4.6.2; `operation.handed_to`) and answers `handed_to`; otherwise it releases the copy and
+  the run starts on the session's device as before. The run stays booked on the target while it is `accepted` and,
+  once `executing`, until a capacity sample of the target came at least one heartbeat interval (15 s) after its start
+  (before, its VM is in no sample the hub has). The copy is released when the operation ends: the hub keeps it
+  (KONZEPT E-66), but nobody reads it any more.
 - **Target**: finds the run in `handed_runs` of its device state, records the operation once in its own table, fetches
   and verifies the copy (the author device's signature, the IDs of the task, the chunks), runs the command in a fresh
   run VM, stores the log for the task and writes the run's events and `operation.result` for the session - so the
@@ -966,12 +969,20 @@ whose device would not start its VM now may run on another device:
   device. A restart of the target while it runs ends it `failed` (`timeout`), as every operation found `executing`;
   it is never started twice. The hub lists a run while it has not started, with `decided_at` (it expires the run 30
   minutes after its acceptance while it has not started), and a started one while it must end, with `cancel`
-  (`task_closed`, `session_ended`): the target then ends it.
+  (`task_closed`, `session_ended`): the target then ends it. A run the hub ended itself (the session's end on a
+  failed device, the expiry of an accepted run) or the session's device ended, without a final step of the target, is
+  listed with `cancel` for an hour after its end: `task_closed` or `session_ended` while that is so, else
+  `operation_ended`. Each entry names one operation, and the target ends only the run of that operation: another
+  handed run of the same session on the target keeps running (a run two operations joined ends once both are ended).
 - **Back on the session's device**: `handed_runs_out` of its device state lists every run it handed away that ended in
   the last hour with the hub's final state, its error code and the `operation.result` event the target named; the
-  device ends such a run from it instead of reading the hub's operation and takes only that attested result.
+  device ends such a run from it instead of reading the hub's operation and takes only that attested result. While
+  `handed_runs_out` lists nothing for the run yet, the device takes the first `operation.result` of the operation
+  signed by the device it handed the run to (the target), as soon as it reaches the device's inbox.
 - A CI check of a pull request (not an operation) is handed the same way, from the controller's head archive
-  (`ci.handover`, 16-ci-runners.md §18.1 step 5).
+  (`ci.handover`, 16-ci-runners.md §18.1 step 5), but only to a device that announces a CI area (feature
+  `ci.checks`). A handed check the target never started comes back to its source and waits there queued at the
+  controller until the source's own admission would start its VM - never in the source's VM queue.
 
 ### 12.3 Logs
 - The output is read from the VM as raw bytes (pieces of 1 MiB, `workvm-job wait` with offset) and sealed into the

@@ -233,3 +233,12 @@ LONG = {"kind": "work", "since": "2026-12-07T11:58:00.000Z"}
 )
 def test_work_waits_never_raises_for_stored_entries(entries: object, waits_long: bool) -> None:
     assert load.work_waits(SAMPLED, entries) is waits_long
+
+
+def test_work_waits_counts_the_kinds_it_is_given() -> None:
+    """A CI check waits behind work and CI starts (`agent_hub.handover.target.CI_KINDS`); the default is work only."""
+    ci = {**LONG, "kind": "ci"}
+    assert not load.work_waits(SAMPLED, [ci])
+    assert load.work_waits(SAMPLED, [ci], kinds=frozenset({"work", "ci"}))
+    assert not load.work_waits(SAMPLED, [LONG], kinds=frozenset({"ci"}))
+    assert not load.work_waits(SAMPLED, [{**ci, "since": "2026-12-07T11:59:30.000Z"}], kinds=frozenset({"ci"}))
