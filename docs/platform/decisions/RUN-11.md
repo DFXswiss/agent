@@ -30,6 +30,14 @@ The architecture-level points are ADR-038.
    `ensure_vm` returns the workgroup's running VM, and the amender refuses a child whose VM is not the parent's.
    *Changed (2026-12-04, ADR-641 section 2): a child that names no `model_id` of its own runs on its task's model as a
    required model when one is chosen for the task (`model_required`), and only otherwise on the parent's model.*
+   *Changed (2026-12-09, ADR-818 §5): the parent's access is no longer the child's access - it only fills the
+   preference of the child's entry. The hub decides the child's model access with the registration of the operation
+   and names it in the answer (`child_access`), with the model it decided that access for (`child_model`): the
+   requested `model_id`, else the task's model, both required, else the model of the binding the child takes over from
+   its parent (ADR-791, ADR-818 §11), else the owner's default. The child starts on exactly that access and model;
+   without an order it gets no access (`access_order_missing`). When nothing of the answer is remembered any more -
+   the device state lists the child already, or the daemon restarted - the model is the one the child's entry names
+   (`subagents.controller.listed_model`), and only without either the parent's model.*
    *Changed (2026-12-02, ADR-075 addendum 9): the child is placed by the rules of every session and may get another
    VM of the workgroup; the amender no longer compares the VM.*
 5. Initial prompt ID = the operation ID (a UUID the guest registers for the prompt-origin check); text

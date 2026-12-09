@@ -14,8 +14,12 @@
   `model.ordered`), and this device probes and chooses none - without an order the start fails
   `access_order_missing`. A requested `model_id` is required: the hub decided the access for it (`child_model` of the
   registration), and an ordered access whose catalog does not serve it is refused by the runner's own check, never
-  replaced by another model. A child that names no model runs on the model its parent runs on; a child whose order
-  names no access fails with the hub's reason (`model_access_unavailable`, `model_quota_exhausted`). The request amender
+  replaced by another model. A child that names no model runs the model the hub decided its access for (`child_model`
+  of the registration answer: the task's model as a required model, the model of the binding it takes over from its
+  parent, ADR-791, or the owner's default) - when nothing of the answer is remembered any more, the model its entry
+  of the device state names (`listed_model`) -, and only without either the model its parent runs on; a child whose
+  order names no access fails with the hub's reason (`model_access_unavailable`, `model_quota_exhausted`). The
+  request amender
   (`amend`, `session_request.py`) gives it the initial prompt `"Purpose: <purpose>\\n\\n<prompt>"` (prompt ID =
   operation ID) with the child's sender line (ADR-083 section 1, `prompts.speaker.for_child`: written by the parent
   session, which works on an instruction of the acting user of the `subagent.request`, `operation.actor_id`), the
@@ -95,8 +99,9 @@ from agent_runner.orgs.db import session as store_session
 from agent_runner.pings.send import stable_ping_id
 from agent_runner.profiles import check as profile_check
 from agent_runner.prompts import speaker
+from agent_runner.prompts.resume import listed
 from agent_runner.sessions import records
-from agent_runner.sessions.desired import Desired
+from agent_runner.sessions.desired import Desired, desired_sessions
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, session_event
 from agent_runner.sessions.extensions import InitialPrompt
@@ -234,6 +239,30 @@ def child_desired(
     )
 
 
+def listed_model(env: Any, desired: Desired) -> Desired:
+    """The child's start with the model its entry of the device state names, for a start that remembers no model of
+    the registration answer: the device state lists the child already - its entry counts from then on, and what the
+    answer named is dropped (`orders.forget`) -, or the daemon restarted since the registration and its memory is
+    empty. `model_id_pref` and `model_required` of the entry, as `prompts.resume.desired_of` reads them (the task's
+    model as a required model, ADR-641 section 2; the model of the child's binding, ADR-791), and the binding itself.
+    A child the device state does not list, and an entry that is malformed or names another task, leave the start as
+    it is."""
+    entry = listed(env, desired.session_id)
+    if entry is None:
+        return desired
+    with contextlib.suppress(ValueError):
+        for found in desired_sessions({"sessions": [entry]}):
+            if (found.task_id, found.org_id, found.wg_id) == (desired.task_id, desired.org_id, desired.wg_id):
+                return replace(
+                    desired,
+                    model_id_pref=found.model_id_pref,
+                    model_required=found.model_required,
+                    bound_family=found.bound_family,
+                    bound_model_id=found.bound_model_id,
+                )
+    return desired
+
+
 @dataclass(frozen=True)
 class ChildSpec:
     """What the platform asked for: the operation, the parent, purpose and prompt. Not the parent's VM: the child is
@@ -321,7 +350,12 @@ class Subagents:
         # the child's order says what it gets (`child_access` of the registration answer): no probe of this device
         order = orders.remembered(self.env.context, child)
         decided = orders.remembered_model(self.env.context, child)
-        desired = child_desired(parent, child, ctx.params.get("model_id"), order, decided)
+        requested = ctx.params.get("model_id")
+        desired = child_desired(parent, child, requested, order, decided)
+        if decided is None and not (isinstance(requested, str) and requested):
+            # no model of the registration answer is remembered, and the request names none: the model of the
+            # child's entry when the device state lists it, never silently the parent's (`listed_model`)
+            desired = listed_model(self.env, desired)
         if await self._in_task_vm(parent):
             # a test workgroup (ADR-112): the child lives in its parent's VM, which was made for their task alone
             desired = replace(desired, vm_dedicated=True)
