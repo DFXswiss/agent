@@ -167,6 +167,8 @@ def test_the_tool_map_is_the_contracts() -> None:
     for tool, needs in tools.items():
         assert model.tool_type(tool) == (needs if needs not in ("read", "operation") else None), tool
     assert {tool for tool, needs in tools.items() if needs == model.BROWSER_INPUT} == set(model.TOOL_NAMES)
+    rights = json.loads((CONTRACTS / "ops" / "classes.json").read_text(encoding="utf-8"))["rights"]
+    assert set(rights) == model.RIGHTS == {model.BROWSER_INPUT}
     assert set(BROWSER_RULES) == set(BROWSER_READS) | set(BROWSER_INPUT)
 
 

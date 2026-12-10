@@ -493,7 +493,7 @@
 
 ### MI-32  Enforcement of the profile on operations, tools and reads
 - where: `src/agent_runner/profiles/check.py` `operation` (43), `tool` (61), `read_refusal` (84), `read_profile` (77); `src/agent_runner/profiles/model.py` `allows` (55), `within` (59), `tool_type` (65)
-- names: `agent_runner.profiles.check:operation`, `agent_runner.profiles.check:tool`, `agent_runner.profiles.check:read_refusal`, `agent_runner.profiles.check:read_profile`, `agent_runner.profiles.check:WORKGROUP_WIDE`, `agent_runner.profiles.model:allows`, `agent_runner.profiles.model:within`, `agent_runner.profiles.model:tool_type`, `agent_runner.profiles.model:TOOL_PREFIXES`, `agent_runner.profiles.model:TOOL_NAMES`, `agent_runner.profiles.model:BROWSER_INPUT`
+- names: `agent_runner.profiles.check:operation`, `agent_runner.profiles.check:tool`, `agent_runner.profiles.check:read_refusal`, `agent_runner.profiles.check:read_profile`, `agent_runner.profiles.check:WORKGROUP_WIDE`, `agent_runner.profiles.model:allows`, `agent_runner.profiles.model:within`, `agent_runner.profiles.model:tool_type`, `agent_runner.profiles.model:TOOL_PREFIXES`, `agent_runner.profiles.model:TOOL_NAMES`, `agent_runner.profiles.model:BROWSER_INPUT`, `agent_runner.profiles.model:RIGHTS`
 - kind: policy-check, admit
 - decides: Whether an operation type, a child's profile, a work VM or browser tool call, or a read beyond the session's reach is refused, including the mapping of tools to operation types and rights (the contract's `tools` map; since ADR-912 the browser tools that act in a page stand for the right `browser.input`, which the hub puts into the profile) and the list of workgroup-wide reads.
 - inputs: The effective profile (MI-31), the operation or tool name, its arguments.
