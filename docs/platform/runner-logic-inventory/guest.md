@@ -172,12 +172,12 @@
 
 ### GU-03  Rights by profile name
 - where: `src/agent_guest/profiles.py` `disallowed_tools` (57), `writes_files` (45); `src/agent_guest/harness.py` `render` (274-277); `src/agent_guest/control_routes/hooks.py` `pre_tool_use` (202)
-- names: `agent_guest.profiles:NO_WEB_SEARCH`, `agent_guest.profiles:ORCHESTRATOR_WITHHELD`, `agent_guest.profiles:ORCHESTRATOR_READS`, `agent_guest.profiles:TOOL_TYPES`, `agent_guest.profiles:FILE_WRITE_TOOLS`, `agent_guest.profiles:disallowed_tools`, `agent_guest.profiles:writes_files`, `agent_guest.harness:ANALYSIS_PROFILE`, `agent_guest.harness:ANALYSIS_BRIEF`, `agent_guest.harness:ORCHESTRATOR_PROFILE`, `agent_guest.harness:ORCHESTRATOR_BRIEF`
+- names: `agent_guest.profiles:NO_WEB_SEARCH`, `agent_guest.profiles:ORCHESTRATOR_WITHHELD`, `agent_guest.profiles:ORCHESTRATOR_READS`, `agent_guest.profiles:ORCHESTRATOR_LOOKUPS`, `agent_guest.profiles:ORCHESTRATOR_TOOLS`, `agent_guest.profiles:TOOL_TYPES`, `agent_guest.profiles:BROWSER_INPUT`, `agent_guest.profiles:_typed`, `agent_guest.profiles:FILE_WRITE_TOOLS`, `agent_guest.profiles:disallowed_tools`, `agent_guest.profiles:writes_files`, `agent_guest.harness:ANALYSIS_PROFILE`, `agent_guest.harness:ANALYSIS_BRIEF`, `agent_guest.harness:ORCHESTRATOR_PROFILE`, `agent_guest.harness:ORCHESTRATOR_BRIEF`
 - kind: policy-check, local-state
-- decides: what the profiles named `analysis` and `orchestrator` may not do (no web search, no file tools, only five read tools), which tool prefix stands for which operation type, and which extra block the harness file gets.
+- decides: what the profiles named `analysis` and `orchestrator` may not do (`analysis`: no web search; `orchestrator` since ADR-912: no file tool that writes, no question tool, of the platform tools without a type only its five reads of tasks and its three operation tools), which tool name or prefix stands for which operation type or right (the contract's `tools` map, with the right `browser.input` for the browser tools that act in a page, ADR-912), and which extra block the harness file gets.
 - inputs: `profile.name` and `profile.operations` of the session start; `depth`.
 - hub knows today: the inputs (the profile); the module text says the guest is "the third of three checks (hub, runner, guest)", the hub's copy of the name-based rules was not located in this group.
-- two devices differ: a rights difference: the same profile hides different tools on two goldens; a new profile name the hub knows has no rule in an older guest and gets every tool.
+- two devices differ: a rights difference: the same profile hides different tools on two goldens (since ADR-912 an older golden withholds the orchestrator's lookups, file reads, web search and browser, a newer one offers them, and an older golden offers the browser input tools to a profile with `browser.open` but without `browser.input`); a new profile name the hub knows has no rule in an older guest and gets every tool.
 - verdict: moves
 - why: the hub should send the explicit lists (withheld tools, writes allowed, harness block) with the profile; the guest then has no rule keyed on a profile name.
 - adr538: none

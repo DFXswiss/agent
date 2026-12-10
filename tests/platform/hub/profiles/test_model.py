@@ -7,9 +7,8 @@ import json
 
 from agent_hub.operations.types import OPERATION_TYPES
 from agent_hub.profiles import model
-from agent_hub.profiles.model import BUILTIN, CLASSES, Profile, allows, from_json, invalid_operations, within
+from agent_hub.profiles.model import BUILTIN, CLASSES, RIGHTS, Profile, allows, from_json, invalid_operations, within
 from agent_hub.profiles.store import intersect
-from agent_runner.profiles import model as runner_model
 from tests.platform.contracts.harness import CONTRACTS
 
 
@@ -18,6 +17,42 @@ def test_every_type_has_the_class_of_the_contract() -> None:
     assert data["types"] == dict(CLASSES)
     assert set(CLASSES) == OPERATION_TYPES
     assert set(CLASSES.values()) <= set(data["classes"]) == set(model.CLASS_NAMES)
+    # a right is no operation type: it has a class, and only tools stand for it (ADR-912)
+    assert data["rights"] == dict(RIGHTS) == {"browser.input": model.RUN}
+    assert not set(RIGHTS) & OPERATION_TYPES
+    assert set(model.RIGHT_NEEDS) == set(RIGHTS)
+    assert set(model.RIGHT_NEEDS.values()) <= OPERATION_TYPES
+    tools = data["tools"]
+    assert {need for need in tools.values() if need not in ("read", "operation")} <= OPERATION_TYPES | set(RIGHTS)
+    assert sorted(tool for tool, need in tools.items() if need == "browser.input") == [
+        "browser_click",
+        "browser_dialog",
+        "browser_download",
+        "browser_evaluate",
+        "browser_hover",
+        "browser_press",
+        "browser_select",
+        "browser_type",
+        "browser_upload",
+    ]
+
+
+def test_the_right_browser_input_goes_with_the_class_run() -> None:
+    """Every built-in role that opens the browser may act in it, as before ADR-912; the orchestrator, the analysis and
+    the roles without `run` may not; a definition with the right but without `browser.open` is invalid."""
+    for name, role in BUILTIN.items():
+        if name == model.ORCHESTRATOR:
+            assert "browser.input" not in role.operations
+            continue
+        assert (
+            ("browser.input" in role.operations)
+            == ("browser.open" in role.operations)
+            == (model.RUN in model.ROLE_CLASSES[name])
+        ), name
+    assert invalid_operations(["browser.open", "browser.input"]) == []
+    assert invalid_operations(["browser.input"]) == [0]
+    assert invalid_operations(["github.get_issue", "browser.input", "browser.open"]) == []
+    assert invalid_operations(["browser.input", "nope.type"]) == [0, 1]
 
 
 # one type of every forbidden group of the owner's decisions of 2026-12-01 and 2026-12-10 (ADR-320 section 3, ADR-912)
@@ -41,6 +76,7 @@ FORBIDDEN_GROUPS = {
     "subagents": ["subagent.request", "subagent.instruct", "subagent.stop"],
     "questions and agreements as operations": ["human.question", "human.approval", "person.request"],
     "the task itself": ["task.set_title", "task.complete", "task.mode"],
+    "acting in the browser": ["browser.input"],
 }
 
 ORCHESTRATOR_LOOKUPS = {
@@ -87,12 +123,6 @@ def test_the_orchestrator_allows_only_its_read_only_lookups() -> None:
     assert not any(within(role, orchestrator) for name, role in BUILTIN.items() if name != model.ORCHESTRATOR)
 
 
-def test_the_runner_holds_the_same_orchestrator_lookups() -> None:
-    """The runner's copy decides whether a session is the hosted orchestrator (pool and Telegram, ADR-912 section 3)."""
-    assert runner_model.ORCHESTRATOR_OPERATIONS == model.ORCHESTRATOR_OPERATIONS
-    assert runner_model.ORCHESTRATOR == model.ORCHESTRATOR
-
-
 def test_roles_are_derived_from_the_classes() -> None:
     assert set(BUILTIN) == {"read_only", "development", "security", "review", "merge", "analysis", "orchestrator"}
     read_only = BUILTIN["read_only"].operations
@@ -101,7 +131,7 @@ def test_roles_are_derived_from_the_classes() -> None:
     assert not {"github.commit", "github.push", "test.run", "task.set_title"} & read_only
     development = BUILTIN["development"].operations
     assert {"github.commit", "github.create_pull_request", "test.run"} <= development
-    assert all(CLASSES[name] != model.MERGE for name in development)
+    assert all({**CLASSES, **RIGHTS}[name] != model.MERGE for name in development)
     assert "test.run" in BUILTIN["security"].operations
     assert "github.commit" not in BUILTIN["security"].operations
     assert "security.report" in BUILTIN["security"].operations

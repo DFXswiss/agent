@@ -1,7 +1,10 @@
 """MIG-01 for migration 20261210170003_orchestrator_read_only_lookups (ADR-912 section 4): it applies on the previous
-schema with data. Every task and session whose snapshot is the old built-in `orchestrator` (the name and no operation
-type) gets the read-only lookups of the new built-in profile and keeps its read reach; a snapshot of that name with
-other operation types, every other profile and a missing snapshot stay as they are; a second run changes nothing."""
+schema with data. Every stored profile with `browser.open` but without the new right `browser.input` - task and session
+snapshots and the definitions of organizations and workgroups - gets the right, in sorted order, so nobody loses a
+browser tool; the orchestrator's snapshots are left out. Every task and session whose snapshot is the old built-in
+`orchestrator` (the name and no operation type) gets the read-only lookups of the new built-in profile and keeps its
+read reach; a snapshot of that name with other operation types, every other profile and a missing snapshot stay as
+they are; a second run changes nothing."""
 
 from __future__ import annotations
 
@@ -62,25 +65,55 @@ def test_the_migration_gives_the_old_orchestrator_snapshots_the_read_only_lookup
     narrow_snapshot = {**BEFORE, "reads": "workgroup"}
     other_types = {**BEFORE, "operations": ["github.get_issue"]}
     assigned = {**BEFORE, "name": "orchestrator_assigned"}
+    # a snapshot of the browser that predates the right: it keeps its input tools by getting browser.input, in order
+    browsing = {"name": "browsing", "operations": ["browser.close", "browser.open", "github.push"], "reads": "task"}
+    browsing_after = {**browsing, "operations": ["browser.close", "browser.input", "browser.open", "github.push"]}
+    with_input = {**browsing, "operations": ["browser.input", "browser.open"]}  # already has it: unchanged
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        writer.execute(
+            "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+            " VALUES (%s, false, %s, %s, %s, 0, 'h')",
+            (ORG, WG, OWNER, AT),
+        )
+        for name, operations in (
+            ("browsing", ["browser.open", "github.push"]),
+            ("reader", ["github.get_issue"]),
+            ("acting", ["browser.input", "browser.open"]),
+        ):
+            writer.execute(
+                "INSERT INTO hub.agent_profile (scope, scope_id, org_id, name, operations, reads, updated_by,"
+                " updated_at) VALUES ('org', %s, %s, %s, %s, 'all', %s, %s)",
+                (ORG, ORG, name, operations, OWNER, AT),
+            )
         hosted = _task(writer, BEFORE)
         narrow = _task(writer, narrow_snapshot)
         partial = _task(writer, other_types)
         renamed = _task(writer, assigned)
         review = _task(writer, REVIEW)
         plain = _task(writer, None)
+        browser_task = _task(writer, browsing)
+        acting = _task(writer, with_input)
         tasks = {hosted: AFTER, narrow: {**AFTER, "reads": "workgroup"}, partial: other_types}
         tasks.update({renamed: assigned, review: REVIEW, plain: None})
+        tasks.update({browser_task: browsing_after, acting: with_input})
         sessions = {
             _session(writer, hosted, BEFORE): AFTER,
             _session(writer, partial, other_types): other_types,
             _session(writer, review, REVIEW): REVIEW,
             _session(writer, plain, None): None,
+            _session(writer, browser_task, browsing): browsing_after,
         }
     assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         found_tasks = dict(writer.execute("SELECT id, agent_profile FROM hub.task").fetchall())
         found_sessions = dict(writer.execute("SELECT id, agent_profile FROM hub.session").fetchall())
+        definitions = dict(writer.execute("SELECT name, operations FROM hub.agent_profile").fetchall())
     assert found_tasks == tasks
     assert found_sessions == sessions
+    assert definitions == {
+        "browsing": ["browser.input", "browser.open", "github.push"],
+        "reader": ["github.get_issue"],
+        "acting": ["browser.input", "browser.open"],
+    }
+    assert "browser.input" in REVIEW["operations"]  # the built-in roles with `run` carry it already
     assert run_migrate(hub_db.migrate_env()) == (f"unchanged {len(load_migrations())}", 0)

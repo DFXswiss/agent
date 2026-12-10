@@ -16,7 +16,7 @@ from agent_guest.control import ControlContext
 from agent_guest.policy import PLATFORM_TOOLS
 from agent_guest.state import Session
 from agent_runner.profiles import model as runner_profiles
-from agent_runner.profiles.model import ORCHESTRATOR_OPERATIONS, tool_type
+from agent_runner.profiles.model import tool_type
 from tests.platform.contracts.harness import CONTRACTS
 from tests.platform.guest.conftest import SESSION_ID
 from tests.platform.guest.test_control import OPERATION
@@ -64,36 +64,55 @@ BROWSER_INPUT = (
     "browser_type",
     "browser_upload",
 )
-"""The browser tools beyond reading a page (ADR-912 section 2)."""
+"""The browser tools that act in a page: they need the right `browser.input` (ADR-912 section 2)."""
+BROWSER_READS = frozenset(
+    {"browser_navigate", "browser_screenshot", "browser_scroll", "browser_snapshot", "browser_tabs", "browser_wait"}
+)
+LOOKUPS = [
+    "browser.close",
+    "browser.open",
+    "github.checkout",
+    "github.get_checks",
+    "github.get_issue",
+    "github.get_job_logs",
+    "github.get_pull_request",
+    "github.list_commits",
+    "github.list_issues",
+    "github.list_pull_requests",
+    "github.list_repositories",
+    "github.list_reviews",
+]
+"""The built-in snapshot's types since ADR-912 (`agent_hub.profiles.model.ORCHESTRATOR_OPERATIONS`)."""
 
 
 def test_the_orchestrator_is_offered_the_reads_of_tasks_and_its_read_only_lookups() -> None:
     """ADR-320 section 3 (the owner's decision of 2026-12-01) and ADR-912 (2026-12-10): no file tool that writes, no
-    question tool; of the platform tools the reads of tasks, the operation tools of its lookups and the browser tools
-    that open and read a page; the file reads and web search stay; every other profile keeps the file tools."""
-    orchestrator = {"name": "orchestrator", "operations": sorted(ORCHESTRATOR_OPERATIONS), "reads": "all"}
+    question tool; of the platform tools the reads of tasks, the operation tools of its lookups and, by its types, the
+    browser tools that open and read a page; the file reads and web search stay; every other profile keeps the file
+    tools."""
+    orchestrator = {"name": "orchestrator", "operations": LOOKUPS, "reads": "all"}
     hidden = set(profiles.disallowed_tools(orchestrator))
     assert {"Edit", "Write", "NotebookEdit", "AskUserQuestion"} <= hidden
     assert not {"Read", "Glob", "Grep", "WebSearch"} & hidden
     offered = {tool for tool in PLATFORM_TOOLS if f"mcp__platform__{tool}" not in hidden}
-    assert offered == profiles.ORCHESTRATOR_TOOLS
-    assert offered == profiles.ORCHESTRATOR_READS | profiles.ORCHESTRATOR_LOOKUPS | profiles.ORCHESTRATOR_BROWSER_READS
-    assert {"request_operation", "get_operation", "browser_navigate", "browser_snapshot"} <= offered
+    assert offered == profiles.ORCHESTRATOR_READS | profiles.ORCHESTRATOR_LOOKUPS | BROWSER_READS
+    assert profiles.ORCHESTRATOR_TOOLS == profiles.ORCHESTRATOR_READS | profiles.ORCHESTRATOR_LOOKUPS
     for withheld in ("workvm_exec", "workvm_browse", "dfx_debug", "get_whiteboard", *BROWSER_INPUT):
         assert f"mcp__platform__{withheld}" in hidden, withheld
     for withheld in ("list_members", "list_workgroups", "get_usage", "get_subagent_result", "list_audit"):
         assert f"mcp__platform__{withheld}" in hidden
-    # every browser tool is either a read of a page or an input tool, and only the reads are offered
     browser = {tool for tool in PLATFORM_TOOLS if tool.startswith("browser_")}
-    assert browser == profiles.ORCHESTRATOR_BROWSER_READS | set(BROWSER_INPUT)
-    assert not profiles.ORCHESTRATOR_BROWSER_READS & set(BROWSER_INPUT)
+    assert browser == BROWSER_READS | set(BROWSER_INPUT)
     assert not {"Edit", "Write", "Read"} & set(profiles.disallowed_tools({**orchestrator, "name": "merge"}))
-    # the browser input tools stay offered to another profile with browser.open
-    assert not {f"mcp__platform__{tool}" for tool in BROWSER_INPUT} & set(
-        profiles.disallowed_tools({**orchestrator, "name": "read_only"})
-    )
+    # the profile decides, not the name: with the right the input tools are offered, to the orchestrator as well
+    with_input = {**orchestrator, "operations": [*LOOKUPS, "browser.input"]}
+    for profile in (with_input, {**with_input, "name": "read_only"}):
+        assert not {f"mcp__platform__{tool}" for tool in BROWSER_INPUT} & set(profiles.disallowed_tools(profile))
+    # the right alone opens nothing: an input tool needs browser.open as well
+    alone = set(profiles.disallowed_tools({"name": "x", "operations": ["browser.input"], "reads": "all"}))
+    assert {f"mcp__platform__{tool}" for tool in BROWSER_INPUT} <= alone
     # the lookups are allowed; every other operation type is refused locally, one of every forbidden group
-    assert all(profiles.refusal(orchestrator, op_type) is None for op_type in ORCHESTRATOR_OPERATIONS)
+    assert all(profiles.refusal(orchestrator, op_type) is None for op_type in LOOKUPS)
     for op_type in (
         "github.merge",
         "github.commit",
@@ -117,10 +136,11 @@ def test_the_orchestrator_is_offered_the_reads_of_tasks_and_its_read_only_lookup
     assert not profiles.writes_files(orchestrator)
 
 
-def test_the_guest_and_the_runner_offer_the_orchestrator_the_same_browser_tools() -> None:
-    """The guest withholds and the runner refuses the same browser input tools (ADR-912 section 2)."""
-    assert profiles.ORCHESTRATOR_BROWSER_READS == runner_profiles.ORCHESTRATOR_BROWSER_READS
-    assert profiles.ORCHESTRATOR == runner_profiles.ORCHESTRATOR
+def test_the_guest_and_the_runner_map_the_same_tools_to_browser_input() -> None:
+    """The guest withholds and the runner refuses the same tools without the right (ADR-912 section 2)."""
+    exact = {tool: need for tool, need in profiles.TOOL_TYPES.items() if need == profiles.BROWSER_INPUT}
+    assert exact == dict(runner_profiles.TOOL_NAMES)
+    assert profiles.BROWSER_INPUT == runner_profiles.BROWSER_INPUT
 
 
 def test_an_old_orchestrator_snapshot_is_not_offered_the_browser() -> None:

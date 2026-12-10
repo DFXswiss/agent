@@ -23,9 +23,8 @@ REACHES = ("task", "workgroup", "all")
 NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 TYPE_RE = re.compile(r"[a-z][a-z_]*(\.[a-z][a-z_]*)+")
 BROWSER_INPUT = "browser.input"
-TOOL_NAMES: Mapping[str, str] = {
-    tool: BROWSER_INPUT
-    for tool in (
+TOOL_NAMES: Mapping[str, str] = dict.fromkeys(
+    (
         "browser_click",
         "browser_dialog",
         "browser_download",
@@ -35,9 +34,11 @@ TOOL_NAMES: Mapping[str, str] = {
         "browser_select",
         "browser_type",
         "browser_upload",
-    )
-}
-"""The tools that stand for the right `browser.input` (`contracts/ops/classes.json` `tools`, ADR-912; a test compares)."""
+    ),
+    BROWSER_INPUT,
+)
+"""The tools that stand for the right `browser.input` (`contracts/ops/classes.json` `tools`, ADR-912; a test
+compares)."""
 TOOL_PREFIXES: Mapping[str, str] = {"workvm_": "workvm.request", "browser_": "browser.open", "dfx_debug": "dfx.debug"}
 
 

@@ -13,9 +13,9 @@ from agent_guest.control import ControlContext
 from agent_guest.control_routes import hooks as control_hooks
 from agent_guest.policy import REASONS, TOOL_FORBIDDEN, WEB_SEARCH_ACCESS, Decision, Policy
 from agent_guest.state import Session
-from agent_runner.profiles.model import ORCHESTRATOR_OPERATIONS
 from tests.platform.guest.conftest import SESSION_ID
 from tests.platform.guest.hooks.conftest import HookClient, bodies, tool_body
+from tests.platform.guest.test_profiles import LOOKUPS
 
 SEARCH = {"query": "agent platform browser"}
 
@@ -101,7 +101,8 @@ def test_the_analysis_profile_withholds_web_search(
         assert answer["hookSpecificOutput"]["permissionDecisionReason"] == record["reason"]
 
 
-ORCHESTRATOR = {"name": "orchestrator", "operations": sorted(ORCHESTRATOR_OPERATIONS), "reads": "all"}
+ORCHESTRATOR = {"name": "orchestrator", "operations": LOOKUPS, "reads": "all"}
+"""The built-in snapshot since ADR-912: its read-only lookups, the browser without the right `browser.input`."""
 
 
 @pytest.mark.parametrize(

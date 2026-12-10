@@ -32,9 +32,8 @@ TOOL_TYPES: Mapping[str, str] = {
     "workvm_": "workvm.request",
     "browser_": "browser.open",
     "dfx_debug": "dfx.debug",
-    **{
-        tool: BROWSER_INPUT
-        for tool in (
+    **dict.fromkeys(
+        (
             "browser_click",
             "browser_dialog",
             "browser_download",
@@ -44,8 +43,9 @@ TOOL_TYPES: Mapping[str, str] = {
             "browser_select",
             "browser_type",
             "browser_upload",
-        )
-    },
+        ),
+        BROWSER_INPUT,
+    ),
 }
 """Name prefixes of the platform tools that stand for an operation type or right (`contracts/ops/classes.json`
 `tools`); a tool needs every entry it starts with, so the browser tools that act in a page need the right

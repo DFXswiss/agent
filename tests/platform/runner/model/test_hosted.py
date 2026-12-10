@@ -191,9 +191,9 @@ LOOKUPS = [
 def test_the_hub_names_the_hosted_orchestrator_by_its_profile_name_alone(
     store_dsn: str, tmp_path: Path, operations: list[str]
 ) -> None:
-    """ADR-912 section 3 (E-71): the runner takes the name `orchestrator` the hub sends as its decision and holds no list
-    of types of its own - the snapshot before the migration (no type), the read-only lookups and any other set the hub
-    gives under that name are the hosted orchestrator alike."""
+    """ADR-912 section 3 (E-71): the runner takes the name `orchestrator` the hub sends as its decision and holds no
+    list of types of its own - the snapshot before the migration (no type), the read-only lookups and any other set the
+    hub gives under that name are the hosted orchestrator alike."""
 
     async def body(found: FKit) -> None:
         await setup(found, {**ORCHESTRATOR, "operations": operations})
