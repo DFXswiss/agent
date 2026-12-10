@@ -14,8 +14,9 @@
 # builds or tests nothing. It checks out nothing and runs no code of the pull request: with the workflow token it reads
 # the pull request and the comment through the API, parses the comment's review block as the guard's
 # `a38_review.parse_review_block` does (each marker once and in order, exactly one JSON fence, strict JSON) and checks
-# that it names the current head with `defects` 0, that the pull request is open and comes from this repository, and
-# that a draft carries the label `ci` (compared without case). Then it dispatches every light workflow on the head
+# that it names the current head with `defects` 0, that the pull request is open, comes from this repository and
+# targets develop (any other base: a notice and nothing), and that a draft carries the label `ci` (compared without
+# case). Then it dispatches every light workflow on the head
 # branch with the pull request and the head (`gh workflow run <file> --ref <branch> -f pr=<n> -f head=<sha>`); a light
 # job whose head is no longer the branch's tip fails in its first step, without checkout (fail closed; seconds of a
 # runner, only in that race). The failed run of that race is no cancelled run: it completes as `failure`, so the guard's
@@ -278,6 +279,12 @@ jobs:
                   stop(number, "the pull request is not open")
               if (pull["head"].get("repo") or {}).get("full_name") != repo:
                   stop(number, "the head is a fork's branch; a person takes the change into a branch after review")
+              base = (pull.get("base") or {}).get("ref")
+              if base != "develop":
+                  # only a pull request into develop: the canceller of a closed pull request is keyed for those, so a
+                  # dispatched run of a pull request into another base would outlive its close (ADR-902)
+                  notice(f"pull request {number} targets {base}, not develop; nothing dispatched")
+                  stop(number, f"the base is {base}, not develop")
               if pull.get("draft") and not any(label["name"].lower() == "ci" for label in pull.get("labels") or []):
                   stop(number, "a draft without the label ci")
               if comment_id:

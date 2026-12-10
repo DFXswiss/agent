@@ -58,7 +58,7 @@ CONTROL_PINS = {
 runner or job fails until the owner's rule covers it and the pin is updated here."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "4531c65fdc6b87328feabc39de2aca6ce85ec96daced51d04192d8aeb9af550b",
+    f"{WF}ci-after-review-1.yml": "3dc1c460aab1c2e74df3446f6b20fa6b1e90a13a4bbdc7f5859475b4f8460998",
     f"{WF}ci-cancel-platform-pr-check.yml": "b703759721ee17f03e49b6708926f7e459c77b2a0582a0c54c236bede39915ea",
     f"{WF}ci-cancel-platform-runner.yml": "203c6d65136d3a98c9bf05221c204e768358e43eb0964e7b83130b192df3803b",
     f"{WF}ci-cancel-platform-static.yml": "8d19cb7ca4cfd0b3553b610e421046afa283e29b78a3374890aa816df8049e53",
@@ -78,7 +78,7 @@ pin here is updated, so every change shows as a visible pin update in the pull r
 `platform-static` and `platform-pr-check` are not pinned whole; their structural checks stay."""
 RUNNERS = frozenset({"ubuntu-latest"})
 """The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
-GATE_SCRIPT_SHA256 = "0c1df33dc68c6038319e5cb2299fa4b2ddfb0269608e4975c84355720cd16291"
+GATE_SCRIPT_SHA256 = "873fbb702baa233af27430e8ff310e9e0bb8003eccb59dfdfe142f3915476f10"
 """SHA-256 of the exact text of the gate step's script (`run`, ADR-902): the whole script is pinned, so no part of it
 - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - can change
 without the owner's review and a new pin here. Its behaviour is tested by running it with a fake `gh`."""
@@ -1089,6 +1089,8 @@ GATE_BYPASSES = (
         '    files = lines(f"repos/{repo}/pulls/{number}/files',
     ),
     ("override-draft", '    if pull.get("draft")', '    pull["draft"] = False\n    if pull.get("draft")'),
+    ("base-check-dropped", '    if base != "develop":', "    if False:"),
+    ("base-check-widened", '    if base != "develop":', '    if base not in ("develop", "main"):'),
     (
         "override-state",
         '    if pull.get("state") != "open":',
@@ -2627,9 +2629,36 @@ def _pull(**changes: Any) -> dict[str, Any]:
         "draft": False,
         "labels": [],
         "head": {"sha": HEAD, "ref": "feature", "repo": {"full_name": "DFXswiss/agent"}},
+        "base": {"ref": "develop"},
     }
     pull.update(changes)
     return pull
+
+
+@pytest.mark.parametrize("base", ["main", "staging", "release/x", "Develop", None])
+def test_the_gate_dispatches_nothing_for_a_pull_request_into_another_base(tmp_path: Path, base: str | None) -> None:
+    """Only a pull request into develop is dispatched; any other base gets a notice and nothing (ADR-902)."""
+    output: list[str] = []
+    pull = _pull(base={"ref": base} if base is not None else {})
+    assert run_gate(tmp_path, comments=[review_comment()], pull=pull, output=output) == []
+    notice = f"::notice title=ci after review 1::pull request 7 targets {base}, not develop; nothing dispatched"
+    assert notice in output[0]
+
+
+def test_the_gate_dispatches_a_pull_request_into_develop(tmp_path: Path) -> None:
+    assert _dispatched(run_gate(tmp_path, comments=[review_comment()])) == sorted(LIGHT_FILES)
+
+
+BASE_RULE = (
+    "The gate dispatches only for a pull request whose base is `develop`; a pull request into any other base gets "
+    "the notice that it targets another base and nothing is dispatched, since the close of such a pull request would "
+    "not cancel a dispatched run."
+)
+"""Front-api pass 12: the gate's base check."""
+
+
+def test_the_adr_states_the_gate_s_base_check() -> None:
+    assert normal(BASE_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
 
 
 def run_gate(
