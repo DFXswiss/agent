@@ -66,7 +66,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-web-e2e.yml": "4a64e63c8a6064f3299dc0cb8f81e5e68f6d545bc354faf9c5358f02bac2f750",
     f"{WF}ci-cancel-test.yml": "bc8221495431f61385d17e8fdd95dece4cd8881a77a5a382937a469f1feb0935",
     f"{WF}a38-guard.yml": "38b9acc382577fb988b75826489b0c83262419ea0072456a5df1afced59a14b4",
-    f"{WF}a38-pr-event.yml": "7d9b1a61dcfbb7883243e6f3ef86ac347ec8735edb4945b5f74e4aa39605f713",
+    f"{WF}a38-pr-event.yml": "93082c67ca73ba5a6a167d873556ade5692cefda814177c1f81bc65ba0a87e36",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
     "examples/a38-guard.yml": "4ee3f4515d9f069b771d09e3efb5a96891d9dfba268a5be75b0fc80b03bf6448",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
@@ -4609,10 +4609,62 @@ WHERE_RULE = (
 """Review 1 pass 6 (6): only the gate and the guard run from the default branch."""
 SKIP_RULE = (
     "A commit message with `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]`, or with the "
-    "trailer `skip-checks: true`, starts no `push` workflow, so the cancellers do not fire and the runs of the older "
-    "commit go on; such markers must not be used on a branch of this repository."
+    "trailer `skip-checks: true` or `skip-checks:true`, starts no workflow for that commit: in a push it skips that "
+    "push's cancellers, so the runs of the older commit go on, and in the head commit of a pull request it also skips "
+    "the pull request's `pull_request` runs, the canceller of its close included, so closing such a pull request "
+    "cancels nothing. Such markers must not be used on a branch of this repository."
 )
-"""Review 1 pass 6 (7): a skip marker silences the cancellers."""
+"""wallet-api Review 2 (1): every skip instruction GitHub knows ('Skipping workflow runs'), in a push and in the head
+commit of a pull request."""
+OLD_BRANCH_CANCEL_RULE = (
+    "A branch created before this rule carries no cancellers and the old group names of its light workflows until "
+    "`develop` is merged into it once, so until then neither a newer commit nor the close of its pull request cancels "
+    "a run a person started by hand on it; the gate dispatches nothing for it."
+)
+GUARD_OLD_BRANCH_CANCEL_RULE = (
+    "Such a branch carries no cancellers and the old group names of its light workflows until the default branch is "
+    "merged into it once, so until then neither a newer commit nor the close of its pull request cancels a run a "
+    "person started by hand on it; the gate dispatches nothing for it."
+)
+"""wallet-api Review 2 (2): a branch from before the rule cancels nothing until it took develop once."""
+LIMIT_WRONG = (
+    "starts no `push` workflow, so the cancellers do not fire",
+    "its former paths",
+    "no longer from every pull request event",
+    "no longer has one",
+)
+EARLIER_STATE = re.compile(r"\b(?:former|formerly|used to|previously)\b|\bno longer (?!the )", re.IGNORECASE)
+"""Earlier-state wording; "no longer the tip of the branch" describes a present state and stays."""
+
+
+@pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
+def test_the_docs_state_that_an_old_branch_cancels_nothing_until_it_took_develop(relative: str) -> None:
+    text = _doc(relative)
+    assert normal(OLD_BRANCH_CANCEL_RULE) in text
+    assert [wrong for wrong in LIMIT_WRONG if wrong in text] == []
+
+
+def test_the_guard_docs_state_the_skip_markers_and_the_old_branch_cancel_limit() -> None:
+    text = _doc("docs/a38-guard.md")
+    assert normal(SKIP_RULE) in text
+    assert normal(GUARD_OLD_BRANCH_CANCEL_RULE) in text
+
+
+def _present_state_texts() -> dict[str, str]:
+    """The texts of this rule that describe the present state: ADR-902 from its decision on (its context and status
+    line record the history), the CI bullet of CONTRIBUTING and the comments of the rule's workflow files."""
+    adr = (ROOT / "docs/platform/adr/902-no-ci-before-review-1.md").read_text(encoding="utf-8")
+    contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    ci_bullet = next(line for line in contributing.splitlines() if "**Pull request CI on GitHub**" in line)
+    texts = {"ADR-902 decision and consequences": adr.split("## Decision", 1)[1], "CONTRIBUTING CI bullet": ci_bullet}
+    for relative in TOUCHED_WORKFLOWS:
+        texts[relative] = _comments(relative)
+    return texts
+
+
+def test_the_present_state_texts_use_no_earlier_state_wording() -> None:
+    found = {name: EARLIER_STATE.findall(text) for name, text in _present_state_texts().items()}
+    assert {name: hits for name, hits in found.items() if hits} == {}
 
 
 def test_the_adr_states_where_the_workflows_run_from() -> None:
@@ -4620,7 +4672,9 @@ def test_the_adr_states_where_the_workflows_run_from() -> None:
     assert normal(WHERE_RULE) in consequences
 
 
-@pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
+@pytest.mark.parametrize(
+    "relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md", "docs/a38-guard.md"]
+)
 def test_the_docs_forbid_skip_markers(relative: str) -> None:
     assert normal(SKIP_RULE) in _doc(relative)
 

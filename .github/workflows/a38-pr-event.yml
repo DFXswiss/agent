@@ -1,5 +1,5 @@
 # Pull-request event signal for the A38 guard (docs/a38-guard.md, "Installation without pull_request_target"), only for
-# the release pull requests. GitHub restricts pull_request_target on public repositories, so the guard no longer runs
+# the release pull requests. GitHub restricts pull_request_target on public repositories, so the guard does not run
 # on it. This workflow runs on pull_request with no permissions at all, checks out nothing and runs no code of the pull
 # request: it only exists so that its completion starts the guard workflow through workflow_run, where the guard runs
 # from the default branch with its write token and reads every fact from the API.
