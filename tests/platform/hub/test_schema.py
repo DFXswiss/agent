@@ -1830,7 +1830,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         # the change notices know every credential kind, the personal rules (ADR-344, migration 0055), the KAS
         # login (migration `0061_kas_credential`), the Cloudflare Pages token (ADR-524, migration
         # `0090_cloudflare_pages_credential`) and the Telegram bot (migration `0099_telegram_bot`, ADR-706) too
-        # OpenAI API keys are added by `0097_openai_api_key`.
+        # OpenAI API keys are added by `20261210231116_openai_api_key`.
         (
             "credential_notice",
             "kind",

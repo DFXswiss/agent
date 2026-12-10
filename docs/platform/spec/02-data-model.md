@@ -560,8 +560,8 @@ wipe never changes the identity (legacy rule).
 | `ping` | `id` uuid PK, `session_id`, `kind` CHECK in (`whiteboard.entry`,`subagent.finished`,`operation.finished`), `level` NULL CHECK in (`org`,`workgroup`,`task`) (set exactly for `whiteboard.entry`), `ref`, `created_at`, `sent_at` NULL, `delivered_at` NULL, `wake` boolean NOT NULL DEFAULT true (`20261210102738_wait_wake`) | pings this device hands to a guest: the durable `pings` of `GET /v1/device/state` and the runner's own `subagent.finished`/`operation.finished` (05 §9); `sent_at` once the guest kept it (unsent rows are resent by reconcile), `delivered_at` once the guest journaled `ping.delivered`; `wake` false for the end of a child whose VM moved - only a ping with `wake` true may wake an idle main session (05 §9 "Wake"); rows of sessions ended an hour ago are deleted (RUN-14) |
 
 `profile_event` keeps the newest verified profile event in `author_sig`/`sealed`; for `task.meta`, migration
-`0076_task_route_origin` also keeps its first verified value in `origin_author_sig`/`origin_sealed`. The latter pair
-is immutable across later title edits and is reopened to authorize an explicit task runtime; legacy rows are
+`20261210231117_task_route_origin` also keeps its first verified value in `origin_author_sig`/`origin_sealed`. The
+latter pair is immutable across later title edits and is reopened to authorize an explicit task runtime; legacy rows are
 backfilled from their current signed event.
 
 Further runner tables added by later migrations (`prompt_event`, `workgroup_settings`,

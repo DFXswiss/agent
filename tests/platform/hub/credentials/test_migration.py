@@ -56,12 +56,12 @@ def test_0003_applies_on_the_previous_schema_with_data(hub_db: HubDatabase, tmp_
     assert run_migrate(hub_db.migrate_env()) == (f"unchanged {len(load_migrations())}", 0)
 
 
-def test_0097_openai_api_key_keeps_existing_notices_and_accepts_openai_api_keys(
+def test_openai_api_key_migration_keeps_existing_notices_and_accepts_openai_api_keys(
     hub_db: HubDatabase, tmp_path: Path
 ) -> None:
-    previous = tmp_path / "previous-0097_openai_api_key"
+    previous = tmp_path / "previous-20261210231116_openai_api_key"
     previous.mkdir()
-    files = [path for path in sorted(MIGRATIONS.glob("*.sql")) if path.name < "0097_openai_api_key"]
+    files = [path for path in sorted(MIGRATIONS.glob("*.sql")) if path.name < "20261210231116_openai_api_key"]
     for path in files:
         shutil.copy(path, previous / path.name)
     assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(files)}", 0)
