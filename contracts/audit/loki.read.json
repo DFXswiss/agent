@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/loki.read.json",
+  "title": "audit detail loki.read",
+  "description": "detail of audit rows with action loki.read: the hub ran or refused one attempt of a session's loki.query with its own read login at the log store (ADR-775 section 5); the operation is target_id (target_kind operation), the actor the session on behalf of the person of its turn. The operation, the task owner, the attempt and the outcome: an admitted attempt is audited once as it starts (outcome started, with the time range, its length, the limit, the direction and the SHA-256 of the query text, whose text the hub keeps in hub.log_query) and once as it ends (its outcome and the number of entries or series the store answered); a refused one once with result denied and the refusal's code - never a log line, a label value or any other part of the result. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "operation_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "owner_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "started",
+        "ok",
+        "params_invalid",
+        "upstream_error",
+        "timeout",
+        "rights_denied",
+        "limit_exceeded"
+      ]
+    },
+    "range_start": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "range_end": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "range_seconds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 86400
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000
+    },
+    "direction": {
+      "type": "string",
+      "enum": [
+        "backward",
+        "forward"
+      ]
+    },
+    "entries": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "logql_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "required": [
+    "operation_id",
+    "owner_id",
+    "attempt",
+    "outcome"
+  ],
+  "additionalProperties": false
+}

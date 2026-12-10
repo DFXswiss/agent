@@ -1,0 +1,4 @@
+{
+  "query": "{app=\"api\"}",
+  "tail": true
+}

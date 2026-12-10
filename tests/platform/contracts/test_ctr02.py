@@ -902,6 +902,13 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
+    # ADR-775 section 4 (LOKI-01): one read-only query of the production logs through the hub, no dedupe
+    "loki.query": (
+        "query since_minutes start end limit direction step",
+        "result_type entries series rows_total truncated",
+        "",
+        None,
+    ),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).

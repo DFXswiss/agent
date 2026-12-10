@@ -177,6 +177,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | devices-assign | screens/devices | `device assign --wg\|--org` | done |
 | devices-unassign-org | screens/devices | `device unassign --org` (with rotation) | done |
 | wg-placement | screens/workgroups | `wg placement` | done |
+| wg-logs | screens/wg-settings (Production logs: whether the workgroup's sessions may query the production logs through the hub, released and withdrawn by an admin of the organization, and the record of its sessions' log queries newest first - the query text and metadata, never a log line; ADR-775) | `wg logs --wg [--on\|--off\|--before <next_before>] [--limit]` | done |
 | wg-vm-switch | screens/workgroups | `wg vm-switch --wg --vm [--preview]` | done |
 | devices-unassign | screens/devices | `device unassign` | done |
 | devices-invite | screens/devices | `device invite` | done |
@@ -424,6 +425,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/workgroups/{wg}` | task-create |
 | `GET /v1/workgroups/{wg}/device-candidates` | devices-assign, task-create |
 | `PUT /v1/workgroups/{wg}/placement` | wg-placement |
+| `GET /v1/workgroups/{wg}/logs` | wg-logs |
+| `PUT /v1/workgroups/{wg}/logs` | wg-logs |
 | `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` | prompt-attachments |
 | `GET /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` | prompt-attachments |
 | `POST /v1/workgroups/{wg}/attachments/{object}/commit` | prompt-attachments |

@@ -852,6 +852,56 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {"seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}]},
         "required": ["seq"],
     },
+    "logs.release": {"properties": {"enabled": [{"type": "boolean"}]}, "required": ["enabled"]},
+    "loki.read": {
+        "properties": {
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "owner_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "attempt": [{"type": "integer", "minimum": 1, "maximum": 4}],
+            "outcome": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "started",
+                        "ok",
+                        "params_invalid",
+                        "upstream_error",
+                        "timeout",
+                        "rights_denied",
+                        "limit_exceeded",
+                    ],
+                }
+            ],
+            "range_start": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
+                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+            "range_end": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
+                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+            "range_seconds": [{"type": "integer", "minimum": 1, "maximum": 86400}],
+            "limit": [{"type": "integer", "minimum": 1, "maximum": 1000}],
+            "direction": [{"type": "string", "enum": ["backward", "forward"]}],
+            "entries": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "logql_sha256": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
+        },
+        "required": ["operation_id", "owner_id", "attempt", "outcome"],
+    },
     "mail.read": {
         "properties": {
             "operation_id": [
@@ -2034,6 +2084,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup.charges": {"properties": {}, "required": []},
     "read.workgroup.device_candidates": {"properties": {}, "required": []},
     "read.workgroup": {"properties": {}, "required": []},
+    "read.workgroup.logs": {"properties": {}, "required": []},
     "read.workgroup.placement": {"properties": {}, "required": []},
     "read.workgroup.pr_link": {"properties": {}, "required": []},
     "read.workgroup.pr_involvement": {"properties": {}, "required": []},

@@ -97,10 +97,10 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
 | ID | Ref | Requirement | Decision / interpretation | Comp | Spec | Tests |
 |---|---|---|---|---|---|---|
 | R-5.1 | [§5 b1](../KONZEPT.md#k-5-b1) | Confidential data (prompts, answers, whiteboards, credentials) are encrypted client-side before transfer to the hub. | Browser and runner encrypt; list of confidential data in 00 §3. | WEB, RUN | 04 §4.3–§4.5 | E2E-09, CON-03 |
-| R-5.2 | [§5 b2](../KONZEPT.md#k-5-b2) | The hub must not see confidential content in plaintext. | Canary scan of the whole hub database and hub logs after full flows. ADR-003. | HUB | 04 §7 | E2E-09 |
-| R-5.3 | [§5 b2](../KONZEPT.md#k-5-b2) | The hub manages only necessary metadata and encrypted content. | Exhaustive metadata list 04 §7; schema review test. | HUB | 04 §7, 02 §1 | E2E-09, U-HUB-schema |
+| R-5.2 | [§5 b2](../KONZEPT.md#k-5-b2) | The hub must not see confidential content in plaintext. | Canary scan of the whole hub database and hub logs after full flows. ADR-003. One exception, ADR-775: the hub sees the parameters of a `loki.query`, stores its query text and relays its result in memory only. | HUB | 04 §7 | E2E-09 |
+| R-5.3 | [§5 b2](../KONZEPT.md#k-5-b2) | The hub manages only necessary metadata and encrypted content. | Exhaustive metadata list 04 §7; schema review test. ADR-775 adds the record of log queries (`hub.log_query`: the query text and its metadata, never a result). | HUB | 04 §7, 02 §1 | E2E-09, U-HUB-schema |
 | R-5.4 | [§5 b3](../KONZEPT.md#k-5-b3) | Decryption only by authorized users and authorized execution devices. | Wraps only for entitled recipients (W1–W3); removed principals rotated out. | WEB, RUN, HUB | 04 §6.3, §5.10 | E2E-31, E2E-18, E2E-72 |
-| R-5.5 | [§5 b4](../KONZEPT.md#k-5-b4) | On a DFX execution server the user trusts that server with plaintext; zero knowledge towards the hub only. | Devices hold WK/OK/CK of their assignments. ADR-007. | RUN | 00 §3, 04 §2 | E2E-05, E2E-09 |
+| R-5.5 | [§5 b4](../KONZEPT.md#k-5-b4) | On a DFX execution server the user trusts that server with plaintext; zero knowledge towards the hub only. | Devices hold WK/OK/CK of their assignments. ADR-007. Exception ADR-775: the result of a `loki.query` passes through the hub's memory to the session. | RUN | 00 §3, 04 §2 | E2E-05, E2E-09 |
 | R-5.6 | [§5 b5](../KONZEPT.md#k-5-b5) | Passkey login does not by itself yield an encryption key; key derivation, sharing and device distribution must be defined. | PRF-based identity bundle, recovery code, scope keys with epochs, HPKE wraps. ADR-006. | WEB, RUN, HUB | 04 §2–§6 | E2E-30, E2E-31, CON-02 |
 
 ## R-6 Live synchronisation, transparency, audit
