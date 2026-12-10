@@ -58,6 +58,8 @@ CONTROL_PINS = {
 runner or job fails until the owner's rule covers it and the pin is updated here."""
 RUNNERS = frozenset({"ubuntu-latest"})
 """The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
+LIGHT_RUNS_ON = "ubuntu-latest"
+"""The exact `runs-on` of each light job (a string, not a list of labels or a group)."""
 CONTROL_USES = {
     "a38-guard.yml": ("DFXswiss/agent/.github/actions/a38-guard@",),
     "auto-release-pr.yaml": ("actions/checkout@",),
@@ -628,6 +630,10 @@ def _light_job_breaches(where: str, job: dict[str, Any], condition: str) -> list
         uses = step.get("uses") if isinstance(step, dict) else None
         if uses is not None and uses not in allowed:
             found.append(f"{where}: step {index} uses {uses!r}, not a pinned action of this light job")
+    # the runner is pinned exactly: a self-hosted or labelled runner could run the first step differently
+    if job.get("runs-on") != LIGHT_RUNS_ON:
+        found.append(f"{where}: runs-on {job.get('runs-on')!r} is not the pinned {LIGHT_RUNS_ON!r}")
+    # the whole first step, its `run` text included, equals RACE_STEP exactly: no line may be added, removed or changed
     first = (job.get("steps") or [None])[0]
     if first != RACE_STEP:
         found.append(f"{where}: its first step is not the fail-closed head check")
@@ -670,7 +676,8 @@ def _job_breaches(name: str, job_name: str, job: dict[str, Any], on: dict[str, A
         # one standard runner per job: no matrix of parallel runners and no larger runner size
         if kind != "deploy" and "strategy" in job:
             found.append(f"{where}: automatic {kind} job with a strategy (matrix)")
-        if kind != "deploy" and not uses and job.get("runs-on") not in RUNNERS:
+        runner = job.get("runs-on")
+        if kind != "deploy" and not uses and not (isinstance(runner, str) and runner in RUNNERS):
             found.append(f"{where}: automatic {kind} job runs on {job.get('runs-on')!r}, not {sorted(RUNNERS)}")
         for step in job.get("steps") or []:
             found += _step_breaches(where, step, kind=kind, name=name, automatic=automatic)
@@ -783,6 +790,27 @@ ACTION_BREACHES = (
     ("checkout-case", "Actions/Checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"),
 )
 """`uses:` values a light job may not take; each would be inserted before and after the first step."""
+
+RUN_EDITS: tuple[tuple[str, Any], ...] = (
+    ("exit-0-on-github", lambda run: '[ -n "${GITHUB_ACTIONS:-}" ] && exit 0\n' + run),
+    ("exit-1-replaced", lambda run: run.replace("exit 1", "exit 0")),
+    ("exit-1-or-true", lambda run: run.replace("exit 1", "exit 1 || true")),
+    ("exit-1-removed", lambda run: run.replace("exit 1\n", "")),
+    ("trap-exit-0", lambda run: "trap 'exit 0' EXIT\n" + run),
+    ("line-appended", lambda run: run + "true\n"),
+    ("trailing-newline-dropped", lambda run: run.rstrip("\n")),
+)
+"""Edits of the first step's `run` text; each must be a breach, since the step is compared whole."""
+RUNS_ON_BREACHES: tuple[tuple[str, Any], ...] = (
+    ("self-hosted", "self-hosted"),
+    ("label-list", ["ubuntu-latest"]),
+    ("self-hosted-labels", ["self-hosted", "linux"]),
+    ("group", {"group": "larger-runners"}),
+    ("expression", "${{ inputs.runner }}"),
+    ("other-image", "ubuntu-24.04"),
+    ("case", "Ubuntu-Latest"),
+)
+"""`runs-on` values a light job may not take."""
 
 DEFAULTS_BREACHES = (("shell", "true {0}"), ("working-directory", "/tmp/elsewhere"))
 """`defaults.run` keys that would neutralise the first step: a default shell replaces bash, a default working directory
@@ -1480,6 +1508,30 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             "a light job calls the workflow",
         )
         for name, job in sorted(LIGHT_JOBS)
+    ],
+    # the whole run text of the first step is pinned: no line may make it green on GitHub
+    *[
+        (
+            f"S9-first-step-run-{label}-{name}",
+            name,
+            lambda d, job=job, edit=edit: d["jobs"][job]["steps"][0].update(
+                {"run": edit(d["jobs"][job]["steps"][0]["run"])}
+            ),
+            "fail-closed head check",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+        for label, edit in RUN_EDITS
+    ],
+    # the runner is pinned exactly
+    *[
+        (
+            f"S10-runs-on-{label}-{name}",
+            name,
+            lambda d, job=job, runner=runner: d["jobs"][job].update({"runs-on": runner}),
+            "runs-on",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+        for label, runner in RUNS_ON_BREACHES
     ],
     # a cancelled dispatched light run (a new commit or the close cancelled it) starts no guard job
     (
@@ -2568,8 +2620,16 @@ ACTIONS_RULE = (
 )
 
 
+WHOLE_STEP_RULE = (
+    "The first step is compared whole, its `run` text included, so no line may be added, removed or changed (an "
+    "early `exit 0` on GitHub or a replaced `exit 1` would make it green), and each light job runs on exactly "
+    "`runs-on: ubuntu-latest` (no self-hosted runner, label list, group or expression)."
+)
+
+
 def test_the_adr_states_the_action_pin() -> None:
     assert normal(ACTIONS_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+    assert normal(WHOLE_STEP_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
 
 
 def test_the_action_pin_is_what_the_light_jobs_use_today() -> None:
