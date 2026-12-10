@@ -1437,7 +1437,7 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    `ci` (compared without case) is not attributed and gets no archive, status or VM. A head's light checks are queued
    while its pull request is not a draft or carries the label `ci` (also a release rule's head); setting the label, or
    marking a draft ready whose head never ran them, queues them on the next poll - once per head: leaving draft never
-   starts again or restarts a light check the head already ran under `ci` (ADR-889, so the guard's own Ready changes
+   starts again or restarts a light check the head already ran under `ci` (ADR-889, so a Ready of the guard changes
    nothing) -, and a queued light check of a pull request that became an
    unlabelled draft again waits ("waiting for the label ci or ready for review"). A heavy check is never queued by the
    controller itself - not by a Review 1 comment, a release rule, a label or ready for review - only by the **manual

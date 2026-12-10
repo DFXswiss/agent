@@ -435,9 +435,10 @@ The CI start rule ([ADR-889](../adr/889-one-ci-start-rule.md), superseding
 [ADR-863](../adr/863-heavy-suites-only-by-manual-start.md)): a pull request runs only light checks, and only while it
 is not a draft or carries the label `ci` - `platform-static` (lint, format, types) when it changes its paths, and the
 required check `platform-pr-check`; every push of `develop`, `staging` and `main` runs both. Their pull request types
-are exactly `opened, synchronize, reopened, labeled` - leaving draft starts nothing, because the guard marks a pull
-request ready with its app token and a run started by that would send it back to draft at the guard's next pass, without
-end (ADR-889); every job has the condition of ADR-889 (on a pull
+are exactly `opened, synchronize, reopened, labeled` - leaving draft starts nothing, the shared CI start rule: the light
+checks of a draft come from the label `ci` (where a guard marks Ready with a GitHub App token, a run started by its
+Ready would return Triage and fork pull requests to draft without end; this repository's guard uses `GITHUB_TOKEN`,
+whose events start no run; ADR-889); every job has the condition of ADR-889 (on a pull
 request only when it is not a draft or carries the label `ci`; GitHub compares without case), so a draft without the
 label gets a run whose job is skipped, and every `labeled` event of any other pull request runs the light checks again
 in the pull request's one concurrency group: GitHub counts only the newest suite of a workflow for required checks and a

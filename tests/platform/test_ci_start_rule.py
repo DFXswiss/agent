@@ -61,10 +61,10 @@ MANUAL = frozenset({"workflow_dispatch", "workflow_call"})
 LIGHT_TRIGGERS = frozenset({"pull_request", "push", "workflow_dispatch", "workflow_call"})
 BRANCHES = frozenset({"develop", "staging", "main"})
 TYPES = ["opened", "synchronize", "reopened", "labeled"]
-"""The exact `pull_request` types of every non-control workflow. No `ready_for_review` (ADR-889): the guard of the
-pull-request lifecycle marks a pull request ready with its app token, and a light run that event started would be
-queued at the guard's next pass, so the guard would return the pull request to draft and mark it ready again once
-green, without end. The light run of a draft comes from the label `ci`. The control signal `a38-pr-event.yml` keeps
+"""The exact `pull_request` types of every non-control workflow. No `ready_for_review` - the shared CI start rule
+(ADR-889): leaving draft starts no CI, the light run of a draft comes from the label `ci`. Where a guard marks Ready
+with a GitHub App token, a run started by its Ready would return Triage and fork pull requests to draft without end;
+this repository's guard uses `GITHUB_TOKEN`, whose events start no run. The control signal `a38-pr-event.yml` keeps
 the type."""
 GATE = (
     "github.event_name != 'pull_request' || !github.event.pull_request.draft || "
@@ -318,7 +318,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: d[True]["pull_request"].update({"types": ["opened", "synchronize", "reopened"]}),
         "types",
     ),
-    # leaving draft must start no light run: the guard's own Ready would start one and loop (ADR-889)
+    # leaving draft must start no light run: the shared CI start rule (ADR-889; with an App-token guard it would loop)
     (
         "C-readd-ready_for_review",
         "platform-pr-check.yml",
@@ -334,9 +334,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     (
         "C-ready_for_review-instead-of-labeled",
         "platform-static.yml",
-        lambda d: d[True]["pull_request"].update(
-            {"types": ["opened", "synchronize", "reopened", "ready_for_review"]}
-        ),
+        lambda d: d[True]["pull_request"].update({"types": ["opened", "synchronize", "reopened", "ready_for_review"]}),
         "types",
     ),
     (

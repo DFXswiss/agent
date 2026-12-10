@@ -103,7 +103,7 @@ def test_no_other_workflow_starts_a_heavy_suite() -> None:
 @pytest.mark.parametrize("name", [*FAST, REQUIRED])
 def test_the_label_ci_starts_only_the_light_checks(name: str) -> None:
     pull = triggers(name)["pull_request"]
-    # leaving draft starts nothing: the guard's own Ready would start a run and send the pull request back (ADR-889)
+    # leaving draft starts nothing: the shared CI start rule, the light run of a draft comes from `ci` (ADR-889)
     assert pull["types"] == ["opened", "synchronize", "reopened", "labeled"]
     [job] = workflow(name)["jobs"].values()
     assert " ".join(job["if"].split()) == GATE

@@ -76,17 +76,23 @@ pull request that is not a draft or carries `ci` - light, and allowed by rule 3 
 suite can hide a red one on a pull request that carries `ci`. A skipped run arises only on a draft without `ci`.
 `tests/platform/test_ci_start_rule.py` requires exactly this condition, group and type set.
 
-**Leaving draft starts nothing** (decision of 2026-12-10, after Review 2 of DFXswiss/backend#6802). The A38 guard marks
-a pull request ready with its app token. With `ready_for_review` among the types that event started a new light run; at
-the guard's next pass the newest run of the required workflow was queued or in progress, the guard (which holds no
-write for Triage or fork authors, `src/agent_cli/pr_lifecycle.py`) returned the pull request to draft, and once the run
-was green it marked it ready again - without end. So no light workflow has `ready_for_review`; the control signal
-`a38-pr-event.yml` keeps it (it builds and tests nothing). The light run of a draft comes from the label `ci`: Review 1
--> label `ci` -> light checks -> the guard marks the pull request ready, and it stays ready. A person who marks a draft
-without `ci` ready gets no run: its newest light run stays the skipped draft run, which is not green for the lifecycle
-(`pr_lifecycle.ci_state`). This narrows rule 3 of the owner for that one case: a pull request that leaves draft
-without `ci` gets its light checks with its next commit (`synchronize` runs them on a pull request that is no draft) or
-the label, not with the transition itself.
+**Leaving draft starts nothing** (decision of 2026-12-10, after Review 2 of DFXswiss/backend#6802). No light workflow
+has the type `ready_for_review`; the control signal `a38-pr-event.yml` keeps it (it builds and tests nothing). The
+reason is the shared CI start rule of the organization's repositories: leaving draft must not start CI, and the light
+checks of a draft come from the label `ci`, not from the transition. In this repository the guard (`a38-guard.yml`)
+marks a pull request ready with the workflow's `GITHUB_TOKEN`, and an event caused by that token starts no workflow
+run, so here its own Ready would not start one anyway. Where a guard acts with a GitHub App token (Review 2 of
+DFXswiss/backend#6802), its Ready event did start a light run: at the guard's next pass the newest run of the required
+workflow was queued or in progress, the guard (which holds no write for Triage or fork authors,
+`src/agent_cli/pr_lifecycle.py`) returned the pull request to draft, and once the run was green it marked it ready
+again - without end. The rule is the same in every repository so that switching the guard's token cannot bring that
+back. The flow: Review 1 -> label `ci` -> light checks -> the guard marks the pull request ready, and it stays ready.
+A person who marks a draft without `ci` ready gets no run: its newest light run stays the skipped draft run, which is
+not green for the lifecycle (`pr_lifecycle.ci_state`). This narrows rule 3 of the owner for that one case: a pull
+request that leaves draft without `ci` gets its light checks with the label, or with a commit pushed while it is still
+not a draft (`synchronize` runs them on a pull request that is no draft), not with the transition itself. Once it is
+back in draft, a pushed commit gives one more skipped run, which the guard does not accept (it accepts only
+`success`), so only the label `ci` gets it out of draft.
 
 **The write hold keeps such a pull request ready.** What the guard does with it depends on who marked it ready. For an
 author without write (Triage, a fork) the guard returns it to draft while its CI is not green. But the guard holds
@@ -97,8 +103,8 @@ completion, a missing second review comment and blocking review defects return i
 stays ready with a skipped run as the newest suite of its light workflows, and GitHub's branch protection counts a
 skipped job as passed. Therefore:
 
-- Before a pull request is merged, someone sets the label `ci`, or pushes a commit while it is not a draft, so that its
-  light checks have a real `success` run on the head.
+- Before a pull request is merged, someone sets the label `ci` (or pushes a commit while it is not a draft; in draft a
+  push gives only another skipped run), so that its light checks have a real `success` run on the head.
 - A pull request whose newest light checks are skipped is not merged, also when it is ready and GitHub shows it
   mergeable.
 - A release pull request gets the label `ci`, not just Ready: the guard does not act on it at all (`.github/pr-guard.json`
@@ -151,8 +157,9 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    label event (any label) and leaving draft never end, restart or hide a check of the head, so a head that ran them
    under `ci` keeps its runs when the guard marks it ready; only a new head starts them anew (the manual command of
    point 5 starts a check that has no run on the head yet). A head that never ran them starts them once its pull
-   request is no draft: this is the controller's own run, which adds no GitHub run, so the guard's loop above cannot
-   arise from it.
+   request is no draft. This is the controller's own run, which adds no GitHub workflow run, and it happens once per
+   head: its `pending` statuses can hold the guard's Ready once, but no later Ready starts it again, so no loop arises
+   from it.
 4. **Heavy checks never start by themselves**: no Review 1 comment, release rule, label or ready for review starts one.
 5. **The manual platform command.** A comment on the pull request with a line
 
