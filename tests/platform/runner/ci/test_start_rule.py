@@ -110,6 +110,63 @@ def test_a_label_event_never_ends_restarts_or_hides_a_check_of_the_head(tmp_path
     assert [state for state, _text in _statuses(github, "agent/lint")] == ["pending", "pending"]  # queued, running
 
 
+def test_leaving_draft_never_restarts_the_light_checks_a_head_ran_under_the_label(tmp_path: Path) -> None:
+    """The guard marks the pull request ready after the light checks of its labelled draft passed (ADR-889): nothing
+    starts, ends or is posted again, so the statuses stay `success` and the pull request stays ready."""
+    control, link, github, _clock, _logs, _orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    _tick(control)
+    _tick(control)
+    link.finish("ck-000000000001")
+    _tick(control, poll=False)
+    posted = list(github.statuses)
+    assert _statuses(github, "agent/ci")[-1] == ("success", "1 of 1 passed")
+    for labels in [("ci",), ()]:  # marked ready, then the label removed
+        github.open = [Pull(7, SHA, "develop", labels=labels)]
+        for _ in range(2):
+            _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]
+    assert link.ops("cancel") == []
+    assert github.statuses == posted
+
+
+def test_a_head_that_never_ran_its_light_checks_starts_them_once_it_is_no_draft(tmp_path: Path) -> None:
+    """A draft without `ci` that a person marks ready: the controller starts its light checks (its own run, no GitHub
+    run), once."""
+    control, link, github, _clock, _logs, _orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _tick(control)
+    assert _started(link) == []
+    github.open = [Pull(7, SHA, "develop")]
+    for _ in range(3):
+        _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]
+
+
+@pytest.mark.parametrize("statuses", ["checks", "both", "aggregate"])
+def test_a_heavy_check_nobody_ordered_posts_no_status_and_keeps_no_aggregate_pending(
+    tmp_path: Path, statuses: str
+) -> None:
+    """The guard marks a pull request ready only while every commit status of its head is `success`: a heavy check that
+    no command ordered has no run, so it posts nothing - no `agent/<name>`, no `pending` - and `agent/ci` counts the
+    light checks alone and turns `success` once they passed."""
+    control, link, github, _clock, _logs, _orders = _mixed(tmp_path, repositories=[_repository(statuses)])
+    github.open = [Pull(7, SHA, "develop")]
+    _tick(control)
+    _tick(control)
+    link.finish("ck-000000000001")
+    for _ in range(3):
+        _tick(control)
+    contexts = {context for _sha, context, *_ in github.statuses}
+    assert not contexts & {"agent/suite", "agent/e2e"}
+    newest = {context: state for _sha, context, state, _description, _url in github.statuses}
+    assert newest
+    assert set(newest.values()) == {"success"}
+    if statuses != "checks":
+        assert _aggregates(github)[-1] == ("success", "1 of 1 passed")
+    assert [run.check.name for run in control.heads[(REPO, 7)].runs] == ["lint"]
+
+
 def test_heavy_checks_never_start_by_themselves(tmp_path: Path) -> None:
     """No Review 1 comment (the runner and GitHub both report it), no release rule, no ready for review and no label
     starts a heavy check."""

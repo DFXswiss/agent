@@ -470,7 +470,8 @@ of the changed files, named by file or test ID. A new head needs a new Review 1 
   (`workflow_dispatch`, or the platform command `/agent-ci run <head sha> [<check> ...]` as a pull request comment);
   a newer commit cancels the CI of the older one. A pull request becomes ready on its light checks alone; that a
   heavy suite did not run is no failure and no defect of the change. Set the label `ci` on your draft after its
-  defect-free Review 1 comment; it starts only the light checks. Never set a label to start a heavy suite, and never
+  defect-free Review 1 comment; it starts only the light checks. Leaving draft starts no check: a draft marked ready
+  without the label `ci` gets no run and goes back to draft until `ci` is set or a commit is pushed. Never set a label to start a heavy suite, and never
   start one yourself: start it by hand, or post the platform command, only when a person asks you to.
 - A pull request that changes only markdown files runs no suite at all.
 

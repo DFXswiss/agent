@@ -437,7 +437,12 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   `agent/ci` reads "invalid at /checks/0"): deploy the controller before a repository's file names kinds.
 - A draft without the label `ci` starts nothing: no attribution, no audit row, no status, no VM.
 - The label `ci` (any case) or a pull request that is no draft starts the light checks of the current head, on the next
-  poll; a release rule's pull request too.
+  poll; a release rule's pull request too. They run once per head: leaving draft never restarts a light check the head
+  already ran under `ci`. On GitHub, leaving draft starts no workflow run (the light workflows have no
+  `ready_for_review` type).
+- A heavy check that no command ordered has no run, so it posts no status at all: neither its `agent/<name>` nor a
+  `pending` in `agent/ci` (the aggregate counts only the checks with a run), and the guard's "every status `success`"
+  rule for Ready is not held by it.
 - No heavy check starts by itself - not after a Review 1 comment, not on a release rule's head, not on a label or ready
   for review.
 - A newer head ends every check of the older head in the same poll (`superseded`).

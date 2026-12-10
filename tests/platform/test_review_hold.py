@@ -103,7 +103,8 @@ def test_no_other_workflow_starts_a_heavy_suite() -> None:
 @pytest.mark.parametrize("name", [*FAST, REQUIRED])
 def test_the_label_ci_starts_only_the_light_checks(name: str) -> None:
     pull = triggers(name)["pull_request"]
-    assert pull["types"] == ["opened", "synchronize", "reopened", "ready_for_review", "labeled"]
+    # leaving draft starts nothing: the guard's own Ready would start a run and send the pull request back (ADR-889)
+    assert pull["types"] == ["opened", "synchronize", "reopened", "labeled"]
     [job] = workflow(name)["jobs"].values()
     assert " ".join(job["if"].split()) == GATE
     # every label event of a non-draft pull request runs the light check again (no skipped suite can hide a red one,

@@ -1435,8 +1435,10 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
 4a. **CI start rule** ([ADR-889](../adr/889-one-ci-start-rule.md), owner decision of 2026-12-10). Every check of
    `.agent/ci.json` has `kind` `light` or `heavy` (default `heavy`). A pull request that is a draft without the label
    `ci` (compared without case) is not attributed and gets no archive, status or VM. A head's light checks are queued
-   while its pull request is not a draft or carries the label `ci` (also a release rule's head); setting the label or
-   marking the draft ready queues them on the next poll, and a queued light check of a pull request that became an
+   while its pull request is not a draft or carries the label `ci` (also a release rule's head); setting the label, or
+   marking a draft ready whose head never ran them, queues them on the next poll - once per head: leaving draft never
+   starts again or restarts a light check the head already ran under `ci` (ADR-889, so the guard's own Ready changes
+   nothing) -, and a queued light check of a pull request that became an
    unlabelled draft again waits ("waiting for the label ci or ready for review"). A heavy check is never queued by the
    controller itself - not by a Review 1 comment, a release rule, a label or ready for review - only by the **manual
    platform command**: a comment `/agent-ci run <40-hex head sha> [<check> ...]` on the pull request by a person's

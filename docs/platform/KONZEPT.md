@@ -1807,7 +1807,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   (`platform-static`, `platform-pr-check`; auf der Plattform `static`); aufwendige Prüfungen (auch `platform-web` und
   die Plattform-Prüfungen `platform`, `legacy`, `web`) starten nie automatisch, nur von Hand (`workflow_dispatch` oder
   der Kommentar `/agent-ci run <Head-SHA>` einer Person mit Schreibrecht); ein neuer Commit bricht die CI des älteren
-  sofort ab. Der Halt bis zum Review-1-Kommentar gilt auf der Plattform nur noch für die aufwendigen Prüfungen.
+  sofort ab. Der Halt bis zum Review-1-Kommentar gilt auf der Plattform nur noch für die aufwendigen Prüfungen. Das
+  Verlassen des Entwurfs („Ready for review“) startet auf GitHub nichts: der Guard setzt Ready selbst, und ein davon
+  gestarteter Lauf schickte den Pull Request beim nächsten Durchgang des Guards zurück in den Entwurf, ohne Ende; die
+  leichten Prüfungen eines Entwurfs startet das Label `ci`.
 - **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum
   Release-Pull-Request eines konfigurierten Repositories; Erweiterung von D-12,
   [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer

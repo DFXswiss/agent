@@ -60,7 +60,12 @@ deploy must finish, so none of them may get `cancel-in-progress: true` or anothe
 MANUAL = frozenset({"workflow_dispatch", "workflow_call"})
 LIGHT_TRIGGERS = frozenset({"pull_request", "push", "workflow_dispatch", "workflow_call"})
 BRANCHES = frozenset({"develop", "staging", "main"})
-TYPES = ["opened", "synchronize", "reopened", "ready_for_review", "labeled"]
+TYPES = ["opened", "synchronize", "reopened", "labeled"]
+"""The exact `pull_request` types of every non-control workflow. No `ready_for_review` (ADR-889): the guard of the
+pull-request lifecycle marks a pull request ready with its app token, and a light run that event started would be
+queued at the guard's next pass, so the guard would return the pull request to draft and mark it ready again once
+green, without end. The light run of a draft comes from the label `ci`. The control signal `a38-pr-event.yml` keeps
+the type."""
 GATE = (
     "github.event_name != 'pull_request' || !github.event.pull_request.draft || "
     "contains(github.event.pull_request.labels.*.name, 'ci')"
@@ -161,9 +166,11 @@ def _workflow_breaches(name: str, data: dict[Any, Any]) -> list[str]:
     for event in ("schedule", "workflow_run", "pull_request_target"):
         if event in on and name not in CONTROL:
             found.append(f"{name}: {event} outside CONTROL")
-    # c) the pull_request types: exactly the five
-    if "pull_request" in on and name not in CONTROL and (on["pull_request"] or {}).get("types") != TYPES:
-        found.append(f"{name}: pull_request types {(on['pull_request'] or {}).get('types')} are not {TYPES}")
+    # c) the pull_request types: exactly the four of TYPES, in any order, none twice
+    types = (on.get("pull_request") or {}).get("types")
+    exact = isinstance(types, list) and len(types) == len(TYPES) and set(types) == set(TYPES)
+    if "pull_request" in on and name not in CONTROL and not exact:
+        found.append(f"{name}: pull_request types {types} are not {TYPES}")
     if name in LIGHT_FILES:
         found += _light_trigger_breaches(name, on)
     found += _concurrency_breaches(name, data, on)
@@ -302,13 +309,40 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     (
         "C-drop-labeled",
         "platform-static.yml",
-        lambda d: d[True]["pull_request"].update({"types": TYPES[:-1]}),
+        lambda d: d[True]["pull_request"].update({"types": ["opened", "synchronize", "reopened"]}),
         "types",
     ),
     (
-        "C-drop-ready_for_review",
+        "C-drop-labeled-pr-check",
         "platform-pr-check.yml",
-        lambda d: d[True]["pull_request"].update({"types": ["opened", "synchronize", "reopened", "labeled"]}),
+        lambda d: d[True]["pull_request"].update({"types": ["opened", "synchronize", "reopened"]}),
+        "types",
+    ),
+    # leaving draft must start no light run: the guard's own Ready would start one and loop (ADR-889)
+    (
+        "C-readd-ready_for_review",
+        "platform-pr-check.yml",
+        lambda d: d[True]["pull_request"].update({"types": [*TYPES, "ready_for_review"]}),
+        "types",
+    ),
+    (
+        "C-readd-ready_for_review-static",
+        "platform-static.yml",
+        lambda d: d[True]["pull_request"].update({"types": [*TYPES, "ready_for_review"]}),
+        "types",
+    ),
+    (
+        "C-ready_for_review-instead-of-labeled",
+        "platform-static.yml",
+        lambda d: d[True]["pull_request"].update(
+            {"types": ["opened", "synchronize", "reopened", "ready_for_review"]}
+        ),
+        "types",
+    ),
+    (
+        "c-duplicate-type",
+        "platform-static.yml",
+        lambda d: d[True]["pull_request"].update({"types": [*TYPES, "opened"]}),
         "types",
     ),
     (

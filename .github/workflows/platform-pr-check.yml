@@ -8,16 +8,20 @@
 #
 # CI start rule (CONTRIBUTING.md, ADR-889): a light check, so on a pull request it runs only while the pull request is
 # not a draft or carries the label `ci`. A draft gets its green run once its author sets the label `ci` (after the
-# defect-free Review 1 comment); the guard then marks it ready. Every push to develop, staging and main runs it too. A
-# release pull request (a draft of the release workflow) gets a skipped pull_request run, newer than that push run, which
-# is no evidence: a person marks it ready or sets `ci`, which starts the real run that decides the merge. Every
-# `labeled` event runs it again on a pull request that is not a draft or carries `ci`, so a skipped run never becomes
-# the newest suite of a mergeable head (GitHub counts only the newest suite, and a skipped job reports success).
+# defect-free Review 1 comment); the guard then marks it ready, and it stays ready. Leaving draft (`ready_for_review`)
+# starts nothing (ADR-889): the guard marks ready with its app token, and a run started by that event would be queued at
+# the guard's next pass, which would return the pull request to draft and mark it ready again once green, without end. A
+# pull request marked ready without `ci` keeps its skipped draft run, which the guard never accepts, until `ci` is set or
+# a commit is pushed. Every push to develop, staging and main runs it too. A release pull request (a draft of the
+# release workflow) gets a skipped pull_request run, newer than that push run, which is no evidence: a person sets `ci`,
+# which starts the real run that decides the merge. Every `labeled` event runs it again on a pull request that is not a
+# draft or carries `ci`, so a skipped run never becomes the newest suite of a pull request that carries `ci` (GitHub
+# counts only the newest suite, and a skipped job reports success).
 name: platform-pr-check
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [develop, staging, main]
   workflow_dispatch:
