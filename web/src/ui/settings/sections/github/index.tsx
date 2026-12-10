@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { disconnectGithub, GITHUB_SETTINGS_URL, loadGithub } from '../../../../core/github/connection';
 import { requestErrorCode } from '../../../../core/requests/client';
 import type { SettingsSection } from '../../../registries/settings-sections';
+import { useFreshReload } from '../../../hooks/useFreshReload';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { Dialog } from '../../../screens/members/Dialog';
@@ -44,6 +45,8 @@ export function GithubSection() {
     setLoadError(null);
     load();
   };
+  // read again while the section is open, never only on mount (owner rule 2026-12-10)
+  useFreshReload(app.store, load);
   const connected = useCallback(() => {
     setDisconnected(null);
     load();

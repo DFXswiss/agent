@@ -156,27 +156,35 @@ const loading = new WeakMap<Store, Map<string, Promise<void>>>();
 
 /**
  * Reads one series (`GET /v1/monitoring/series`) into the slice under `seriesKey(request)`: by its range, or with
- * `window` (a further metric of a chart, `loadChart`). A key that is loaded already is not read again; one that is
- * loading is waited for.
+ * `window` (a further metric of a chart, `loadChart`). A key that is loaded already is read again only with `again`
+ * (an open chart's re-read, `CHART_POLL_MS`: a range relative to now moves on, owner rule 2026-12-10) - the loaded
+ * points stay shown until the answer replaces them, a failed re-read shows its failure; one that is loading is waited
+ * for.
  */
 export function loadSeries(
   context: MonitoringContext,
   request: SeriesRequest,
   window: HubWindow | null = null,
+  again = false,
 ): Promise<void> {
   const { store } = context;
   const key = seriesKey(request);
   const reading = loading.get(store) ?? new Map<string, Promise<void>>();
   loading.set(store, reading);
   const previous = store.getState().monitoring.series[key];
-  if (previous?.status === 'ready') return Promise.resolve();
-  // an entry is `loading` only while its read is in flight (the read ends with `ready`, `error` or no entry)
+  if (previous?.status === 'ready' && !again) return Promise.resolve();
+  // an entry is `loading` only while its read is in flight (the read ends with `ready`, `error` or no entry); a re-read
+  // in flight is waited for as well
   if (previous?.status === 'loading') return reading.get(key)!;
+  const running = reading.get(key);
+  if (previous?.status === 'ready' && running !== undefined) return running;
   const generation = store.generation;
   const put = (entry: SeriesEntry) =>
     store.update('monitoring', (state) => ({ ...state, series: { ...state.series, [key]: entry } }));
-  const pending: SeriesEntry = { status: 'loading', code: null, points: [], window: null };
-  put(pending);
+  // a re-read keeps the loaded points shown until its answer
+  const pending: SeriesEntry =
+    previous?.status === 'ready' ? previous : { status: 'loading', code: null, points: [], window: null };
+  if (pending !== previous) put(pending);
   // a chart that closed meanwhile dropped its entry (and one that opened again made a new one): the answer is not stored
   const wanted = () => store.generation === generation && store.getState().monitoring.series[key] === pending;
   const run = async (): Promise<void> => {
@@ -198,14 +206,39 @@ export function loadSeries(
  * Reads the series of one chart (one request per metric, same range): the first by its range, every further one with
  * the window the hub answered for the first, so all metrics of the chart have the same buckets (a range read at a step
  * boundary would otherwise answer the next window for one of them). Without the first series none of the others.
+ * `again`: an open chart's re-read (`loadSeries`).
  */
-export async function loadChart(context: MonitoringContext, requests: readonly SeriesRequest[]): Promise<void> {
+export async function loadChart(
+  context: MonitoringContext,
+  requests: readonly SeriesRequest[],
+  again = false,
+): Promise<void> {
   const [first, ...rest] = requests;
   if (first === undefined) return;
-  await loadSeries(context, first);
+  await loadSeries(context, first, null, again);
   const entry = context.store.getState().monitoring.series[seriesKey(first)];
   if (entry?.status !== 'ready') return;
-  await Promise.all(rest.map((request) => loadSeries(context, request, entry.window)));
+  await Promise.all(rest.map((request) => loadSeries(context, request, entry.window, again)));
+}
+
+/** How often an open chart reads its series again: its range is relative to now (the monitoring overview's
+ *  interval). */
+export const CHART_POLL_MS = 60_000;
+
+const pageVisible = (): boolean => globalThis.document?.visibilityState !== 'hidden';
+
+/** Reads the open `charts` again every `CHART_POLL_MS` while the page is `visible` (owner rule 2026-12-10: a chart
+ *  never stays at the time it opened); returns the stop. */
+export function pollCharts(
+  context: MonitoringContext,
+  charts: readonly (readonly SeriesRequest[])[],
+  visible: () => boolean = pageVisible,
+): () => void {
+  const timer = setInterval(() => {
+    if (!visible()) return;
+    for (const requests of charts) void loadChart(context, requests, true);
+  }, CHART_POLL_MS);
+  return () => clearInterval(timer);
 }
 
 /** Drops the series under `keys` (a chart panel closed or moved to another window). */

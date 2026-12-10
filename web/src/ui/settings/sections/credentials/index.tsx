@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { loadCredentials } from '../../../../core/credentials/records';
 import { requestErrorCode } from '../../../../core/requests/client';
 import type { SettingsSection } from '../../../registries/settings-sections';
+import { useFreshReload } from '../../../hooks/useFreshReload';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
@@ -32,6 +33,8 @@ export function CredentialsSection() {
     setLoadError(null);
     load();
   };
+  // read again while the section is open, never only on mount (owner rule 2026-12-10)
+  useFreshReload(app.store, load);
   const done = useCallback(
     (email: string | null) => {
       setLogging(false);

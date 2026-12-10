@@ -1,7 +1,7 @@
 // U-WEB-monitoring-slices: the `monitoring` slice (overview, live samples, series by range, the VM of a session from
 // `session` frames) and the `audit` slice (pages of the hub's filters and time window, verification) against a
 // scripted signed client.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { NO_FILTERS } from '../../../src/core/monitoring/audit';
 import { jobEntry, loadJob } from '../../../src/core/monitoring/job';
 import { CHARTS, seriesKey } from '../../../src/core/monitoring/series';
@@ -10,12 +10,14 @@ import { createStore } from '../../../src/core/store';
 import { setActiveOrg } from '../../../src/core/store/slices/session';
 import { auditView, loadAudit, verifyAudit, verifyState, viewKey } from '../../../src/core/store/slices/audit';
 import {
+  CHART_POLL_MS,
   dropSeries,
   frames,
   loadChart,
   loadOverview,
   loadSeries,
   orgMonitoring,
+  pollCharts,
   selectChart,
 } from '../../../src/core/store/slices/monitoring';
 import { FakeClient } from '../tasks/world';
@@ -181,6 +183,25 @@ describe('monitoring slice', () => {
     });
     await loadSeries(t.context, request);
     expect(t.client.of('GET /v1/monitoring/series')).toHaveLength(2);
+    // an open chart reads again (`again`): its range is relative to now (owner rule 2026-12-10); the loaded points stay
+    // shown while the re-read runs, a second re-read waits for it, and the answer replaces them
+    const gate = deferred<unknown>();
+    t.client.on('GET /v1/monitoring/series', () => gate.promise);
+    const again = loadSeries(t.context, request, null, true);
+    expect(loadSeries(t.context, request, null, true)).toBe(again);
+    expect(t.store.getState().monitoring.series[key]).toMatchObject({ status: 'ready', points: [[T0, 0.5]] });
+    gate.resolve({ points: [[iso(T0 + 60_000), 0.7]], ...WINDOW });
+    await again;
+    expect(t.store.getState().monitoring.series[key]).toMatchObject({ status: 'ready', points: [[T0 + 60_000, 0.7]] });
+    expect(t.client.of('GET /v1/monitoring/series')).toHaveLength(3);
+    // a failed re-read shows its failure, never the earlier points as if they were current
+    t.client.on('GET /v1/monitoring/series', () => {
+      throw new HubError('unavailable', 503);
+    });
+    await loadSeries(t.context, request, null, true);
+    expect(t.store.getState().monitoring.series[key]).toMatchObject({ status: 'error', points: [] });
+    t.client.on('GET /v1/monitoring/series', () => ({ points: [[iso(T0), 0.5]], ...WINDOW }));
+    await loadSeries(t.context, request);
     const before = t.store.getState().monitoring;
     dropSeries(t.store, ['other']);
     expect(t.store.getState().monitoring).toBe(before);
@@ -345,6 +366,30 @@ describe('monitoring slice', () => {
     await loadChart(t.context, requests);
     await loadChart(t.context, []);
     expect(t.client.of('GET /v1/monitoring/series')).toHaveLength(2);
+  });
+
+  it('reads the open charts again on their interval while the page is visible, until stopped', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const t = setup();
+      const request = { kind: 'device' as const, id: DEV, metric: 'cpu_ratio' as const, range: '1h' };
+      t.client.on('GET /v1/monitoring/series', () => ({ points: [[iso(T0), 0.5]], ...WINDOW }));
+      await loadChart(t.context, [request]);
+      let visible = true;
+      const stop = pollCharts(t.context, [[request]], () => visible);
+      const reads = () => t.client.of('GET /v1/monitoring/series').length;
+      vi.advanceTimersByTime(CHART_POLL_MS);
+      await vi.waitFor(() => expect(reads()).toBe(2));
+      // a hidden page reads nothing; a stopped poll neither
+      visible = false;
+      vi.advanceTimersByTime(CHART_POLL_MS);
+      visible = true;
+      stop();
+      vi.advanceTimersByTime(CHART_POLL_MS);
+      expect(reads()).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('reads no further metric of a chart whose first series failed or was dropped', async () => {
