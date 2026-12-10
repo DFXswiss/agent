@@ -383,7 +383,7 @@ class FakeDevice:
         assert argv[-2:] == ["claude", "--version"]
         return ru.Done(0, f"{self.claude} (Claude Code)\n") if self.claude else ru.Done(127, "", "not found")
 
-    def runner(self, argv: list[str]) -> Any:  # noqa: PLR0911 - one answer per runner command
+    def runner(self, argv: list[str]) -> Any:  # noqa: PLR0911, PLR0912 - one answer per runner command
         assert f"AGENT_RUNNER_HOME={self.home}" in argv
         if any("agent_runner.__file__" in arg for arg in argv):  # where the legacy daemon loads the runner from
             return ru.Done(0 if self.source else 1, self.source)
@@ -1542,7 +1542,8 @@ def test_preflight_counts_warnings_and_stops_on_a_failed_check(device: FakeDevic
 def test_preflight_runs_the_doctor_with_the_home_launchd_gives_the_daemon(device: FakeDevice) -> None:
     """10.12.: a plist without `HOME` (the installers write none; launchd sets it for a `UserName` job) made the
     doctor of the preflight fail `lima` and `vz` on a healthy device, because `env -i` dropped the `HOME` of `sudo -H`
-    and `limactl` stops without it. The doctor gets the account's variables below the plist's, as launchd builds them."""
+    and `limactl` stops without it. The doctor gets the account's variables below the plist's, as launchd builds
+    them."""
     assert "HOME" not in plistlib.loads(device.plist.read_bytes())["EnvironmentVariables"]
     assert main(device, "preflight", "--commit", NEW) == 0
     assert line(device, "release.preflight").startswith(f"release.preflight active={OLD[:12]} doctor_warn=0")
