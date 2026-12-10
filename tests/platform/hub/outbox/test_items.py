@@ -110,6 +110,25 @@ def test_session_transition_rights(outbox: Outbox) -> None:
     assert outbox.statuses(bad_time) == [(5, "rejected", "request_invalid")]
 
 
+@pytest.mark.parametrize("state", [[], {}], ids=["list", "object"])
+def test_a_transition_whose_state_is_no_string_is_rejected_alone(outbox: Outbox, state: Any) -> None:
+    """ADR-631 `handlers_session.prepare` reads the unchecked body before any item is handled: a `state` that is a list
+    or an object is skipped there, so only that item is refused and the next item of the push is applied."""
+    _task, session = outbox.session()
+    broken = outbox.transition(1, session, "idle")
+    broken["body"]["state"] = state
+    response = outbox.push(broken, outbox.transition(2, session, "idle"), extensions=NOT_CONTRACT)
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "acked_through": 2,
+        "results": [
+            {"origin_seq": 1, "status": "rejected", "error": "request_invalid"},
+            {"origin_seq": 2, "status": "ok"},
+        ],
+    }
+    assert outbox.desk.session(session)["state"] == "idle"
+
+
 def test_a_refused_transition_names_the_hub_state_and_the_full_state_is_taken(
     outbox: Outbox, caplog: pytest.LogCaptureFixture
 ) -> None:

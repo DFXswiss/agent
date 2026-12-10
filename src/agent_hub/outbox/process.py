@@ -49,6 +49,7 @@ import pydantic
 from agent_hub.audit.chain import AuditRow, AuditRowInvalid, append_audit
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
+from agent_hub.outbox import handlers_session
 from agent_hub.outbox.base import Connection, ItemContext, PushContext
 from agent_hub.outbox.bodies import EventBody, RawItem, parse
 from agent_hub.outbox.chains import chains
@@ -314,12 +315,29 @@ def _audit_rejected(push: PushContext, rejected: Sequence[tuple[Planned, str]]) 
 
 
 def process(
-    connection: Connection, device: UUID, items: Sequence[RawItem], *, now: datetime, root_key: bytes
+    connection: Connection,
+    device: UUID,
+    items: Sequence[RawItem],
+    *,
+    now: datetime,
+    root_key: bytes,
+    capacity_move: bool = False,
+    online_seconds: int = 30,
 ) -> Outcome:
-    """Apply one push in the caller's transaction (module docstring)."""
+    """Apply one push in the caller's transaction (module docstring); `capacity_move` and `online_seconds` reach the
+    handlers through the push context (ADR-631)."""
     last = _position(connection, device)
     planned = plan(connection, device, items, last)
-    push = PushContext(connection=connection, device=device, now=now, root_key=root_key)
+    push = PushContext(
+        connection=connection,
+        device=device,
+        now=now,
+        root_key=root_key,
+        capacity_move=capacity_move,
+        online_seconds=online_seconds,
+    )
+    # ADR-631 section 1: the rooms of the session transitions, before the event phase takes the audit lock
+    handlers_session.prepare(push, [entry.item for entry in planned if not entry.resend])
     phase = store_events(push, [entry for entry in planned if not entry.resend])
     outcome = Outcome(acked_through=last, results=[])
     receipts: list[tuple[UUID, int, str, bytes, str, str | None, datetime]] = []

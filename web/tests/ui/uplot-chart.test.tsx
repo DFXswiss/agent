@@ -5,8 +5,16 @@
 import { render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChartData } from '../../src/core/monitoring/series';
-import type { ChartPreview, ChartProps } from '../../src/ui/charts/types';
+import {
+  type ChartPreview,
+  type ChartProps,
+  colorOf,
+  NOW_STROKE,
+  PREVIEW_FILL,
+  PREVIEW_TEXT,
+} from '../../src/ui/charts/types';
 import UPlotChart, {
+  HEIGHT,
   TICK_SPACE,
   tickSpace,
   xRange,
@@ -17,7 +25,14 @@ import UPlotChart, {
 } from '../../src/ui/charts/UPlotChart';
 
 const { plots } = vi.hoisted(() => ({
-  plots: [] as { options: { series: { label?: string }[] }; data: unknown[]; set: unknown[][]; gone: boolean }[],
+  plots: [] as {
+    options: { series: { label?: string }[] };
+    data: unknown[];
+    set: unknown[][];
+    gone: boolean;
+    over: HTMLDivElement;
+    sizes: { width: number; height: number }[];
+  }[],
 }));
 
 vi.mock('uplot', () => {
@@ -27,13 +42,22 @@ vi.mock('uplot', () => {
     readonly over = document.createElement('div');
     readonly record;
     constructor(options: { series: { label?: string }[] }, data: unknown[]) {
-      this.record = { options, data, set: [] as unknown[][], gone: false };
+      this.record = {
+        options,
+        data,
+        set: [] as unknown[][],
+        gone: false,
+        over: this.over,
+        sizes: [] as { width: number; height: number }[],
+      };
       plots.push(this.record);
     }
     setData(data: unknown[]) {
       this.record.set.push(data);
     }
-    setSize() {}
+    setSize(size: { width: number; height: number }) {
+      this.record.sizes.push(size);
+    }
     destroy() {
       this.record.gone = true;
     }
@@ -202,8 +226,159 @@ describe('the uPlot chart', () => {
   });
 });
 
+describe('what the chart draws and names', () => {
+  /** A canvas context that records what is drawn, with the style each step was drawn in. */
+  function canvas() {
+    const drawn: unknown[][] = [];
+    const ctx = {
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 0,
+      font: '',
+      textAlign: '',
+      textBaseline: '',
+      save: () => drawn.push(['save']),
+      restore: () => drawn.push(['restore']),
+      beginPath: () => undefined,
+      fill: () => undefined,
+      fillRect(x: number, y: number, width: number, height: number) {
+        drawn.push(['rect', this.fillStyle, x, y, width, height]);
+      },
+      moveTo: (x: number, y: number) => drawn.push(['move', x, y]),
+      lineTo: (x: number, y: number) => drawn.push(['line', x, y]),
+      stroke() {
+        drawn.push(['stroke', this.strokeStyle, this.lineWidth]);
+      },
+      fillText(text: string, x: number, y: number) {
+        drawn.push(['text', this.font, this.fillStyle, this.textAlign, text, x, y]);
+      },
+      arc(x: number, y: number, radius: number) {
+        drawn.push(['dot', this.fillStyle, x, y, radius]);
+      },
+      measureText: (text: string) => ({ width: text.length * 7 }),
+    };
+    return { ctx, drawn };
+  }
+
+  /** The plot as the preview's hooks read it: 1 CSS pixel per second, the value 100 at the top (y 0). */
+  const plotOf = (ctx: unknown, width: number) => ({
+    ctx,
+    bbox: { left: 0, top: 0, width, height: 200 },
+    valToPos: (value: number, axis: string) => (axis === 'x' ? value : 200 - 2 * value),
+  });
+
+  const hooks = (index: number) =>
+    (plots.at(-1)!.options as unknown as Options).plugins[index]!.hooks as Record<string, (plot: unknown) => void>;
+
+  it("draws the preview's area, the line now with its texts and a dot where a series reaches the top", () => {
+    plots.length = 0;
+    const found: ChartData = { x: [0, 60, 120], series: [{ metric: 'workspace:claude', values: [50, 50, 100] }] };
+    render(<UPlotChart {...props(found, ahead(60))} />);
+    const { ctx, drawn } = canvas();
+    hooks(1).drawClear!(plotOf(ctx, 400));
+    hooks(1).draw!(plotOf(ctx, 400));
+    expect(drawn).toEqual([
+      // the area from now (x 60) to the right end
+      ['rect', PREVIEW_FILL, 60, 0, 340, 200],
+      ['save'],
+      ['move', 60, 0],
+      ['line', 60, 200],
+      ['stroke', NOW_STROKE, 1.5],
+      // "now" in bold and the caption, both right of the line
+      ['text', '600 12px system-ui, sans-serif', NOW_STROKE, 'left', 'now', 66, 14],
+      ['text', '400 12px system-ui, sans-serif', PREVIEW_TEXT, 'left', 'Preview · without further use', 66, 30],
+      // the series reaches the top of the axis (100) at 120
+      ['dot', colorOf(0), 120, 0, 4.5],
+      ['restore'],
+    ]);
+    // a narrow area: "now" fits, neither the caption nor its short form – no caption at all
+    const narrow = canvas();
+    hooks(1).draw!(plotOf(narrow.ctx, 100));
+    expect(narrow.drawn.filter((step) => step[0] === 'text').map((step) => step[4])).toEqual(['now', '']);
+  });
+
+  it('names the values under the cursor in the tooltip, a missing one as a dash, and hides it off the points', () => {
+    plots.length = 0;
+    const found: ChartData = { x: [0, 60, 120], series: [{ metric: 'workspace:claude', values: [50, null, 70] }] };
+    render(<UPlotChart {...props(found)} />);
+    const tooltip = plots[0]!.over.querySelector<HTMLElement>('[role="tooltip"]')!;
+    const cursor = (idx: number | null) => ({
+      cursor: { idx, left: 60, top: 30 },
+      data: [found.x],
+      posToVal: (left: number) => left,
+    });
+    hooks(0).setCursor!(cursor(1));
+    expect(tooltip.hidden).toBe(false);
+    expect(tooltip.textContent).toBe('60\nDFX Workspace · Claude: –');
+    expect([tooltip.style.left, tooltip.style.top]).toEqual(['68px', '38px']);
+    hooks(0).setCursor!(cursor(2));
+    expect(tooltip.textContent).toBe('120\nDFX Workspace · Claude: 70%');
+    hooks(0).setCursor!(cursor(null));
+    expect(tooltip.hidden).toBe(true);
+  });
+
+  it('follows the width of its container, never narrower than 200 pixels, until it is gone', () => {
+    plots.length = 0;
+    const observed: { callback: () => void; disconnected: boolean }[] = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        readonly entry;
+        constructor(callback: () => void) {
+          this.entry = { callback, disconnected: false };
+          observed.push(this.entry);
+        }
+        observe() {}
+        disconnect() {
+          this.entry.disconnected = true;
+        }
+      },
+    );
+    try {
+      const view = render(<UPlotChart {...props(data([0, 60]))} />);
+      const host = view.container.querySelector<HTMLElement>('[aria-hidden="true"]')!;
+      Object.defineProperty(host, 'clientWidth', { configurable: true, value: 640 });
+      observed[0]!.callback();
+      Object.defineProperty(host, 'clientWidth', { configurable: true, value: 120 });
+      observed[0]!.callback();
+      expect(plots[0]!.sizes).toEqual([
+        { width: 640, height: HEIGHT },
+        { width: 200, height: HEIGHT },
+      ]);
+      view.unmount();
+      expect(observed[0]!.disconnected).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("names a legend's value in the chart's format, and spans the value axis from zero", () => {
+    plots.length = 0;
+    const view = render(<UPlotChart {...props(data([0, 60]))} />);
+    const options = plots[0]!.options as unknown as Options;
+    const legend = options.series[1]!.value!;
+    expect(legend(null, 42)).toBe('42%');
+    expect(legend(null, null)).toBe('–');
+    // the legend's time in the chart's own format
+    expect(options.series[0]!.value!(null, 60)).toBe('60');
+    // a fixed top (100 %)
+    expect(options.scales.y.range(null, 0, 40)).toEqual([0, 100]);
+    // without one: headroom above the largest value, at least one unit high
+    const { yMax: _top, ...free } = props(data([0, 60]));
+    view.rerender(<UPlotChart {...free} />);
+    const range = (plots.at(-1)!.options as unknown as Options).scales.y.range;
+    expect(range(null, 0, 40)).toEqual([0, 44]);
+    expect(range(null, 0, 0)).toEqual([0, 1]);
+  });
+});
+
 interface Options {
-  scales: { x: { range: (plot: unknown, min: number, max: number) => [number, number] } };
+  series: { value?: (plot: unknown, value: number | null) => string }[];
+  plugins: { hooks: Record<string, unknown> }[];
+  scales: {
+    x: { range: (plot: unknown, min: number, max: number) => [number, number] };
+    y: { range: (plot: unknown, min: number, max: number) => [number, number] };
+  };
   axes: {
     label?: string;
     font?: string;

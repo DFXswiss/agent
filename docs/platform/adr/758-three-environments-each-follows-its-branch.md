@@ -3,6 +3,9 @@
 Status: Accepted (2026-12-07; decisions of the owner). Supersedes in part ADR-618 (who starts a release and which
 commit an environment runs: its section 3 and the Consequences bullet on release automation), ADR-692 (which pull
 request is the release pull request that is not held) and ADR-061 (one release pull request `develop` -> `main`).
+Amended by [ADR-854](854-only-lean-checks-run-automatically.md) (2026-12-09): a release pull request waits for the
+label `CI` before its heavy suites run, and a push to `develop`, `staging` or `main` runs only the
+light checks (`platform-static`, `platform-web`), not `test.yml` or `platform-runner.yml` (section 3).
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

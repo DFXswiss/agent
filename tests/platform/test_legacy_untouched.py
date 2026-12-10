@@ -13,9 +13,10 @@ reviewed with the unification; they may change but not disappear. The CI files t
 `.github/pr-guard.json`, `.github/a38.json`, the coverage floor of `CONTRIBUTING.md` and the guard groups the docstring
 of `src/agent_cli/pr_lifecycle.py` names) may change as well, and so may the legacy files the owner ordered changed
 the same day so that no text agent_cli posts to GitHub names a vendor, a model or a driver id (`ORDERED_NAME_FILES`,
-ADR-657), and the legacy files ordered changed on 8 December so that the agent tool in the VM image imports again
-(`ORDERED_IMPORT_FILES`), and the review rules, which name what counts as a defect under the owner's rule on calm pages
-of 8 December (`ORDERED_RULE_FILES`, E-70, ADR-796).
+ADR-657), the legacy files ordered changed on 8 December so that the agent tool in the VM image imports again
+(`ORDERED_IMPORT_FILES`), the review rules, which name what counts as a defect under the owner's rule on calm pages
+of 8 December (`ORDERED_RULE_FILES`, E-70, ADR-796), and the legacy files whose statements about when CI runs the
+order of 9 December changed (`ORDERED_LEAN_CI_FILES`, ADR-854).
 """
 
 from __future__ import annotations
@@ -64,9 +65,13 @@ PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform", ".agent/ci.json"
 # when a legacy file changed and to cancel the run of an older head or push (`test.yml`, with the coverage floor of
 # `CONTRIBUTING.md` that names when it measures), and the platform suite became a required check of the lifecycle for
 # pull requests into develop whose held fork runs the guard approves (`.github/pr-guard.json`, with its job
-# classification in `.github/a38.json`). These files may change; the rest of the legacy side stays untouched.
+# classification in `.github/a38.json`). When the owner's correction of 9 December made the heavy suites manual-only
+# and let the label `CI` start only the fast checks (ADR-863), the lifecycle stopped letting a run skipped for another
+# label hide an older run of the same workflow (`src/agent_cli/pr_lifecycle.py`, with its tests in
+# `tests/test_pr_lifecycle.py`). These files may change; the rest of the legacy side stays untouched.
 ORDERED_CI_FILES = frozenset(
     {
+        "tests/test_pr_lifecycle.py",
         ".github/a38.json",
         ".github/pr-guard.json",
         ".github/workflows/a38-guard.yml",
@@ -193,6 +198,9 @@ GUARDED_WORKFLOWS = {
 }
 ORDERED_RELEASE_WORKFLOWS = frozenset({RELEASE_PR_WORKFLOW})
 ORDERED_RELEASE_FILES = frozenset({"DESIGN.md"})
+# The legacy files whose statements about when CI runs the owner's order of 9 December changed (ADR-854: only lean
+# checks run automatically, the heavy suites only on request, no suite on a push to a branch). These may change as well.
+ORDERED_LEAN_CI_FILES = frozenset({"PASSKEY-PROTOCOL.md"})
 REQUIREMENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
@@ -407,7 +415,7 @@ def problems(root: Path = REPO_ROOT, core_ref: str = CORE_BASE) -> list[str]:
     found = []
     for path in sorted(set(agent_rows) | set(core_rows)):
         if is_platform_path(path) or path in ORDERED_CI_FILES | ORDERED_NAME_FILES | ORDERED_RELEASE_FILES | (
-            ORDERED_IMPORT_FILES | ORDERED_RULE_FILES
+            ORDERED_IMPORT_FILES | ORDERED_RULE_FILES | ORDERED_LEAN_CI_FILES
         ):
             continue
         if path in agent_paths and path in core_paths:

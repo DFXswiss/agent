@@ -296,6 +296,25 @@ def test_a_restarted_control_process_fails_no_call_of_the_pool(sock_path: str) -
             other.close()
 
 
+def test_a_pooled_connection_reset_while_idle_is_taken_for_gone(sock_path: str) -> None:
+    """The other end ended with bytes it never read: the peek of the idle connection fails (connection reset) instead
+    of reading the end of file. Nothing was sent on it; the call goes through on a new connection."""
+    ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    ours.sendall(b"unread\n")
+    theirs.close()  # with unread bytes: the kernel reports a reset to ours, not an end of file
+    connection = object.__new__(apisock._Connection)
+    connection.socket, connection.reader = ours, ours.makefile("rb")
+    client = ApiClient(sock_path, timeout=5)
+    try:
+        client._release(connection)
+        assert client.call("echo", {"n": 1})["args"] == {"n": 1}
+        assert len(client._idle) == 1
+        assert client._idle[0] is not connection
+        assert ours.fileno() == -1  # the reset connection was closed
+    finally:
+        client.close()
+
+
 def test_a_request_that_was_sent_is_never_sent_again(sock_path: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review of HOT-42: the control process took the request on a pooled connection, ran it and ended before it
     answered. The end of file after the send is `unavailable`; the request is not sent again (an `append` must not run

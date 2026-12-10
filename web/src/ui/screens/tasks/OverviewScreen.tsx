@@ -359,8 +359,8 @@ export function OverviewScreen() {
       ? null
       : views.find((item) => item.id === activeView);
   if (pending !== null && pending !== undefined) applySettings(pending);
-  // until the route's log is verified and the user is known (two checks, KOR-32: the merged coverage of Vitest and
-  // the browser counts each condition on its own)
+  // until the route's log is verified and the user is known (two checks, KOR-32: each condition on its own, both
+  // reached by the unit tests)
   const chooseSituation = (next: Situation | null) => {
     const changed = new URLSearchParams(params);
     if (next === null) changed.delete('situation');

@@ -1117,7 +1117,7 @@ def _org_commands(tree: Tree) -> None:
         writing(cmd_org_member_name),
         "give or change the provisional name of a member or an invitation (admins)",
         example=(
-            'agent-platform org member-name --org <org_id> --user <user_id|account code|invite_id> --name "Bob Example"'
+            'agent-platform org member-name --org <org_id> --user=<user_id|account code|invite_id> --name "Bob Example"'
         ),
         words="umbenennen vorläufiger name mitglied rename member provisional name",
     )

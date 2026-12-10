@@ -3,7 +3,7 @@ for `$GITHUB_OUTPUT`.
 
 A pull request (`EVENT=pull_request`) tests what its change touches: `affected_tests.plan` of the files that differ
 between the merge base with its target branch (`origin/$BASE_REF`) and the checked-out merge. Every other event (a
-push to develop, a manual run) tests everything. `ci_plan.py platform` writes `targets` (space-separated pytest
+manual run, ADR-854) tests everything. `ci_plan.py platform` writes `targets` (space-separated pytest
 targets), `shards` and `shard_list` (the matrix: `affected_tests.SHARDS` for everything, for a selection the fewest
 shards that keep each within `affected_tests.SHARD_SECONDS` of measured seconds), `cover` (the changed platform
 modules whose coverage is gated, as `--include` patterns; empty: the whole gate; `none`: nothing to gate) and
@@ -16,7 +16,7 @@ does not name would drop out of the gate instead of failing it (and with no such
 "No data to report"). The `source` of `.coveragerc-platform` records the modules no test loaded, at 0 %, only for the
 packages the run imported: a package no test of the run imported is absent from the data (coverage warns
 `module-not-imported`), as is a file outside a package or data that did not arrive, and this step fails for each of
-them. A push and a change the selection cannot narrow gate the whole configuration, which this step does not need.
+them. A manual run and a change the selection cannot narrow gate the whole configuration, which this step does not need.
 """
 
 from __future__ import annotations
