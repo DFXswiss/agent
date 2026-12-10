@@ -94,11 +94,14 @@ specification sections it names).
      says:** `SPA_ROUTES` is static, the hub answers it `200` like every other page route, and with the switch
      off the web client shows its not-found page (`WORK_ROUTE`, as #914 built it);
    - **the volume suite's coverage** (ADR-086 §4, 06-web.md §12.4): every new list gets its ID in the closed set
-     `web/src/core/lists/ids.ts`, and a volume spec names in its `COVERS` every new list ID, every new header
-     item (the search, "Create") and every new settings section (theme, shortcuts, the notification switches);
+     `web/src/core/lists/ids.ts`, and a volume spec names in its `COVERS` every new list ID, every new page as
+     its `route:<pattern>` entry, every new header item (the search, "Create") and every new settings section
+     (theme, shortcuts, the notification switches);
    - **every full-list sub-page uses the shared full-list shell** (`FullListPage`) with its search and its sort
-     (C4, 06-web.md §12.3c) and names its default order; a full list without a search or a sort is a defect
-     (REVIEW.md, "Calm pages"). The table of ADR-906 §10 item 11 names the default order of each.
+     (C4, 06-web.md §12.3c); a full list without a search or a sort is a defect (REVIEW.md, "Calm pages"). **The
+     order, one rule** (ADR-906 §10 item 11, in the form of ADR-455 §5): the default order of a full list is the
+     hub order of its route as 03-api.md §4.18 states it, no route gains an `order` parameter, and every further
+     sort runs in the client over the loaded rows with "load all" and the count.
 
    **Areas of each web package for this rule** – beside its screens, every one of them changes
    `src/agent_hub/static_routes.py` and `tests/platform/hub/core/test_static_headers.py` for its pages,
@@ -230,7 +233,7 @@ specification sections it names).
 
 ## 2. The packages
 
-"Hub" stands for hub, contracts and agent tool in one pull request; "Web" for the web client.
+"Hub" stands for hub, contracts and agent tool in one pull request; "Web" for the web client – with the one exception of rule 8: a web package that adds a page also enters it in the hub's `src/agent_hub/static_routes.py` and its test.
 
 | ID | Title | ADR-906 | Kind | Depends on |
 |---|---|---|---|---|
