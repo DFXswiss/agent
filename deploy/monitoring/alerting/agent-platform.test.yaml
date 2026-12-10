@@ -792,3 +792,28 @@ tests:
         alertname: agent-runner-loop-stalls
         exp_alerts:
           - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+
+  # Wipes of closed tasks (ADR-776): test-device fails an attempt at minute 31 and its retry at minute 62, then the
+  # wipe succeeds (no more failures); ok-device never fails. The alert fires from the first failure and ends two hours
+  # after the last one.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_device_task_wipe_failures_total{server="test-device"}'
+        values: '0x124 1x124 2x800'
+      - series: 'agent_runner_device_task_wipe_failures_total{server="ok-device"}'
+        values: '0x1050'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: agent-runner-task-wipe-failed
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: agent-runner-task-wipe-failed
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+      - eval_time: 150m
+        alertname: agent-runner-task-wipe-failed
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+      - eval_time: 200m
+        alertname: agent-runner-task-wipe-failed
+        exp_alerts: []

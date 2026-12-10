@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from agent_guest import sessions
 from agent_guest.control import ControlContext
+from agent_guest.control_routes import purge
 from agent_guest.routing import HttpError, Request, Response, Route, json_response
 from agent_guest.state import StateError
 
@@ -38,7 +39,11 @@ def create(context: ControlContext, request: Request) -> Response:
 
 def control(context: ControlContext, request: Request) -> Response:
     session_id, action = request.params["id"], request.data["action"]
-    if context.state.session(session_id) is None:
+    task_id = request.data.get("task_id")
+    if task_id is not None and action != "purge":  # only `purge` names a task (ADR-776)
+        raise HttpError("request_invalid")
+    # `purge` of an unknown session still removes a context staged for it (`SessionManager.purge`), then not_found
+    if context.state.session(session_id) is None and action != "purge":
         raise HttpError("not_found")
     try:
         if action == "stop":
@@ -47,7 +52,10 @@ def control(context: ControlContext, request: Request) -> Response:
             handler = sessions.control_actions().get(action)
             if handler is None:
                 raise HttpError("request_invalid")
-            handler(context, session_id)
+            if task_id is not None:
+                purge.purge(context, session_id, task_id)
+            else:
+                handler(context, session_id)
     except (sessions.SessionError, StateError) as error:
         raise HttpError(error.code) from None
     return json_response({})

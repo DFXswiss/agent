@@ -208,6 +208,24 @@ def recorder(response: httpx.Response | None = None) -> tuple[list[httpx.Request
     return seen, mock(handler)
 
 
+def test_a_purge_names_its_task() -> None:
+    """ADR-776: `purge` sends the task the runner wipes, with the control call's timeout; no other action names a
+    task."""
+    seen, client = recorder()
+    task = "01930004-0000-7000-8000-0000000000aa"
+
+    async def body() -> None:
+        async with client:
+            await client.control(SESSION, "purge", task_id=task)
+            await client.control(SESSION, "purge")
+            with pytest.raises(GuestProtocolError):
+                await client.control(SESSION, "stop", task_id=task)
+
+    run(body())
+    assert [json.loads(r.content) for r in seen] == [{"action": "purge", "task_id": task}, {"action": "purge"}]
+    assert seen[0].extensions["timeout"]["read"] == client_module.DEFAULT_TIMEOUT_S
+
+
 def test_session_endpoints_send_the_documented_requests() -> None:
     seen, client = recorder()
 

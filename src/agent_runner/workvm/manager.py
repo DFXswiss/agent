@@ -125,7 +125,7 @@ from functools import cached_property, partial
 from pathlib import Path
 from typing import Any, cast
 
-from agent_runner import bulkio
+from agent_runner import bulkio, sealfile
 from agent_runner.admission import CI, DISK, MEMORY, TURN, WORK, Admission, Demand, Device, Ticket
 from agent_runner.credentials import acting
 from agent_runner.crypto.encoding import format_time
@@ -1196,7 +1196,7 @@ class WorkVms:
             wanted = [path for path in paths if sync.valid_path(path) and not sync.is_git(path)]
             if not wanted:
                 return {}
-            async with bulkio.scratch_dir(self.deps.scratch) as scratch:
+            async with bulkio.scratch_dir(self.deps.scratch, _task_of(session.task_id)) as scratch:
                 target = Path(scratch) / "declared.tar"
                 try:
                     # only the bytes a declaration is read from (`READ_LIMIT`): a large binary is not sent whole
@@ -4096,7 +4096,7 @@ class WorkVms:
         pack that holds anything but that one file is refused and nothing is imported."""
         directory, _, name = target.rpartition("/")
         shell = self.deps.shell_for(vm)
-        async with bulkio.scratch_dir(self.deps.scratch) as scratch:
+        async with bulkio.scratch_dir(self.deps.scratch, _task_of(session.task_id)) as scratch:
             packed, workspace, merged = (Path(scratch) / n for n in ("vm.tar", "ws.tar", "merged.tar"))
             result = await shell(
                 ["sudo", "-n", jobs.HELPER, "packfile", vm_path, name],
@@ -4219,17 +4219,17 @@ class WorkVms:
             new_guest = previous is not None and await guest_features.current_guest(
                 self.deps.db, session.vm_id, guest_features.KNOWN_EXPORT
             )
-            async with bulkio.scratch_dir(self.deps.scratch) as scratch:
+            async with bulkio.scratch_dir(self.deps.scratch, _task_of(session.task_id)) as scratch:
                 exported = Path(scratch) / "export.tar"
                 await _export(env, session, root, exported, known=sync.known_keys(previous) if new_guest else None)
                 exported_at = time.monotonic()
-                transferred = exported.stat().st_size
+                transferred = await bulkio.run(sealfile.plain_size, exported)
                 pushed = await self._mirror(vm, session, root, exported, previous)
                 if pushed is None:
                     await bulkio.run(exported.unlink)
                     await _export(env, session, root, exported)
                     exported_at = time.monotonic()
-                    transferred += exported.stat().st_size
+                    transferred += await bulkio.run(sealfile.plain_size, exported)
                     pushed = await self._mirror(vm, session, root, exported, previous)
                     assert pushed is not None  # an export without `known` omits nothing
             done = time.monotonic()
@@ -4284,7 +4284,7 @@ class WorkVms:
         if path is None:
             raise CallFailed("params_invalid", "from_vm needs path: a directory of the workspace.")
         root = str(path)
-        async with bulkio.scratch_dir(self.deps.scratch) as scratch:
+        async with bulkio.scratch_dir(self.deps.scratch, _task_of(session.task_id)) as scratch:
             packed, workspace, merged = (Path(scratch) / name for name in ("vm.tar", "ws.tar", "merged.tar"))
             shell = self.deps.shell_for(vm)
             result = await shell(
@@ -4412,7 +4412,7 @@ def _empty_export(path: Path) -> None:
     import tarfile  # noqa: PLC0415
 
     data = b'{"files":[],"skipped":[]}'
-    with tarfile.open(path, mode="w", format=tarfile.PAX_FORMAT) as archive:
+    with sealfile.open_write(path) as out, tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as archive:
         info = tarfile.TarInfo(sync.EXPORT_MANIFEST)
         info.size = len(data)
         archive.addfile(info, io.BytesIO(data))
@@ -4523,7 +4523,7 @@ async def _import(env: Any, session: LocalSession, root: str, archive: Path) -> 
 
     try:
         guest = await snapshot.guest_for(env, session)
-        size = archive.stat().st_size
+        size = await bulkio.run(sealfile.plain_size, archive)  # the content of a sealed scratch file
         async with guest:
             await guest.import_files(session.id, root, bulkio.read_chunks(archive), replace=True, size=size)
     except GuestRefused as error:

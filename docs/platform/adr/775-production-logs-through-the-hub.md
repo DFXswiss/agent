@@ -157,7 +157,10 @@ admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration
 - The bundled contracts change (LOKI-01): an older guest refuses the type locally (`unknown_type`), an older hub
   refuses the registration (`unknown_type`).
 - Go-live needs the operator: the login `agent-hub` at the log store, the three settings and the hub's way out to the
-  store (in the operator's infrastructure repositories), then the release of a workgroup.
+  store (in the operator's infrastructure repositories), then the release of a workgroup - and that only once ADR-776
+  (the wipe of a closed task) and its follow-up #866 (the guest session folders, the guest journal and the per-task VM
+  disks under the task key) are live on every runner (ADR-776 section 4), so no line of the logs outlives its task on
+  runner hardware.
 - Not part of this decision: any other path of the log store (labels, series, tail), a release to single persons.
 
 ## Alternatives considered

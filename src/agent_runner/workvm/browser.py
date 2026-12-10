@@ -35,7 +35,6 @@ import asyncio
 import json
 import secrets
 import tarfile
-import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -44,6 +43,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, quote_plus, urlencode, urlsplit, urlunsplit
 
+from agent_runner import bulkio, sealfile
 from agent_runner.encoding import b64u_encode
 from agent_runner.errors import RunnerError
 from agent_runner.operations.extensions import OperationContext, OperationFailed
@@ -508,10 +508,13 @@ class Browsers:
             directory, _, name = path.rpartition("/")
             groups.setdefault(directory or ".", []).append((index, name))
         files = [f"{destination}/{index}/{path.rpartition('/')[2]}" for index, path in enumerate(paths)]
-        with tempfile.TemporaryDirectory(dir=self.workvms.deps.scratch) as scratch:
+        async with bulkio.scratch_dir(self.workvms.deps.scratch, session.task_id) as scratch:
             packed = Path(scratch) / "upload.tar"
             total = 0
-            with tarfile.open(packed, mode="w", format=tarfile.PAX_FORMAT) as out:
+            with (
+                sealfile.open_write(packed) as sink,
+                tarfile.open(fileobj=sink, mode="w", format=tarfile.PAX_FORMAT) as out,
+            ):
                 for number, (directory, wanted) in enumerate(groups.items()):
                     exported = Path(scratch) / f"export-{number}.tar"
                     try:
@@ -817,7 +820,7 @@ def _copy(exported: Path, out: tarfile.TarFile, wanted: Sequence[tuple[int, str]
     names: dict[str, list[int]] = {}
     for index, name in wanted:
         names.setdefault(name, []).append(index)
-    with tarfile.open(exported, mode="r|") as source:
+    with sealfile.open_read(exported) as sealed, tarfile.open(fileobj=sealed, mode="r|") as source:
         for member in source:
             if member.name not in names:
                 continue

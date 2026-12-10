@@ -3762,6 +3762,95 @@
           "properties": {
             "action": {
               "type": "string",
+              "const": "runner.task_wiped"
+            },
+            "result": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "denied",
+                "rejected",
+                "duplicate",
+                "failed"
+              ]
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "target_kind": {
+              "type": "string",
+              "pattern": "^[a-z_]{1,32}$"
+            },
+            "target_id": {
+              "type": "string",
+              "description": "an ID (UUID, vm-..., key or code), never content",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "detail": {
+              "description": "detail of audit rows with action runner.task_wiped: a runner device removed what a closed task left on it (ADR-776; result ok) or an attempt failed (result failed, retried until it succeeds). Counts and a closed code only, never a path, a name or content: rows (store rows deleted), entries and bytes (files and directories removed below the runner home), guest (ended sessions the guests of the task's workgroup VMs removed at once), guest_left (sessions a guest could not purge yet: a stopped VM, an older guest, unacknowledged journal records, a user the guest could not remove yet or a guest that did not answer within the control timeout; the wipe waits for them, so 0 for ok), attempts (this attempt's number) and reason (null for ok, else the closed code of the failure, held_<precondition> when a precondition held too long). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+              "type": "object",
+              "properties": {
+                "rows": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "entries": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "bytes": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "guest": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "guest_left": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "attempts": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000000
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "rows",
+                "entries",
+                "bytes",
+                "guest",
+                "guest_left",
+                "attempts",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "action",
+            "result",
+            "target_kind",
+            "target_id",
+            "detail"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
               "const": "cloudflare.pages"
             },
             "result": {

@@ -130,6 +130,18 @@ async def _body(
         return None
 
 
+async def kept(conn: AsyncConnection[Any], kind: str, org_id: str, object_id: str, *, scope_id: str) -> bool:
+    """Whether the device keeps an event of `kind` for the object in scope `scope_id`, whatever it says: a kept event
+    is the newest the device saw, so a read of a wiped task asks the hub again only while none is kept
+    (`queries.refetch.latest_name`; a kept reset to the automatic name or a broken one never brings back an older
+    one, ADR-095 section 2)."""
+    cur = await conn.execute(
+        "SELECT 1 FROM runner.profile_event WHERE kind = %s AND org_id = %s AND scope_id = %s AND object_id = %s",
+        (kind, org_id, scope_id, object_id),
+    )
+    return await cur.fetchone() is not None
+
+
 async def name(
     conn: AsyncConnection[Any],
     storage_key: bytes,
@@ -144,7 +156,12 @@ async def name(
 
     `scope_id` is the session's workgroup for `task.meta` (required) and defaults to the org for the org-scoped kinds.
     """
-    body = await _body(conn, storage_key, kind, org_id, object_id, scope_id=scope_id)
+    return name_of(kind, await _body(conn, storage_key, kind, org_id, object_id, scope_id=scope_id))
+
+
+def name_of(kind: str, body: object) -> str | None:
+    """The name field of an opened event body of `kind`; None when it has none (also for the events a wiped task's
+    read asks the hub for again, `queries.refetch`)."""
     value = body.get(_NAME_FIELD[kind]) if isinstance(body, dict) else None
     return value if isinstance(value, str) and value.strip() else None
 
@@ -153,7 +170,11 @@ async def given_name(
     conn: AsyncConnection[Any], storage_key: bytes, org_id: str, task_id: str, *, wg_id: str
 ) -> str | None:
     """The name a person gave the main agent of `task_id` (module docstring), None when it is automatic."""
-    body = await _body(conn, storage_key, AGENT_NAME, org_id, task_id, scope_id=wg_id)
+    return agent_name_of(await _body(conn, storage_key, AGENT_NAME, org_id, task_id, scope_id=wg_id))
+
+
+def agent_name_of(body: object) -> str | None:
+    """The given name of an opened `task.agent_name` body; None for null, a broken body or one that did not open."""
     value = body.get("name") if isinstance(body, dict) and set(body) == {"name"} else None
     return value if isinstance(value, str) and _AGENT_NAME_RE.fullmatch(value) else None
 

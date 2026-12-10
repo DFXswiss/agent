@@ -291,6 +291,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'runner.log_fork',
   'runner.log_rollback',
   'runner.operator_github_users',
+  'runner.task_wiped',
   'session.agent_starting',
   'session.context_fallback',
   'session.context_refused',

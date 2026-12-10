@@ -166,6 +166,8 @@ class Journal:
         connection = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         try:
             connection.execute("PRAGMA busy_timeout = 5000")
+            # a deletion overwrites the freed content with zeros (ADR-776: a purged session's text leaves the file)
+            connection.execute("PRAGMA secure_delete = ON")
             # NORMAL is safe against corruption only in WAL mode: a journal that cannot run in it is not opened
             if str(connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]).lower() != "wal":
                 raise JournalError("journal_mode_invalid")
@@ -399,3 +401,12 @@ class Journal:
                 self._checkpointer = sqlite3.connect(self._path, isolation_level=None, check_same_thread=False)
                 self._checkpointer.execute("PRAGMA synchronous = NORMAL")
             self._checkpointer.execute("PRAGMA wal_checkpoint(PASSIVE)")
+
+    def truncate(self) -> None:
+        """Copy the whole WAL into the database and empty it (`PRAGMA wal_checkpoint(TRUNCATE)`) on the journal's own
+        connection under its lock, after a purge (ADR-776): the WAL's frames still hold the deleted rows. Rare, so the
+        flush under the lock is acceptable; a closed journal does nothing."""
+        with self._cond:
+            if self._closed:
+                return
+            self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
