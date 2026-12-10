@@ -1,17 +1,23 @@
 """The section `subscriptions` of `GET /v1/device/state` (03-api.md section 6.1, ADR-090; ADR-027 section 4
-`<area>/device_state.py:SECTION`): `{api: 5, shared, duplicates}`. `api` tells the runner that this hub accepts
+`<area>/device_state.py:SECTION`): `{api: 6, shared, duplicates}`. `api` tells the runner that this hub accepts
 `quota.subscription_id` and the subscription endpoints of section 6.1 (1), `usage.subscription_id` (2, ADR-103),
 `quota.account_ref` (3, HOT-39) and `quota.need` (4, 05-runner.md section 10.6a), so a runner sends them only to such a
-hub, and that every row of `shared` carries `orgs` (5, ADR-788);
+hub, that every row of `shared` carries `orgs` (5, ADR-788), and that this hub decides the model access of every session
+(6, ADR-818 section 5: `sessions[].access`, `child_access` of a registration answer; it accepts the outbox items
+`access_observation` and `access_refused` and `child_model` of a registration);
 `shared` lists the further subscriptions this device may be asked to use, by the one rule of the list
 (`store.shared_for`, `shared.released_in`: their mirrored use names an organization the device is assigned in that their
 owner is an active member of, or - on a platform device - the operator's pool while their owner holds the platform role
 `operator` and the verified platform log grants it to such an organization; and the device holds the owner's `CK`),
 each with `orgs`, the organizations whose sessions may use it. The runner uses one only for a session of an
-organization `orgs` names and the sealed `use` of the record allows.
+organization `orgs` names and the sealed `use` of the record allows, and - a runner that obeys the access orders -
+only the one the session's order names (ADR-818 section 5).
 `duplicates` lists the owners whose `CK` the device holds and whose own subscription (the primary record) is an account
 that already is a subscription of one of their organizations (`accounts.duplicate_owners`, ADR-081 section 8): the
-runner skips that own subscription in the selection, so their sessions use the organization's subscription."""
+hub's walk skips that own subscription when it decides a session's access (`agent_hub.models.access.walk`,
+`duplicate`; ADR-818 section 2), so their sessions use the organization's subscription and no order names the
+duplicate. Only a runner from before ADR-818, which still chooses itself, reads the list and skips it in its own
+selection."""
 
 from __future__ import annotations
 
@@ -24,7 +30,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.store import shared_for
 
-API = 5
+API = 6
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:

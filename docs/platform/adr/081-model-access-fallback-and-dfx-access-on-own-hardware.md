@@ -8,6 +8,7 @@ subscription.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §7: the DFX key issuer and its management key are central.
 Amended by [ADR-791](791-one-model-and-provider-family-per-session.md) (2026-12-08): §3 and §4 move a session only
 inside the provider family it is bound to.
+Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): §2 to §5 - the hub keeps the limits, walks the order, chooses the subscription with the most free quota and decides moves, pauses and waits; the runner reports facts and carries the hub's order out. The cost classes and the crossing rule of §1 stay.
 
 - [KONZEPT](../KONZEPT.md): [§4 Punkt 4](../KONZEPT.md#k-4-b4), [§6 Punkt 2](../KONZEPT.md#k-6-b2), [Idee 45](../KONZEPT.md#k-idee-45), [Idee 46](../KONZEPT.md#k-idee-46), [E-02](../KONZEPT.md#e-02), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-07](../KONZEPT.md#e-07), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19), [A4](../KONZEPT.md#a-4)
 - Deviates from DESIGN.md: no
@@ -54,6 +55,14 @@ inside the provider family it is bound to.
   owner in the device state (`fallback`), and an older hub that does not deliver them means the defaults.
 
 ### 2. Exhaustion: detected, confirmed by the provider where possible, kept across restarts
+(Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6, 2026-12-08: the runner reports each
+refusal as a fact; the hub keeps the limits in `hub.access_limit` and applies the rules of this section with the same
+values. The read of the usage endpoint at once after a `429` stays on the runner as measurement, with the limits of
+this section - at most once per access per `CHECK_S`, the wait the endpoint demands after its own `429`, repeated
+until answered or 900 s passed: the device that measures the access brings its next poll forward and sends the
+reading with the items of the polls (`quota`, `operator_quota`); it marks nothing and decides nothing - the hub acts
+on the reading it is sent.)
+
 - Only subscription accesses are exhausted in this sense (an API key or OpenRouter answers `429` for a short rate
   limit; the platform budget and the credit have their own rules, ADR-026/ADR-062). An **access key** names one
   subscription: `own:<owner_id>` or `operator:<file name>`.
@@ -89,6 +98,11 @@ inside the provider family it is bound to.
   again until then.
 
 ### 3. Order: the next available access of the same cost class
+(Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2 to §4, 2026-12-08: the hub walks this
+order, unchanged. Within the operator pool the estimated load of a device is replaced: the entry with the highest
+free figure of "My subscriptions" wins, less `START_SHARE` = 10 points for each session the hub placed on it since
+its reading, on any device; `LIVE_SHARE` is dropped, and an entry without a reading ranks last.)
+
 `model.access.resolve` walks the steps of the preference as before (`auto`: own subscription → own API key → operator
 pool → `platform`; ADR-052 §4) and now **skips exhausted accesses**:
 - operator pool: the usable files that are not exhausted, chosen by **estimated load** (lowest first), then as before
@@ -131,6 +145,10 @@ reconnect step of ADR-079 applies). A **new main session** then starts on the sk
 and is paused before its first prompt (§4). A **new subagent session** fails at once with `model_quota_exhausted`.
 
 ### 4. Running sessions: move, pause, continue by itself
+(Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6, 2026-12-08: the hub decides each of
+the points below and sends the runner a new access order; the runner executes it - in place, by interrupt, suspend and
+resume, or by a pause with the hub's wait.)
+
 Amended by [ADR-791](791-one-model-and-provider-family-per-session.md) (2026-12-08): a session is bound to the
 provider family of its first access (`claude`: the owner's subscription and API key, the operator's pool; `openrouter`:
 DFX access over OpenRouter) and to its model for its whole lifetime. The moves, waits and resumes below happen only
@@ -186,6 +204,10 @@ Reconcile step `model_fallback` (after `billing`, on every desired state and eve
    is still starting it fails as before.
 
 ### 5. The human and the session are told
+(Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6 and §8, 2026-12-08: the hub writes
+`session.model_switched` and the wait; the runner renders the sentences below from the fields of the hub's order; the
+session also shows why it runs on its subscription.)
+
 - **Session**: one sentence as the continuation prompt, `"The platform switched this session's model access from
   <from> to <to> because <from> is used up until <time>. Continue the interrupted work."` or, without a change,
   `"The model quota is available again. Continue the interrupted work."` (no user text; stable prompt ID per pause);

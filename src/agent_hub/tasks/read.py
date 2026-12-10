@@ -28,7 +28,8 @@
   children (oldest first), `undelivered_control`, a stop or interrupt the hub accepted that has not taken effect in
   time, with its reason (`agent_hub.sessions.controls.undelivered`; null without one), `device_online`, whether the
   session's device is online now (`agent_hub.stream.presence.is_online`, null without a device), and `subscriptions`,
-  the Claude subscriptions that served it (`agent_hub.subscriptions.sessions`, ADR-103 section 5).
+  the Claude subscriptions that served it (`agent_hub.subscriptions.sessions`, ADR-103 section 5) with `decision`,
+  why it runs on its model access (`agent_hub.models.explain`, ADR-818 section 8).
 
 Rows hold metadata only; the title and every content stay in events.
 """
@@ -53,6 +54,8 @@ from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.tasks import EPOCH, decode_cursor, encode_cursor
 from agent_hub.errors import HubError
+from agent_hub.log.platform import PlatformState
+from agent_hub.models import explain
 from agent_hub.sessions import controls, rows
 from agent_hub.stream import presence
 from agent_hub.subscriptions import sessions as served
@@ -369,9 +372,18 @@ def get_task(connection: Connection, task: UUID) -> dict[str, Any]:
     }
 
 
-def get_session(connection: Connection, session_id: UUID, now: datetime, window: int) -> dict[str, Any]:
+def get_session(
+    connection: Connection,
+    session_id: UUID,
+    now: datetime,
+    window: int,
+    *,
+    reader: UUID,
+    platform: PlatformState | None,
+) -> dict[str, Any]:
     """A session with transitions, usage, VM, children and a control that did not arrive (module docstring); the
-    caller checked `task:read`."""
+    caller checked `task:read` for `reader`, who sees the subscriptions of the decision by name only where the pages
+    show them (`agent_hub.models.explain`); `platform`: the verified platform state."""
     session = rows.session_json(connection, session_id) or {}
     children = connection.execute(
         "SELECT id FROM hub.session WHERE parent_session_id = %s ORDER BY created_at, id LIMIT %s",
@@ -388,7 +400,11 @@ def get_session(connection: Connection, session_id: UUID, now: datetime, window:
         "children": [str(row[0]) for row in children],
         "undelivered_control": controls.undelivered(connection, session, now, window),
         "device_online": None if device is None else presence.is_online(connection, device, now, window),
-        "subscriptions": served.served_one(
-            connection, session_id, (session.get("model_access"), tokens, session.get("ended_at") is not None)
-        ),
+        "subscriptions": {
+            **served.served_one(
+                connection, session_id, (session.get("model_access"), tokens, session.get("ended_at") is not None)
+            ),
+            # why it runs on its access: the hub's newest decision (ADR-818 section 8)
+            "decision": explain.decision(connection, session_id, UUID(session["org_id"]), reader, platform),
+        },
     }

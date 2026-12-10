@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-11-25)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): login and renewal run in the central executor, not on a runner device of the platform; devices of an organization keep this decision until D-538-1 (§6).
+Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): §5 - the hub keeps the block of a refused access, moves the session and writes the audit row `renewed`; the runner reports the refusal and renews only the ordered access.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no
@@ -131,11 +132,20 @@ not a second mechanism (05-runner §10.7):
   refusal – hands the session one fixed sentence ("The platform renewed this session's model access; the last request
   was refused with the former access. Continue the interrupted work.", stable prompt ID per refusal and try). The
   held prompts follow in their order. No person is needed; the session is never suspended for it.
+  (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6, 2026-12-08: the runner blocks no
+  file and moves no session to another file of the pool. It reports the refusal as an observation; the hub keeps the
+  block (`hub.access_limit`) and decides which access the session runs on next. The runner renews the provisioning of
+  the ordered access only, never of another one, and settles the refusal as soon as the hub's order names another
+  access, a wait or none.)
 - **Bounded.** At most 3 continuations without a successful answer in between; no valid access within 300 s; or the
   session ended: the refusal is given up, the error stays visible as before and the held prompts are delivered.
 - **Told.** The runner writes the audit `session.model_switched` with the new cause `renewed` (metadata only: access
   before and after – often the same –, the model, `until: null`), only towards a hub with `model_fallback.api >= 2`;
   the task shows the quiet line "Zugang erneuert – weiter (…)". The hub creates no notification for it.
+  (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6, 2026-12-08: the hub writes the
+  audit `session.model_switched` with the cause `renewed` itself, when the stored record ends the block of the own
+  subscription or another subscription of the organization takes the session; a runner that carries out access
+  orders sends no such row.)
 - **New access first, where possible.** On the device that renews (the measuring device of §2) the new access token
   goes to the sessions first: right after the answer is stored (§2 "crash-safe order"), before the hub write, the
   pool's entry `sub-<id>` takes the new token with the identity of the coming record version and the sessions bound to
@@ -175,6 +185,10 @@ credits are required for this model"); the session stood still. Such an answer i
 model, left out by the pool's choice for that model, the session moved to a subscription that serves its model or –
 without one – waiting on its model with the line "kein Abo mit Zugang zu <Modell> frei", never moved to another
 model. Roll-out: runners first (an older runner ignores the new field of the `usage` record), then the guest image.
+(Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §3 and §6, 2026-12-08: the hub remembers
+the refusal per subscription and model - the reason `refuses_model`, for 6 hours and, for a record, only while its
+version is the refused one -, leaves the subscription out of its choice for that model and orders the subscription
+that serves the model, or the wait; the runner reports the refusal as an observation and its pool chooses nothing.)
 
 ## Consequences
 - The refresh token lies, sealed, in the record at the hub (like every credential, readable only with the owner's

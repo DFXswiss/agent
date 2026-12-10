@@ -29,6 +29,7 @@ from agent_runner.encoding import b64u_decode
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import Health, JournalPage, JournalRecord, SessionState
 from agent_runner.guestlink.errors import GuestError
+from agent_runner.model.orders import API, Order
 from agent_runner.model.selection import BUILTIN, load_catalog
 from agent_runner.orgs.book import book_for
 from agent_runner.reconcile import logs, state, wraps
@@ -64,6 +65,23 @@ def session_id(n: int = 1) -> str:
     return f"01930005-0000-7000-8000-{n:012d}"
 
 
+PLATFORM = Order(1, "platform")
+"""The access order of a session of the kit unless a test names another one: DFX platform access, which the kit's
+platform device serves with its key (ADR-818 section 5: a session without an order gets no model access)."""
+OWN_ORDERS = {"subscription": Order(1, "subscription", "own"), "api_key": Order(1, "api_key", "own")}
+"""The order of a session whose test names an explicit preference of the owner and no order: the hub orders exactly
+that kind for such a preference (ADR-818 section 2: `api_key` and `platform` only themselves; the own subscription
+for `subscription`), so the kit does."""
+DECIDING = {"api": API, "shared": [], "duplicates": []}
+"""`subscriptions` of the device state of a hub that decides the model access."""
+
+
+def deciding(state: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """`state` as the device state of a hub that decides the model access (`subscriptions.api` 6), unless it names
+    `subscriptions` itself."""
+    return {"subscriptions": dict(DECIDING), **(state or {})}
+
+
 def desired(n: int = 1, **overrides: Any) -> Desired:
     fields: dict[str, Any] = {
         "session_id": session_id(n),
@@ -78,20 +96,42 @@ def desired(n: int = 1, **overrides: Any) -> Desired:
         "model_id_pref": None,
     }
     fields.update(overrides)
+    # the order the hub of the kit sends for the session, unless the test names one (or none: `access=None`)
+    fields.setdefault("access", OWN_ORDERS.get(fields["model_access_pref"], PLATFORM))
     return Desired(**fields)
+
+
+def order_wire(order: Order) -> dict[str, Any]:
+    """An access order as the hub sends it (`contracts/common.json#/$defs/access_order`; no wait, no former access)."""
+    found: dict[str, Any] = {
+        "seq": order.seq,
+        "kind": order.kind,
+        "wait": None,
+        "cause": {"trigger": "start", "reason": order.reason},
+    }
+    if order.source is not None:
+        found["source"] = order.source
+    if order.subscription_id is not None:
+        found["subscription_id"] = order.subscription_id
+    if order.file is not None:
+        found["file"] = order.file
+    return found
 
 
 def wire(item: Desired) -> dict[str, Any]:
     """The desired session as `GET /v1/device/state` lists it (`resume_from` only when set; `model_required` only when
-    true: the hub names the task's model so, ADR-641 section 2, and an older hub never sends the field; the binding as
-    `binding` only when the session is bound, ADR-791)."""
+    true: the hub names the task's model so, ADR-641 section 2, and an older hub never sends the field; `access` as
+    the hub sends an order, left out without one; the binding as `binding` only when the session is bound,
+    ADR-791)."""
     found = {
         key: value
         for key, value in item.__dict__.items()
         if (key != "model_required" or value)
-        and (key != "resume_from" or value is not None)
+        and (key not in ("resume_from", "access") or value is not None)
         and key not in ("bound_family", "bound_model_id")
     }
+    if item.access is not None:
+        found["access"] = order_wire(item.access)
     if item.bound_family is not None:
         found["binding"] = {"family": item.bound_family, "model_id": item.bound_model_id}
     return found
@@ -406,7 +446,8 @@ async def kit(
         log=lines.append,
         clock=env.clock,
         wall=NOW.timestamp,
-        desired=desired_state,
+        # the hub of the kit decides the model access of every session (ADR-818), unless a test says otherwise
+        desired=deciding(desired_state),
     )
     return Kit(env=env, guest=guest, vms=vms, session_env=session_env, lines=lines, first_prompts=asked)
 

@@ -128,6 +128,8 @@ ITEM_KINDS = (
     "session_wait",
     "session_release",
     "child_prompt",
+    "access_observation",
+    "access_refused",
     "job_memory",
 )
 """Outbox item kinds in the order of `contracts/enums/outbox-item-kinds.json` (= the CHECK of `runner.outbox`)."""

@@ -21,6 +21,7 @@ from agent_hub.events.routes import parse_uuid
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
+from agent_hub.orgs.logs import platform_state
 from agent_hub.sessions import starts
 from agent_hub.tasks import read, service
 from agent_hub.tasks.routes import _run
@@ -42,7 +43,14 @@ def _session(context: HubContext, user: UUID, session: UUID) -> dict[str, Any]:
         if found is None:
             raise HubError("not_found")
         rights.require(connection, user, rights.TASK_READ, wg_id=found[0])
-        return read.get_session(connection, session, context.clock(), context.config.device_online_seconds)
+        return read.get_session(
+            connection,
+            session,
+            context.clock(),
+            context.config.device_online_seconds,
+            reader=user,
+            platform=platform_state(connection, context.config.platform_root_key),
+        )
 
 
 @router.get("/v1/sessions/{session}", auth="browser", right="task:read", read_resource="session")

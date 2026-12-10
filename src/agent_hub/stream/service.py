@@ -46,6 +46,7 @@ from agent_hub.events import watched as watched_kinds
 from agent_hub.events.notify import Appended
 from agent_hub.http.context import HubContext
 from agent_hub.http.limits import MAX_STREAMS_PER_USER
+from agent_hub.sessions.effects import Effects
 from agent_hub.stream import browser, presence
 from agent_hub.stream.bus import Bus, BusMessage, Connect, encode
 from agent_hub.stream.publish import BROWSER_LIVE_REF, CLOSE_KEYS, LIVE, Audience, Published, hint
@@ -430,12 +431,23 @@ class StreamService:
             return
         window = self.context.config.device_online_seconds
         now = self._connect_time(device_id)
+        adopted = Effects()
         was_online = await asyncio.to_thread(
-            self._transaction, presence.connect, device_id, self.instance, now, window, features=features, name=name
+            self._transaction,
+            presence.connect,
+            device_id,
+            self.instance,
+            now,
+            window,
+            features=features,
+            name=name,
+            effects=adopted,
         )
         if was_online is None:  # no longer usable (changed since the gate resolved the key)
             await websocket.close(POLICY)
             return
+        # what the orders of a runner that starts to obey announce (the `session` frame of a wait, ADR-818 section 7)
+        adopted.flush()
         if self.is_closing():  # the hub began to shut down during the write
             await websocket.close(RESTART)
             await asyncio.to_thread(self._transaction, presence.disconnect, device_id, self.instance, now, now)
