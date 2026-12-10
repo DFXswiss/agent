@@ -227,6 +227,9 @@
       "IDLE_POLL_S": "CT-25",
       "MIN_INTERVAL_S": "CT-25"
     },
+    "agent_runner.terminal.attached": {
+      "GRACE_SECONDS": "AR-05"
+    },
     "agent_runner.vm.lifecycle": {
       "AGENT_PROBE_TIMEOUT_S": "VM-35",
       "RECONCILE_WAIT_S": "VM-28"

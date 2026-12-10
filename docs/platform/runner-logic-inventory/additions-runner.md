@@ -6,6 +6,7 @@
 `src/agent_runner/sync/ws.py` | AR-02
 `src/agent_runner/metrics/tasks.py` | AR-03
 `src/agent_runner/subagents/store.py` | AR-04
+`src/agent_runner/terminal/attached.py` | AR-05
 
 ## Items
 
@@ -58,5 +59,18 @@
 - two devices differ: a ping that was still owed when the daemon was down for more than the window is never sent, so the parent waits for an end the hub already has in its events; a device with another window tells it.
 - verdict: moves
 - why: the hub has every instruction and every end of a turn in its events and says which ends are still owed to the parent; the device delivers what it is told instead of applying a window of its own.
+- adr538: none
+- risk: low
+
+### AR-05  How long a person who left a session's pane still counts as its writer
+- where: `src/agent_runner/terminal/attached.py` `writer` (88), `GRACE_SECONDS` (50); `src/agent_runner/credentials/acting.py` `prompt_accepted`
+- names: `agent_runner.terminal.attached:GRACE_SECONDS`
+- kind: threshold, local-state
+- decides: that the one person attached to write into a session's pane is still named as the writer of a typed turn for 120 s after their last write connection ended, so a turn the guest journals a moment after the keys is attributed to them (KONZEPT E-72, ADR-636 point 5).
+- inputs: the write connections to the pane that are open on this device, the device's monotonic clock.
+- hub knows today: which terminal connections it paired (`terminal.connect`), not when the guest of this device journals the typed turn, and nothing of the keys (rule E-46: nothing of the terminal is stored).
+- two devices differ: a device with another window names the writer of a turn journalled late, or names nobody; this decides the audit only (`triggered_by`), never a right, a credential or a co-author.
+- verdict: stays
+- why: the pane, its attached connections and the guest's journal of the turn exist only on this device, and the keystrokes never leave it (E-46); only the device can relate the moment a connection ended to the moment its guest journalled the turn, so the window is part of reading the device's own processes, not a decision the hub could take from what it receives.
 - adr538: none
 - risk: low
