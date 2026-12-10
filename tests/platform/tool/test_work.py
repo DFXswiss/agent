@@ -45,10 +45,23 @@ def test_a_route_the_hub_serves_answers() -> None:
     assert hub.calls == [("GET", "/v1/orgs/o1/boards", None), ("POST", "/v1/tasks/rank", {"task_ids": []})]
 
 
-def test_a_switched_off_hub_ends_with_the_sentence() -> None:
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("GET", "/v1/orgs/o1/boards", None),
+        ("GET", "/v1/orgs/o1/boards?limit=10&before=abc", None),
+        ("GET", "/v1/workgroups/w1/tasks?where=eyJ4IjoxfQ&order=rank", None),
+        ("POST", "/v1/tasks/rank", {"task_ids": []}),
+        ("PUT", "/v1/orgs/o1/boards/b1?dry_run=1", {"name": "x"}),
+    ],
+)
+def test_a_switched_off_hub_ends_with_the_sentence(method: str, path: str, body: object) -> None:
+    """The hub answers a path no route serves `404 not_found` for every method and whatever its query parameters, so
+    a command whose route takes parameters ends with the same sentence; the path reaches the hub as it was given."""
     hub = Hub(refusing("not_found", 404))
     with pytest.raises(PlatformError) as error:
-        work.call(hub, "GET", "/v1/orgs/o1/boards")  # type: ignore[arg-type]
+        work.call(hub, method, path, body)  # type: ignore[arg-type]
+    assert hub.calls == [(method, path, body)]
     document = error.value.to_json()
     assert document == {
         "ok": False,
@@ -67,9 +80,10 @@ def test_a_switched_off_hub_ends_with_the_sentence() -> None:
     [("forbidden", 403), ("request_invalid", 400), ("conflict", 409), ("rate_limited", 429), ("unavailable", 503)],
 )
 def test_every_other_refusal_stays_what_it_is(code: str, status: int) -> None:
+    """Also the `400 request_invalid` of a route the hub serves (a parameter or field it does not take)."""
     hub = Hub(refusing(code, status, pointers=["/status_id"]))
     with pytest.raises(PlatformError) as error:
-        work.call(hub, "PUT", "/v1/tasks/t1/fields", {"status_id": "s1"})  # type: ignore[arg-type]
+        work.call(hub, "PUT", "/v1/tasks/t1/fields?x=1", {"status_id": "s1"})  # type: ignore[arg-type]
     assert (error.value.fields, error.value.detail) == (
         {"hub_error": code, "status": status},
         {"pointers": ["/status_id"]},

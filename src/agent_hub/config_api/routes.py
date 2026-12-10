@@ -1,7 +1,8 @@
 """`GET /v1/config` (anon): relying party, origin, platform root key, hub key, version, limits, the model allow-lists
 of `AGENT_HUB_MODEL_CATALOG` (03-api.md sections 2, 4.1 and 12) and the feature switches of the hub's environment
-(`features`, ADR-906 section 11: the web client reads them here and holds none of its own; the agent tool cannot call
-this route with its key and learns a switched-off feature from the `404` of its routes, `agent_platform.work`)."""
+(`features`, ADR-906 section 11: the web client reads them here and holds none of its own; the agent tool does not
+rely on this unsigned answer, which it cannot read inside a session, and learns a switched-off feature from the signed
+`404` of the feature's routes, `agent_platform.work`)."""
 
 from __future__ import annotations
 

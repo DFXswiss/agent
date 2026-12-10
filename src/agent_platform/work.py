@@ -2,11 +2,16 @@
 switched off.
 
 The hub is the switch (ADR-906 section 11): the versioned file of the hub names per environment whether work
-management is on, and the tool holds no switch of its own (KONZEPT E-50). While it is off the hub answers every route
-of work management `404 not_found` - exactly the answer of an older hub that does not have the route yet - and the
-tool reports it the way it reports such a hub (ADR-455 section 9): the command ends as `hub_refused` with `reason`
-`work_management_off`, whose next step says the sentence. The tool cannot read the switch itself with its key
-(`GET /v1/config` is an anonymous route, and a session has no anonymous request), so the hub's answer is its source.
+management is on, and the tool holds no switch of its own (KONZEPT E-50). While it is off the hub has no route of work
+management: every path of the feature is `404 not_found`, whatever its method and its query parameters - exactly the
+answer of an older hub that does not have the route yet - and the tool reports it the way it reports such a hub
+(ADR-455 section 9): the command ends as `hub_refused` with `reason` `work_management_off`, whose next step says the
+sentence.
+
+The hub's answer is the tool's source, not `features` of `GET /v1/config`: that route is anonymous, and a tool that
+runs inside a platform session has no anonymous request at all (`agent_platform.hub`, `not_in_session`); outside a
+session the tool can read it (as the pairing does), but the hub does not sign an answer to an unsigned request, so the
+tool would act on a value it cannot verify, while the `404` of a signed request is signed by the pinned hub key.
 
 Every command of work management reaches the routes of the feature through `call`. A `404` there also is the hub's
 answer for an object the user cannot read, so a command that names an object reads it first through a route that
@@ -36,8 +41,8 @@ def missing_route(error: PlatformError) -> bool:
 
 
 def call(account: Account, method: str, path: str, body: object | None = None) -> dict[str, Any]:
-    """`Account.call` on a route of work management: the hub's `404` becomes the refusal `switched_off`; every other
-    failure stays what it is."""
+    """`Account.call` on a route of work management (`path` with its query, if any): the hub's `404` becomes the
+    refusal `switched_off`; every other failure stays what it is."""
     try:
         return account.call(method, path, body)
     except PlatformError as error:

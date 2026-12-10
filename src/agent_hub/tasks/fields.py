@@ -121,7 +121,8 @@ def configure(found: Mapping[str, TaskField] | None = None) -> dict[str, TaskFie
 
 
 def registered() -> dict[str, TaskField]:
-    """The registered fields by name (discovered on first use)."""
+    """The registered fields by name. The app discovers them when it is built (`agent_hub.app.create_app`), so no
+    request imports a module on the event loop; code that runs without an app discovers them on first use."""
     found = _state.get("fields")
     return found if found is not None else configure()
 

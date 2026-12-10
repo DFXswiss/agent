@@ -5,16 +5,20 @@ the feature is off, and never part of a frame."""
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 from uuid import UUID
 
 import pytest
+from psycopg_pool import ConnectionPool
 
+from agent_hub.app import create_app
+from agent_hub.config import HubConfig
 from agent_hub.registry import RegistryError
 from agent_hub.stream.publish import MemoryPublisher
-from agent_hub.tasks import reader
-from tests.platform.hub.conftest import switched_off
+from agent_hub.tasks import fields, reader
+from tests.platform.hub.conftest import FixedClock, start_hub, switched_off
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, frames
 
@@ -57,6 +61,26 @@ def _list(actor: Actor, desk: Desk, **options: Any) -> dict[str, Any]:
     response = actor.browser.get(f"/v1/workgroups/{desk.wg}/tasks", **options)
     assert response.status_code == 200, response.text
     return dict(response.json())
+
+
+def test_the_app_discovers_both_registries_when_it_is_built(
+    hub_config: HubConfig, hub_pool: ConnectionPool[Any], clock: FixedClock
+) -> None:
+    """No request discovers a registry (an import on the event loop): the build of the app does, before it serves."""
+    fields._state.clear()
+    reader._state.clear()
+    with contextlib.contextmanager(start_hub)(hub_config, hub_pool, clock):
+        assert list(fields._state["fields"]) == ["status", "urgency", "assignee_id", "topic_id"]
+        assert reader._state["fields"] == {}
+    # a registration out of form stops the build of the app instead of failing a request
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(reader, "merge_mappings", lambda _point: {"task_id": _watching})
+        with pytest.raises(RegistryError, match=r"task_reader\.py FIELDS"):
+            create_app(hub_config, pool=hub_pool, clock=clock, run_jobs=False)
+        patch.setattr(fields, "merge_mappings", lambda _point: {"Bad Name": 1})
+        with pytest.raises(RegistryError, match=r"task_fields\.py FIELDS"):
+            create_app(hub_config, pool=hub_pool, clock=clock, run_jobs=False)
+    assert list(fields.configure()) == ["status", "urgency", "assignee_id", "topic_id"]
 
 
 def test_no_area_registers_a_field_yet() -> None:

@@ -21,11 +21,12 @@ device, no client (KONZEPT E-50, E-71) - the hub reads the file at its start and
 - `Switches` is what one hub process holds (`HubConfig.features`): its environment and the features that are on.
   A route declares its feature (`HubRouter`, `feature=`); the app is built without the routes of a feature that is
   off (`agent_hub.http.routing.served_routes`, `agent_hub.app.create_app`), so such a route does not exist for anybody
-  and its path is answered like any unknown one (`404 not_found`, or by a later route that matches it). A task field
-  declares its feature (`agent_hub.tasks.fields.TaskField`), and any other code asks
-  `context.config.features.enabled(<feature>)`. `GET /v1/config` publishes the switches (`features`): the web client
-  reads them there and holds none of its own. The agent tool cannot read that route with its key; it learns that a
-  feature is off from the hub's `404` on the feature's routes (`agent_platform.work`).
+  and its path is answered like any unknown one (`404 not_found` for every method and whatever the query, or by a
+  later route that matches it). A task field declares its feature (`agent_hub.tasks.fields.TaskField`), and any other
+  code asks `context.config.features.enabled(<feature>)`. `GET /v1/config` publishes the switches (`features`): the
+  web client reads them there and holds none of its own. The agent tool does not rely on that unsigned answer, which
+  it cannot read at all inside a session; it learns that a feature is off from the hub's signed `404` on the
+  feature's routes (`agent_platform.work`).
 """
 
 from __future__ import annotations
