@@ -90,6 +90,9 @@ def test_the_writers_are_looked_up_once_per_read(desk: Desk, monkeypatch: Any) -
     """Records of one owner by two devices that read the owner's `CK` (and one author twice) in one read: all verify,
     the readers come from the verified logs once, every author once (`verdict.Writers`)."""
     writer = desk.scene.writer
+    # the owner is in a second organization whose log names neither device: each reader's key comes from the log that
+    # names it
+    desk.world.private_org(writer)
     authors = (desk.scene.device, desk.scene.other_device, desk.scene.device)
     records = [_store(desk, writer, _sealed(desk, writer, author=author)) for author in authors]
     reads = _counted_readers(monkeypatch)
@@ -132,6 +135,25 @@ def test_a_platform_device_writes_while_certified_and_not_after_its_decertificat
     log.add("device_decertify", device=device.id)
     insert_platform_entries(hub.pool, log.entries[-1:], hub.clock(), first=len(log.entries) - 1)
     assert world.rows("SELECT state FROM hub.device WHERE id = %s", device.id) == [("active",)]
+    assert _verdict(desk, record) == verdict.UNVERIFIABLE
+
+
+def test_an_agent_the_verified_log_names_writes_until_the_log_removes_it(desk: Desk) -> None:
+    """An own-identity agent the owner's organization log adds (`agent_add`) writes with the key that log names for it;
+    once the owner removes it from the log (with the rotations owed), its records no longer verify."""
+    world, hub = desk.world, desk.hub
+    draft = world.public_org()
+    owner = draft.founder
+    own = own_agent(hub, owner, [draft])
+    desk.ck(owner, 1)
+    record = _store(desk, owner, _sealed(desk, owner, author=own.actor))
+    assert _verdict(desk, record) == verdict.VERIFIED
+    draft.add("remove", owner, subject=own.actor.id)
+    draft.add("rotate", owner, scope="org", scope_id=draft.id, epoch=2)
+    draft.add("rotate", owner, scope="wg", scope_id=draft.default_wg, epoch=2)
+    wraps = [draft.wrap(owner, "org", draft.id, 2, owner), draft.wrap(owner, "wg", draft.default_wg, 2, owner)]
+    response = draft.post(owner, wraps)
+    assert response.status_code == 200, response.text
     assert _verdict(desk, record) == verdict.UNVERIFIABLE
 
 

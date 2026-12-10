@@ -187,7 +187,8 @@ sessions on own access there are never touched.
   For an admin also the market prices of the USD equivalent (ADR-477 §7, `GET /v1/orgs/{org}/market-prices`): every
   price with its source (provider, product, region, a link to the provider's price list), the day it was read, its
   valid-from, "(in force)" for the current one, and the resources without a price; nothing for anyone else. The
-  section's "Reload" reads them again; a failed re-read keeps the list shown.
+  prices are read again with every read of the balance - on "Reload" and while the section is open (owner rule
+  2026-12-10: the balance changes with every booking) -; a failed read is an alert, never the list of an earlier read.
 - Task view: the tab "Costs", the one place of the task's charges: per session (tokens, runtime) and total (the
   sessions are a windowed list `task.charges`, ADR-086 section 1, newest first, read page by page with "Load more"),
   per person; the tab "Details" shows the total as the link to it, the tab "Consumption" no charges (ADR-642); a
