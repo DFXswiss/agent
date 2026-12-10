@@ -33,7 +33,8 @@ from .conftest import Tool
 from .hubfake import HubFake, User
 from .test_attachments import Store
 from .test_tasks import default_wg
-from .test_telegram_prompt import PROMPT_ID, SESSION, answer, orch, placed, view, vm_relay, writes
+from .test_session import SESSION
+from .test_telegram_prompt import PROMPT_ID, answer, orch, placed, view, vm_relay, writes
 
 __all__ = ["orch", "placed", "vm_relay"]  # the fixtures of test_telegram_prompt
 
