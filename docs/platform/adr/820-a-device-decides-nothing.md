@@ -34,7 +34,8 @@ das zu tun, was der Hub ihnen vorgibt.“ (Numbered after its pull request, `adr
   controller `agent-ci` of a pool device and the Mac controller) on its host, and the guest agent (`src/agent_guest`)
   in each of its VMs. The legacy modules the runner imports (`agent_cli.pg`, `keys`, `account_login`, `store`,
   `a38_review`, `a38_errors`, `local_ci`) and the two that `a38_review` and `local_ci` call (`readme_only`,
-  `object_ids`) count with the runner. The modules `account_login` imports for its sign-in (`ai_accounts`, `drivers`,
+  `object_ids`) count with the runner, and so do the three the approval gate calls (`a38_guard`, `pr_guard_config`,
+  `a38`, #871); of the package `a38_job_adapters` only constants and a pattern are read, so it does not count. The modules `account_login` imports for its sign-in (`ai_accounts`, `drivers`,
   `private_file`, `token_keepalive`) are loaded with it but never called by the runner, which uses only `Mailbox` and
   its helpers; they do not count. The central executor of ADR-538 is not a device in this sense: it is central.
 - The agent tool (`src/agent_platform`) is installed on the device as well: the golden copies it to `/opt/agent-orch`
@@ -102,7 +103,7 @@ be carried out.
 ### 6. The guard
 
 - `tests/platform/test_runner_decisions.py` scans the code of section 1 - `src/agent_runner`, `src/agent_guest` and
-  the nine legacy modules of section 1 - for the shapes a decision takes: a function named after a choice,
+  the twelve legacy modules of section 1 - for the shapes a decision takes: a function named after a choice,
   ranking, estimate, fallback, retry, admission, schedule, election or policy; a numeric module or class constant named
   after a time limit, interval, retry, hold, window, share or threshold (also in the plural), also one bound by tuple
   unpacking, one derived from other names (`3 * POLL_S`, `LINK_WAIT_S`, `math.ceil(...)`) and one that holds a

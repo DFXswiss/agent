@@ -1,5 +1,15 @@
 {
   "names": {
+    "agent_cli.a38": {
+      "TERMINATION_GRACE_S": "physics"
+    },
+    "agent_cli.a38_guard": {
+      "GET_RETRIES": "transport",
+      "HTTP_TIMEOUT_S": "transport",
+      "RETRY_BACKOFF_S": "transport",
+      "_retry_after_epoch": "transport",
+      "_retry_at_text": "transport"
+    },
     "agent_cli.account_login": {
       "LOGOUT_WAIT_SECONDS": "transport",
       "MAIL_POLL_SECONDS": "transport",

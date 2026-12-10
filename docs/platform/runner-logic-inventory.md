@@ -21,7 +21,8 @@ session content) to decisions.
 "Device" is the code that runs on a device: the runner `src/agent_runner` on its host (also the CI controller
 `agent-ci` and the Mac controller) and the guest agent `src/agent_guest` in each of its VMs, with the legacy modules the
 runner imports (`agent_cli.pg`, `keys`, `account_login`, `store`, `a38_review`, `a38_errors`, `local_ci`) and the two
-`a38_review` and `local_ci` call (`readme_only`, `object_ids`); the modules `account_login` imports for its sign-in
+`a38_review` and `local_ci` call (`readme_only`, `object_ids`) and the three the approval gate of #871 calls (`a38_guard`,
+`pr_guard_config`, `a38`); the modules `account_login` imports for its sign-in
 (`ai_accounts`, `drivers`, `private_file`, `token_keepalive`) are loaded but never called by the runner. The agent
 tool `src/agent_platform` is installed in each VM as well (`/opt/agent-orch`), where the guest runs it for a hosted
 orchestrator; it acts there as the user's client of the hub and falls under rule E-58 and
@@ -61,7 +62,7 @@ added what the first reading missed (the `additions-*` files):
 | low | 90 | 22 | 78 | 190 |
 | total | 425 | 54 | 95 | 574 |
 
-574 items in 785 modules; 325 modules decide nothing (their line in the module table names why).
+574 items in 788 modules; 325 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -125,7 +126,7 @@ lowers that file's `ceiling` in the same pull request.
 
 `tests/platform/test_runner_decisions.py` keeps this picture true (ADR-820 §6):
 
-- every module of `src/agent_runner`, `src/agent_guest` and the nine legacy modules of ADR-820 section 1 has a line in
+- every module of `src/agent_runner`, `src/agent_guest` and the twelve legacy modules of ADR-820 section 1 has a line in
   the module table below, and that line names every item the allow-list gives the module's names;
 - every name of the device code with the shape of a decision (a function named after a choice, ranking, estimate,
   fallback, retry, admission, schedule, election or policy; a numeric module or class constant named after a time
@@ -133,13 +134,13 @@ lowers that file's `ceiling` in the same pull request.
   derived from other names (`3 * POLL_S`) or holding a schedule of them (a tuple, list, set or dict, or the `len` or
   `sum` of a name); a `min`/`max` with
   `key=`; a call of `random`) and every runner setting is listed in one file of `tests/platform/runner_decisions/` -
-  730 names and every setting today: `not-decisions.json` with the reason why it decides nothing (`transport`,
+  753 names and every setting today: `not-decisions.json` with the reason why it decides nothing (`transport`,
   `bound`, `physics`, `format`, `crypto`, `test`), `stays.json` with an item of the verdict "stays", or the file of
   the work package of its item (`WP-00.json` ... `WP-SUB.json`) for the verdicts "moves" and "removed"; a runner
   setting of a moved or removed item is listed in `WP-00.json`, which removes it from `config.py`, or in `WP-32.json`
   for the credential settings ADR-538 refuses at the strip (the four settings of MI-02 stay with `WP-LOAD.json`);
 - a listed name the scan no longer finds fails (the lists shrink), and each package file holds exactly as many entries
-  as its `ceiling` (437 together today), which only goes down: against the merge base with `origin/develop` an
+  as its `ceiling` (454 together today), which only goes down: against the merge base with `origin/develop` an
   item may have no more entries in all package files together than before (a rename, a move between packages and a
   stricter verdict for a name of `stays.json` or `not-decisions.json` keep the count; a new package file counts too),
   except for a decision the inventory had missed (an entry whose item is new). Each package edits only its own file, so
@@ -174,7 +175,7 @@ covers that.
 | CT-39 | high | moves | local-state, policy-check, threshold | `src/agent_runner/queries/consumers.py` `keep_read_event` (22); `src/agent_runner/queries/projection.py` `keepable` (93), `messages` (170), `_replay` (224), `_first_with_id` (238), `entries` (251) | what a session sees as a task's chat and as a whiteboard: replayed from the events this device happened to receive and can open, with its own rules for which entry wins, withdrawn prompts, cuts at 768 KiB, 1000 entries and text lengths. | WP-18 |
 | DV-01 | high | moves | local-state, choose, fallback | `src/agent_runner/model/access.py` `binding` (319), `bound` (331), `_remember` (706), `walk` (597), `BINDING_SQL` (295) | that a session's binding is what this device stored at its first resolution (`runner.session.bound_family`, `bound_model_id`) and only otherwise the binding the hub sent (`Desired.bound_family`); that the first resolution binds the session to the family of the access the device's own walk picked and to the model it chose; and that a bound session runs that model as a required model whatever its entry says now. | WP-21 |
 | DV-03 | high | moves | policy-check, admit, local-state, schedule | `src/agent_runner/model/gateways.py` `misbound` (327), `_ended_misbound` (340), `check_binding` (356), `refresh` (367), `refresh_all` (408, 423), `CHECKED` (105); `src/agent_runner/model/usage.py` `_foreign` (161), `REFUSED_MODEL` (157); `src/agent_runner/model/access.py` `Provisions.refused` (137), `bound` (340-341), `NOT_ALLOWED` (292) | at every renewal run, also for suspended sessions, that a session fails with `model_not_allowed` and its guest session is stopped when its gateway answered `400` for a model the device's catalog classes as another family, when its binding names another family than its access, or when its bound model is of the other family; a start or resume with such a binding is refused the same way. | WP-21 |
-| EB-01 | high | moves | policy-check, admit, choose | `src/agent_runner/github/approval_gate.py` `evaluate` (177), `waived` (289), `reviews_sync` (311), `assess_sync` (374), `read_facts` (459), `publish` (646), `withdraw` (669), `withdraw_repo` (683), `release` (698), `judge` (736), `rule_of` (772), `apps` (799), `app_for` (822); `src/agent_runner/github/approval_policy.py` `Rule.head_allowed` (87), `Policy.serves` (129), `load` (228), `override` (252); `src/agent_runner/github/approval-policy.json` | whether a pull request gets the `agent/approval` check run `success` (open, no draft, a policy base, a head the release rule allows, no change under `.github/workflows/` or `.github/actions/`, no shared head, `mergeable` true, every required check present and green, the A38 review rule passed or waived by the owner's line); when a success is withdrawn; when held fork runs are approved; how far a repository's override may narrow the rule; and which App record acts. | WP-29 |
+| EB-01 | high | moves | policy-check, admit, choose | `src/agent_runner/github/approval_gate.py` `evaluate` (177), `waived` (289), `reviews_sync` (311), `assess_sync` (374), `read_facts` (459), `publish` (646), `withdraw` (669), `withdraw_repo` (683), `release` (698), `judge` (736), `rule_of` (772), `apps` (799), `app_for` (822); `src/agent_runner/github/approval_policy.py` `Rule.head_allowed` (87), `Policy.serves` (129), `load` (228), `override` (252); `src/agent_runner/github/approval-policy.json`; the A38 guard's assessment it calls: `src/agent_cli/a38_guard.py` `assess_pull`, `collect_comments`, `fetch_pull`, `resolve_trusted_guard_config`, `select_gate_report` (3419), `choose_author_report` (671), `check_workflows_against_policy` (2133), `load_base_policy` (2973), `_active_policy` (3400); `src/agent_cli/a38.py` `load_policy` (296), `verify_report`, `MAX_TIMEOUT_S` (77); `src/agent_cli/pr_guard_config.py` `one_review_for` | whether a pull request gets the `agent/approval` check run `success` (open, no draft, a policy base, a head the release rule allows, no change under `.github/workflows/` or `.github/actions/`, no shared head, `mergeable` true, every required check present and green, the A38 review rule passed or waived by the owner's line); when a success is withdrawn; when held fork runs are approved; how far a repository's override may narrow the rule; and which App record acts. | WP-29 |
 | EB-02 | high | moves | elect, local-state, choose | `src/agent_runner/github/approval_gate.py` `placed` (959), `run` (966); `src/agent_runner/github/approval_policy.py` `environment_of` (285), `Policy.enabled` (125); `src/agent_runner/config.py` `APPROVAL_GATE` (78, 302, 444-448, 626); `src/agent_runner/github/tasks.py` `TaskSpec("github_approval_gate")` (49) | that this device runs the gate when its operator set `APPROVAL_GATE=on` on a platform device (refused on an organization's device); that the environment is `dev` or `stg` by a `dev-` or `stg-` prefix of the hub host's first label and `prd` otherwise, an IP or `localhost` hub never running it; and that the policy's switch for that environment turns the gate on or off. | WP-29 |
 | EB-06 | high | moves | choose, fallback, local-state, policy-check | `src/agent_runner/model/access.py` `ClaimUnanswered` (133), `CLAIM_UNANSWERED` (141), `anthropic` (563), `logs_read` (569), `kept` (582), `_claimed` (591), `refusal`, `resolve`; `src/agent_runner/model/policy.py` `logs_read` (119); `src/agent_runner/loki/reads.py` `READ_STATES` (34), `task_read` (40); `src/agent_runner/loki/claims.py` `needed` (34), `claim` (39) | that once the task has read logs (the hub's `logs_read` mark, or a `loki.query` of the task executing or succeeded on this device) the walk leaves out the `platform` step for every start, resume and fallback; that a session left with no other step waits, ends as a subagent with `LOGS`, or fails `model_quota_exhausted` or `model_access_unavailable`; and that while the hub sends `outside_claims` a platform step is first claimed with the outbox position, a `read` answer skipping it and an unanswered claim aborting the walk. | WP-21 |
 | GA-01 | high | moves | policy-check, admit, threshold | `src/agent_runner/github/a38.py` `check` (136), `poster_id` (122), `GuardApi` (58); `src/agent_runner/github/comments.py` `comment` (17) | whether a comment counts as an A38 review comment (`text_rules.kind`) and, if so, whether it may be posted at all, by running the guard parser shipped with this runner; it fails closed when the posting account cannot be read. | WP-29 |
@@ -759,13 +760,16 @@ covers that.
 
 | Module | Items |
 |---|---|
+| `src/agent_cli/a38.py` | EB-01 |
 | `src/agent_cli/a38_errors.py` | none - exception types only |
+| `src/agent_cli/a38_guard.py` | EB-01 |
 | `src/agent_cli/a38_review.py` | GU-31 |
 | `src/agent_cli/account_login.py` | GU-32, GU-36 |
 | `src/agent_cli/keys.py` | none - signed text formats |
 | `src/agent_cli/local_ci.py` | none - report block parsing |
 | `src/agent_cli/object_ids.py` | none - format: the shape of a commit ID |
 | `src/agent_cli/pg.py` | GU-33 |
+| `src/agent_cli/pr_guard_config.py` | EB-01 |
 | `src/agent_cli/readme_only.py` | GU-31 |
 | `src/agent_cli/store.py` | none - exception type only |
 | `src/agent_guest/__init__.py` | none - version constant only |

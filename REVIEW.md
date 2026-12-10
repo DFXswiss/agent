@@ -162,7 +162,7 @@ This is a general rule of the owner ([KONZEPT E-71](docs/platform/KONZEPT.md#e-7
 eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu tun, was der Hub ihnen vorgibt.“ The
 device is the runner (`src/agent_runner`, also `agent-ci` and the Mac controller, with the legacy modules it imports:
 `agent_cli.pg`, `keys`, `account_login`, `store`, `a38_review`, `a38_errors`, `local_ci`, `readme_only`,
-`object_ids`) and the guest agent
+`object_ids`, `a38_guard`, `pr_guard_config`, `a38`) and the guest agent
 (`src/agent_guest`). Each of these is a defect:
 
 - A change makes the device decide something the hub can decide: choose or rank (a VM, subscription, model, account,
