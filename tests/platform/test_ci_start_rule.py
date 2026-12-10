@@ -94,6 +94,9 @@ GATE_STEP = {
 }
 """The gate step's keys besides its script, exactly."""
 GATE_SCRIPT_CHANGED = "the gate's script is not the pinned script"
+GATE_SCRIPT_EXPRESSION = "the gate's script holds a ${{ expression"
+"""Every value of the event reaches the gate's script through the step's `env`; an expression in the script would
+paste a comment's body, a title or a branch name into the code (script injection)."""
 LIGHT_NEEDS: dict[str, Any] = {}
 """The exact `needs` of each light job (`<file>/<job>` -> value); today none, so any `needs` is refused."""
 LIGHT_RUNS_ON = "ubuntu-latest"
@@ -546,6 +549,9 @@ def _gate_breaches(data: dict[Any, Any]) -> list[str]:
         found.append(f"{name}: {GATE_SCRIPT_CHANGED} (its name, shell or env changed)")
     if hashlib.sha256(str(step.get("run") or "").encode("utf-8")).hexdigest() != GATE_SCRIPT_SHA256:
         found.append(f"{name}: {GATE_SCRIPT_CHANGED}")
+    # no expression in the script: GitHub would paste a comment's body, a title or a branch name into the code
+    if any("${{" in str(step.get("run") or "") for step in steps):
+        found.append(f"{name}: {GATE_SCRIPT_EXPRESSION}")
     return found
 
 
@@ -1538,6 +1544,24 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: _gate_script(d, '("head", head))', '("head", ""))'),
         GATE_SCRIPT_CHANGED,
     ),
+    # no expression in the gate's script: the event's values come through env only (no script injection)
+    *[
+        (
+            f"G1-expression-in-script-{label}",
+            GATE_FILE,
+            lambda d, old=old, new=new: _gate_script_must(d, old, new),
+            GATE_SCRIPT_EXPRESSION,
+        )
+        for label, old, new in (
+            (
+                "comment-body",
+                'os.environ.get("COMMENT_ID", "")',
+                'os.environ.get("COMMENT_ID", "") or """${{ github.event.comment.body }}"""',
+            ),
+            ("pr-number", 'os.environ["PR"]', '"${{ github.event.issue.number }}"'),
+            ("in-a-comment", "import json, os, re, subprocess, sys", "import json, os, re, subprocess, sys  # ${{1}}"),
+        )
+    ],
     # only a file that declares the input head is dispatched; no dispatch without inputs, no 422 fallback
     (
         "G2-dispatches-a-file-without-head",
@@ -3809,7 +3833,9 @@ GATE_PIN_RULE = (
     "The gate's step is pinned exactly: its name, shell and env by equality and its whole script by the SHA-256 of "
     "its exact text in `tests/platform/test_ci_start_rule.py`, so no line of it - its light-workflow list, its one "
     "dispatch, its checks of the review, the draft, the state and the head - changes without the owner's review and "
-    "a new pin; tests run the pinned script with a fake `gh` for its behaviour."
+    "a new pin; tests run the pinned script with a fake `gh` for its behaviour. The script holds no `${{` at all: "
+    "every value of the event reaches it through the step's `env`, so no text of a comment, a title or a branch name "
+    "ever becomes code."
 )
 """App pass 14: partial checks of the gate's script were bypassable; the whole step is pinned."""
 
