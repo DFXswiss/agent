@@ -619,7 +619,7 @@ def _light_job_breaches(where: str, job: dict[str, Any], condition: str) -> list
     # no later step runs after a failed first step: no always(), failure() or !cancelled() in its condition (a cleanup
     # step that must run would be pinned here exactly; these jobs have none)
     for index, step in enumerate((job.get("steps") or [])[1:], start=1):
-        if STATUS_FUNCTION.search(str(step.get("if") or "")):
+        if "if" in step and runs_after_failure(step["if"]):
             found.append(f"{where}: step {index} runs after a failure ({step.get('if')!r})")
     return found
 
@@ -1240,6 +1240,12 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             ("failure", "failure()"),
             ("not-cancelled", "!cancelled()"),
             ("spaced", "success() || failure ()"),
+            ("not-success", "!success()"),
+            ("success-or-true", "success() || true"),
+            ("capital-always", "Always()"),
+            ("upper-failure", "FAILURE()"),
+            ("expression-not-cancelled-case", "${{ !Cancelled() }}"),
+            ("success-or-context", "success() || github.event_name == 'workflow_dispatch'"),
         )
     ],
     (
@@ -2096,12 +2102,206 @@ RACE_STEP = {
     '${BRANCH_TIP}); post Review 1 for the new head"\nexit 1\n',
 }
 """D3: the first step of every light job, before the checkout - a dispatch whose head moved fails closed."""
-STATUS_FUNCTION = re.compile(r"\b(?:always|failure|cancelled)\s*\(")
-"""A status function that lets a later step run after the fail-closed first step failed (`always()`, `failure()`,
-`!cancelled()`, in any spelling of the expression)."""
+STATUS_FUNCTION = re.compile(r"\b(?:success|failure|always|cancelled)\s*\(", re.IGNORECASE)
+"""A status function in any case (GitHub's function names are case-insensitive)."""
+AFTER_FAILURE = {"success": False, "failure": True, "always": True, "cancelled": False}
+"""The status functions after the fail-closed first step failed (the run is not cancelled)."""
+_TOKEN = re.compile(
+    r"\s*(?:(?P<op>&&|\|\||==|!=|<=|>=|<|>|!|\(|\)|,)|(?P<str>'(?:[^']|'')*')|(?P<num>-?\d+(?:\.\d+)?)"
+    r"|(?P<name>[A-Za-z_][A-Za-z0-9_\-]*(?:\.[A-Za-z_*][A-Za-z0-9_\-]*|\[[^\]]*\])*))"
+)
+
+
+class _Unparsed(ValueError):
+    """The condition is not an expression the checker reads; it is refused (fail closed)."""
+
+
+def _tokens(text: str) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    position = 0
+    text = text.strip()
+    while position < len(text):
+        match = _TOKEN.match(text, position)
+        if match is None or match.end() == position:
+            raise _Unparsed(text[position:])
+        kind = match.lastgroup or ""
+        found.append((kind, match.group(kind)))
+        position = match.end()
+    return found
+
+
+def _condition(text: Any) -> list[tuple[str, str]]:
+    """The tokens of a step's `if:` without a `${{ }}` around it."""
+    raw = str(text).strip()
+    if raw.startswith("${{") and raw.endswith("}}"):
+        raw = raw[3:-2]
+    return _tokens(raw)
+
+
+COMPARISONS = frozenset({"==", "!=", "<", ">", "<=", ">="})
+
+
+class _Evaluation:
+    """One evaluation of a condition's tokens: status functions take `AFTER_FAILURE`; every other operand (a context,
+    a comparison, another function) is an unknown numbered in reading order and takes its value from `assignment`
+    (true when unassigned). Both sides of `&&` and `||` are always read, so the numbering never depends on values."""
+
+    def __init__(self, tokens: list[tuple[str, str]], assignment: dict[int, bool]) -> None:
+        self.tokens = tokens
+        self.assignment = assignment
+        self.index = 0
+        self.unknowns = 0
+
+    def peek(self) -> tuple[str, str] | None:
+        return self.tokens[self.index] if self.index < len(self.tokens) else None
+
+    def take(self) -> tuple[str, str]:
+        if self.index >= len(self.tokens):
+            raise _Unparsed("end of condition")
+        self.index += 1
+        return self.tokens[self.index - 1]
+
+    def unknown(self) -> bool:
+        self.unknowns += 1
+        return self.assignment.get(self.unknowns, True)
+
+    def call(self, name: str) -> bool:
+        """The rest of a function call after its name: a status function's value, else an unknown."""
+        self.take()
+        depth = 1
+        while depth:
+            depth += {("op", "("): 1, ("op", ")"): -1}.get(self.take(), 0)
+        return AFTER_FAILURE[name.lower()] if name.lower() in AFTER_FAILURE else self.unknown()
+
+    def operand(self) -> bool:
+        kind, value = self.take()
+        if (kind, value) == ("op", "("):
+            result = self.disjunction()
+            if self.take() != ("op", ")"):
+                raise _Unparsed("missing )")
+            return result
+        if kind == "str":
+            return value != "''"
+        if kind == "num":
+            return float(value) != 0
+        if kind != "name":
+            raise _Unparsed(value)
+        if value.lower() in ("true", "false", "null"):
+            return value.lower() == "true"
+        if self.peek() == ("op", "("):
+            return self.call(value)
+        return self.unknown()
+
+    def comparison(self) -> bool:
+        left = self.operand()
+        token = self.peek()
+        if token is not None and token[0] == "op" and token[1] in COMPARISONS:
+            self.take()
+            self.operand()
+            return self.unknown()
+        return left
+
+    def unary(self) -> bool:
+        if self.peek() == ("op", "!"):
+            self.take()
+            return not self.unary()
+        return self.comparison()
+
+    def conjunction(self) -> bool:
+        result = self.unary()
+        while self.peek() == ("op", "&&"):
+            self.take()
+            right = self.unary()
+            result = result and right
+        return result
+
+    def disjunction(self) -> bool:
+        result = self.conjunction()
+        while self.peek() == ("op", "||"):
+            self.take()
+            right = self.conjunction()
+            result = result or right
+        return result
+
+    def value(self) -> bool:
+        result = self.disjunction()
+        if self.index != len(self.tokens):
+            raise _Unparsed("trailing tokens")
+        return result
+
+
+def _satisfiable(tokens: list[tuple[str, str]]) -> bool:
+    """Whether the expression can be true after a failed step, trying every value of its unknowns."""
+    first = _Evaluation(tokens, {})
+    first.value()
+    if first.unknowns > 12:
+        return True  # too many unknowns to try: fail closed
+    return any(
+        _Evaluation(tokens, {n + 1: bool(bits >> n & 1) for n in range(first.unknowns)}).value()
+        for bits in range(2**first.unknowns)
+    )
+
+
+def runs_after_failure(condition: Any) -> bool:
+    """Whether a later step with this `if:` can run after the fail-closed first step failed. Without a status function
+    GitHub puts `success() &&` in front, which is false then; with one (in any case), the condition is evaluated with
+    `success()` false, `failure()` and `always()` true and `cancelled()` false, every other operand free. A condition
+    the checker cannot read is refused."""
+    if not STATUS_FUNCTION.search(str(condition)):
+        return False
+    try:
+        return _satisfiable(_condition(condition))
+    except _Unparsed:
+        return True
+
+
 RACE_STEP_KEYS = frozenset({"name", "if", "env", "run"})
 """The exact keys of that step: `continue-on-error`, `shell`, `timeout-minutes` and `working-directory` could each turn
 its failure into a pass or a skip."""
+
+
+@pytest.mark.parametrize(
+    ("condition", "runs"),
+    [
+        # refused: can be true after the failed first step
+        ("always()", True),
+        ("Always()", True),
+        ("FAILURE()", True),
+        ("failure()", True),
+        ("!cancelled()", True),
+        ("${{ !Cancelled() }}", True),
+        ("!success()", True),
+        ("success() || true", True),
+        ("success() || github.event_name == 'push'", True),
+        ("${{ always() && github.ref == 'refs/heads/develop' }}", True),
+        ("failure() || success()", True),
+        ("!(success())", True),
+        ("success() || inputs.head", True),
+        ("contains(github.ref, 'x') || always()", True),
+        ("failure() == true", True),  # a comparison with a status function: unknown, refused
+        ("success() ||", True),  # unreadable: refused
+        # allowed: never true after a failed step
+        ("success()", False),
+        ("SUCCESS()", False),
+        ("${{ success() }}", False),
+        ("success() && github.event_name == 'push'", False),
+        ("github.event_name == 'push'", False),  # implicit success() &&
+        ("inputs.head != github.sha", False),
+        ("failure() && false", False),
+        ("cancelled()", False),
+        ("!always()", False),
+        ("success() && always()", False),
+    ],
+)
+def test_a_later_step_condition_is_evaluated_as_after_a_failed_first_step(condition: str, runs: bool) -> None:
+    assert runs_after_failure(condition) is runs
+
+
+def test_a_plain_success_condition_on_a_later_step_is_allowed() -> None:
+    workflows = committed()
+    workflows["platform-static.yml"]["jobs"]["static"]["steps"][-1]["if"] = "success()"
+    workflows["platform-pr-check.yml"]["jobs"]["check"]["steps"][-1]["if"] = "${{ success() && github.ref != '' }}"
+    assert violations(workflows) == []
 
 
 @pytest.mark.parametrize("name", sorted(LIGHT_FILES))
