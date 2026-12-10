@@ -63,7 +63,6 @@ SPA_ROUTES = (
     "/o/{org}/monitoring/unassigned",
     "/o/{org}/audit",
     "/o/{org}/github",
-    "/o/{org}/skills",
     "/o/{org}/billing",
     "/o/{org}/skills",
     "/notifications",
