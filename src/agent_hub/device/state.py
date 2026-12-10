@@ -74,6 +74,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "platform_join": lambda: OMIT,  # ADR-471: the organizations a platform device may still join
     "central": lambda: OMIT,  # ADR-538 step P1: always provided by the central area (`agent_hub.central`)
     "capacity_move": lambda: OMIT,  # ADR-631: only behind the gate `AGENT_HUB_CAPACITY_MOVE` (`agent_hub.capacity`)
+    "outside_claims": lambda: OMIT,  # ADR-775 section 3: only with that gate and a log login (`agent_hub.loki`)
     "handed_runs": lambda: OMIT,  # ADR-631 section 8: only while runs are handed to the device (`agent_hub.handover`)
     "ci_handovers": lambda: OMIT,  # ADR-631 section 8: only while CI checks are handed to the device
     "ci_handovers_out": lambda: OMIT,  # ADR-631 section 8: only while the device handed CI checks away

@@ -100,11 +100,12 @@ def test_precheck_answers(store_dsn: str, tmp_path: Path, answers: dict[str, Any
 @pytest.mark.parametrize(
     ("head_repo", "named"), [({"full_name": "fork/hello"}, "fork/hello"), (None, merge_base.DELETED_FORK)]
 )
-def test_a_fork_is_refused_with_the_way_that_works(
+def test_a_fork_the_task_may_not_write_is_refused_with_a_short_reason(
     store_dsn: str, tmp_path: Path, head_repo: dict[str, str] | None, named: str
 ) -> None:
-    """c92f3ca0: `merge_unsupported` of a pull request from a fork names the way the rules allow - the pull request
-    moved into the repository from its head commit, then merged there -, never a rebase; no silent dead end."""
+    """A head in another account's fork, or in a deleted one: `merge_unsupported` names the fork and why - the
+    platform merges only into a branch it may write -, never a move of the pull request or a request for write access.
+    The identity here may push to the repository, so its writes never go to a fork."""
 
     async def body(r: R10) -> None:
         pull = {**PULL, "head": {**PULL["head"], "repo": head_repo}}
@@ -115,18 +116,32 @@ def test_a_fork_is_refused_with_the_way_that_works(
         assert refused(op) == "merge_unsupported"
         assert op.answer is not None
         message = op.answer["error"]["message"]
-        assert message == merge_base.fork_refusal(REPO, 1, None if head_repo is None else named, HEAD)
-        assert f"#1 is in the fork {named}" in message
-        assert f"github.create_branch in {REPO} with a new branch name from its head commit {HEAD}" in message
-        assert "github.merge_base on the new pull request" in message
-        assert "rebase" not in message
+        assert message == merge_base.fork_refusal(merge_base.OTHER_FORK, 1, None if head_repo is None else named)
+        assert f"#1 is in {named}, where the writes of this task's GitHub account do not go" in message
+        assert "write access" not in message
+        assert "create_branch" not in message
 
     run10(store_dsn, MockDouble(), tmp_path, body)
 
 
+@pytest.mark.parametrize("routed", [None, {"repo": None, "create": True}, {"repo": "octo-user/hello-mine"}])
+def test_a_head_outside_the_fork_the_writes_go_to_is_refused(routed: dict[str, Any] | None) -> None:
+    """The writes of the identity go to the repository (None), to a fork still to be created, or to its own fork: a
+    head in `fork/hello` is in none of them, refused before the task's commits are read."""
+    request = SimpleNamespace(params={"repo": REPO, "number": 3})
+    pull = {"head_ref": "feature", "head_sha": HEAD, "base_ref": "main", "fork": "fork/hello"}
+    with pytest.raises(CheckFailed) as raised:
+        asyncio.run(merge_base._own_fork(request, routed, pull))  # type: ignore[arg-type]
+    assert raised.value.code == "merge_unsupported"
+    assert raised.value.message == merge_base.fork_refusal(merge_base.OTHER_FORK, 3, "fork/hello")
+
+
 def test_a_fork_refusal_stays_within_its_limit() -> None:
-    long = "o" * 39 + "/" + "r" * 300
-    assert len(merge_base.fork_refusal(long, 99999, long, HEAD)) == 1024
+    long = "o" * 39 + "/" + "r" * 1100
+    assert len(merge_base.fork_refusal(merge_base.NOT_OWN, 99999, long)) == 1024
+    assert merge_base.fork_refusal(merge_base.NOT_OWN, 7, None).startswith(
+        f"The head of pull request #7 in the fork {merge_base.DELETED_FORK} was not created by this task"
+    )
 
 
 def workspace(r: R10, sid: str) -> dict[str, str]:
@@ -529,7 +544,7 @@ def test_commit_executor_without_entries_keeps_the_head_tree(store_dsn: str, sta
             attempt=1,
             env=r.ok.kit.session_env,
         )
-        snapshot.fresh(r.ok.env.context, ctx.operation.id)
+        snapshot.fresh(r.ok.env.context, ctx.operation.id, None)
         with pytest.raises(OperationFailed) as failed:
             await commit.execute(ctx)
         assert failed.value.code == "tree_mismatch"
@@ -570,7 +585,7 @@ def test_a_merge_commit_without_change_keeps_the_head_tree(store_dsn: str, start
             attempt=1,
             env=r.ok.kit.session_env,
         )
-        snapshot.fresh(r.ok.env.context, ctx.operation.id)
+        snapshot.fresh(r.ok.env.context, ctx.operation.id, None)
         result = await commit.execute(ctx)
         assert result["merge_parent"] == tip
         stored = hello.objects.commit(result["commit_sha"])

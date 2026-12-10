@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, cast
 from urllib.parse import quote
 
-from agent_runner import bulkio
+from agent_runner import bulkio, sealfile
 from agent_runner.contexts import gittree
 from agent_runner.github import access, archives, gitobj, merge_prep, ops, snapshot, tarsafe
 from agent_runner.github.client import GitHubClient, GitHubError
@@ -124,7 +124,7 @@ def listed(plain: Path, fmt: str = gitobj.SHA1) -> tuple[dict[str, str], frozens
     object format `fmt`) and the paths of its executable files (owner execute bit, HOT-62)."""
     files: dict[str, str] = {}
     executable: set[str] = set()
-    with plain.open("rb") as source:
+    with sealfile.open_read(plain) as source:
         for entry in tarsafe.entries(source, limits=CONTENT_LIMITS, links="refuse", compressed=False):
             if entry.reader is None:
                 continue
@@ -135,7 +135,7 @@ def listed(plain: Path, fmt: str = gitobj.SHA1) -> tuple[dict[str, str], frozens
 
 
 def _open_read(path: Path) -> BinaryIO:
-    return path.open("rb")
+    return sealfile.open_read(path)
 
 
 async def chunks(path: Path) -> AsyncGenerator[bytes]:
@@ -163,7 +163,7 @@ async def import_tar(ctx: OperationContext, target: str, packed: Path, *, change
         guest = await snapshot.guest_for(ctx.env, ctx.session)
     except snapshot.NoGuest:
         raise OperationFailed("not_found", message="The session has no VM on this device.") from None
-    length = (await bulkio.run(packed.stat)).st_size
+    length = await bulkio.run(sealfile.plain_size, packed)  # the content of a sealed scratch file
     try:
         async with guest, contextlib.aclosing(chunks(packed)) as stream:
             if changes:
@@ -190,7 +190,7 @@ async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
     repo = str(ctx.params["repo"])
     sha = ops.text(ctx.data.get("commit_sha"), ops.SHA_RE)
     await bulkio.run(snapshot.sweep, ctx.context)
-    scratch = await bulkio.run(snapshot.fresh, ctx.context, ctx.operation.id)
+    scratch = await bulkio.run(snapshot.fresh, ctx.context, ctx.operation.id, ctx.session.task_id)
     try:
         imported, (files, executable), found = await _fetch_and_import(ctx, github, repo, sha, scratch)
     except snapshot.TooLarge:
@@ -222,7 +222,9 @@ async def _fetch_and_import(
 ) -> tuple[dict[str, Any], tuple[dict[str, str], frozenset[str]], archives.Archive]:
     """The plain tar of `sha` (`archives.plain`) imported (module docstring); the guest's counts, the files and their
     executable paths, the stats."""
-    found = await archives.plain(ctx.context, github, repo, sha, scratch / "import.tar")
+    found = await archives.plain(
+        ctx.context, github, repo, sha, snapshot.repository(scratch) / "import.tar", task_id=ctx.session.task_id
+    )
     imported = await import_tar(ctx, directory(repo), found.path)
     # a whole-repository walk: in the growing pool (review of HOT-43); blobs in the format of the commit's ID
     files = await bulkio.run(listed, found.path, gitobj.object_format(sha))

@@ -1,0 +1,10 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000b7",
+  "type": "loki.query",
+  "params": {
+    "query": "{app=\"api\"} |= \"error\"",
+    "since_minutes": 30,
+    "limit": 50,
+    "direction": "backward"
+  }
+}

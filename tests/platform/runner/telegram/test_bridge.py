@@ -437,9 +437,9 @@ def test_the_first_alignment_and_a_stop_end_the_service(store_dsn: str, monkeypa
     run(store_dsn, monkeypatch, body)
 
 
-def voice(update_id: int) -> dict[str, Any]:
-    """A voice message of the linked account: answered with the fixed text-only text."""
-    return message(update_id, None, extra={"voice": {"file_id": "fake-file", "file_unique_id": "fake"}})
+def sticker(update_id: int) -> dict[str, Any]:
+    """A sticker of the linked account: answered with the fixed text-only text."""
+    return message(update_id, None, extra={"sticker": {"file_id": "fake-file", "file_unique_id": "fake"}})
 
 
 def test_a_wait_of_telegram_pauses_the_whole_bot(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -460,7 +460,7 @@ def test_a_wait_of_telegram_pauses_the_whole_bot(store_dsn: str, monkeypatch: py
         rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=9)]
         assert await mirror.mirror_once(rig.context, ALICE, 30.0, 2.0) == 9.0
         calls = len(rig.bot.calls)
-        rig.bot.updates = [voice(1)]
+        rig.bot.updates = [sticker(1)]
         assert await poll(rig, checked=checked) == 9.0  # no `getUpdates`
         async with bot.opened(rig.context, ALICE) as (_found, client):
             await inbound.send_fixed(rig.context, ALICE, client, CHAT, texts.TEXT_ONLY)  # not sent: logged
@@ -486,7 +486,7 @@ def test_a_wait_of_telegram_pauses_the_whole_bot(store_dsn: str, monkeypatch: py
         # moving the offset (so nothing is confirmed at Telegram), the poller waits for the pause (longer than
         # `HOLD_S`), and the mirror waits
         rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=6)]
-        rig.bot.updates = [voice(2), voice(3)]
+        rig.bot.updates = [sticker(2), sticker(3)]
         assert await poll(rig, checked=checked) == 6.0 > bridge.HOLD_S
         assert await rig.rows("SELECT update_id, state FROM runner.telegram_update") == [(2, store.HELD)]
         assert (await row(rig)).update_offset == 2
@@ -523,7 +523,7 @@ def test_a_pause_set_during_a_batch_stops_it_before_the_next_update(
             return outcome
 
         monkeypatch.setattr(inbound, "handle", handled_then_paused)
-        rig.bot.updates = [voice(1), voice(2)]
+        rig.bot.updates = [sticker(1), sticker(2)]
         assert await poll(rig, checked=checked) == 7.0
         assert rig.bot.sent == [(CHAT, texts.TEXT_ONLY)]
         monkeypatch.setattr(inbound, "handle", original)

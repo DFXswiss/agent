@@ -153,7 +153,7 @@ async def _copy(
     runs: Any, contexts: ContextEnv, *, env: Any, session: LocalSession, params: Mapping[str, Any]
 ) -> dict[str, Any] | None:
     size = str(params.get("size", "standard"))
-    async with bulkio.scratch_dir(runs.workvms.deps.scratch) as scratch:
+    async with bulkio.scratch_dir(runs.workvms.deps.scratch, session.task_id) as scratch:  # sealed (ADR-776 2b)
         exported, payload = scratch / "export.tar", scratch / "payload.tar"
         await runs.export(env, session, exported)
         choice = await runs.choose(exported, params, size)

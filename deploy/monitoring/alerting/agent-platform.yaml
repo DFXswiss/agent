@@ -234,6 +234,13 @@
 # runner log line runner.alert github_identity_foreign names the operation, the
 # task, the session and the source of the choice.
 #
+# agent-runner-task-wipe-failed (critical, 0m). A runner failed to remove what
+# a closed task left on it within the last two hours (increase of
+# agent_runner_device_task_wipe_failures_total over 2h, ADR-776). The runner
+# retries at least hourly until it succeeds; the log line runner.alert
+# task_wipe_failed and the audit runner.task_wiped (result failed) name the task
+# and the closed reason.
+#
 # agent-runner-hub-unreachable (critical, 0m). A lane of the runner's hub
 # client (control: the requests that steer the device, bulk: large transfers)
 # has failed hub_unreachable for more than 10 minutes without one answer
@@ -1904,6 +1911,63 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: lt, params: [0.2] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-task-wipe-failed
+        title: Agent runner cannot wipe a closed task
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: A runner failed to remove what a closed task left on it
+          description: >-
+            increase(agent_runner_device_task_wipe_failures_total[2h]) is above 0:
+            an attempt to wipe a closed task from the device failed within the
+            last two hours (ADR-776). The runner retries at least every hour, so
+            the alert stays while the wipe keeps failing and ends two hours after
+            the last failure. The runner log line runner.alert task_wipe_failed
+            and the audit runner.task_wiped (result failed) name the task and
+            the closed reason; held_<precondition> means a session, VM, upload
+            or report of the task did not end within a day.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 7200, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server) (increase(agent_runner_device_task_wipe_failures_total[2h]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 7200, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 7200, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }

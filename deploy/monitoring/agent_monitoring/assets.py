@@ -54,6 +54,7 @@ RULE_UIDS = (
     "agent-runner-memory-high",
     "agent-runner-loop-stalls",
     "agent-runner-github-quota-low",
+    "agent-runner-task-wipe-failed",
     "agent-runner-hub-unreachable",
 )
 DEVICE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")

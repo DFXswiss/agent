@@ -30,7 +30,7 @@ Install, in this order:
    the runner's account, group the controller's, 0750; not under `/var/run`, which macOS empties at boot) and the
    textfile directory of the metrics (`--textfile-dir`, default `<base>/metrics`, controller, 0755).
 3. **Configuration** (`--config`, controller, 0600; `repos.py`): the repositories (`--repository
-   repo=<owner/name>,org=<uuid>,wg=<uuid>,task=<uuid>,session=<uuid>[,size=<size>][,statuses=<mode>]
+   repo=<owner/name>,org=<uuid>,wg=<uuid>,task=<uuid>,session=<uuid>[,size=<size>][,statuses=<mode>][,reports=<mode>]
    [,release=<head>><base>]...`, repeatable; the fixed task of each repository, D-12; `statuses=` the commit statuses
    of its heads, `checks`, `both` (default) or `aggregate` of `repos.py`; `release=` repeatable, the release rules of
    `repos.py`, e.g. `release=develop>main`), `task_url`, `poll_seconds`, `socket` (`<base>/run/ci.sock`), `spool` and
@@ -115,6 +115,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from agent_runner.ci.repos import (
+    REPORT_DEFAULT,
+    REPORT_MODES,
     SIZES,
     STATUS_DEFAULT,
     STATUS_MODES,
@@ -146,7 +148,7 @@ SOCKET = "ci.sock"
 KEY_FILE = "app.pem"
 NAME = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 REQUIRED = {"repo", "org", "wg", "task", "session"}
-REPOSITORY_KEYS = REQUIRED | {"size", "statuses"}
+REPOSITORY_KEYS = REQUIRED | {"size", "statuses", "reports"}
 _UNLOADED = ("no such process", "could not find service", "not loaded", "not found")
 _BUSY = ("input/output error",)
 """What launchd answers a `bootstrap` while the booted-out service is still going (module docstring step 6)."""
@@ -480,19 +482,22 @@ class Options:
 def repository_option(text: str) -> dict[str, Any]:
     """`repo=<owner/name>,org=<uuid>,wg=<uuid>,task=<uuid>,session=<uuid>[,size=<size>][,statuses=<mode>]
     [,release=<head>><base>]...` as a configuration entry; `release=` may repeat (the release rules of `repos.py`, e.g.
-    `release=develop>main`), `statuses=` is `checks`, `both` or `aggregate` (`repos.STATUS_MODES`)."""
+    `release=develop>main`), `statuses=` is `checks`, `both` or `aggregate` (`repos.STATUS_MODES`), `reports=` is
+    `statuses`, `check_runs` or `both` (`repos.REPORT_MODES`, ADR-871 section 10)."""
     pairs = [part.partition("=") for part in text.split(",")]
     rules = [value.strip() for key, sep, value in pairs if sep and key.strip() == "release"]
     found = {key.strip(): value.strip() for key, sep, value in pairs if sep and key.strip() != "release"}
     if len(found) + len(rules) != len(pairs) or not REQUIRED <= set(found) <= REPOSITORY_KEYS:
         raise InstallFailed(
             "repository_invalid",
-            "repo=,org=,wg=,task=,session= are required, size=, statuses= and release= are optional",
+            "repo=,org=,wg=,task=,session= are required, size=, statuses=, reports= and release= are optional",
         )
     if repo_name(found["repo"]) is None or found.get("size", "standard") not in SIZES:
         raise InstallFailed("repository_invalid", "repo or size")
     if found.get("statuses", STATUS_DEFAULT) not in STATUS_MODES:
         raise InstallFailed("repository_invalid", "statuses=checks|both|aggregate")
+    if found.get("reports", REPORT_DEFAULT) not in REPORT_MODES:
+        raise InstallFailed("repository_invalid", "reports=statuses|check_runs|both")
     if not all(UUID.fullmatch(found[key]) for key in ("org", "wg", "task", "session")):
         raise InstallFailed("repository_invalid", "the IDs are UUIDv7")
     releases = [dict(zip(("head", "base"), rule.partition(">")[::2], strict=True)) for rule in rules]
@@ -512,6 +517,8 @@ def repository_option(text: str) -> dict[str, Any]:
     }
     if "statuses" in found:
         entry["statuses"] = found["statuses"]
+    if "reports" in found:
+        entry["reports"] = found["reports"]
     if releases:
         entry["releases"] = releases
     return entry
