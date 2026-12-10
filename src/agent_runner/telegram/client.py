@@ -411,10 +411,21 @@ class TelegramClient:
 
     async def get_file(self, file_id: str) -> File:
         """The path and size of a file a message names (`getFile`); an answer without a path of `FILE_PATH_RE` is
-        `FileUnavailable` (kind `invalid`)."""
+        `FileUnavailable` (kind `invalid`). The whole call is bounded by the options' `timeout` (not only each of its
+        reads): one not done within it is `unreachable`, so `getFile`, `DOWNLOAD_MAX_S` and the guest link's voice
+        timeout bound the time a voice message holds the poller."""
         if not file_id or len(file_id) > FILE_ID_MAX_CHARS:
             raise ValueError("not a Telegram file ID")
-        result = await self._call("getFile", {"file_id": file_id}, self._options.timeout)
+        result: object = None
+        timed_out = False
+        try:
+            async with asyncio.timeout(self._options.timeout):
+                result = await self._call("getFile", {"file_id": file_id}, self._options.timeout)
+        except TimeoutError:
+            timed_out = True
+        if timed_out:  # raised outside the handler: no chained exception
+            logger.info("telegram getFile: unreachable")
+            raise TelegramError("unreachable")
         path = result.get("file_path") if isinstance(result, dict) else None
         if not isinstance(path, str) or FILE_PATH_RE.fullmatch(path) is None:
             raise FileUnavailable

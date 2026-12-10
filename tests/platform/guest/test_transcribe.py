@@ -105,7 +105,8 @@ def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
         assert setting in argv
     assert not any("agent-orch" in word for word in argv)  # never the account that holds the agent's keys
     # the bound of a file holds the largest audio and the WAV of the longest voice message (16 kHz, 16 bit, two
-    # channels: `opusdec` keeps a stereo voice message stereo), and the work directory holds both at once
+    # channels: the script decodes every stream with `opusdec --force-stereo`), and the work directory holds both at
+    # once
     needed = max(transcribe.MAX_AUDIO_BYTES, 44 + transcribe.MAX_SECONDS * 16000 * 2 * 2)
     assert needed <= transcribe.FILE_SIZE_MAX
     assert transcribe.FILE_SIZE_MAX + transcribe.MAX_AUDIO_BYTES < transcribe.TMP_SIZE_MAX
@@ -456,16 +457,23 @@ def test_clean_keeps_a_non_breaking_space_as_a_word_boundary() -> None:
     "line",
     ["[BLANK_AUDIO]", "[Music]", "[MUSIC]", "(music)", "( Music )", "[Silence]", "(silence)", "[sound]", "[Noise]",
      "[blank audio]", "[MUSIC PLAYING]", "(upbeat music)", "[Musik]", "(Stille)", "[Geräusche]", "(música)",
-     "[Applaus]", "♪", "♪ ♪", "[♪]", "♫♪"],
+     "[Applaus]", "♪", "♪ ♪", "[♪]", "♫♪", "*Musik*", "* music *", "*Applaus*", "*♪*",
+     "Untertitel der Amara.org-Community", "Untertitel von Amara.org-Community",
+     "Untertitel im Auftrag des ZDF für funk, 2017", "Untertitelung im Auftrag des ZDF, 2021",
+     "Untertitelung des ZDF, 2020", "UNTERTITEL  DER AMARA.ORG-COMMUNITY.", "Subtitles by the Amara.org community",
+     "Sous-titres réalisés par la communauté d'Amara.org"],
 )  # fmt: skip
 def test_the_engine_s_lines_for_audio_without_speech_go_in_every_form(line: str) -> None:
-    """whisper.cpp writes such a line in brackets or parentheses, in any case, in English, German or another language,
-    with more words, or as music signs: each form is left out, so audio of only that is untranscribable; a spoken line
-    that merely holds such a word, or a bracketed line without one, stays."""
+    """whisper.cpp writes such a line in brackets, parentheses or asterisks, in any case, in English, German or another
+    language, with more words, as music signs, or as a subtitle credit of its training videos: each form is left out,
+    so audio of only that is untranscribable; a spoken line that merely holds such a word, a bracketed line without
+    one, a line that names subtitles or a broadcaster, and a phrase a person may say stay."""
     assert transcribe.clean(f"{line}\n".encode()) == ""
-    assert transcribe.clean(f"{line}\nGood morning [music] team\n(laughs)\n♪ la la ♪\n[]\n".encode()) == (
-        "Good morning [music] team\n(laughs)\n♪ la la ♪\n[]"
+    kept = (
+        "Good morning [music] team\n(laughs)\n♪ la la ♪\n[]\n*wichtig*\nDie Untertitel im ZDF sind schlecht.\n"
+        "Untertitel der Amara.org-Community, bitte prüfen\nThanks for watching!"
     )
+    assert transcribe.clean(f"{line}\n{kept}\n".encode()) == kept
 
 
 def test_clean_reads_at_most_the_bound() -> None:
@@ -514,8 +522,10 @@ def _stubs(
     engine.mkdir()
     source = tmp_path / "decoded.wav"
     _wav(source, seconds)
-    decoder = f"exit {decoder_exit}" if decoder_fails else f'touch "{tmp_path}/decoded"; cp "{source}" "$5"'
-    (bin_dir / "opusdec").write_text(f'#!/bin/bash\n[ "$1 $2 $3" = "--quiet --rate 16000" ] || exit 9\n{decoder}\n')
+    decoder = f"exit {decoder_exit}" if decoder_fails else f'touch "{tmp_path}/decoded"; cp "{source}" "$6"'
+    # every stream to two channels (`--force-stereo`; the real decoder with a 6-channel stream: the guest's Linux tests)
+    check = '[ "$1 $2 $3 $4" = "--quiet --force-stereo --rate 16000" ] || exit 9'
+    (bin_dir / "opusdec").write_text(f"#!/bin/bash\n{check}\n{decoder}\n")
     (engine / "whisper-cli").write_text(f"#!/bin/bash\n{says}\nexit {engine_exit}\n")
     for path in (bin_dir / "opusdec", engine / "whisper-cli"):
         path.chmod(0o755)
@@ -712,7 +722,7 @@ def test_a_length_that_is_no_whole_number_is_no_length_refusal(tmp_path: Path, r
 def test_a_decoded_length_that_cannot_be_read_is_no_length_refusal(tmp_path: Path) -> None:
     """A decoder that writes no WAV the script can read: `EXIT_NO_TRANSCRIPT`, the engine never runs."""
     env = _stubs(tmp_path, 1)
-    (tmp_path / "bin" / "opusdec").write_text('#!/bin/bash\necho "not a wav" > "$5"\n')
+    (tmp_path / "bin" / "opusdec").write_text('#!/bin/bash\necho "not a wav" > "$6"\n')
     done = _script(env)
     assert (done.returncode, done.stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
 

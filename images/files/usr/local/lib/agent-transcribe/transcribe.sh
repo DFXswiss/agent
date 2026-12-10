@@ -40,7 +40,9 @@ cat >"$work/voice.oga"
 seconds=$(python3 -I "$OGG_READER" "$work/voice.oga" 2>/dev/null) || failed $?
 [[ $seconds =~ ^[0-9]+$ ]] || exit "$NO_TRANSCRIPT"
 [ "$seconds" -le "$MAX_SECONDS" ] || exit "$TOO_LONG"
-opusdec --quiet --rate 16000 "$work/voice.oga" "$work/voice.wav" 2>/dev/null || decoder_failed $?
+# --force-stereo: every stream decodes to two channels, a multichannel one (up to 255 channels) too, so the WAV of
+# MAX_SECONDS fits LimitFSIZE (agent_guest.transcribe.FILE_SIZE_MAX).
+opusdec --quiet --force-stereo --rate 16000 "$work/voice.oga" "$work/voice.wav" 2>/dev/null || decoder_failed $?
 # The decoded length again: the granule position is the sender's word; LimitFSIZE bounds the WAV meanwhile.
 seconds=$(python3 -I -c 'import sys, wave; w = wave.open(sys.argv[1]); print(w.getnframes() // w.getframerate())' \
   "$work/voice.wav" 2>/dev/null) || failed $?

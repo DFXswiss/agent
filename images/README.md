@@ -73,7 +73,8 @@ The hosted orchestrator's guest transcribes a voice message of a linked Telegram
 - `opusdec` of the Ubuntu package `opus-tools` (BSD), for the OGG/Opus audio;
 - `/usr/local/lib/agent-transcribe/transcribe.sh` (from `files/`, 0755): reads the length from the Ogg data with
   `/opt/agent-guest/agent_guest/ogg.py`, refuses more than 10 minutes (exit 3, its only use of that code), decodes to
-  16 kHz WAV, checks the length again and prints the transcript.
+  16 kHz WAV of two channels (`opusdec --force-stereo`, also for a multichannel stream), checks the length again and
+  prints the transcript.
 
 `install.sh` fails the build when `whisper-cli --help` does not run or `opusdec` is missing. Measured with this step in a
 clean `ubuntu:24.04` on aarch64: the image grows by 492.2 MB - the model 487.6 MB, the engine 2.8 MB, `opus-tools` and

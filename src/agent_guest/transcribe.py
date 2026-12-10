@@ -5,7 +5,8 @@ The engine is whisper.cpp (MIT) with the multilingual Whisper model `small` (MIT
 `images/provision/install.sh` into `ENGINE_DIR`; `images/files/usr/local/lib/agent-transcribe/transcribe.sh` reads the
 length from the Ogg data (`agent_guest.ogg`, `OGG_READER`: the valid last page) and refuses audio longer than
 `MAX_SECONDS` before anything is decoded (exit `EXIT_TOO_LONG`), decodes it with `opusdec` (opus-tools, BSD) to 16 kHz
-WAV, checks the decoded length again and prints the transcript. Nothing of it reaches a network, a third party or a log.
+WAV of two channels (`--force-stereo`, also for a multichannel stream), checks the decoded length again and prints the
+transcript. Nothing of it reaches a network, a third party or a log.
 
 `LinuxTranscriber.transcribe(audio)` runs that script as a transient systemd unit with its own dynamic user (never
 root, never `agent-orch`, whose state directory holds the agent's keys), no network and no socket family at all, a
@@ -117,10 +118,11 @@ TASKS_MAX = 64
 """The unit's processes and threads: the script, the decoder and the engine's `THREADS` with its helpers."""
 FILE_SIZE_MAX = 40 * 1024 * 1024
 """The largest file the unit writes (`LimitFSIZE`): the audio (at most `MAX_AUDIO_BYTES`) and its decoded WAV (16 kHz,
-16 bit, up to two channels - `opusdec` keeps a stereo voice message stereo: 44 + 600 * 16000 * 2 * 2 bytes, 38.4 MB,
-for `MAX_SECONDS`). A sender whose Ogg data claims a shorter length than it holds cannot fill the unit's `TMP_DIR`: the
-decoder is stopped at this size (`SIGXFSZ`), which the script answers as too long (`EXIT_TOO_LONG`): only audio
-longer than `MAX_SECONDS` decodes that large."""
+16 bit, two channels - the script decodes with `opusdec --force-stereo`, so a mono stream becomes two channels and a
+multichannel one is mixed down to two: 44 + 600 * 16000 * 2 * 2 bytes, 38.4 MB, for `MAX_SECONDS`). A sender whose Ogg
+data claims a shorter length than it holds cannot fill the unit's `TMP_DIR`: the decoder is stopped at this size
+(`SIGXFSZ`), which the script answers as too long (`EXIT_TOO_LONG`): only audio longer than `MAX_SECONDS` decodes that
+large."""
 TMP_DIR = "/dev/shm"
 """The script's work directory (`TMPDIR`): a file system in RAM of the unit's own (`TemporaryFileSystem` over the
 private `/dev` of `PrivateDevices`). Not `/tmp`: `DynamicUser` always gives the unit a private `/tmp` on the disk,
@@ -166,12 +168,22 @@ NOISE = frozenset(
     }
 )  # fmt: skip
 """The words of the lines whisper.cpp writes for audio without speech, in English, German and some other languages
-the model writes: a line in brackets or parentheses with one of them among its words - in any case, also with an
-underscore or more words (`[BLANK_AUDIO]`, `[Music]`, `[MUSIC PLAYING]`, `(upbeat music)`, `[Musik]`, `(Stille)`) - and
-a line of music signs only (`MUSIC_SIGNS`) are left out (`NOISE_LINE`, `_noise`); a bracketed line without such a word
-(`(laughs)`) stays."""
-NOISE_LINE = re.compile(r"[\[(]([^\[\]()]*)[\])]")
-"""A line that is one text in brackets or parentheses (`NOISE`)."""
+the model writes: a line in brackets, parentheses or asterisks with one of them among its words - in any case, also
+with an underscore or more words (`[BLANK_AUDIO]`, `[Music]`, `[MUSIC PLAYING]`, `(upbeat music)`, `[Musik]`, `*Musik*`,
+`(Stille)`) -, a line of music signs only (`MUSIC_SIGNS`) and a subtitle credit the model invents (`INVENTED`) are left
+out (`NOISE_LINE`, `_noise`); a bracketed line without such a word (`(laughs)`) stays."""
+NOISE_LINE = re.compile(r"\[([^\[\]()*]*)\]|\(([^\[\]()*]*)\)|\*([^\[\]()*]*)\*")
+"""A line that is one text in brackets, parentheses or asterisks (`NOISE`)."""
+INVENTED = re.compile(
+    r"(?:untertitel (?:der|von) amara\.org-community"
+    r"|untertitel(?:ung)? (?:im auftrag )?des zdf(?: für funk)?,? \d{4}"
+    r"|subtitles by the amara\.org community"
+    r"|sous-titres réalisés par la communauté d'amara\.org)[.!]?"
+)
+"""The subtitle credits of the videos whisper was trained on, which it writes for silence or noise, matched as whole
+lines in any case (`_noise`): no voice message to the orchestrator says them. Only these credits, written out: a line
+that merely names subtitles, a broadcaster or Amara, and a phrase a person may well say ("thanks for watching"),
+stay."""
 NOISE_WORD = re.compile(r"[^\W\d_]+")
 """A word of letters, Unicode letters too (`Geräusch`, `música`); an underscore or a digit ends it."""
 MUSIC_SIGNS = frozenset("♪♫♬♩")
@@ -206,8 +218,10 @@ def clean(raw: bytes) -> str:
 
 def _noise(line: str) -> bool:
     """Whether `line` is one of the engine's lines for audio without speech (`NOISE`)."""
+    if INVENTED.fullmatch(" ".join(line.casefold().split())):
+        return True
     found = NOISE_LINE.fullmatch(line)
-    inner = line if found is None else found.group(1)
+    inner = line if found is None else found.group(found.lastindex or 0)
     if inner.strip() and all(char in MUSIC_SIGNS or char.isspace() for char in inner):
         return True
     return found is not None and any(word in NOISE for word in NOISE_WORD.findall(inner.casefold()))

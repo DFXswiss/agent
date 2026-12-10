@@ -232,6 +232,131 @@ def test_the_transcription_engine_is_where_the_guest_runs_it() -> None:
     assert "--autoremove" not in text.replace("`--autoremove`", "")
 
 
+FAKE_DPKG = """#!/bin/bash
+# the fake package database: one installed package per line of $STATE
+[ "$1 $2" = "-W -f=\\${db:Status-Abbrev} \\${Package}\\n" ] || exit 9
+sed 's/^/ii /' "$STATE"
+printf 'rc only-its-configuration\\n'
+"""
+"""`dpkg-query` of the fake package database: every package of `$STATE` installed (`ii`), and one that left only its
+configuration (`rc`), which counts as not installed."""
+FAKE_APT = """#!/bin/bash
+# apt-get -o DPkg::Lock::Timeout=300 install|purge -y -q [--no-install-recommends] <packages>
+shift 2
+action=$1
+shift 3
+[ "$1" != "--no-install-recommends" ] || shift
+echo "$action $*" >>"$CALLS"
+case "$action" in
+install)
+  if [ "$*" = "build-essential cmake" ]; then
+    printf '%s\\n' $ADDS >>"$STATE"
+    [ -z "${CUT:-}" ] || { rm -f "$CUT"; exit 100; }
+  fi
+  printf '%s\\n' "$@" >>"$STATE"
+  ;;
+purge)
+  for package in "$@" $ALSO_PURGED; do
+    [ "$package" = "${KEEPS:-}" ] || sed -i "/^$package\\$/d" "$STATE"
+  done
+  ;;
+esac
+LC_ALL=C sort -u -o "$STATE" "$STATE"
+"""
+"""`apt-get` of the fake package database: the install of the build tools adds `$ADDS` and the two named packages (once
+`$CUT` names a file: only `$ADDS`, then it fails, as an install cut short), a purge removes the packages it names and
+`$ALSO_PURGED` (a purge that takes more), all but `$KEEPS` (a purge that leaves one); each call is written to
+`$CALLS`."""
+BEFORE = ["base-files", "libc6", "python3"]
+"""The packages of the image before the step."""
+BUILD = ["binutils", "cpp", "g++", "gcc", "make"]
+"""What the build tools' install adds besides `build-essential` and `cmake`."""
+
+
+def _purge_step(tmp_path: Path, **env: str) -> tuple[subprocess.CompletedProcess[str], list[str], list[str]]:
+    """Run the step of `install.sh` from its install of the decoder to its last check against the fake package database
+    (`FAKE_DPKG`, `FAKE_APT`; the downloads, the build and `install` are no-ops): its result, the installed packages
+    after it and the purges it asked for."""
+    text = INSTALL.read_text(encoding="utf-8")
+    start = text.index("whisper_version=$(version whisper_cpp)")
+    step = text[start : text.index("/opt/agent-transcribe/whisper-cli --help")]
+    bin_dir, cache = tmp_path / "bin", tmp_path / "cache"
+    bin_dir.mkdir(exist_ok=True)
+    cache.mkdir(exist_ok=True)
+    fakes = {"dpkg-query": FAKE_DPKG, "apt-get": FAKE_APT}
+    fakes.update(dict.fromkeys(("apt-mark", "cmake", "install", "tar"), "#!/bin/bash\nexit 0\n"))
+    for name, body in fakes.items():
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    state = tmp_path / "state"
+    if not state.exists():
+        state.write_text("".join(f"{package}\n" for package in BEFORE))
+    prelude = 'set -euo pipefail\ndie() { echo "$*" >&2; exit 1; }\nlog() { :; }\nversion() { echo "$1"; }\n'
+    prelude += 'fetch() { echo "$CACHE/$3"; }\n'
+    done = subprocess.run(
+        ["bash", "-c", prelude + step],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+        env={
+            "PATH": f"{bin_dir}:/usr/bin:/bin",
+            "CACHE": str(cache),
+            "STATE": str(state),
+            "CALLS": str(tmp_path / "calls"),
+            "ADDS": " ".join(BUILD),
+            **env,
+        },
+    )
+    calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
+    return done, state.read_text(encoding="utf-8").split(), [call for call in calls if call.startswith("purge ")]
+
+
+def test_the_purge_takes_exactly_what_the_build_tools_install_added(tmp_path: Path) -> None:
+    """Against a fake package database: the step purges by name exactly the packages the build tools' install added
+    (not the decoder and `libgomp1`, installed before it, not a package of the image), leaves the image's packages and
+    the decoder, and keeps no list in the cache."""
+    done, after, purges = _purge_step(tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert after == sorted([*BEFORE, "libgomp1", "opus-tools"])
+    assert purges == [f"purge {' '.join(sorted([*BUILD, 'build-essential', 'cmake']))}"]
+    assert list((tmp_path / "cache").iterdir()) == []
+
+
+def test_a_run_cut_short_inside_the_build_tools_install_is_purged_by_the_next_run(tmp_path: Path) -> None:
+    """The first try of the build tools' install is cut short after it added some packages: the list before it stays in
+    the cache, so the next run diffs against it and purges what both tries added."""
+    cut = tmp_path / "cut"
+    cut.write_text("once")
+    first, after_first, _ = _purge_step(tmp_path, CUT=str(cut))
+    assert first.returncode != 0
+    assert set(BUILD) <= set(after_first)
+    assert (tmp_path / "cache" / "whisper-packages-before").read_text(encoding="utf-8").split() == sorted(
+        [*BEFORE, "libgomp1", "opus-tools"]
+    )
+    second, after, _ = _purge_step(tmp_path)
+    assert second.returncode == 0, second.stderr
+    assert after == sorted([*BEFORE, "libgomp1", "opus-tools"])
+
+
+@pytest.mark.parametrize(
+    ("env", "message"),
+    [
+        ({"KEEPS": "make"}, "build packages left in the image: make"),
+        ({"ALSO_PURGED": "python3"}, "packages of the image purged with the build tools: python3"),
+    ],
+    ids=["one_left", "one_taken"],
+)
+def test_the_step_fails_when_the_purge_leaves_one_or_takes_one_of_the_image(
+    tmp_path: Path, env: dict[str, str], message: str
+) -> None:
+    """A purge that leaves a build package, or that takes a package the image had before the build tools' install,
+    fails the build with the package's name."""
+    done, _after, _purges = _purge_step(tmp_path, **env)
+    assert done.returncode == 1
+    assert done.stderr.strip().splitlines()[-1] == message
+
+
 def test_install_never_starts_the_guest_services() -> None:
     # The build VM keeps the full sudo of the Lima user until it is stopped; clones start the services at boot.
     text = INSTALL.read_text(encoding="utf-8")

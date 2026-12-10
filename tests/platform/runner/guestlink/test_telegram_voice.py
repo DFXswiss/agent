@@ -73,6 +73,18 @@ def test_the_body_is_built_in_a_worker_thread(monkeypatch: pytest.MonkeyPatch) -
     assert json.loads(real(b"\xff", PROMPT_ID)) == {"audio": "_w", "prompt_id": PROMPT_ID}
 
 
+@pytest.mark.parametrize("size", range(7))
+def test_the_body_is_the_compact_json_of_the_audio_without_padding(size: int) -> None:
+    """The body built with one copy of the encoding is byte for byte what `json.dumps` with compact separators writes,
+    for every length of the padding (none, one, two signs)."""
+    audio = bytes(range(250, 250 - size, -1))
+    expected = {"audio": base64.urlsafe_b64encode(audio).decode("ascii").rstrip("="), "prompt_id": PROMPT_ID}
+    assert client_module.voice_body(audio, PROMPT_ID) == json.dumps(expected, separators=(",", ":")).encode("ascii")
+    assert client_module.voice_body(audio, 'a"bé') == json.dumps(
+        {**expected, "prompt_id": 'a"bé'}, separators=(",", ":")
+    ).encode("ascii")
+
+
 def test_an_answer_of_another_shape_is_a_protocol_error() -> None:
     with pytest.raises(GuestProtocolError):
         call(lambda request: httpx.Response(200, json={**ANSWER, "scope_seq": "3"}))

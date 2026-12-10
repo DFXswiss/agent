@@ -44,6 +44,7 @@ are put into a URL. The token is only ever sent in the header, never logged and 
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import re
 from collections.abc import AsyncIterable, Awaitable, Callable, Mapping, Sequence
@@ -54,7 +55,6 @@ from typing import Any
 import httpx
 
 from agent_guest import profiler
-from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.guestlink.errors import GuestProtocolError, GuestRefused, GuestUnauthorized, GuestUnreachable
 from agent_runner.httpshare import guest_transport
 
@@ -490,8 +490,13 @@ class GuestClient:
 
 
 def voice_body(audio: bytes, prompt_id: str) -> bytes:
-    """The JSON body of `orchestrator_telegram_voice`: `{"audio": b64u, "prompt_id"}`."""
-    return json.dumps({"audio": b64u_encode(audio), "prompt_id": prompt_id}, separators=(",", ":")).encode("ascii")
+    """The JSON body of `orchestrator_telegram_voice`: `{"audio": b64u, "prompt_id"}`, the bytes `json.dumps` with
+    compact separators writes. Up to 20 MiB of audio: its base64url encoding is copied once into the body (`join` of a
+    view without the padding), never decoded to text, escaped or encoded again."""
+    encoded = base64.urlsafe_b64encode(audio)
+    unpadded = memoryview(encoded)[: len(encoded) - (-len(audio) % 3)]
+    tail = json.dumps(prompt_id).encode("ascii")
+    return b"".join((b'{"audio":"', unpadded, b'","prompt_id":', tail, b"}"))
 
 
 def _prompt_answer(answer: Mapping[str, Any]) -> dict[str, Any]:

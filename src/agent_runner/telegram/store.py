@@ -311,10 +311,12 @@ async def mark(
     event_id: str | None = None,
     unknown: bool = False,
     owed: str | None = None,
+    count: bool = True,
 ) -> None:
-    """Set an update's state; `held` counts one more attempt; `unknown` once set stays set (a later outcome never
-    makes a hand-over with an unknown outcome a known one); `owed` once set stays set (the owed text of a `/start` is
-    what happened when it was kept, never what the record says later)."""
+    """Set an update's state; `held` counts one more attempt (not with `count` false: the pass was counted before, by
+    `count_pass`); `unknown` once set stays set (a later outcome never makes a hand-over with an unknown outcome a known
+    one); `owed` once set stays set (the owed text of a `/start` is what happened when it was kept, never what the
+    record says later)."""
     await conn.execute(
         "INSERT INTO runner.telegram_update (owner_id, update_id, state, attempts, event_id, unknown, owed)"
         " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (owner_id, update_id) DO UPDATE SET state = EXCLUDED.state,"
@@ -322,7 +324,19 @@ async def mark(
         " event_id = COALESCE(EXCLUDED.event_id, runner.telegram_update.event_id),"
         " unknown = runner.telegram_update.unknown OR EXCLUDED.unknown,"
         " owed = COALESCE(runner.telegram_update.owed, EXCLUDED.owed), updated_at = now()",
-        (owner, update_id, state, 1 if state == HELD else 0, event_id, unknown, owed),
+        (owner, update_id, state, 1 if state == HELD and count else 0, event_id, unknown, owed),
+    )
+
+
+async def count_pass(conn: AsyncConnection[Any], owner: str, update_id: int) -> None:
+    """Count one more attempt of an update before its work starts, its state as it is (`held` for an update not seen
+    before): a pass that never ends - the daemon stops or crashes during a voice message's download or hand-over - is
+    counted all the same, so the stored passes bound the repeats of a crash loop too."""
+    await conn.execute(
+        "INSERT INTO runner.telegram_update (owner_id, update_id, state, attempts) VALUES (%s, %s, %s, 1)"
+        " ON CONFLICT (owner_id, update_id) DO UPDATE SET attempts = runner.telegram_update.attempts + 1,"
+        " updated_at = now()",
+        (owner, update_id, HELD),
     )
 
 

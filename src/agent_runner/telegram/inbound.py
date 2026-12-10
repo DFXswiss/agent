@@ -67,8 +67,10 @@ offers it again):
   the text that the voice message could not be fetched from Telegram (`texts.NOT_FETCHED`: Telegram will not give this
   file - an unknown or expired `file_id`, a path it no longer serves -, and the person can only send it again), a `401`
   raises `Revoked`, every other failure keeps the update (nothing was handed over) - one that did not reach Telegram
-  or ran out of time (`UNREACHABLE`) is not downloaded again before `VOICE_HOLD_S`, still bounded by `MAX_HOLDS`. The
-  guest
+  or ran out of time (`UNREACHABLE`) is not downloaded again before `VOICE_HOLD_S` -, bounded by `MAX_HOLDS`: a
+  download that failed in the last of them gets `texts.NOT_FETCHED`. Each pass that downloads is counted in the stored
+  `attempts` before the download starts (`_count_pass`), so a daemon that crashes during the download or hand-over (a
+  crash loop) still runs into the bounds below. The guest
   transcribes it and its tool signs the transcript as the prompt; the guest's `request_invalid` with the cause
   `untranscribable` or `voice_too_long` (the decoded audio is longer than the bound) gets that fixed text - nothing was
   sent; its `unavailable` with the cause `transcriber_unavailable` (the transcription's call failed, the audio was not
@@ -211,7 +213,8 @@ of `bridge.HOLD_S` (5 s each, 300 s) would end it after about half of that -, bu
 MAX_VOICE_HOLDS = MAX_HOLDS + math.ceil(VOICE_HOLD_MAX_S / VOICE_HOLD_S)
 """The most passes of an update in all (its stored `attempts`) before a voice hold settles it whatever its budget in
 memory says: the budget of `VOICE_HOLD_MAX_S` lives in the daemon's memory and starts anew after a restart, the stored
-passes do not, so a restart never makes the hold endless."""
+passes do not, so a restart never makes the hold endless - nor a crash in each pass, which is counted before its
+download (`_count_pass`)."""
 TRANSCRIBER_BUSY = "transcriber_busy"
 """`detail.cause` of the guest's `409 state_conflict` while it transcribes another voice message (one at a time):
 nothing was sent for this one, so it is held as for `VOICE_IN_PROGRESS` but without an unknown outcome."""
@@ -357,6 +360,9 @@ class _Item:
     epoch: int = 0
     """The owner's epoch when the update's handling began (`_epochs`): what it keeps in memory afterwards (a voice
     wait, an album answered) is kept only while the owner's epoch is still this one (`_current`)."""
+    counted: bool = False
+    """Whether this pass was counted in the stored `attempts` before its work started (`_count_pass`, before a voice
+    message's download and hand-over): a hold after it (`_keep`) counts no second attempt."""
 
     @property
     def owner(self) -> str:
@@ -679,12 +685,13 @@ async def _resume(item: _Item, deliverer: Deliverer) -> None:
 async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> bool:
     """Store `delivering`, then let the guest sign the text as a prompt of its own task (module docstring); a voice
     message is downloaded first and handed over for its transcription - not before the `_VoiceWait.next_at` of a former
-    hand-over the guest still transcribes (kept without a download meanwhile)."""
+    hand-over the guest still transcribes (kept without a download meanwhile), and only once this pass is counted in
+    the stored `attempts` (`_count_pass`)."""
     voice = item.verdict.voice
     audio = b""
     waiting = _voice_waits(item.context).get(_voice_key(item))
     if voice is not None:
-        fetched = await _voice_audio(item, voice, waiting)
+        item, fetched = await _voice_audio(item, voice, waiting)
         if isinstance(fetched, bool):
             return fetched
         audio = fetched
@@ -712,26 +719,29 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
     return True
 
 
-async def _voice_audio(item: _Item, voice: media.Voice, waiting: _VoiceWait | None) -> bytes | bool:
-    """The audio for a hand-over of a voice message (`_audio`), or the update's outcome: kept without a download while
-    its wait lasts (`_VoiceWait.next_at`: a hold after a hand-over, or after a download that did not reach Telegram or
-    ran out of time). A downloaded voice message is
-    handed over anew, so its wait is dropped here; `_voice_busy` puts it back, with its first budget, if that former
-    hand-over still runs. (A wait that owes a text never gets here: `_act` sends that text first.)"""
+async def _voice_audio(item: _Item, voice: media.Voice, waiting: _VoiceWait | None) -> tuple[_Item, bytes | bool]:
+    """The item of this pass and the audio for a hand-over of a voice message (`_audio`), or the update's outcome: kept
+    without a download while its wait lasts (`_VoiceWait.next_at`: a hold after a hand-over, or after a download that
+    did not reach Telegram or ran out of time); else the pass is counted before the download (`_count_pass`, the item
+    returned says so). A downloaded voice message is handed over anew, so its wait is dropped here; `_voice_busy` puts
+    it back, with its first budget, if that former hand-over still runs. (A wait that owes a text never gets here:
+    `_voice_prompt` sends that text first.)"""
     if waiting is not None and item.context.host.clock() < waiting.next_at:
-        return await _keep(item, unknown=waiting.unknown)
+        return item, await _keep(item, unknown=waiting.unknown)
+    item = await _count_pass(item)
     fetched = await _audio(item, voice)
     if not isinstance(fetched, bool):
         _voice_waits(item.context).pop(_voice_key(item), None)
-    return fetched
+    return item, fetched
 
 
 async def _audio(item: _Item, voice: media.Voice) -> bytes | bool:
     """The audio of a voice message (`media.fetch`), or the outcome of the update when it cannot be had (module
     docstring): nothing was handed over for this attempt, so a failure keeps the update without an unknown outcome -
     one that did not reach Telegram or ran out of time (`unreachable`, which may have taken the download's whole
-    `DOWNLOAD_MAX_S`) not downloaded again before `VOICE_HOLD_S` (`_hold_voice`), still bounded by `MAX_HOLDS`. A fixed
-    text kept for the bot's pause is owed (`_voice_text`): no new download for it."""
+    `DOWNLOAD_MAX_S`) not downloaded again before `VOICE_HOLD_S` (`_hold_voice`), still bounded by `MAX_HOLDS`, after
+    which a download that failed in the last pass (a server error, a `429`, `unreachable`) gets `texts.NOT_FETCHED`. A
+    fixed text kept for the bot's pause is owed (`_voice_text`): no new download for it."""
     try:
         return await media.fetch(item.client, voice)
     except FileTooLarge:
@@ -746,7 +756,7 @@ async def _audio(item: _Item, voice: media.Voice) -> bytes | bool:
         if error.kind == "bad_request" or error.status == NOT_FOUND:
             too_big = TOO_BIG in (error.description or "").lower()
             return await _voice_text(item, texts.FILE_TOO_LARGE if too_big else texts.NOT_FETCHED)
-        return await _hold_voice(item, spaced=error.kind == UNREACHABLE)
+        return await _hold_voice(item, spaced=error.kind == UNREACHABLE, final=texts.NOT_FETCHED)
 
 
 async def _voice_busy(item: _Item, former: _VoiceWait | None, *, unknown: bool) -> bool:
@@ -789,15 +799,19 @@ async def _voice_text(item: _Item, text: str, *, unknown: bool = False) -> bool:
     return settled
 
 
-async def _hold_voice(item: _Item, *, unknown: bool = False, spaced: bool = False) -> bool:
-    """`_hold` for a voice message after its download or hand-over: after `MAX_HOLDS` passes its fixed text goes as
-    `_voice_text` (owed when kept for the bot's pause); before that it is kept, and with `spaced` neither downloaded
-    nor handed over again before `VOICE_HOLD_S` (a wait without a budget, `voice_wait`). A wait with a budget that is
-    there already (`_voice_busy`: a download that failed while a former hand-over may still run) keeps its budget and
-    its unknown outcome; only its next pass moves, so a failed download never starts the budget anew."""
+async def _hold_voice(
+    item: _Item, *, unknown: bool = False, spaced: bool = False, final: str = texts.NOT_DELIVERED
+) -> bool:
+    """`_hold` for a voice message after its download or hand-over: after `MAX_HOLDS` passes its fixed text `final` -
+    "not delivered", or `texts.NOT_FETCHED` when the download failed in the last pass (`_audio`) - goes as `_voice_text`
+    ("may not have arrived" after an unknown outcome; owed when kept for the bot's pause); before that it is kept, and
+    with `spaced` neither downloaded nor handed over again before `VOICE_HOLD_S` (a wait without a budget,
+    `voice_wait`). A wait with a budget that is there already (`_voice_busy`: a download that failed while a former
+    hand-over may still run) keeps its budget and its unknown outcome; only its next pass moves, so a failed download
+    never starts the budget anew."""
     unknown = unknown or item.unknown
     if item.attempts + 1 >= MAX_HOLDS:
-        return await _voice_text(item, texts.NOT_DELIVERED, unknown=unknown)
+        return await _voice_text(item, final, unknown=unknown)
     if spaced:
         now = item.context.host.clock()
         existing = _voice_waits(item.context).get(_voice_key(item))
@@ -861,11 +875,23 @@ async def _hold(item: _Item, *, unknown: bool = False) -> bool:
 
 
 async def _keep(item: _Item, *, unknown: bool = False, owed: str | None = None) -> bool:
-    """Keep the update `held` for a later pass: one more attempt, and `unknown` and `owed` once set stay set
-    (`store.mark`); False (the poller offers it again)."""
+    """Keep the update `held` for a later pass: one more attempt (none when the pass was counted before its work,
+    `_Item.counted`), and `unknown` and `owed` once set stay set (`store.mark`); False (the poller offers it again)."""
     async with session(item.context.pool) as conn:
-        await store.mark(conn, item.owner, item.update_id, store.HELD, unknown=unknown, owed=owed)
+        await store.mark(
+            conn, item.owner, item.update_id, store.HELD, unknown=unknown, owed=owed, count=not item.counted
+        )
     return False
+
+
+async def _count_pass(item: _Item) -> _Item:
+    """Count this pass in the update's stored `attempts` before a voice message's download and hand-over start
+    (`store.count_pass`): a daemon that stops or crashes during them - a crash loop - still counts each pass, so
+    `MAX_HOLDS` and `MAX_VOICE_HOLDS` bound the repeats as for a pass that ends; the hold after it counts nothing
+    more."""
+    async with session(item.context.pool) as conn:
+        await store.count_pass(conn, item.owner, item.update_id)
+    return replace(item, counted=True)
 
 
 async def _once_per_album(item: _Item, text: str) -> bool:
@@ -934,7 +960,8 @@ async def _voice_prompt(item: _Item, voice: media.Voice) -> bool:
     fixed text was kept for the bot's pause only that text (`_VoiceWait.owed`), without a new download or hand-over.
     Without a wait in memory - after a restart, which forgets the waits and an owed text - an update whose stored
     passes reached `MAX_VOICE_HOLDS` is settled with "not delivered" ("may not have arrived" after an unknown outcome)
-    without a download: the stored passes bound the repeats across restarts."""
+    without a download: the stored passes bound the repeats across restarts, also of a daemon that crashes in each
+    pass during the download or the hand-over (`_count_pass` counts the pass before them)."""
     early = media.too_long_or_large(voice)
     if early is not None:
         return await _final(item, early)

@@ -85,7 +85,7 @@ def test_a_voice_message_is_downloaded_and_handed_over_for_its_transcription(
         assert delivery.env.voices == [(MAIN, AUDIO)]
         assert delivery.env.handed == []
         assert rig.bot.sent == []
-        assert (await updates(rig))[1] == (store.ACCEPTED, 0, EVENT)
+        assert (await updates(rig))[1] == (store.ACCEPTED, 1, EVENT)  # the pass, counted before its download
         assert [call for call in rig.bot.calls if call in ("getFile", "download")] == ["getFile", "download"]
         assert "not the prompt" not in rig.env.log()
 
@@ -288,7 +288,7 @@ def test_a_voice_message_telegram_will_not_give_gets_its_text(
         assert await poll(rig) == 0.0
         assert rig.bot.sent == [(CHAT, text)]
         assert delivery.env.voices == []
-        assert (await updates(rig))[1] == (store.ANSWERED, 0, None)
+        assert (await updates(rig))[1] == (store.ANSWERED, 1, None)  # the pass, counted before its download
 
     run(store_dsn, monkeypatch, body)
 
@@ -704,6 +704,56 @@ def test_a_restart_does_not_make_the_voice_hold_endless(store_dsn: str, monkeypa
     run(store_dsn, monkeypatch, body)
 
 
+class Crash(BaseException):
+    """The daemon ends in the middle of a pass (a crash, a kill): nothing after it runs, no hold is stored."""
+
+
+@pytest.mark.parametrize("where", ["download", "hand_over"])
+def test_a_crash_loop_during_a_voice_message_runs_into_its_stored_passes(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    """Each pass that downloads is counted before the download starts (`_count_pass`): a daemon that crashes in every
+    pass - during the download, or during the hand-over (the update is then found `delivering`: its outcome is
+    unknown) - and starts again without its waits settles the voice message after `MAX_VOICE_HOLDS` passes all the
+    same, the last one without a download: "not delivered", or "may not have arrived" after a crash during a
+    hand-over."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        fetched: list[str] = []
+        real = media.fetch
+
+        async def fetch(found_client: client.TelegramClient, found: Voice) -> bytes:
+            fetched.append(found.file_id)
+            if where == "download":
+                raise Crash
+            return await real(found_client, found)
+
+        monkeypatch.setattr(media, "fetch", fetch)
+        if where == "hand_over":
+            delivery.env.failures = [Crash() for _ in range(inbound.MAX_VOICE_HOLDS)]
+        rig.bot.updates = [voice(1)]
+        crashes = 0
+        for _ in range(inbound.MAX_VOICE_HOLDS + 5):
+            try:
+                await poll(rig)
+            except Crash:
+                crashes += 1
+                inbound._voice_waits(rig.context).clear()  # the restart after the crash
+                continue
+            break
+        assert len(fetched) == crashes == inbound.MAX_VOICE_HOLDS - 1  # the last pass downloads nothing
+        unknown = where == "hand_over"
+        assert len(delivery.env.voices) == (crashes if unknown else 0)
+        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED if unknown else texts.NOT_DELIVERED)]
+        found = await rig.rows("SELECT state, attempts FROM runner.telegram_update WHERE update_id = 1")
+        assert found == [(store.UNCERTAIN if unknown else store.ANSWERED, crashes)]
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_the_stored_passes_end_a_voice_hold_whose_budget_is_still_in_memory(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1085,7 +1135,7 @@ def test_a_restart_forgets_an_owed_text_and_hands_the_voice_message_over_again(
         assert await poll(rig) == 0.0
         assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (2, 2)
         assert rig.bot.sent == [(CHAT, texts.UNTRANSCRIBABLE)]
-        assert (await updates(rig))[1][:2] == (store.ANSWERED, 1)
+        assert (await updates(rig))[1][:2] == (store.ANSWERED, 2)  # each pass that downloaded counted once
 
     run(store_dsn, monkeypatch, body)
 
@@ -1152,9 +1202,9 @@ def test_an_owed_text_of_a_former_bot_goes_with_the_owners_next_update(
 def test_a_text_after_a_download_kept_for_the_pause_is_owed_without_a_new_download(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, scripted: dict[str, list[Any]]
 ) -> None:
-    """A fixed text after a download - `NOT_FETCHED`, or "not delivered" once a download failed for `MAX_HOLDS` passes
-    - that Telegram refuses for the bot's pause is owed as well: the pass after the pause asks Telegram for nothing but
-    the text."""
+    """A fixed text after a download - `NOT_FETCHED` at once for a `404`, and after `MAX_HOLDS` passes whose downloads
+    failed with a server error - that Telegram refuses for the bot's pause is owed as well: the pass after the pause
+    asks Telegram for nothing but the text."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
@@ -1173,8 +1223,7 @@ def test_a_text_after_a_download_kept_for_the_pause_is_owed_without_a_new_downlo
         rig.env.clock.now += 3
         assert await poll(rig) == 0.0
         assert (rig.bot.calls.count("getFile"), rig.bot.calls.count("download")) == asked
-        assert rig.bot.sent == [(CHAT, owed.owed)]
-        assert owed.owed in (texts.NOT_FETCHED, texts.NOT_DELIVERED)
+        assert rig.bot.sent == [(CHAT, owed.owed)] == [(CHAT, texts.NOT_FETCHED)]
 
     run(store_dsn, monkeypatch, body)
 

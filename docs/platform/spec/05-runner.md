@@ -3844,8 +3844,10 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      "file is too big") gets "too large", any other `400` and a `404` of `getFile` or the download (also a `2xx` with `ok: false` and such an `error_code`, and a `getFile` answer without a usable `file_path`) the text that the voice message
      could not be fetched from Telegram and should be sent again (`texts.NOT_FETCHED`), a `401` stops the bridge
      (`token_revoked`), every other failure of the download keeps the update without an unknown outcome - one that did
-     not reach Telegram or ran out of time (`unreachable`) is not downloaded again before `inbound.VOICE_HOLD_S`, still
-     within `MAX_HOLDS`. The guest's
+     not reach Telegram or ran out of time (`unreachable`) is not downloaded again before `inbound.VOICE_HOLD_S` -,
+     within `MAX_HOLDS`, after which a download that failed in the last pass gets `texts.NOT_FETCHED`. Each pass that
+     downloads is counted in the update's stored `attempts` before the download starts (`inbound._count_pass`), so a
+     daemon that crashes during the download or the hand-over (a crash loop) still runs into these bounds. The guest's
      `request_invalid` with the cause `untranscribable` or `voice_too_long` gets that fixed text (nothing was sent);
      `unavailable` with the cause `transcriber_unavailable` (the transcription's call failed; nothing was sent, nothing
      judged) keeps the update without an unknown outcome, for a later hand-over until `MAX_HOLDS`; this hold, a refusal
@@ -3872,7 +3874,9 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      identity is refused (`invalid`) before any of its body is read, and the body of a refusal is read as it arrives,
      never decoded, up to `client.MAX_BODY_BYTES` at most (every request of the client asks for the bytes as stored).
      Every update that follows a voice message of a batch - a text as well - is handled only after the hub took the
-     poller's status again (`bridge.serving`): that hand-over can take minutes. Every
+     poller's status again (`bridge.serving`): a voice message holds the batch behind it for up to 790 s in the worst
+     case - `getFile` (`TelegramOptions.timeout`, 30 s as a whole), the download (`client.DOWNLOAD_MAX_S`, 180 s) and the
+     hand-over (`guestlink.client.VOICE_TIMEOUT_S`, 580 s). Every
      other answer is that of a text. A document, a photo or an audio file of a linked account gets the fixed text that
      files are not accepted yet (the sealed upload waits for the owner's decision D-835-2), once per album
      (`media_group_id`; the albums answered live in the daemon's memory, at most `inbound.ALBUMS_MAX`). A sticker,

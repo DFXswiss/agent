@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator
 import httpx
 import pytest
 
+from agent_runner.guestlink.client import VOICE_TIMEOUT_S
 from agent_runner.telegram import client as client_module
 from agent_runner.telegram.client import (
     API_URL,
@@ -167,6 +168,35 @@ def test_a_download_past_its_total_bound_is_unreachable(monkeypatch: pytest.Monk
     error = failure(Telegram(httpx.Response(200, content=stalled())), lambda client: client.download(PATH))
     assert error.kind == "unreachable"
     assert_clean(error)
+
+
+def test_a_get_file_past_its_total_bound_is_unreachable() -> None:
+    """`getFile` is bounded as a whole by the options' `timeout` (here 0.05 s), not only per read: an answer whose
+    second chunk never comes is `unreachable`, without the URL - so a voice message holds the poller at most for
+    `getFile`, `DOWNLOAD_MAX_S` and the guest link's voice timeout."""
+
+    async def stalled() -> AsyncIterator[bytes]:
+        yield b'{"ok": true, '
+        await asyncio.Event().wait()  # never set
+        yield b'"result": {}}'
+
+    async def body() -> None:
+        telegram = Telegram(httpx.Response(200, content=stalled()))
+        options = TelegramOptions(transport=httpx.MockTransport(telegram), timeout=0.05)
+        async with TelegramClient(TOKEN, options) as client:
+            with pytest.raises(TelegramError) as caught:
+                await client.get_file("f1")
+        assert caught.value.kind == "unreachable"
+        assert_clean(caught.value)
+
+    asyncio.run(body())
+
+
+def test_a_voice_message_holds_the_poller_at_most_790_s() -> None:
+    """The worst case the docs name (05-runner section 17.8, ADR-835 section 4): `getFile`, the download and the
+    hand-over, each bounded as a whole."""
+    assert (TelegramOptions().timeout, DOWNLOAD_MAX_S, VOICE_TIMEOUT_S) == (30, 180, 580)
+    assert TelegramOptions().timeout + DOWNLOAD_MAX_S + VOICE_TIMEOUT_S == 790
 
 
 @pytest.mark.timing
