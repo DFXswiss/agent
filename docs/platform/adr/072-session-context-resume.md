@@ -6,7 +6,7 @@ Amended by [ADR-776](776-a-closed-task-leaves-nothing-on-the-runner.md) (2026-12
 
 - [KONZEPT](../KONZEPT.md): [Idee 39](../KONZEPT.md#k-idee-39), [Idee 40](../KONZEPT.md#k-idee-40), [Idee 43](../KONZEPT.md#k-idee-43), [Idee 44](../KONZEPT.md#k-idee-44), [§16](../KONZEPT.md#k-16)
 - Deviates from DESIGN.md: no
-- Summary: The original session continues: encrypted context checkpoints of transcript and workspace at the hub (zero-knowledge, chunked, quotas), restore with `claude --resume` of the same conversation on any VM or device (on another device only for a final checkpoint within the limit: a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is lost, or, without one, by the reported emergency path), the fresh session only as a reported emergency path, PR → task as an opaque tag
+- Summary: The original session continues: encrypted context checkpoints of transcript and workspace at the hub (zero-knowledge, chunked, quotas), restore with `claude --resume` of the same conversation on any VM or device (on another device from the final checkpoint only when it is within the limit: a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is lost, or, without one, by the reported emergency path), the fresh session only as a reported emergency path, PR → task as an opaque tag
 
 ## Context
 - [Idea 40](../KONZEPT.md#k-idee-40): on a later change request the platform finds the earlier task/session and restores
@@ -262,7 +262,8 @@ entries) against a conversation of 21 MB.
    `history_bytes`.
 3. A stage still accepts the file history in an older archive, and a restore from such a checkpoint puts it back as
    before. A session restored from a newer checkpoint has no file history of its earlier turns: Claude Code's rewind
-   of files reaches back only to the restore; the conversation, its tool results, todos and the workspace are complete.
+   of files reaches back only to the restore; the conversation, its tool results, todos and the workspace are complete,
+   except the bundles of `github.bundle`, which the restore names to fetch again (ADR-111 addendum 2026-12-08, point C).
 4. Nothing stored is changed or deleted: checkpoints already at the hub keep their file history until a newer
    checkpoint of their task replaces them under the rules of §6 that apply today.
 
@@ -277,7 +278,7 @@ compacted transcripts resume across VMs. Damaged lines are never reported. Detai
 
 ## Consequences
 - Idea 40/43.4/39/§16 hold after stop, failure, VM deletion, more than seven days and on another VM or device (on
-  another device only for a final checkpoint within the limit: a final checkpoint above
+  another device from the final checkpoint only when it is within the limit: a final checkpoint above
   `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old
   device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is
   lost, or, without one, by the reported emergency path), and after close within `AGENT_HUB_CONTEXT_CLOSED_DAYS`

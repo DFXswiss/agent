@@ -39,6 +39,7 @@ in the hub process), `SIGNING_KEY` (Ed25519 seed hex), `HUB_KEY_ID`, `PLATFORM_R
 (empty = unlimited), `MODEL_CATALOG` (path of the model catalog file, same format as the runner's, source of `/v1/config.models`),
 `CONTEXT_MAX_OBJECT_BYTES` (32 MiB per context checkpoint since the ADR-111 addendum of 2026-12-08, 8 GiB before; checkpoints only), `LOG_MAX_OBJECT_BYTES` (8 GiB per log, the former shared object limit, so logs are unchanged; 1 to 2^53−1 bytes, ADR-111 addendum 2026-12-08), `CONTEXT_KEEP` (1 complete checkpoint per task since HOT-37, 1–1000), `CONTEXT_CLOSED_DAYS` (days after the close at which a task's checkpoints and logs go: 30, 1–3650),
 `TEXTFILE_DIR` (absolute path of the node_exporter textfile directory for `agent_hub.prom`; unset: no file; ADR-111 §4),
+`DATA_VOLUME_DIR` (absolute path of an existing directory on the database's file system; unset: its size and free space are not measured; ADR-111 addendum 2026-12-07),
 `CONTEXT_ORG_BYTES` (200 GiB of checkpoints per organisation; all three ADR-072 §6, 1 to 2^53−1 bytes). `HUB_KEY_ID` MUST match `[a-z0-9-]{1,64}` (required by the reused `HubSigner`). Tests: `AGENT_HUB_TEST_POSTGRES`.
 `TRUSTED_PROXIES` (comma-separated addresses or networks; empty = none) and `FORWARDED_HEADER` (`x-forwarded-for`
 default, or `forwarded`; refused without trusted proxies): behind a trusted reverse proxy the source address of the
