@@ -9,6 +9,7 @@ none of the guest's files that every account may read.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import resource
@@ -117,25 +118,35 @@ VIEW = (
     f' [ -e {Path(transcribe.ROOT_DIR).parent} ] && echo "run the guest\'s" || echo "run its own";'
     " for path in /tmp /var/tmp; do"
     '   (echo x >"$path/written") 2>/dev/null && echo "$path writable" || echo "$path read-only";'
-    '   grep -q " $path/systemd-private-[^ ]*/tmp $path " /proc/self/mountinfo && echo "$path its own"'
-    ' || echo "$path the guest\'s"; done'
+    '   if [ -e "$path" ]; then echo "$path $(findmnt -no FSTYPE,OPTIONS -T "$path")"; else echo "$path absent"; fi;'
+    " done"
 )
 """Reports from inside the unit what it sees of the file system: the entries of its root and of `/usr`, whether it can
 read the guest's files that every account may read (`GUEST_FILES` and `SECRET`, a world-readable file of the test),
 whether it can write its root, `/etc`, `/var` and the bound system (`READ_ONLY`), the file system and mode of its
 `/run` (`PRIVATE_RUN`), whether it can write a file `MARK` there and whether that `/run` holds the guest's
-(`ROOT_DIR`'s parent is in the guest's `/run`), and whether its `/tmp` and `/var/tmp` are writable and its own
-(`PrivateTmp`: a `systemd-private-*` directory of the guest's own `/tmp` or `/var/tmp`)."""
+(`ROOT_DIR`'s parent is in the guest's `/run`), and whether it can write its `/tmp` and `/var/tmp`, with the file system
+and mount options of each or `absent` (`InaccessiblePaths` over the `PrivateTmp` that `DynamicUser` forces: on systemd
+255 no private directory on the guest's disk is mounted; the path is not there in a fresh root, and where a mount point
+of it is left in the root, it is an empty, read-only `tmpfs` that runs nothing)."""
+TMP_MOUNT_POINTS = ("var/tmp", "tmp")
+"""The mount points of `/tmp` and `/var/tmp` in the unit's root directory (`ROOT_DIR`), deepest first: a fresh root
+has none (the guest makes it in its `/run` after each boot), a root that a unit of before used with `PrivateTmp` alone
+holds both, as systemd leaves the empty mount points of its mounts there."""
 
 
-def test_the_real_unit_sees_none_of_the_guest_s_files() -> None:
-    """The unit's root is empty but for its API file systems, `/tmp` and the bound paths (`RootDirectory`,
+@pytest.mark.parametrize("mount_points", [False, True], ids=["fresh_root", "left_mount_points"])
+def test_the_real_unit_sees_none_of_the_guest_s_files(mount_points: bool) -> None:
+    """The unit's root is empty but for its API file systems and the bound paths (`RootDirectory`,
     `BindReadOnlyPaths`; systemd leaves the empty mount points of the bound paths in it, names without content): a
     file of the guest that every account may read - `/etc/passwd`, the package list under `/var`, a file of
     `/usr/share`, a world-readable file of the test - cannot be read; the same files outside the unit can be read. The
     unit writes nothing in its root, `/etc`, `/var` or the bound system; what it can write is its own: the `/run` of
     `MountAPIVFS` (`PRIVATE_RUN`), a file system in RAM of mode 1777 without the guest's `/run` in it, whose file does
-    not reach the guest's `/run`, and the `/tmp` and `/var/tmp` of `PrivateTmp`."""
+    not reach the guest's `/run`, besides its work directory. Its `/tmp` and `/var/tmp` (the `PrivateTmp` that
+    `DynamicUser` forces, on the guest's disk without a total size) are made inaccessible (`InaccessiblePaths`), and
+    the unit cannot write either: in a fresh root they are not there (the read-only root lets nothing make them), and
+    where their mount points are left in the root (`TMP_MOUNT_POINTS`) each is a read-only, `noexec` `tmpfs`."""
     TEST_ROOT.mkdir(mode=0o755, parents=True, exist_ok=True)
     TEST_ROOT.chmod(0o755)
     secret = TEST_ROOT / "world-readable.txt"
@@ -143,28 +154,45 @@ def test_the_real_unit_sees_none_of_the_guest_s_files() -> None:
     secret.chmod(0o644)
     mark = f"agent-transcribe-test-{uuid.uuid4().hex}"
     transcribe.empty_root(transcribe.ROOT_DIR)
-    argv = _shell().argv(f"{transcribe.UNIT_PREFIX}view")
-    done = subprocess.run(
-        [*argv[:6], f"--setenv=SECRET={secret}", f"--setenv=MARK={mark}", *argv[6:], "-c", VIEW],
-        capture_output=True, timeout=60, check=False,
-    )  # fmt: skip
+    root = Path(transcribe.ROOT_DIR)
+    try:
+        for name in TMP_MOUNT_POINTS:
+            if mount_points:
+                (root / name).mkdir(mode=0o755, parents=True, exist_ok=True)
+            else:
+                with contextlib.suppress(FileNotFoundError):
+                    (root / name).rmdir()
+        argv = _shell().argv(f"{transcribe.UNIT_PREFIX}view")
+        done = subprocess.run(
+            [*argv[:6], f"--setenv=SECRET={secret}", f"--setenv=MARK={mark}", *argv[6:], "-c", VIEW],
+            capture_output=True, timeout=60, check=False,
+        )  # fmt: skip
+    finally:
+        for name in TMP_MOUNT_POINTS:
+            with contextlib.suppress(FileNotFoundError):
+                (root / name).rmdir()
     assert done.returncode == 0, done.stderr
     lines = done.stdout.decode().splitlines()
     assert set(lines[0].split()[1:]) <= {"root", "bin", "lib", "lib64", "usr", "dev", "proc", "sys", "run", "tmp",
                                          "var", "etc", "opt", "home"}  # fmt: skip
+    assert ("tmp" in lines[0].split()[1:]) is mount_points
     assert set(lines[1].split()[1:]) <= {"bin", "lib", "lib64", "local"}
-    assert lines[2:] == [
+    assert lines[2:-4] == [
         *(f"{path} hidden" for path in GUEST_FILES),
         f"{secret} hidden",
         *(f"{path} read-only" for path in READ_ONLY),
         "run tmpfs 1777",
         "run writable",
         "run its own",
-        "/tmp writable",
-        "/tmp its own",
-        "/var/tmp writable",
-        "/var/tmp its own",
     ]
+    assert lines[-4::2] == ["/tmp read-only", "/var/tmp read-only"]
+    for path, mount in (("/tmp", lines[-3]), ("/var/tmp", lines[-1])):
+        if not mount_points:
+            assert mount == f"{path} absent"
+            continue
+        name, fstype, options = mount.split()
+        assert (name, fstype) == (path, "tmpfs"), mount
+        assert {"ro", "noexec"} <= set(options.split(",")), mount
     assert Path(transcribe.ROOT_DIR).parent.is_dir()  # the guest's `/run` holds it, the unit's does not
     assert not (Path(transcribe.PRIVATE_RUN) / mark).exists()
     outside = subprocess.run(["cat", *GUEST_FILES, str(secret)], capture_output=True, timeout=60, check=False)

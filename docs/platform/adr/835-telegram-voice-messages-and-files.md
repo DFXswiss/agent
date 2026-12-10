@@ -118,12 +118,16 @@ against ADR-538 §4a / P7). The options before the owner:
   model of `install.sh`: the real engine transcribes in that unit, and a Linux test shows from inside the real unit that
   `/etc/passwd`, `/var/lib/dpkg/status`, a file of `/usr/share` and a world-readable test file cannot be read (the unit
   of before read all of them) -, a read-only system in which the unit writes only what is its own and gone with it:
-  the work directory, the `/tmp` and `/var/tmp` of `PrivateTmp` on the disk, and the fresh `/run` that `MountAPIVFS`
-  mounts in its root (`transcribe.PRIVATE_RUN`: a file system in RAM of mode 1777 without a size of its own, private -
-  the guest's `/run` is not in it and nothing written there reaches it -, its pages counted to `MemoryMax`, every file
-  bound by `LimitFSIZE`; the script writes nothing there); a Linux test checks from inside the real unit that this
-  `/run`, `/tmp` and `/var/tmp` are the unit's own and that writes to its root, `/etc`, `/var` and the bound system
-  fail -, the system call set `@system-service` for the
+  the work directory in RAM and the fresh `/run` that `MountAPIVFS` mounts in its root (`transcribe.PRIVATE_RUN`: a
+  file system in RAM of mode 1777 without a size of its own, private - the guest's `/run` is not in it and nothing
+  written there reaches it -, every file bound by `LimitFSIZE`; the script writes nothing there), both counted to
+  `MemoryMax`; the `/tmp` and `/var/tmp` of `PrivateTmp`, which `DynamicUser` forces, lie on the guest's disk without a
+  total size (`LimitFSIZE` bounds each file only), so they are made inaccessible (`InaccessiblePaths=/tmp /var/tmp`;
+  `ReadOnlyPaths` does not do it; measured on systemd 255: no private directory on the disk is mounted, so in the
+  fresh root neither path is there and the read-only root lets nothing make it, and where a mount point of one is left
+  in the root it is an empty, read-only `tmpfs` that runs nothing); a Linux test checks from inside the real unit that
+  this `/run` is the unit's own, that `/tmp` and `/var/tmp` are absent or read-only `tmpfs` in both cases and that
+  writes to them, its root, `/etc`, `/var` and the bound system fail -, the system call set `@system-service` for the
   native architecture only (`SystemCallArchitectures=native`), no capabilities (an empty `CapabilityBoundingSet=`), no
   other process visible (`ProtectProc=invisible`), kernel tunables, modules and logs, the clock, the host name and the
   control groups protected, no namespaces (`RestrictNamespaces=yes`), no realtime scheduling, a locked personality,

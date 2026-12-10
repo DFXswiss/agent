@@ -14,12 +14,13 @@ root, never `agent-orch`, whose state directory holds the agent's keys), no netw
 private work directory in RAM of `TMP_SIZE_MAX` (`TMP_DIR`, `TemporaryFileSystem`), no devices and no shared IPC, an
 empty root of its own (`ROOT_DIR`) in which it sees, read-only, only the system's programs and libraries
 (`SYSTEM_PATHS`), the script, the engine and the Ogg reader (`LinuxTranscriber.visible`) - no other file of the guest,
-also none that every account may read -, a read-only system in which the unit writes only its work directory, its
-own `/run` (`PRIVATE_RUN`) and its own `/tmp` and `/var/tmp` (`PrivateTmp`), all of them private to the unit and gone
-with it, the system call set of a service for the native
-architecture only, no capabilities, no other processes visible, no kernel tunables, modules, logs, clock, host name
-or control groups to change, no namespaces, no realtime scheduling, a locked personality, files only for its own
-user (`UMask=0077`), at most `TASKS_MAX` tasks and files of at most `FILE_SIZE_MAX`, no core dump and no swap
+also none that every account may read -, a read-only system in which the unit writes only its work directory in RAM
+and its own `/run` (`PRIVATE_RUN`), both private to the unit, counted to `MEMORY_MAX` and gone with it (the private
+`/tmp` and `/var/tmp` that `DynamicUser` forces, `PrivateTmp`, are made inaccessible, `InaccessiblePaths`, so the unit
+cannot fill the guest's disk through them: `TMP_DIR`), the system call set of a service for
+the native architecture only, no capabilities, no other processes visible, no kernel tunables, modules, logs, clock,
+host name or control groups to change, no namespaces, no realtime scheduling, a locked personality, files only for
+its own user (`UMask=0077`), at most `TASKS_MAX` tasks and files of at most `FILE_SIZE_MAX`, no core dump and no swap
 (either would put the audio on a disk; with the work directory in RAM the audio and its WAV never reach one),
 `CPU_MAX_PERCENT` and `MEMORY_MAX` (a child the kernel ends for memory fails the script, `EXIT_KILLED`, not the unit:
 `OOMPolicy=continue`; in a VM short of memory the kernel ends the unit's processes before the guest's services and
@@ -158,8 +159,12 @@ large."""
 TMP_DIR = "/dev/shm"
 """The script's work directory (`TMPDIR`): a file system in RAM of the unit's own (`TemporaryFileSystem` over the
 private `/dev` of `PrivateDevices`). Not `/tmp`: `DynamicUser` always gives the unit a private `/tmp` (and `/var/tmp`)
-on the disk, which hides a `TemporaryFileSystem` there (measured on systemd 255); both are the unit's own, writable and
-gone with it, and the script writes neither. Not `PRIVATE_RUN` either: it has no size of its own."""
+on the guest's disk, which hides a `TemporaryFileSystem` there (measured on systemd 255) and has no total size of its
+own (`LimitFSIZE` bounds each file only); so both are made inaccessible (`InaccessiblePaths`; measured on systemd 255:
+no private directory on the disk is mounted, so in the fresh `ROOT_DIR` neither path is there and the read-only root
+lets nothing make it, and where a mount point of one is left in the root it is an empty, read-only `tmpfs` that runs
+nothing; a Linux test checks both) and the script writes neither. Not `PRIVATE_RUN` either: it has no size of its
+own."""
 TMP_SIZE_MAX = FILE_SIZE_MAX + MAX_AUDIO_BYTES + 4 * 1024 * 1024
 """The size of `TMP_DIR`: the WAV of `FILE_SIZE_MAX`, the audio of `MAX_AUDIO_BYTES` and 4 MiB for the transcript. Its
 pages count to the unit's `MEMORY_MAX` and, with no swap, never reach a disk."""
@@ -375,13 +380,13 @@ class LinuxTranscriber:
 
     def visible(self) -> tuple[str, ...]:
         """What the unit sees of the guest's files (`BindReadOnlyPaths`, read-only, in its empty root `root_dir`; beside
-        them only its own API file systems with its own `/run` (`PRIVATE_RUN`), its own `/tmp` and `/var/tmp` and its
-        work directory): `SYSTEM_PATHS`, the script, the engine and the Ogg reader. The script and the Ogg reader are
-        required: without the reader the unit does not start, a failed call (`UNAVAILABLE`, the voice message is handed
-        over again) - bound as optional, the script would run without it and answer its missing reader as audio without
-        a transcript (`EXIT_NO_TRANSCRIPT`), a final verdict on the audio. The engine's directory is optional (`-`): a
-        missing engine is a child that cannot be run, which the script answers as a broken image
-        (`EXIT_UNAVAILABLE`)."""
+        them only its own API file systems with its own `/run` (`PRIVATE_RUN`), its work directory, and no
+        writable `/tmp` or `/var/tmp`, `TMP_DIR`): `SYSTEM_PATHS`, the script, the engine and the Ogg reader. The
+        script and the Ogg reader are required: without the reader the unit does not start, a failed call
+        (`UNAVAILABLE`, the voice message is handed over again) - bound as optional, the script would run without it
+        and answer its missing reader as audio without a transcript (`EXIT_NO_TRANSCRIPT`), a final verdict on the
+        audio. The engine's directory is optional (`-`): a missing engine is a child that cannot be run, which the
+        script answers as a broken image (`EXIT_UNAVAILABLE`)."""
         return (*SYSTEM_PATHS, self.script, f"-{self.engine_dir}", self.ogg_reader)
 
     def argv(self, unit: str) -> list[str]:
@@ -391,6 +396,7 @@ class LinuxTranscriber:
             "PrivateNetwork=yes",
             NO_SOCKETS,
             "PrivateTmp=yes",
+            "InaccessiblePaths=/tmp /var/tmp",
             f"RootDirectory={self.root_dir}",
             "MountAPIVFS=yes",
             f"BindReadOnlyPaths={' '.join(self.visible())}",

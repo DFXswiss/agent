@@ -88,10 +88,12 @@ script uses none, and a Linux test checks that each of its programs resolves wit
 Ogg reader are bound as required: without the reader the unit does not start, a failed call (`transcriber_unavailable`,
 the voice message is handed over again), never the final `untranscribable`.
 
-The unit writes only what is its own and gone with it: its work directory in RAM, the `/tmp` and `/var/tmp` that
-`PrivateTmp` gives it on the disk, and the fresh `/run` that `MountAPIVFS` mounts in its root (a file system in RAM of
-mode 1777 without a size of its own; private - the guest's `/run` is not in it -, its pages counted to the unit's
-`MemoryMax`, every file bound by `LimitFSIZE`). The script writes neither `/tmp`, `/var/tmp` nor `/run`. Its root,
+The unit writes only what is its own and gone with it: its work directory in RAM and the fresh `/run` that
+`MountAPIVFS` mounts in its root (a file system in RAM of mode 1777 without a size of its own; private - the guest's
+`/run` is not in it -, every file bound by `LimitFSIZE`), both counted to the unit's `MemoryMax`. The `/tmp` and
+`/var/tmp` of `PrivateTmp`, which `DynamicUser` forces on the disk without a total size, are made inaccessible
+(`InaccessiblePaths=/tmp /var/tmp`: not there in the unit's fresh root, an empty, read-only `tmpfs` where a mount point
+is left), so the unit cannot fill the guest's disk. The script writes neither `/tmp`, `/var/tmp` nor `/run`. Its root,
 `/etc`, `/var` and the bound system are read-only.
 
 `install.sh` fails the build when `whisper-cli --help` does not run or `opusdec` is missing. Measured with this step in a
