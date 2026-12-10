@@ -424,9 +424,9 @@ def slow_state(case: Case, *, ahead: float, takes: float, way: float = 0) -> Non
     original = case.hub.active_state
     verify = case.hub.verify
 
-    def arrive(*args: Any) -> str | None:
+    def arrive(method: str, target: str, headers: dict[str, str], body: bytes) -> str | None:
         case.wall += way
-        return verify(*args)
+        return verify(method, target, headers, body)
 
     case.hub.verify = arrive  # type: ignore[method-assign]
 
