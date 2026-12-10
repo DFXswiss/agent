@@ -192,7 +192,7 @@ def install(hub: HubFake) -> None:
         link = header["kind"] == LINK
         if link and header["device"] != newest_main_device(hub, user.id):
             return 403, {"error": "device_not_assigned"}  # only the device of the hub's newest main session
-        announced = found.features.get(header["device"])
+        announced = found.features.get(cast(str, header["device"]))
         if link and announced is not None and "telegram" not in announced:
             # a runner without the Telegram bridge (`features.TELEGRAM`); a device without an entry stands for a
             # current runner, as for the tests before the gate
