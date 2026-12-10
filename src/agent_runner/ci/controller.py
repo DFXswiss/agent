@@ -72,6 +72,26 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   and the VM. The output stays in the encrypted log of the task; GitHub gets no line of it. A check the runner no
   longer knows (`not_found`: the runner restarted) ends `error` (`runner_restarted`) and is never repeated silently.
 
+**An outdated head keeps nothing** (owner rule of 2026-12-10: only the current head of a pull request is checked): a
+head that is superseded or whose pull request closed releases every check at once - a queued one never reaches the
+runner, a started one is cancelled in the runner (`cancel`; the runner takes a check waiting for its VM out of the
+device's queue, kills a running one's job and deletes its VM, and hands a handed-over one's cancel to the hub). A
+cancel the runner does not take (`LinkDown`: it is away or restarts) is sent again every tick until it is taken or the
+runner answers `not_found` (`cancels`, `_send_cancels`); it never counts as done before.
+
+**The ledger** (`LEDGER`, `<spool>/open-heads.json`, mode 0600): after every poll and tick the controller writes, when
+it changed, every head it follows with an open check (repository, number, head, digest of the definition, each open
+check's name with the runner's check ID once it started, the link of its statuses), the orphans not decided yet and the
+cancels the runner has not taken. A restarted controller reads it at its first poll or tick (`ci.ledger_loaded`): its
+cancels are sent again, its heads become orphans, and each poll decides on the orphans of a repository with the complete
+list of its open pull requests (`_settle`): a closed pull request cancels the orphan's checks; a newer head (or a base
+that changed the definition) cancels them and posts `error` "superseded by a newer head" (or by a changed definition)
+under the orphan's digest on the contexts of its open checks and the aggregate, again until GitHub takes it, like the
+last word of a superseded head; a head refused now cancels them and posts `error` "stopped: the head is no longer
+checked" the same way; a head this start follows again under the same definition takes its started checks back
+(`ci.orphan_resumed`), so they keep their VMs and are not run twice (`ci.orphan_ended number=<n> reason=<reason>` for
+the others). A missing ledger is empty; one that does not fit is logged (`ci.ledger_invalid`) and overwritten.
+
 Which of these statuses reach GitHub is the repository's setting `statuses` (`repos.py`, `aggregate.py`): the
 statuses per check above on `agent/<name>` (`checks`), the aggregate of all checks of the head on `agent/ci` alone
 (`aggregate`), or both (`both`, the default of the transition). The aggregate is `pending` while a check waits for
@@ -121,6 +141,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import json
 import os
 import re
 import secrets
@@ -137,10 +158,10 @@ from typing import Any, Protocol
 from cryptography.hazmat.primitives import hashes, hmac
 
 from agent_runner.ci import aggregate
-from agent_runner.ci.area import DEFERRED, NOT_READY, Owner
+from agent_runner.ci.area import CANCEL_REASONS, CHECK_ID, DEFERRED, NOT_READY, SHA, Owner
 from agent_runner.ci.attribution import RELEASE_RULE, Attribution, Pulls, Refusal, attribute, release_attribution
 from agent_runner.ci.bounds import LINK_WAIT_S
-from agent_runner.ci.definition import PATH, Check, DefinitionError, parse, stamped, version_of
+from agent_runner.ci.definition import NAME, PATH, Check, DefinitionError, parse, stamped, version_of
 from agent_runner.ci.github import VENDOR_NAMES, GitHubUnavailable, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.migrations import MigrationGate
@@ -157,6 +178,8 @@ METRICS_FILE = "agent_ci.prom"
 DEFINITION_CONTEXT = aggregate.CONTEXT
 NEWER_HEAD = aggregate.SUPERSEDED
 NEW_DEFINITION = f"superseded by a changed {PATH} on the base"
+NOT_CHECKED = "stopped: the head is no longer checked"
+"""The last word of a head of the ledger that is refused after a restart (`Controller._settle`): its checks are gone."""
 EVENT = "pull_request"
 HELD = aggregate.HELD
 """The pending status of a check held until its head's Review 1 comment exists (ADR-655)."""
@@ -334,6 +357,67 @@ class Leftover:
     link: str | None
     since: float
     """When the head was superseded (the controller's clock)."""
+
+
+LEDGER = "open-heads.json"
+"""The controller's ledger in its spool (`Controller._save_ledger`): the heads with open checks and the cancels the
+runner has not taken yet, so a restart forgets neither (module docstring, "The ledger")."""
+VERSION = re.compile(r"[0-9a-f]{12}")
+"""A digest of a definition (`definition.version_of`)."""
+
+
+@dataclass(frozen=True)
+class Orphan:
+    """A head with open checks that an earlier start of the controller followed (`LEDGER`): until this start decides
+    on it (`Controller._settle`), it holds what that start knew - the digest of its definition, each check's name with
+    the runner's check ID once it started, and the link of its statuses."""
+
+    repo: str
+    number: int
+    sha: str
+    version: str
+    checks: tuple[tuple[str, str | None], ...]
+    link: str | None = None
+
+    def entry(self) -> dict[str, Any]:
+        return {
+            "repo": self.repo,
+            "number": self.number,
+            "sha": self.sha,
+            "version": self.version,
+            "checks": dict(self.checks),
+            "link": self.link,
+        }
+
+
+def orphan_of(value: object) -> Orphan | None:
+    """An entry of the ledger's `heads`, None when it does not fit."""
+    if not isinstance(value, dict):
+        return None
+    repo, number, sha, version, checks, link = (
+        value.get(key) for key in ("repo", "number", "sha", "version", "checks", "link")
+    )
+    if (
+        not isinstance(repo, str)
+        or not isinstance(number, int)
+        or isinstance(number, bool)
+        or number < 1
+        or not isinstance(sha, str)
+        or SHA.fullmatch(sha) is None
+        or not isinstance(version, str)
+        or VERSION.fullmatch(version) is None
+        or not isinstance(checks, dict)
+        or not checks
+        or not (link is None or isinstance(link, str))
+    ):
+        return None
+    pairs: list[tuple[str, str | None]] = []
+    for name, check_id in checks.items():
+        known = check_id is None or (isinstance(check_id, str) and CHECK_ID.fullmatch(check_id) is not None)
+        if NAME.fullmatch(name) is None or not known:
+            return None
+        pairs.append((name, check_id))
+    return Orphan(repo, number, sha, version, tuple(pairs), link)
 
 
 @dataclass
@@ -519,6 +603,15 @@ class Controller:
     """The runner takes reports (`_report`); False once it answered `unknown_op` (an older runner)."""
     ending: list[tuple[Head, float]] = field(default_factory=list)
     """Heads that ended with reports the runner has not taken yet, and since when (`advance` asks again)."""
+    orphans: list[Orphan] = field(default_factory=list)
+    """Heads with open checks an earlier start followed (`LEDGER`) that this start has not decided on (`_settle`)."""
+    cancels: dict[str, str] = field(default_factory=dict)
+    """Check ID -> reason: cancels the runner has not taken yet, sent again every tick (`_send_cancels`)."""
+    advanced_at: float | None = None
+    """When the last tick began (`advance`); a long poll ticks between its heads (`_between`)."""
+    ledger_loaded: bool = False
+    ledger_text: str | None = None
+    """The ledger as last written (`_save_ledger` writes only a change)."""
 
     def __post_init__(self) -> None:
         if self.metrics.started_at is None:
@@ -568,8 +661,16 @@ class Controller:
     # -- polling ---------------------------------------------------------------------------------------------------
 
     async def poll(self) -> None:
-        """Module docstring steps 1-6 for every repository."""
+        """Module docstring steps 1-6 for every repository, and the heads of the ledger (`_settle`). Outdated heads go
+        first: the open pull requests of every repository are read and every head that is closed or superseded - and
+        every orphan that is - releases its checks before any new head is accepted, so the slow acceptance of many
+        heads (after a restart every head is new) never holds up a release. While the poll takes longer than a tick,
+        the ticks go on between its heads (`_between`)."""
+        self._load_ledger()
+        if self.advanced_at is None:
+            self.advanced_at = self.clock()  # the first poll of a start, the longest, ticks after `TICK_S` as well
         complete = True
+        listed: list[tuple[Repository, list[Pull]]] = []
         for repository in self.config.repositories:
             try:
                 pulls = await self.github.open_pulls(repository)
@@ -578,15 +679,190 @@ class Controller:
                 self.log(f"ci.github_failed call=open_pulls error={error.kind}")
                 complete = False
                 continue
+            listed.append((repository, pulls))
             await self._close_gone(repository, {pull.number for pull in pulls})
             for pull in pulls:
+                await self._supersede(repository, pull)
+            await self._settle(repository, pulls)
+        for repository, pulls in listed:
+            for pull in pulls:
                 await self._pull(repository, pull)
+                await self._between()
+            await self._settle(repository, pulls)
             if self.migrations is not None:
                 await self.migrations.poll(repository, pulls)
             await self._releases(repository, pulls)
         if complete:
             self.metrics.polled_at = self.clock()
         self.sweep_spool()
+        self._save_ledger()
+
+    async def _supersede(self, repository: Repository, pull: Pull) -> None:
+        """End the head the controller follows for `pull` when the pull request has a newer head (`superseded`)."""
+        key = (repository.key, pull.number)
+        head = self.heads.get(key)
+        if head is not None and head.sha != pull.head_sha:
+            await self._end_head(head, "superseded", NEWER_HEAD)
+            del self.heads[key]
+
+    async def _between(self) -> None:
+        """A tick (`advance`) between two heads of a poll once `TICK_S` passed since the last one (or since the first
+        poll of this start began): a poll that accepts many heads (after a restart every head is new) must not hold up
+        the start, the follow-up and the cancels of the checks."""
+        if self.advanced_at is not None and self.clock() - self.advanced_at >= TICK_S:
+            await self.advance()
+
+    # -- the ledger (module docstring, "The ledger") ----------------------------------------------------------------
+
+    @property
+    def ledger(self) -> Path:
+        return self.config.spool / LEDGER
+
+    def _load_ledger(self) -> None:
+        """Read the ledger once, at the first poll or tick of this start: its heads become `orphans`, its cancels are
+        sent again. A missing ledger is an empty one; one that does not fit is logged and left out (and overwritten)."""
+        if self.ledger_loaded:
+            return
+        self.ledger_loaded = True
+        try:
+            data = json.loads(self.ledger.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError):
+            self.log("ci.ledger_invalid")
+            return
+        heads = data.get("heads") if isinstance(data, dict) else None
+        cancels = data.get("cancels") if isinstance(data, dict) else None
+        if not isinstance(heads, list) or not isinstance(cancels, dict):
+            self.log("ci.ledger_invalid")
+            return
+        found = [orphan_of(entry) for entry in heads]
+        self.orphans = [orphan for orphan in found if orphan is not None and self.config.repository(orphan.repo)]
+        self.cancels.update(
+            {
+                check_id: reason
+                for check_id, reason in cancels.items()
+                if CHECK_ID.fullmatch(check_id) is not None and isinstance(reason, str) and reason in CANCEL_REASONS
+            }
+        )
+        dropped = len(heads) - len(self.orphans)
+        self.log(f"ci.ledger_loaded heads={len(self.orphans)} cancels={len(self.cancels)} dropped={dropped}")
+
+    def _entry(self, head: Head) -> dict[str, Any]:
+        """The ledger's entry of a followed head: its open checks only - a check that ended keeps its final status."""
+        return Orphan(
+            head.repository.repo,
+            head.number,
+            head.sha,
+            head.version,
+            tuple((run.check.name, run.check_id) for run in head.runs if run.state not in FINAL),
+            self.target(head),
+        ).entry()
+
+    def _save_ledger(self) -> None:
+        """Write the ledger when it changed: every followed head with an open check, every orphan not decided yet and
+        every cancel the runner has not taken (atomically, mode 0600; a failed write is logged and tried again)."""
+        heads = [self._entry(head) for head in self.heads.values() if head.runs and not head.done]
+        heads += [orphan.entry() for orphan in self.orphans]
+        text = json.dumps({"heads": heads, "cancels": self.cancels}, sort_keys=True)
+        if text == self.ledger_text:
+            return
+        try:
+            descriptor, temporary = tempfile.mkstemp(prefix=f".{LEDGER}.", dir=self.config.spool)
+            try:
+                with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                    handle.write(text)
+                    handle.flush()
+                    os.fsync(handle.fileno())  # a power cut leaves the old ledger or the new one, never an empty one
+                os.replace(temporary, self.ledger)
+            except OSError:
+                with contextlib.suppress(OSError):
+                    os.unlink(temporary)
+                raise
+        except OSError as error:
+            self.log(f"ci.ledger_unwritable error={type(error).__name__}")
+            return
+        self.ledger_text = text
+
+    async def _settle(self, repository: Repository, pulls: Sequence[Pull]) -> None:
+        """Decide on the orphans of `repository` with its complete list of open pull requests: an orphan whose pull
+        request is closed, whose pull request has a newer head, whose head is refused now or whose base changed the
+        definition ends (`_end_orphan`: its checks are cancelled in the runner; unless its pull request closed, the
+        statuses of its open checks become `error`); one whose head this start follows again under the same definition
+        hands it its running checks; one whose head is not followed yet (its acceptance is asked again) waits for the
+        next poll."""
+        current = {pull.number: pull for pull in pulls}
+        kept: list[Orphan] = []
+        for orphan in self.orphans:
+            if orphan.repo.lower() != repository.key:
+                kept.append(orphan)
+                continue
+            pull = current.get(orphan.number)
+            head = self.heads.get((repository.key, orphan.number))
+            if pull is None:
+                await self._end_orphan(repository, orphan, "closed", None)
+            elif pull.head_sha != orphan.sha:
+                await self._end_orphan(repository, orphan, "superseded", NEWER_HEAD)
+            elif self.refused.get((repository.key, orphan.number)) == orphan.sha:
+                await self._end_orphan(repository, orphan, "stopped", NOT_CHECKED)
+            elif head is None or head.sha != orphan.sha:
+                kept.append(orphan)
+            elif head.version != orphan.version:
+                await self._end_orphan(repository, orphan, "superseded", NEW_DEFINITION)
+            else:
+                self._resume(head, orphan)
+        self.orphans = kept
+
+    def _resume(self, head: Head, orphan: Orphan) -> None:
+        """The head an earlier start followed is followed again under the same definition: each of its queued checks
+        that the earlier start had started takes that check back (the runner's check keeps its VM and is read on the
+        next tick; one the runner no longer knows ends `error`, `runner_restarted`)."""
+        started = {name: check_id for name, check_id in orphan.checks if check_id is not None}
+        for run in head.runs:
+            check_id = started.get(run.check.name)
+            if run.state == "queued" and check_id is not None:
+                run.check_id, run.started_at, run.state = check_id, self.clock(), "running"
+                run.want = ("pending", "running")
+        self.log(f"ci.orphan_resumed number={head.number} checks={len(started)}")
+
+    async def _end_orphan(self, repository: Repository, orphan: Orphan, reason: str, note: str | None) -> None:
+        """End a head of the ledger that is no longer checked (`_settle`): cancel each of its started checks in the
+        runner (`_cancel`) and, with a `note` (a newer head or definition superseded it, or it is refused now), post
+        `error` with `note` on the contexts of its open checks and the aggregate, as the repository's `statuses` names
+        them, again on later ticks until GitHub takes it (`leftovers`). The ledger holds open checks only, so a check
+        that ended keeps its final status."""
+        for _name, check_id in orphan.checks:
+            if check_id is not None:
+                await self._cancel(check_id, reason)
+        if note is not None:
+            contexts = [f"agent/{name}" for name, _check_id in orphan.checks] if repository.per_check else []
+            contexts += [aggregate.CONTEXT] if repository.aggregated else []
+            description = stamped(orphan.version, note)
+            for context in contexts:
+                item = Leftover(repository, orphan.sha, context, "error", description, orphan.link, self.clock())
+                self.leftovers.append(item)
+                if len(self.leftovers) > LEFTOVER_MAX:
+                    self._drop(self.leftovers[0], "full")
+                await self._flush(item)
+        self.log(f"ci.orphan_ended number={orphan.number} reason={reason}")
+
+    async def _cancel(self, check_id: str, reason: str) -> None:
+        """Cancel a check in the runner; a cancel the runner did not take is sent again every tick (`cancels`)."""
+        self.cancels.setdefault(check_id, reason)
+        await self._send_cancels(check_id)
+
+    async def _send_cancels(self, only: str | None = None) -> None:
+        """Send the cancels (`cancels`), or `only` that one: each stays until the runner takes it, or answers that it
+        no longer knows the check (`not_found`: nothing of it runs) or refuses it for good (logged)."""
+        for check_id in list(self.cancels) if only is None else [only]:
+            try:
+                await self.link.call("cancel", check_id=check_id, reason=self.cancels[check_id])
+            except LinkDown:
+                continue  # the runner is away: its check may still hold its VM, so the cancel is sent again
+            except LinkRefused as refused:
+                if refused.code != "not_found":
+                    self.log(f"ci.cancel_refused check_id={check_id} code={refused.code}")
+            del self.cancels[check_id]
 
     async def _releases(self, repository: Repository, pulls: Sequence[Pull]) -> None:
         """Module docstring step 6: open the release pull request of each rule that has none open and whose head
@@ -651,8 +927,7 @@ class Controller:
             if run.state in FINAL:
                 continue
             if run.check_id is not None:
-                with contextlib.suppress(LinkDown, LinkRefused):
-                    await self.link.call("cancel", check_id=run.check_id, reason=reason)
+                await self._cancel(run.check_id, reason)  # sent again until the runner takes it (`cancels`)
             run.state, run.reason = "cancelled", reason
             self.metrics.ended["cancelled"] += 1
             if superseded and repository.per_check:
@@ -699,15 +974,13 @@ class Controller:
 
     async def _pull(self, repository: Repository, pull: Pull) -> None:
         key = (repository.key, pull.number)
+        await self._supersede(repository, pull)  # `poll` did it already; a head followed now is the pull's head
         head = self.heads.get(key)
         if head is not None:
-            if head.sha == pull.head_sha:
-                read, raw = await self._definition(repository, pull.base_ref)
-                if not read or raw == head.definition:
-                    return
-                await self._end_head(head, "superseded", NEW_DEFINITION)
-            else:
-                await self._end_head(head, "superseded", NEWER_HEAD)
+            read, raw = await self._definition(repository, pull.base_ref)
+            if not read or raw == head.definition:
+                return
+            await self._end_head(head, "superseded", NEW_DEFINITION)
             del self.heads[key]
         if self.refused.get(key) == pull.head_sha:
             return
@@ -832,7 +1105,17 @@ class Controller:
     async def advance(self) -> None:
         """Name the app (`announce`), post the leftovers of superseded heads again (`_flush`), report again what heads
         that ended still owe (`ending`), start queued checks while there is capacity and their head has its Review 1
-        comment, read the running ones, post the statuses."""
+        comment, read the running ones, post the statuses. First, though, the cancels the runner has not taken yet are
+        sent again (`_send_cancels`), and last the ledger is written when it changed (`_save_ledger`)."""
+        self.advanced_at = self.clock()
+        self._load_ledger()
+        await self._send_cancels()
+        try:
+            await self._advance()
+        finally:
+            self._save_ledger()
+
+    async def _advance(self) -> None:
         await self.announce()
         await self._flush()
         ending: list[tuple[Head, float]] = []
