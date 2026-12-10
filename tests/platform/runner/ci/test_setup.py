@@ -1,4 +1,4 @@
-"""`agent-ci setup`: the GitHub App "agent CI" created through GitHub's app-manifest flow in the platform browser and
+"""`agent-ci setup`: the GitHub App "DFX Agent" created through GitHub's app-manifest flow in the platform browser and
 installed in every organisation, against doubles of GitHub's web pages (`agent_doubles.ci.web`) and API
 (`agent_doubles.ci.github`) (spec 16 section 17.9)."""
 
@@ -25,6 +25,7 @@ from agent_runner.ci.controller import main
 from agent_runner.ci.link import LinkDown
 from agent_runner.ci.repos import load
 from agent_runner.ci.setup import (
+    APP_NAME,
     PERMISSIONS,
     App,
     AppApi,
@@ -32,6 +33,7 @@ from agent_runner.ci.setup import (
     Page,
     RunnerBrowser,
     SetupFailed,
+    app_name,
     begin,
     code_of,
     manifest,
@@ -103,6 +105,21 @@ def test_the_manifest_asks_only_for_pull_requests_contents_statuses_and_checks()
     assert document["redirect_url"] == "https://github.com/organizations/example-org/settings/apps"
 
 
+def test_the_default_name_is_the_platform_apps_name() -> None:
+    """The platform's App 6080269 is "DFX Agent" (slug `dfx-agent`) since 2026-12-10, formerly "DFX agent CI"
+    (ADR-871 section 1): the manifest's default name, the default of `--name` and its help say so."""
+    assert APP_NAME == "DFX Agent"
+    assert app_name(None) == "DFX Agent"
+    assert app_name("DFX Agent") == "DFX Agent"  # a name GitHub takes
+    assert manifest("example-org", public=True)["name"] == "DFX Agent"
+    parser = controller_module._parser()
+    commands = next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
+    setup = commands.choices["setup"]
+    name = next(action for action in setup._actions if action.dest == "name")
+    assert name.default is None  # no name given: `app_name(None)` takes `APP_NAME`
+    assert name.help == 'the app\'s name (default "DFX Agent")'
+
+
 def test_the_app_is_created_and_installed_with_a_person_where_github_wants_one(tmp_path: Path) -> None:
     double = _github()
     web = GitHubWeb(double, owner_of={"example-org"}, signs_in_after=2, confirms_after=1)
@@ -110,7 +127,7 @@ def test_the_app_is_created_and_installed_with_a_person_where_github_wants_one(t
 
     async def main_() -> dict[str, int]:
         app = await flow.create("example-org", public=True)
-        assert app == App(4242, "agent-ci", "Iv23-created")
+        assert app == App(4242, "dfx-agent", "Iv23-created")  # the double's slug of the default name "DFX Agent"
         return await flow.install(app, ["example-org", SECOND])
 
     installations = asyncio.run(main_())
@@ -120,7 +137,7 @@ def test_the_app_is_created_and_installed_with_a_person_where_github_wants_one(t
     assert stat.S_IMODE(key.stat().st_mode) == 0o600
     assert lines[0] == "ci.setup person_needed step=open reason=sign_in"
     assert "ci.setup person_needed step=create reason=confirm" in lines
-    assert "ci.setup app_created app_id=4242 slug=agent-ci" in lines
+    assert "ci.setup app_created app_id=4242 slug=dfx-agent" in lines
     assert lines[-1] == "ci.setup installed organisations=2"
     assert slept == [10.0, 10.0, 10.0]
     assert not any("PRIVATE KEY" in line or "code" in line.split("step=")[0] for line in lines)
@@ -318,15 +335,15 @@ def test_the_operator_makes_the_app_without_the_platform_browser(tmp_path: Path)
     code, lines = _operator(path, "convert", double, redirect + "\n")  # the same address once more
     assert code == 0, lines
     assert lines == [
-        "ci.setup app_created app_id=4242 slug=agent-ci",
-        "install example-org https://github.com/apps/agent-ci/installations/new/permissions?target_id=11",
-        f"install {SECOND} https://github.com/apps/agent-ci/installations/new/permissions?target_id=22",
+        "ci.setup app_created app_id=4242 slug=dfx-agent",
+        "install example-org https://github.com/apps/dfx-agent/installations/new/permissions?target_id=11",
+        f"install {SECOND} https://github.com/apps/dfx-agent/installations/new/permissions?target_id=22",
     ]
     assert (tmp_path / "app.pem").read_bytes() == PEM
     assert stat.S_IMODE((tmp_path / "app.pem").stat().st_mode) == 0o600
     assert not state_path(path).exists()  # the state is used up
     stored = json.loads(path.read_text(encoding="utf-8"))["app"]
-    made = {"client_id": "Iv23-created", "app_id": 4242, "slug": "agent-ci"}
+    made = {"client_id": "Iv23-created", "app_id": 4242, "slug": "dfx-agent"}
     assert stored == {"key_file": str(tmp_path / "app.pem"), **made}
     assert not load(path).ready
     double.install(11)

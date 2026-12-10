@@ -2423,6 +2423,7 @@ async def operator_setup(
 
 def _parser() -> argparse.ArgumentParser:
     from agent_runner.ci.install import ACCOUNT, BASE, PROGRAM_DIR, RUNNER_ACCOUNT  # noqa: PLC0415
+    from agent_runner.ci.setup import APP_NAME  # noqa: PLC0415
 
     parser = argparse.ArgumentParser(prog="agent-ci")
     parser.add_argument("--config", type=Path, required=True)
@@ -2433,7 +2434,7 @@ def _parser() -> argparse.ArgumentParser:
     setup_parser.add_argument("step", nargs="?", choices=("manifest", "convert", "finish"), default=None)
     setup_parser.add_argument("--org", default=None)
     setup_parser.add_argument("--form", type=Path, default=None)
-    setup_parser.add_argument("--name", default=None, help='the app\'s name (default "agent CI")')
+    setup_parser.add_argument("--name", default=None, help=f'the app\'s name (default "{APP_NAME}")')
     install_parser = commands.add_parser("install", help="install the controller on this pool device (root)")
     install_parser.add_argument("--repository", action="append", default=[])
     install_parser.add_argument("--task-url", default=None)

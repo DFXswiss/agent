@@ -4,7 +4,7 @@ Status: Accepted (2026-12-09)
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
-- Summary: A pull request may be merged only when the check run `agent/approval` of the GitHub App "DFX agent CI" is green on its current head; the rulesets require that check from that App alone. The agent never submits an approving review; a person's approval keeps the meaning the rulesets give it. The App's gate judges each pull request by a versioned policy (`approval-policy.json`: Review 1 and Review 2 by the A38 guard's own rule or the owner's waiver line, every check of the head green, no conflict, the release rule `develop` -> `staging` -> `main`, merges into `main` by a person) and, once the guards stop doing it, also releases the held CI runs of a fork's pull request; a new head has no approval until it is judged. The gate and every other GitHub request of the organization act through the App's installation token, never through a person's token. Behind a feature switch: on in DEV, off in STG and production. Carries out ADR-798 follow-up 2 for approvals.
+- Summary: A pull request may be merged only when the check run `agent/approval` of the GitHub App "DFX Agent" (App 6080269, slug `dfx-agent`; "DFX agent CI", `dfx-agent-ci`, until 2026-12-10) is green on its current head; the rulesets require that check from that App alone. The agent never submits an approving review; a person's approval keeps the meaning the rulesets give it. The App's gate judges each pull request by a versioned policy (`approval-policy.json`: Review 1 and Review 2 by the A38 guard's own rule or the owner's waiver line, every check of the head green, no conflict, the release rule `develop` -> `staging` -> `main`, merges into `main` by a person) and, once the guards stop doing it, also releases the held CI runs of a fork's pull request; a new head has no approval until it is judged. The gate and every other GitHub request of the organization act through the App's installation token, never through a person's token. Behind a feature switch: on in DEV, off in STG and production. Carries out ADR-798 follow-up 2 for approvals.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -28,6 +28,12 @@ triggers) are dismantled once `agent/approval` is live, so no repository spends 
 nothing may be ungated in between (feature switch, switch-over, removal). (4) All agent GitHub traffic through the
 App's installation token; CI results as check runs. (5) Self-hosted runners through agent.dfx.swiss for the lean
 GitHub workflows, as a proposal only (section 11).
+
+Addendum of 2026-12-10: the App the owner's decision names, "DFX agent CI" (slug `dfx-agent-ci`, bot
+`dfx-agent-ci[bot]`), was renamed "DFX Agent" (slug `dfx-agent`, bot `dfx-agent[bot]`) when it became the
+organization's company account (section 8 step 2). Its ID 6 080 269, the `integration_id` of the rulesets, stays;
+`GET /apps/dfx-agent` answers it, `GET /apps/dfx-agent-ci` no longer does. Where this record quotes the decision or
+the measurements of 2026-12-09 it keeps the old name; where it describes the App today it uses the new one.
 
 ### Measured on 2026-12-09
 
@@ -126,6 +132,8 @@ the repository's owner it does nothing (`no_app`).
   and #6776) and posts agent CI's results. It becomes the platform's one GitHub App: the CI controller's results (section
   10), the approval gate, and the company identity of ADR-681 for every `github.*` operation. Today it holds Contents
   read, Metadata read, Pull requests write, Commit statuses write and no events; section 10 lists what it is raised to.
+  Since 2026-12-10 it is named "DFX Agent" (slug `dfx-agent`, bot `dfx-agent[bot]`, same ID 6 080 269; addendum
+  above) and is the organization DFX's company account (section 8 step 2).
 - **Permissions** after the change (the table of section 10): repository Checks read and write, Contents read and
   write, Pull requests read and write, Issues read and write, Actions read and write, Workflows read and write, Commit
   statuses read and write, Variables read, Metadata read; organization Variables read; the webhook active with the
@@ -147,7 +155,7 @@ counts an App's approval like any other. So the agent never submits an approving
 is a **required check from one App**:
 
 - every ruleset of a branch that the policy names requires the status check `agent/approval` with `integration_id`
-  6 080 269, the ID of "DFX agent CI" (`GET /apps/dfx-agent-ci`) - GitHub counts only check runs that App created, so no
+  6 080 269, the ID of "DFX Agent" (`GET /apps/dfx-agent`; until 2026-12-10 "DFX agent CI", `GET /apps/dfx-agent-ci`) - GitHub counts only check runs that App created, so no
   other App, workflow (`github-actions` is App 15 368), person or token can satisfy it;
 - the gate and agent CI post through the same App, so agent CI never reports under the gate's name: the CI
   definition reserves the check name `approval` (`definition.RESERVED`), and the controller's client refuses the
@@ -175,7 +183,7 @@ from the public rulesets pages; the API repository's rulesets were not readable 
 
 | Repository | Ruleset (ID) | Branch | Change | Unchanged |
 |---|---|---|---|---|
-| `agent` | `develop` (21100948) | develop | add rule "Require status checks to pass": `agent/approval`, source "DFX agent CI" (`integration_id` 6080269); add bypass: Organization admin, "For pull requests only" | 0 approvals, squash only, no force push, no deletion |
+| `agent` | `develop` (21100948) | develop | add rule "Require status checks to pass": `agent/approval`, source "DFX Agent" (`integration_id` 6080269; "DFX agent CI" until 2026-12-10); add bypass: Organization admin, "For pull requests only" | 0 approvals, squash only, no force push, no deletion |
 | `agent` | `staging` (29046077) | staging | the same check and bypass | 1 approval, merge commits |
 | `agent` | `main` (21100936) | main | the same check and bypass; add rule "Restrict updates" | 1 approval, merge commits |
 | `app` | `develop` (12266556) | develop | check and bypass as above | 0 approvals |
@@ -347,7 +355,7 @@ The release pull requests stay `agent CI`'s and the release workflows' (opening 
 
 1. **Test (owner, once).** On a test repository whose ruleset requires the check `agent/approval` from `integration_id`
    6080269: (a) a check run `agent/approval` with `success` from another App and a commit status of that name from
-   `GITHUB_TOKEN` - the merge stays blocked; (b) the same check run from "DFX agent CI" - the merge is allowed; (c) a
+   `GITHUB_TOKEN` - the merge stays blocked; (b) the same check run from "DFX Agent" (App 6080269) - the merge is allowed; (c) a
    push - the merge is blocked again; (d) a base whose `.agent/ci.json` names a check `approval` - agent CI refuses the
    definition and posts nothing under `agent/approval`, the merge stays blocked. Record the results in this ADR. (No approving review of the App is tested: the
    agent submits none.)
@@ -356,6 +364,12 @@ The release pull requests stay `agent CI`'s and the release workflows' (opening 
    platform: `agent-platform github connect --org <DFX> --app-id <id of dfx-agent-ci> --private-key <file>`, then
    `github enable` and `github default set` for the workgroups (ADR-681 section 6). Switch the CI controller's
    repositories to `reports=both`, then, once the rulesets require check runs, to `reports=check_runs` (section 10).
+   **Carried out on 2026-12-10**, apart from the two points below: the App was renamed "DFX Agent" (slug `dfx-agent`,
+   bot `dfx-agent[bot]`, ID 6 080 269 unchanged); it holds Contents, Issues, Checks, Actions and Workflows read and
+   write; it is installed on all repositories of DFXswiss and of DFX's second GitHub organization; it is stored with
+   `github connect`, enabled for the workgroup DFX and set as the organization DFX's default. Still missing: the
+   permission Variables read (repository and organization, section 10; needed for the gate's own A38 assessment of
+   section 7) and the active webhook of section 10 (ADR-798 A1.7; until then no GitHub event reaches the gate).
 3. **DEV.** The operator sets `AGENT_RUNNER_APPROVAL_GATE=on` on the DEV central executor; the gate then judges in
    DEV only; its check runs appear on the pull requests of DFXswiss but nothing requires them yet. Compare its
    verdicts with the guard's Ready for a week.
@@ -403,7 +417,8 @@ and the gate's `agent/approval` reach GitHub as check runs of the App, not as co
   current definition's digest (`merge.app_runs_of`), a run of an earlier definition left out of the head's state.
 - The gate's `agent/approval` is a check run from the start (section 4).
 
-**Permission changes of the App `dfx-agent-ci`** (organization DFXswiss → Settings → GitHub Apps → DFX agent CI →
+**Permission changes of the App `dfx-agent`** (`dfx-agent-ci` until 2026-12-10; organization DFXswiss → Settings →
+GitHub Apps → DFX Agent →
 Permissions & events; then Settings → GitHub Apps → Installed → Configure → accept the new permissions; the owner's
 admin account):
 
@@ -421,6 +436,11 @@ admin account):
 | Organization: Variables | none | Read | the same, where the variable is the organization's |
 | Webhook | inactive, no events | active, URL and secret of ADR-798 A1.7; events Check runs, Check suites, Workflow runs, Statuses, Pull requests, Pull request reviews, Issue comments, Pushes | the gate's rounds and the end of polling |
 | Installation | as today | All repositories of DFXswiss | the gate and the identity reach every repository the policy serves |
+
+State on 2026-12-10 (section 8 step 2): every row of the table is done except Repository: Variables, Organization:
+Variables and the Webhook; the installation covers all repositories of DFXswiss and of DFX's second GitHub
+organization. "Now" is the
+state of 2026-12-09.
 
 Quota: an installation token has the installation's own budget (5 000 per hour, more with repositories and users of
 the organization, at most 12 500), apart from the owner's account; a check run costs one write per phase change (at
@@ -472,6 +492,8 @@ hardware.
 5. The gate counts in the meter per quota owner (`agent_runner_github_requests_total`, type of work `approval_gate`).
 6. A brief `github.get_pull_request` answered from what the webhooks keep, so repeated reads of an unchanged pull
    request cost no request.
+7. The rest of section 8 step 2 (open since 2026-12-10): the App's permission Variables read (repository and
+   organization) and its active webhook with the events of section 10.
 
 ## Alternatives considered
 

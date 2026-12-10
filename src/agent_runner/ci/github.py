@@ -1,4 +1,4 @@
-"""The controller's calls at GitHub with the GitHub App "agent CI" (decision D-4 as changed on 2026-11-30, spec 16
+"""The controller's calls at GitHub with the GitHub App "DFX Agent" (decision D-4 as changed on 2026-11-30, spec 16
 section 18.4). No GitHub Actions: GitHub only keeps the code and the pull requests.
 
 The app key stays in the controller's account: `app_jwt` (`agent_runner.github.app`, shared with the company identity
