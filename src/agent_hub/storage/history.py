@@ -147,7 +147,8 @@ DEVICE_WATCHED = (
     "placement_paused_by",
     "placement_pause_reason",
 )
-"""Every column of `device` but its key and `updated_at`/`enrolled_at`."""
+"""Every column of `device` but its key, `updated_at`/`enrolled_at` and `load_score`/`load_measured_at` (a copy of the
+newest row of the append-only `device_load`, written with it on every heartbeat: the history is that table)."""
 PLATFORM_LOG_COLUMNS = frozenset({"kem_pub", "sig_pub", "state", "certified_seq"})
 """What the platform log decides of a platform device (`agent_hub.platform.projection`)."""
 SESSION_PLACEMENT = (
@@ -399,7 +400,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "operation": (
             "kept",
             "never deleted; its states are in operation_transition, executor_id is set once with the decision"
-            " (0106_central_executor, operations/register.py)",
+            " (20261210111730_central_executor, operations/register.py)",
         ),
         "session_ping": ("kept", "never deleted; a delivered ping keeps delivered_at"),
         "device_request": ("kept", "never deleted; its state moves forward"),
@@ -446,7 +447,13 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "central_certificate": (
             "kept",
             "never deleted or changed: the writer may only insert, a new certificate adds a row"
-            " (0106_central_executor, central/store.py)",
+            " (20261210111730_central_executor, central/store.py)",
+        ),
+        "job_memory": (
+            "kept",
+            "never deleted or changed: the writer may only read and insert, a repeated item of the same job changes"
+            " nothing (ON CONFLICT DO NOTHING) and no job prunes a row (20261210090918_cpu_health,"
+            " outbox/handlers_job_memory.py)",
         ),
         "log_query": (
             "kept",

@@ -1,6 +1,7 @@
 -- 20261210092541_removed_archives: the rows the retention of the bulk tables removes move to an archive (rule E-66 of KONZEPT:
 -- the hub does not delete; pattern A of `agent_hub.storage.history`).
 -- requires: 20261210092540_row_history
+-- requires: 20261210090918_cpu_health
 --
 -- The checkpoints and logs (`context_object`, `context_chunk`), the attachments (`attachment_object`,
 -- `attachment_chunk`), the outbox receipts (`outbox_receipt`), the monitoring series (`metric_sample`,
@@ -294,14 +295,20 @@ CREATE TABLE hub.metric_sample_removed (
   mem_psi_full_avg60        real        NULL,
   oom_kills                 bigint      NULL,
   mem_state                 text        NULL,
-  mem_alarms                text[]      NULL
+  mem_alarms                text[]      NULL,
+  cpu_busy_ratio            real        NULL,
+  cpu_job_busy_ratio        real        NULL,
+  cpu_psi_some_avg10        real        NULL,
+  cpu_psi_some_total_usec   bigint      NULL,
+  load1                     real        NULL,
+  cpu_probe                 text        NULL
 );
 CREATE INDEX metric_sample_removed_export ON hub.metric_sample_removed (device_id);
 CREATE FUNCTION hub.metric_sample_removed() RETURNS trigger
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
-  INSERT INTO hub.metric_sample_removed (entity_kind, entity_id, ts, device_id, cpu_ratio, mem_used_bytes, mem_limit_bytes, disk_used_bytes, disk_limit_bytes, net_rx_bytes, net_tx_bytes, uptime_seconds, reachable, state, free_vm_slots, free_mem_bytes, received_at, session_id, cpus, guest_mem_total_bytes, guest_mem_available_bytes, mem_reserve_bytes, swap_total_bytes, mem_psi_some_avg10, mem_psi_some_avg60, mem_psi_full_avg10, mem_psi_full_avg60, oom_kills, mem_state, mem_alarms)
-    VALUES (OLD.entity_kind, OLD.entity_id, OLD.ts, OLD.device_id, OLD.cpu_ratio, OLD.mem_used_bytes, OLD.mem_limit_bytes, OLD.disk_used_bytes, OLD.disk_limit_bytes, OLD.net_rx_bytes, OLD.net_tx_bytes, OLD.uptime_seconds, OLD.reachable, OLD.state, OLD.free_vm_slots, OLD.free_mem_bytes, OLD.received_at, OLD.session_id, OLD.cpus, OLD.guest_mem_total_bytes, OLD.guest_mem_available_bytes, OLD.mem_reserve_bytes, OLD.swap_total_bytes, OLD.mem_psi_some_avg10, OLD.mem_psi_some_avg60, OLD.mem_psi_full_avg10, OLD.mem_psi_full_avg60, OLD.oom_kills, OLD.mem_state, OLD.mem_alarms);
+  INSERT INTO hub.metric_sample_removed (entity_kind, entity_id, ts, device_id, cpu_ratio, mem_used_bytes, mem_limit_bytes, disk_used_bytes, disk_limit_bytes, net_rx_bytes, net_tx_bytes, uptime_seconds, reachable, state, free_vm_slots, free_mem_bytes, received_at, session_id, cpus, guest_mem_total_bytes, guest_mem_available_bytes, mem_reserve_bytes, swap_total_bytes, mem_psi_some_avg10, mem_psi_some_avg60, mem_psi_full_avg10, mem_psi_full_avg60, oom_kills, mem_state, mem_alarms, cpu_busy_ratio, cpu_job_busy_ratio, cpu_psi_some_avg10, cpu_psi_some_total_usec, load1, cpu_probe)
+    VALUES (OLD.entity_kind, OLD.entity_id, OLD.ts, OLD.device_id, OLD.cpu_ratio, OLD.mem_used_bytes, OLD.mem_limit_bytes, OLD.disk_used_bytes, OLD.disk_limit_bytes, OLD.net_rx_bytes, OLD.net_tx_bytes, OLD.uptime_seconds, OLD.reachable, OLD.state, OLD.free_vm_slots, OLD.free_mem_bytes, OLD.received_at, OLD.session_id, OLD.cpus, OLD.guest_mem_total_bytes, OLD.guest_mem_available_bytes, OLD.mem_reserve_bytes, OLD.swap_total_bytes, OLD.mem_psi_some_avg10, OLD.mem_psi_some_avg60, OLD.mem_psi_full_avg10, OLD.mem_psi_full_avg60, OLD.oom_kills, OLD.mem_state, OLD.mem_alarms, OLD.cpu_busy_ratio, OLD.cpu_job_busy_ratio, OLD.cpu_psi_some_avg10, OLD.cpu_psi_some_total_usec, OLD.load1, OLD.cpu_probe);
   RETURN NULL;
 END
 $$;
@@ -318,39 +325,63 @@ REVOKE ALL ON hub.metric_sample_removed FROM PUBLIC;
 GRANT SELECT ON hub.metric_sample_removed TO {writer};
 
 CREATE TABLE hub.metric_rollup_removed (
-  removed_seq          bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  removed_at           timestamptz NOT NULL DEFAULT now(),
-  entity_kind          text        NULL,
-  entity_id            text        NULL,
-  ts                   timestamptz NULL,
-  device_id            uuid        NULL,
-  samples              integer     NULL,
-  cpu_ratio_avg        real        NULL,
-  cpu_ratio_max        real        NULL,
-  mem_used_bytes_avg   bigint      NULL,
-  mem_used_bytes_max   bigint      NULL,
-  mem_limit_bytes_avg  bigint      NULL,
-  mem_limit_bytes_max  bigint      NULL,
-  disk_used_bytes_avg  bigint      NULL,
-  disk_used_bytes_max  bigint      NULL,
-  disk_limit_bytes_avg bigint      NULL,
-  disk_limit_bytes_max bigint      NULL,
-  free_vm_slots_avg    real        NULL,
-  free_vm_slots_max    integer     NULL,
-  free_mem_bytes_avg   bigint      NULL,
-  free_mem_bytes_max   bigint      NULL,
-  net_rx_bytes         bigint      NULL,
-  net_tx_bytes         bigint      NULL,
-  uptime_seconds       bigint      NULL,
-  reachable            boolean     NULL,
-  state                text        NULL
+  removed_seq                   bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  removed_at                    timestamptz NOT NULL DEFAULT now(),
+  entity_kind                   text        NULL,
+  entity_id                     text        NULL,
+  ts                            timestamptz NULL,
+  device_id                     uuid        NULL,
+  samples                       integer     NULL,
+  cpu_ratio_avg                 real        NULL,
+  cpu_ratio_max                 real        NULL,
+  mem_used_bytes_avg            bigint      NULL,
+  mem_used_bytes_max            bigint      NULL,
+  mem_limit_bytes_avg           bigint      NULL,
+  mem_limit_bytes_max           bigint      NULL,
+  disk_used_bytes_avg           bigint      NULL,
+  disk_used_bytes_max           bigint      NULL,
+  disk_limit_bytes_avg          bigint      NULL,
+  disk_limit_bytes_max          bigint      NULL,
+  free_vm_slots_avg             real        NULL,
+  free_vm_slots_max             integer     NULL,
+  free_mem_bytes_avg            bigint      NULL,
+  free_mem_bytes_max            bigint      NULL,
+  net_rx_bytes                  bigint      NULL,
+  net_tx_bytes                  bigint      NULL,
+  uptime_seconds                bigint      NULL,
+  reachable                     boolean     NULL,
+  state                         text        NULL,
+  cpu_busy_ratio_avg            real        NULL,
+  cpu_busy_ratio_max            real        NULL,
+  cpu_job_busy_ratio_avg        real        NULL,
+  cpu_job_busy_ratio_max        real        NULL,
+  cpu_psi_some_avg10_avg        real        NULL,
+  cpu_psi_some_avg10_max        real        NULL,
+  load1_avg                     real        NULL,
+  load1_max                     real        NULL,
+  cpu_psi_some_total_usec       bigint      NULL,
+  guest_mem_total_bytes_avg     bigint      NULL,
+  guest_mem_total_bytes_max     bigint      NULL,
+  guest_mem_available_bytes_avg bigint      NULL,
+  guest_mem_available_bytes_max bigint      NULL,
+  swap_total_bytes_avg          bigint      NULL,
+  swap_total_bytes_max          bigint      NULL,
+  mem_psi_some_avg10_avg        real        NULL,
+  mem_psi_some_avg10_max        real        NULL,
+  mem_psi_full_avg10_avg        real        NULL,
+  mem_psi_full_avg10_max        real        NULL,
+  mem_psi_some_avg60_avg        real        NULL,
+  mem_psi_some_avg60_max        real        NULL,
+  mem_psi_full_avg60_avg        real        NULL,
+  mem_psi_full_avg60_max        real        NULL,
+  oom_kills                     bigint      NULL
 );
 CREATE INDEX metric_rollup_removed_export ON hub.metric_rollup_removed (device_id);
 CREATE FUNCTION hub.metric_rollup_removed() RETURNS trigger
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
-  INSERT INTO hub.metric_rollup_removed (entity_kind, entity_id, ts, device_id, samples, cpu_ratio_avg, cpu_ratio_max, mem_used_bytes_avg, mem_used_bytes_max, mem_limit_bytes_avg, mem_limit_bytes_max, disk_used_bytes_avg, disk_used_bytes_max, disk_limit_bytes_avg, disk_limit_bytes_max, free_vm_slots_avg, free_vm_slots_max, free_mem_bytes_avg, free_mem_bytes_max, net_rx_bytes, net_tx_bytes, uptime_seconds, reachable, state)
-    VALUES (OLD.entity_kind, OLD.entity_id, OLD.ts, OLD.device_id, OLD.samples, OLD.cpu_ratio_avg, OLD.cpu_ratio_max, OLD.mem_used_bytes_avg, OLD.mem_used_bytes_max, OLD.mem_limit_bytes_avg, OLD.mem_limit_bytes_max, OLD.disk_used_bytes_avg, OLD.disk_used_bytes_max, OLD.disk_limit_bytes_avg, OLD.disk_limit_bytes_max, OLD.free_vm_slots_avg, OLD.free_vm_slots_max, OLD.free_mem_bytes_avg, OLD.free_mem_bytes_max, OLD.net_rx_bytes, OLD.net_tx_bytes, OLD.uptime_seconds, OLD.reachable, OLD.state);
+  INSERT INTO hub.metric_rollup_removed (entity_kind, entity_id, ts, device_id, samples, cpu_ratio_avg, cpu_ratio_max, mem_used_bytes_avg, mem_used_bytes_max, mem_limit_bytes_avg, mem_limit_bytes_max, disk_used_bytes_avg, disk_used_bytes_max, disk_limit_bytes_avg, disk_limit_bytes_max, free_vm_slots_avg, free_vm_slots_max, free_mem_bytes_avg, free_mem_bytes_max, net_rx_bytes, net_tx_bytes, uptime_seconds, reachable, state, cpu_busy_ratio_avg, cpu_busy_ratio_max, cpu_job_busy_ratio_avg, cpu_job_busy_ratio_max, cpu_psi_some_avg10_avg, cpu_psi_some_avg10_max, load1_avg, load1_max, cpu_psi_some_total_usec, guest_mem_total_bytes_avg, guest_mem_total_bytes_max, guest_mem_available_bytes_avg, guest_mem_available_bytes_max, swap_total_bytes_avg, swap_total_bytes_max, mem_psi_some_avg10_avg, mem_psi_some_avg10_max, mem_psi_full_avg10_avg, mem_psi_full_avg10_max, mem_psi_some_avg60_avg, mem_psi_some_avg60_max, mem_psi_full_avg60_avg, mem_psi_full_avg60_max, oom_kills)
+    VALUES (OLD.entity_kind, OLD.entity_id, OLD.ts, OLD.device_id, OLD.samples, OLD.cpu_ratio_avg, OLD.cpu_ratio_max, OLD.mem_used_bytes_avg, OLD.mem_used_bytes_max, OLD.mem_limit_bytes_avg, OLD.mem_limit_bytes_max, OLD.disk_used_bytes_avg, OLD.disk_used_bytes_max, OLD.disk_limit_bytes_avg, OLD.disk_limit_bytes_max, OLD.free_vm_slots_avg, OLD.free_vm_slots_max, OLD.free_mem_bytes_avg, OLD.free_mem_bytes_max, OLD.net_rx_bytes, OLD.net_tx_bytes, OLD.uptime_seconds, OLD.reachable, OLD.state, OLD.cpu_busy_ratio_avg, OLD.cpu_busy_ratio_max, OLD.cpu_job_busy_ratio_avg, OLD.cpu_job_busy_ratio_max, OLD.cpu_psi_some_avg10_avg, OLD.cpu_psi_some_avg10_max, OLD.load1_avg, OLD.load1_max, OLD.cpu_psi_some_total_usec, OLD.guest_mem_total_bytes_avg, OLD.guest_mem_total_bytes_max, OLD.guest_mem_available_bytes_avg, OLD.guest_mem_available_bytes_max, OLD.swap_total_bytes_avg, OLD.swap_total_bytes_max, OLD.mem_psi_some_avg10_avg, OLD.mem_psi_some_avg10_max, OLD.mem_psi_full_avg10_avg, OLD.mem_psi_full_avg10_max, OLD.mem_psi_some_avg60_avg, OLD.mem_psi_some_avg60_max, OLD.mem_psi_full_avg60_avg, OLD.mem_psi_full_avg60_max, OLD.oom_kills);
   RETURN NULL;
 END
 $$;
