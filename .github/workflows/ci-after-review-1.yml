@@ -267,7 +267,8 @@ jobs:
                   if "404" not in f"{error.stdout or ''}{error.stderr or ''}":
                       raise
                   return False
-              return answer.get("role_name") in WRITERS or answer.get("permission") in ("write", "admin")
+              # the base permission, so a custom role with write access counts (role_name would be its own name)
+              return answer.get("permission") in WRITERS
 
 
           def stop(number, reason):

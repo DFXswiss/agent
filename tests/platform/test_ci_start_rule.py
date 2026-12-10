@@ -75,7 +75,7 @@ PLATFORM_APP_CLAUSE = (
     'contains(fromJSON(\'["dfx-agent[bot]","dfx-agent-ci[bot]"]\'), github.event.comment.user.login))'
 )
 """The platform Apps whose comments count (ADR-902): a pull request one of them opened gets its Review 1 comment from
-that App, which has no trusted author association and is no collaborator. Any other bot is refused."""
+that App, which has none of the accepted author associations and is no collaborator. Any other bot is refused."""
 TRUSTED_POSTER = f"({TRUSTED_ASSOCIATION} || {PLATFORM_APP_CLAUSE})"
 GUARD_CONDITION = (
     "${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == "
@@ -488,6 +488,7 @@ def _gate_breaches(data: dict[Any, Any]) -> list[str]:
         "if not any(may_write(repo, comment) for comment in reviews):",
         'WRITERS = {"write", "maintain", "admin"}',
         'PLATFORM_APPS = {"dfx-agent[bot]", "dfx-agent-ci[bot]"}',
+        'return answer.get("permission") in WRITERS',
         'return user.get("type") == "Bot" and user.get("login") in PLATFORM_APPS',
         "inputs = declared(repo, workflow, head)",
     )
@@ -615,6 +616,11 @@ def _light_job_breaches(where: str, job: dict[str, Any], condition: str) -> list
         found.append(f"{where}: the fail-closed head check has the keys {sorted(first)}, not {sorted(RACE_STEP_KEYS)}")
     if "continue-on-error" in job:
         found.append(f"{where}: continue-on-error on a light job")
+    # no later step runs after a failed first step: no always(), failure() or !cancelled() in its condition (a cleanup
+    # step that must run would be pinned here exactly; these jobs have none)
+    for index, step in enumerate((job.get("steps") or [])[1:], start=1):
+        if STATUS_FUNCTION.search(str(step.get("if") or "")):
+            found.append(f"{where}: step {index} runs after a failure ({step.get('if')!r})")
     return found
 
 
@@ -1219,6 +1225,38 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         for name, job in sorted(LIGHT_JOBS)
         for label, value in (("true", True), ("expression", "${{ inputs.head != github.sha }}"))
     ],
+    # no later step of a light job runs after the fail-closed first step failed
+    *[
+        (
+            f"R4-later-step-{label}-{name}",
+            name,
+            lambda d, job=job, condition=condition: d["jobs"][job]["steps"][-1].update({"if": condition}),
+            "runs after a failure",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+        for label, condition in (
+            ("always", "always()"),
+            ("expression-always", "${{ always() }}"),
+            ("failure", "failure()"),
+            ("not-cancelled", "!cancelled()"),
+            ("spaced", "success() || failure ()"),
+        )
+    ],
+    (
+        "R4-inserted-cleanup-step",
+        "platform-static.yml",
+        lambda d: d["jobs"]["static"]["steps"].insert(1, {"if": "${{ !cancelled() }}", "run": "echo cleanup"}),
+        "runs after a failure",
+    ),
+    # the gate decides on the base permission, not on the role name
+    (
+        "P8-gate-decides-on-role-name",
+        GATE_FILE,
+        lambda d: _gate_script(
+            d, 'return answer.get("permission") in WRITERS', 'return answer.get("role_name") in WRITERS'
+        ),
+        "the dispatch head check changed",
+    ),
     # the platform Apps' Review 1 comments count; any other bot does not
     (
         "A1-gate-without-platform-apps",
@@ -1757,6 +1795,8 @@ PERMISSIONS: dict[str, Any] = {
     "admin": {"permission": "admin", "role_name": "admin"},
     "reader": {"permission": "read", "role_name": "read"},
     "triager": {"permission": "read", "role_name": "triage"},
+    "custom-writer": {"permission": "write", "role_name": "release-manager"},
+    "role-name-only": {"permission": "read", "role_name": "maintain"},
 }
 """GitHub's collaborator permissions of the posters the fake `gh` knows (`GET .../collaborators/{login}/permission`);
 any other login is no collaborator (404)."""
@@ -2014,6 +2054,16 @@ def test_any_other_bot_is_refused(tmp_path: Path, login: str, user_type: str) ->
     assert run_gate(tmp_path, comments=[comment]) == []
 
 
+def test_the_permission_decides_on_the_base_permission_not_the_role_name(tmp_path: Path) -> None:
+    """A custom role with write access (`permission` write, `role_name` its own name) counts; a `role_name` that only
+    looks like a writer's while `permission` is read does not."""
+    for sub in ("a", "b"):
+        (tmp_path / sub).mkdir()
+    custom = review_comment(association="CONTRIBUTOR", login="custom-writer")
+    assert _dispatched(run_gate(tmp_path / "a", comments=[custom])) == sorted(LIGHT_FILES)
+    assert run_gate(tmp_path / "b", comments=[review_comment(login="role-name-only")]) == []
+
+
 def test_a_poster_without_write_access_gets_a_notice_and_nothing(tmp_path: Path) -> None:
     output: list[str] = []
     calls = run_gate(tmp_path, comments=[review_comment(association="CONTRIBUTOR", login="reader")], output=output)
@@ -2046,6 +2096,9 @@ RACE_STEP = {
     '${BRANCH_TIP}); post Review 1 for the new head"\nexit 1\n',
 }
 """D3: the first step of every light job, before the checkout - a dispatch whose head moved fails closed."""
+STATUS_FUNCTION = re.compile(r"\b(?:always|failure|cancelled)\s*\(")
+"""A status function that lets a later step run after the fail-closed first step failed (`always()`, `failure()`,
+`!cancelled()`, in any spelling of the expression)."""
 RACE_STEP_KEYS = frozenset({"name", "if", "env", "run"})
 """The exact keys of that step: `continue-on-error`, `shell`, `timeout-minutes` and `working-directory` could each turn
 its failure into a pass or a skip."""
@@ -2266,8 +2319,10 @@ OLD_BRANCH_RULE = (
     "<branch>`), and a pull request whose required check on its head is only skipped is not merged."
 )
 COMMENT_RULE = (
-    "The gate's job runs only for a trusted Review 1 comment, and the guard's job for trusted A38 review and "
-    "local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`); both are part of the review "
+    "The gate's job runs only for a Review 1 comment of an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`, whose "
+    "write access the gate then checks, or of an allowlisted platform App, and the guard's job for A38 review and "
+    "local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`) of the same posters, whose reviews "
+    "the guard counts by user ID; both are part of the review "
     "process - they read the comment and the pull request through the API, check out no code of it and build or "
     "test nothing - and are no CI of the change."
 )
@@ -2361,7 +2416,8 @@ ASSOC_RULE = (
     "Organization members with a private membership appear as `CONTRIBUTOR`, so the gate's and the guard's comment "
     "condition accept the author associations `OWNER`, `MEMBER`, `COLLABORATOR` and `CONTRIBUTOR`; before it "
     "dispatches, the gate checks the poster's permission (`GET /repos/{repo}/collaborators/{login}/permission`: "
-    "`write`, `maintain` or `admin`), else it logs a notice and stops; the guard counts reviews by user ID itself."
+    "its field `permission` is `write`, `maintain` or `admin`, so a custom role with write access counts), else it "
+    "logs a notice and stops; the guard counts reviews by user ID itself."
 )
 RACE_RULE = (
     "A dispatch whose head is no longer the branch's tip (a push between the gate's check and the dispatch) runs and "
@@ -2372,11 +2428,11 @@ RACE_RULE = (
 
 
 APP_RULE = (
-    "A pull request a platform App opened gets its Review 1 comment from that App, whose account has no trusted author "
-    "association and is no collaborator, so the gate's and the guard's comment condition also accept a comment whose "
-    "`user.type` is `Bot` and whose login is on the explicit allowlist `dfx-agent[bot]`, `dfx-agent-ci[bot]`, and the "
-    "gate skips the permission check for it; any other bot is refused. The CI controller uses the guard's count, which "
-    "compares numeric user IDs, so it accepts the bot author's own comment."
+    "A pull request a platform App opened gets its Review 1 comment from that App, whose account has none of these "
+    "author associations and is no collaborator, so the gate's and the guard's comment condition also accept a "
+    "comment whose `user.type` is `Bot` and whose login is on the explicit allowlist `dfx-agent[bot]`, "
+    "`dfx-agent-ci[bot]`, and the gate skips the permission check for it; any other bot is refused. The CI controller "
+    "uses the guard's count, which compares numeric user IDs, so it accepts the bot author's own comment."
 )
 
 
