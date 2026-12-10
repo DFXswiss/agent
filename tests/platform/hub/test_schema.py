@@ -581,7 +581,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("handed_to", U),  # ADR-631 section 8, migration 0105_handed_runs: a test run handed to another device
         ("handed_object", U),
         ("handed_mib", INT),
-        ("executor_id", U),  # ADR-538 step P1, migration 0106_central_executor
+        ("executor_id", U),  # ADR-538 step P1, migration 20261210111730_central_executor
     ],
     # ADR-631 section 8, migration 0105_handed_runs: CI checks handed to a device with room
     "ci_handover": [
@@ -1132,7 +1132,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "community_wrap": [("epoch", INT), ("user_id", U), ("wrap", B), ("sig", B), ("created_at", TS)],
     # the platform key (ADR-470, migration 0071_platform_key)
     "platform_key": [("epoch", INT), ("kem", B), ("seq", BI), ("sig", B), ("created_at", TS)],
-    # the central certificates (ADR-538 section 1, migration 0106_central_executor)
+    # the central certificates (ADR-538 section 1, migration 20261210111730_central_executor)
     "central_certificate": [("device_id", U), ("seq", BI), ("sig", B), ("created_at", TS)],
     "platform_key_wrap": [
         ("epoch", INT),
@@ -1271,7 +1271,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "community_wrap": ("epoch", "user_id"),
     "community_reject": ("wrapper_id", "user_id"),
     "platform_key_wrap": ("epoch", "device_id"),
-    "central_certificate": ("device_id", "seq"),  # every certificate kept (E-66; 0106_central_executor)
+    "central_certificate": ("device_id", "seq"),  # every certificate kept (E-66; 20261210111730_central_executor)
     "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
     "browser_watch": ("session_id", "instance"),
 }
@@ -1478,7 +1478,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("event", "(task_id, scope_seq DESC) WHERE (kind = 'task.agent_name'::text)"),
         ("session", "(wg_id, created_at DESC, id DESC)"),  # KOR-53, migration 0039 (ADR-097)
         ("operation", "(wg_id, created_at DESC, id DESC)"),
-        # ADR-538 step P1, migration 0106_central_executor: the routed operations the desired state reads
+        # ADR-538 step P1, migration 20261210111730_central_executor: the routed operations the desired state reads
         ("operation", "(device_id, decided_at) WHERE (executor_id IS NOT NULL)"),
         (
             "operation",
@@ -1768,7 +1768,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "central_certificate":
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,
-            # migration 0106_central_executor)
+            # migration 20261210111730_central_executor)
             assert granted == {"SELECT", "INSERT"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
