@@ -227,6 +227,16 @@ async def _next_seq(conn: AsyncConnection[Any]) -> int:
     return int(row[0])
 
 
+async def head(conn: AsyncConnection[Any]) -> int:
+    """The position of the newest numbered item (0 for none): every item numbered so far lies at or below it, every
+    later one above it. A `session_transition` is never held in a scope queue, so a transition written before lies at
+    or below it (the claim of `agent_runner.loki.claims`, ADR-775 section 3). Read under the numbering lock, which a
+    writer holds from its number until its commit: an item numbered in a transaction that has not committed yet is
+    waited for, so it is counted, never numbered below a position read without it."""
+    await _lock(conn)
+    return await _next_seq(conn) - 1
+
+
 PENDING = "_outbox_pending"
 """Attribute of a connection whose transaction writes its outbox items at its end (`deferred`): their list."""
 
