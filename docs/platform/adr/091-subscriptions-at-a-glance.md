@@ -228,7 +228,9 @@ subscriptions of the operator, records measured by the central executor, and end
    `agent_hub.subscriptions.history`; the devices measure every 15
    minutes, so every round is a sample; the bucket bounds the rows when a device reports more often) and kept 90 days,
    like the rollups of the monitoring (job `subscriptions.prune_history`; the newest sample of a subscription the page
-   lists stays whatever its age, as the page counts its newest reading). The hub reads, of each own record, of each record of
+   lists stays whatever its age, as the page counts its newest reading; since rule [E-66](../KONZEPT.md#e-66) the
+   90 days bound what the hub reads, and the older samples are kept in `hub.row_history`, `02-data-model.md` §2.10).
+   The hub reads, of each own record, of each record of
    `shared` ([ADR-703](703-subscriptions-my-tasks-may-use.md) §3) and, for the
    organizations the platform log grants them, of each token file the devices list now (the files the page lists), the
    newest sample before a span and the newest sample of each of its steps, and computes every point with the rule of

@@ -6,7 +6,8 @@ Names and the title come from the verified profile and `task.meta` events (an ob
 ID, the title is then empty), the task state from `GET /v1/device/tasks/{task}`, the session from the local row.
 Workgroup level: an owner without access to the session's workgroup is `forbidden`. The names of the organization, the
 workgroup and the owner are sealed under the organization key: without the organization level of the read scope
-(`ReadScope.reads_org`; a support person of a released workgroup, ADR-096) they are shown by their IDs.
+(`ReadScope.reads_org`; none while the session's workgroup is released to support, ADR-096) they are shown by their
+IDs.
 
 `agent` and `children` (KOR-52, ADR-095 section 3): the handles come from the task's `number` and the sessions'
 `agent_path` of the same hub answer, the name from the newest verified `task.agent_name` event this device holds

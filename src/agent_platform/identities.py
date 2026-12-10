@@ -423,7 +423,16 @@ def name_of(found: dict[str, dict[str, Any]], identity: object) -> dict[str, Any
 
 
 def make_primary(account: Account, identity: str) -> dict[str, Any]:
-    account.call("PUT", f"/v1/github-identities/{segment(uuid_argument(identity))}/primary", {})
+    """`github primary --identity`; the release of the own connection follows the primary mark
+    (`creds.move_github_release`, KONZEPT E-72 point 1B)."""
+    from agent_platform import creds  # noqa: PLC0415 - `creds` imports this module
+
+    checked = uuid_argument(identity)
+    creds.move_github_release(
+        account,
+        checked,
+        lambda: account.call("PUT", f"/v1/github-identities/{segment(checked)}/primary", {}),
+    )
     return {"identity_id": identity, "primary": True}
 
 
@@ -687,13 +696,18 @@ def connected_company(account: Account, args: Any, found: dict[str, Any]) -> dic
 
 def connect_body(args: Any) -> dict[str, Any]:
     """The `github.connect` request options: the company account's organization, the own record to reconnect (a
-    company record is chosen by this client, not by the device) and the signing key."""
+    company record is chosen by this client, not by the device), the signing key and the workgroup the stored own
+    connection is released to as well (`release_wg`, ADR-636; not for a company account)."""
     body: dict[str, Any] = {}
     identity = None if args.identity is None else uuid_argument(args.identity)
+    release = getattr(args, "release_wg", None)
     if args.org is not None:
         body["org_id"] = uuid_argument(args.org)
-    elif identity is not None:
-        body["identity_id"] = identity
+    else:
+        if identity is not None:
+            body["identity_id"] = identity
+        if release is not None:
+            body["release_wg"] = uuid_argument(release)
     if args.signing_key:
         body["signing_key"] = True
     return body

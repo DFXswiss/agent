@@ -5,10 +5,10 @@ view)`; a view type the hub does not know is counted as `FALLBACK` (a newer web 
 version other than the ones the hub serves (`SERVED`: the hub's own version, which its web client reports as
 `config.version`) is counted as `OTHER_VERSION` - a tab of an older build or an invented version - so anonymous
 reports cannot grow the table beyond (days x 2 versions x views). The reports of one day are added under a
-transaction-scoped advisory lock of that day (`LOCK_ID`, `day`), so concurrent reports never race. `purge` deletes
-the days older than `RETENTION_DAYS` (90, the longest range `rows` reads; job `telemetry.ui_health_purge`). `rows`
-reads the rows of the last `days` days (today included), newest day first, at most `ROWS_MAX` (`truncated` when cut).
-Nothing about the sender is stored.
+transaction-scoped advisory lock of that day (`LOCK_ID`, `day`), so concurrent reports never race. The days are kept
+(rule E-66: the hub does not delete; the trigger `ui_health_daily_kept` of migration `20261210092540_row_history` turns
+a delete into nothing). `rows` reads the rows of the last `days` days (today included), newest day first, at most
+`ROWS_MAX` (`truncated` when cut). Nothing about the sender is stored.
 """
 
 from __future__ import annotations
@@ -25,7 +25,6 @@ from agent_hub.telemetry.views import FALLBACK, LIMITS, OTHER_VERSION, VIEWS
 
 Connection = psycopg.Connection[Any]
 ROWS_MAX = 10000
-RETENTION_DAYS = 90
 KNOWN = frozenset(VIEWS)
 SERVED = frozenset({__version__})
 """The versions the hub serves a web client of (module docstring)."""
@@ -85,14 +84,6 @@ def record(connection: Connection, day: date, version: str, views: Mapping[str, 
             " max_bucket = GREATEST(d.max_bucket, EXCLUDED.max_bucket)",
             (day, stored, name, counts.count, counts.blocked_ms, counts.max_bucket),
         )
-
-
-def purge(connection: Connection, today: date) -> int:
-    """Delete the days older than `RETENTION_DAYS`; the number of rows deleted."""
-    cur = connection.execute(
-        "DELETE FROM hub.ui_health_daily WHERE day <= %s", (today - timedelta(days=RETENTION_DAYS),)
-    )
-    return cur.rowcount
 
 
 def rows(connection: Connection, today: date, days: int) -> dict[str, Any]:

@@ -1,10 +1,10 @@
 // Held operations in the task's chat (KOR-25, ADR-066, `contracts/events/objects.json` `body_session_status`, third
-// variant): the runner holds a `github.*` operation of a session instead of refusing it when the task owner (ADR-628;
-// the identity person of the task's GitHub steps) has no usable GitHub connection (`github_connection`) or when that
+// variant): the runner holds a `github.*` operation of a session instead of refusing it when the task owner (whose
+// access the task's agent acts with, KONZEPT E-72, ADR-636) has no usable GitHub connection (`github_connection`) or when that
 // connection does not reach the repository (`github_access`, KOR-65, rule E-29: with the one next step `next` –
 // `{action, owner, url?}` of `contracts/events/objects.json` `github_next_step`) and writes one `session.status` event
-// `{state:"waiting", waiting_for, operation_id, operation_type, repo?, for_user?, next?, until}`. `for_user` is that person: a task acts only with an identity of the task or of its owner, so
-// only the owner is asked to connect (a body without it, from an older runner, is addressed to the task owner too). A repository outside a workgroup's
+// `{state:"waiting", waiting_for, operation_id, operation_type, repo?, for_user?, next?, until}`. `for_user` is the task owner: only the owner can connect or release the
+// connection the task acts with, so only the owner is asked (a body without it, from an older runner, is addressed to the task owner). A repository outside a workgroup's
 // optional repository list is refused as before (`repo_not_allowed`) – there is no approval card (no list means every
 // repository of the connection, ADR-054). The chat shows it as a card with the platform's own text only:
 //
@@ -79,7 +79,7 @@ export interface Waiting {
   readonly operationId: string;
   readonly operationType: string;
   readonly repo: string | null;
-  /** The person asked to connect (the task owner, ADR-628); null: the task owner (an older runner). */
+  /** The person asked to connect: the task owner (ADR-636); null: the task owner too (an older runner). */
   readonly forUser: string | null;
   /** The next step of `github_access`. */
   readonly next: NextStep | null;

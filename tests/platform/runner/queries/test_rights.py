@@ -126,10 +126,10 @@ def test_an_admin_reading_only_by_inheritance_gives_a_session_nothing_more(rig: 
         theirs = await k.session(2, wg=WG_ONE, owner=CAROL, task=TASK_ONE)
         listed = (await k.ok(theirs, "list_workgroups"))["workgroups"]
         assert {w["id"]: w["my_access"] for w in listed} == {WG: None, WG_ONE: "write", WG_TWO: None}
-        # instructed by alice: the default workgroup is readable, workgroup two is not served by this device
+        # instructed by alice: still only its own workgroup (ADR-636: the person of the turn decides nothing)
         await k.instruct(theirs, ALICE)
         listed = (await k.ok(theirs, "list_workgroups"))["workgroups"]
-        assert {w["id"]: w["my_access"] for w in listed} == {WG: "read", WG_ONE: "write", WG_TWO: None}
+        assert {w["id"]: w["my_access"] for w in listed} == {WG: None, WG_ONE: "write", WG_TWO: None}
         found = await k.ok(theirs, "list_members", {"scope": "workgroup"})
         users = {m["id"]: m["access"] for m in found["members"] if m["kind"] == "user"}
         assert users == {BOB: "read", CAROL: "write"}

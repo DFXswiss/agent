@@ -115,7 +115,8 @@ def test_unregistered_and_unreadable_prompts_are_refused(context: ControlContext
 
 def test_text_typed_into_the_pane_is_a_turn_without_author(context: ControlContext, prompts: PromptRegistry) -> None:
     """KONZEPT E-52: typing straight into a session's pane is no longer forbidden. The text is accepted under a fresh
-    prompt ID that names no platform prompt (the runner gives such a turn no acting person) and without a sender line;
+    prompt ID that names no platform prompt (the runner names the attached writer for the audit, E-72) and without a
+    sender line;
     a registered prompt is still matched first, and a repeat of a used one is typed text as well."""
     idle = context.state.session(session_id())
     assert idle is not None

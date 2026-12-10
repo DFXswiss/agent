@@ -497,6 +497,12 @@ def test_wrong_claims_are_counted_and_the_fifth_deletes_the_pairing(hub: HubHarn
         connection.execute("UPDATE hub.agent SET claim_misses = 4 WHERE id = %s", (old.agent_id,))
         assert store.claim(connection, old.agent_id, bytes(32), hub.clock()) is None
     assert agent_row(hub, old.agent_id) is None
+    # rule E-66: the deleted pairing is kept in row_history without its secrets; it stays unusable
+    [(kept,)] = rows(hub, "SELECT old_values FROM hub.row_history WHERE table_name = 'agent' AND op = 'delete'")
+    assert (kept["id"], kept["state"], kept["claim_misses"]) == (str(old.agent_id), "confirmed", 4)
+    assert {"bundle_ct", "user_ct", "handover_ct", "handover_sig", "claim_hash", "nonce"}.isdisjoint(kept)
+    response = old.client(hub).post("/v1/agent/claim", json={"claim": b64u_encode(bytes(32))})
+    assert response.status_code == 401
 
 
 def test_wrong_claims_of_an_active_agent_never_delete_it(hub: HubHarness) -> None:

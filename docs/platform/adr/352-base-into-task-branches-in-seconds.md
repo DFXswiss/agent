@@ -1,7 +1,10 @@
 # ADR-352: Bringing the base into task branches in seconds, and keeping them current
 
-Status: Accepted (2026-12-01); amended by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): the
-keeper acts with the identity of the task owner; amended by [ADR-386](386-migration-numbers-of-parallel-pull-requests.md) section 3
+Status: Accepted (2026-12-01); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05,
+[E-72](../KONZEPT.md#e-72)): the keeper acts with the identity of the task's operations while the task owner still
+writes in the workgroup (`credentials.acting.writing_owner`, skip `owner_gone`), not for the person of the last turn;
+amended before that by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): the keeper acts with the identity of the task owner;
+amended by [ADR-386](386-migration-numbers-of-parallel-pull-requests.md) section 3
 (2026-12-02): the keeper's merge commit may renumber the branch's own new migrations and update the references to them
 in the branch's own lines; amended by [ADR-497](497-a-moved-target-branch-is-never-a-reason-to-wait.md) (2026-12-02):
 the keeper no longer merges a clean base nor tells a session about it - only a conflict or a migration number the base
@@ -92,11 +95,11 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
 - Every 120 s the runner looks at the open pull requests its tasks opened (`github.create_pull_request`, not from a
   fork) whose task still has a live main session. A base tip seen before costs one ref read.
 - It acts only while that session is `idle` or `suspended`, never during a turn, with the identity the task's
-  operations would use (ADR-078 resolution for the task owner, ADR-628; the person of the session's last turn must
-  still be known, the acting user of HOT-28's continuations), within the workgroup's repository list and never on a
-  protected branch. That person counts only while the device's verified log still gives them `wg:write` on the
-  session's workgroup (`credentials.acting.still_acting`); otherwise the round does nothing (`actor_gone`) and no
-  personal connection is used. The same holds for the task owner, whose identities the round uses (`owner_gone`).
+  operations would use (ADR-078 resolution; since ADR-636 the task owner's, the person of the last turn plays no part),
+  within the workgroup's repository list and never on a protected branch. That person counts only
+  while the device's verified log still gives them `wg:write` on the session's workgroup
+  (`credentials.acting.still_acting`; since ADR-636 the task owner, `writing_owner`); otherwise the round does nothing
+  (`owner_gone`; `no_owner` while the owner is not known) and no personal connection is used.
 - The merge is computed as `github.merge_base` computes it, from the three trees and the contents of the files both
   sides changed only.
   - **Conflicts**: the task is told at once, with the list of conflicting files (up to 50 named).

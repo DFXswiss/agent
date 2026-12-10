@@ -6,13 +6,15 @@ the audit row `mail.read` with mailbox, time and number only, and no password in
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import ssl
 import threading
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
@@ -92,6 +94,23 @@ def test_a_released_mailbox_is_found_by_name_or_id_and_answers_text_and_links(
         text = json.dumps([found, by_id, audits]) + env.log()
         assert PASSWORD not in text
         assert "magic-link" not in json.dumps(audits)
+
+    run(store_dsn, body)
+
+
+def test_a_typed_turn_finds_a_released_mailbox_like_a_prompt(store_dsn: str, mail: Callable[[], MailDouble]) -> None:
+    """KONZEPT E-72, ADR-636: the release to the workgroup decides; a turn typed by bob into alice's session, and one
+    of nobody known, read the mailbox exactly like a prompt of alice."""
+    double = _double(mail, "typed@example.org")
+    _send(double, "typed@example.org", text="Code 123456")
+
+    async def body(env: Env, hub: MailboxHub, op_env: OpEnv) -> None:
+        hub.add(mailbox_body(double, "typed@example.org", name="typed", wgs=[WG]))
+        for person in (ALICE, BOB, None):
+            ctx = operation_context(env, op_env, {"mailbox": "typed", "body": True, "limit": 1})
+            operation = cast(Any, SimpleNamespace(**vars(ctx.operation), actor_id=person))
+            found = await find(dataclasses.replace(ctx, operation=operation))
+            assert found["messages"][0]["text"] == "Code 123456", person
 
     run(store_dsn, body)
 

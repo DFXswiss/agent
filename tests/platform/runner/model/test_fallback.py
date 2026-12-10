@@ -771,3 +771,54 @@ def test_a_wait_continued_after_a_restart_and_a_resume_keeps_the_person(store_ds
         ]
 
     run(store_dsn, tmp_path, body, desired_state=state(entry(1)))
+
+
+async def typed(found: FKit, sid: str, value: bool) -> None:
+    """Mark the session's current turn as typed into its pane or not (`runner.session.turn_typed`)."""
+    async with found.env.pool.connection() as conn:
+        await conn.execute("UPDATE runner.session SET turn_typed = %s WHERE id = %s", (value, sid))
+
+
+def test_a_wait_of_a_typed_turn_continues_it_as_a_typed_turn_of_its_writer(store_dsn: str, tmp_path: Path) -> None:
+    """ADR-636 point 5: the waiting turn was typed into the pane, bob its attached writer. The model pause records bob
+    with the typed flag, keeps both while the turn state changes, and the continuation names bob for the audit and is
+    a typed turn again: its operations are stamped typed (a commit never names the guess, a child never gets it)."""
+
+    async def body(found: FKit) -> None:
+        sid = await running(found)
+        await set_turn(found.env.pool, sid, BOB)
+        await typed(found, sid, True)
+        await mark(found, OWN)
+        await fallback.run_once(found.deliverer)
+        pause = await found.pause_row(sid)
+        assert pause is not None
+        assert (pause.kind, pause.interrupted, pause.actor_id, pause.actor_typed) == ("wait", True, BOB, True)
+        await set_turn(found.env.pool, sid, ALICE)
+        await typed(found, sid, False)
+        found.set_desired(state(entry(1, consent=True)))
+        await fallback.run_once(found.deliverer)
+        (prompt_id,) = found.guest.sent()
+        prompts = await found.env.rows("SELECT actor_id::text, actor_typed FROM runner.platform_prompt")
+        assert prompts == [(BOB, True)]
+        op = await continued_request(found.kit.session_env, await vm_row(found), sid, prompt_id)
+        assert (op.actor_id, op.actor_typed) == (BOB, True)
+
+    run(store_dsn, tmp_path, body, desired_state=state(entry(1)))
+
+
+def test_a_wait_whose_resume_fails_ends_its_pause_and_hands_nothing_over(
+    store_dsn: str, tmp_path: Path, monkeypatch: Any
+) -> None:
+    async def body(found: FKit) -> None:
+        sid = await running(found)
+        await mark(found, OWN)
+        await fallback.run_once(found.deliverer)
+        assert await found.pause_row(sid) is not None
+        found.guest.calls.clear()
+        monkeypatch.setattr(found.deliverer.resumer, "resume", AsyncMock(return_value="sandbox_failed"))
+        found.set_desired(state(entry(1, consent=True)))
+        await fallback.run_once(found.deliverer)
+        assert await found.pause_row(sid) is None
+        assert found.guest.sent() == []
+
+    run(store_dsn, tmp_path, body, desired_state=state(entry(1)))

@@ -34,6 +34,12 @@ and [ADR-088](../adr/088-full-subagents-and-limits-as-settings.md), reviewed wit
    accepts the instruction's prompt (prompt ID = operation ID), like the turn actor of a main session; queued
    instructions of other people change nothing until their turn. One function (`acting.stamp`) decides reads,
    `triggered_by` and personal connections.
+
+   Later change to decisions 3-6 ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md),
+   [KONZEPT E-72](../KONZEPT.md#e-72), owner decision 2C): a session reads only its own workgroup and the organization
+   level, whoever instructs it; another workgroup answers `forbidden` (`queries.rights.OWN_ONLY`). There is no
+   intersection with the instructing person any more, and an unknown person narrows nothing further. `acting.stamp`
+   keeps the person of the turn for the audit only (`triggered_by`); it decides neither reads nor connections.
 7. **`my_access` instead of a new field.** `list_workgroups` keeps its shape; `my_access` now is the session's
    access (read for another readable workgroup). An older guest validates results against its own contract; a new
    field would make every `list_workgroups` answer invalid there.

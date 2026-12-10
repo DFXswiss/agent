@@ -3,7 +3,13 @@
 Status: Accepted (2026-11-26, KOR-72; design only, built by the packages named in §9; the draft was reviewed by two
 reviewers with fresh context – conformity with the concept, completeness of the inventory – and their findings are
 worked in); §5 `notifications` and the alternative "Replies by mail or Telegram as instructions" amended by ADR-706
-for the hosted orchestrator's linked Telegram accounts, pending the owner's E-57 decision
+for the hosted orchestrator's linked Telegram accounts, pending the owner's E-57 decision; amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05,
+[E-72](../KONZEPT.md#e-72)): a turn of text typed into the session's window has no verified instruction to quote, so it
+never switches a mode on (`runner.session.turn_typed`, stamped on the operation as `actor_typed`); and in sections 3
+("The chooser's rights count") and 4 a driver's operations act with the task's access (the task owner's records, the workgroup's settings), not with the
+chooser's rights - the chooser is their acting user for the audit only. The switch-off when the chooser loses
+`wg:write` (`chooser_left`, and the hold until it reaches the device) stays: it ends a mode whose chooser may no
+longer write there, it grants nothing.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the mode `subscription_login` logs in and renews subscriptions in the central executor, never on a runner device of the platform (§2, P2); in §4 and §7 a driver in the runner uses no credential and reads no external state with one - it requests operations, which the central executor runs with the credential (§4, P4) -, and an access of §7 is a record sealed to the central executor, never a sealed credential on the platform devices that serve the mode; in §3 the check of the quote of `task.mode` against the person's prompt moves, with the last steps of P7, from the device to the party open decision D-538-3 names for verifying a prompt (§4a); devices of an organization keep this decision until D-538-1 (§6).
 Amended in part by [ADR-840](840-coordinator-mode-first-slice.md) (proposed 2026-12-09): §5 - the row `coordinator` resolves a conflict on a head in a fork by the rebase of the task's own fork branch while the merge commit is refused for it; §9 - the first slice of step 4 needs step 1 only.
 

@@ -759,8 +759,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
 The situation view and the workgroup view (§5.1) show the button "Prozesse optimieren" to a person who may write a
 workgroup (there: this workgroup). It opens a dialog with the workgroup (default: the default workgroup in the
 situation view – scope `org` –, the current one in the workgroup view – scope `wg`), the period (1, 7, 30 or 90 days,
-preset 7) and, for scope `org`, the sentence "Der Bericht ist für alle Mitglieder der Workgroup <name> sichtbar und
-kann Summen aller Workgroups enthalten, die du lesen kannst." "Starten" sends the task through the ordinary send
+preset 7) and, for scope `org`, the sentence "Der Bericht ist für alle Mitglieder der Workgroup <name> sichtbar." (the
+analysis reads only that workgroup and the organization level, ADR-636) "Starten" sends the task through the ordinary send
 sequence (§4.3) with the fixed title and prompt of `contracts/tasks/analysis.json` in the UI language and
 `analysis {scope, since, until}`, then opens it. `peer_outdated` names the devices to update. A task whose row names
 `no_pr_at` (ten minutes after its first change of a repository without a pull request, while it has none linked that
@@ -2152,6 +2152,12 @@ The data behind these three pages, as the hub delivers it (where each value stan
   is offered only while an eligible device can run a sign-in (`can` of `GET /v1/me/devices`, which the hub computes:
   `github.device_flow` or `github.operator`, or no GitHub ways at all from an older runner; KOR-65), and the flow lists
   only such devices; otherwise the section says the sign-in is not set up and offers the token alone.
+- **Release (ADR-636, KONZEPT E-72 point 1B):** a connected account shows checkboxes of the workgroups of the user's
+  organizations with explicit access (and those it is released to already); "Save the release" opens the primary
+  record, replaces its sealed `use {wgs}` and stores it again as the user with `expected_version` (one retry after a
+  concurrent write; `core/github/release.ts`). The agents of the user's tasks act with the account only in the checked
+  workgroups. A connect from a task's waiting card sends `release_wg` (the task's workgroup) and the card says so before
+  anything is connected, so that connection acts there at once.
 - **Store an existing token (KOR-25):** paste field for an existing GitHub token (GitHub CLI login, personal access
   token); it leaves the browser only HPKE-encrypted to the device in the device request `github.connect` `{token}`;
   the device checks and stores it (`05-runner.md` §11.4; target of [ADR-538](../adr/538-a-runner-is-only-hardware.md),
@@ -2190,22 +2196,21 @@ reads "some devices of this organization must be updated first". A job re-seals 
 newest `CK` after a rotation.
 
 **Which account writes (ADR-113).** On the screen **GitHub** of an organization each company account shows the
-workgroups it is enabled for ("Enabled for", "Every workgroup (set by an older hub)" while the hub sends no
-enablement); admins choose them ("Choose workgroups", checkboxes of the organization's active workgroups,
-`PUT /v1/github-identities/{id}/workgroups`). A private organization shows instead that every GitHub action uses the
-own account of the task owner (ADR-628), and offers no company account. The workgroup's default and the
-composer's "GitHub account" offer only company accounts enabled for the workgroup, none in a private organization,
-where a line says that commits, pushes, pull requests and comments always use the task owner's own account. The task
-header names the account that acts – the chosen one or, for "Automatic", the enabled workgroup or organization default,
-else "the own GitHub account of the task owner" – and, for a company account, that it commits and opens the pull
-requests (GitHub signs a GitHub App's commits, ADR-681) and names the person who gave the instruction as co-author.
-Which accounts a workgroup offers and which account "Automatic" names the hub computes per workgroup (`choices` of
-`GET /v1/me/github-identities`, rule E-58; a task of another owner takes `usable_others`, which holds no own account
-of the viewer, ADR-628); the browser only leaves out an own record it could not verify, a company account a revoked
-agent wrote and, while the verified log does not name a team organization, every company account.
-Each row of the pull-request list says which
-GitHub account opened it ("Opened by the GitHub account <login>", `opened_by` of `github.pull_status`). German and
-English.
+workgroups it is enabled for ("Enabled for", "Every workgroup (set by an older hub)" while the hub sends no enablement);
+admins choose them ("Choose workgroups", checkboxes of the organization's active workgroups, `PUT
+/v1/github-identities/{id}/workgroups`). A private organization shows instead that every GitHub action uses the own
+account of the task owner (where the owner released it to the workgroup, ADR-636), and offers no company account. The
+workgroup's default and the composer's "GitHub account" offer only company accounts enabled for the workgroup, none in a
+private organization, where a line says that commits, pushes, pull requests and comments always use the task owner's
+released own account. The task header names the account that acts – the chosen one or, for "Automatic", the enabled
+workgroup or organization default, else "the task owner's own GitHub account (where released to this workgroup)" – and,
+for a company account, that it commits and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and
+names the person who gave the instruction as co-author (when that person has an own GitHub account; the task owner for a
+typed turn, ADR-636). Which accounts a workgroup offers and which account "Automatic" names the hub computes per
+workgroup (`choices` of `GET /v1/me/github-identities`, rule E-58; a task of another owner takes `usable_others`, which holds no
+own account of the viewer, ADR-628); the browser only leaves out an own record it could not verify, a company account a
+revoked agent wrote and, while the verified log does not name a team organization, every company account. Each row of the pull-request list says which GitHub account opened it ("Opened by the GitHub account
+<login>", `opened_by` of `github.pull_status`). German and English.
 
 **A GitHub App as company account (ADR-681).** A company account whose metadata names a GitHub App (`app {app_id,
 slug}` of `GET /v1/me/github-identities`) is named in one line "GitHub App <slug>[bot] of <org> · connected <date>"

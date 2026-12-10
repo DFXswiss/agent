@@ -26,7 +26,7 @@ What exists and what this concept builds on:
 | Element | Where | What it already does |
 |---|---|---|
 | Tasks as the unit of all work | [KONZEPT §2 Punkt 5](../KONZEPT.md#k-2), [ADR-107](107-captured-tasks.md) | every piece of work is a task with urgency `low`/`normal`/`high`/`urgent` ([A22](../KONZEPT.md#a-22)) |
-| Working modes and drivers | [ADR-098](098-working-modes.md) §1–§4, `src/agent_runner/modes/drivers.py` (`Step`, `DRIVERS`, `wake`), `contracts/modes/test.json` | a mode adds a brief, operations and a driver to a task; the driver runs in the runner, keeps its state in `runner.mode_driver`, is taken over by another device, requests operations with the chooser's rights and wakes the session with a platform prompt that is never lost (`wake_deferred`) |
+| Working modes and drivers | [ADR-098](098-working-modes.md) §1–§4, `src/agent_runner/modes/drivers.py` (`Step`, `DRIVERS`, `wake`), `contracts/modes/test.json` | a mode adds a brief, operations and a driver to a task; the driver runs in the runner, keeps its state in `runner.mode_driver`, is taken over by another device, requests operations that act with the task's access (the chooser named for the audit only, ADR-636) and wakes the session with a platform prompt that is never lost (`wake_deferred`) |
 | Rights profiles | [ADR-094](094-rights-profiles-and-agent-roles.md), `contracts/ops/classes.json` | a task's operation types and read reach, enforced by hub, runner and guest |
 | Read-only analysis | [ADR-097](097-process-analysis.md) | the read tools `get_usage`, `list_audit`, `list_workgroup_operations`, `get_metrics`; a brief as a harness section; the report as chat output |
 | Context continuity | [ADR-072](072-session-context-resume.md), [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md), [ADR-087](087-device-failure.md) | encrypted checkpoints of transcript and workspace, restore on any VM; the hub restarts failed main sessions; drivers survive device moves |
@@ -73,8 +73,9 @@ Three existing forms were considered and are **not** the business agent:
   `task.complete`; `browser.open`, `browser.close`, `workvm.request`, `workvm.release` (only so that its research
   children can have them, below); and, from the step that ships each of them (§9), `business.figures` and
   `report.mail` – in that step the owner changes the profile and assigns it to the task again. Read reach `all`, which
-  is still only what the owner and the instructing person may both read
-  ([ADR-089](089-sessions-read-like-their-human.md)), i.e. the operator organization's workgroups. Everything else is
+  since [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) ([E-72](../KONZEPT.md#e-72) point 2C) is only the
+  session's own workgroup and the organization level ([ADR-089](089-sessions-read-like-their-human.md) as amended):
+  the figures of other DFX workgroups come from the hub's `business.figures` (§5), not from the read tools. Everything else is
   refused, in particular every type of the classes `write`, `review`, `merge`, `scan` (so also `task.mode`),
   `person.request` (it captures a task for another member, [ADR-351](351-agreements-with-people-on-the-platform.md)
   §5; §10 D8), `test.run`, `mac.request`, `mac.release`, `dfx.debug` and `mail.find`.
@@ -238,8 +239,9 @@ the workgroup ([ADR-072](072-session-context-resume.md) §3).
   `inviter` (03-api.md). Hub and runner check it when the mode is switched on and at every call. The gate needs no
   person of the turn: a turn typed into the window has no identifiable typist (E-52, ADR-544: the hub relays only the
   SSH ciphertext), and PR #636 gives a typed turn the task's access, not the typist's identity. Because everyone who can
-  instruct the session in any way holds the role, the intersection of ADR-089 cannot widen: nobody without the role
-  reads figures across organizations through the agent. A writer without the role added later makes every further
+  instruct the session in any way holds the role, the agent's reads cannot widen for anyone (since ADR-636 they follow
+  the task, not the person instructing): nobody without the role reads figures across organizations through the
+  agent. A writer without the role added later makes every further
   call `forbidden` until removed. Anyone else: `forbidden`. Hub and runner check it (ADR-094 enforcement); the runner checks the
   form of every row and drops the rest (ADR-097 §3).
 - Audit: `read.session.business_figures` and `read.device.business.figures`.
@@ -360,12 +362,12 @@ member, ADR-351 §5), is not in its profile (§1; §10 D8).
 | Tasks on agent.dfx.swiss are the standard | it is a task; every change it proposes becomes a task (§6) |
 | Draft pull request first, both reviews, the owner merges | it writes no repository; the implementation tasks follow `CONTRIBUTING.md` and `REVIEW.md` of the repository |
 | Decisions recorded in [KONZEPT.md part B](../KONZEPT.md#teil-b--regeln-und-entscheide-des-auftraggebers) and in ADRs | [E-57](../KONZEPT.md#e-57) and this ADR; its rules are the harness section "Working mode: business", changed only by a pull request |
-| The agent is the agent of its task (task 01a24211, #636) | its access follows the task, its workgroup and organization; the driver acts with the chooser's rights ([A15](../KONZEPT.md#a-15), drivers.py step 4); the owner is the chooser |
+| The agent is the agent of its task (task 01a24211, #636) | its access follows the task, its workgroup and organization; the driver's operations act with the task's access too, the chooser is their acting user for the audit only (ADR-636, drivers.py step 4), and the mode is held or switched off (`chooser_left`) when the chooser loses `wg:write`; the owner is the chooser |
 | Agents equal to their person ([E-49](../KONZEPT.md#e-49)) | unchanged: the profile `business` is a restriction of one task that the owner chooses ([A1](../KONZEPT.md#a-1), ADR-094), not an unequal treatment of agents; the owner keeps every right |
 | Nothing local, everything central ([E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50)) | mode, settings, mailbox and notes live on the platform |
 | No secrets in chat or repository | the SMTP secret stays in the mailbox record (ADR-099); the address is never written down; fixed costs are a sealed setting |
 | Text only ([E-46](../KONZEPT.md#e-46)) | notes, reports and mails are text |
-| Read scope ([§8 Punkt 5](../KONZEPT.md#k-8-b5), [ADR-089](089-sessions-read-like-their-human.md)) | unchanged; `business.figures` reads figures across organizations only while the chooser and every writer of the workgroup hold the role `operator`, so the intersection of ADR-089 cannot widen (§3.3) |
+| Read scope ([§8 Punkt 5](../KONZEPT.md#k-8-b5), [ADR-089](089-sessions-read-like-their-human.md)) | unchanged; `business.figures` reads figures across organizations only while the chooser and every writer of the workgroup hold the role `operator`, so no person learns more through the agent than the role allows (§3.3; reads follow the task since ADR-636) |
 | Urgency and quota pauses (task 01a2421b, #639) | urgency `low`; paused first, resumed by itself |
 | Content-free outside messages ([ADR-098](098-working-modes.md) §5) | unchanged for every other task and person; `report.mail` is the one written exception of [E-57](../KONZEPT.md#e-57) among outside messages, bound to the mode `business`, only to the owner, only once a day; the hosted orchestrator's Telegram channel ([ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md)) carries content of the user's own conversation to the accounts the user linked, pending the owner's E-57 decision (whether that agrees with E-57 is open for the owner, [Offene Abweichungen](../KONZEPT.md#d-offen)) |
 

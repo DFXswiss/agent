@@ -7,7 +7,8 @@ runner's local check (registration only), the GitHub identity the operation acts
 (ADR-078 section 6; null when the registration named none). The audit `result` follows the decision: `rejected`,
 `denied` and `duplicate` keep their name, `expired` is `failed`, everything else `ok`. A step the device reports is
 the agent's (ADR-095 section 4): the registration and the outbox name the operation's session as actor
-(`main_agent`/`subagent`) and its stored `triggered_by` as `on_behalf_of`; the expiry job writes as the hub.
+(`main_agent`/`subagent`) and its stored `triggered_by` as `on_behalf_of` while it names an active member of the org
+(`on_behalf_of`, else nobody); the expiry job writes as the hub.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.github import identities
 
 Connection = psycopg.Connection[Any]
 AUDIT_RESULTS = {"rejected": "rejected", "denied": "denied", "duplicate": "duplicate", "expired": "failed"}
@@ -49,6 +51,17 @@ def identity_detail(github_identity: UUID | None, triggered_by: UUID | None) -> 
         "github_identity": None if github_identity is None else str(github_identity),
         "triggered_by": None if triggered_by is None else str(triggered_by),
     }
+
+
+def on_behalf_of(connection: Connection, org_id: UUID, triggered_by: UUID | None) -> UUID | None:
+    """The person an agent's operation step acts on behalf of: the operation's `triggered_by` while it names an active
+    member of the org, else nobody (ADR-095 section 4). Since ADR-636 the person of the turn decides nothing and a
+    foreign one is no refusal (KONZEPT E-72), so every place that names it - the registration's audit row, the steps
+    the device reports and a child session's person - filters the stored value alike; the audit detail keeps the
+    reported one (`identity_detail`)."""
+    if triggered_by is None or not identities.is_member(connection, org_id, triggered_by):
+        return None
+    return triggered_by
 
 
 def add_transition(

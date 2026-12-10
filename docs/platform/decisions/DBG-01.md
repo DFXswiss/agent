@@ -3,6 +3,11 @@
 Package: sessions of agent.dfx.swiss query the DFX production data through the debug endpoint
 ([ADR-110](../adr/110-dfx-debug-queries-by-the-platform.md)).
 
+Later change ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md), [KONZEPT E-72](../KONZEPT.md#e-72)
+point 3A): access follows the task, not the person of the turn. Decision 2's third condition, "in a turn the owner
+instructed", no longer holds: every turn of a task of the owner uses the sign-in the owner released to the workgroup,
+and the person of the turn is named in the audit only.
+
 1. **A credential kind of its own, one per user.** The debug sign-in is no mailbox: one record of the new kind
    `dfx_debug` per user, sealed under the user's `CK` like every credential and stored through the existing
    `/v1/me/credentials/dfx_debug` endpoints. No new hub route and no hub mirror are needed, because only the owner's

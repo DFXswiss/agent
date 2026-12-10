@@ -96,18 +96,18 @@ def test_the_keepers_signer_of_an_app_is_its_bot_without_a_key(monkeypatch: pyte
     accounts: list[tuple[int, str] | None] = []
 
     async def account(_context: Any, user: str) -> tuple[int, str] | None:
-        assert user == ALICE  # the acting person of the round (the stand-in's `actor_id`)
+        assert user == ALICE  # the task owner the round acts for (the stand-in's owner, ADR-636)
         return accounts.pop(0)
 
     monkeypatch.setattr(ops, "identity_body", opened)
     monkeypatch.setattr(people, "account", account)
     env: Any = SimpleNamespace(context=None)
-    stand = keeper.Stand(ALICE)
+    stand = keeper.Stand(ALICE, "wg-1")
     bot = (BOT, f"{BOT_ID}+{BOT}@users.noreply.github.com")
     person = {"name": "octo-user", "email": "101+octo-user@users.noreply.github.com"}
     for named, trailers in (((101, "octo-user"), (person,)), (None, ()), ((BOT_ID, BOT), ())):
         bodies.append(app_body())
-        accounts.append(named)  # her own primary identity; none; the committing account itself: no trailer
+        accounts.append(named)  # the owner's own primary identity; none; the committing account itself: no trailer
         found = asyncio.run(keeper.signer_of(env, stand, {"identity_kind": "org"}))
         assert found == keeper.Signer(*bot, None, trailers)
     bodies.append(app_body())  # a person's record in the App form is no App and holds no key
@@ -116,7 +116,13 @@ def test_the_keepers_signer_of_an_app_is_its_bot_without_a_key(monkeypatch: pyte
     assert asyncio.run(keeper.signer_of(env, stand, {"identity_kind": "org"})) is None
     assert stand.params == {}
     on = stand.on(REPO)
-    assert (on.actor_id, on.type, on.id, on.params) == (ALICE, keeper.MERGE_TYPE, stand.id, {"repo": REPO})
+    assert (on.owner_id, on.wg_id, on.type, on.id, on.params) == (
+        ALICE,
+        "wg-1",
+        keeper.MERGE_TYPE,
+        stand.id,
+        {"repo": REPO},
+    )
     assert app.scope_of(on) == app.Scope(keeper.MERGE_TYPE, REPO)  # the merge's permissions on the candidate
     assert app.wanted(app.scope_of(on).type) == {"metadata": "read", "contents": "write", "pull_requests": "read"}
 

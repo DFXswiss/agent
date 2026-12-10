@@ -1,10 +1,10 @@
 """Held operations in the task's chat (11-agent-access.md section 8.4, KOR-25, ADR-066; twin of
 `web/src/core/github/waiting.ts` and `ui/chat-items/waiting/WaitingCard.tsx`).
 
-The runner holds a `github.*` operation of a session instead of refusing it when the task owner (`for_user`,
-ADR-628; also for a body without it) has no usable GitHub connection (`github_connection`) or
-when that connection does not reach the repository (`github_access`, KOR-65, with the one next step `next`) and writes
-one `session.status` event `{state:"waiting", waiting_for, operation_id, operation_type, repo?, for_user?, next?,
+The runner holds a `github.*` operation of a session instead of refusing it when the task owner (`for_user`, since
+ADR-636 the owner; the task owner for a body without it as well) has no usable GitHub connection (`github_connection`)
+or when that connection does not reach the repository (`github_access`, KOR-65, with the one next step `next`) and
+writes one `session.status` event `{state:"waiting", waiting_for, operation_id, operation_type, repo?, for_user?, next?,
 until}`. `task show` and `task follow` fold them as the chat does:
 
 - `parse_waiting`: the body exactly as the contract allows it (no further key, a known reason, a UUIDv7, a dotted
@@ -21,9 +21,9 @@ until}`. `task show` and `task follow` fold them as the chat does:
 
 The card names the addressee (`owner_id`: `for_user`, else the first non-device author of the task's `task.meta`, a
 user, as the web's `selectOwner`), whether the viewer is that person (`is_owner`) and, for that person's open card,
-`next`: the command (`github connect`) or the link of the one next step (`action`, `url`: install the GitHub App,
-request the organisation's approval, authorise SSO, create a token, open the repository), and whether the stored
-connection is the one that could not be used (`reconnect`).
+`next`: the command (`github connect --release-wg <the task's workgroup>`, ADR-636) or the link of the one next step
+(`action`, `url`: install the GitHub App, request the organisation's approval, authorise SSO, create a token, open the
+repository), and whether the stored connection is the one that could not be used (`reconnect`).
 """
 
 from __future__ import annotations
@@ -225,22 +225,24 @@ def annotate(
         step = card.pop("step")
         card.update(owner_id=addressee, is_owner=is_owner, status=status)
         if status == "open" and is_owner:
-            card.update(reconnect=stale, **next_of(step))
+            card.update(reconnect=stale, **next_of(step, wg))
     return folded
 
 
-def next_of(step: Mapping[str, Any] | None) -> dict[str, Any]:
-    """The `next` of an open card for its addressee: the command for a connection, else the link of the step, with
-    `action` and `url` of a `github_access` card (KOR-65)."""
+def next_of(step: Mapping[str, Any] | None, wg: str) -> dict[str, Any]:
+    """The `next` of an open card for its addressee: the command for a connection - released to the task's workgroup
+    `wg` (`--release-wg`, ADR-636), so the held operation goes on with it - else the link of the step, with `action`
+    and `url` of a `github_access` card (KOR-65)."""
+    release = f" --release-wg {wg}"
     if step is None:
-        return {"next": CONNECT}
+        return {"next": CONNECT + release}
     found: dict[str, Any] = {"action": step["action"]}
     if "url" in step:
         found["url"] = step["url"]
     if step["action"] == "connect":
-        found["next"] = f"{CONNECT} --app oauth_app"
+        found["next"] = f"{CONNECT} --app oauth_app{release}"
     elif step["action"] == "new_token":
-        found["next"] = f"create a token at {step['url']}, then: {TOKEN_COMMAND}"
+        found["next"] = f"create a token at {step['url']}, then: {TOKEN_COMMAND}{release}"
     else:
         found["next"] = step["url"]
     return found

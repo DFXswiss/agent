@@ -50,6 +50,12 @@ OPERATION_ROWS = "operation_id IN (SELECT id FROM hub.operation WHERE org_id = %
 CONTEXT_CHUNK_ROWS = "object_id IN (SELECT id FROM hub.context_object WHERE org_id = %(org)s)"
 ATTACHMENT_CHUNK_ROWS = "object_id IN (SELECT id FROM hub.attachment_object WHERE org_id = %(org)s)"
 GITHUB_APP_ROWS = "identity_id IN (SELECT id FROM hub.credential WHERE owner_id = %(org)s)"
+# Rule E-66: an archived chunk belongs to an archived object of the org (the hub removes chunks only with their object)
+REMOVED_CONTEXT_CHUNK_ROWS = "object_id IN (SELECT id FROM hub.context_object_removed WHERE org_id = %(org)s)"
+REMOVED_ATTACHMENT_CHUNK_ROWS = "object_id IN (SELECT id FROM hub.attachment_object_removed WHERE org_id = %(org)s)"
+OWNED_DEVICE_ROWS = "device_id IN (SELECT id FROM hub.device WHERE owner_org = %(org)s)"
+"""The devices the org owns: a VM start queue names the tasks a device waits for, of every org on a platform device,
+so only the owner's export carries it (and only the entries of its own tasks, `QUEUE_ENTRIES`)."""
 OWN_ORG_ROWS = frozenset(
     {
         ORG_ROWS,
@@ -60,15 +66,90 @@ OWN_ORG_ROWS = frozenset(
         CONTEXT_CHUNK_ROWS,
         ATTACHMENT_CHUNK_ROWS,
         GITHUB_APP_ROWS,
+        REMOVED_CONTEXT_CHUNK_ROWS,
+        REMOVED_ATTACHMENT_CHUNK_ROWS,
+        OWNED_DEVICE_ROWS,
     }
 )
 """Conditions only the export of the org that owns the rows selects (its org, workgroups, tasks, sessions, operations,
-objects and company records): such a row is in one file of a restore. Every other condition may select a row in
-several files (hub-wide rows, rows of a principal of several orgs), which the restore compares across the files."""
+objects, company records and owned devices): such a row is in one file of a restore. Every other condition may select a
+row in several files (hub-wide rows, rows of a principal of several orgs), which the restore compares across the
+files."""
 SCOPE_ROWS = (
     "(scope = 'org' AND scope_id = %(org)s) OR (scope = 'wg' AND scope_id = ANY(%(wgs)s))"
     " OR (scope = 'cred' AND (scope_id = ANY(%(users)s) OR scope_id = %(org)s))"
 )
+HISTORY_ROWS = (
+    "(sel_kind = 'org' AND sel_id = %(org)s) OR (sel_kind = 'wg' AND sel_id = ANY(%(wgs)s))"
+    " OR (sel_kind = 'user' AND sel_id = ANY(%(users)s))"
+    " OR (sel_kind = 'device' AND table_name <> 'device_vm_queue' AND sel_id = ANY(%(devices)s))"
+    " OR (table_name = 'device_vm_queue' AND sel_id IN (SELECT id FROM hub.device WHERE owner_org = %(org)s))"
+    " OR (sel_kind = 'task' AND sel_id IN (SELECT id FROM hub.task WHERE org_id = %(org)s))"
+    " OR (sel_kind = 'session' AND sel_id IN (SELECT id FROM hub.session WHERE org_id = %(org)s))"
+    " OR sel_kind = 'hub'"
+)
+"""The kept rows of the org (rule E-66, `agent_hub.storage.history`): selected like the live rows they were - by the
+org, its workgroups, users, devices, tasks and sessions. `hub` rows belong to the hub-wide tables (the community, the
+platform's invitations), which every export carries completely, so every export carries their history as well. The
+history of a VM start queue follows its live rule (`OWNED_DEVICE_ROWS`, `QUEUE_ENTRIES`)."""
+
+
+def queue_entries(column: str) -> str:
+    """The entries of a VM start queue (`column`, a JSON array) that name a task of the org; an entry of another org's
+    task or of no task leaves the export."""
+    return (
+        f"COALESCE((SELECT jsonb_agg(e ORDER BY n) FROM jsonb_array_elements({column}) WITH ORDINALITY AS q(e, n)"
+        " WHERE e ->> 'task_id' IN (SELECT id::text FROM hub.task WHERE org_id = %(org)s)), '[]'::jsonb)"
+    )
+
+
+QUEUE_ENTRIES: Mapping[str, str] = {"entries": queue_entries("entries")}
+_KEPT_ENTRIES = queue_entries("old_values -> 'entries'")
+HISTORY_EXPORT: Mapping[str, str] = {
+    "old_values": (
+        "CASE WHEN table_name = 'device_vm_queue' AND old_values ? 'entries'"
+        f" THEN jsonb_set(old_values, '{{entries}}', {_KEPT_ENTRIES})"
+        " WHEN table_name = 'device_presence' THEN old_values - 'inbox_drained' ELSE old_values END"
+    ),
+}
+"""The kept old values as they leave the hub: a VM start queue only with the entries of the org's own tasks; a
+device's presence without the workgroups a pull drained (other orgs' workgroups, `PRESENCE_EXPORT`)."""
+NONCE_ROWS = (
+    "(owner_kind = 'device' AND owner_id = ANY(%(devices)s)) OR (owner_kind = 'user' AND owner_id = ANY(%(users)s))"
+    " OR (owner_kind = 'session' AND owner_id IN (SELECT id FROM hub.session WHERE org_id = %(org)s))"
+    " OR owner_kind = 'hub'"
+)
+"""A request nonce by the owner of its key (`hub.nonce_owner()`): a device, a user (its agents and browser sessions),
+the org of an orchestrator pairing's session, or the hub (the platform root). `none` (a key without an owner) goes
+into no export."""
+CEREMONY_ROWS = (
+    "user_id = ANY(%(users)s)"
+    " OR (user_id IS NULL AND invite_id IN (SELECT id FROM hub.invite WHERE org_id = %(org)s))"
+    " OR (user_id IS NULL AND pairing_id IN (SELECT id FROM hub.agent WHERE user_id = ANY(%(users)s)))"
+    " OR (user_id IS NULL AND pairing_id IN (SELECT id FROM hub.agent WHERE user_id IS NULL"
+    " AND session_id IN (SELECT id FROM hub.session WHERE org_id = %(org)s)))"
+    " OR (user_id IS NULL AND invite_id IN (SELECT id FROM hub.invite WHERE org_id IS NULL))"
+)
+"""A ceremony by its user; before it has one, by the org of its invitation or by the pairing it confirms (the
+pairing's user, else the org of an orchestrator pairing's session); a ceremony of a platform invitation goes to every
+export; any other (a login without a pairing, the login of an anonymous pairing) goes into none: it belongs to no org
+(KONZEPT part D, E-66 (f)). The pairing is read from the live `hub.agent`, for the user and the session alike."""
+ZEROS = "decode(repeat('00', 32), 'hex')"
+CEREMONY_EXPORT: Mapping[str, str] = {
+    "challenge": ZEROS,
+    "hub_value": f"CASE WHEN hub_value IS NULL THEN NULL::bytea ELSE {ZEROS} END",
+    "expires_at": "GREATEST(LEAST(expires_at, %(now)s), created_at + interval '1 microsecond')",
+}
+"""A ceremony leaves the hub without its challenge and hub value, and spent (`TableRule("ceremony")`)."""
+PRESENCE_EXPORT: Mapping[str, str] = {
+    "inbox_drained": "NULL::uuid[]",
+    "disconnected_at": "COALESCE(disconnected_at, %(now)s)",
+}
+"""A device's last contact leaves the hub as ended at the latest at the export: a restored hub counts the device as
+offline until it connects to the restored hub (as without the row). The workgroups its last pull drained
+(`inbox_drained`) stay behind: a platform device drains the workgroups of every org it serves, and the row is in the
+export of every such org, which the restore compares; the column is read only while the connection lasts
+(`agent_hub.scheduler.load`) and a connect clears it, so the ended restored row needs none."""
 
 
 @dataclass(frozen=True)
@@ -106,7 +187,15 @@ RULES: tuple[TableRule, ...] = (
     # is exported revoked and without its sealed identity (review L3, decisions KOR-24): an export file never opens an
     # access, and a restored hub has no working agent (the user pairs again).
     TableRule("agent", USER_ROWS, columns=AGENT_EXPORT),
-    TableRule("request_nonce", ALL_ROWS),
+    # the nonces of the org's devices, of its users' agents and browser sessions and of its sessions' orchestrator
+    # pairings, and those of the hub's own keys (the owner the insert stored, 20261210092541_removed_archives), live and
+    # those the replay window moved out (rule E-66)
+    TableRule("request_nonce", NONCE_ROWS),
+    TableRule("request_nonce_removed", NONCE_ROWS, append_only=True),
+    # the passkey ceremonies of the org's users, invitations and pairings without their secrets (rule E-66): the
+    # challenge as zeros (the column needs 32 bytes), a hub value as zeros where one was set (the recovery readers tell
+    # the two kinds of `recovery` ceremony apart by it), expired at the export at the latest: none completes
+    TableRule("ceremony", CEREMONY_ROWS, columns=CEREMONY_EXPORT),
     TableRule("device", "id = ANY(%(devices)s)"),
     TableRule("device_enrollment", DEVICE_ROWS),
     TableRule("invite", "org_id = %(org)s OR scope = 'platform'"),
@@ -135,7 +224,13 @@ RULES: tuple[TableRule, ...] = (
     # what the terminal cleanup removed per scope (HOT-37, ADR-111 section 2): the restore checks the gaps with it
     TableRule("event_pruned", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)"),
     TableRule("device_stream", DEVICE_ROWS),
+    # the last contact of the org's devices (0095_device_presence_kept), ended at the export at the latest, and the
+    # newest VM start queue of the devices it owns with the entries of its own tasks (rule E-66: no longer runtime
+    # state that only the hub had)
+    TableRule("device_presence", DEVICE_ROWS, columns=PRESENCE_EXPORT),
+    TableRule("device_vm_queue", OWNED_DEVICE_ROWS, columns=QUEUE_ENTRIES),
     TableRule("outbox_receipt", DEVICE_ROWS),
+    TableRule("outbox_receipt_removed", DEVICE_ROWS, append_only=True),
     TableRule("task", ORG_ROWS),
     # the numbering of the org's tasks (ADR-095 section 1): exported rows keep their numbers, so the counter continues
     TableRule("task_counter", ORG_ROWS),
@@ -190,6 +285,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("device_load", DEVICE_ROWS, append_only=True),
     TableRule("metric_sample", DEVICE_ROWS),
     TableRule("metric_rollup", DEVICE_ROWS),
+    TableRule("metric_sample_removed", DEVICE_ROWS, append_only=True),
+    TableRule("metric_rollup_removed", DEVICE_ROWS, append_only=True),
     TableRule("metric_rollup_cursor", ALL_ROWS, seeded=True),
     # the memory timelines of the org's sessions' jobs (JOB-TIMELINE): inserted once and kept (E-66), so the writer may
     # not lock or change them and the rebuild leaves them out
@@ -260,6 +357,10 @@ RULES: tuple[TableRule, ...] = (
     # context checkpoints and pull-request links reference their task (and the chunks their object): after `task`
     TableRule("context_object", ORG_ROWS),
     TableRule("context_chunk", CONTEXT_CHUNK_ROWS),
+    # what the retention moved out of the live tables (rule E-66, migration 20261210092541_removed_archives), scoped
+    # alike
+    TableRule("context_object_removed", ORG_ROWS, append_only=True),
+    TableRule("context_chunk_removed", REMOVED_CONTEXT_CHUNK_ROWS, append_only=True),
     # failed starts from a checkpoint (`agent_hub.contexts.start_failures`): no foreign key, by their task
     TableRule("context_start_failure", TASK_ROWS),
     TableRule("pr_link", WG_ROWS),
@@ -271,23 +372,22 @@ RULES: tuple[TableRule, ...] = (
     # attachments of prompts (ADR-109): the chunks reference their object
     TableRule("attachment_object", ORG_ROWS),
     TableRule("attachment_chunk", ATTACHMENT_CHUNK_ROWS),
+    TableRule("attachment_object_removed", ORG_ROWS, append_only=True),
+    TableRule("attachment_chunk_removed", REMOVED_ATTACHMENT_CHUNK_ROWS, append_only=True),
     # withdrawals of waiting prompts reference their task (KOR-46, ADR-083 section 3)
     TableRule("prompt_withdrawal", TASK_ROWS),
+    # the anonymous daily counters of the web clients (ADR-086 section 5), hub-wide and kept (rule E-66)
+    TableRule("ui_health_daily", ALL_ROWS),
+    # what the hub deleted or overwrote (rule E-66, `HISTORY_ROWS`)
+    TableRule("row_history", HISTORY_ROWS, append_only=True, columns=HISTORY_EXPORT),
     TableRule("audit", ALL_ROWS, append_only=True),
     TableRule("audit_checkpoint", ALL_ROWS, append_only=True),
 )
 
 EXCLUDED: Mapping[str, str] = {
     "schema_version": "the target is migrated by `agent-hub migrate`; the header names the applied migrations",
-    "ceremony": "passkey ceremonies live 300 s and are purged after a day; open ceremonies end with the old hub",
-    "device_presence": (
-        "runtime state: a device is online again once it reconnects to the restored hub; the last contact times of"
-        " devices that stay away are not carried by an export"
-    ),
-    "device_vm_queue": "runtime state: a device's newest VM start queue, sent again with its next sample (VM-QUEUE)",
     "browser_watch": "runtime state: watch leases end within 30 s and the open streams write them again (KOR-44)",
     "browser_live": "runtime state: the latest live frame of a watched browser, replaced by the next one (KOR-44)",
-    "ui_health_daily": "anonymous hub-wide counters of the web clients (ADR-086 section 5): no org's data",
     "push_key": (
         "the hub's private push key never leaves the hub (ADR-456): a restored hub creates a new one on first use and"
         " every app subscribes again with it at its next start"

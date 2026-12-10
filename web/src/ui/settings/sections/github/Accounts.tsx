@@ -14,6 +14,8 @@ import {
   makePrimary,
   removeIdentity,
 } from '../../../../core/github/identities';
+import { ReleaseNotMoved } from '../../../../core/github/release';
+import { useReleasable, WorkgroupLabel } from '../../ReleaseChoice';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
@@ -76,6 +78,10 @@ export function GithubAccounts({ primaryConnected }: { readonly primaryConnected
   const [open, setOpen] = useState<Open>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  // "make primary" took the release off but could not write it again (`ReleaseNotMoved`): the workgroups to release it
+  // to again, whether the mark moved or not
+  const [notMoved, setNotMoved] = useState<ReleaseNotMoved | null>(null);
+  const releasable = useReleasable();
   const userId = useStore((current) => current.me.userId, app.store);
   // the user's own: every identity but the company accounts (only those are owned by the organization) of this user
   const own = state.identities.filter(
@@ -89,11 +95,15 @@ export function GithubAccounts({ primaryConnected }: { readonly primaryConnected
   const act = async (action: () => Promise<void>) => {
     setBusy(true);
     setFailed(null);
+    setNotMoved(null);
     try {
       await action();
       refresh();
     } catch (caught) {
-      setFailed(requestErrorCode(caught));
+      if (caught instanceof ReleaseNotMoved) {
+        setNotMoved(caught);
+        refresh();
+      } else setFailed(requestErrorCode(caught));
     } finally {
       setBusy(false);
     }
@@ -178,6 +188,20 @@ export function GithubAccounts({ primaryConnected }: { readonly primaryConnected
           </li>
         ))}
       </ul>
+      {notMoved !== null && (
+        <div role="alert" data-testid="github.accounts.release-not-moved" data-promoted={notMoved.promoted}>
+          <p>{t(notMoved.promoted ? 'identities.release-not-moved' : 'identities.release-not-given-back')}</p>
+          {notMoved.wgs.map((wg) => (
+            <p key={wg} className="pl-4" data-testid={`github.accounts.release-not-moved.${wg}`}>
+              <WorkgroupLabel
+                org={releasable.get(wg)}
+                wg={wg}
+                format={(workgroup, org) => t('github.release.workgroup', { workgroup, org })}
+              />
+            </p>
+          ))}
+        </div>
+      )}
       {failed !== null && open?.kind !== 'remove' && (
         <p role="alert" data-testid="github.accounts.failed">
           {t('identities.failed', { reason: reason(failed) })}

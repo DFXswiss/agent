@@ -62,8 +62,8 @@
   "waiting.operation": "Operation",
   "waiting.repo": "Repository",
   "waiting.other.connection": "Wartet darauf, dass {owner} GitHub verbindet.",
-  "waiting.owner.unknown": "der Eigentümer der Aufgabe",
-  "waiting.person.unknown": "eine andere Person",
+  "waiting.owner.unknown": "der Task-Besitzer",
+  "waiting.person.unknown": "die Person, der der Task gehört",
   "waiting.done.connection": "GitHub ist verbunden – die Aufgabe läuft weiter.",
   "waiting.expired.connection": "Abgelaufen: GitHub wurde nicht rechtzeitig verbunden.",
   "waiting.count": "{count} Operationen warten.",
@@ -89,5 +89,13 @@
   "waiting.access.link.new_token": "Token für {owner} erstellen",
   "waiting.access.link.check_access": "Repository bei GitHub öffnen",
   "source.operator": "Konto von DFX",
-  "scopes.none.operator": "Berechtigungen: die des DFX-Kontos."
+  "scopes.none.operator": "Berechtigungen: die des DFX-Kontos.",
+  "release.label": "Workgroups, in denen die Agenten deiner Tasks mit deinen eigenen GitHub-Konten handeln",
+  "release.intro": "Der Agent eines Tasks handelt als Agent seines Tasks, egal wer ihn anweist. Deine eigenen GitHub-Konten - dieses und jedes weitere deiner Konten - nutzt er nur in den hier angehakten Workgroups; sonst handeln nur Firmenkonten der Workgroup oder das DFX-Konto.",
+  "release.none": "Du hast in keiner Workgroup ausdrücklichen Zugriff.",
+  "release.save": "Freigabe speichern",
+  "release.saved": "Gespeichert.",
+  "release.failed": "Speichern fehlgeschlagen: {reason}",
+  "release.workgroup": "{workgroup} ({org})",
+  "connect.release-note": "Wenn du hier verbindest, gibst du deine eigenen GitHub-Konten auch für die Workgroup dieses Tasks frei: Die Agenten deiner Tasks handeln dort damit. Unter Einstellungen, GitHub siehst und änderst du die Freigabe."
 }

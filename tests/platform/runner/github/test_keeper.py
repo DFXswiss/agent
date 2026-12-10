@@ -825,11 +825,11 @@ def test_a_round_skips_what_it_may_not_do(store_dsn: str, start_github: Any, tmp
         await opened(r, sid, 3, fork="someone/hello")  # a pull request from a fork is watched (step 7)
         async with r.ok.env.pool.connection() as conn:
             assert await keeper.candidates(conn) == [item(sid), keeper.Candidate(sid, REPO, 3, "someone/hello")]
-            await conn.execute("UPDATE runner.session SET turn_actor = NULL WHERE id = %s", (sid,))
-        with pytest.raises(keeper.Skip, match="no_actor"):
+            await conn.execute("UPDATE runner.session SET credential_owner = NULL WHERE id = %s", (sid,))
+        with pytest.raises(keeper.Skip, match="no_owner"):
             await keeper.keep(deliverer, item(sid))
         await keeper.run_once(deliverer)  # logged, the round goes on
-        assert any("keeper skipped" in line and "reason=no_actor" in line for line in r.ok.lines)
+        assert any("keeper skipped" in line and "reason=no_owner" in line for line in r.ok.lines)
         assert deliverer.locked == []  # a skipped round never takes the session's lock
         assert files.prompts == []
 
