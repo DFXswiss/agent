@@ -181,7 +181,7 @@ devices" are the operator's runner devices and the central executor ([ADR-538](5
 | Admins of the private organization | Every workgroup of the organization, history included ([ADR-058](058-admins-read-every-workgroup.md)). If the owner is the only member and admin: nobody else. | No: credentials keep explicit access (ADR-058); vault items follow their policy. |
 | Admins of the DFX organization | Nothing of the private organization. Business sessions in DFX: every DFX admin reads them (ADR-058). | Only items shared with DFX workgroups. |
 | Administrators of an own device (if private sessions run there) | Everything the device runs, also afterwards ([ADR-074](074-own-device-without-terminal.md) §4). On the owner's own hardware that is the owner. | What the device holds under the recorded exception of ADR-538 §6 (until D-538-1). |
-| Writers of a workgroup the owner released personal capabilities to | The task's chat, results and files. | Not the values, but they can **act** with them by prompting the owner's task: use the released vault items, send as the owner, drive the laptop through the bridge ([E-72](../KONZEPT.md#e-72), question 13). |
+| Writers of a workgroup the owner released personal capabilities to | The task's chat, results and files. | Not the values, except a plain value allowed under question 3 for an item the task uses: a writer can have the session print it. Otherwise they can **act** with them by prompting the owner's task: use the released vault items, send as the owner, drive the laptop through the bridge ([E-72](../KONZEPT.md#e-72), question 13). |
 | Other members of the workgroup | The task's chat, results and files. | Nothing unless shared. |
 | Model provider | The model requests, as with the local session. | Plain values a session reads (question 3) and any secret that appears in a tool or command output. |
 | GitHub, mailbox and Telegram providers | What the session writes there, as with the local session. | Their own credentials. |
@@ -215,7 +215,8 @@ question 11 asks for one.
    organization for private items and in DFX workgroups for business items.
 3. **Credentials in the work VM** (amendment of ADR-101): masked environment and, per item, the plain value as a file
    for tools that read only a credential file (cloud provider, registries, accounting service). Recommendation: allowed
-   per item, off by default, at most one task and 8 hours, audited.
+   per item, off by default, at most one task and 8 hours, audited, and only in tasks whose workgroup has no writer but
+   the owner (a writer could have the session print the value).
 4. **Secrets under the hardware key.** (a) Re-issue each into the vault; (b) decrypt on the laptop through the bridge
    with a touch of the key, only while the laptop is on; (c) leave them out of hosted sessions. Recommendation: (a) for
    everything a session needs to work, (c) for recovery material; (b) not.
