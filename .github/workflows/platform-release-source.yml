@@ -14,7 +14,10 @@
 # merge commit on main's first-parent chain whose second parent is an ancestor of the head (a release merge of
 # staging). Rule 2 alone lets app#1854 pass, rule 1 alone a commit made directly on main. On failure the script prints
 # the offending commits and the repair: a merge commit built locally, because a pull request between the two branches
-# on GitHub shows the same false conflict.
+# on GitHub shows the same false conflict. GitHub starts no pull_request run while it reports the pull request as
+# conflicting, which two merge bases often cause: then this check has no run (a missing required check blocks the
+# merge; it does not pass), and the failing run of auto-release-pr.yaml, which runs the same script on every push to
+# develop or staging, is the signal.
 name: platform-release-source
 
 on:
