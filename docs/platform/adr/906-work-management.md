@@ -335,7 +335,10 @@ resolution.
 10. **The hub's own status changes always apply.** The first prompt of a captured task (`todo` → `inProgress`), a
     close (→ `completed`, resolution "Done") and a reopening follow facts that have happened; they move the task to
     the default status of the target category without a transition or condition check and are audited as
-    `task.fields` with `system: true`. They write `status` with `status_id` NULL and `resolution_id` NULL (the
+    `task.fields` with `system: true`. **On purpose:** `POST /v1/tasks/{task}/close` therefore completes a task
+    without `resolution_required`, `assignee_required` or any other condition of its workflow being checked –
+    closing a task ends its agent's work, which a workflow must not be able to forbid; the conditions bind the
+    status change through the fields route (item 6). They write `status` with `status_id` NULL and `resolution_id` NULL (the
     built-in "Done" for a close; a reopening has none) – exactly what the code of a previous release writes. That
     is valid in every workflow
     (item 4), so they also apply while a change of the topic's workflow is pending (item 13): the task then stands in
@@ -1371,14 +1374,29 @@ a sealed profile needs no table.
    - the agent tool (WM-14): `taskhistory.py` names the person of a rule's row from `on_behalf_of` and the rule
      from `actor_id` ("by rule {name}") in a branch of its own, without adding `automation` to its
      `AGENT_ACTORS` – that tuple also sets `by_agent` (line 141), which stays false for a rule; `inbox.py` lists
-     what agents did for a person and stays as it is. WM-14 tests `task history` with the rows of a rule;
+     what agents did for a person and stays as it is. WM-14 tests the human output of `task history` with the
+     `task.*` rows of a rule;
    - the web client (WM-15): the catalog key `audit.actor.automation`, and a branch of its own for the kind in
      `history.ts` and `HistoryTab.tsx` (the author named, the mark "by rule {name}", not "by agent"), without
-     adding the kind to `AGENT_KINDS`. WM-15 tests the History tab and the audit page with the rows of a rule
-     (`task.fields`, `task.close` with `by: "rule"`, `task.watch`, `task.offer`, `task.offer_answer`);
+     adding the kind to `AGENT_KINDS`. WM-15 tests the History tab with the `task.*` rows of a rule
+     (`task.fields`, `task.close` with `by: "rule"`, `task.watch`, `task.offer`, `task.offer_answer`) and the
+     actor's word on the audit page;
    - WM-25 builds and checks the history entries of the actions of its own dependencies only and needs neither
-     package; the acceptance (WM-26) checks that no raw key of any action or actor kind shows in the history,
-     on the audit page or in `task history`.
+     package.
+
+   **What "in words" covers – exactly what the base presents in words, no more.** The audit page names the
+   *actor* in words (`audit.actor.<kind>`) and shows the *action* as its code (`<code>{row.action}</code>` in
+   `Row` of `AuditView.tsx`, 06-web.md §9.2); this design leaves that page as it is, so a new action shows there
+   as its code like every existing one, and only the new actor kind needs its word. The History tab and `task
+   history` read the task's own actions only (`action=task`: `web/src/core/tasks/history.ts`, the query of
+   `src/agent_platform/taskhistory.py`), so the configuration actions of this ADR (`workflow.*`, `resolution.*`,
+   `topic.*`, `issue_type.*`, `board.*`, `sprint.*`, `automation.*`) never appear there; what must be in words
+   there are the `task.*` actions and their fields. The entries of `task history` carry `actor_kind` as a raw
+   field by design (its JSON, the module's docstring); its human output names the actor in words. So the checks
+   are: the actor in words on the audit page, the new kind included (WM-15); the `task.*` actions of a rule and
+   their fields in words in the History tab (WM-15) and in the human output of `task history` (WM-14); the
+   `task.*` actions of the other packages the same way (WM-25); and the acceptance (WM-26) repeats these three
+   over every `task.*` action and every actor kind once all packages are merged.
 
    **Every audit row a rule can cause – the complete list.** A rule's action runs through the function of the
    fields route (`agent_hub.tasks.fields.update`) and the watch and offer functions, so it writes what those
@@ -1513,7 +1531,10 @@ is no write; the run table alone records it.
    watcher, mentioned or named person who does not is skipped, and a `sprint.state` goes only to people who read at
    least one task of the sprint. The acting person is never notified of their own change – the person of the request; a change made by a rule
    has no acting person (its actor is the rule), so everyone who would be notified is, the rule's author and the
-   person whose change triggered the rule included –; while an unread
+   person whose change triggered the rule included; the same holds for the existing notification of a close,
+   `closed_rule` of `src/agent_hub/notifications/rules.py` (`task.reply` with `ref` `completed` to the owner and
+   the assignee "except who closed it"): when a rule closed the task, the closer is the rule, nobody is left
+   out, and the rule's author is notified like everyone else –; while an unread
    notification of the same recipient, task and kind exists no second one is written. Push follows the existing
    rules of 06-web.md §10.6. In the web client the sentence of a kind comes with the package that builds the pages
    of its data – `task.assigned`, `task.status`, `task.changed`, `task.mentioned` with the watchers (WM-17),
@@ -1851,7 +1872,9 @@ calm. *A second header row for the project:* navigation in the header, which ADR
    with one addition: the approval gate "runs no gate" outside the three environments, while a product feature needs
    a defined value there.
 2. **The hub is the switch, and the switch gates what people and agents can reach, not what the hub keeps.**
-   - **Gated** – off means: the hub registers the new routes of this ADR and answers them `404 not_found`; it
+   - **Gated** – off means: the hub answers the new routes of this ADR `404 not_found` – as pull request #914
+     builds it, the app is made without the routes of a switched-off feature (`served_routes`, called in
+     `create_app`), so such a path is an API path no route serves and no handler of the feature exists to run –; it
      refuses the new fields and parameters of existing routes (`POST /v1/tasks`, `PUT /v1/tasks/{task}/fields`, `PUT
      /v1/me/settings`, `where`, `group_by` and the new filters and orders of the list and count routes) with `400
      request_invalid`, and leaves the new fields out of its answers; it refuses the new event kinds with
@@ -1911,7 +1934,9 @@ sub-directories, which that guard does not read: `contracts/vectors/environment/
 **The extension points as built by WM-01** (pull request #914; this is what the later packages build on):
 
 - **A route of the feature** is declared with `feature="work_management"` on its route; while the switch is off
-  the hub answers it `404 not_found` before any handler runs.
+  the app is built without it (`served_routes`, called in `create_app`, leaves out the routes of a switched-off
+  feature), so the hub answers its path `404 not_found` like any path no route serves – there is no handler to
+  reach.
 - **A field of a task** is an entry of the `TaskField` registry (discovered files `<area>/task_fields.py`). An
   entry names its check, its audit value, `notifies` and `topic_move`. `notifies` – whether a change of the field
   notifies the watchers – is declared from WM-01 on and read from WM-16a on; until then it has no effect.
@@ -1950,13 +1975,17 @@ sub-directories, which that guard does not read: `contracts/vectors/environment/
   has no `features`, ends the command with the refusal "work management is switched off on this hub"
   (`work_management_off`) before any request to a route of the feature; on, a `404` of such a route means what it
   means everywhere – not found or not readable –, never "switched off". The tool guesses nothing from a `404` and
-  reads no object first. (An API path no route serves: on `develop` a `GET` of such a path answers `404` without a query and
-  `400` with one – it is matched by the catch-all `not_found_page` of `src/agent_hub/static_routes.py` (line
-  176, registered last by `collect_routes` of `app.py`, line 59), which declares no query names, so
-  `check_query` (`src/agent_hub/http/pipeline.py`, lines 145–151) refuses any query with `400 request_invalid`
-  and, without one, the route itself raises `not_found`; other methods have no route and answer `404` from step
-  1 of the pipeline whatever the query. WM-01 (pull request #914) makes the `GET` answer `404` whatever its
-  query and states the rule in 03-api.md §1.) Every command on an organization's route names its organization, as the
+  reads no object first. (An API path no route serves: on `develop` a `GET` or `HEAD` of such a path answers `404` without a
+  query and `400` with one – it is matched by the catch-all `not_found_page` of
+  `src/agent_hub/static_routes.py` (line 176, registered last by `collect_routes` of `app.py`, line 59; the
+  router registers `HEAD` with every `GET`, `src/agent_hub/http/routing.py`, line 168), which declares no query
+  names, so `check_query` (`src/agent_hub/http/pipeline.py`, lines 145–151) refuses any query with `400
+  request_invalid` and, without one, the route itself raises `not_found`. A `POST`, `PUT`, `PATCH` or `DELETE`
+  of such a path matches no route (`match_route` takes a full match of path and method only), so `check_query`
+  judges nothing and the answer is `404 not_found` whatever the query (the router's `405` is answered as `404`
+  by `http_error` of `src/agent_hub/http/handlers.py`); a WebSocket upgrade to it is closed with code 1008. WM-01
+  (pull request #914) makes the `GET` and `HEAD` answer `404` whatever the query and states the rule in
+  03-api.md §1.) Every command on an organization's route names its organization, as the
   tool's commands do today (`src/agent_platform/customfields.py:1039`).
 - **Either order of the two pull requests.** This text describes the first package as pull request #914 builds
   it. Whichever of #914 and this design reaches `develop` first, the other follows it: the "planned" marks of the
@@ -2036,15 +2065,42 @@ is named with its function or route, which is what a later reader looks for:
 | the saved filter `filter.profile` | the saved view `view.profile` (ADR-455 §6) | a view holds the simple filters, columns and mode in a closed schema older clients read; a filter holds a query text (section 6, Alternatives) |
 | "Create" in the header and the status lozenge | `CaptureForm` and `StateLabel` | none: both are the existing elements, extended |
 
-**Added** (nothing existing does the job): the tables and columns of 02-data-model.md §2.4.6; the new routes of
-03-api.md §4.18; the event kinds `workflow.profile`, `type.profile`, `topic.work`, `board.profile`, `sprint.profile`,
-`filter.profile`, `dashboard.profile`, `automation.profile`, `task.worklog`; the error codes
-`transition_not_allowed`, `condition_failed`, `hierarchy_invalid`; the notification kinds of section 9; the actor kind
-`automation`; the query grammar with its vectors; `src/agent_hub/features.json`; in the web client the screens of
-section 10, `web/src/ui/work/` (lozenge, icons, avatar, key link, progress, drag and drop – the parts the existing
-row `TaskItem` and card `TaskBoardCard` are extended with, not a row or card of their own), `web/src/core/work/`,
-`web/src/core/query/`, `web/src/core/shortcuts/`; in the agent tool the command groups `workflow`, `type`, `board`,
-`sprint`, `backlog`, `timeline`, `report`, `dashboard`, `automation` and the new `task` commands. A drag-and-drop
+**Added** (nothing existing does the job) – the complete list by kind:
+
+- **tables and columns:** those of 02-data-model.md §2.4.6 (the list "Storage of every table" of the Context names
+  every table), with the six triggers `task_status_sync`, `task_key_assign`, `task_subtask_topic`,
+  `task_sprint_topic`, `task_rank_assign`, `task_tree_workgroup`, the history triggers `task_history_<area>`,
+  the two projections `work_status_change` and `work_sprint_change`, and the three jobs `work.workflow_change`,
+  `work.automation`, `work.due`;
+- **routes:** the new routes of 03-api.md §4.18 and the new fields and parameters of the existing ones named
+  there; the objects `task_reader`, `topic_work`, `sprint_health`; `features` in the answer of `GET /v1/config`;
+- **event kinds (ten):** `workflow.profile`, `resolution.profile`, `type.profile`, `topic.work`, `board.profile`,
+  `sprint.profile`, `filter.profile`, `dashboard.profile`, `automation.profile` (org scope) and `task.worklog`
+  (workgroup scope);
+- **error codes:** `transition_not_allowed`, `condition_failed`, `hierarchy_invalid`; the quota scopes `workflow`,
+  `board`, `sprint`, `automation` of `413 quota_exceeded`; the parser's codes of `contracts/query/errors.json`
+  (section 6);
+- **notification kinds (eight):** `task.assigned`, `task.status`, `task.changed`, `task.mentioned`, `task.due`,
+  `task.agent_offer`, `automation.notice`, `sprint.state`, with the setting `work_notifications`; the settings
+  `theme` and `shortcuts`;
+- **audit actions:** the list "Audit actions of this ADR" of section 11, each with its contract
+  `contracts/audit/<action>.json`; the actor kind `automation`; the properties added to the existing detail
+  contracts `task.fields.json`, `task.create.json` and `task.close.json` (section 11);
+- **contracts:** the files each section names under "Contracts"; the query grammar, its field files, the value
+  kinds `contracts/query/kinds.json` and the vectors of `contracts/vectors/query/`, `rank/` and `environment/`;
+  the view types `work.projects`, `work.settings`, `work.board`, `work.backlog`, `work.timeline`, `work.reports`,
+  `work.automation`, `work.dashboard` of `contracts/enums/ui-views.json`;
+- **hub code:** `src/agent_hub/features.json` with `agent_hub.features`, and `src/agent_hub/work/`;
+- **web client:** the screens of section 10, `web/src/ui/work/` (lozenge, icons, avatar, key link, progress, drag
+  and drop – the parts the existing row `TaskItem` and card `TaskBoardCard` are extended with, not a row or card
+  of their own), `web/src/core/work/`, `web/src/core/query/`, `web/src/core/shortcuts/`;
+- **agent tool:** the command groups `workflow`, `resolution`, `type`, `board`, `sprint`, `backlog`, `timeline`,
+  `report`, `dashboard`, `automation`; the new commands of existing groups – `topic workflow set`, `topic work`,
+  `topic types`, `topic key set`, the new `task` commands, `settings set --theme` and `--shortcuts`,
+  `notifications settings` – (the one table: agent-parity.md, "Routes and commands"); `src/agent_platform/work.py`
+  and `src/agent_platform/query/`.
+
+A drag-and-drop
 library (`@dnd-kit/core`, `@dnd-kit/sortable`, MIT) is the one new web dependency, loaded only by the route chunks
 of the board, the backlog and the timeline (decision note of WM-06).
 

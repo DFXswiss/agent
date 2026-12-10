@@ -1153,7 +1153,8 @@ additive. Tables: 02-data-model.md §2.4.6.
 **The switch (WM-01, ADR-906 §11).** `GET /v1/config` gains `features {work_management: bool}`, from the versioned
 file `src/agent_hub/features.json` and the environment of the hub's public host (`dev`, `stg`, `prd`, else `local`).
 While it is false every new route of this section answers `404 not_found` (a route is declared with `feature=`, and
-the refusal comes before its handler); the new fields and parameters of existing
+the app is built without the routes of a switched-off feature – `served_routes`, called in `create_app`, pull
+request #914 –, so its path is one no route serves); the new fields and parameters of existing
 routes (the table below, `where` and `group_by` included) are refused (`400 request_invalid` with the pointer and,
 from WM-02 on, `detail.reason: "feature_off"`, so that a client can tell the switch from a malformed value) and
 left out of the answers. `GET /v1/config` is a route of the class `anon`, which an active agent key passes, and
