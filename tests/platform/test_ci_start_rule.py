@@ -1258,6 +1258,8 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             ("always-and-ref-main", "always() && github.ref == 'refs/heads/main'"),
             ("not-always", "!always()"),
             ("cancelled-and-context", "cancelled() && github.ref != ''"),
+            ("cancelled-exactly", "cancelled()"),
+            ("cancelled-expression", "${{ Cancelled() }}"),
             ("embedded-template-after-success", "success() && '${{ always() }}'"),
             ("embedded-template-only", "'${{ success() }}'"),
             ("embedded-template-in-comparison", "github.ref != '${{ always() }}'"),
@@ -1328,6 +1330,27 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             {"if": GUARD_CONDITION.replace(PLATFORM_APP_CLAUSE, "(github.event.comment.user.type == 'Bot')")}
         ),
         "takes a runner on issue_comment",
+    ),
+    # a cancelled dispatched light run (a new commit or the close cancelled it) starts no guard job
+    (
+        "C1-guard-runs-for-a-cancelled-light-run",
+        "a38-guard.yml",
+        lambda d: d["jobs"]["guard"].update(
+            {"if": GUARD_CONDITION.replace("github.event.workflow_run.conclusion != 'cancelled' && ", "")}
+        ),
+        "takes a runner on workflow_run",
+    ),
+    (
+        "C2-guard-group-keeps-a-cancelled-light-run",
+        "a38-guard.yml",
+        lambda d: d["concurrency"].update(
+            {
+                "group": SERIALIZED_GROUPS["a38-guard.yml"].replace(  # type: ignore[union-attr]
+                    "github.event.workflow_run.conclusion != 'cancelled' && ", ""
+                )
+            }
+        ),
+        "serialized workflow's group changed",
     ),
     # the former login dfx-agent-ci[bot] is no account any more: re-adding it to an allowlist is a breach
     (
@@ -2218,8 +2241,9 @@ def runs_after_failure(condition: Any) -> bool:
     """Whether a later step with this `if:` may run after the fail-closed first step failed - decided by its form
     alone, independent of the event (ADR-902). A condition without a status function (`success`, `failure`, `always`,
     `cancelled`, in any case, inside `${{ }}` or not) gets GitHub's implicit `success() &&` and is allowed. With a
-    status function only three forms are allowed: exactly `success()`, exactly `cancelled()`, or a top-level
-    conjunction that starts with `success() &&` (no `||` outside parentheses; `success() && (...)` included).
+    status function only two forms are allowed: exactly `success()`, or a top-level conjunction that starts with
+    `success() &&` (no `||` outside parentheses; `success() && (...)` included). Not `cancelled()`: it is true when
+    the run is cancelled after the first step failed, and the step would run.
     Everything else - and a condition the checker cannot read - is refused. A condition that, after one `${{ }}`
     around the whole value is removed, still contains `${{` or `}}` anywhere - also inside a string - is refused
     first: GitHub splits such a template into `format(...)` with the embedded expression (`'${{ always() }}'`) and
@@ -2231,7 +2255,7 @@ def runs_after_failure(condition: Any) -> bool:
         return False
     try:
         tokens = _tokens(raw)
-        if len(tokens) == 3 and (_status_call(tokens, 0, "success") or _status_call(tokens, 0, "cancelled")):
+        if len(tokens) == 3 and _status_call(tokens, 0, "success"):
             return False
         if len(tokens) > 4 and _status_call(tokens, 0, "success") and tokens[3] == ("op", "&&"):
             return _top_level_or(tokens)
@@ -2307,8 +2331,8 @@ its failure into a pass or a skip."""
         ("success()", False),
         ("SUCCESS()", False),
         ("${{ success() }}", False),
-        ("cancelled()", False),
-        ("${{ Cancelled() }}", False),
+        ("cancelled()", True),  # true when the run is cancelled after the first step failed
+        ("${{ Cancelled() }}", True),
         ("success() && github.event_name == 'push'", False),
         ("Success() && (github.ref == 'a' || github.ref == 'b')", False),
         ("success() && always()", False),
@@ -2322,7 +2346,7 @@ def test_a_later_step_condition_is_allowed_only_in_its_certain_forms(condition: 
 LATER_RULE = (
     "The first step's failure cannot be bypassed: it has exactly the keys `name`, `if`, `env` and `run`, the light "
     "jobs carry no `continue-on-error`, and the `if:` of a later step either names no status function (GitHub's "
-    "implicit `success() &&` then holds) or is exactly `success()`, exactly `cancelled()` or a top-level conjunction "
+    "implicit `success() &&` then holds) or is exactly `success()` or a top-level conjunction "
     "starting with `success() &&` (function names compared without case, one `${{ }}` around the whole value "
     "unwrapped); a condition that then still contains `${{` or `}}` anywhere, also inside a string, is refused, "
     "since GitHub splits such a template into `format(...)` and drops the implicit `success() &&`, and so is every "
@@ -2332,6 +2356,20 @@ LATER_RULE = (
 
 def test_the_adr_states_the_later_step_rule() -> None:
     assert normal(LATER_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+
+
+CANCELLED_RUN_RULE = (
+    "A cancelled run starts no guard job: a dispatched light run that a new commit or the close of its pull request "
+    "cancelled ends `cancelled`, and the guard's `workflow_run` branch requires a conclusion other than `cancelled` "
+    "(and `skipped`), in its job condition and in its concurrency expression alike, so the new head, which has no "
+    "Review 1 comment yet, starts nothing."
+)
+
+
+def test_the_adr_states_that_a_cancelled_run_starts_no_guard_job() -> None:
+    assert normal(CANCELLED_RUN_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+    guard = _doc("docs/a38-guard.md")
+    assert "a light run that a new commit or the close of its pull request cancelled starts no guard job" in guard
 
 
 def test_a_plain_success_condition_on_a_later_step_is_allowed() -> None:
