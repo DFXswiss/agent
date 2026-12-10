@@ -50,7 +50,7 @@ export const CAPACITY = {
 export const FIGURES = {
   capacity_reasons: [],
   memory_use: { used_mib: 16_384, budget_mib: 65_536, share: 0.25, short: false, low_below_mib: 6553.6 },
-  cpu_use: null,
+  load: null,
   session_limit: null,
 } as const;
 
@@ -123,6 +123,53 @@ export function overviewBody(extra: Record<string, unknown> = {}) {
 }
 
 export const ORG = '01930000-0000-7000-8000-0000000000aa';
+
+export const GIB = 1024 ** 3;
+
+/** The hub's summary of `jobBody`'s points (E-58), with `extra` changed. */
+export function jobSummary(extra: Record<string, unknown> = {}) {
+  return {
+    points: 3,
+    missing: 1,
+    max_job_bytes: 3 * GIB,
+    min_available_bytes: 4 * GIB,
+    max_psi_some_avg10: 5,
+    max_job_cores: null,
+    peak_bytes: 3 * GIB,
+    oom_killed: false,
+    ...extra,
+  };
+}
+
+/**
+ * A `GET /v1/monitoring/job` body (contracts/api/monitoring-job.response.json): one missed point at 10 s, so no cores
+ * are known on either side of it.
+ */
+export function jobBody(extra: Record<string, unknown> = {}) {
+  return {
+    job_id: 'tr-0123456789ab',
+    run_id: 'tr-0123456789ab',
+    workvm_id: 'wvm-00000001',
+    session_id: S1,
+    task_id: TASK,
+    wg_id: WG,
+    started_at: iso(T0),
+    ended_at: iso(T0 + 30_000),
+    interval_ms: 1000,
+    step_ms: 10_000,
+    peak_bytes: 3 * GIB,
+    oom_kills: 0,
+    oom_killed: false,
+    samples: [
+      [0, GIB, 6 * GIB, 0, 0, 0],
+      [10_000, null, null, null, null, null],
+      [20_000, 3 * GIB, 4 * GIB, 5, 1, 30_000_000],
+    ],
+    cores: [null, null, null],
+    summary: jobSummary(),
+    ...extra,
+  };
+}
 
 /** An audit row as `GET /v1/orgs/{org}/audit` lists it. */
 export function auditRow(seq: number, at: number, extra: Record<string, unknown> = {}) {

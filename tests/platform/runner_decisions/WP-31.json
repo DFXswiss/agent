@@ -1,0 +1,23 @@
+{
+  "ceiling": 9,
+  "names": {
+    "agent_runner.cfpages.client": {
+      "JWT_DEFAULT_SECONDS": "CR-45",
+      "JWT_MARGIN": "CR-45",
+      "SMOKE_ATTEMPTS": "CR-45",
+      "SMOKE_TIMEOUT": "CR-45",
+      "STATUS_ATTEMPTS": "CR-45"
+    },
+    "agent_runner.dfxdebug.limits": {
+      "WINDOW_SECONDS": "CR-33"
+    },
+    "agent_runner.mail.executors": {
+      "POLL_SECONDS": "CR-42",
+      "RECENT_SECONDS": "CR-42"
+    },
+    "agent_runner.mail.mailboxes": {
+      "choose": "CR-41"
+    }
+  },
+  "settings": {}
+}

@@ -11,7 +11,7 @@ KONZEPT §12: when creating a whiteboard entry the author may notify the entitle
 
 ## Decision
 - Users: `notify:true` on `whiteboard.entry` creates content-free `notification` rows for every user with read right on the level (except the author), delivered live via SSE and listed in the in-app notification centre (badge, list, mark read). **No e-mail and no web push in v1** (the hub would need addresses or push endpoints; a later ADR may add opt-in channels).
-- Sessions: the hub sends a `ping` hint to devices running non-stopped sessions in scope (org level: all sessions of the org; workgroup level: of the workgroup; task level: of the task); the guest stores the ping and attaches a fixed, content-free `additionalContext` notice to the **next** hook answer (PreToolUse, PostToolUse, UserPromptSubmit). The session may call `get_notifications` and then `get_whiteboard`. Nothing is ever typed into the TUI. Idle sessions see the notice with their next prompt.
+- Sessions: the hub sends a `ping` hint to devices running non-stopped sessions in scope (org level: all sessions of the org; workgroup level: of the workgroup; task level: of the task); the guest stores the ping and attaches a fixed, content-free `additionalContext` notice to the **next** hook answer (PreToolUse, PostToolUse, UserPromptSubmit). The session may call `get_notifications` and then `get_whiteboard`. The ping itself is never typed into the TUI. Idle sessions see the notice with their next prompt; since pull request 886 an idle main session is woken by a prompt of the platform for a `subagent.finished` or `operation.finished` ping (05-runner.md §9 "Wake").
 - Same mechanism for `subagent.finished` and `operation.finished` pings.
 
 ## Consequences

@@ -734,6 +734,10 @@
       "group": "read"
     },
     {
+      "action": "read.monitoring.job",
+      "group": "read"
+    },
+    {
       "action": "read.notifications",
       "group": "read"
     },

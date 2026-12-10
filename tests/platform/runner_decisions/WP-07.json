@@ -1,0 +1,40 @@
+{
+  "ceiling": 18,
+  "names": {
+    "agent_runner.prompts.deliver": {
+      "HOLD_S": "SE-25"
+    },
+    "agent_runner.prompts.resume": {
+      "MAX_ATTEMPTS": "SE-36"
+    },
+    "agent_runner.subagents.controller": {
+      "FRESH_S": "SE-15",
+      "GRACE_S": "SE-56",
+      "IDLE_S": "SE-27",
+      "MAX_WAIT_S": "SE-59",
+      "PLACE_WAIT_S": "SE-59",
+      "RECORD_WAIT_S": "SE-59",
+      "SETTLE_MAX_S": "SE-56",
+      "SETTLE_S": "SE-56",
+      "Subagents._admit": "SE-59"
+    },
+    "agent_runner.subagents.remote": {
+      "PARAMS_CEILING_S": "DX-01",
+      "PARAMS_WAIT_S": "DX-01"
+    },
+    "agent_runner.subagents.results": {
+      "MARGIN": "AS-01"
+    },
+    "agent_runner.subagents.store": {
+      "RECENT_S": "AR-04"
+    },
+    "agent_runner.sync.hints": {
+      "MAX_SKEW_S": "SE-30"
+    },
+    "agent_runner.terminal.requests": {
+      "HOST_KEY_SECONDS": "SE-39",
+      "WAKE_SECONDS": "SE-39"
+    }
+  },
+  "settings": {}
+}

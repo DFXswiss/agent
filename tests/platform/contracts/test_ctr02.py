@@ -66,9 +66,10 @@ SPEC_GUEST = {
     ("GET", "/v1/health"): ("", "guest_version claude_version state org_id wg_id sessions landlock_abi boot_id"),
     ("POST", "/v1/assign"): ("vm_id org_id wg_id", ""),
     ("POST", "/v1/sessions"): (
-        # restore: contracts/changes/KOR-33.md; profile: contracts/changes/KOR-51.md
+        # restore: contracts/changes/KOR-33.md; profile: contracts/changes/KOR-51.md; fs_key:
+        # contracts/changes/GUEST-FSCRYPT.md
         "session_id task_id parent_session_id depth harness model resume_claude_session_id restore initial_prompt"
-        " limits profile",
+        " limits profile fs_key",
         "state",
     ),
     ("PUT", "/v1/sessions/{id}/credential"): (
@@ -119,8 +120,10 @@ SPEC_GUEST_NESTED = {
     ("guest/sessions-create.request.json", "/properties/initial_prompt"): "prompt_id text speaker",
     ("guest/sessions-create.request.json", "/properties/limits"): "memory_max cpu_quota tasks_max runtime_max_sec",
     ("guest/sessions-create.request.json", "/properties/restore"): "claude_session_id object_id note",
-    ("guest/objects.json", "/$defs/vm_metrics"): "cpu_usage_usec mem_used_bytes mem_total_bytes disk_used_bytes"
-    " disk_total_bytes net_rx_bytes net_tx_bytes uptime_seconds load1"
+    # The optional CPU health before `cpu_usage_usec`: CPU-HEALTH (contracts/changes/CPU-HEALTH.md).
+    ("guest/objects.json", "/$defs/vm_metrics"): "cpu_total_usec cpu_psi_some_avg10 cpu_psi_some_total_usec"
+    " cpu_usage_usec mem_used_bytes mem_total_bytes disk_used_bytes disk_total_bytes net_rx_bytes net_tx_bytes"
+    " uptime_seconds load1"
     # memory inside the VM, optional (08-monitoring.md section 1.1, contracts/changes/FLEET.md)
     " mem_free_bytes swap_total_bytes mem_psi_some_avg10 mem_psi_some_avg60 mem_psi_full_avg10 mem_psi_full_avg60"
     " oom_kills swap_used_bytes",
@@ -277,7 +280,8 @@ SPEC_TOOLS = {
         "type params params_json idempotency_key",
         "operation_id status result error duplicate_of waiting",
     ),
-    "get_operation": ("operation_id wait_seconds", "operation_id status result error duplicate_of waiting"),
+    # `wake`: the sentence of a pending answer to a main session (contracts/changes/WAKE-NOTE.md)
+    "get_operation": ("operation_id wait_seconds", "operation_id status result error duplicate_of waiting wake"),
     "list_operations": ("limit", "operations=operation_id,type,state,error_code,created_at"),
     # ADR-097 section 3 (contracts/changes/KOR-53.md): the analysis reads of one workgroup; the alternatives of
     # list_audit and list_workgroup_operations (rows or groups) are in SPEC_NESTED
@@ -297,7 +301,10 @@ SPEC_TOOLS = {
         "workgroup_id entity_kind entity_id metric since until step",
         "entity_kind entity_id metric points",
     ),
-    "get_subagent_result": ("session_id wait_seconds", "session_id state final_text finished_at instruction_id"),
+    "get_subagent_result": (
+        "session_id wait_seconds",
+        "session_id state final_text finished_at instruction_id wake",
+    ),
     # 13-work-vm.md section 3 (contracts/changes/KOR-29.md): the work VM tools, answered through workvm.call;
     # workvm_exec and workvm_browse also answer a work VM still starting (contracts/changes/KOR-29-implicit-start.md);
     # workvm_exec names the size its script declared (contracts/changes/ADR-390.md)

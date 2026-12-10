@@ -158,12 +158,35 @@ def _row(table: str) -> dict[str, Any]:
             "price_version": 1,
             "quantity": "{}",
         },
+        # the load measurements of the devices (ADR-819 section 3, migration 20261210092700_device_load); `device_id`
+        # refers to a device row, which `_insert` creates first
+        "device_load": {
+            "device_id": new(),
+            "measured_at": NOW,
+            "cpu_use_pct": 63,
+            "memory_use_pct": 41,
+            "score": 63,
+        },
     }
     return rows[table]
 
 
+def _device(connection: psycopg.Connection[Any]) -> uuid.UUID:
+    """A device row: what a load measurement refers to (the one [AO] table with a foreign key)."""
+    device = uuid.uuid4()
+    connection.execute("INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, 'device', %s)", (device, NOW))
+    connection.execute(
+        "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, owner_org, state, enrolled_at, agent_version, os, arch,"
+        " updated_at) VALUES (%s, 'org', %s, %s, %s, 'active', %s, '0.1.0', 'macos', 'arm64', %s)",
+        (device, bytes(32), device.bytes * 2, uuid.uuid4(), NOW, NOW),
+    )
+    return device
+
+
 def _insert(connection: psycopg.Connection[Any], table: str) -> None:
     row = _row(table)
+    if table == "device_load":
+        row["device_id"] = _device(connection)
     connection.execute(
         sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
             sql.Identifier("hub", table),

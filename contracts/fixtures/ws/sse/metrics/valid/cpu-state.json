@@ -1,0 +1,34 @@
+{
+  "samples": [
+    {
+      "entity_kind": "workvm",
+      "entity_id": "wvm-0a1b2c3d",
+      "sample": {
+        "ts": "2026-11-21T12:00:00.000Z",
+        "cpu_ratio": 2.4,
+        "mem_used_bytes": 6442450944,
+        "mem_limit_bytes": 8589934592,
+        "disk_used_bytes": null,
+        "disk_limit_bytes": null,
+        "net_rx_bytes": 1000,
+        "net_tx_bytes": 2000,
+        "uptime_seconds": 120,
+        "reachable": true,
+        "state": "running",
+        "free_vm_slots": null,
+        "free_mem_bytes": null,
+        "cpu_busy_ratio": 0.6,
+        "cpu_psi_some_avg10": 1.0,
+        "cpu_probe": "ok",
+        "cpu_job_busy_ratio": 0.8,
+        "net_rx_rate": null,
+        "net_tx_rate": null,
+        "mem_share": 0.75,
+        "disk_share": null,
+        "guest_mem_available_share": null,
+        "stale_at": "2026-11-21T12:01:00.000Z"
+      },
+      "cpu_state": "tight"
+    }
+  ]
+}

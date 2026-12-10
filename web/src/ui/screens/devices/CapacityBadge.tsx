@@ -1,22 +1,22 @@
 // The badge of a device's capacity warning (contracts/changes/CAPACITY-STATE.md) on the devices and fleet pages
 // (ADR-760): it names what the hub found short (`capacity_reasons`, the hub's `Capacity.reasons`) - red while the host
-// itself is short (CPU, really free memory, an older runner's slots), amber while RAM is really free but promised or
-// about to be taken by the device's queue. Without reasons (an older hub) it says the plain warning. The texts are the
-// lazily added area `capacity`. (`MemoryBadge` of the monitoring page has another job: the memory inside one VM.)
+// itself is short (really free memory, an older runner's slots), amber while RAM is really free but promised or
+// about to be taken by the device's queue. Without reasons (an older hub) it says the plain warning. The warning is
+// about room for a new VM; the device's load is `LoadFigure` (ADR-819). The texts are the lazily added area
+// `capacity`. (`MemoryBadge` of the monitoring page has another job: the memory inside one VM.)
 import '../../../core/i18n/lazy/capacity';
 import { type Capacity, type CapacityReason, count, hostShort } from '../../../core/org/capacity';
 import { useI18n } from '../../i18n';
 
 /** The reasons for which the host itself is short, with the word that names each in "Capacity low: …". */
 const HOST: Readonly<Partial<Record<CapacityReason, string>>> = {
-  cpu: 'capacity.name.cpu',
   memory: 'capacity.name.memory',
   slots: 'capacity.name.slots',
 };
 
 /**
- * The badge's text for `reasons`, in the hub's order: what of the host is short in one "Capacity low: …" ("CPU and
- * memory"), then "All VM places promised" and the queue - with its number of waiting VMs while `counted` and the number
+ * The badge's text for `reasons`, in the hub's order: what of the host is short in one "Capacity low: …" ("memory"),
+ * then "All VM places promised" and the queue - with its number of waiting VMs while `counted` and the number
  * is known, else without it (the device card shows the number beside its memory bar); `plain` (a catalog key) without a
  * reason.
  */

@@ -9,8 +9,10 @@ refusals. Every result is checked against `contracts/mcp/tools/<tool>.output.jso
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -220,6 +222,17 @@ def test_a_guest_before_hot_33_sees_repo_read_only_as_repo_not_accessible(rig: R
         assert found["groups"] == [{**group, "error_code": "repo_not_accessible"}]
 
     analysis(rig, body)
+
+
+def test_get_metrics_takes_every_series_of_its_contract() -> None:
+    """The metrics `get_metrics` accepts are those of its contract and of the device route it reads, the memory inside a
+    VM or work VM (08-monitoring.md section 1.1) included."""
+    contracts = Path(__file__).parents[4] / "contracts"
+    tool = json.loads((contracts / "mcp" / "objects.json").read_text(encoding="utf-8"))
+    route = json.loads((contracts / "api" / "device-workgroup-metrics.request.json").read_text(encoding="utf-8"))
+    assert set(tool["$defs"]["input_get_metrics"]["properties"]["metric"]["enum"]) == analysis_api.METRICS
+    assert set(route["properties"]["metric"]["enum"]) == analysis_api.METRICS
+    assert {"guest_mem_available_bytes", "mem_psi_full_avg60", "oom_kills"} <= analysis_api.METRICS
 
 
 def test_a_guest_without_adr_631_sees_device_short_as_upstream_error(rig: Rig) -> None:

@@ -2,8 +2,9 @@
 
 The owner's correction of 2026-12-09: the heavy suites (`test.yml`, `platform-runner.yml` and the Linux guest tests it
 calls, `platform-web-e2e.yml`) run only on an explicit manual start (`workflow_dispatch`); their workflow files have no
-`pull_request` trigger and no gate job any more. The label `CI` restarts only the fast checks (`platform-static.yml`,
-`platform-web.yml`); no label, no ready for review and no Review 1 comment starts a heavy suite. The release workflow
+`pull_request` trigger and no gate job any more. Since ADR-889 the label `ci` starts only the light checks
+(`platform-static.yml`, `platform-pr-check.yml`), and `platform-web.yml` is a heavy suite too; no label, no ready for
+review and no Review 1 comment starts a heavy suite. The release workflow
 `platform-review-hold.yml` and its signal `platform-ci-signal.yml` are gone: nothing is held, so nothing is released.
 
 A workflow file from before this change can still run - a re-run of an old run, or a pull request whose merge with its

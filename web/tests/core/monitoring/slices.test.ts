@@ -3,6 +3,7 @@
 // scripted signed client.
 import { describe, expect, it } from 'vitest';
 import { NO_FILTERS } from '../../../src/core/monitoring/audit';
+import { jobEntry, loadJob } from '../../../src/core/monitoring/job';
 import { CHARTS, seriesKey } from '../../../src/core/monitoring/series';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
@@ -18,7 +19,7 @@ import {
   selectChart,
 } from '../../../src/core/store/slices/monitoring';
 import { FakeClient } from '../tasks/world';
-import { auditRow, DEV, iso, ORG, overviewBody, S1, S2, sample, T0, TASK } from './fixtures';
+import { auditRow, DEV, iso, jobBody, ORG, overviewBody, S1, S2, sample, T0, TASK } from './fixtures';
 
 /** The window the hub answers with a series (`from`, `to`, `step`, `rollup`). */
 const WINDOW = { from: iso(T0 - 900_000), to: iso(T0), step: 15, rollup: false };
@@ -221,6 +222,63 @@ describe('monitoring slice', () => {
     failing.resolve(Promise.reject(new Error('down')));
     await second;
     expect(t.store.getState().monitoring.series).toEqual({});
+  });
+
+  it('reads a job memory timeline once, notes a missing one and reads it and a failed one again', async () => {
+    const t = setup();
+    const job = () => jobEntry(t.store.getState().monitoring, 'tr-0123456789ab');
+    expect(job()).toEqual({ status: 'loading', code: null, timeline: null });
+    t.client.on('GET /v1/monitoring/job', () => {
+      throw new HubError('unavailable', 503);
+    });
+    await loadJob(t.context, 'tr-0123456789ab');
+    expect(job()).toEqual({ status: 'error', code: 'unavailable', timeline: null });
+    t.client.on('GET /v1/monitoring/job', () => jobBody());
+    await loadJob(t.context, 'tr-0123456789ab');
+    expect(t.client.calls.at(-1)!.target).toBe('/v1/monitoring/job?id=tr-0123456789ab');
+    expect(job()).toMatchObject({ status: 'ready', code: null, timeline: { job_id: 'tr-0123456789ab' } });
+    await loadJob(t.context, 'tr-0123456789ab');
+    expect(t.client.of('GET /v1/monitoring/job')).toHaveLength(2);
+    // no timeline (404): noted, and read again on the next call - the runner hands it over seconds after the end
+    t.client.on('GET /v1/monitoring/job', () => {
+      throw new HubError('not_found', 404);
+    });
+    await loadJob(t.context, 'j-0123456789ab');
+    expect(jobEntry(t.store.getState().monitoring, 'j-0123456789ab')).toEqual({
+      status: 'missing',
+      code: null,
+      timeline: null,
+    });
+    t.client.on('GET /v1/monitoring/job', () => jobBody({ job_id: 'j-0123456789ab', run_id: null }));
+    await loadJob(t.context, 'j-0123456789ab');
+    expect(jobEntry(t.store.getState().monitoring, 'j-0123456789ab')).toMatchObject({ status: 'ready' });
+    expect(t.client.of('GET /v1/monitoring/job')).toHaveLength(4);
+  });
+
+  it('notes a malformed job timeline as a failed read', async () => {
+    const t = setup();
+    t.client.on('GET /v1/monitoring/job', () => jobBody({ oom_killed: 'yes' }));
+    await loadJob(t.context, 'tr-0123456789ab');
+    expect(jobEntry(t.store.getState().monitoring, 'tr-0123456789ab')).toEqual({
+      status: 'error',
+      code: 'unavailable',
+      timeline: null,
+    });
+  });
+
+  it('does not read a job timeline twice at once and drops answers after a reset', async () => {
+    const t = setup();
+    for (const answer of [Promise.resolve(jobBody()), Promise.reject(new HubError('not_found', 404))]) {
+      const gate = deferred<unknown>();
+      t.client.on('GET /v1/monitoring/job', () => gate.promise);
+      const first = loadJob(t.context, 'tr-0123456789ab');
+      await loadJob(t.context, 'tr-0123456789ab');
+      t.store.reset();
+      gate.resolve(answer);
+      await first;
+      expect(t.store.getState().monitoring.jobs).toEqual({});
+    }
+    expect(t.client.of('GET /v1/monitoring/job')).toHaveLength(2);
   });
 
   it('selects a chart: loading, failed, or the aligned data, stable while the series stay', async () => {

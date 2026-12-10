@@ -232,6 +232,7 @@ AUDIT_ACTIONS = frozenset(
         "read.me.tasks.counts",
         "read.monitoring.overview",
         "read.monitoring.series",
+        "read.monitoring.job",
         "read.notifications",
         "read.operation",
         "read.org",

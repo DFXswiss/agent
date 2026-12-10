@@ -119,7 +119,6 @@ def _offline_everywhere(hub: HubHarness, scene: Scene, device: UUID, last_seen: 
         candidates = load.candidates(connection, scene.wg, now, window)
         candidate = next(item for item in candidates if item.device_id == str(device))
         assert not candidate.online
-        assert candidate.catching_up
         assert fleet._summary(connection, now, window)["online"] == 0
 
 

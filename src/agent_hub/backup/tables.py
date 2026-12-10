@@ -281,11 +281,16 @@ RULES: tuple[TableRule, ...] = (
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("device_request", USER_ROWS),
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
+    # the load measurements of the org's devices (ADR-819 section 3): the append-only history behind the load score
+    TableRule("device_load", DEVICE_ROWS, append_only=True),
     TableRule("metric_sample", DEVICE_ROWS),
     TableRule("metric_rollup", DEVICE_ROWS),
     TableRule("metric_sample_removed", DEVICE_ROWS, append_only=True),
     TableRule("metric_rollup_removed", DEVICE_ROWS, append_only=True),
     TableRule("metric_rollup_cursor", ALL_ROWS, seeded=True),
+    # the memory timelines of the org's sessions' jobs (JOB-TIMELINE): inserted once and kept (E-66), so the writer may
+    # not lock or change them and the rebuild leaves them out
+    TableRule("job_memory", SESSION_ROWS, append_only=True),
     # since when a step delivers only a prompt received before it (migration 0083_prompt_steps_by_time): hub-wide
     TableRule("prompt_steps_by_time", ALL_ROWS, seeded=True),
     TableRule("usage_counter", SESSION_ROWS),

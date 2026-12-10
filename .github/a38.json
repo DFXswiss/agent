@@ -143,7 +143,7 @@
     {
       "workflow": ".github/workflows/platform-pr-check.yml",
       "job": "check",
-      "reason": "The required check of every pull request (.github/pr-guard.json, ADR-863): runs in seconds for every pull request, checks that the repository's JSON configuration files parse and lets the lifecycle mark a pull request ready on fast CI alone; not a test of the change, not part of the author report."
+      "reason": "The required check of every pull request (.github/pr-guard.json, ADR-863): runs in seconds for every pull request that is not a draft or carries the label ci and for every push to develop, staging and main (ADR-889), checks that the repository's JSON configuration files parse and lets the lifecycle mark a pull request ready on light CI alone; not a test of the change, not part of the author report."
     },
     {
       "workflow": ".github/workflows/agent-core-dev.yaml",
@@ -163,12 +163,12 @@
     {
       "workflow": ".github/workflows/platform-release-source.yml",
       "job": "source",
-      "reason": "Source branch of a release (ADR-758): fails a pull request into staging that does not come from develop of this repository and one into main that does not come from staging, and every one the release automation did not open; runs only for these two base branches, reads the event's facts without a checkout and tests nothing."
+      "reason": "Source branch of a release (ADR-758): fails a pull request into staging that does not come from develop of this repository and one into main that does not come from staging, and every one the release automation did not open, and one whose head has more than one merge base with the base or, into main, whose main has a commit outside staging that is no release merge of staging (scripts/release-ancestry.sh); runs only for these two base branches, checks out only a head that passed the event check and tests nothing of the change."
     },
     {
       "workflow": ".github/workflows/platform-web.yml",
       "job": "web",
-      "reason": "Platform web gate (release checks, lint, types, Vitest with its coverage thresholds, build), a fast check on a GitHub-hosted runner for every push of pull requests to develop, staging and main and of these branches (ADR-854), started again on the current head by the label CI, the only label that starts it (ADR-863); a GitHub check of this public repository (ADR-552), not part of the author report."
+      "reason": "Platform web suite (release checks, lint, types, Vitest with its coverage thresholds, build) on a GitHub-hosted runner; 4 to 7 minutes, so a heavy suite under the CI start rule (ADR-889) that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule; a GitHub check of this public repository (ADR-552), not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-web-e2e.yml",

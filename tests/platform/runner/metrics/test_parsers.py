@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from agent_runner.metrics import parsers
+from agent_runner.metrics.cpu import Counters
 from agent_runner.metrics.parsers import ProbeError, ProcessStat
 
 from .conftest import fixture
@@ -228,7 +229,24 @@ CHANGES: dict[str, Callable[[dict[str, Any]], None]] = {
     "psi-text": _set("vm.mem_psi_full_avg10", "0.1"),
     "psi-bool": _set("vm.mem_psi_full_avg60", True),
     "oom-negative": _set("vm.oom_kills", -1),
+    # CPU-HEALTH: the optional CPU health of the VM follows the contract like every other field
+    "cpu-psi-above-100": _set("vm.cpu_psi_some_avg10", 150),
+    "cpu-psi-bool": _set("vm.cpu_psi_some_avg10", True),
+    "cpu-total-text": _set("vm.cpu_total_usec", "1"),
+    "cpu-stall-negative": _set("vm.cpu_psi_some_total_usec", -1),
 }
+
+
+def test_guest_cpu_health_of_a_current_and_of_an_older_guest() -> None:
+    """CPU-HEALTH: a guest that sends the CPU health gives a reading with counters (the CPU pressure in percent); an
+    older guest none."""
+    current = parsers.parse_guest_metrics(guest_answer("cpu-health.json")).cpu
+    assert current is not None
+    found = (current.counters, current.psi_some_avg10, current.psi_some_total_usec, current.load1)
+    assert found == (Counters(10, 40), 25.31, 123456, 3.5)
+    older = parsers.parse_guest_metrics(guest_answer("basic.json")).cpu
+    assert older is not None
+    assert (older.counters, older.psi_some_avg10) == (None, None)
 
 
 @pytest.mark.parametrize("change", sorted(CHANGES))
