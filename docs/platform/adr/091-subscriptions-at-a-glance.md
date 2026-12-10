@@ -10,7 +10,9 @@ the hub's summary (§3e); §3d changed 2026-12-07 (the switch is called "Preview
 §5 - one shared with an organization names its owner to the organization's members; amended by ADR-796
 (2026-12-08): §3 - the presentation of the page: `/subscriptions` opens with the hub's figures and the ten least free
 subscriptions, the three levels with every (i) are its full list `/subscriptions/all` (with a search over the names;
-"Sorted by" is its control "Sort by"), the charts stand behind a disclosure; every figure stays the hub's
+"Sorted by" is its control "Sort by"), the charts stand behind a disclosure; every figure stays the hub's; amended by
+[ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10): §5 - every member of a workspace sees
+the whole use of its subscriptions, and the bar chart "Token use per hour" counts everybody's use per category
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -366,6 +368,10 @@ subscriptions of the operator, records measured by the central executor, and end
    its owner and nothing of other people's use; the caller's own use and tasks on it are on "Who used how much"
    (rule E-61). Amended by [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md): one shared with an
    organization names its owner, as that organization's member list names the member; the pool's names nobody.
+   Amended by [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10): "nothing of other
+   people's use" no longer holds - every member of a workspace sees the whole use of its subscriptions by the sessions
+   of the member's organizations, with every person by name ("Who used how much"), and the bar chart "Token use per
+   hour" counts it.
 6. **One presentation, two categories, (i)** (2026-12-02). The page showed every subscription twice – in the levels
    and again in the table. The table is removed (rule 06-web.md §12.3b: every piece of information once on a page);
    what only it showed (status, note, use, listed, plan, changed) is on the third level, "Log in now" in the line of

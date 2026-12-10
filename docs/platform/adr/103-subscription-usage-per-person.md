@@ -5,7 +5,10 @@ amended by ADR-703 (2026-12-03): §3 and §5 - a subscription of another owner t
 caller's sessions may use is shown apart and named by its ID, never by its owner; amended by ADR-754 (2026-12-07):
 the note of ADR-703 - "My subscriptions" names the owner of an organization share, this page keeps the ID;
 amended by ADR-796 (2026-12-08): §4 and §5 - the presentation of the page: a calm landing page with a full list and a
-page per subscription instead of one table per subscription, the ID behind a copy control; what is shown is unchanged
+page per subscription instead of one table per subscription, the ID behind a copy control; what is shown is unchanged;
+amended by [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10): §3 - every member of a
+workspace sees the whole use of the workspace's subscriptions by the sessions of its organizations, with the total and
+every person
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -84,6 +87,12 @@ The provider measures the quota per subscription only; nobody measures it per pe
   owner; on this page it stays named by its ID), nothing of other people's use; the caller's own use of it and the
   caller's sessions with their tasks stay here, on "Who used how much" (rule E-61; `subscriptions list` gives them
   per subscription as well).
+- Amended by [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10, the owner: "alle workspace
+  mitglieder müssen alles aus diesem workspace sehen. alles, auch den namen"): a subscription of another owner the
+  caller's sessions may use through one of the caller's organizations (the scope of `shared`, ADR-703 §1) is one of the
+  caller's workspace. The caller sees it like an own one - the total and every person with their sessions - for the use
+  by the sessions of those organizations and the caller's own; the clients name the people by the organization's
+  member list. Every other subscription of another owner keeps the rule above (the caller's row only, no total).
 
 ### 4. Where
 

@@ -6,7 +6,10 @@ shared subscriptions are grouped by organization; the operator's pool stays with
 [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) (2026-12-08): §1 - the scope rule is also the rule
 of the placement; amended by
 [ADR-796](796-calm-pages.md) (2026-12-08): §2 - on "My subscriptions" the ID of a shared subscription is no second
-line any more but handed out by a copy control beside its name
+line any more but handed out by a copy control beside its name; amended by
+[ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10): §2 - "nothing of other people" no
+longer holds for the use: every member of a workspace sees the whole use of its subscriptions on "Who used how much"
+and in the bar chart "Token use per hour"
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -80,7 +83,7 @@ The user decided (2026-12-03):
    use first - only tasks whose workgroup the caller reads (as `readable` of ADR-103 §5: a task of a workgroup the
    caller left is not named, its use still counts in `mine`), at most 100 sessions with `tasks_truncated` when that
    bound left some out (ADR-086 §2; the agent tool gives the flag - the page links to "Who used how much" instead,
-   §4). No owner ID (amended by ADR-754: `owner_id` of an organization share), no name, no note, no address, no device, nothing of other people but the measured percentage of the whole subscription, which the provider reports for everybody together. The record itself
+   §4). No owner ID (amended by ADR-754: `owner_id` of an organization share), no name, no note, no address, no device, nothing of other people but the measured percentage of the whole subscription, which the provider reports for everybody together (amended by [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md): the use of everybody of the caller's organizations is on "Who used how much", `mine` here stays the caller's own). The record itself
    (`GET /v1/subscriptions/{id}`) stays the owner's: the sealed name and use are never opened by anyone else.
 3. **The figures count them.** Every figure of the page is the hub's (`GET /v1/me/subscriptions/summary`,
    [ADR-091](091-subscriptions-at-a-glance.md) §3e): its answer lists the same subscriptions with the source
