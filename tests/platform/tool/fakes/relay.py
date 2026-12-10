@@ -10,10 +10,10 @@
   kind and plaintext `slot` (`failed`; KOR-73: roots of different slots run side by side) - a `telegram.link` ends the
   user's open one on any device, and goes only to the device of the newest main session of the user's hosted
   orchestrator (`403 device_not_assigned` otherwise, `agent_hub.requests.store._telegram_slot`) whose announced
-  features (`features`, when set) name `telegram` (`409 peer_outdated` with the device otherwise); a follow-up is accepted
-  only while its root is active and is itself no follow-up (`400 params_invalid`, `agent_hub.requests.store`); a
-  `telegram.link` of the user's agent is taken as the hub takes it (the hosted orchestrator's agent, which the hub
-  refuses at its gate, runs no command of the tool, `relay.SESSION_ALLOWED`);
+  features (`features`, when set) name `telegram` (`409 peer_outdated` with the device otherwise); a follow-up is
+  accepted only while its root is active and is itself no follow-up (`400 params_invalid`,
+  `agent_hub.requests.store`); a `telegram.link` of the user's agent is taken as the hub takes it (the hosted
+  orchestrator's agent, which the hub refuses at its gate, runs no command of the tool, `relay.SESSION_ALLOWED`);
 - `GET /v1/device-requests/{id}` (owner, else `404`): state, expiry and the responses in `seq` order;
 - `GET /v1/me/devices` without seeded rows lists the devices the logs make eligible (assigned to a workgroup the user
   can access), online unless named in `offline`, with the `features` set for them.

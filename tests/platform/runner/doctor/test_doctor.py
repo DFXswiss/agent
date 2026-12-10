@@ -418,8 +418,8 @@ def test_a_clock_outside_the_signature_window(case: Case) -> None:
 @pytest.mark.parametrize("late", [True, False], ids=["slow_answer", "device_ahead"])
 def test_a_slow_state_request_is_no_clock_skew(case: Case, monkeypatch: pytest.MonkeyPatch, late: bool) -> None:
     """The hub stamps `hub_time` when `GET /v1/device/state` starts, and on a device with many organizations the
-    request takes about 10 s (two platform devices on 2026-12-10): those seconds are the round trip, not a skew. A device
-    clock ahead before the request was sent still fails."""
+    request takes about 10 s (two platform devices on 2026-12-10): those seconds are the round trip, not a skew. A
+    device clock ahead before the request was sent still fails."""
     case.enroll()
     real = checks._state
 

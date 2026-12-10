@@ -45,12 +45,12 @@ class OrgLogs:
     verify the log of every org the device is a member of, in the order of their IDs, and an LRU smaller than the orgs
     such sweeps go through - those of one platform device, or of all devices together, since they share the cache -
     evicts each log right before the next sweep needs it, so every sweep verified every log again (256 entries until
-    2026-12-10, the likely cause of the state request taking about 10 s on the two largest platform devices and 2 s on a small one; read
-    from the code, the orgs per device were not counted on production). Per org the cache holds one log, so it grows
-    with the orgs of the hub's own tables only and a log is verified again only after its head moved. Only committed
-    heads reach it (a stored log, or `remember` after the commit), so a log of an older head than the cached one (a
-    request that read the org row before an append committed) is returned to its caller but does not replace the newer
-    one; a hit always matches the asked head exactly."""
+    2026-12-10, the likely cause of the state request taking about 10 s on the two largest platform devices and 2 s
+    on a small one; read from the code, the orgs per device were not counted on production). Per org the cache holds
+    one log, so it grows with the orgs of the hub's own tables only and a log is verified again only after its head
+    moved. Only committed heads reach it (a stored log, or `remember` after the commit), so a log of an older head
+    than the cached one (a request that read the org row before an append committed) is returned to its caller but
+    does not replace the newer one; a hit always matches the asked head exactly."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()

@@ -1529,9 +1529,10 @@ def test_preflight_counts_warnings_and_stops_on_a_failed_check(device: FakeDevic
 
 
 def test_the_runner_commands_get_the_runner_accounts_home(device: FakeDevice) -> None:
-    """A platform device, 2026-12-10: the plists carry no `HOME`, and `env -i` drops the one `sudo -H` set, so `limactl` of the
-    doctor found no `~/.lima` (`lima=fail lima_missing`, `vz=fail vz_unavailable`) and the preflight went red. Every
-    runner command (and `workvm install` as root) gets the runner account's home; a `HOME` the plist names wins."""
+    """A platform device, 2026-12-10: the plists carry no `HOME`, and `env -i` drops the one `sudo -H` set, so
+    `limactl` of the doctor found no `~/.lima` (`lima=fail lima_missing`, `vz=fail vz_unavailable`) and the
+    preflight went red. Every runner command (and `workvm install` as root) gets the runner account's home; a `HOME`
+    the plist names wins."""
     assert main(device, "preflight", "--commit", NEW) == 0
     assert device.homes
     assert set(device.homes) == {"/var/runner-home"}
