@@ -11,7 +11,9 @@ use per hour" counts everybody's use of the subscriptions "My subscriptions" lis
   true for a subscription of another owner the caller's sessions may use through one of the caller's organizations
   (the scope of `shared`, ADR-703, ADR-788): then `people` holds every person of its use by the sessions of those
   organizations and the caller's own use, and `total` their figures (before: the caller's row only, `total` null).
-  False for an own subscription and for one outside the workspace (unchanged).
+  False for an own subscription and for one outside the workspace (unchanged). `subscriptions.maxItems` grows from
+  1000 to 6200 (`usage.MAX_ANSWER`: 200 own records, the workspace up to `shared.SHARED_ANSWER` = 5000, 1000 others);
+  the hub logs an answer above it (`subscriptions_usage_over_answer`) and never cuts it.
 - `api/subscriptions-usage-hours.response.json`: the required `lines` (at most 3) - per line of the course "net free"
   (`category` `workspace` or `view`, `provider` `claude`) and the line `other` (the caller's own use of subscriptions
   the page does not list) one token count per hour of `hours`, in its order; `hours[].tokens` is their sum. The

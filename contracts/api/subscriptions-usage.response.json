@@ -21,7 +21,7 @@
         "$ref": "#/$defs/subscription_usage"
       },
       "minItems": 0,
-      "maxItems": 1000
+      "maxItems": 6200
     }
   },
   "required": ["period", "subscriptions"],
