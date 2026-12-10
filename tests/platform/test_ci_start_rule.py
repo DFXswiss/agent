@@ -4504,6 +4504,13 @@ def test_the_workflow_comments_state_that_a_bot_s_association_never_counts(relat
     assert [part for part in BOT_COMMENT if normal(part) not in comments] == []
 
 
+CANCEL_EXCEPTIONS_RULE = (
+    "A newer commit or the close of a pull request cancels nothing in four cases, each stated below: the close of a "
+    "pull request that GitHub reports as conflicting, a newer commit that leaves a release pull request with a merge "
+    "conflict, a commit with a skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), and a "
+    "branch created before this rule until `develop` is merged into it once."
+)
+"""backend Review 1: the cancellers' exceptions, all four, where the cancel rule is stated."""
 CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
     "CONTRIBUTING.md": (
         "(2) the label `ci` does not lift that gate, and a new commit voids it until a Review 1 comment names the new "
@@ -4512,9 +4519,10 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "(4) heavy suites never start automatically, only by hand",
         "(5) a newer commit cancels everything of the older one at once (the `ci-cancel-*` workflows, whose jobs are "
         "skipped and take no runner), and closing a pull request ends its runs the same way;",
-        "The only exception: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from "
-        "this repository's own branch) get no review comments by this repository's rule and keep their light checks "
-        "without a Review 1 comment.",
+        "The only exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, "
+        "`staging` -> `main` from this repository's own branch) get no review comments by this repository's rule and "
+        "keep their light checks without a Review 1 comment.",
+        CANCEL_EXCEPTIONS_RULE,
         # the Review 1 definition of point 1: a bot's association never counts (Review 1 pass 6)
         "A Review 1 comment for the head is an issue comment on the pull request by an `OWNER`, `MEMBER`, "
         "`COLLABORATOR` or `CONTRIBUTOR` who is no bot (`user.type` is not `Bot`) and whose write access the gate "
@@ -4522,6 +4530,12 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
     ),
     "docs/a38.md": (
         "The label `ci` does not lift the gate; a new commit voids it.",
+        "A newer commit cancels everything of the older one at once, without a runner (`ci-cancel-*`), apart from the "
+        "four cases CONTRIBUTING.md states: the close of a pull request that GitHub reports as conflicting, a newer "
+        "commit that leaves a release pull request with a merge conflict, a commit with a skip instruction "
+        "(`[skip ci]` and the like, or the trailer `skip-checks: true`), and a branch created before this rule until "
+        "`develop` is "
+        "merged into it once.",
         "A Review 1 comment for the head is an issue comment by an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` "
         "who is no bot (`user.type` is not `Bot`) and whose write access the gate checks through the permission API, "
         "or by an allowlisted platform App,",
@@ -4529,14 +4543,36 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
     "docs/platform/adr/902-no-ci-before-review-1.md": (
         "The label `ci` does not lift that gate, and a new commit voids it.",
         "Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; "
-        "a newer commit cancels everything of the older one at once without a runner; the deploy workflows keep their "
-        "serialization.",
+        "a newer commit cancels everything of the older one at once without a runner, apart from the four cases of "
+        "section 1 point 3 (a conflicted close, a conflicted release pull request, a skip instruction, a branch "
+        "created before this rule); the deploy workflows keep their serialization.",
         "Only the bot-opened release pull requests keep their light checks without a Review 1 comment.",
+        "a newer commit cancels everything of the older one at once (apart from the four cases of section 1 point 3);",
+        "The only exception to the Review 1 hold: the bot-opened release pull requests",
+        CANCEL_EXCEPTIONS_RULE,
     ),
 }
 """The CI start rule itself, pinned word for word in CONTRIBUTING and the ADR's summary: the label `ci` does not lift
 the gate, a new commit voids it, a draft also needs `ci`, heavy suites only by hand, a newer commit cancels the older
-one, and the release pull requests are the one exception."""
+one apart from the four cases of the cancellers' limits, and the release pull requests are the only exception to the
+Review 1 hold."""
+EXCEPTION_WRONG = (
+    "The only exception: the bot-opened",
+    "The only exception are the bot-opened",
+    "The one exception is the release pull request",
+    "a newer commit cancels everything of the older one at once without a runner; the deploy",
+    "a newer commit cancels everything of the older one at once; the deploy",
+)
+"""backend Review 1: no text names fewer exceptions than the cancellers' limits list, or calls the release pull
+requests the one exception of the whole rule."""
+
+
+@pytest.mark.parametrize(
+    "relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md", "docs/a38.md"]
+)
+def test_no_text_names_fewer_exceptions_than_the_cancellers_limits(relative: str) -> None:
+    text = _doc(relative)
+    assert [wrong for wrong in EXCEPTION_WRONG if normal(wrong) in text] == []
 
 
 @pytest.mark.parametrize(

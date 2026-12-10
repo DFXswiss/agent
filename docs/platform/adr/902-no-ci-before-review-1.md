@@ -10,7 +10,7 @@ where they conflict with it; everything else of them stays
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
-- Summary: On a pull request no run that takes a runner starts before a Review 1 comment names its current head: no light check, no control or signal workflow, no check of the platform CI controller. The label `ci` does not lift that gate, and a new commit voids it. Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; a newer commit cancels everything of the older one at once without a runner; the deploy workflows keep their serialization. Only the bot-opened release pull requests keep their light checks without a Review 1 comment. In GitHub Actions the gate is the workflow `ci after review 1`, which dispatches the light workflows for the verified head; in the CI controller every check of a head is held until that head's Review 1 comment exists. One limit holds for every claim of this rule: a pull request's own changes to workflow files take effect before Review 1. A commit that adds or changes a workflow with a `pull_request` or `push` trigger starts that workflow on a runner before any review, and a run dispatched in the race between the gate's check and its dispatch runs the workflow file of the new tip, so the race costs only seconds of a runner while that tip keeps the fail-closed first step. Changes to workflow files therefore need a person's review, as ADR-692 said; the tests of this rule check the workflow files of a head, not what an unreviewed head runs.
+- Summary: On a pull request no run that takes a runner starts before a Review 1 comment names its current head: no light check, no control or signal workflow, no check of the platform CI controller. The label `ci` does not lift that gate, and a new commit voids it. Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; a newer commit cancels everything of the older one at once without a runner, apart from the four cases of section 1 point 3 (a conflicted close, a conflicted release pull request, a skip instruction, a branch created before this rule); the deploy workflows keep their serialization. Only the bot-opened release pull requests keep their light checks without a Review 1 comment. In GitHub Actions the gate is the workflow `ci after review 1`, which dispatches the light workflows for the verified head; in the CI controller every check of a head is held until that head's Review 1 comment exists. One limit holds for every claim of this rule: a pull request's own changes to workflow files take effect before Review 1. A commit that adds or changes a workflow with a `pull_request` or `push` trigger starts that workflow on a runner before any review, and a run dispatched in the race between the gate's check and its dispatch runs the workflow file of the new tip, so the race costs only seconds of a runner while that tip keeps the fail-closed first step. Changes to workflow files therefore need a person's review, as ADR-692 said; the tests of this rule check the workflow files of a head, not what an unreviewed head runs.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -24,12 +24,13 @@ controller). The label `ci` does not lift the gate. A new commit voids it until 
 Apart from the release pull requests, the only runs before Review 1 are the jobs of the gate and of the guard for A38
 review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`): they are part of the review process, read the comment and the
 pull request through the API, check out no code of it and build or test nothing.
-The only exception: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main`, head repository
+The only exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main`, head repository
 = the repository), which by the repository's rule get no review comments; they keep only light checks automatically.
 
 Combined with ADR-889: draft or not, no CI until the Review 1 comment for the head; then only light checks
 automatically (a draft additionally needs the label `ci`); heavy suites only by manual start; a newer commit cancels
-everything of the older one at once; the deploy workflows keep their serialization.
+everything of the older one at once (apart from the four cases of section 1 point 3); the deploy workflows keep their
+serialization.
 
 Before this change, a pull request that was no draft started `platform-static` and `platform-pr-check` on every push,
 `a38 pr event` ran on every pull request event of every pull request, and each of its completions started a guard job;
@@ -95,7 +96,11 @@ and the pull request through the API, check out no code of it and build or test 
    or main is keyed by its own `refs/pull/<n>/merge`), with exactly the
    target's group on that branch and `cancel-in-progress: true`; its one job is skipped by `if: false` and is named `cancel older runs (<target>)`, never a
    required check name. A workflow run enters its concurrency group when it is queued, before its jobs are decided, so
-   it cancels the older commit's running or waiting run at once and takes no runner itself. A commit message with
+   it cancels the older commit's running or waiting run at once and takes no runner itself. A newer commit or the
+   close of a pull request cancels nothing in four cases, each stated below: the close of a pull request that GitHub
+   reports as conflicting, a newer commit that leaves a release pull request with a merge conflict, a commit with a
+   skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), and a branch created before this
+   rule until `develop` is merged into it once. A commit message with
    `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]`, or with the trailer `skip-checks: true`
    or `skip-checks:true`, starts no workflow for that commit: in a push it skips that push's cancellers, so the runs
    of the older commit go on, and in the head commit of a pull request it also skips the pull request's
