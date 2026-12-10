@@ -1835,7 +1835,7 @@ parts in `ui/work/`, state in `core/work/`. Each route is the one place of its v
 |---|---|---|---|
 | `/o/:org/p` | the projects of the organization: their number and the ten with the most open tasks (the hub's counts with `group_by=project`) | org:member | WM-18 |
 | `/o/:org/p/all` | its full list with search, order and filters | org:member | WM-18 |
-| `/o/:org/p/:topic` | leads to the project's board | org:member | WM-18 |
+| `/o/:org/p/:topic` | leads to the project's first existing view in the order Board, Backlog, Timeline, Reports, Settings; while no view page is built yet, to the task overview filtered by the topic (`/o/:org/tasks?topic=`) – never to a page that does not exist | org:member | WM-18 |
 | `/o/:org/p/:topic/board` (`?board=`, `?sprint=`, `?lane=`, `?qf=`) | the status board | org:member | WM-20 |
 | `/o/:org/p/:topic/board/:column` | one column in full | org:member | WM-20 |
 | `/o/:org/p/:topic/board/lanes` | every swimlane with its count, each a link to the board with `?lane=` | org:member | WM-20 |
@@ -1851,6 +1851,9 @@ parts in `ui/work/`, state in `core/work/`. Each route is the one place of its v
 | `/o/:org/p/:topic/settings/automation/runs`, `…/automation/runs/all` | the runs of this project's rules: the ten newest, the full list (search, order, filters by rule and result) | org:admin | WM-15 |
 | `/o/:org/dashboards`, `/o/:org/dashboards/all`, `/o/:org/dashboards/:dashboard` | dashboards and one dashboard with its gadgets | org:member | WM-24 |
 | `/o/:org/workflows`, `/o/:org/workflows/all`, `/o/:org/workflows/:workflow` | the workflows of the organization and the editor of one (category "Organization") | org:member (edit: admin) | WM-19 |
+| `/o/:org/workflows/resolutions` | the resolutions of the organization, offered by every workflow: add, rename, order, archive, restore (at most 20; the built-in "Done" is shown first and cannot be changed) | org:member (edit: admin) | WM-19 |
+| `/o/:org/t/:task/watchers` | the full list of the task's watchers (the task page shows the count and the first ten), with "Add watcher" | task:read (add: task:write) | WM-17 |
+| `/o/:org/t/:task/worklogs` | the work logs of the task: who, when, how long, the note; "Log work", "Edit" and "Remove" for one's own log and for an admin | task:read (write: task:write) | WM-17 |
 | `/o/:org/issue-types`, `/o/:org/issue-types/all` | the organization's own issue types: create, name, level, icon, colour, archive (category "Organization") | org:member (edit: admin) | WM-19 |
 | `/o/:org/automation`, `/o/:org/automation/all` | the rules for every project (`topic_id` NULL) (category "Organization") | org:member (edit: admin) | WM-15 |
 | `/o/:org/automation/runs`, `/o/:org/automation/runs/all` | the runs of the organization's rules: the ten newest, the full list | org:admin | WM-15 |
@@ -1876,7 +1879,10 @@ resolve (`value_archived`, `value_unknown`) shows its chip or row in the attenti
 nothing; a rule the hub disabled because its status went is listed as "needs attention" with the reason.
 
 **The project in the navigation (WM-18).** §12.1. The page bar of a project names it by its sealed name and key; a
-project without a key shows its name alone.
+project without a key shows its name alone. **No entry before its page:** WM-18 builds the shell – "Projects", the
+third level and the page bar of a project – from a discovered list of views (`core/work/projectViews.ts`) that is
+empty when WM-18 is merged; Board (WM-20), Backlog (WM-21), Timeline (WM-22), Reports (WM-13) and Settings (WM-19)
+each add their entry with their page, so the tree never shows an entry whose page is not built.
 
 **Header (WM-18).** Two header items: the search (a field from `md`, an icon control below; `/` focuses it) takes a
 key (`KEY-123`, `#42`: opens the task) or a title text (the title search of the task overview) from WM-18 on, and a
@@ -1885,40 +1891,48 @@ extended by type and parent (WM-18), sprint and points (WM-21) and the dates (WM
 page. Every "Capture task" button opens the same dialog.
 
 **The task page (WM-08, WM-17).** Tab Details of §5.2b, from `lg` in two columns. Left: key and type icon, title,
-description, children (the hub's `GET /v1/tasks/{task}/children`: ten by rank with progress, "Show all {n}" on the
-tab's sub-view `?show=children`), links, the custom fields of the topic. Right, the detail column: the status
+description, children (the task list of the workgroup with the filter `parent`: ten by rank, with the progress of
+the hub's `reader.children`; "Show all {n}" leads to the task overview filtered by this parent,
+`/o/:org/tasks?parent=<task>`, the one place of that full list – WM-08 adds the filter `parent` to the overview;
+there is no `?show=` view and no second list page), links, the custom fields of the topic. Right, the detail
+column: the status
 button – the lozenge with a menu of the hub's transitions (`GET /v1/tasks/{task}/transitions`); choosing one is the
 fields route with `status_id`; a blocked transition is listed with its reason and the control that lifts it (assign,
-set points, set the due date; where the hub names `children_completed` or `blockers_completed` and every child or
-blocker the person reads is completed, the reason reads "A sub-task you cannot read is still open" or "A blocking
-task you cannot read is still open" – the hub names the condition only, 03-api.md §4.18); entering a `completed` status with more than one resolution asks for it –, assignee,
-reporter (the owner), type, priority, labels, project, sprint, epic or parent (a picker over the task list with
-`where`), start and due date, points, time tracking (original, remaining, logged as a bar; "Log work"), watchers
-("Watch" / "Stop watching", the count, the list on request), then the blocks "Model", "Details" (workgroup, created
+set points, set the due date; for `children_completed` the open children, which the person reads); entering a
+`completed` status asks for the resolution when the organization has resolutions beside "Done" –, assignee,
+reporter (the owner), type, priority, labels, project, sprint, epic or parent (a picker over the tasks of the same
+workgroup, by the task list with `where`), start and due date, points, time tracking (original, remaining, logged
+as a bar; "Log work"; "Work logs ({n})" to the sub-page `/o/:org/t/:task/worklogs`), watchers
+("Watch" / "Stop watching", the count and the first ten; "Show all {n}" to `/o/:org/t/:task/watchers`), then the blocks "Model", "Details" (workgroup, created
 by and when, last change, the links to the tabs Costs and Pull requests) and, behind a disclosure, "Consumption".
 Below `lg` the detail column is a compact block above the content. The agent's state (status mark, "Start agent", the
 attention record) stays where it is and is never derived from the status. A rule's offer shows as one line "No agent
 is working on this task. Start one?" with "Start agent" and "Not now" (WM-15). **Who builds which field of the
 detail column:** WM-08 the column with the status button, assignee, reporter, type, priority, labels, project and
 epic or parent and the blocks "Model", "Details" and "Consumption"; WM-21 sprint and points; WM-22 start and due
-date; WM-17 time tracking and watchers. **No activity on this tab:** the tab
+date; WM-17 time tracking and watchers with their two sub-pages. **No activity on this tab:** the tab
 "History" (§5.2d) stays the one place of the task's changes; WM-25 adds the entries of the new fields, WM-15 the
 runs of rules on the task and the mark "by rule {name}" on a change a rule made; the Details tab links to it.
 Changing the project of a task asks, where the target project uses another workflow, for
-the status there (the statuses of the same category) and says that the sprint is left and a new key is given; its
+the status there (the statuses of the same category; between two projects of one workflow the status simply
+stays) and says that the sprint is left and a new key is given, and that the resolution stays; its
 sub-tasks move with it, and when the hub refuses because one of them cannot be written by the person
 (`subtasks_not_writable`) the dialog says "A sub-task of this task cannot be moved by you" and changes nothing.
-Giving a sub-task a parent of another project is the same move of that sub-task and asks the same. A parent the
-person cannot read shows as "a task you cannot read" (the row carries its ID and nothing else), and a change of
-type that the hub refuses with `hierarchy_invalid` says "This type does not fit the task's parent or sub-tasks" –
-also when the person sees none of them.
+Giving a sub-task a parent of another project is the same move of that sub-task and asks the same. **A tree lives
+in one workgroup:** the parent picker offers tasks of the task's own workgroup, so a person always reads the parent,
+the epic and the children of a task they read; a change of
+type that the hub refuses with `hierarchy_invalid` says "This type does not fit the task's parent or sub-tasks";
+and moving a task that has a parent or children to another workgroup is refused with "Take this task out of its
+tree first: remove its parent, or move its sub-tasks out" (the existing move of §5.2b).
 **Inventory.** WM-08 converts this tab, so its pull request lists every piece of information and every control of
 §5.2b – "About this task", "Consumption", "Fields", "Model", "Custom fields and labels", "Links", "Pull requests",
 the "being unlocked" line – with its place afterwards; the plan is the table of ADR-906 §10 item 5, and nothing of
 it is removed.
 
-**Board (WM-20).** Summary (C14): to do, in progress, completed – and on a scrum board points completed of total and
-days left of the sprint –, each a value of the hub's board view. Then the columns of that view, each with its name,
+**Board (WM-20).** Summary (C14): to do, in progress, completed – and on a scrum board the estimate completed of total, in the unit the board counts
+by as the hub names it (points, time or tasks; never points under another label), and
+days left of the sprint –, each a value of the hub's board view. A swimlane by epic shows only epics the person
+reads: the epic of a card is in the card's workgroup. Then the columns of that view, each with its name,
 count, limit and at most ten cards by rank and "Show all {n}" to `…/board/:column`. A column over its limit carries
 the mark "Over the limit ({count} of {max})". With swimlanes the page lists the lanes instead: at most ten, each a
 `Disclosure` with its name and count, all closed when the page opens (`?lane=` opens one), "Show all {n}" to
@@ -1933,8 +1947,9 @@ request of the fields route (`status_id` and `rank`) and a refusal returns the c
 fit (`data-scroll-ok="board columns"`); below `md` one column is shown at a time, chosen in a segmented control with
 the counts, and a card moves through "Move to …". Empty: "No tasks in this column".
 
-**Backlog (WM-21).** Summary: tasks and points in the backlog and in the next sprint, sprints planned. Then the
-active sprint as one line (name, days left, points, link "Open board"); the next sprint with ten rows; further
+**Backlog (WM-21).** Summary: tasks and their estimate in the backlog and in the next sprint, sprints planned –
+the estimate in the board's unit (points, time or tasks), as the hub's backlog answer names it. Then the
+active sprint as one line (name, days left, estimate, link "Open board"); the next sprint with ten rows; further
 sprints as disclosures; the backlog with ten rows and "Show all {n}" to `…/backlog/all`. A row: key, type, title,
 epic badge, assignee, points, status lozenge. Rows are ranked and moved between the lists by drag or "Move to …";
 "Create sprint", "Start sprint" (goal, start, end), "Complete sprint" (what is completed, what is open, where the
@@ -1984,11 +1999,15 @@ edited at `/o/:org/issue-types`; a project's settings only choose which types it
 rules are listed at `/o/:org/automation`, a project's rules at its settings, the runs at the `…/runs` page of each.
 A rule shows whose rights it acts with ("acts as {name}") and, where runs were `not_permitted`, the sentence that
 its author may not write those tasks. The workflow editor lists the statuses in three groups by
-category (add, rename, reorder, initial, default of the category, archive – which always asks "move tasks to",
-whether tasks hold the status or not, because the hub asks for it always), the transitions as
-a table (from, to, name, conditions) and the resolutions; "Assign to project" asks for the mapping of every status
-of the project's old workflow, in use or not – the dialog needs only the two workflows and never learns which
-statuses hold tasks the admin cannot read. **Restore:** every list of things that can be archived – workflows, own
+category. Each group starts with its **default status**, marked "Default" – where a new task (in "To do") and
+every task without a more specific status stands; it comes with the workflow, can be renamed, and can neither be
+archived nor replaced by another. Further statuses are added, renamed, reordered and archived – an archive always
+asks "move tasks to", whether tasks hold the status or not, because the hub asks for it always –, and the
+transitions are a table (from, to, name, conditions). The resolutions are not part of a workflow: they are the
+organization's list at `/o/:org/workflows/resolutions`, linked from the Workflows page with their number.
+"Assign to project" asks for the mapping of every non-default status of the project's old workflow, in use or
+not, and shows that each default status goes to the new default of its category – the dialog needs only the two
+workflows and never learns which statuses hold tasks the admin cannot read. **Restore:** every list of things that can be archived – workflows, own
 issue types, boards, sprints, rules – has the filter "Archived" behind "More filters" and "Restore" on an archived
 row (the hub's `…/unarchive`; an archived status comes back in the workflow editor). The board settings map statuses to columns and set limits, swimlane, estimate and mode; "Archive board" is
 refused while the board has an active sprint ("Complete the active sprint first"), archives its future sprints with
@@ -2009,7 +2028,7 @@ the hub's rate limit and can be stopped between two tasks.
 
 **Notifications (WM-17, WM-21, WM-22, WM-15).** The new kinds of 03-api.md §4.18 are sentences of the catalogs
 composed from IDs ("{name}
-assigned {key} to you", "{key} moved to {status}"); "Preferences" gets the switches per kind (WM-17). Each sentence
+assigned {key} to you", "{key} moved to {status}"); "Preferences" gets one switch per kind (WM-17; eight, the keys of `work_notifications`, among them "Notices about my rules" for `automation.notice`). Each sentence
 comes with the package that builds the pages of its data: `task.assigned`, `task.status`, `task.changed` and
 `task.mentioned` with WM-17, `sprint.state` with WM-21, `task.due` with WM-22, `task.agent_offer` and
 `automation.notice` with WM-15; until a kind has its own sentence it shows WM-17's neutral one ("{key} changed").
@@ -2884,7 +2903,10 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
   entry comes with its page, WM-24), the category
   "Organization" the pages "Workflows" and "Issue types" (WM-19) and "Automation" (WM-15) – each entry with the
   package that builds its page, so no entry leads nowhere; while a project is open the sidebar shows, from
-  `lg`, the project and its five views (Board, Backlog, Timeline, Reports, Settings) as a third level below "Tasks",
+  `lg`, the project and its views (Board, Backlog, Timeline, Reports, Settings – each entry added by the package
+  that builds its page, WM-20, WM-21, WM-22, WM-13, WM-19; WM-18 builds the shell around the discovered list and
+  leads `/o/:org/p/:topic` to the first view that exists, else to the task overview filtered by the topic) as a
+  third level below "Tasks",
   and below `lg` these views are the page bar. The header still holds no navigation; it gains two actions as header
   items, the search and the primary button "Create" (§5.7).
 - Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px. Below `md`: a white bottom navigation with a

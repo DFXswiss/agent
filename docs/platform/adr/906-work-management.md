@@ -98,39 +98,32 @@ in every section:
 
    A request that names a task the caller cannot read – as the task itself, as a parent, an anchor of a rank, an
    item of a list – is answered exactly like one that names a task that does not exist (`404 not_found`, or `400
-   request_invalid` with the pointer where the ID stands in a body), so no route tells the two apart. Configuration
-   never depends on which tasks exist: archiving a status always names its `move_to` and a change of a topic's
-   workflow maps every live status of the old workflow, whether a task holds it or not, and neither is bounded by
-   the number of tasks (section 1 items 12 and 13).
+   request_invalid` with the pointer where the ID stands in a body), so no route tells the two apart.
 
-   **Six recorded exceptions – the complete list –**, where the hub must judge by tasks the caller may not read
-   because the state of the caller's own task depends on them, or where a value that is the same for every reader
-   carries a trace of another task. Each reveals one bare fact – never a title, a key, a status, a text, a list or
-   a count of such tasks, and an ID only in the fifth:
-   - *A transition condition over other tasks.* `children_completed` and `blockers_completed` are checked over every
-     child and every blocking task, also unreadable ones: a workflow that lets a parent close only when its children
-     are closed would mean nothing if a person who reads fewer children could close it. A failed condition is
-     answered with its code alone (`blocked_by`, `409 condition_failed`), so a caller whose readable children are all
-     completed learns that some child they cannot read is open; the client says "a sub-task you cannot read is still
-     open". The progress figures stay over the readable children (section 2 item 4).
-   - *A move to another topic of a task with a sub-task the caller may not write.* A sub-task always has its
-     parent's topic (section 2 item 3), so the move is all or nothing: it is refused with `403 forbidden` and
-     `detail.reason` `subtasks_not_writable`, whether the caller reads that sub-task or not, and reveals that such
-     a sub-task exists. Moving the sub-task without the right would break rule 2.
-   - *A bound.* `413 quota_exceeded` for the 500 children of a parent or the 1 000 tasks of a sprint is counted over
-     all tasks; the refusal says that the bound is reached, which a caller who reads fewer can tell from it. For the
-     same reason the `to_backlog` of a sprint completion into a sprint that reaches its bound, and the hub's
-     disabling or throttling of a rule after runs the viewer does not read (section 8 item 8), say that a bound was
-     reached and nothing else. A bound per reader would be no bound.
-   - *A level rule of the hierarchy.* A change of a task's type that its children forbid (a story with sub-tasks
-     made a sub-task) is `409 hierarchy_invalid`, judged over all children: the levels of a tree hold for the tree,
-     not per reader. A caller who reads no child of the task learns that it has one.
-   - *The ID of a parent.* `task_row.parent_id` is a column of the task and the same for every reader (the row is
-     sent as a frame), so a reader of a child sees the ID of a parent they may not read; the key of an epic
-     swimlane, a group of `group_by=parent` and the `parent` of a timeline row are that same ID. It is an opaque
-     ID as the end of a link is (ADR-455 §4, the precedent): no title, key, type, status or progress of the parent
-     is answered, `GET /v1/tasks/{task}` for it is `404`, and both clients show "a task you cannot read". Leaving
-     the ID out per reader would need a row per reader in every frame.
+   **Three narrowings make this rule hold without special cases** – each gives up a generality the order does not
+   ask for, and each removes exceptions that earlier drafts of this design had to record:
+   - **A hierarchy lives in one workgroup** (section 2 item 3): a parent and its children are tasks of the same
+     workgroup. Reading is a right on a workgroup (`wg:read`), so whoever reads a task reads its parent, its epic
+     and all its children. Nothing of the hierarchy can therefore tell of a task the reader cannot read: the
+     `parent_id` in the row, the epic of a swimlane, the progress over the children, a type change the children
+     forbid, the condition `children_completed`, the trigger `children.all_completed`, the bound of 500 children,
+     a topic move with its sub-tasks – all are judged over tasks the caller reads. An epic may still hold stories
+     of other *topics* (topics cross workgroups; a tree does not).
+   - **Configuration never depends on which tasks exist**: archiving a status always names its `move_to`, a change
+     of a topic's workflow maps every live status of the old workflow, whether a task holds it or not, and neither
+     is bounded by the number of tasks (section 1 items 12 and 13); the default status of a category is fixed when
+     the workflow is created (section 1 item 2), so no edit of configuration moves a task without a row that says
+     so.
+   - **A rule names no task** (section 8 items 3 and 4): its conditions, its actions and the record of its runs
+     hold statuses, types, sprints, people and codes, never the ID of a task other than the task of the run. So a
+     rule, which every member reads, carries no trace of a task.
+
+   **Two recorded exceptions – the complete list.** Each reveals one bare fact about tasks the caller may not
+   read, never an ID, a title, a key, a status, a text or a list:
+   - *A bound over a sprint or a rule.* A sprint spans the workgroups of its topic, and its bound of 1 000 tasks
+     (`413 quota_exceeded`) is counted over all of them, as is the `to_backlog` of a completion into a sprint that
+     reaches the bound; the hub's throttling or disabling of a rule counts runs the viewer may not read (section 8
+     item 8). Each says that a bound was reached and nothing else; a bound per reader would be no bound.
    - *Running numbers.* A key number, like the existing `#<number>` of an organization (ADR-095), is the next of a
      counter over all tasks of the topic, so a number tells how many tasks were numbered before it, and `GET
      …/keys/{number}` answers `404` alike for a number never given and for one of a task the caller cannot read. No
@@ -141,25 +134,29 @@ in every section:
 to every browser that reads the task (`src/agent_hub/tasks/fields.py`, `src/agent_hub/sessions/effects.py`), so a
 `task_row` holds only what is the same for every reader: the task's own columns and `watchers` (the number of open
 watchers, a count of people, not of tasks). What depends on the reader stands in a second object, **`task_reader`**
-`{task_id, children {total, completed}, time_children {original, remaining, spent}, watching}`: the children and
-their sums over the children *this caller* reads, and whether this caller watches. It is answered only where the
-answer is the caller's own – beside the row in `GET /v1/tasks/{task}` and, as `readers: [task_reader]`, in the
-answers of the task list, the board view and its column pages, the backlog, the timeline and the children route –
+`{task_id, watching, children {total, todo, inProgress, completed, points_total, points_completed}, time_children
+{original, remaining, spent}}`: whether this caller watches, and the figures the hub computes over the task's
+children when it answers. (The children are in the task's workgroup and so the same for every reader of the task;
+they stand here and not in the row because they are computed on reading and a frame of a child does not resend its
+parent's row.) It is answered beside the row in `GET /v1/tasks/{task}` and, as `readers: [task_reader]`, in the
+answers of the task list, the board view and its column pages, the backlog and the timeline –
 and never in a frame. A client keeps the `task_reader` it was answered and reads it again, with `GET
 /v1/tasks/{task}`, when a frame arrives for a task it shows in detail or for a child of a parent it shows (at most
-once per task in two seconds); a list refreshes its readers with its next read. So each reader's figures are the
-hub's and right for that reader, and no frame tells a reader of a child they cannot read. The object and the answer
+once per task in two seconds); a list refreshes its readers with its next read. The object and the answer
 fields come with the first package (the switch and the extension points, WM-01), empty but for `task_id` and filled
-through a discovered extension point; `children`, `watching` and `time_children` are each added by the package of
-their data, so none of the three waits for another.
+through a discovered extension point; each part is added by the package of its data, so none waits for another:
+`children {total, todo, inProgress, completed}` with the hierarchy (WM-03), its two point sums with the points
+(WM-07), `watching` with the watchers (WM-16a), `time_children` with the time (WM-16b). **There is no children
+route:** the children of a task are the task list of its workgroup with the filter `parent` (one request, because
+a tree lives in one workgroup), and their progress is this object.
 
 **Storage of every table** (02-data-model.md §2.10; the catalog test of that section and the planned test
 WM-HUB-nodelete read this list):
 
 | Place | Tables | Why |
 |---|---|---|
-| `HISTORY`, trigger `<table>_history` (`hub.keep_row()`) | `workflow` (`version`, `archived_at`, `archived_by`), `workflow_status`, `workflow_transition`, `workflow_resolution`, `topic_workflow`, `issue_type`, `topic_type`, `board`, `board_column`, `sprint`, `automation_rule` | a route overwrites values of a row (a position, a flag, a limit, a rule's structure, an archive mark that can be taken back); the old values go to `hub.row_history` |
-| `HISTORY`, already there | `user_settings`, `notification`; `task`, with every new column of this ADR that holds a value of the task watched | the new columns of `user_settings` are kept by its trigger. `task_history` today watches only the move marks; **each package adds a history trigger of its own on `task` that watches its new columns** (`task_history_<area>`, `hub.keep_row()`; a table may have several, as `credential` and `device` have) – `status_id`, `resolution_id`, `issue_type`, `type_id`, `parent_id`, `color`, `rank`, `sprint_id`, `points`, `start_date`, `due_date`, `estimate_seconds`, `remaining_seconds` – so that every overwrite of one of them, by whatever path (a route, the hub itself, a rule, a job, a spread of ranks, a work log that lowers the remaining estimate, a trigger, the code of a previous release), leaves the old value in `hub.row_history`. `status_at` is not watched: it is the time of the last change of `status` or `status_id` and can be read from the kept rows |
+| `HISTORY`, trigger `<table>_history` (`hub.keep_row()`) | `workflow` (`version`, `archived_at`, `archived_by`), `workflow_status`, `workflow_transition`, `resolution`, `topic_workflow`, `issue_type`, `topic_type`, `board`, `board_column`, `sprint`, `automation_rule` | a route overwrites values of a row (a position, a flag, a limit, a rule's structure, an archive mark that can be taken back); the old values go to `hub.row_history` |
+| `HISTORY`, already there | `user_settings`, `notification`; `task`, with every new column of this ADR that holds a value of the task watched | the new columns of `user_settings` are kept by its trigger. `task_history` today watches only the move marks; **each package adds a history trigger of its own on `task` that watches its new columns** (`task_history_<area>`, `hub.keep_row()`; a table may have several, as `credential` and `device` have) – `status_id`, `resolution_id`, `issue_type`, `type_id`, `parent_id`, `color`, `rank`, `sprint_id`, `points`, `start_date`, `due_date`, `estimate_seconds`, `remaining_seconds`, and the existing `topic_id`, which a trigger of this ADR can now overwrite (section 2 item 9) – so that every overwrite of one of them, by whatever path (a route, the hub itself, a rule, a job, a spread of ranks, a work log that lowers the remaining estimate, a trigger, the code of a previous release), leaves the old value in `hub.row_history`. `status_at` is not watched: it is the time of the last change of `status` or `status_id`; the times before it are those of the audit rows of the status changes (every release audits a status change of its routes) and, for a repair by a trigger, of the `row_history` row that keeps the overwritten `status_id` |
 | class `kept` | `workflow_change` (`done_at` set once), `task_key` (`ended_at` set once), `board_column_status` (`ended_at` set once), `automation_event` (`processed_at` set once), `task_offer` (`answered_at`, `answer`, `answered_by` set once together), `task_watcher` (`ended_at`, `ended_by` set once together), `work_log` (`voided_at`, `voided_by` set once together) | the hub never deletes the row and never overwrites a value: it only sets columns that were NULL, once; a further change is a new row |
 | class `cursor` | `topic_key_counter` | a position, like `task_counter` |
 | class `projection` | `work_status_change`, `work_sprint_change` | rebuilt from the append-only audit chain |
@@ -179,6 +176,24 @@ its audit row on the task it changes – one row per task, also where one act ch
 | a spread of ranks | no audit row per task – nobody acted and no order changes; the overwritten rank of each of the up to 200 tasks is kept in `row_history` by the watched column |
 | logged work that changes the remaining estimate; a voided log whose request sets it | `task.worklog` / `task.worklog_void` with `remaining_before` and `remaining_after` |
 | the start of a topic's keys; a key given to a new task | `task.key` with the number |
+| a repair by a trigger for a writer that does not know this design (section 2 item 9): a `status_id` that is not of the task's workflow or category set to NULL, a sprint of another topic cleared, the topic of a sub-task set to its parent's | no audit row of its own – the statement is audited by the release that issued it, as that release audits it; every overwritten value is kept in `row_history` by the watched column. The routes of this ADR make the same changes themselves, with their audit rows, before a trigger has anything to repair |
+
+**Every change of a task column, by its cause** (the sweep this table answers: no trigger and no configuration write
+changes a task column that is not in it):
+
+| Cause | Task columns it can change | Whose tasks | Recorded as |
+|---|---|---|---|
+| the fields route, a rule's action, a bulk edit | the fields named | tasks the person (the rule's author) may write | `task.fields` per task |
+| a status archived with `move_to`; a topic given another workflow (the job) | `status_id` (and `status_at` with it) | every task that holds the status, in every workgroup – rule 2, exception (a) | `task.fields` with `reason` per task |
+| a sprint completed, a sprint archived, a board archived with its future sprints | `sprint_id` | tasks the caller may write; the others keep their value | `task.fields` with `reason` per task |
+| a parent's sprint set | `sprint_id` of its sub-tasks | as far as the caller may write them | `task.fields` with `reason: parent_sprint` |
+| a task moved to another topic by the route | `topic_id`, `status_id`, `sprint_id` of the task and its sub-tasks; their keys (rows of `task_key`) | all or none, the caller writes all | `task.fields`, `task.key` per task |
+| the start of a topic's keys | none (rows of `task_key`) – rule 2, exception (b) | every task of the topic | `task.key` |
+| logging or voiding work | `remaining_seconds` | the task of the log | `task.worklog`, `task.worklog_void` |
+| a rank request; a spread | `rank` | tasks the caller may write; a spread up to 200 neighbours, order unchanged | `task.rank`; a spread: `row_history` only |
+| the triggers `task_status_sync`, `task_sprint_topic`, `task_subtask_topic` | `status_id` and `status_at`; `sprint_id`; `topic_id` of sub-tasks | the task of the statement and its sub-tasks | the row above ("a repair by a trigger") |
+| the triggers `task_rank_assign`, `task_key_assign` | `rank` of a new task; none (rows of `task_key`) | the inserted or moved task | `task.create`; `task.key` |
+| archiving an own type or a resolution; editing a workflow's transitions, a board, a rule, a topic's types | none | – | the audit row of the configuration |
 
 The projections of section 7 are rebuilt from exactly these rows (the status and sprint rows, the rows of points and
 of the time estimates, and the two work-log rows), which is why a change of several tasks is never one row for all.
@@ -199,45 +214,51 @@ resolution.
    and a position; its name is sealed.
 2. **Tables** (hub; names, types and defaults in 02-data-model.md §2.4.6):
    - `workflow` (`id`, `org_id`, `version`, `created_by`, `created_at`, `archived_at`, `archived_by`);
-   - `workflow_status` (`id`, `workflow_id`, `org_id`, `category`, `position`, `initial`, `category_default`,
-     `archived_at`): exactly one live status is `initial`; in each category that has a live status exactly one is
-     `category_default`; a workflow has at least one live status in each of the three categories;
+   - `workflow_status` (`id`, `workflow_id`, `org_id`, `category`, `position`, `category_default`,
+     `archived_at`). **Every workflow has exactly three default statuses, one per category, created with the
+     workflow and fixed for good:** `category_default` is set when the workflow is created and never changes, a
+     default status is never archived (its name and position can change), and so a workflow always has a live
+     status in each category. There is no separate "initial" status: **a new task stands in the default status of
+     `todo`**, which is what `status_id` NULL with `status` `todo` means (item 4) – one concept, not two;
    - `workflow_transition` (`id`, `workflow_id`, `org_id`, `from_status_id` NULL = from every status, `to_status_id`,
-     `conditions`, `position`, `archived_at`): one live transition per pair;
-   - `workflow_resolution` (`id`, `workflow_id`, `org_id`, `position`, `is_default`, `archived_at`): exactly one
-     live resolution of a workflow is the default (a partial unique index); `workflow_transition` carries `org_id`
-     as well, so every row of a workflow is exported with its organization by its own column;
+     `conditions`, `position`, `archived_at`): one live transition per pair; it carries `org_id` so that every row
+     of a workflow is exported with its organization by its own column;
+   - `resolution` (`id`, `org_id`, `position`, `created_by`, `created_at`, `archived_at`): **the resolutions are a
+     list of the organization, not of a workflow** (item 8);
    - `topic_workflow` (`topic_id`, `org_id`, `workflow_id` NULL, `change_pending`, `updated_by`, `updated_at`): the
      workflow of a topic, and `workflow_change` (`id`, `org_id`, `topic_id`, `from_workflow_id`, `to_workflow_id`,
      `mapping`, `requested_by`, `requested_at`, `done_at`): every change of it (item 13); how many tasks a change
      moved is the number of its audit rows, not a column;
-   - `task.status_id` NULL → `workflow_status`, `task.resolution_id` NULL → `workflow_resolution`, `task.status_at`.
+   - `task.status_id` NULL → `workflow_status`, `task.resolution_id` NULL → `resolution`, `task.status_at`.
 3. **The default workflow is built in and has no rows.** A topic without `topic_workflow.workflow_id`, and every task
-   without a topic, uses it: the three statuses are the three categories (`status_id` NULL), every transition is
-   allowed, there is no condition and one built-in resolution "Done" (`resolution_id` NULL). Their names come from the
+   without a topic, uses it: the three statuses are the three categories (`status_id` NULL; they are its three default statuses and
+   it has no others), every transition is
+   allowed and there is no condition. The resolution "Done" is built in for every workflow (`resolution_id` NULL,
+   item 8). Their names come from the
    message catalogs as today (Offen / In Arbeit / Erledigt). **Existing tasks migrate without a data change:** every
    existing row has `status_id` NULL and keeps its `status`.
-4. **`status_id` NULL means the default status of the category.** In a topic with an own workflow a task whose
-   `status_id` is NULL stands in the workflow's `category_default` status of its `status`. So code that writes only
-   `status` – the previous hub release during a rollout, the trigger, an older client – always leaves a valid state:
-   the trigger `task_status_sync` sets `status_id` to NULL whenever `status` changes in a statement that does not
-   set a `status_id` of the same category, and refuses a `status_id` whose category differs from `status`. The same
-   trigger sets `status_at` to the time of the statement whenever `status` or `status_id` changes – also when the
-   category changes while `status_id` stays NULL. `status_at` holds only the last such time; the earlier ones are
-   the times of the task's `task.fields` and `task.close` audit rows.
-   **The resolution is kept valid the same way.** The trigger sets `resolution_id` to NULL in every statement that
-   leaves the task with a `status` other than `completed` – so a writer that knows only `status` (the previous hub
-   release reopening a task, the import) never leaves a resolution on an open task – and, when `status` becomes
-   `completed` in a statement that sets no `resolution_id`, leaves it NULL. **`resolution_id` NULL on a completed
-   task means the default resolution of the task's workflow**, as `status_id` NULL means the default status: the
-   built-in "Done" of the default workflow, the `is_default` resolution of an own one, read at the time of
-   reading. The hub of this release writes the ID of the default it applied where the workflow has rows (item 8),
-   so NULL under an own workflow comes only from a writer that does not know resolutions. Every writer is thereby
-   covered: the fields route, the hub's own changes (item 10), the job of a workflow change, a rule (through the
-   fields logic), the import, the trigger of `0044_captured_tasks` and the statements of the previous release.
+4. **`status_id` NULL is the default status of the category – the one stored form of it.** In a topic with an own
+   workflow a task whose `status_id` is NULL stands in the workflow's default status of its `status`; a task in a
+   default status is always stored with NULL, never with that status's ID (the route writes NULL for it), so each
+   state has one stored form. The API speaks in IDs all the same: `task_row.status_id` is the **effective** status –
+   the ID of the default status where the column is NULL, null only under the built-in default workflow – and a
+   request may name a default status by its ID.
+   **One trigger keeps this valid for every writer, and it only repairs** – it never needs to know what a statement
+   "meant": `task_status_sync` (BEFORE INSERT OR UPDATE) looks at the row as it would be stored and, when `status`,
+   `status_id` or `topic_id` differ from the old row (or on insert), sets `status_id` to NULL unless it names a
+   status that (a) has the category `status`, (b) belongs to the workflow of the task's topic and (c) is not a
+   default status. A value that is valid stays, whoever wrote it: a move between two topics that share a workflow
+   keeps the status; a writer that knows only `status` (the previous hub release, the import, the trigger of
+   `0044_captured_tasks`) ends in the default status of the new category; a topic change to another workflow
+   ends in the default status of the same category unless the statement set a status of the target workflow. (While
+   a change of the topic's workflow is pending, a status of the old workflow counts as belonging – the job has not
+   reached the task yet, item 13.) The same trigger sets `resolution_id` to NULL when the row's `status` is not
+   `completed`, and sets `status_at` to the time of the statement on insert and whenever `status` or `status_id`
+   changes. `status_at` holds only the last such time; the earlier ones are the times of the audit rows of the
+   status changes, which every release writes for its routes, and of the `row_history` row of a repair.
 5. **Sealed names**: org-scope event kind **`workflow.profile`** (header `ref` = the workflow ID, `wg` and `task`
    empty, author a user, right org admin, `device_pull: false`), body `{name, statuses: {<status id>: <name>},
-   transitions: {<transition id>: <name>}, resolutions: {<resolution id>: <name>}}`; names 1–60 characters on one
+   transitions: {<transition id>: <name>}}`; names 1–60 characters on one
    line, unique per kind within the workflow by the rule of case of ADR-455 §2. The newest verified event of a `ref`
    wins; a body is used only when it is read completely. A status the newest profile does not name shows as "Status
    without a name" with its category colour, never as an ID.
@@ -252,14 +273,27 @@ resolution.
    whole or not at all.
 7. **Conditions** are a closed catalog of codes the hub evaluates over IDs, codes and numbers:
    `assignee_required`, `resolution_required`, `points_required`, `due_date_required`, `children_completed` (every
-   child is in a `completed` status), `blockers_completed` (no task that `blocks` this one is open), `no_agent_working`
+   child is in a `completed` status), `no_agent_working`
    (the task's attention category is not `working`) and `actor_in` with a list of `assignee`, `owner`, `admin`. A
-   transition holds at most 8 conditions. The two conditions over other tasks count every child and every blocking
-   task, also those the caller cannot read, and answer their code alone (Context, rule 3, first exception).
-8. **Resolution.** Entering a `completed` status sets `resolution_id`: the one the request names (a live resolution
-   of the task's workflow, else `400 request_invalid` `/resolution_id`), else the ID of the workflow's default – NULL
-   in the default workflow, which has no rows; leaving `completed` clears it (the route does, and the trigger of item
-   4 does for every other writer). A `resolution_id` for a task that is not completed is `400 request_invalid`. Closed ⇔ `completed` stays: entering a `completed` status closes the task as
+   transition holds at most 8 conditions. The one condition over other tasks is over the children, which the
+   caller reads (a tree lives in one workgroup), so `blocked_by` tells the caller nothing they cannot see. **Not in
+   the catalog: a condition over the tasks that block this one.** A `blocks` link may lead into a workgroup the
+   caller cannot read, and a refusal would tell of an open task there; the order asks for conditions "for
+   example", and the timeline already marks a late dependency (section 5).
+8. **Resolution.** The resolutions are one list per organization: `resolution` rows with sealed names (org-scope
+   kind **`resolution.profile`**, `ref` = the resolution ID, org admin, `{name}`), read with `GET
+   /v1/orgs/{org}/resolutions` (org member) and edited with `PUT …/resolutions/{resolution}` (`position`; a
+   client-chosen UUIDv7) and `POST …/archive`, `…/unarchive` (org admin); at most 20 live. Every workflow offers
+   all of them, and the built-in resolution "Done" always exists and is `resolution_id` NULL – in every workflow,
+   so NULL on a completed task has one meaning everywhere. Entering a `completed` status sets `resolution_id` to
+   the one the request names (a live resolution, else `400 request_invalid` `/resolution_id`), else NULL; leaving
+   `completed` clears it (the route does, and the trigger of item 4 does for every other writer); a
+   `resolution_id` for a task that is not completed is `400`. **A resolution is no property of a workflow, so no
+   change of configuration touches it:** a task keeps its resolution when its topic or its topic's workflow
+   changes, and an archived resolution stays on the tasks that hold it and is offered no more, like an archived
+   type – archiving it changes no task. (Narrowed from resolutions per workflow: that needed a mapping of
+   resolutions in every workflow change, a `move_to` for an archived one and a default per workflow, each of which
+   changed tasks an admin may not write.) Closed ⇔ `completed` stays: entering a `completed` status closes the task as
    `PUT …/fields {status: "completed"}` does today, leaving it reopens the task without an agent.
 9. **`PUT /v1/tasks/{task}/fields` stays compatible.** `status: <code>` means "move to the default status of that
    category": a task already in that category is unchanged (`200`); otherwise the hub applies the move as a
@@ -271,11 +305,11 @@ resolution.
    catalog, 06-web.md §2.5; the agent tool prints the code and the hub's `detail`), changes nothing and can repeat
    with another status; no stored data depends on the client knowing the code.
 10. **The hub's own status changes always apply.** The first prompt of a captured task (`todo` → `inProgress`), a
-    close (→ `completed`, default resolution) and a reopening follow facts that have happened; they move the task to
-    the `category_default` status of the target category without a transition or condition check and are audited as
-    `task.fields` with `system: true`. They write `status` with `status_id` NULL and, for a close, the default
-    resolution of the task's workflow (NULL where the code of a previous release closes the task, which reads as
-    that default); a reopening clears the resolution. That is valid in every workflow
+    close (→ `completed`, resolution "Done") and a reopening follow facts that have happened; they move the task to
+    the default status of the target category without a transition or condition check and are audited as
+    `task.fields` with `system: true`. They write `status` with `status_id` NULL and `resolution_id` NULL (the
+    built-in "Done" for a close; a reopening has none) – exactly what the code of a previous release writes. That
+    is valid in every workflow
     (item 4), so they also apply while a change of the topic's workflow is pending (item 13): the task then stands in
     the default status of its category in the old workflow before the job reaches it and in the new one after, and
     the job maps only tasks that still hold a status ID of the old workflow.
@@ -284,34 +318,45 @@ resolution.
     existing close. Both are shown: the status lozenge and the status mark.
 12. **Editing a workflow.** `PUT /v1/orgs/{org}/workflows/{workflow}` (org admin) takes the full structure and
     `expected_version` (`409 conflict` with `detail.version` when another change came first). The IDs of the
-    workflow (in the path) and of its statuses, transitions and resolutions (in the body) are client-chosen
-    UUIDv7; the body gives every stored value – a status its `category`, `position`, `initial` and
-    `category_default`, a transition its `from_status_id`, `to_status_id`, `conditions` and `position`, a
-    resolution its `position` and `is_default` –, `org_id`, `version`, `created_by` and the times are the hub's. A
-    status never changes its `category` and a transition never its two ends (`400 request_invalid`): tasks and
-    audit rows name them; another category or pair is a new row. A status, transition or
-    resolution of the stored version that the body omits is refused (`400 request_invalid`); it is archived by
-    `archived: true`. **Archiving a status always names `move_to`** (a live status of the same category that stays
-    live; without it `400 request_invalid`), whether a task holds the status or not – so the request, its refusals
-    and the dialog are the same for every admin and tell nothing about tasks the admin cannot read. The hub does not
-    count the tasks and bounds nothing by them: it archives the status in the request and records, for every topic
-    that uses the workflow, a `workflow_change` from the workflow to itself with the mapping `{status: move_to}`;
-    the job of item 13 moves the tasks that hold the status, in every workgroup, exactly as for another workflow
-    (the same audit rows, the same `change_pending`, the same hook of item 15). An archived resolution names
-    `move_to` likewise (a live resolution; the completed tasks that hold it get it by the same job). `POST
-    …/archive` and `…/unarchive` archive a workflow no topic uses (`409 conflict` otherwise) and take the archive
-    back; an archived status, transition or resolution comes back with `archived: false` in a `PUT`.
+    workflow (in the path) and of its statuses and transitions (in the body) are client-chosen
+    UUIDv7; the body gives every stored value – a status its `category`, `position` and, in the request that
+    creates the workflow, `category_default` (exactly one per category, else `400`); a transition its
+    `from_status_id`, `to_status_id`, `conditions` and `position` –, `org_id`, `version`, `created_by` and the
+    times are the hub's. **Set once:** a status's `category` and `category_default` and a transition's two ends
+    (`400 request_invalid` for a change): tasks and audit rows name them, and a task with `status_id` NULL stands in
+    the default status, so a default that could change would move tasks without a row that says so. A status or
+    transition of the stored version that the body omits is refused (`400 request_invalid`); it is archived by
+    `archived: true`; a default status cannot be archived (`400`). **Archiving a status always names `move_to`** (a
+    live status of the same category that stays live; without it `400 request_invalid`), whether a task holds the
+    status or not – so the request, its refusals and the dialog are the same for every admin and tell nothing
+    about tasks the admin cannot read. The hub does not count the tasks and bounds nothing by them: it archives the
+    status in the request and records, for every topic that uses the workflow, a `workflow_change` from the
+    workflow to itself with the mapping `{status: move_to}`; the job of item 13 moves the tasks that hold the
+    status, in every workgroup, exactly as for another workflow (audit rows with `reason: status_archived`, the
+    same `change_pending`, the same hook of item 15). **One change at a time:** a `PUT` that archives a status while
+    a topic that uses the workflow has a change pending is `409 conflict` (`detail.reason` `workflow_change`), as
+    is a second change of a topic's workflow. `POST …/archive` and `…/unarchive` archive a workflow no topic uses
+    (`409 conflict` otherwise) and take the archive back; an archived status or transition comes back with
+    `archived: false` in a `PUT`.
 13. **Assigning a workflow to a topic.** `PUT /v1/orgs/{org}/topics/{topic}/workflow` `{workflow_id | null, mapping}`
-    (org admin): `mapping` names, for **every live status of the old workflow** – whether a task of the topic holds
-    it or not; for the default workflow its three categories –, a live status of the same category of the new one
-    (for the default workflow: the category); a missing or a wrong one is `400 request_invalid` with the pointer.
+    (org admin): `mapping` names, for **every live status of the old workflow that is not a default status** –
+    whether a task of the topic holds it or not –, a live status of the same category of the new one; a missing or
+    a wrong one is `400 request_invalid` with the pointer. The three default statuses are not in the mapping: a
+    task in a default status (`status_id` NULL) stands in the default status of the same category afterwards, by
+    the meaning of NULL, and the built-in default workflow has only those three, so its mapping is empty. A
+    resolution is not mapped: it is the organization's (item 8).
     The dialog therefore needs only the two workflows, which every member reads, and the request never depends on
     tasks the admin cannot read. A further change of the same topic while one is pending is `409 conflict`
     (`detail.reason` `workflow_change`). The hub records the change (`workflow_change`) and a job
     `work.workflow_change` moves the tasks in batches of 500 outside the request; until it is done
     `topic_workflow.change_pending` is true and a person's or a rule's change of the status of one of the topic's
     tasks is refused with `409 conflict` (`detail.reason` `workflow_change`); the hub's own changes of item 10 apply.
-    Each moved task gets a `task.fields` audit row with `reason: workflow_change`. This is configuration that changes
+    **What the job writes:** for every task of the topic whose effective status changes – a task with a mapped
+    status gets the new `status_id`; a task in a default status keeps `status_id` NULL and now stands in the new
+    workflow's default status – one `task.fields` audit row with `reason: workflow_change` and the effective status
+    before and after, and `status_at` (set by the trigger where the column changes, by the job where it stays
+    NULL). It writes no other column of a task: not the category, not the resolution, not the sprint. So no task
+    changes its status without its audit row, and the projections of section 7 follow. This is configuration that changes
     tasks: it maps the status of every task of the topic, in every workgroup, because a task cannot stay in a status
     of a workflow its topic no longer has; it changes nothing else of a task and keeps each task's category, and the
     answer and the audit rows a person can read name only tasks that person reads. The same holds for `move_to` of
@@ -321,12 +366,13 @@ resolution.
     new change.
 14. **Moving a task to another topic** (`PUT /v1/tasks/{task}/fields` `{topic_id}`, as today; `null` takes the
     topic away) keeps the task's category and changes, in the same transaction:
-    - **status:** when the target topic uses another workflow, the request may name a `status_id` of the target
-      workflow in the task's category; without one `status_id` becomes NULL, the default status of that category
-      there. A `status_id` of another category is `400 request_invalid` (`/status_id`): changing the category is a
-      transition, made by a second request in the target workflow. No transition and no condition is checked for
-      the move itself, because the category stays. `resolution_id` becomes the target workflow's default resolution
-      for a `completed` task (or the one the request names), else NULL;
+    - **status:** one rule, the trigger's (item 4): a status that is valid in the target topic's workflow stays –
+      so a move between two topics that share a workflow keeps the status –, and one that is not becomes NULL, the
+      default status of the task's category there, unless the request names a `status_id` of the target workflow
+      in the task's category. A `status_id` of another category is `400 request_invalid` (`/status_id`): changing
+      the category is a transition, made by a second request in the target workflow. No transition and no
+      condition is checked for the move itself, because the category stays. The resolution stays: it is the
+      organization's (item 8);
     - **sprint:** `sprint_id` becomes NULL (a sprint belongs to a board of the old topic), unless the same request
       names a sprint of the target topic;
     - **rank and board:** the rank is one order per organization and stays; a board shows the tasks of its topic, so
@@ -335,11 +381,12 @@ resolution.
     - **type and parent:** a type the target topic does not offer is `400 request_invalid` (`/issue_type`) unless the
       request names one it offers; the parent stays (an epic may hold children of other topics, section 2 item
       3); a sub-task has its parent's topic, so the sub-tasks of the moved task move with it, each by the same
-      rules and with its own audit row; the move is all or nothing, and one sub-task the caller may not write –
-      readable or not – refuses it with `403 forbidden` (`detail.reason` `subtasks_not_writable`) and nothing is
-      changed (Context, rule 3, second exception); a sub-task is never moved alone (`409 hierarchy_invalid`).
+      rules and with its own audit row; the move is all or nothing, and one sub-task the caller may not write
+      refuses it with `403 forbidden` (`detail.reason` `subtasks_not_writable`) and nothing is
+      changed (the sub-tasks are in the task's workgroup, so the caller reads them and the refusal reveals
+      nothing); a sub-task is never moved alone (`409 hierarchy_invalid`).
       **Giving a sub-task a parent of another topic** is such a move of that sub-task: its topic becomes the new
-      parent's and this item applies to it (status, resolution, sprint, key, type).
+      parent's and this item applies to it (status, sprint, key, type).
 
     One audit row `task.fields` names the topic and every field the move changed. A topic itself is never removed
     (ADR-107 §3) and this design adds no archiving of a topic: its workflow assignment, keys, boards and sprints stay
@@ -364,16 +411,15 @@ resolution.
       queried topics has, into an empty result: it is the error `value_archived` or `value_unknown` at its position.
       A quick filter or gadget with such an error is shown in its attention state with that sentence and is not
       applied; nothing is filtered by it.
-    - **Transitions** to or from an archived status are archived with it; the hub refuses to archive a status that
-      would leave a category without a live status, or the workflow without its `initial` status, unless the same
-      request names the replacement.
+    - **Transitions** to or from an archived status are archived with it. A category is never left without a live
+      status, because its default status cannot be archived (item 2).
 16. **Reading the configuration of a topic.** What the hub holds about a topic is read with one route: `GET
     /v1/orgs/{org}/topics/work` (org member) answers `{topics: [topic_work]}` for every topic that has a row, and
     `GET /v1/orgs/{org}/topics/{topic}/work` one of them (a topic without any row: the defaults), with `topic_work`
     `{topic_id, workflow_id | null, change_pending, keys {started} }` – the workflow in use (null: the default
     workflow), whether a change of it is still being worked off, and whether the topic's keys were started (section
     2; the field is added by the package of the keys). The last number given is not answered: it is the number of
-    tasks of the topic over every workgroup (Context, rule 3, sixth exception). The project settings, the dialog
+    tasks of the topic over every workgroup (Context, rule 3, the exception of running numbers). The project settings, the dialog
     of a move to another topic, the resolver of the query language (which statuses a topic has), the notice of a
     pending change and the agent tool (`topic work --org [--topic]`) read it. No existing route does this: a topic
     exists at the hub only as the `ref` of its sealed events (`GET /v1/scopes/{org}/events?kinds=topic.profile`
@@ -385,25 +431,32 @@ resolution.
 |---|---|---|
 | workflow, status, transition and resolution IDs, category, position, flags, condition codes | hub tables | the hub (IDs and codes) |
 | a task's status ID, resolution ID and the time of its last status change | `hub.task` | the hub |
-| names of workflows, statuses, transitions and resolutions | `workflow.profile`, sealed (org key) | members |
+| names of workflows, statuses and transitions; names of resolutions | `workflow.profile`; `resolution.profile`, sealed (org key) | members |
 
 **Contracts.** `api/workflows.*`, `api/workflow-put.*`, `api/workflow-archive.*`, `api/topic-workflow-put.*`,
 `api/topics-work.*` and `api/topic-work.*` with the object `topic_work` (item 16), `api/task-transitions.*` (the read
-of item 6); `api/objects.json` (`workflow`, `workflow_status`,
-`workflow_transition`, `workflow_resolution`; `task_row` gains `status_id`, `resolution_id`, `status_at`);
+of item 6), `api/resolutions.*`, `api/resolution-put.*`, `api/resolution-archive.*`; `api/objects.json`
+(`workflow`, `workflow_status`,
+`workflow_transition`, `resolution`; `task_row` gains `status_id`, `resolution_id`, `status_at`);
 `api/task-fields-put.request.json` (optional `status_id`, `resolution_id`); `common.json` (`workflow_condition`);
-`events/workflow.profile.json`; `enums/error-codes.json` (`transition_not_allowed`, `condition_failed`);
+`events/workflow.profile.json`, `events/resolution.profile.json`; `enums/error-codes.json`
+(`transition_not_allowed`, `condition_failed`);
 `audit/task.fields.json` (optional `status_id`, `from_status_id`, `transition_id`, `resolution_id`, `system`,
-`reason`); `audit/workflow.put.json`, `audit/workflow.archive.json`, `audit/topic.workflow.json`;
-`changes/WM-02.md`.
+`reason`); `audit/workflow.put.json`, `audit/workflow.archive.json`, `audit/topic.workflow.json`,
+`audit/resolution.put.json`, `audit/resolution.archive.json`; `changes/WM-02.md`.
 
-**Bounds.** 50 live workflows per organization, 30 live statuses, 200 live transitions and 20 live resolutions per
-workflow; beyond `413 quota_exceeded` (scope `workflow`). No bound counts tasks.
+**Bounds.** 50 live workflows per organization, 30 live statuses and 200 live transitions per workflow, 20 live
+resolutions per organization; beyond `413 quota_exceeded` (scope `workflow`). No bound counts tasks.
 
 **Routes and commands.** `GET /v1/orgs/{org}/workflows` and `GET /v1/orgs/{org}/workflows/{workflow}` (org member);
-the routes above. Agent tool: `workflow list|show|create|edit|archive|unarchive --org`, `topic workflow set --org
---topic --workflow --map OLD=NEW …` (one for every live status of the old workflow), `workflow edit` with
-`--move-to` for an archived status or resolution and `--restore` for one that comes back, `topic work --org
+the routes above. Agent tool: `workflow list|show --org`, `workflow create --org --name [--file]`, `workflow edit
+--workflow [--name] [--status-add NAME:CATEGORY] [--status-rename ID=NAME] [--status-archive ID --move-to ID]
+[--status-restore ID] [--transition-add FROM:TO[:NAME]] [--transition-archive ID] [--condition TRANSITION=CODE…]
+[--file]` (`--file` takes the whole structure with names as JSON; the tool writes the structure to the hub and the
+names to `workflow.profile`), `workflow archive|unarchive --workflow`, `resolution list|create|edit|archive|unarchive
+--org [--name]`, `topic workflow set --org
+--topic --workflow --map OLD=NEW …` (one for every live status of the old workflow that is not a default status;
+the tool lists the ones still missing), `topic work --org
 [--topic]` (item 16), `task transition --task --to <status>
 [--resolution]` (a name for the fields route with `status_id`), `task transitions --task`; `task edit --status`
 keeps its meaning (item 9); `task edit --topic` moves a task (item 14).
@@ -431,17 +484,24 @@ key such as `SEC-012` exists only as a unique text field of a topic, checked by 
    `hidden_at`) lists
    the types a topic offers; a topic without rows offers the five built-in ones. A hidden type stays on the tasks
    that hold it and is offered no more.
-3. **Hierarchy.** `task.parent_id` NULL → `task`. The hub enforces: parent and child are tasks of one organization;
+3. **Hierarchy.** `task.parent_id` NULL → `task`. The hub enforces: **parent and child are tasks of the same
+   workgroup** (a `parent_id` in another workgroup, like one the caller cannot read or an unknown one, is `400
+   request_invalid` `/parent_id`);
    the parent's level is exactly one above the child's (epic → standard → subtask); a task of level `subtask` has a
-   parent (`400 request_invalid` `/parent_id` without one); an epic has none. Rights: `task:write` on the child and
-   `task:read` on the parent (a `parent_id` the caller cannot read is `400 request_invalid` `/parent_id`, as an
-   unknown one). A change of type that breaks the levels of the task's parent or children is
-   `409 hierarchy_invalid`, judged over all children (Context, rule 3, fourth exception). A parent holds at most 500
+   parent (`400 request_invalid` `/parent_id` without one); an epic has none. Rights: `task:write` on the child;
+   the parent is readable by whoever reads the child. A change of type that breaks the levels of the task's parent
+   or children is `409 hierarchy_invalid`. A parent holds at most 500
    children (`413 quota_exceeded` with the scope `task`, which exists: `detail.quota` of `contracts/common.json` names it
    for the links of a task, ADR-455 §4, and its description gains the children; the new scopes are `workflow`,
-   `board`, `sprint` and `automation`). The row carries `parent_id`
-   for every reader (fifth exception). A parent in a
-   workgroup the reader cannot read shows as "a task you cannot read", as a link does (ADR-455 §4).
+   `board`, `sprint` and `automation`).
+   **A tree stays in its workgroup.** A task that has a parent or children is not moved to another workgroup
+   (`409 hierarchy_invalid` from the existing move of a task, ADR-107): the person takes it out of its tree first
+   (sets its parent to none, or moves its children out). The trigger `task_tree_workgroup` (BEFORE UPDATE OF
+   `wg_id`, and of `parent_id`) refuses the same for every writer, so a statement of another release fails visibly
+   instead of leaving a tree across two workgroups. This is the narrowing of the Context: an epic and its stories
+   are planned in one workgroup; a topic, a board and a sprint still span workgroups. It is what lets every reader
+   of a task read its parent, its epic and its children, and it is why nothing in this design needs a per-reader
+   view of a tree.
    **Topics in the hierarchy:**
    - **A sub-task always has the topic of its parent.** The hub sets it when the sub-task is created or gets its
      parent (a `topic_id` in the request that differs is `400 request_invalid` `/topic_id`), a sub-task's topic is
@@ -451,14 +511,17 @@ key such as `SEC-012` exists only as a unique text field of a topic, checked by 
      (section 4 item 2), and no rule of topics, boards and sprints meets a sub-task of another topic.
    - **An epic may hold children of other topics** (a story of topic B under an epic of topic A). Each child keeps
      its own topic, key, workflow, boards and sprints; nothing of the epic's topic applies to it. The epic's
-     progress counts all its children the caller reads; the swimlane "epic" of a board groups the board's cards by
-     their epic wherever it lives, and names an epic the reader cannot read "an epic you cannot read"; the timeline
+     progress counts all its children; the swimlane "epic" of a board groups the board's cards by
+     their epic, which is in the card's workgroup and so readable with the card, whatever its topic; the timeline
      of a topic lists that topic's epics with all their children, each child with its own key (section 5). An epic
      is in no sprint and on a board only as a swimlane or a badge, so its topic sets no rule for its children.
-4. **Children and progress.** `GET /v1/tasks/{task}/children` (`task:read`) answers the readable children by rank and
-   `progress {total, todo, inProgress, completed, points_total, points_completed}`, computed by the hub over the
-   children the caller reads (rule 3 of the Context); the caller's `task_reader` of a task carries `children
-   {total, completed}` over the same children for the progress on cards and lists (Context, "Per-reader figures").
+4. **Children and progress – no route of their own.** The children of a task are the existing task list of its
+   workgroup with the filter `parent=<task>` (`GET /v1/workgroups/{wg}/tasks`; one request, because a tree lives
+   in one workgroup), in the orders that list has – by creation with this section, by `rank` once the rank exists
+   (section 3). Their progress is the `children` of the parent's `task_reader` (Context): `{total, todo,
+   inProgress, completed}` with this section, and `points_total`, `points_completed` added by the package of the
+   points (section 4). The full list of the children is the task overview with the filter `parent` – its one place
+   (section 10 item 12).
 5. **Epic colour.** `task.color` (one of the eight colour names of the labels, ADR-455 §3; only on a task of level
    epic) colours the epic badge on its children's cards.
 6. **Keys: a sealed prefix and a hub number.** The key of a task is `<prefix>-<number>`:
@@ -495,7 +558,12 @@ key such as `SEC-012` exists only as a unique text field of a topic, checked by 
    for them (each positive and named once, each task of the topic and readable by the caller, else `400
    request_invalid` and nothing is written), then every other task of the topic by `created_at`, `id` from the
    highest named number on. This is configuration: it gives each task a number and changes no field of a task. The
-   answer is `{adopted}`, the number of the caller's named items; it names no last number (sixth exception). The unique text field of ADR-455 stays what it is; `agent-platform topic key set
+   answer is `{adopted}`, the number of the caller's named items; it names no last number (the exception of running numbers).
+   **A start and an insert at the same moment:** the start first takes the row lock of the organization's
+   `task_counter` row – the lock every insert of a task of the organization takes (`task_rank_assign`, section 3
+   item 1) and that `task_key_assign` takes before it looks for the topic's counter. So an insert or a topic move
+   runs wholly before the start, and is numbered by it, or wholly after it, and is numbered by the trigger; no task
+   of a started topic is left without a key. The unique text field of ADR-455 stays what it is; `agent-platform topic key set
    --org --topic --key SEC [--adopt-field <name>] [--apply]` reads the field's sealed values of the tasks the caller
    reads, parses `<prefix>-<number>`, shows what it would do (dry run by default) and with `--apply` calls the route
    and then writes the prefix (`topic.work`). **A partial read:** values in workgroups the caller does not read are
@@ -507,22 +575,28 @@ key such as `SEC-012` exists only as a unique text field of a topic, checked by 
    `#<number>` until it is.
 9. **What follows a task's topic holds for every writer.** A statement that changes `task.topic_id` may come from
    code that knows nothing of this design – the previous hub release during a rollout or after a rollback, a later
-   route. Four triggers therefore keep the state valid without the route's help; the route of section 1 item 14
-   does the same things itself first, with its checks, refusals and audit rows, and the triggers then find nothing
-   to do:
-   - `task_status_sync` (section 1 item 4): a changed `topic_id` in a statement that sets no `status_id` sets
-     `status_id` to NULL (the default status of the category in the new topic's workflow) and `resolution_id` to
-     NULL;
-   - `task_key_assign` (AFTER INSERT OR UPDATE OF `topic_id`): ends the task's open key and, when the new topic has
-     a counter row, gives the next number under the counter's row lock – this is how every task of a topic with
+   route. Four triggers therefore keep the state valid without the route's help. Each **only repairs what is
+   invalid in the row as it would be stored**; none depends on what a statement "set", which a trigger cannot
+   know. The route of section 1 item 14 writes a valid row itself, with its checks, refusals and audit rows, and
+   the triggers then find nothing to do:
+   - `task_status_sync` (section 1 item 4): a `status_id` that is not a non-default status of the new topic's
+     workflow in the task's category becomes NULL; one that is valid there stays; the resolution is not touched
+     by a topic change;
+   - `task_key_assign` (AFTER INSERT OR UPDATE OF `topic_id`, acting when the topic differs): takes the row lock of
+     the organization's `task_counter` row (item 8), ends the task's open key and, when the new topic has a counter
+     row, gives the next number – this is how every task of a topic with
      keys gets its number, whoever inserts or moves it and whatever the feature switch says;
    - `task_subtask_topic` (AFTER UPDATE OF `topic_id`): gives the task's children of level subtask the same topic
      (their keys follow by the trigger above);
    - `task_sprint_topic` (BEFORE UPDATE OF `topic_id`, with the sprints): clears a `sprint_id` whose board belongs
      to another topic than the new one.
 
-   The old values stay in `row_history` by the history triggers. The triggers write no audit row: a writer that
-   knows the design writes its own, and a statement of a previous release is audited as that release audits it.
+   A fifth trigger, `task_tree_workgroup` (item 3), changes nothing: it refuses a tree across two workgroups.
+
+   The old values stay in `row_history` by the history triggers (`topic_id` is watched for this from this section
+   on). The triggers write no audit row: a writer that
+   knows the design writes its own, and a statement of a previous release is audited as that release audits it
+   (Context, "Every change of a task column, by its cause").
    **Request fields of this section (what gives every stored value):** an own type's `level`, `icon` and `color`
    come from the body of its `PUT`; `level` never changes after creation (`400`), because tasks hold the type;
    `topic_type` rows come from the ordered list of `PUT …/topics/{topic}/types` (`issue_type`, `type_id`, `hidden`),
@@ -537,7 +611,7 @@ key such as `SEC-012` exists only as a unique text field of a topic, checked by 
 | key prefix and former prefixes | `topic.work`, sealed (org key) | members |
 
 **Contracts.** `api/task-fields-put.request.json` and `api/tasks-create.request.json` (optional `issue_type`,
-`type_id`, `parent_id`, `color`); `api/task-children.*`, `api/issue-types.*`, `api/issue-type-put.*`,
+`type_id`, `parent_id`, `color`); `api/workgroup-tasks.request.json` (the filter `parent`), `api/issue-types.*`, `api/issue-type-put.*`,
 `api/topic-types-put.*`, `api/topic-key.*`, `api/topic-keys-start.*`; `api/objects.json` (`task_row` gains
 `issue_type`, `type_id`, `parent_id`, `color`, `key`; `task_reader` gains `children`; `topic_work` gains `keys`);
 `common.json` (`issue_type`, `issue_level`, `work_icon`); `events/type.profile.json`, `events/topic.work.json`; `enums/error-codes.json` (`hierarchy_invalid`);
@@ -550,8 +624,10 @@ key such as `SEC-012` exists only as a unique text field of a topic, checked by 
 …/issue-types/{type}/archive|unarchive` (org admin); `GET|PUT /v1/orgs/{org}/topics/{topic}/types`; the routes above.
 Whether a topic's keys were started is read with the topic's configuration (`keys` of
 `topic_work`, section 1 item 16). An archived own type stays on the tasks that hold it and is offered no more, as a
-hidden one; archiving refuses nothing. Agent tool: `type list|create|edit|archive|unarchive --org`, `topic types --org --topic
-[--set …]`, `topic key set [--adopt-field]`, `task capture|edit --type --parent --color`, `task children --task`.
+hidden one; archiving refuses nothing. Agent tool: `type list --org`, `type create --org --name --level epic|standard|subtask --icon --color`, `type edit
+--type [--name] [--icon] [--color]`, `type archive|unarchive --type`, `topic types --org --topic
+[--set …]`, `topic key set [--adopt-field]`, `task capture|edit --type --parent --color`, `task children --task`
+(the task list with the filter `parent` and the progress of the parent's `task_reader`).
 
 **Alternatives.** *A plaintext prefix at the hub:* one request resolves a key, but the hub would hold a word people
 chose for a topic whose name is sealed; the token check of ADR-046 would not catch it, and 04-crypto.md §7 lists no
@@ -612,7 +688,10 @@ columns and no order a person sets.
    names its topic:** the body's `topic_id` is required when the board does not exist (`400 request_invalid`
    `/topic_id` without it) and never changes afterwards (another `topic_id` for a stored board is `400`; a board for
    another topic is a new board); the hub gives a new board the topic's next `position`, and the columns of the
-   body carry client-chosen UUIDv7 IDs. `GET
+   body carry client-chosen UUIDv7 IDs. A stored column the body omits is `400`; a column is archived by `archived:
+   true` in the body, and its statuses then stand in the column the same body maps them to, or in none – the
+   answer names those in `unmapped_status_ids`, as after a workflow change (section 1 item 15) –; `archived: false`
+   brings a column back. `GET
    /v1/orgs/{org}/boards/{board}` answers one stored board.
    **Archiving a board** (`POST …/boards/{board}/archive`, org admin; `…/unarchive` takes it back, with its columns
    and status map as they were; the sprints archived with it stay archived) strands no task, because a task belongs to its
@@ -628,9 +707,10 @@ columns and no order a person sets.
    {by_category}, transitions}`: `cards` are the first ten rows of the column by rank, `transitions` the live
    transitions of the workflow (which columns a card may be dropped on), `over_limit` the hub's comparison of `count`
    with `wip_max` – `count`, like every figure of the view, is over the tasks the caller reads, so a limit is
-   judged for each reader by what that reader sees and a column never tells of cards the reader cannot read. The sprint choice `?sprint=active|<id>|none` and the summary's `sprint` and `points {total,
-   completed}` are added to this answer by the package that builds sprints and points (section 4, WM-07); until then
-   the view has neither. This is a new route beside the task list of a workgroup (`GET /v1/workgroups/{wg}/tasks`):
+   judged for each reader by what that reader sees and a column never tells of cards the reader cannot read. The sprint choice `?sprint=active|<id>|none` and the summary's `sprint` and `estimate {unit,
+   total, completed}` – in the unit the board counts by: its points, the remaining time in seconds or the number of
+   tasks (section 4 item 4) – are added to this answer by the package that builds sprints and points (section 4,
+   WM-07); until then the view has neither. This is a new route beside the task list of a workgroup (`GET /v1/workgroups/{wg}/tasks`):
    that route pages the tasks of one workgroup in one order; the view answers, for one topic across the readable
    workgroups, the columns with their counts, limits and first ten cards, which a client could only build by reading
    every page of every workgroup and computing the figures itself (E-58). `GET
@@ -638,7 +718,9 @@ columns and no order a person sets.
    14) in kanban mode and the sprint's tasks in scrum mode.
 6. **Swimlanes** group the cards of every column by assignee, by epic (the parent of level epic, or the parent's
    parent), by urgency or not at all; `lanes` names each lane with its count (IDs and codes; the client shows names).
-   Cards without a value form the lane "No assignee" / "No epic", shown last.
+   Cards without a value form the lane "No assignee" / "No epic", shown last. The epic of a card is found through
+   the card's own parents, which are in the card's workgroup (section 2 item 3): every lane a reader sees is an
+   epic that reader reads, and there is no lane of an unreadable epic.
 7. **WIP limits warn, they do not refuse.** A column over its `wip_max` is marked (`over_limit`), as on a Jira board;
    the transition still applies. Refusing belongs to a workflow condition, not to one board of several.
 8. **Drag and drop.** Dropping a card on another column is one request: `PUT /v1/tasks/{task}/fields` with the
@@ -679,8 +761,10 @@ columns and no order a person sets.
 **Bounds.** 20 live boards per topic, 20 live columns per board, 100 tasks per rank request, 10 quick filters.
 
 **Commands.** `board list --org --topic`, `board create --org --topic` (the topic is sent as `topic_id`, once),
-`board show|edit|archive|unarchive --board` (`edit` also sets the quick filters and which are pinned), `board view
---board [--sprint] [--lane] [--lanes] [--query] [--column <column> [--all]]` (`--column` pages one column in full,
+`board show|edit|archive|unarchive --board` (`edit` also sets the quick filters and which are pinned, and takes
+`--column-add`, `--column-archive`, `--column-restore`, `--map STATUS=COLUMN`, `--wip COLUMN=N`, `--mode`,
+`--swimlane`, `--estimate` or the whole configuration with `--file`), `board view
+--board [--sprint] [--lane <key> | --lanes] [--query] [--column <column> [--all]]` (`--column` pages one column in full,
 the web sub-page `…/board/:column`; `--lanes` lists every swimlane with its count, the sub-page `…/board/lanes`),
 `task
 rank --task … --before|--after <task>`.
@@ -735,16 +819,20 @@ refuse:* a second, hidden workflow rule per board.
    body of the `PUT` (a new sprint without a position stands last); `number`, `state`, the `started_*` and
    `completed_*` columns and `created_by` are the hub's, set by creation, start and completion.
 4. **Story points.** `task.points` is a number from 0 to 9999.5 in steps of 0.5, NULL without an estimate, set with
-   the fields route. What a board counts is its `estimate`: points, the time estimate of section 9 or the number of
-   tasks.
-5. **The backlog** of a board is computed by the hub: `GET /v1/orgs/{org}/boards/{board}/backlog` answers `{sprints:
-   [{sprint, count, points, completed_points, cards}], backlog: {count, points, cards}}` – the active and the future
+   the fields route. **What a board counts is its `estimate`,** and every figure of the board view, the backlog,
+   the sprint health and the reports of a board is answered in that unit, named in the answer (`unit` `points` |
+   `time` | `count`): the points, the remaining time estimate of section 9 in seconds (the rule of section 7 item
+   1), or the number of tasks. A figure is never points under another name.
+5. **The backlog** of a board is computed by the hub: `GET /v1/orgs/{org}/boards/{board}/backlog` answers `{unit,
+   sprints: [{sprint, count, estimate, completed_estimate, cards}], backlog: {count, estimate, cards}}` – the active and the future
    sprints in their order and, as the backlog, the tasks of the topic that are in no `completed` status and in no
    sprint or in a closed or archived one, without epics and sub-tasks, each list with its first ten rows by rank, over the
    workgroups the caller reads; `GET …/backlog/tasks?sprint=<id>|none&cursor=` pages one list. Dragging a row between
    the lists sets `sprint_id` and the rank in one request of the fields route (`sprint_id: null` for the backlog).
-   The same package adds the sprint choice and the sprint and points figures to the board view (section 3 item 5).
-6. **Kanban mode** has no sprints. With `backlog_split` the tasks in the workflow's `initial` status are the board's
+   The same package adds the sprint choice and the sprint and estimate figures to the board view (section 3 item
+   5); the unit `time` reads the estimate columns of section 9, so that package comes after the one of the time.
+6. **Kanban mode** has no sprints. With `backlog_split` the tasks in the default status of the category `todo`
+   (`status_id` NULL with `status` `todo` – where every new task stands, section 1 item 2) are the board's
    backlog (the Backlog page lists them, the board hides that column); without it the Backlog page is not offered.
 7. **What a sprint was** is read from the audit rows (`task.fields` with `sprint_id`, `points`, `status_id`;
    `sprint.start`, `sprint.complete`) through the projection of section 7; no second log is written.
@@ -759,14 +847,17 @@ refuse:* a second, hidden workflow rule per board.
 **Contracts.** `api/sprints.*`, `api/sprint.*` (one sprint), `api/sprint-put.*`, `api/sprint-start.*`,
 `api/sprint-complete.*`,
 `api/sprint-archive.*`, `api/board-backlog.*`, `api/board-backlog-tasks.*`; `api/board-view.*` (`sprint`, the
-sprint and points summary); `task_row` and the fields request gain `sprint_id`, `points`;
+sprint and estimate summary); `task_row` and the fields request gain `sprint_id`, `points`; `task_reader.children`
+gains `points_total`, `points_completed`;
 `events/sprint.profile.json`; `audit/sprint.create.json`, `audit/sprint.edit.json`,
 `audit/sprint.start.json`, `audit/sprint.complete.json`, `audit/sprint.archive.json`; `changes/WM-07.md`.
 
 **Bounds.** 50 `future` sprints per board; a sprint holds at most 1 000 tasks; `end_date` at most 90 days after
 `start_date`.
 
-**Commands.** `sprint list --board`, `sprint create --board`, `sprint show|edit|start|complete|archive|unarchive --sprint`
+**Commands.** `sprint list --board`, `sprint create --board [--name] [--goal] [--start] [--end]`, `sprint edit
+--sprint [--name] [--goal] [--start] [--end] [--position]`, `sprint start --sprint --start <date> --end <date>`,
+`sprint complete --sprint --move-open-to backlog|<sprint>`, `sprint show|archive|unarchive --sprint`
 (`show` is the read of one sprint of item 1), `sprint add|remove --sprint --task …`
 (one request of the fields route per task), `backlog show --board [--sprint <id>|none [--all]]` (with `--sprint`
 one list in full, the web sub-page `…/backlog/all`), `task edit --points --sprint`.
@@ -790,7 +881,8 @@ board and the reports unambiguous.
    children), its children's progress, `links`: the `blocks` links between the answered rows with `late` true
    where the blocking task is due after the blocked one starts, and `summary {epics_open, due_in_window,
    late_links}` – the three figures the timeline page opens with, counted by the hub over the epics of the topic and
-   the children the caller reads. The children of an epic are listed whatever their topic (section 2 item 3).
+   their children, over the epics the caller reads (an epic's children are in its workgroup and read with it).
+   The children of an epic are listed whatever their topic (section 2 item 3).
 3. **Editing on the timeline** writes the two fields: dragging a bar moves both dates, dragging an end changes one;
    the keyboard moves a focused bar by a day (arrow keys) or a week (with Shift) and changes its end with Alt. A
    refused value returns the bar. A row without dates shows "Set dates" and is placed by a click or the keyboard.
@@ -1005,8 +1097,8 @@ and show wrong rows without notice.
      {<status id | category>: count}}]}`;
    - created against resolved: `GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved` `?from=&to=&tz=
      &bucket=day|week` → `{buckets: [{start, created, resolved}], totals}`;
-   - sprint health (the gadget): `GET /v1/orgs/{org}/sprints/{sprint}/health` → `{days_left, days_total, scope,
-     completed, in_progress, todo, scope_change}`: `days_left` and `days_total` from the sprint's dates; `scope`,
+   - sprint health (the gadget): `GET /v1/orgs/{org}/sprints/{sprint}/health` → `{unit, days_left, days_total, scope,
+     completed, in_progress, todo, scope_change}` in the unit of the sprint's board (section 4 item 4): `days_left` and `days_total` from the sprint's dates; `scope`,
      `completed` and `scope_change` (the estimate added minus removed since the start) from `work_sprint_change`;
      `in_progress` and `todo` from the current rows – the estimate of the sprint's tasks the caller reads that
      stand in that category now.
@@ -1079,13 +1171,18 @@ a sealed profile needs no table.
    whose `due_date` is the current UTC day).
 3. **Conditions**: a hub predicate of section 6 (`where`, hub fields only, evaluated on the task of the trigger) and
    the codes `no_agent_working` and `actor_is_person`. A condition over a sealed value is not offered: the hub cannot
-   read it. The rule holds the resolved tree (IDs and codes), not a text; the rule dialog and `automation show` write
+   read it. **A rule names no task.** Every member reads the rules, so a rule must not carry the ID of a task:
+   the fields and functions whose value is a task – `parent`, `epic`, `key`, `childrenOf()`, `linkedTasks()` – are
+   not allowed in a rule's condition (`400 request_invalid` with the pointer; a field file marks them `task: true`,
+   and the hub refuses every such field in a rule), with one form that names none: `parent IS EMPTY` / `IS NOT
+   EMPTY`. A rule for the children of one epic is a rule on a label or a sprint instead. With no task ID in a rule
+   there is also nothing to check about tasks its author cannot read when it is saved. The rule holds the resolved tree (IDs and codes), not a text; the rule dialog and `automation show` write
    it as a query by putting the names back for the IDs with the query module of section 6, and take a query the
    admin types the same way in the other direction. So the editing of conditions needs that module in each client
    (the package order follows from it); a rule with no condition, or with the two codes only, needs none.
 4. **Actions** (closed catalog, in order): `transition` (to a status or a category, with the workflow's checks),
-   `assign` (a user, `owner`, `trigger_actor` or nobody), `set_field` (urgency, points, sprint, parent, a date as an
-   offset from the day of the run; a sprint is named as none, or as `active` or `next` **of one board the action
+   `assign` (a user, `owner`, `trigger_actor` or nobody), `set_field` (urgency, points, sprint, a date as an
+   offset from the day of the run – not the parent, which would name a task; a sprint is named as none, or as `active` or `next` **of one board the action
    names by its ID** – a topic may have several boards, so the board is required, `next` is that board's first
    `future` sprint by position, and a board without such a sprint, or a task of another topic, makes the action
    fail with `sprint_missing`, recorded in the run), `add_watcher`, `notify` (assignee, owner, watchers or
@@ -1120,7 +1217,8 @@ a sealed profile needs no table.
    the author.
 7. **Every run is recorded.** `automation_run` [AO] (`id`, `rule_id`, `rule_version`, `org_id`, `task_id`, `trigger`,
    `event_id`, `at`, `result` `done` | `no_match` | `not_permitted` | `failed` | `loop_stopped` | `throttled`,
-   `error_code`, `actions` – per action its code, target IDs and outcome –, `depth`, `cause_run_id`). `GET
+   `error_code`, `actions` – per action its code, its outcome and the IDs it set: a status, a user, a sprint, never
+   a task; the task of a run is its `task_id` alone –, `depth`, `cause_run_id`). `GET
    /v1/orgs/{org}/automation/rules/{rule}/runs` and `GET /v1/orgs/{org}/automation/runs?topic=<id>|none` (org admin;
    the runs of one rule, and of the rules of one project or of the organization-wide rules) page the runs on tasks
    the caller reads, and the runs without a task; a run on a task the caller does not read is neither listed nor
@@ -1135,9 +1233,9 @@ a sealed profile needs no table.
    a rule on `sprint.completed` reaches every task of the sprint and no throttle cuts a sprint in half. A rule whose last 20 runs all failed is disabled by the
    hub (`enabled` false, audit `automation.disable` with `reason: failing`) and its author is notified.
 9. **Certain data only** (REVIEW.md, "An automatic write on uncertain data"): a rule reads committed hub rows;
-   `children.all_completed` is evaluated by the hub under the row lock of the parent over all its children, also
-   those in workgroups the rule's author does not read – the trigger is a fact of the hub and shows nothing of them;
-   what the rule then changes is the parent, under the rights of item 6; `pr.merged` fires only for a reported
+   `children.all_completed` is evaluated by the hub under the row lock of the parent over all its children; they
+   are in the parent's workgroup (section 2 item 3), so the run listed on the parent tells its readers nothing
+   they cannot see; what the rule then changes is the parent, under the rights of item 6; `pr.merged` fires only for a reported
    outcome, never for a missing one.
 10. **Templates.** The rule dialog offers the three rules of the order ready to save: all sub-tasks completed → move
     the parent to its `completed` default; pull request merged → the same for the task; status enters `inProgress`
@@ -1188,9 +1286,12 @@ is no write; the run table alone records it.
    `assignee` | `mention` | `rule`, `ended_at` NULL, `ended_by`); one open row per task and user; unwatching sets
    `ended_at` and keeps the row (as `task_pin` does); watching again adds a row. The creator, each assignee and each
    mentioned person start watching automatically, as far as they read the task; a person who unwatched is not
-   re-added by `creator` or `assignee`. `PUT` and `DELETE /v1/tasks/{task}/watch` (`task:read`, oneself; `DELETE`
+   re-added by `creator` or `assignee`. Automatic watching is part of the feature: while the work-management switch
+   is off the hub writes no watcher row for anyone (section 11 item 2), so a task created then has no watchers
+   until someone watches it. `PUT` and `DELETE /v1/tasks/{task}/watch` (`task:read`, oneself; `DELETE`
    ends the watching and removes no row), `POST /v1/tasks/{task}/watchers` `{user_id}` (`task:write`; the user reads
-   the task, else `400`), `GET /v1/tasks/{task}/watchers`. (The pin of ADR-715, `hub.task_pin`, has another job: it
+   the task, else `400`), `GET /v1/tasks/{task}/watchers` (paged; the task page shows the count and the first ten,
+   the full list on its sub-page, section 10 item 5). (The pin of ADR-715, `hub.task_pin`, has another job: it
    orders the start tree for one person and notifies nobody.)
 2. **Notifications** stay content-free rows of `hub.notification` (recipient, kind, IDs). New kinds:
    `task.assigned` (to the new assignee), `task.status` and `task.changed` (to the watchers: a transition; a change of
@@ -1208,8 +1309,8 @@ is no write; the run table alone records it.
    `sprint.state` with the sprints (WM-21), `task.due` with the dates (WM-22), `task.agent_offer` and
    `automation.notice` with the rules (WM-15) – and a kind without its sentence yet shows one neutral sentence.
 3. **Preferences** are stored centrally ([E-50](../KONZEPT.md#e-50)): `PUT /v1/me/settings` gains
-   `work_notifications {assigned, status, changed, mentioned, due, offer, sprint}` (booleans, default true), read
-   with `GET /v1/me`.
+   `work_notifications {assigned, status, changed, mentioned, due, offer, sprint, rule}` (booleans, default true;
+   one key per new kind: `rule` is `automation.notice`), read with `GET /v1/me`.
 4. **Mentions.** Mentions exist in the texts of one task: its prompts in the chat and the whiteboard entries of the
    task level. A whiteboard of a workgroup or of the organization gets no mentions in this design: there is no task
    whose readers would bound the recipients, and the route below is a task's. A mention is written in the sealed
@@ -1226,13 +1327,15 @@ is no write; the run table alone records it.
    it is unless the request names `remaining_seconds`. The optional note is sealed in the
    workgroup-scope kind **`task.worklog`** (`task` set, `ref` = the work-log ID, right wg write) `{note}` (at most
    500 characters). `POST /v1/tasks/{task}/worklogs` `{worklog_id, started_at, seconds, user_id?, adjust?,
-   remaining_seconds?}`, `GET /v1/tasks/{task}/worklogs`, `POST /v1/tasks/{task}/worklogs/{worklog}/void`
+   remaining_seconds?, replaces_id?}` (`replaces_id` is the edit: it voids the named log in the same transaction),
+   `GET /v1/tasks/{task}/worklogs` (paged, newest first), `POST /v1/tasks/{task}/worklogs/{worklog}/void`
+   `{remaining_seconds?}`
    (`task:write`; another person's log: an org admin who may write the task).
 6. **Estimates.** `task.estimate_seconds` (original) and `task.remaining_seconds`, set with the fields route. Logging
    work lowers the remaining estimate by the logged time, not below zero (`adjust: auto`, default), sets it
    (`adjust: set` with `remaining_seconds`) or leaves it (`adjust: leave`). `task_row` carries `time {original,
    remaining, spent}`; `spent` is the hub's sum of the live logs. The sums over the children of a parent are
-   per reader and therefore in the caller's `task_reader` (`time_children`, over the children the caller reads, as
+   computed on reading and therefore in the `task_reader` (`time_children`, over the task's children, as
    the progress of section 2 item 4), never in the row.
 7. **Units** are presentation: both clients read and write `2w 3d 4h 30m` with a day of 8 hours and a week of 5
    days (the Jira defaults); the hub stores seconds.
@@ -1256,8 +1359,11 @@ is no write; the run table alone records it.
 
 **Commands.** `task watch|unwatch --task`, `task watchers --task [--add USER]`, `task prompt --mention USER` and
 `whiteboard add|edit --task … --mention USER`, `task log-work --task --time 2h30m
-[--started] [--note] [--remaining] [--for USER] [--replaces ID]`, `task worklogs --task [--void ID]`, `task edit --estimate --remaining`,
-`notifications settings [--set KIND=on|off]`.
+[--started] [--note] [--remaining] [--for USER] [--replaces ID]`, `task worklogs --task [--void ID [--remaining <time>]]` (`--remaining` sets the remaining estimate with the void,
+the request's `remaining_seconds`), `task edit --estimate --remaining`,
+`notifications settings [--set KIND=on|off]`. In the web client the work logs of a task have their place too
+(section 10 item 5): the time-tracking block shows the three figures and "Log work", and the list of the logs –
+with "Edit" and "Remove" (a void) for one's own log, and for an admin – is the sub-page of the task.
 
 **Alternatives.** *Mentions found by the hub:* it cannot read the text. *Notification texts ("status changed to
 Done"):* content at the hub; the client composes the sentence from the IDs. *Time as a custom field:* sealed, no sums,
@@ -1274,7 +1380,7 @@ no burndown by time.
      ├─ All tasks                          /o/:org/tasks                       (unchanged; gains the query, saved filters)
      ├─ Projects                           /o/:org/p                           the ten topics with the most open tasks
      │    ├─ every project                  /o/:org/p/all
-     │    └─ one project                    /o/:org/p/:topic                    → its board
+     │    └─ one project                    /o/:org/p/:topic                    → its first view (see below)
      │         ├─ Board                     /o/:org/p/:topic/board              (?board=; one column: …/board/:column;
      │         │                                                                 every swimlane: …/board/lanes)
      │         ├─ Backlog                   /o/:org/p/:topic/backlog            (one list in full: …/backlog/all)
@@ -1288,17 +1394,29 @@ no burndown by time.
      ├─ Dashboards                         /o/:org/dashboards                  (…/all; one: /o/:org/dashboards/:dashboard)
      ├─ Pull requests, Who started whom, Whiteboards                           (unchanged)
    Organization
-     ├─ Workflows                          /o/:org/workflows                   (…/all; one: /o/:org/workflows/:workflow)
+     ├─ Workflows                          /o/:org/workflows                   (…/all; one: /o/:org/workflows/:workflow;
+     │                                                                          the resolutions: …/workflows/resolutions)
      ├─ Issue types                        /o/:org/issue-types                 the organization's own types (…/all)
      └─ Automation                         /o/:org/automation                  the rules for every project (…/all,
                                                                                …/runs, …/runs/all)
    ```
 
-   `:topic` is the topic's ID, never its key: a path reaches the hub on a reload and the key is sealed. Each view has
+   `:topic` is the topic's ID, never its key: a path reaches the hub on a reload and the key is sealed.
+   **No entry before its page.** The five views of a project are a discovered list
+   (`web/src/core/work/projectViews.ts`, ADR-027 §4): the package that builds a view's page adds its entry – Board
+   with the status board, Backlog with the backlog, Timeline, Reports and Settings with theirs – and the package of
+   the navigation builds the shell around whatever the list holds: the projects, a project's third level and page
+   bar, and `/o/:org/p/:topic`, which leads to the project's first view in the order Board, Backlog, Timeline,
+   Reports, Settings. While no view exists yet it leads to the task overview filtered by that topic
+   (`/o/:org/tasks?topic=`, which exists today), so the address never shows an empty page, and it leads to the
+   board from the day the board is merged. The entries "Dashboards", "Workflows", "Issue types" and "Automation"
+   come the same way, each with its page. Each view has
    one place:
    - a workflow and an own issue type belong to the organization and are shared by topics, so each is created and
      edited at its organization page; a project's settings show which workflow it uses, and which types it offers
      (a choice among the organization's types and the built-in ones), each with a link to the organization page;
+     the resolutions of the organization are one list on the sub-page `/o/:org/workflows/resolutions`, linked from
+     the Workflows page with their number;
    - a rule with a topic is listed at that project's settings, a rule for every topic (`topic_id` NULL) at the
      organization page "Automation"; the project page links there ("{n} rules of the organization also apply"). The
      runs follow their rules: the runs of a project's rules at the project, those of the organization's rules at the
@@ -1312,7 +1430,7 @@ no burndown by time.
    client uses today (C10: one term per thing), and a decision for "Projekt / Project" changes those catalog entries
    and nothing else. This document says "project" for the thing.
 2. **Sidebar.** From `lg` the sidebar shows, below "Tasks" while a project is open, the project (its name and key)
-   and its five views as a third level of the tree; below `lg` the five views are the page bar of the category
+   and its views (those of the discovered list of item 1) as a third level of the tree; below `lg` the views are the page bar of the category
    (`CategoryNav`), and on a phone the bar stays as it is. This extends 06-web.md §12.1; no entry of the top level
    changes.
 3. **Top bar.** The header keeps holding no navigation (ADR-765). It gains two actions as discovered header items
@@ -1333,7 +1451,13 @@ no burndown by time.
    and epic or parent comes with the task page (WM-08); sprint and points are added by the package of the backlog
    and sprints (WM-21), start and due date by the package of the timeline (WM-22), time tracking with "Log work"
    and the watchers by the package of watchers and time (WM-17) – each field appears with the package that also
-   builds its picker and its hub field, and none without an owner. The other tabs are unchanged, and the
+   builds its picker and its hub field, and none without an owner. **Lists of the task page and their full lists
+   (C3, C4):** the children show ten rows (by rank) with their progress and "Show all {n}" into the task overview
+   filtered by this parent (`/o/:org/tasks?parent=<task>`), the one place of that list – no second list page and no
+   `?show=` view; the watchers show their count and the first ten with "Show all {n}" to the sub-page
+   `/o/:org/t/:task/watchers`; the time-tracking block shows the three figures and "Work logs ({n})" to the
+   sub-page `/o/:org/t/:task/worklogs`, where the logs are listed with "Log work", "Edit" and "Remove" – both
+   sub-pages built by the package of watchers and time (WM-17). The other tabs are unchanged, and the
    tab "History" stays the one place of the task's changes – the Details tab shows no activity list, only the link
    "History" (and the runs of rules on the task are entries of that tab). The status mark of the agent stays beside
    the lozenge. The change converts a page, so its package lists every piece of information and every control the
@@ -1429,7 +1553,10 @@ no burndown by time.
     and each column; the backlog and its full lists; the timeline and its full list; the reports and each report;
     the project settings, the types offered, the board settings; the rules of a project with their full list, their
     runs and the runs' full list; the dashboards, their full list and one dashboard; the workflows, their full list
-    and one workflow; the issue types and their full list; the organization's rules with their full list, runs and
+    and one workflow, and the resolutions; the issue types and their full list; the watchers and the work logs of
+    a task (`/o/:org/t/:task/watchers`, `…/worklogs`); the children of a task, whose full list is the task overview
+    with the filter `parent` – an existing place, so the task page holds its overview level and a link, and the
+    package of the task page adds that filter to the overview; the organization's rules with their full list, runs and
     the runs' full list. A figure gadget is a link whose label is the one figure of the place it leads to (ADR-642
     §1); a panel gadget is the overview level of the saved filter or report it names – its beginning and a link, as
     a landing page's overview is of its sub-page (06-web.md §12.3b) – and a dashboard holds a filter or report once
@@ -1474,13 +1601,14 @@ calm. *A second header row for the project:* navigation in the header, which ADR
      /v1/me/settings`, `where`, `group_by` and the new filters and orders of the list and count routes) with `400
      request_invalid`, and leaves the new fields out of its answers; it refuses the new event kinds with
      `kind_not_allowed`; it writes no automation event, runs no rule, runs neither `work.automation` nor
-     `work.due`, and writes no notification of a new kind.
+     `work.due`, writes no notification of a new kind and no watcher row (automatic watching is part of the
+     feature, section 9 item 1).
    - **Integrity that never switches off**, because it protects data that exists once the switch has been on: the
      transition checks and conditions of a task in a topic with an own workflow (a `PUT …/fields {status}` of any
      client is checked as section 1 item 9 says, also with the switch off); the refusal of a status change while a
      workflow change of the topic is pending; the job `work.workflow_change`, which finishes a change that was
-     started – a pending change never stops half-way because the switch turned; the rule that a sub-task has its
-     parent's topic; closed ⇔ `completed`.
+     started – a pending change never stops half-way because the switch turned; the triggers of section 2 item 9 (a valid
+     status, a key, the topic of sub-tasks, the sprint, a tree in one workgroup); closed ⇔ `completed`.
    - **Maintained whatever the switch says**, because the migrations run in every environment and a task must be
      complete the moment the switch turns: every task has a `rank` (the migration ranks the existing tasks, the
      trigger `task_rank_assign` every new one); `status_at` is set by the migration for existing tasks and by the
@@ -1530,7 +1658,7 @@ is named with its function or route, which is what a later reader looks for:
 | `PUT /v1/tasks/{task}/fields` and its checks | `src/agent_hub/tasks/routes.py:242` (`put_fields`, the route), `src/agent_hub/tasks/fields.py:147` (`def put_fields`) and `:101` (`def update`) | every write of a hub field of a task: `status_id` with the transition checks, type, parent, colour, sprint, points, dates, estimates, the position `rank` of one task, a move to another topic; bulk edit, sprint planning and a drop on a board are requests of this route; there is no transition route, no sprint-tasks route and no bulk route |
 | the task list of a workgroup | `src/agent_hub/tasks/routes.py:295` (`def list_tasks`, `GET /v1/workgroups/{wg}/tasks`, contract `workgroup-tasks.request.json`) | the search of the query language (`where`), the new filters and the orders `rank` and `due`; no search route |
 | task counts | `src/agent_hub/tasks/routes.py:368` (`task_counts`, `GET /v1/orgs/{org}/tasks/counts`, contract `orgs-tasks-counts.*`) | the count of a query (`where`) and its groups (`group_by`); `by_status` stays the count per category; no count route |
-| task links | `src/agent_hub/tasks/routes.py:251` (`post_link`, the route), `src/agent_hub/tasks/links.py:104` (`def create`) | the dependencies of the timeline, `blockers_completed`, `linkedTasks()` |
+| task links | `src/agent_hub/tasks/routes.py:251` (`post_link`, the route), `src/agent_hub/tasks/links.py:104` (`def create`) | the dependencies of the timeline, `linkedTasks()` |
 | user settings | `src/agent_hub/me/routes.py:369` (`put_user_settings`, `PUT /v1/me/settings`, contract `me-settings-put.*`) | `theme`, `shortcuts`, `work_notifications` |
 | the configuration route | `src/agent_hub/config_api/routes.py:33` (`get_config`, `GET /v1/config`) | `features` |
 | the environment rule | `src/agent_runner/github/approval_policy.py:285` (`def environment_of`; its docstring ends at line 288) | its twin in the hub, one vector list |
@@ -1552,7 +1680,7 @@ is named with its function or route, which is what a later reader looks for:
 | `POST /v1/tasks/rank` | `PUT /v1/tasks/{task}/fields`, `src/agent_hub/tasks/routes.py:242` | the fields route sets values of one task; the rank route sets nothing but the order of 1–100 tasks relative to an anchor, in one transaction |
 | `GET /v1/tasks/{task}/transitions` | `GET /v1/tasks/{task}` (the task row) | the row says where a task is; this read says where it may go now and what blocks each way for the caller, computed by the hub |
 | `GET /v1/orgs/{org}/boards/{board}/view`, `…/columns/{column}/cards`, `…/backlog`, `…/backlog/tasks`, `GET /v1/orgs/{org}/topics/{topic}/timeline` | `GET /v1/workgroups/{wg}/tasks`, `src/agent_hub/tasks/routes.py:295` | the list pages the tasks of one workgroup in one order; these answer, for one topic over the readable workgroups, columns, sprints or epics with their counts, limits, sums, spans and first ten rows, which a client could only compute itself from every page of every workgroup (E-58) |
-| `GET /v1/tasks/{task}/children` | the list with the filter `parent` | the list gives the rows; this adds the hub's progress over the children |
+| `GET /v1/orgs/{org}/resolutions` and its `PUT`, archive and unarchive | the statuses of a workflow (`PUT …/workflows/{workflow}`) | a status belongs to one workflow; a resolution is one list of the organization that every workflow offers, so it has its own small routes |
 | `GET /v1/orgs/{org}/topics/work`, `GET /v1/orgs/{org}/topics/{topic}/work` | `GET /v1/scopes/{org}/events?kinds=topic.profile` (the only read of topics today) | the events answer sealed names of topics the hub cannot read; this answers what the hub itself holds about a topic in IDs and codes (workflow, pending change, keys started), which no event carries |
 | `task_reader` beside the rows | `task_row`, `contracts/api/objects.json` | the row is one object for every reader and is sent as a frame; the reader object holds what differs per caller and is never sent as a frame |
 | `PUT`, `DELETE /v1/tasks/{task}/watch` and the watcher routes | the pin of a task, `hub.task_pin` (ADR-715) | a pin orders the start tree for one person; a watcher is notified of changes |
