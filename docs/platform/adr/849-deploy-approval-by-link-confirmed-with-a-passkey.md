@@ -175,10 +175,11 @@ says so to its person, or asks another approver.
 - **The request.** The executor renders the approval text from the record's template (placeholders `{repository}`,
   `{branch}` = `main`, `{commit}`; the result must be the target's fixed four lines, at most 1024 bytes, printable
   ASCII), computes the signed-data blob and stores the request sealed under the workgroup key as an event of the task
-  (`deploy.request`: `{request_id, operation_id, target, repository, commit_sha, deployed_sha, compare, status, namespace,
+  (`deploy.request`: `{request_id, operation_id, target, record_id, repository, commit_sha, deployed_sha, compare, status, namespace,
   text, blob_sha256, approver, note, expires}`), so the hub sees its metadata only ([04-crypto.md](../spec/04-crypto.md) §7). The registration carries, as
   plaintext metadata the hub needs, `request_id`, `approver_id` and `expires` (as `person.request` carries its
-  `assignee_id`). The request expires after 24 h.
+  `assignee_id`). `record_id` is the immutable ID of the `deploy_target` record the label resolved to; everything
+  after the request uses that ID and never the label again. The request expires after 24 h.
 - **The session's answer** ends the operation: `succeeded` with `{request_id, url, expires, deployed_sha}` once the
   sealed request is stored. The session ends its turn; it does not poll.
 
@@ -246,7 +247,10 @@ request).
 instruction. Dedupe field: request_id; window 24 h. The same access check as the request; the request must be approved
 (`params_invalid` otherwise, naming its state). The executor:
 
-1. re-checks that `main` still contains the commit and that the target deploys the `deployed_sha` of the request, or a
+1. opens the record of the request's `record_id`, never the label, and refuses it when it is retired (`not_found`,
+   "the target of this approval was retired; ask for a new approval"), so a label reused after the request never
+   redirects the delivery to another host or repository; then re-checks that `main` still contains the commit and
+   that the target deploys the `deployed_sha` of the request, or a
    descendant of it that is still an ancestor of the approved commit; anything else, also an older base after a
    rollback on the target, is `params_invalid` ("ask for a new approval"), so a delivery never ships more than the
    compare the person approved;
@@ -330,10 +334,11 @@ values of the record that are secret never enter them (above).
   retire --kind deploy_target --id <id>` retires one. The web client knows the kind (lists, checks, rotates,
   retires).
 - **No deletion** ([E-66](../KONZEPT.md#e-66): the hub does not delete what it received). A `deploy_target` record is
-  never deleted. Retiring stores the record once more as version + 1, with the same body (label and namespace
-  included) and `retired: true` in it; like every credential record the hub keeps one row per record, so the retired
-  body replaces the earlier one in that row (`hub.credential`, as any new version does) and no history table is added.
-  The executor refuses a retired record like a missing one (`not_found`, naming the label).
+  never deleted and never overwritten by retiring. Retiring leaves the stored row (`hub.credential`: header,
+  ciphertext, signature and version) exactly as it is and only sets a mark outside the sealed body, `retired_at`, as
+  `hub.passkey.removed_at` and `hub.github_hook.retired_at` do today (a hub migration of step 3 adds the column). The
+  executor refuses a retired record like a missing one (`not_found`, naming the label). A retired record is never
+  stored again: a new record takes a new ID.
 - **Which records the uniqueness checks count.** The label check below and the executor's lookup by label skip retired
   records, so a retired record's label may be used again and a reused label is never ambiguous. The namespace check
   below includes retired records, so a retired target's namespace stays reserved and no later record of the owner can
@@ -417,8 +422,8 @@ Each step is one pull request ("ADR-849 step N"), small enough for one worker, w
    for the change notices and the `CK` rotation, agent tool commands, web client kind. Tests:
    `tests/platform/tool/test_deploy_target.py` (secrets from stdin only, `list` shows label and release only, a second
    record with the same namespace or the same label refused; the executor refuses an ambiguous label; `retire` keeps
-   the record: opened after the retire it is version + 1, `retired: true`, with the same namespace; the executor
-   refuses it; a new record with the retired label is stored and a request with that label reaches the new record, a
+   the record: after the retire its row is byte for byte the row received before (header, ciphertext, signature,
+   version) and only `retired_at` is set; the executor refuses it; a new record with the retired label is stored and a request with that label reaches the new record, a
    new record with the retired namespace is refused; there is no delete path),
    `web/tests/core/credentials/deploy-target.test.ts`.
 4. **Target client in the central executor**: SSH through Cloudflare Access with the pinned host key, the forced-command
@@ -456,7 +461,9 @@ Each step is one pull request ("ADR-849 step N"), small enough for one worker, w
    directory of a delivery killed while it ran is gone after the daemon's next start (`lifecycle.prepare_home`); the
    bundle header carries the `-<sha>` prerequisite line; a delivery found
    `executing` at a restart, and one whose push answer is lost, end `timeout` without a second push and with this
-   type's message; the Cloudflare types keep theirs.
+   type's message; the Cloudflare types keep theirs; a target retired and its label reused by a new record between
+   approval and delivery: the delivery opens the request's `record_id`, refuses it as retired and pushes nothing to
+   the new record.
 8. **Spec and guide**: 03-api.md (types, events), 04-crypto.md (what the hub sees), the operation list of the guide and
    `agent-parity.md`. Tests: `tests/platform/test_docs.py`, `tests/platform/test_konzept.py`.
 
