@@ -1253,6 +1253,11 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             ("from-json", "always() && fromJSON('true') == 1"),
             ("contains", "always() && contains(fromJSON('[1]'), '1')"),
             ("format", "always() && format('{{0}}', 'x') == '{0}'"),
+            ("always-equals-one", "always() == 1"),
+            ("failure-equals-string-one", "failure() == '1'"),
+            ("always-and-ref-main", "always() && github.ref == 'refs/heads/main'"),
+            ("not-always", "!always()"),
+            ("cancelled-and-context", "cancelled() && github.ref != ''"),
         )
     ],
     *[
@@ -2145,8 +2150,6 @@ RACE_STEP = {
 """D3: the first step of every light job, before the checkout - a dispatch whose head moved fails closed."""
 STATUS_FUNCTION = re.compile(r"\b(?:success|failure|always|cancelled)\s*\(", re.IGNORECASE)
 """A status function in any case (GitHub's function names are case-insensitive)."""
-AFTER_FAILURE = {"success": False, "failure": True, "always": True, "cancelled": False}
-"""The status functions after the fail-closed first step failed (the run is not cancelled)."""
 _TOKEN = re.compile(
     r"\s*(?:(?P<op>&&|\|\||==|!=|<=|>=|<|>|!|\(|\)|,)|(?P<str>'(?:[^']|'')*')|(?P<num>-?\d+(?:\.\d+)?)"
     r"|(?P<name>[A-Za-z_][A-Za-z0-9_\-]*(?:\.[A-Za-z_*][A-Za-z0-9_\-]*|\[[^\]]*\])*))"
@@ -2179,121 +2182,52 @@ def _condition(text: Any) -> list[tuple[str, str]]:
     return _tokens(raw)
 
 
-COMPARISONS = frozenset({"==", "!=", "<", ">", "<=", ">="})
-
-
-class _Evaluation:
-    """One evaluation of a condition's tokens: status functions take `AFTER_FAILURE`; every other operand (a context,
-    a comparison, another function) is an unknown numbered in reading order and takes its value from `assignment`
-    (true when unassigned). Both sides of `&&` and `||` are always read, so the numbering never depends on values."""
-
-    def __init__(self, tokens: list[tuple[str, str]], assignment: dict[int, bool]) -> None:
-        self.tokens = tokens
-        self.assignment = assignment
-        self.index = 0
-        self.unknowns = 0
-
-    def peek(self) -> tuple[str, str] | None:
-        return self.tokens[self.index] if self.index < len(self.tokens) else None
-
-    def take(self) -> tuple[str, str]:
-        if self.index >= len(self.tokens):
-            raise _Unparsed("end of condition")
-        self.index += 1
-        return self.tokens[self.index - 1]
-
-    def unknown(self) -> bool:
-        self.unknowns += 1
-        return self.assignment.get(self.unknowns, True)
-
-    def call(self, name: str) -> bool:
-        """The rest of a function call after its name: a status function's value, else an unknown."""
-        self.take()
-        depth = 1
-        while depth:
-            depth += {("op", "("): 1, ("op", ")"): -1}.get(self.take(), 0)
-        return AFTER_FAILURE[name.lower()] if name.lower() in AFTER_FAILURE else self.unknown()
-
-    def operand(self) -> bool:
-        kind, value = self.take()
-        if (kind, value) == ("op", "("):
-            result = self.disjunction()
-            if self.take() != ("op", ")"):
-                raise _Unparsed("missing )")
-            return result
-        if kind == "str":
-            return value != "''"
-        if kind == "num":
-            return float(value) != 0
-        if kind != "name":
-            raise _Unparsed(value)
-        if value.lower() in ("true", "false", "null"):
-            return value.lower() == "true"
-        if self.peek() == ("op", "("):
-            return self.call(value)
-        return self.unknown()
-
-    def comparison(self) -> bool:
-        left = self.operand()
-        token = self.peek()
-        if token is not None and token[0] == "op" and token[1] in COMPARISONS:
-            self.take()
-            self.operand()
-            return self.unknown()
-        return left
-
-    def unary(self) -> bool:
-        if self.peek() == ("op", "!"):
-            self.take()
-            return not self.unary()
-        return self.comparison()
-
-    def conjunction(self) -> bool:
-        result = self.unary()
-        while self.peek() == ("op", "&&"):
-            self.take()
-            right = self.unary()
-            result = result and right
-        return result
-
-    def disjunction(self) -> bool:
-        result = self.conjunction()
-        while self.peek() == ("op", "||"):
-            self.take()
-            right = self.conjunction()
-            result = result or right
-        return result
-
-    def value(self) -> bool:
-        result = self.disjunction()
-        if self.index != len(self.tokens):
-            raise _Unparsed("trailing tokens")
-        return result
-
-
-def _satisfiable(tokens: list[tuple[str, str]]) -> bool:
-    """Whether the expression can be true after a failed step, trying every value of its unknowns."""
-    first = _Evaluation(tokens, {})
-    first.value()
-    if first.unknowns > 12:
-        return True  # too many unknowns to try: fail closed
-    return any(
-        _Evaluation(tokens, {n + 1: bool(bits >> n & 1) for n in range(first.unknowns)}).value()
-        for bits in range(2**first.unknowns)
+def _status_call(tokens: list[tuple[str, str]], index: int, name: str) -> bool:
+    """`tokens[index:index + 3]` is exactly the call `name()` (function names are case-insensitive)."""
+    window = tokens[index : index + 3]
+    return (
+        len(window) == 3
+        and window[0][0] == "name"
+        and window[0][1].lower() == name
+        and window[1:] == [("op", "("), ("op", ")")]
     )
 
 
+def _top_level_or(tokens: list[tuple[str, str]]) -> bool:
+    """Whether `||` occurs outside every parenthesis (it would end the conjunction)."""
+    depth = 0
+    for token in tokens:
+        if token == ("op", "("):
+            depth += 1
+        elif token == ("op", ")"):
+            depth -= 1
+            if depth < 0:
+                raise _Unparsed("unbalanced )")
+        elif token == ("op", "||") and depth == 0:
+            return True
+    if depth:
+        raise _Unparsed("unbalanced (")
+    return False
+
+
 def runs_after_failure(condition: Any) -> bool:
-    """Whether a later step with this `if:` can run after the fail-closed first step failed. Without a status function
-    GitHub puts `success() &&` in front, which is false then; with one (in any case), the condition is evaluated with
-    `success()` false, `failure()` and `always()` true and `cancelled()` false, every other operand free. A condition
-    the checker cannot read is refused."""
+    """Whether a later step with this `if:` may run after the fail-closed first step failed - decided by its form
+    alone, independent of the event (ADR-902). A condition without a status function (`success`, `failure`, `always`,
+    `cancelled`, in any case, inside `${{ }}` or not) gets GitHub's implicit `success() &&` and is allowed. With a
+    status function only three forms are allowed: exactly `success()`, exactly `cancelled()`, or a top-level
+    conjunction that starts with `success() &&` (no `||` outside parentheses; `success() && (...)` included).
+    Everything else - and a condition the checker cannot read - is refused."""
     if not STATUS_FUNCTION.search(str(condition)):
         return False
     try:
-        return _satisfiable(_condition(condition))
+        tokens = _condition(condition)
+        if len(tokens) == 3 and (_status_call(tokens, 0, "success") or _status_call(tokens, 0, "cancelled")):
+            return False
+        if len(tokens) > 4 and _status_call(tokens, 0, "success") and tokens[3] == ("op", "&&"):
+            return _top_level_or(tokens)
     except _Unparsed:
         return True
+    return True
 
 
 RACE_STEP_KEYS = frozenset({"name", "if", "env", "run"})
@@ -2331,21 +2265,52 @@ its failure into a pass or a skip."""
         ("Always() && NULL == 0", True),
         ("always() && !(1 != '1')", True),
         ("success() ||", True),  # unreadable: refused
-        # allowed: never true after a failed step
+        # the decided breach cases: with a status function only the three allowed forms pass
+        ("always() == 1", True),
+        ("failure() == '1'", True),
+        ("always() && github.ref == 'refs/heads/main'", True),
+        # forms that cannot run after a failure but are outside the three allowed ones: refused all the same
+        ("failure() && false", True),
+        ("!always()", True),
+        ("cancelled() && github.ref != ''", True),
+        ("success() == true", True),
+        ("success() && github.ref != '' || always()", True),  # a top-level || ends the conjunction
+        ("success() &&", True),
+        ("success() && (github.ref != ''", True),  # unbalanced: unreadable
+        ("success() && github.ref != '')", True),
+        ("(success() && github.ref != '')", True),  # the conjunction must start with success() at the top
+        ("success ( ) && github.ref != ''", False),  # whitespace inside the call is the same call
+        # allowed: no status function (implicit success() &&), exactly success(), exactly cancelled(), or a
+        # top-level conjunction starting with success() &&
+        ("github.event_name == 'push'", False),
+        ("inputs.head != github.sha", False),
+        ("${{ github.ref == 'refs/heads/develop' }}", False),
         ("success()", False),
         ("SUCCESS()", False),
         ("${{ success() }}", False),
-        ("success() && github.event_name == 'push'", False),
-        ("github.event_name == 'push'", False),  # implicit success() &&
-        ("inputs.head != github.sha", False),
-        ("failure() && false", False),
         ("cancelled()", False),
-        ("!always()", False),
+        ("${{ Cancelled() }}", False),
+        ("success() && github.event_name == 'push'", False),
+        ("Success() && (github.ref == 'a' || github.ref == 'b')", False),
         ("success() && always()", False),
+        ("${{ success() && (inputs.head != '' || github.sha != '') }}", False),
     ],
 )
-def test_a_later_step_condition_is_evaluated_as_after_a_failed_first_step(condition: str, runs: bool) -> None:
+def test_a_later_step_condition_is_allowed_only_in_its_certain_forms(condition: str, runs: bool) -> None:
     assert runs_after_failure(condition) is runs
+
+
+LATER_RULE = (
+    "The first step's failure cannot be bypassed: it has exactly the keys `name`, `if`, `env` and `run`, the light "
+    "jobs carry no `continue-on-error`, and the `if:` of a later step either names no status function (GitHub's "
+    "implicit `success() &&` then holds) or is exactly `success()`, exactly `cancelled()` or a top-level conjunction "
+    "starting with `success() &&` (function names compared without case, `${{ }}` unwrapped); every other condition "
+    "is refused, whatever the event."
+)
+
+
+def test_the_adr_states_the_later_step_rule() -> None:
+    assert normal(LATER_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
 
 
 def test_a_plain_success_condition_on_a_later_step_is_allowed() -> None:
