@@ -97,8 +97,9 @@ COMMIT_TAG = re.compile(r"[0-9A-Fa-f]{40}")
 PRODUCTION = frozenset({"main", "master"})
 """The branches of production, never built by a build rule (compared case-insensitively)."""
 REF_FORMS = frozenset({"refs", "heads", "tags", "remotes"})
-"""First segments of a name that Git and GitHub resolve as a ref rather than as the plain branch name (`refs/heads/main`
-and `heads/main` both name `main`): never a build rule's branch (compared case-insensitively)."""
+"""First segments of a name that resolves as a ref rather than as the plain branch name (Git resolves `heads/main` and
+`refs/heads/main` to `main`, GitHub's branches endpoint `refs/heads/main`): never a build rule's branch (compared
+case-insensitively)."""
 SYMBOLIC = re.compile(r"(?:[a-z]+_)*head")
 """Symbolic refs (`HEAD`, `FETCH_HEAD`, `ORIG_HEAD`, ...; `HEAD` names the default branch, which is production):
 never a build rule's branch (compared case-insensitively)."""

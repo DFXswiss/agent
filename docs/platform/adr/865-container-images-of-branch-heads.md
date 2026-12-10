@@ -48,8 +48,9 @@ ADR-538.
   3).
 - **No rule on production.** A rule whose `branch` is `main` or `master` (compared without regard to case) is refused
   (`build_branch_production`): the image of production is built and deployed by stage R5 (signed pull deployment),
-  never by this feature. A rule names the plain branch name only: Git and GitHub resolve `refs/heads/main` and
-  `heads/main` (and `HEAD`, the default branch) to `main`, so a name whose first segment is `refs`, `heads`, `tags` or
+  never by this feature. A rule names the plain branch name only: Git resolves `refs/heads/main` and `heads/main` (and
+  `HEAD`, the default branch) to `main`, and GitHub's branches endpoint (`GET /repos/{repo}/branches/{branch}`) resolves
+  `refs/heads/main` to `main` (`heads/main` is `404` there), so a name whose first segment is `refs`, `heads`, `tags` or
   `remotes`, or a symbolic ref such as `HEAD` or `FETCH_HEAD` (any case), is refused with the same code. The controller
   also takes a branch head only when GitHub's answer names exactly the configured branch (`name`), else the poll is
   `invalid_response` and nothing is built.

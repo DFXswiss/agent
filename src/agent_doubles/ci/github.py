@@ -40,7 +40,8 @@
     <owner>:<head>.") or when the head has no commit the base lacks ("No commits between <base> and <head>").
   - `GET /repos/{owner}/{repo}/branches/{branch}` (`contents: read`) of a branch of `branches`: `{name, commit: {sha}}`
     with the newest commit of the branch, `404` when the branch does not exist (ADR-865, the build rules). As GitHub
-    does, `refs/heads/<branch>` and `heads/<branch>` are resolved to `<branch>`, and `name` is the resolved branch.
+    does, `refs/heads/<branch>` is resolved to `<branch>` and `name` is the resolved branch; `heads/<branch>` is no
+    branch (`404`).
 
 `faults` lists one-shot answers by route key (`token`, `pulls`, `comments`, `pull`, `commits`, `contents`, `blobs`,
 `tarball`, `statuses`, `check_runs`, `check_run`, `compare`, `open`, `branch`, or a path):
@@ -323,7 +324,7 @@ class CiGitHub:
             if key in ("check_runs", "check_run"):
                 return self._check_run(repo, key, match, json.loads(body))
             if key == "branch":
-                name = re.sub(r"^(?:refs/)?heads/", "", match.group(2))
+                name = re.sub(r"^refs/heads/", "", match.group(2))
                 commits = self.branches.get((repo, name))
                 if not commits:
                     return self._json(404, {"message": "Branch not found"})

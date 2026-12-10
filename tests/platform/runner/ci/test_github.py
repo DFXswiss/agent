@@ -522,14 +522,16 @@ def test_the_head_of_a_branch_of_a_build_rule() -> None:
     assert asyncio.run(app.branch_head(repository, "release/2026.12")) == "d" * 40
     assert asyncio.run(app.branch_head(repository, "gone")) is None
     assert ("GET", f"/repos/{REPO}/branches/develop") in double.journal
-    # GitHub resolves a ref form to the branch and answers its name: the head of another branch than the one asked for
+    # GitHub resolves `refs/heads/<branch>` and answers the branch's name: the head of another branch than the one asked
+    # for; `heads/<branch>` is no branch there (404)
     double.branches[(REPO, "main")] = ["e" * 40]
     double.tokens["t11"] = 11
-    for form in ("refs/heads/main", "heads/main"):
-        answer = double.handle("GET", f"/repos/{REPO}/branches/{form}", {"authorization": "Bearer t11"})
-        assert json.loads(answer[2])["name"] == "main"
-        with pytest.raises(GitHubUnavailable, match="invalid_response"):
-            asyncio.run(app.branch_head(repository, form))
+    answer = double.handle("GET", f"/repos/{REPO}/branches/refs/heads/main", {"authorization": "Bearer t11"})
+    assert json.loads(answer[2])["name"] == "main"
+    with pytest.raises(GitHubUnavailable, match="invalid_response"):
+        asyncio.run(app.branch_head(repository, "refs/heads/main"))
+    assert double.handle("GET", f"/repos/{REPO}/branches/heads/main", {"authorization": "Bearer t11"})[0] == 404
+    assert asyncio.run(app.branch_head(repository, "heads/main")) is None
     double.faults["branch"] = [
         (200, {"commit": {"sha": "short"}}),
         (200, {"commit": "x"}),
