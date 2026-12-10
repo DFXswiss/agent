@@ -518,7 +518,7 @@ class Estate:
                 "INSERT INTO hub.job_memory (device_id, job_id, run_id, workvm_id, session_id, started_at, ended_at,"
                 " interval_ms, step_ms, peak_bytes, oom_kills, samples, received_at) VALUES (%s, 'j-0a1b2c3d4e5f',"
                 " 'tr-0a1b2c3d4e5f', 'wvm-0a1b2c3d', %s, %s, %s, 5000, 5000, 4096, 0, %s, %s)",
-                (device.id, self.session, now, now, Jsonb([[0, 1024, 8192, 0, 0]]), now),
+                (device.id, self.session, now, now, Jsonb([[0, 1024, 8192, 0, 0, 0]]), now),
             ),
             (
                 "INSERT INTO hub.usage_model_counter (session_id, model_id, requests, input_tokens, cost_micro_usd)"
