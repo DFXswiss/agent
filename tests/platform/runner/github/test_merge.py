@@ -402,15 +402,17 @@ def test_the_merge_gate_refuses_while_the_controller_named_no_app(
 @pytest.mark.parametrize(
     "case",
     [
-        (None, True, ""),  # the heavy suite did not run: no missing check
-        ("failure", False, "they are failure"),  # it ran and failed: it counts
-        ("pending", False, "they are pending"),  # it runs: wait for it
-        ("success", True, ""),
+        ((), True, ""),  # the heavy suite did not run: no missing check
+        ((("failure", BOT),), False, "they are failure"),  # it ran and failed: it counts
+        ((("pending", BOT),), False, "they are pending"),  # it runs: wait for it
+        ((("success", BOT),), True, ""),
+        # it ran and failed; a newer success of another account does not make it green
+        ((("failure", BOT), ("success", "octo-user")), False, "they are missing agent/suite"),
     ],
-    ids=["not-run", "failed", "running", "passed"],
+    ids=["not-run", "failed", "running", "passed", "foreign-success"],
 )
 def test_the_merge_gate_requires_a_heavy_check_only_when_it_ran(
-    store_dsn: str, start_github: Any, tmp_path: Path, case: tuple[str | None, bool, str]
+    store_dsn: str, start_github: Any, tmp_path: Path, case: tuple[tuple[tuple[str, str], ...], bool, str]
 ) -> None:
     """ADR-889: the gate requires every light check of the base's definition; a heavy check that did not run for the
     head (no status of the app under the base's digest) is no missing check, one that ran counts - also when it
@@ -421,8 +423,8 @@ def test_the_merge_gate_requires_a_heavy_check_only_when_it_ran(
     version = version_of(MIXED_CHECKS.encode())
     statuses = repo(github).statuses
     statuses.append(CommitStatus(900, head, "agent/lint", "success", BOT, stamped(version, "x")))
-    if heavy is not None:
-        statuses.append(CommitStatus(901, head, "agent/suite", heavy, BOT, stamped(version, "x")))
+    for number, (state, creator) in enumerate(heavy):
+        statuses.append(CommitStatus(901 + number, head, "agent/suite", state, creator, stamped(version, "x")))
 
     async def body(r: R10) -> None:
         sid = await gated_on(r, tmp_path)

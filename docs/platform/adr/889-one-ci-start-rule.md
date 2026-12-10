@@ -40,12 +40,15 @@ on a release rule's head (rule 4), also on drafts (rule 1), with no manual start
 
 | Workflow | Kind | Starts | Measured |
 | --- | --- | --- | --- |
-| `platform-static.yml` (job `static`: ruff, mypy, migration series) | light | pull request (not draft, or label `ci`), push to develop/staging/main, by hand | under 9 minutes by its limit; ADR-854 |
-| `platform-pr-check.yml` (job `check`: the JSON files parse; required by `.github/pr-guard.json`) | light | as `platform-static`, every base branch | seconds |
-| `platform-web.yml` (job `web`: release checks, lint, types, Vitest with coverage, build) | heavy | only `workflow_dispatch` | 345 s average, 428 s maximum over its 40 newest green runs (for example runs 48530917599, 48529042069, 48527119288): above five minutes |
+| `platform-static.yml` (job `static`: ruff, mypy, migration series) | light | pull request (not draft, or label `ci`), push to develop/staging/main, by hand | median 77 s over its 25 newest green runs (for example 48535725879, 48511871022, 48511719533); 9 minutes at most |
+| `platform-pr-check.yml` (job `check`: the JSON files parse; required by `.github/pr-guard.json`) | light | as `platform-static`, every base branch | median 13 s (25 runs, for example 48535725558) |
+| `platform-web.yml` (job `web`: release checks, lint, types, Vitest with coverage, build) | heavy | only `workflow_dispatch` | median 351 s, 254 to 428 s over its 25 newest green runs (for example 48535725696, 48533648751, 48533175804; 345 s average over 40 runs such as 48530917599): above five minutes |
 | `test.yml`, `platform-runner.yml` (+ `platform-guest-linux.yml` through `workflow_call`), `platform-web-e2e.yml` | heavy | only `workflow_dispatch` (unchanged, ADR-863) | services, PostgreSQL, browsers, coverage suites |
-| `a38-pr-event.yml`, `a38-guard.yml`, `platform-release-source.yml`, `auto-release-pr.yaml` | control (no build, no test) | unchanged | seconds |
+| `a38-pr-event.yml`, `a38-guard.yml`, `platform-release-source.yml`, `auto-release-pr.yaml` | control (no build, no test) | unchanged | medians 6 s, 28 s, 7 s, 28 s (25 runs each, for example 48536759416, 48536788415, 48533175499, 48533166196) |
 | `agent-core-dev.yaml`, `agent-core-prd.yaml` | deploy | unchanged | - |
+
+The times are the run durations GitHub's Actions pages list for the newest successful runs on 2026-12-10 (queue time
+included, so single runs that waited for a runner or an approval are far longer than the median).
 
 Every light workflow has the pull request types `opened, synchronize, reopened, ready_for_review, labeled`, a push
 trigger for develop, staging and main (path filters kept), `workflow_dispatch`, and on every job the condition
