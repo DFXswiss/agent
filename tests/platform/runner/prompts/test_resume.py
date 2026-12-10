@@ -6,8 +6,11 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
+from agent_runner.model import access, ordered
 from agent_runner.profiles import session_request as profiles_request
 from agent_runner.prompts import resume
 from agent_runner.prompts.resume import RESTART_LINE, Resumer, desired_of
@@ -426,6 +429,50 @@ def test_an_unhealthy_guest_fails_the_resume_after_the_attempt_limit(rig: Rig) -
         assert outcomes == ["retry"] * (resume.MAX_ATTEMPTS - 1) + ["guest_unreachable"]
         assert (await pk.session(sid)).state == "failed"
         assert resumer.attempts == {}
+
+    run(rig, body)
+
+
+def test_a_resume_whose_claim_the_hub_did_not_answer_is_retried_then_fails_without_access(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-775 section 3: an unanswered claim of a resume outside Anthropic is tried again like a guest that did not
+    answer; used up, the session fails `model_access_unavailable` - never `claim_unanswered`, never outside."""
+
+    async def unanswered(_env: Any, _wanted: Any) -> Any:
+        raise access.ClaimUnanswered
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended")
+        monkeypatch.setattr(ordered, "attempt", unanswered)  # a resume tries its order once (`ordered.attempt`)
+        resumer = Resumer(pk.kit.session_env)
+        outcomes = [await resumer.resume(await pk.session(sid)) for _ in range(resume.MAX_ATTEMPTS)]
+        assert outcomes == ["retry"] * (resume.MAX_ATTEMPTS - 1) + [access.UNAVAILABLE]
+        assert (await pk.session(sid)).state == "failed"
+        assert any(f"resume_retry session_id={sid} attempt=1 reason=claim_unanswered" in line for line in pk.lines)
+
+    run(rig, body)
+
+
+def test_a_resume_stores_its_access_before_it_creates_the_guest_session(rig: Rig) -> None:
+    """Every transition after the claim names the session's new access (ADR-775 section 3): the access is on the row
+    when the guest is asked to create the session."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended")
+        seen: list[Any] = []
+        original = pk.guest.create_session
+
+        async def create(request: Any) -> Any:
+            seen.append((await pk.session(sid)).model_access)
+            return await original(request)
+
+        pk.guest.create_session = create  # type: ignore[method-assign]
+        assert await Resumer(pk.kit.session_env).resume(await pk.session(sid)) == "resumed"
+        assert seen == [(await pk.session(sid)).model_access]
+        assert seen[0] is not None
 
     run(rig, body)
 

@@ -1,4 +1,4 @@
-"""U-HUB-models (KONZEPT E-70, ADR-818 section 2): the order between the access kinds moved from the runner to the
+"""U-HUB-models (KONZEPT E-71, ADR-818 section 2): the order between the access kinds moved from the runner to the
 hub **unchanged**. The proof is a frozen table: `walk-vectors.json` holds what the runner's walk of the base commit
 (`agent_runner.model.access.walk` and `resolve`, removed by ADR-818) answered for every case of a grid - preference,
 the state of each access, the crossing rules, the catalog of a required model, the release times, the hosted

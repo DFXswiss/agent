@@ -110,6 +110,7 @@ agent: agents | id:uuid user_id:uuid kem_pub:bytes sig_pub:bytes state:code bund
 audit_checkpoint: audit | hub_key_id:code seq:number hash:code published_at:time signature:bytes
 browser_session: auth | key_id:code user_id:uuid@ids credential_id:bytes public_key:bytes statement:lines
   created_at:time expires_at:time ended_at:time pairing_id:uuid@agents
+central_certificate: logs | device_id:uuid seq:number sig:bytes created_at:time
 ceremony: auth | id:uuid kind:code challenge:bytes user_id:uuid@ids invite_id:code@logs hub_value:bytes
   created_at:time expires_at:time used_at:time pairing_id:uuid@agents
 community_epoch: community | epoch:number key_check:bytes created_by:uuid created_at:time
@@ -183,7 +184,7 @@ notification: notifications | id:uuid recipient_id:uuid kind:code org_id:uuid wg
 operation: operations | id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:uuid device_id:uuid actor_id:uuid
   type:code state:code error_code:code retryable:flag dedupe_epoch:number dedupe_tag:code duplicate_of:uuid
   attempt:number params_event_id:uuid result_event_id:uuid created_at:time decided_at:time started_at:time
-  finished_at:time github_identity:uuid triggered_by:uuid
+  finished_at:time github_identity:uuid triggered_by:uuid executor_id:uuid
 operation_transition: operations | operation_id:uuid seq:number state:code error_code:code at:time by_id:uuid
 org: logs | id:uuid@ids private:flag platform_access:flag default_wg:uuid created_by:uuid created_at:time
   log_head_seq:number log_head_hash:code rotation_pending:json platform_access_grant:flag

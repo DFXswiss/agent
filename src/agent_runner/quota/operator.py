@@ -1,4 +1,4 @@
-"""The quotas of the operator's subscriptions: measured and reported (KOR-50, ADR-081 section 6; ADR-052; KONZEPT E-70,
+"""The quotas of the operator's subscriptions: measured and reported (KOR-50, ADR-081 section 6; ADR-052; KONZEPT E-71,
 ADR-818 sections 6 and 10).
 
 On a platform device with the operator's token files (`model.operator`), the task `quota` polls every token file's

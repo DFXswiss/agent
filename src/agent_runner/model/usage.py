@@ -30,7 +30,7 @@ page's transaction (`model.merge`: one item per session and 10 s, totals unchang
 - `subscription_id` (ADR-103), only towards a hub whose device state has `subscriptions.api >= 2`: the Claude
   subscription record that served the request (`model.served`); null for any other access.
 
-**The hub keeps the limits** (KONZEPT E-70, ADR-818 section 6): this device marks no access used up, blocked or
+**The hub keeps the limits** (KONZEPT E-71, ADR-818 section 6): this device marks no access used up, blocked or
 deferred and moves no session - the pool's refusals and the exhaustion check, which did that here until ADR-818, are
 removed. What the provider answered goes to the hub as the outbox item `access_observation`
 (`model.orders.observed`: `401`, `403`, `429`, `402` or `model_not_in_plan` with the model, under the `seq` of the

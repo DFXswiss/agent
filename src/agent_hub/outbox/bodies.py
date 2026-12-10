@@ -81,6 +81,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "session.continued",
     "ci.job",
     "session.pr_missing",
+    "runner.task_wiped",
     "cloudflare.pages",
     "session.skills",
 )
@@ -617,8 +618,9 @@ class AccessRefusedBody(Strict):
     subscription for the session's organization), `sealed_use` (the sealed use of the record does not allow it),
     `record_invalid` (the record does not verify), `token_expired`, `unreadable` (the record does not open on the
     device, or the token file is not the runner's own or not readable), `missing` (no such record, file or key),
-    `order_invalid` (the order names nothing the runner can provision) or `model_not_served` (the ordered access does
-    not serve the session's model)."""
+    `order_invalid` (the order names nothing the runner can provision), `model_not_served` (the ordered access does
+    not serve the session's model) or `logs_read` (an order of DFX access for a task that has read production logs,
+    or whose claim the hub refused, ADR-775 section 3)."""
 
     session_id: Uuid7
     seq: Annotated[int, Field(ge=1, le=MAX_SAFE_INTEGER, strict=True)]
@@ -631,6 +633,7 @@ class AccessRefusedBody(Strict):
         "missing",
         "order_invalid",
         "model_not_served",
+        "logs_read",
     ]
 
 
@@ -957,6 +960,19 @@ class PrMissing(Strict):
     since: Time
 
 
+class TaskWiped(Strict):
+    """`runner.task_wiped` (ADR-776): the device removed what a closed task left on it (`ok`) or an attempt failed
+    (`failed`, retried); counts and a closed code only - never a path, a name or content."""
+
+    rows: Count
+    entries: Count
+    bytes: Count
+    guest: Count
+    guest_left: Count
+    attempts: Annotated[int, Field(ge=1, le=1_000_000)]
+    reason: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")] | None
+
+
 SkillErrorCode = Literal[
     "settings_unreadable",
     "github_not_connected",
@@ -1006,6 +1022,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "session.continued": Continued,
     "ci.job": CiJob,
     "session.pr_missing": PrMissing,
+    "runner.task_wiped": TaskWiped,
     "session.skills": SessionSkills,
 }
 
@@ -1052,6 +1069,7 @@ class AuditBody(Strict):
         "session.continued",
         "ci.job",
         "session.pr_missing",
+        "runner.task_wiped",
         "cloudflare.pages",
         "session.skills",
     ]

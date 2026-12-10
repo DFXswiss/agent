@@ -1,0 +1,397 @@
+// U-WEB-calm-blocks (ADR-796): the small building blocks of calm pages – a state in words, a share as a bar, a name
+// with its ID on demand, a time and a folded detail – in German and English, by keyboard, with their test ids.
+import { act, fireEvent, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Disclosure } from '../../../src/ui/calm/Disclosure';
+import { COPIED_MS, NameWithId } from '../../../src/ui/calm/NameWithId';
+import { StateLabel } from '../../../src/ui/calm/StateLabel';
+import { CLOCK_MS, TimeLabel } from '../../../src/ui/calm/TimeLabel';
+import { UsageBar } from '../../../src/ui/calm/UsageBar';
+import { useQueryParam, useUrlFilters } from '../../../src/ui/calm/useQuery';
+import { address, mount } from './harness';
+
+const ZURICH = 'Europe/Zurich';
+/** 2026-12-08 14:00 in Zurich. */
+const NOW = Date.UTC(2026, 11, 8, 13, 0, 0);
+const MINUTE = 60_000;
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('StateLabel', () => {
+  it('shows the word in the tone and keeps the code out of the text', () => {
+    mount(<StateLabel label="Läuft" tone="busy" code="running" />, 'de');
+    const badge = screen.getByTestId('calm.state');
+    expect(badge).toHaveTextContent(/^Läuft$/);
+    expect(badge).toHaveAttribute('data-tone', 'busy');
+    expect(badge).toHaveAttribute('data-state', 'running');
+    expect(badge.className).toContain('text-sm font-medium text-gray-900');
+    expect(badge.querySelector('[aria-hidden="true"]')!.className).toContain('bg-blue-700');
+  });
+
+  it('is neutral by default, without a code, under its own test id', () => {
+    mount(<StateLabel label="Paused" testId="subs.state" />);
+    const badge = screen.getByTestId('subs.state');
+    expect(badge).toHaveAttribute('data-tone', 'neutral');
+    expect(badge).not.toHaveAttribute('data-state');
+    expect(badge.querySelector('[aria-hidden="true"]')!.className).toContain('bg-gray-400');
+  });
+
+  it.each([
+    ['good', 'bg-green-600'],
+    ['warn', 'bg-yellow-500'],
+    ['bad', 'bg-red-600'],
+  ] as const)('has the colours of the tone %s', (tone, colour) => {
+    mount(<StateLabel label="State" tone={tone} />);
+    expect(screen.getByTestId('calm.state').querySelector('[aria-hidden="true"]')!.className).toContain(colour);
+  });
+});
+
+describe('UsageBar', () => {
+  it('is a named meter with the percentage of the German locale', () => {
+    mount(<UsageBar share={0.235} label="Vom Wochenlimit verbraucht" />, 'de');
+    const meter = screen.getByRole('meter', { name: 'Vom Wochenlimit verbraucht' });
+    expect(meter).toHaveAttribute('aria-valuenow', '24');
+    expect(meter).toHaveAttribute('aria-valuemin', '0');
+    expect(meter).toHaveAttribute('aria-valuemax', '100');
+    expect(meter).toHaveAttribute('aria-valuetext', '23,5 %');
+    expect(meter.firstElementChild).toHaveStyle({ width: '24%' });
+    expect(meter.firstElementChild!.className).toContain('bg-blue-700');
+    expect(screen.getByTestId('calm.usage.value')).toHaveTextContent('23,5 %');
+    expect(screen.getByTestId('calm.usage.value')).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('formats by the English locale, takes a tone and can leave the number away', () => {
+    mount(<UsageBar share={0.9} label="Used" tone="bad" number={false} testId="subs.usage" />);
+    const meter = screen.getByTestId('subs.usage.bar');
+    expect(meter).toHaveAttribute('aria-valuetext', '90%');
+    expect(meter.firstElementChild!.className).toContain('bg-red-600');
+    expect(screen.getByTestId('subs.usage')).toHaveAttribute('data-tone', 'bad');
+    expect(screen.queryByTestId('subs.usage.value')).toBeNull();
+  });
+
+  it.each([
+    [1.7, '100', '100%'],
+    [-0.2, '0', '0%'],
+    [Number.NaN, '0', '0%'],
+  ])('shows the share %s as the nearest end', (share, now, text) => {
+    mount(<UsageBar share={share} label="Used" />);
+    const meter = screen.getByRole('meter');
+    expect(meter).toHaveAttribute('aria-valuenow', now);
+    expect(screen.getByTestId('calm.usage.value')).toHaveTextContent(text);
+  });
+});
+
+describe('NameWithId', () => {
+  const ID = '0193002d-0000-7000-8000-000000000042';
+
+  it('shows the name, never the ID, and copies the ID with a confirmation that goes again', async () => {
+    vi.useFakeTimers();
+    const copy = vi.fn(() => Promise.resolve());
+    mount(<NameWithId name="Büro Zürich" id={ID} copy={copy} />, 'de');
+    expect(screen.getByTestId('calm.name')).toHaveTextContent(/^Büro Zürich$/);
+    expect(document.body.textContent).not.toContain(ID);
+    const button = screen.getByRole('button', { name: 'ID von Büro Zürich kopieren' });
+    expect(button).toHaveAttribute('title', 'ID kopieren');
+    expect(button).toHaveAttribute('data-copy', 'idle');
+    const status = screen.getByRole('status');
+    expect(status).toBeEmptyDOMElement();
+    fireEvent.click(button);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(copy).toHaveBeenCalledWith(ID);
+    expect(status).toHaveTextContent('ID kopiert');
+    expect(status.className).toContain('text-green-800');
+    expect(button).toHaveAttribute('data-copy', 'copied');
+    await act(() => vi.advanceTimersByTimeAsync(COPIED_MS));
+    expect(status).toBeEmptyDOMElement();
+    expect(button).toHaveAttribute('data-copy', 'idle');
+  });
+
+  it('says in English that the ID could not be copied', async () => {
+    const copy = vi.fn(() => Promise.reject(new Error('denied')));
+    mount(
+      <NameWithId name="Office" id={ID} copy={copy} testId="devices.name">
+        <a href="/device">Office (link)</a>
+      </NameWithId>,
+    );
+    expect(screen.getByTestId('devices.name.text')).toHaveTextContent('Office (link)');
+    fireEvent.click(screen.getByRole('button', { name: 'Copy the ID of Office' }));
+    expect(await screen.findByText('The ID could not be copied.')).toBe(screen.getByTestId('calm.copy-id.status'));
+    expect(screen.getByTestId('calm.copy-id.status').className).toContain('text-red-800');
+    expect(screen.getByTestId('calm.copy-id')).toHaveAttribute('data-copy', 'failed');
+  });
+
+  it('writes to the clipboard of the browser by default and by keyboard', async () => {
+    // user-event gives jsdom a clipboard
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText');
+    mount(<NameWithId name="Office" id={ID} />);
+    await user.tab();
+    expect(screen.getByTestId('calm.copy-id')).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByText('ID copied')).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith(ID);
+  });
+
+  it('fails calmly in a browser without a clipboard', async () => {
+    vi.stubGlobal('navigator', { clipboard: undefined });
+    mount(<NameWithId name="Office" id={ID} />);
+    fireEvent.click(screen.getByTestId('calm.copy-id'));
+    expect(await screen.findByText('The ID could not be copied.')).toBeInTheDocument();
+  });
+
+  it('stops the timer of a confirmation when it goes with the page', async () => {
+    vi.useFakeTimers();
+    const view = mount(<NameWithId name="Office" id={ID} copy={() => Promise.resolve()} />);
+    fireEvent.click(screen.getByTestId('calm.copy-id'));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(vi.getTimerCount()).toBe(1);
+    view.unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('TimeLabel', () => {
+  it('shows a relative label and the exact time on demand, by keyboard, in German', async () => {
+    const user = userEvent.setup();
+    mount(<TimeLabel at={NOW - 5 * MINUTE} now={NOW} timeZone={ZURICH} />, 'de');
+    const block = screen.getByTestId('calm.time');
+    expect(block).toHaveAttribute('data-variant', 'relative');
+    const toggle = screen.getByRole('button', { name: 'vor 5 Min. – genaue Zeit anzeigen' });
+    expect(toggle).toHaveTextContent(/^vor 5 Min\.$/);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle.querySelector('time')).toHaveAttribute('datetime', '2026-12-08T12:55:00.000Z');
+    const exact = screen.getByTestId('calm.time.exact');
+    expect(toggle).toHaveAttribute('aria-controls', exact.id);
+    expect(exact).not.toBeVisible();
+    expect(exact).toBeEmptyDOMElement();
+    await user.tab();
+    expect(toggle).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(exact).toBeVisible();
+    expect(exact).toHaveTextContent('08.12.2026, 13:55');
+    await user.keyboard(' ');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(exact).toBeEmptyDOMElement();
+  });
+
+  it('shows the same in English and opens by a tap', () => {
+    mount(<TimeLabel at={NOW - 26 * 60 * MINUTE} now={NOW} timeZone={ZURICH} testId="subs.seen" />);
+    const toggle = screen.getByTestId('subs.seen.toggle');
+    expect(toggle).toHaveAccessibleName('yesterday – show the exact time');
+    fireEvent.click(toggle);
+    expect(screen.getByTestId('subs.seen.exact')).toHaveTextContent('12/07/2026, 12:00');
+  });
+
+  it('counts down to a reset and says "now" once it is reached', () => {
+    const at = NOW + 134 * MINUTE;
+    const view = mount(<TimeLabel variant="until" at={at} now={NOW} timeZone={ZURICH} />, 'de');
+    expect(screen.getByTestId('calm.time')).toHaveAttribute('data-variant', 'until');
+    expect(screen.getByTestId('calm.time.toggle')).toHaveTextContent(/^in 2 Std\. 14 Min\.$/);
+    fireEvent.click(screen.getByTestId('calm.time.toggle'));
+    expect(screen.getByTestId('calm.time.exact')).toHaveTextContent('08.12.2026, 16:14');
+    view.update(<TimeLabel variant="until" at={at} now={at} timeZone={ZURICH} />);
+    expect(screen.getByTestId('calm.time.toggle')).toHaveTextContent(/^jetzt$/);
+  });
+
+  it('counts down in English', () => {
+    mount(<TimeLabel variant="until" at={NOW + 5 * MINUTE} now={NOW} timeZone={ZURICH} />);
+    expect(screen.getByTestId('calm.time.toggle')).toHaveTextContent(/^in 5 min$/);
+  });
+
+  it('shows a log time and an exact time as plain text, never milliseconds', () => {
+    const at = Date.UTC(2026, 11, 7, 9, 7, 3, 987);
+    mount(
+      <>
+        <TimeLabel variant="log" at={at} now={NOW} timeZone={ZURICH} testId="log.time" />
+        <TimeLabel variant="log" at={at + 24 * 60 * MINUTE} now={NOW} timeZone={ZURICH} testId="log.today" />
+        <TimeLabel variant="exact" at={at} now={NOW} timeZone={ZURICH} testId="log.exact" />
+      </>,
+      'de',
+    );
+    expect(screen.getByTestId('log.time')).toHaveTextContent(/^07\.12\.2026 10:07:03$/);
+    expect(screen.getByTestId('log.time').tagName).toBe('TIME');
+    expect(screen.getByTestId('log.time')).toHaveAttribute('datetime', '2026-12-07T09:07:03.987Z');
+    expect(screen.getByTestId('log.time')).toHaveAttribute('data-variant', 'log');
+    expect(screen.getByTestId('log.today')).toHaveTextContent(/^10:07:03$/);
+    expect(screen.getByTestId('log.exact')).toHaveTextContent(/^07\.12\.2026, 10:07$/);
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('is plain text inside another control', () => {
+    mount(<TimeLabel at={NOW - 3 * 60 * MINUTE} now={NOW} timeZone={ZURICH} plain />);
+    expect(screen.getByTestId('calm.time')).toHaveTextContent(/^3 hr\. ago$/);
+    expect(screen.getByTestId('calm.time').tagName).toBe('TIME');
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('reads the browser time and zone by itself and follows the clock', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    mount(<TimeLabel at={NOW - 5 * MINUTE} />);
+    expect(screen.getByTestId('calm.time.toggle')).toHaveTextContent('5 min. ago');
+    act(() => void vi.advanceTimersByTime(CLOCK_MS * 2));
+    expect(screen.getByTestId('calm.time.toggle')).toHaveTextContent('6 min. ago');
+  });
+});
+
+describe('Disclosure', () => {
+  it('is closed by default and opens by keyboard, building its content only then', async () => {
+    const user = userEvent.setup();
+    const built = vi.fn();
+    function Detail() {
+      built();
+      return <p>Detail text</p>;
+    }
+    mount(
+      <Disclosure summary="Verlauf" hint="3 Einträge">
+        <Detail />
+      </Disclosure>,
+      'de',
+    );
+    const toggle = screen.getByTestId('calm.disclosure.toggle');
+    const panel = screen.getByTestId('calm.disclosure.panel');
+    expect(toggle).toHaveTextContent('Verlauf3 Einträge');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveAttribute('aria-controls', panel.id);
+    expect(panel).not.toBeVisible();
+    expect(built).not.toHaveBeenCalled();
+    expect(screen.getByTestId('calm.disclosure')).toHaveAttribute('data-open', 'false');
+    expect(toggle.querySelector('svg')!.getAttribute('class')).not.toContain('rotate-90');
+    await user.tab();
+    await user.keyboard('{Enter}');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(panel).toBeVisible();
+    expect(panel).toHaveTextContent('Detail text');
+    expect(toggle.querySelector('svg')!.getAttribute('class')).toContain('rotate-90');
+    expect(address()).toBe('/page');
+    await user.keyboard('{Enter}');
+    expect(panel).not.toBeVisible();
+    expect(panel).toBeEmptyDOMElement();
+  });
+
+  it('can start open, without a hint, under its own test id', () => {
+    mount(
+      <Disclosure summary="History" defaultOpen testId="subs.history">
+        <p>Detail text</p>
+      </Disclosure>,
+    );
+    expect(screen.getByTestId('subs.history.toggle')).toHaveTextContent(/^History$/);
+    expect(screen.getByTestId('subs.history.panel')).toBeVisible();
+    fireEvent.click(screen.getByTestId('subs.history.toggle'));
+    expect(screen.getByTestId('subs.history.panel')).not.toBeVisible();
+  });
+
+  it('lays out nothing itself when inline: the button is an item of the row, the detail a line below it', () => {
+    mount(
+      <div className="flex flex-wrap">
+        <span>Name</span>
+        <Disclosure summary="Details" inline>
+          <p>Detail text</p>
+        </Disclosure>
+        <button type="button">Action</button>
+      </div>,
+    );
+    const block = screen.getByTestId('calm.disclosure');
+    const toggle = screen.getByTestId('calm.disclosure.toggle');
+    const panel = screen.getByTestId('calm.disclosure.panel');
+    expect(block.className).toBe('contents');
+    // a button of the row with a full touch target, not a line of its own
+    expect(toggle.className).toContain('inline-flex min-h-11 min-w-11');
+    expect(toggle.className).not.toContain('w-full');
+    expect(toggle).toHaveAttribute('aria-controls', panel.id);
+    expect(panel.className).toContain('order-last');
+    expect(panel.className).toContain('basis-full');
+    expect(panel).not.toBeVisible();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(panel).toBeVisible();
+    expect(panel).toHaveTextContent('Detail text');
+  });
+
+  it('keeps its open state in the address and leaves the other keys and the fragment alone', () => {
+    mount(
+      <Disclosure summary="History" urlKey="history">
+        <p>Detail text</p>
+      </Disclosure>,
+      'en',
+      '/page?tab=usage#q=abc',
+    );
+    const toggle = screen.getByTestId('calm.disclosure.toggle');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(address()).toBe('/page?tab=usage&history=1#q=abc');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('calm.disclosure.panel')).toHaveTextContent('Detail text');
+    fireEvent.click(toggle);
+    expect(address()).toBe('/page?tab=usage#q=abc');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('opens from a deep link', () => {
+    mount(
+      <Disclosure summary="History" urlKey="history">
+        <p>Detail text</p>
+      </Disclosure>,
+      'en',
+      '/page?history=1',
+    );
+    expect(screen.getByTestId('calm.disclosure.panel')).toBeVisible();
+  });
+
+  it('keeps a closed state in the address when it is open by default', () => {
+    mount(
+      <Disclosure summary="History" urlKey="history" defaultOpen>
+        <p>Detail text</p>
+      </Disclosure>,
+    );
+    const toggle = screen.getByTestId('calm.disclosure.toggle');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(toggle);
+    expect(address()).toBe('/page?history=0');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(address()).toBe('/page');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  });
+});
+
+describe('address hooks', () => {
+  const KEYS = ['q', 'state'] as const;
+
+  function Probe() {
+    const [sort, setSort] = useQueryParam('sort');
+    const filters = useUrlFilters(KEYS);
+    return (
+      <>
+        <output data-testid="probe">{JSON.stringify({ sort, values: filters.values, active: filters.active })}</output>
+        <button type="button" data-testid="sort" onClick={() => setSort('name')} />
+        <button type="button" data-testid="unsort" onClick={() => setSort(null)} />
+        <button type="button" data-testid="state" onClick={() => filters.set('state', 'open')} />
+        <button type="button" data-testid="search" onClick={() => filters.set('q', 'büro')} />
+        <button type="button" data-testid="reset" onClick={filters.reset} />
+      </>
+    );
+  }
+  const probe = () => JSON.parse(screen.getByTestId('probe').textContent!);
+
+  it('read and write single keys, the filters and their reset', () => {
+    mount(<Probe />, 'en', '/page?tab=all&state=closed&q=not-the-search');
+    expect(probe()).toEqual({ sort: '', values: { q: '', state: 'closed' }, active: ['state'] });
+    fireEvent.click(screen.getByTestId('sort'));
+    expect(address()).toBe('/page?tab=all&state=closed&q=not-the-search&sort=name');
+    fireEvent.click(screen.getByTestId('state'));
+    fireEvent.click(screen.getByTestId('search'));
+    expect(address()).toBe('/page?tab=all&state=open&q=not-the-search&sort=name#q=b%C3%BCro');
+    expect(probe()).toEqual({ sort: 'name', values: { q: 'büro', state: 'open' }, active: ['q', 'state'] });
+    fireEvent.click(screen.getByTestId('reset'));
+    expect(address()).toBe('/page?tab=all&q=not-the-search&sort=name');
+    expect(probe().active).toEqual([]);
+    fireEvent.click(screen.getByTestId('unsort'));
+    expect(address()).toBe('/page?tab=all&q=not-the-search');
+  });
+});

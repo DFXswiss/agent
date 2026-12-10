@@ -1,4 +1,4 @@
-"""U-HUB-models (KONZEPT E-70, ADR-818 sections 1 to 4 and 8): the hub decides the model access of a session - the
+"""U-HUB-models (KONZEPT E-71, ADR-818 sections 1 to 4 and 8): the hub decides the model access of a session - the
 kind by the order and the crossing rules that moved from the runner, and within the organization's subscriptions the
 one with the most free quota, less 10 points for each session placed on it since its reading, on any device - keeps
 the order per session and logs every decision with all candidates. Nothing is deleted."""

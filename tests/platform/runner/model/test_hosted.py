@@ -1,4 +1,4 @@
-"""U-RUN-model (ADR-320 section 1, change of 2026-12-04; KONZEPT E-70, ADR-818 sections 2, 5 and 10): the hosted
+"""U-RUN-model (ADR-320 section 1, change of 2026-12-04; KONZEPT E-71, ADR-818 sections 2, 5 and 10): the hosted
 orchestrator runs on a subscription of an organization of its owner - and **the hub chooses** that organization and
 the subscription. What is left on the runner is its own check of such an order (`model.hosted.served_for`): the
 organizations a subscription may serve the session for are its own and, for the main session with the built-in profile

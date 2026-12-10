@@ -1,4 +1,4 @@
-// U-WEB-session (KONZEPT E-70, ADR-818 section 8): the session detail says why the session runs on its model access -
+// U-WEB-session (KONZEPT E-71, ADR-818 section 8): the session detail says why the session runs on its model access -
 // the chosen subscription with the figure "net free" the hub decided with, written as "My subscriptions" writes it;
 // "the most" only when the hub says so; a kept subscription, the owner's own access, DFX access, a wait and a session
 // without an access with their own sentences; the other candidates only counted, with a link to "My subscriptions".

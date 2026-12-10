@@ -3,7 +3,7 @@
 Status: Accepted (2026-11-25); amended by ADR-703 (2026-12-03): §3 - the hub's mirror of the use also decides which
 other users see a subscription their sessions may use
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §2 and §4: login, renewal and measurement run in the central executor, not on a runner device of the platform; devices of an organization keep this decision until D-538-1 (§6).
-Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-70): §3 - the hub chooses which subscription a session uses; the runner opens the ordered records and, only to check their sealed use while a gateway holds their token, the records its live sessions are bound to - no other listed record -, and uses a record only after its check of the sealed use.
+Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-71): §3 - the hub chooses which subscription a session uses; the runner opens the ordered records and, only to check their sealed use while a gateway holds their token, the records its live sessions are bound to - no other listed record -, and uses a record only after its check of the sealed use.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-07](../KONZEPT.md#e-07), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no

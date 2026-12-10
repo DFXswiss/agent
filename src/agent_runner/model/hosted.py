@@ -1,5 +1,5 @@
 """The organizations a session may be served for: its own, and for the user's hosted orchestrator those of its owner
-(ADR-320 section 1, change of 2026-12-04; KONZEPT E-70, ADR-818 sections 2, 5 and 10).
+(ADR-320 section 1, change of 2026-12-04; KONZEPT E-71, ADR-818 sections 2, 5 and 10).
 
 Owner's words of 2026-12-04, verbatim: "Du schreibst oben irgendwas von Orchestrator und dein privates Abo. Das hat
 nichts miteinander zu tun. Also der Orchestrator soll ganz normal laufen, nichts privates Abo."

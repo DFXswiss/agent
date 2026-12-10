@@ -46,26 +46,32 @@ registration runs in one transaction:
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
    - H5/H6 with a dedupe slot: a held slot makes the operation a `duplicate` of its holder, otherwise the operation
      takes the slot for the type's window (`agent_hub.operations.dedupe`); without a slot it is accepted directly.
-5. The decision is written: the operation row (`state`, `error_code`, `duplicate_of`, `decided_at`), transition 2 (`at`
-   = hub time, `by_id` NULL = the hub) and the audit row `operation.<state>` (actor: the requesting session as
-   `main_agent`/`subagent` on behalf of the registration's `triggered_by` when it names an active member of the org,
-   else of nobody; `device_id` the device, ADR-095 section 4; detail with the local check, `github_identity` and
-   `triggered_by`). An accepted `person.request` captures the task for the person (`agent_hub.tasks.requests`, ADR-351;
-   refused `params_invalid` before by H4a when its `person_request` is missing or names nobody it may reach) and answers
-   its ID (`request_task_id`). An accepted `subagent.request` creates the child session
-   (`agent_hub.operations.children`; its `github_identity` is the registration's, else the parent session's, its
-   `triggered_by` the registration's, ADR-083 section 2, its `agent_profile` the snapshot of `child_profile`, ADR-094
-   section 1, named `analysis` on an analysis task, ADR-097 section 2) and answers its ID, and when the registration
-   named a `child_profile` the child's effective profile (`child_profile`); `child_elsewhere: true` when the hub placed
-   the child on another device than the requesting one (ADR-631 section 7, only behind `AGENT_HUB_CAPACITY_MOVE`). The
-   hub decides the model access of the child in the same transaction, for the model the registration names
-   (`child_model`, ADR-818 section 5), and answers the order as `child_access` - only to a device whose runner
-   announced `model.access_order`, because the parser of an older runner refuses unknown fields of this answer (null
-   while the hub made no decision) -, and with it `child_model` `{model_id, required}`: the model the hub decided that
-   access for - the registration's, else the task's, both required, else the owner's default -, so the child's runner
-   starts it on that model and as a required one where the hub says so, also when the request named none (ADR-641
-   section 2). A `subagent.request` naming a `github_identity` passes the feature gate of the org first (`409
-   peer_outdated`, nothing stored).
+   - Routing (rule E-62, ADR-538 section 4, step P1; `agent_hub.central.store.route_operation`): an accepted operation
+     that needs a credential goes to a central executor only when the registering runner announced `central.handover`
+     and an online valid central executor that announced `central.operations` serves the workgroup. The answer names it
+     (`executor_id`, also on a repetition): that device executes the operation and reports it, the session's device
+     does not; it gets the hint `reconcile`. Registration, rights and dedupe do not change; without such a pair the
+     session's device executes it as before.
+5. The decision is written: the operation row (`state`, `error_code`, `duplicate_of`, `decided_at`, `executor_id`),
+   transition 2 (`at` = hub time, `by_id` NULL = the hub) and the audit row `operation.<state>` (actor: the
+   requesting session as `main_agent`/`subagent` on behalf of the registration's `triggered_by` when it names an
+   active member of the org, else of nobody; `device_id` the device, ADR-095 section 4; detail with the local check,
+   `github_identity` and `triggered_by`). An accepted `person.request` captures the task for the person
+   (`agent_hub.tasks.requests`, ADR-351; refused `params_invalid` before by H4a when its `person_request` is missing or
+   names nobody it may reach) and answers its ID (`request_task_id`). An accepted `subagent.request` creates the child
+   session (`agent_hub.operations.children`; its `github_identity` is the registration's, else the parent session's,
+   its `triggered_by` the registration's, ADR-083 section 2, its `agent_profile` the snapshot of `child_profile`,
+   ADR-094 section 1, named `analysis` on an analysis task, ADR-097 section 2) and answers its ID, and when the
+   registration named a `child_profile` the child's effective profile (`child_profile`); `child_elsewhere: true` when
+   the hub placed the child on another device than the requesting one (ADR-631 section 7, only behind
+   `AGENT_HUB_CAPACITY_MOVE`). The hub decides the model access of the child in the same transaction, for the model
+   the registration names (`child_model`, ADR-818 section 5), and answers the order as `child_access` - only to a
+   device whose runner announced `model.access_order`, because the parser of an older runner refuses unknown fields of
+   this answer (null while the hub made no decision) -, and with it `child_model` `{model_id, required}`: the model
+   the hub decided that access for - the registration's, else the task's, both required, else the owner's default -,
+   so the child's runner starts it on that model and as a required one where the hub says so, also when the request
+   named none (ADR-641 section 2). A `subagent.request` naming a `github_identity` passes the feature gate of the org
+   first (`409 peer_outdated`, nothing stored).
 
 5a. A `test.run` registered with `workspace_copy` (ADR-631 section 8, `agent_hub.handover.runs`): the copy is checked
    with the session (`400 request_invalid` at `/workspace_copy`) only for a new operation - a repeated registration
@@ -95,7 +101,8 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.fields import B64u32, ModelId, Strict, Uuid7
 from agent_hub.capacity import marks
-from agent_hub.config import DEFAULT_SUBAGENT_LIMITS, SubagentLimits
+from agent_hub.central import store as central
+from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIMITS, SubagentLimits
 from agent_hub.device.features import MODEL_ACCESS_ORDER, announced
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
@@ -279,6 +286,13 @@ def _answer(
     return body
 
 
+def _executor(connection: Connection, operation: UUID) -> UUID | None:
+    """The central executor the hub routed the operation to (routing, step 4), None when the session's device executes
+    it."""
+    row = connection.execute("SELECT executor_id FROM hub.operation WHERE id = %s", (operation,)).fetchone()
+    return None if row is None else cast(UUID | None, row[0])
+
+
 def _one(connection: Connection, query: str, params: tuple[object, ...]) -> tuple[Any, ...]:
     """The one row of a query whose row exists (the registration that stored it committed as a whole)."""
     return cast(tuple[Any, ...], connection.execute(query, params).fetchone())
@@ -350,6 +364,9 @@ def _replay(connection: Connection, request: RegistrationRequest, params_event_i
     captured = requests.request_task(connection, operation)
     if captured is not None:
         body["request_task_id"] = str(captured)
+    executor = _executor(connection, operation)
+    if executor is not None:
+        body["executor_id"] = str(executor)
     handed = runs.handed_to(connection, operation)
     if handed is not None:
         body["handed_to"] = str(handed)
@@ -492,6 +509,55 @@ def _decide(
     return ("duplicate", None, held) if held is not None else ("accepted", None, None)
 
 
+@dataclass(frozen=True)
+class _Route:
+    """What the routing of an accepted operation to a central executor reads (module docstring, step 4)."""
+
+    device: UUID
+    wg_id: UUID
+    operation_type: str
+    root_key: bytes
+
+
+def _write_decision(
+    connection: Connection,
+    operation: UUID,
+    decision: tuple[str, str | None, UUID | None],
+    *,
+    route: _Route,
+    now: datetime,
+    online_seconds: int,
+) -> UUID | None:
+    """Step 5: the routing of an accepted operation (step 4), the decision in the operation row and transition 2; the
+    central executor the operation was routed to, None when the session's device executes it."""
+    state, error_code, duplicate_of = decision
+    executor = None
+    if state == "accepted":
+        executor = central.route_operation(
+            connection,
+            device=route.device,
+            wg_id=route.wg_id,
+            operation_type=route.operation_type,
+            root_key=route.root_key,
+            now=now,
+            online_seconds=online_seconds,
+        )
+    connection.execute(
+        "UPDATE hub.operation SET state = %s, error_code = %s, duplicate_of = %s, decided_at = %s, executor_id = %s"
+        " WHERE id = %s",
+        (state, error_code, duplicate_of, now, executor, operation),
+    )
+    add_transition(connection, operation, state, error_code, at=now, by_id=None)
+    return executor
+
+
+def _announce_executor(outcome: Outcome, executor: UUID | None) -> None:
+    """A routed operation's answer names its executor, which gets the hint `reconcile` after the commit."""
+    if executor is not None:
+        outcome.body["executor_id"] = str(executor)
+        outcome.effects.hint(executor, "reconcile", {})
+
+
 def register(
     connection: Connection,
     device: UUID,
@@ -500,10 +566,12 @@ def register(
     now: datetime,
     root_key: bytes,
     subagent_limits: SubagentLimits = DEFAULT_SUBAGENT_LIMITS,
+    online_seconds: int = DEFAULT_DEVICE_ONLINE_SECONDS,
     capacity_move: bool = False,
     handover: runs.Gate = runs.OFF,
 ) -> Outcome:
-    """Register and decide one operation in the caller's transaction (module docstring); `capacity_move` is the gate
+    """Register and decide one operation in the caller's transaction (module docstring); `online_seconds` is the
+    presence window of a central executor (routing, step 4); `capacity_move` is the gate
     of ADR-631 (`AGENT_HUB_CAPACITY_MOVE`): only with it on does a moving task refuse a registration, and may a child
     start on another device (`agent_hub.operations.children`); `handover` is the same gate with the scheduler's
     presence window, under which a `test.run` with `workspace_copy` may be handed to a device with room
@@ -582,11 +650,14 @@ def register(
         subagent_limits=subagent_limits,
     )
     duplicate_of = None if held is None else held.operation_id
-    connection.execute(
-        "UPDATE hub.operation SET state = %s, error_code = %s, duplicate_of = %s, decided_at = %s WHERE id = %s",
-        (state, error_code, duplicate_of, now, operation),
+    executor = _write_decision(
+        connection,
+        operation,
+        (state, error_code, duplicate_of),
+        route=_Route(device=device, wg_id=session.wg_id, operation_type=request.type, root_key=root_key),
+        now=now,
+        online_seconds=online_seconds,
     )
-    add_transition(connection, operation, state, error_code, at=now, by_id=None)
     ref = OperationRef(
         id=operation,
         org_id=task.org_id,
@@ -643,6 +714,7 @@ def register(
         with_profile=request.child_profile is not None,
         with_access=announced(connection, device, MODEL_ACCESS_ORDER),
     )
+    _announce_executor(outcome, executor)
     if copy is not None:
         handed = runs.hand(
             connection, operation, state, found, object_id=copy.object_id, memory_mib=copy.memory_mib, now=now

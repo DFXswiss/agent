@@ -15,6 +15,7 @@ from typing import Any, cast
 
 import pytest
 
+from agent_runner import sealfile
 from agent_runner.crypto import context as context_crypto
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.errors import CryptoError
@@ -53,7 +54,8 @@ class Runs:
     async def export(self, _env: Any, _session: Any, exported: Path) -> None:
         if self.refuse:
             raise OperationFailed("upstream_error", retryable=True)
-        with tarfile.open(exported, "w") as out:  # an export with an executable and a plain file
+        # an export with an executable and a plain file, sealed in a task's scratch as the guest export writes it
+        with sealfile.open_write(exported) as sink, tarfile.open(fileobj=sink, mode="w") as out:
             for name, data, mode in (
                 ("repos/o/r/run.sh", b"#!/bin/sh\n", 0o755),
                 ("repos/o/r/a.py", b"x = 1\n", 0o644),
@@ -231,7 +233,7 @@ def test_an_object_is_sealed_uploaded_and_read_back_only_with_the_workgroup_key(
         objects.pack(payload, SPEC, "head.tar.gz", head(tmp_path / "in.tar.gz", b"x" * 300_000))
         object_id = await objects.upload(ck.contexts, owner, payload)
         assert object_id is not None
-        assert ck.contexts.cache.read_chunk(object_id, 0) is None  # the cache copy went
+        assert ck.contexts.cache.read_chunk(TASK, object_id, 0) is None  # the cache copy went
         manifest = ck.store.committed[object_id]["manifest"]
         assert (manifest["task"], manifest["session"], manifest["author"]) == (
             TASK,

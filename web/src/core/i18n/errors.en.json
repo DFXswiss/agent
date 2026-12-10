@@ -551,7 +551,7 @@
   },
   "placement_forbidden": {
     "title": "Device not available",
-    "body": "This device is not assigned to the workgroup, so tasks of the workgroup cannot run on it.",
+    "body": "This device is not assigned to the workgroup or runs no tasks (a central executor of the platform), so tasks of the workgroup cannot run on it.",
     "action": "Choose another device or “Automatic”."
   },
   "placement_full": {

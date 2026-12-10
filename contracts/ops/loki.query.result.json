@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ops/loki.query.result.json",
+  "title": "operation loki.query result",
+  "description": "Result of the operation type loki.query (03-api.md section 9, ADR-775 section 4).",
+  "$ref": "objects.json#/$defs/result_loki_query"
+}

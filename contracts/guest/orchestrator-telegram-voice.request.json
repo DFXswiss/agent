@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/orchestrator-telegram-voice.request.json",
+  "title": "guest POST /v1/sessions/{id}/orchestrator/telegram/voice request",
+  "description": "Request of POST /v1/sessions/{id}/orchestrator/telegram/voice: a voice message the runner received over Telegram from the user's linked account, for the claimed hosted orchestrator of the session (ADR-835). The guest transcribes the audio offline and hands the transcript, after a fixed first line, to the orchestrator's agent tool exactly as a text of POST .../orchestrator/telegram; the audio and the transcript are the user's content and are never logged or journaled (05-runner.md section 17.8). The answer is that route's (orchestrator-telegram-voice.response.json).",
+  "type": "object",
+  "properties": {
+    "audio": {
+      "type": "string",
+      "description": "the OGG/Opus bytes of the voice message as canonical base64url without padding (04-crypto.md section 1): at least 1 byte and at most 20 MiB (Telegram's download bound, 27962027 characters). The schema admits only the alphabet: common.json's b64u pattern repeats a group of four characters, and checking it costs the guest's control process hundreds of MB for the largest audio, so the route checks the canonical form (a length base64url can have, no unused bits set in the last character) before it decodes",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "minLength": 2,
+      "maxLength": 27962027
+    },
+    "prompt_id": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the ID of the prompt event, as for a text (orchestrator-telegram.request.json, ADR-706)"
+    }
+  },
+  "required": [
+    "audio",
+    "prompt_id"
+  ],
+  "additionalProperties": false
+}

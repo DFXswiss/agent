@@ -13,12 +13,13 @@ import { loadMacDownload, type MacDownload } from '../../../core/org/download';
 import { type CreatedInvite, createInvite, DEVICE_EXPIRY_HOURS, invitable } from '../../../core/org/invites';
 import type { Directory } from '../../../core/tasks/directory';
 import { formatEventTime, localTimeZone } from '../../../core/i18n';
+import { CopyButton } from '../../calm/CopyButton';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useNow } from '../../countdown/useNow';
 import { BUTTON, PRIMARY } from '../members/ActionDialog';
 import { OpenInvites } from '../members/OpenInvites';
-import { CopyButton, ExpirySelect } from './parts';
+import { ExpirySelect } from './parts';
 
 function useTime() {
   const { locale } = useI18n();

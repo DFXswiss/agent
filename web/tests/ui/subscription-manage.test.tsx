@@ -1,0 +1,275 @@
+// U-WEB-ui-subscriptions (KOR-69, ADR-090; calm pages ADR-796): "Manage subscriptions" as a calm page – the landing
+// page opens with "Add" and its figures (the subscriptions, and how many carry each status: rule E-58), then at most ten subscriptions, the ones that need attention first, and "Show all {n}"; the full list
+// `/subscriptions/manage/all` has every subscription with search, order and the filters use and state, keeps its state
+// in the address, and its rows are the same cards with the same actions and forms. The dialogs themselves are the
+// subject of `subscription-logins.test.tsx`.
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { HubError } from '../../src/core/net/signedFetch';
+import { SubscriptionManager, SubscriptionManagerAll } from '../../src/ui/subscriptions/SubscriptionManager';
+import { STATUS_TONE } from '../../src/ui/subscriptions/SubscriptionCard';
+import { routes } from '../../src/ui/screens/subscriptions/routes';
+import { setPhase } from '../../src/core/store/slices/session';
+import type { CredWorld } from '../core/credentials/world';
+import { body, ORG, reading, type SubHub, world } from '../core/credentials/sub-hub';
+import { mount } from './chat-world';
+
+const id = (index: number) => `0190f000-0000-7000-8000-0000000009${String(index).padStart(2, '0')}`;
+
+const PAGES = [
+  { path: '/subscriptions/manage', element: <SubscriptionManager /> },
+  { path: '/subscriptions/manage/all', element: <SubscriptionManagerAll /> },
+];
+
+/** Twelve subscriptions: nine logged in (the first three shared with an organization, one of them with a note and a
+ *  mailbox), one the provider no longer reads, one never logged in and one that does not verify. */
+async function seed(hub: SubHub) {
+  for (let index = 0; index < 9; index += 1) {
+    await hub.add(
+      id(index),
+      body({
+        name: `Seat ${String(index).padStart(2, '0')}`,
+        email: `seat-${index}@example.com`,
+        ...(index < 3 && { use: { pool: false, orgs: [ORG] } }),
+        ...(index === 0 && {
+          note: 'the review seat',
+          mailbox: {
+            imap_host: 'imap.example.com',
+            imap_port: 993,
+            imap_user: 'box',
+            imap_password: 'not-real',
+            email: 'box@example.com',
+          },
+        }),
+      }),
+      { reading: reading(10 + index) },
+    );
+  }
+  await hub.add(id(9), body({ name: 'Refused' }), { reading: reading(50, true) });
+  await hub.add(id(10), { email: null, kind: 'setup_token', name: 'Never' });
+  await hub.add(id(11), body(), { owner: ORG });
+}
+
+async function page(path: string, fill: (hub: SubHub, t: CredWorld) => Promise<void> = seed) {
+  const { t, hub } = await world();
+  await fill(hub, t);
+  t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
+  const mounted = mount(t, PAGES, path);
+  return { t, hub, ...mounted };
+}
+
+const cards = (list: string) =>
+  [...screen.getByTestId(list).children].map((row) =>
+    row.querySelector<HTMLElement>('[data-testid^="subcard.0190"]')!.dataset.testid!.slice('subcard.'.length),
+  );
+const figure = (name: string) => screen.getByTestId(`submanage.overview.figure.${name}`);
+const address = (router: Awaited<ReturnType<typeof page>>['router']) =>
+  `${router.state.location.pathname}${router.state.location.search}${router.state.location.hash}`;
+
+describe('Manage subscriptions: the landing page', () => {
+  it('opens with the figures and the ten subscriptions that need attention first', async () => {
+    const { router } = await page('/subscriptions/manage');
+    await screen.findByTestId('submanage.list');
+    // adding stays first and prominent
+    const manager = screen.getByTestId('submanage.manager');
+    expect(manager.querySelector('button')).toBe(screen.getByTestId('submanage.add'));
+    expect(screen.getByTestId('submanage.add').className).toContain('bg-blue-700');
+    // rule E-58: every figure is the number of rows, or of the rows that carry exactly one status, in the rows' words
+    expect([...screen.getByTestId('submanage.overview.figures').children].map((node) => node.textContent)).toEqual([
+      'Subscriptions12',
+      'Login needed1',
+      'Not logged in1',
+      'Not verifiable1',
+      'Not checked yet0',
+      'Logged in9',
+    ]);
+    expect(within(figure('login_needed')).getByText('1')).toHaveAttribute('data-tone', 'bad');
+    expect(within(figure('not_logged_in')).getByText('1')).toHaveAttribute('data-tone', 'warn');
+    expect(within(figure('unverifiable')).getByText('1')).toHaveAttribute('data-tone', 'bad');
+    expect(within(figure('unchecked')).getByText('0')).toHaveAttribute('data-tone', 'neutral');
+    expect(within(figure('logged_in')).getByText('9')).toHaveAttribute('data-tone', 'good');
+    // at most ten rows: the login the provider asks for, the one never logged in, the one that does not verify, then
+    // the logged-in ones with the most room first
+    expect(screen.getByRole('list', { name: 'The subscriptions that need attention first' })).toBe(
+      screen.getByTestId('submanage.list'),
+    );
+    expect(cards('submanage.list')).toEqual([id(9), id(10), id(11), ...Array.from({ length: 7 }, (_, i) => id(i))]);
+    const refused = screen.getByTestId(`subcard.${id(9)}`);
+    expect(within(refused).getByTestId('subcard.state')).toHaveTextContent(/^Login needed$/);
+    expect(within(refused).getByTestId('subcard.state')).toHaveAttribute('data-tone', 'bad');
+    expect(within(refused).getByTestId('subcard.login')).toHaveTextContent('Log in now');
+    // the long explanation only on request
+    expect(refused).not.toHaveTextContent('no longer accepts');
+    fireEvent.click(within(refused).getByTestId('subcard.details.toggle'));
+    expect(within(refused).getByTestId('subcard.status.long')).toHaveTextContent(
+      'the provider no longer accepts the login',
+    );
+    // the detail, one button and one quiet menu per row instead of six buttons of equal rank
+    expect(
+      within(refused)
+        .getAllByRole('button')
+        .map((button) => button.dataset.testid),
+    ).toEqual(['subcard.details.toggle', 'subcard.login', 'subcard.actions.more']);
+    const all = screen.getByTestId('submanage.overview.show-all');
+    expect(all).toHaveTextContent('Show all 12');
+    fireEvent.click(all);
+    expect(address(router)).toBe('/subscriptions/manage/all');
+    expect(await screen.findByTestId('submanage.all.rows')).toHaveAttribute('data-total', '12');
+  });
+
+  it('shows the note and the mailbox of a subscription as a detail, and no "show all" for a short list', async () => {
+    await page('/subscriptions/manage', async (hub) => {
+      await hub.add(
+        id(0),
+        body({
+          name: 'Seat',
+          note: 'the review seat',
+          mailbox: {
+            imap_host: 'imap.example.com',
+            imap_port: 993,
+            imap_user: 'box',
+            imap_password: 'not-real',
+            email: 'box@example.com',
+          },
+        }),
+      );
+    });
+    const card = await screen.findByTestId(`subcard.${id(0)}`);
+    expect(card).toHaveTextContent('team@example.com');
+    expect(card).not.toHaveTextContent('the review seat');
+    fireEvent.click(within(card).getByTestId('subcard.details.toggle'));
+    expect(within(card).getByTestId('subcard.note.text')).toHaveTextContent('the review seat');
+    expect(within(card).getByTestId('subcard.mailbox')).toHaveTextContent('Mailbox: box@example.com');
+    expect(document.body.innerHTML).not.toContain('not-real');
+    expect(screen.queryByTestId('submanage.overview.show-all')).toBeNull();
+    expect(within(figure('login_needed')).getByText('0')).toHaveAttribute('data-tone', 'neutral');
+    expect(within(figure('unverifiable')).getByText('0')).toHaveAttribute('data-tone', 'neutral');
+  });
+
+  it('gives every state its tone', () => {
+    expect(STATUS_TONE).toEqual({
+      logged_in: 'good',
+      not_logged_in: 'warn',
+      login_needed: 'bad',
+      unverifiable: 'bad',
+      unchecked: 'neutral',
+    });
+  });
+
+  it('speaks German with "du" and "Session"', async () => {
+    const { t, hub } = await world();
+    await hub.add(id(0), body(), { primary: true });
+    await hub.add(id(1), body({ name: 'Team', use: { pool: false, orgs: [ORG] } }));
+    t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
+    const { SubscriptionLoginsSection } = await import('../../src/ui/settings/sections/subscription-logins');
+    mount(t, [{ path: '/s', element: <SubscriptionLoginsSection /> }], '/s', 'de');
+    const own = await screen.findByTestId(`subcard.${id(0)}`);
+    expect(own).toHaveTextContent('Eigene Sessions');
+    expect(within(own).getByTestId('subcard.use-kind')).toHaveTextContent('eigene Sessions');
+    expect(screen.getByTestId('subscription-logins.section')).toHaveTextContent('auf deinem Rechner läuft nichts');
+    expect(screen.getByTestId('subscription-logins.section')).not.toHaveTextContent(/Sitzung|Ihre|Sie /);
+    const team = screen.getByTestId(`subcard.${id(1)}`);
+    expect(within(team).getByTestId('subcard.use-kind')).toHaveTextContent('für Sessions freigegeben');
+    expect(within(team).getByRole('button', { name: 'Aktionen für Team' })).toBeInTheDocument();
+    expect(figure('all')).toHaveTextContent('Abos2');
+    expect(figure('login_needed')).toHaveTextContent('Anmeldung nötig0');
+  });
+});
+
+describe('Manage subscriptions: the full list', () => {
+  it('lists every subscription with search, order and filters in its address', async () => {
+    const { router } = await page('/subscriptions/manage/all');
+    await waitFor(() => expect(screen.getByTestId('submanage.all.rows')).toHaveAttribute('data-total', '12'));
+    expect(screen.getByRole('main')).toHaveAttribute('data-calm-page', 'full-list');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Manage all subscriptions');
+    const back = screen.getByTestId('submanage.all.back');
+    expect(back).toHaveTextContent('Manage subscriptions');
+    expect(back).toHaveAttribute('href', '/subscriptions/manage');
+    expect(screen.getByTestId('submanage.all.rows').closest('[data-list]')).toHaveAttribute(
+      'data-list',
+      'subscriptions.manage',
+    );
+    // the ones that need attention first
+    expect(cards('submanage.all.rows').slice(0, 4)).toEqual([id(9), id(10), id(11), id(0)]);
+    // search: name, address, note and mailbox
+    const search = screen.getByRole('searchbox', { name: 'Search subscriptions' });
+    fireEvent.change(search, { target: { value: 'review' } });
+    expect(address(router)).toBe('/subscriptions/manage/all#q=review');
+    expect(cards('submanage.all.rows')).toEqual([id(0)]);
+    fireEvent.change(search, { target: { value: 'box@' } });
+    expect(cards('submanage.all.rows')).toEqual([id(0)]);
+    fireEvent.change(search, { target: { value: 'seat-4@' } });
+    expect(cards('submanage.all.rows')).toEqual([id(4)]);
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    // the filters: use and state
+    fireEvent.change(screen.getByLabelText('Use'), { target: { value: 'shared' } });
+    expect(address(router)).toBe('/subscriptions/manage/all?use=shared');
+    expect(cards('submanage.all.rows')).toEqual([id(0), id(1), id(2)]);
+    fireEvent.change(screen.getByLabelText('Use'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('State'), { target: { value: 'not_logged_in' } });
+    expect(cards('submanage.all.rows')).toEqual([id(10)]);
+    expect(screen.getByTestId('submanage.all.count')).toHaveTextContent(/^1 of 12 entries$/);
+    fireEvent.change(screen.getByLabelText('Use'), { target: { value: 'own' } });
+    expect(screen.getByTestId('submanage.all.none')).toBeVisible();
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    // the orders
+    fireEvent.change(screen.getByTestId('submanage.all.sort'), { target: { value: 'name' } });
+    expect(address(router)).toBe('/subscriptions/manage/all?sort=name');
+    expect(cards('submanage.all.rows').slice(0, 3)).toEqual([id(11), id(10), id(9)]);
+    fireEvent.change(screen.getByTestId('submanage.all.sort'), { target: { value: 'room' } });
+    expect(cards('submanage.all.rows').slice(0, 2)).toEqual([id(0), id(1)]);
+  });
+
+  it('orders by name also the subscriptions without one, which come first', async () => {
+    await page('/subscriptions/manage/all?sort=name', async (hub) => {
+      await hub.add(id(0), body({ name: 'Beta' }));
+      await hub.add(id(1), body());
+      await hub.add(id(2), body({ name: 'Alpha' }));
+      await hub.add(id(3), body());
+    });
+    await waitFor(() => expect(screen.getByTestId('submanage.all.rows')).toHaveAttribute('data-total', '4'));
+    expect(new Set(cards('submanage.all.rows').slice(0, 2))).toEqual(new Set([id(1), id(3)]));
+    expect(cards('submanage.all.rows').slice(2)).toEqual([id(2), id(0)]);
+  });
+
+  it('works on a row as on the landing page: an action of its menu changes the subscription', async () => {
+    const { hub } = await page('/subscriptions/manage/all?state=not_logged_in');
+    const card = await screen.findByTestId(`subcard.${id(10)}`);
+    fireEvent.click(within(card).getByTestId('subcard.actions.more'));
+    fireEvent.click(within(card).getByTestId('subcard.remove'));
+    fireEvent.click(within(card).getByTestId('subcard.remove.yes'));
+    await waitFor(() => expect(hub.rows.has(id(10))).toBe(false));
+    // the list is read again; the filter of the address stays
+    await waitFor(() => expect(screen.getByTestId('submanage.all.count')).toHaveTextContent(/^0 of 11 entries$/));
+  });
+
+  it('shows loading, a failure with a retry and the empty state instead of a count', async () => {
+    const { t } = await world();
+    let answer: () => unknown = () => new Promise(() => undefined);
+    t.client.on('GET /v1/me/subscriptions', () => answer());
+    mount(t, PAGES, '/subscriptions/manage/all');
+    expect(await screen.findByTestId('submanage.loading')).toBeVisible();
+    expect(screen.queryByTestId('submanage.all.count')).toBeNull();
+    cleanup();
+    answer = () => {
+      throw new HubError('unavailable', 503);
+    };
+    mount(t, PAGES, '/subscriptions/manage/all');
+    expect(await screen.findByTestId('submanage.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('submanage.all.count')).toBeNull();
+    answer = () => ({ subscriptions: [] });
+    fireEvent.click(screen.getByTestId('submanage.retry'));
+    expect(await screen.findByTestId('submanage.empty')).toHaveTextContent('No subscription yet.');
+    expect(screen.getByTestId('submanage.all.count')).toHaveTextContent(/^0 entries$/);
+  });
+
+  it('opens through its lazy route', async () => {
+    const { t, hub } = await world();
+    await seed(hub);
+    setPhase(t.store, 'unlocked');
+    t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
+    mount(t, routes as never, '/subscriptions/manage/all');
+    expect(await screen.findByTestId('submanage.all')).toBeVisible();
+    await waitFor(() => expect(screen.getByTestId('submanage.all.rows')).toHaveAttribute('data-total', '12'));
+  });
+});

@@ -1,4 +1,4 @@
-"""U-HUB-models (KONZEPT E-70, ADR-818 section 6): a fact a runner reports about a model access - an observation, a
+"""U-HUB-models (KONZEPT E-71, ADR-818 section 6): a fact a runner reports about a model access - an observation, a
 refusal of its order, a reading of a subscription or of the token files - makes the hub decide again for the sessions
 concerned, but never inside the outbox push that reports it. The push holds the lock of the audit chain (its events
 are stored first, an earlier item wrote an audit row), a decision made again locks the task rows of other sessions,

@@ -1,5 +1,5 @@
 """U-RUN-model: the model of a session on its ordered access kind (05-runner.md sections 10.1, 10.3, 10.5; KONZEPT
-E-70, ADR-818 section 10).
+E-71, ADR-818 section 10).
 
 The hub decides the access kind; `select` answers the model and the model environment on the one kind it is given and
 knows no order between the kinds. The matrix: the ordered kind (`subscription`, `api_key`, `platform`, and what is no

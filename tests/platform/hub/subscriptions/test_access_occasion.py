@@ -1,4 +1,4 @@
-"""U-HUB-subscriptions (KONZEPT E-70, ADR-818 section 6, step 4): every write of a model access record is an occasion
+"""U-HUB-subscriptions (KONZEPT E-71, ADR-818 section 6, step 4): every write of a model access record is an occasion
 for the hub to decide the access of live sessions again - the owner's own record (`/v1/me/credentials/{kind}`, by a
 browser or by a device after a login) and a further subscription (`/v1/subscriptions/{id}`, whose record also seals
 its release). Each route calls `agent_hub.models.occasions.credential` after the commit of the record's write, in a

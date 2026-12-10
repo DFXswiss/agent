@@ -1,4 +1,4 @@
-"""U-RUN-model (HOT-26; ADR-092 section 5, ADR-081 section 4; KONZEPT E-70, ADR-818 section 6): a session survives the
+"""U-RUN-model (HOT-26; ADR-092 section 5, ADR-081 section 4; KONZEPT E-71, ADR-818 section 6): a session survives the
 renewal of its subscription.
 
 A renewal revokes the former access token at once. The upstream double below does what the provider does: a renewal

@@ -1,0 +1,18 @@
+{
+  "outcome": "ok",
+  "result": {
+    "result_type": "streams",
+    "entries": [
+      {
+        "ts": "1764670000000000001",
+        "labels": {
+          "app": "api"
+        },
+        "line": "started"
+      }
+    ],
+    "series": [],
+    "rows_total": 1,
+    "truncated": false
+  }
+}

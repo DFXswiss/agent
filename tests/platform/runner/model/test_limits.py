@@ -1,4 +1,4 @@
-"""U-RUN-model (KOR-50, ADR-081 sections 2 and 6; KONZEPT E-70, ADR-818 sections 6 and 10): what is left of the
+"""U-RUN-model (KOR-50, ADR-081 sections 2 and 6; KONZEPT E-71, ADR-818 sections 6 and 10): what is left of the
 runner's limits is naming and measurement - the access keys of this device, the latest quota reading of each token
 file for the report, and one read of the usage endpoint against the local double. The runner keeps no limit: nothing
 here marks, releases or ranks an access."""

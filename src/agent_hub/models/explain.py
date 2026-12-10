@@ -1,4 +1,4 @@
-"""Why a session runs on its model access: the newest decision of the hub, as its reader may see it (KONZEPT E-70,
+"""Why a session runs on its model access: the newest decision of the hub, as its reader may see it (KONZEPT E-71,
 ADR-818 section 8; 03-api.md section 4.6).
 
 `decision(connection, session, org, reader, platform)` is `subscriptions.decision` of `GET /v1/sessions/{session}`:

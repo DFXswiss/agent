@@ -1,4 +1,4 @@
-"""U-RUN-quota (KOR-50, ADR-081 section 2; KONZEPT E-70, ADR-818 sections 6 and 10): after a `429` of the provider
+"""U-RUN-quota (KOR-50, ADR-081 section 2; KONZEPT E-71, ADR-818 sections 6 and 10): after a `429` of the provider
 on a subscription access this device reads the quota of that access at once and reports it with the items of the
 quota polls - measurement only. It marks nothing, moves no session and touches no order; the read keeps its limits
 (one per access per minute, the wait the usage endpoint demands after its own `429`, no read of a refused token) and

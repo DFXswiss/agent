@@ -9,7 +9,10 @@ were long done (their pull request merged or closed) and stayed open until a per
 `open` again (a closed pull request reopened). Repository and number stay on the device; the hub stores only the
 outcome, GitHub's time and its own time (`outcome_seen_at`) with the link. An item whose session is unknown, did not
 run on the calling device or lies in a workgroup the device does not serve, or whose link is unknown, a person's or
-another session's, answers `found: false` and changes nothing. The same outcome again changes nothing; a change is
+another session's, answers `found: false` and changes nothing. A device named in a valid central certificate (rule
+E-62, ADR-538 section 4, step P1; `agent_hub.central.store`) may also report for a session that ran on a platform
+device - never on a device of an organization (D-538-1) - in a workgroup it serves (the workgroup checked as for the
+own sessions), since the outcome reads move to the central executor. The same outcome again changes nothing; a change is
 audited `pr.outcome {epoch, outcome}` (actor the device, target the link). A task whose outcome changed and that this
 request does not complete gets its `task` frame (`contexts.store.mark_frame`): the row carries the number of the
 task's links without an outcome (`pr_open`, contracts/changes/PR-LINKS.md), and a pull request closed without a
@@ -71,7 +74,8 @@ from agent_hub.attention import store as attention_store
 from agent_hub.audit.agents import MAIN_AGENT
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.contexts.store import mark_frame, own_session
+from agent_hub.central import store as central
+from agent_hub.contexts.store import SessionRow, mark_frame, own_session
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
@@ -136,11 +140,28 @@ class Verdict:
         return found
 
 
-def _link(connection: Connection, view: DeviceView, device: UUID, item: Item) -> tuple[UUID, UUID, UUID] | None:
+def _central_session(connection: Connection, view: DeviceView, item: Item) -> SessionRow | None:
+    """The item's session when a central executor may report it (module docstring): a session on a platform device in
+    a workgroup the executor serves."""
+    row = connection.execute(
+        "SELECT s.org_id, s.wg_id, s.task_id, s.id FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
+        " WHERE s.id = %s AND d.kind = 'platform'",
+        (item.session_id,),
+    ).fetchone()
+    if row is None or not view.reads_wg(row[1]):
+        return None
+    return SessionRow(org_id=row[0], wg_id=row[1], task_id=row[2], session_id=row[3])
+
+
+def _link(
+    connection: Connection, view: DeviceView, device: UUID, item: Item, *, executor: bool = False
+) -> tuple[UUID, UUID, UUID] | None:
     """`(org, workgroup, task)` of the item's link when the calling device may report it (module docstring)."""
     try:
-        session = own_session(connection, view, device, item.session_id, main=False)
+        session: SessionRow | None = own_session(connection, view, device, item.session_id, main=False)
     except HubError:
+        session = _central_session(connection, view, item) if executor else None
+    if session is None:
         return None
     found = connection.execute(
         "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s AND session_id = %s",
@@ -347,10 +368,19 @@ def agent_done(connection: Connection, task: TaskRow, now: datetime, effects: Ef
 
 
 def report(
-    connection: Connection, view: DeviceView, device: UUID, items: Sequence[Item], *, now: datetime, effects: Effects
+    connection: Connection,
+    view: DeviceView,
+    device: UUID,
+    items: Sequence[Item],
+    *,
+    now: datetime,
+    effects: Effects,
+    root_key: bytes | None = None,
 ) -> dict[str, Any]:
-    """`POST /v1/device/pr-outcomes` in one transaction (module docstring)."""
-    scopes = [_link(connection, view, device, item) for item in items]
+    """`POST /v1/device/pr-outcomes` in one transaction (module docstring); `root_key` lets a central executor report
+    for sessions on platform devices (none: only the device's own sessions)."""
+    executor = root_key is not None and central.is_executor(connection, device, root_key)
+    scopes = [_link(connection, view, device, item, executor=executor) for item in items]
     tasks = sorted({scope[2] for scope in scopes if scope is not None})
     moved: set[UUID] = set()
     for task_id in tasks:  # one lock order for every request: by task ID

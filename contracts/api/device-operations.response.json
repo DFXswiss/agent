@@ -77,6 +77,10 @@
           ],
           "additionalProperties": false,
           "description": "the model the child session starts on (ADR-818 section 5), with child_access and under the same condition: the hub decided the child's access for this model, so the runner starts the child on it - as a required model where required is true, also when the request named no model (the task's model is required for every session of the task)"
+        },
+        "executor_id": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "an operation that needs a credential (ADR-538 section 4, step P1): the central executor the hub routed it to, only for a registering runner that announced central.handover; that device executes and reports the operation, the session's device does not. Absent: the session's device executes it as before"
         }
       },
       "required": [

@@ -1,4 +1,4 @@
-"""The model pauses of main sessions (`runner.model_pause`; KOR-50, ADR-081 sections 3 and 4; KONZEPT E-70, ADR-818
+"""The model pauses of main sessions (`runner.model_pause`; KOR-50, ADR-081 sections 3 and 4; KONZEPT E-71, ADR-818
 section 6).
 
 A pause is the execution of an access order of the hub (`model.orders`): this device decides neither that a session

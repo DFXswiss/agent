@@ -1,4 +1,4 @@
-"""U-RUN-model (KONZEPT E-70, ADR-818 section 6; ADR-081 sections 4 and 5): the step `model_fallback` carries the
+"""U-RUN-model (KONZEPT E-71, ADR-818 section 6; ADR-081 sections 4 and 5): the step `model_fallback` carries the
 access order of a running session out - it pauses, suspends, resumes and continues - and decides nothing. This suite
 holds the edges of that execution: a wait the hub moves, a hub that takes no wait fields, a credit pause, a guest
 that cannot be reached, a session that changed meanwhile, a resume that must wait or fails, a VM that stopped; and

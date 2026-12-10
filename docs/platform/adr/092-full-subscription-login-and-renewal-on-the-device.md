@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-25)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): login and renewal run in the central executor, not on a runner device of the platform; devices of an organization keep this decision until D-538-1 (§6).
-Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-70): §5 - the hub keeps the block of a refused access, moves the session and writes the audit row `renewed`; the runner reports the refusal and renews only the ordered access.
+Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-71): §5 - the hub keeps the block of a refused access, moves the session and writes the audit row `renewed`; the runner reports the refusal and renews only the ordered access.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no

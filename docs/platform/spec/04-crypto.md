@@ -229,7 +229,10 @@ bot of the hosted orchestrator, one record per user; `bot_id` the token's numeri
 the `PUT` and kept in `hub.telegram_bot_use`; `accounts` the explicitly linked Telegram accounts, at most 10, each
 `user_id` once, added by the device that answers a `telegram.link` (§4.5) and removed by the owner; `notice_confirmed_at`
 when the owner confirmed that Telegram chats are not end-to-end encrypted; the token is opened only on the executing
-device, never in a session, a VM or a log, and that device also handles the chat texts in plaintext - ADR-538 already
+device, never in a session, a VM or a log, and that device also handles the chat texts in plaintext and downloads a
+linked account's voice messages with the token (`getFile` and the download), carrying the audio in memory, for the one
+hand-over only, to the orchestrator's guest, which transcribes it offline; the transcript becomes the prompt
+(ADR-835) - ADR-538 already
 places the bridge, its token and `telegram.link` at the central executor, only their package step (a §2 row and an
 entry in P4) waits for the owner's decision, and the deviation ends at the latest with P6, whose strip removes the
 credential cache the bridge reads the record through, while the chat texts are session content under ADR-538 §4a /
@@ -632,6 +635,23 @@ Implementations: `agent_hub.crypto.attachment`, the runner's copy `agent_runner.
 > devices named in a root-signed central certificate, and every `CK` is sealed for it; nobody seals a `CK` for an
 > epoch of the platform key above any more. Runner devices keep the platform key above only for reading until the
 > strip (P6) and receive no platform-key wrap afterwards (§6.3). This section describes the state built today.
+
+### 4.15a Central certificate **(new, ADR-538 §1, step P1, rule E-62)**
+
+The role of a central executor - a platform device the platform log certifies like every other - is named by a
+root-signed certificate outside the platform log, as the platform-key certificate of §4.15 is, so that older verifiers
+do not stop at an unknown entry type (`agent_hub.crypto.central`):
+
+- **Certificate.** `{"cert": {"device", "seq", "v": 1}, "sig"}` with
+  `sig = Ed25519_root(P‖"central-cert\0"‖canonical(cert))`; `device` a UUIDv7, `seq` the head of the platform log the
+  root saw when it signed.
+- **Validity.** A verifier takes a certificate only when its signature verifies under the platform root key and its
+  verified platform log certifies `device` at `seq`: the device's current certification was made at or before `seq`
+  and has not ended. A decertification ends the role at once; a recertified device needs a new certificate.
+- **Use.** Only new code reads it. From step P1 the hub routes credential work only to devices named in a valid
+  certificate (03-api.md §4.16a); from step P5 the central platform key is wrapped only for them (the note of §4.15).
+  A runner device is never named in one; the operator signs it with `agent-hub platform central --device ID` at the
+  head of the platform log it verified itself.
 
 ### 4.16 Access key **(new, ADR-563 §5; built by AUTH-02 and AUTH-04)**
 
@@ -1165,6 +1185,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 | Platform key (ADR-470): the certificates of its epochs (X25519 public key, platform-log `seq`, root signature), which platform device holds a wrap of which epoch and who wrapped it, which user's `CK` epoch is sealed for which platform epoch and by whom; the wraps themselves are HPKE ciphertext | delivery to the platform devices, change notices |
 | Captured tasks as tickets (ADR-107, ADR-455): a task's status, urgency, person (user ID) and topic ID; links between two tasks of one organization (`hub.task_link`: link ID, the two task IDs, the kind `relates`/`blocks`/`duplicates`, who created it and when) and their audit rows on both tasks; which person pinned which task of an organization to the top of the view "Who started whom", when, and when the pin ended (`hub.task_pin`, ADR-715, kept after an unpin by E-66, with the audit rows `task.pin`/`task.unpin`); that a task came from a bulk import (`imported` in its `task.create` row). Titles, descriptions, repositories, topic and label names, custom field definitions and values, labels of a task and saved views stay sealed (`task.meta`, `topic.profile`, `topic.fields`, `task.fields`, `label.profile`, `view.profile`) | filters, counters and order of the dashboard at the hub; links shown on both tasks without a scan; the task history; the order of "Who started whom" in every browser of the person |
 | Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device for new sessions, which operator (user ID), and the reason the operator wrote (`device.placement_pause_reason`, one line of at most 200 characters; never in an audit detail) | scheduling, the platform overview, audit `device.pause`/`device.resume` |
+| Production logs (ADR-775): which workgroups are released for them, by whom and since when; for every attempt of a session's `loki.query` the LogQL text, the time range, limit, direction, outcome and number of entries, with task, session, task owner, the person of the turn and device (`hub.log_query`; audit `loki.read` with the text's SHA-256). While it runs the query the hub holds the query's result in memory only and relays it to the device; it never stores, caches or logs it - the session's history keeps it sealed under the workgroup key | the hub runs the query with its own read login at the log store; release, bounds, audit |
 | Community metadata of `14-community.md` §2.3 (message IDs, authors, times, sizes, tombstones, key epochs and checks, key requests, members, read positions, mutes, moderators) | community (ADR-069); names and texts are ciphertext under the community key |
 
 Not visible: everything listed as confidential in `00-overview.md` §3, invitation and recovery codes, PRF
@@ -1206,7 +1227,7 @@ Log: `seq_conflict`, `log_empty`, `log_chain`, `log_genesis`, `log_accept`, `log
 | Malicious org member with write access | rights enforced at hub and verified by every reader; full audit | Abuse within granted rights |
 | Model provider / OpenRouter upstreams | user-chosen access; OpenRouter key guardrail (ZDR/allow-list) recorded per request (`provider` audit) | Upstream sees prompts in plaintext (inherent) |
 | GitHub token leak | token only on execution devices (memory + CK-encrypted record); App scoped to selected repositories; disconnect deletes everywhere. Target of ADR-538 (E-62): used only by the central executor from P4; on no runner device of the platform from P6 | Token valid until revoked at GitHub |
-| Telegram channel of the hosted orchestrator (ADR-706) | only accounts the user linked by a one-time code (hash compared on the device in constant time, 5 attempts per Telegram account, which never end the request, 10 minutes) reach the orchestrator, only from a private chat; their texts become prompts signed by the user's agent; the token only in the `CK`-sealed record and the executing device's memory, never in a URL-bearing log or error; one bot per user at the hub | Telegram sees every text of the chat (not end to end encrypted; the user confirms the notice); whoever controls a linked Telegram account instructs the orchestrator as the user until the account is removed; a leaked token reads the bot's updates and writes into the linked chats until revoked at BotFather (`conflict` and `token_revoked` are reported); the token is opened, and the chat texts are handled in plaintext, on the runner device that serves the orchestrator - ADR-538 already places the bridge, its token and `telegram.link` at the central executor, only their package step (a §2 row and an entry in P4) waits for the owner's decision, and the deviation ends at the latest with P6, whose strip removes the credential cache the bridge reads the record through; the chat texts are session content under ADR-538 §4a / P7 (D-538-3); open deviation (ADR-706) |
+| Telegram channel of the hosted orchestrator (ADR-706) | only accounts the user linked by a one-time code (hash compared on the device in constant time, 5 attempts per Telegram account, which never end the request, 10 minutes) reach the orchestrator, only from a private chat; their texts become prompts signed by the user's agent; the token only in the `CK`-sealed record and the executing device's memory, never in a URL-bearing log or error; one bot per user at the hub | Telegram sees every text of the chat (not end to end encrypted; the user confirms the notice); whoever controls a linked Telegram account instructs the orchestrator as the user until the account is removed; a leaked token reads the bot's updates and writes into the linked chats until revoked at BotFather (`conflict` and `token_revoked` are reported); the token is opened, and the chat texts are handled in plaintext, on the runner device that serves the orchestrator - ADR-538 already places the bridge, its token and `telegram.link` at the central executor, only their package step (a §2 row and an entry in P4) waits for the owner's decision, and the deviation ends at the latest with P6, whose strip removes the credential cache the bridge reads the record through; the chat texts are session content under ADR-538 §4a / P7 (D-538-3). ADR-835 widens it: the same device downloads a linked account's voice messages with the token (`getFile` and the download) and carries the audio in memory, for the one hand-over only, to the orchestrator's guest, which transcribes it offline; the transcript becomes the prompt. No new key, no new key holder; open deviation (ADR-706) |
 
 ## 10. Test vectors (`contracts/vectors/`)
 

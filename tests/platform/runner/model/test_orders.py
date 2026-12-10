@@ -1,4 +1,4 @@
-"""U-RUN-model (KONZEPT E-70, ADR-818 sections 5 to 7): the runner carries out the access order of the hub and chooses
+"""U-RUN-model (KONZEPT E-71, ADR-818 sections 5 to 7): the runner carries out the access order of the hub and chooses
 nothing. It provisions exactly the ordered access while a freer one is listed; a failed check of its own provisions
 nothing and reports `access_refused`; without an order a session gets no access (`access_order_missing`); a new order
 of the same kind moves a running session in place, another kind suspends and resumes it; what its gateway observes

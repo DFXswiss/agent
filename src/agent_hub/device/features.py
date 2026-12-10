@@ -71,7 +71,7 @@ a subscription login (`agent_hub.requests.purposes.can`).
 of `GET /v1/device/state` and reports `session.prompt_withdrawn`. The hub refuses to request a withdrawal from a device
 that has not announced it (`409 peer_outdated`).
 
-`model.access_order` (KONZEPT E-70, ADR-818 sections 5 and 7): the runner carries out the access order of a session
+`model.access_order` (KONZEPT E-71, ADR-818 sections 5 and 7): the runner carries out the access order of a session
 (`sessions[].access` of `GET /v1/device/state`, `child_access` of the registration answer of `subagent.request`) and
 chooses no model access itself. The hub records an order as applied - a placement that counts for the next choice -
 only for a device that announced it, decides again for the live sessions of a device that announces it for the first

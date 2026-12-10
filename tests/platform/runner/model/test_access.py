@@ -1,5 +1,5 @@
 """U-RUN-model: the model access of a session start over real credential records (05-runner.md sections 6.1 step 3,
-10.1-10.3, 2.6; 03-api.md sections 6.1 and 7.1; ADR-010, ADR-026; KONZEPT E-70, ADR-818 section 5).
+10.1-10.3, 2.6; 03-api.md sections 6.1 and 7.1; ADR-010, ADR-026; KONZEPT E-71, ADR-818 section 5).
 
 The hub decides the access; the session start of RUN-04 (`Starter`) provisions exactly what the session's order
 names, against the fake guest. The owner's records come from the credential hub of RUN-09 and are verified and

@@ -1,4 +1,4 @@
-"""The hub decides the model access of a session (KONZEPT E-70, ADR-818 sections 1 to 4 and 8).
+"""The hub decides the model access of a session (KONZEPT E-71, ADR-818 sections 1 to 4 and 8).
 
 `decide(connection, session_id, now, trigger=..., catalog=..., root_key=...)` answers, in the caller's transaction,
 which model access a session placed on a device runs on - the **kind** and, within the organization's subscriptions,
@@ -62,7 +62,13 @@ free access:
   only for the session that runs on it (`own_step`, `walk` with `on`, `_holds`): a start is tried on it as before,
   because the runner's walk kept such a block for token files only (`_unblocked`);
 - the hosted orchestrator (ADR-320) walks only the subscriptions of an organization of its owner (`pool_org`,
-  `pooled`): never an own access and never DFX access.
+  `pooled`): never an own access and never DFX access;
+- **production logs stay with Anthropic** (ADR-775 section 3, moved here from the runner's walk with the rest of
+  the order): once the session's task has read production logs (`LOGS_READ`, `Facts.logs`), a step outside
+  Anthropic (DFX access, `platform`) is left out for every decision, whatever the settings allow, and offered as no
+  choice; what is left decides as for a used-up access, and with nothing left the session gets no access with
+  `model_quota_exhausted`. The runner still claims a start on DFX access at the hub before it makes it
+  (`agent_runner.model.ordered`, `agent_hub.loki.claims`) and refuses the order when the task read the logs meanwhile.
 
 **One model and provider family per session** (ADR-791; ADR-818 section 11). A session is bound to one provider
 family - `claude` (the owner's subscription and API key, the organization's subscriptions) or `openrouter` (DFX
@@ -161,6 +167,9 @@ GATEWAY = {"subscription": "anthropic", "api_key": "anthropic", "platform": "ope
 upstream into a running gateway in place - the model stays -, and can only suspend and resume a session for an access
 of another upstream. A child session is never suspended for its access, so a running one is never ordered onto
 another upstream (`Reader.gateway`)."""
+ANTHROPIC = "anthropic"
+"""The upstream of the accesses that run Anthropic's models: the only ones a task that has read production logs may
+use (ADR-775 section 3, `walk` with `logs`)."""
 CREDENTIAL = {"subscription": "claude_subscription", "api_key": "anthropic_api_key"}
 """The credential kind of the owner's own record of each own step."""
 
@@ -281,6 +290,8 @@ class Outcome:
     releases: list[tuple[datetime, str, Step | None]] = field(default_factory=list)
     choice: bool = False
     offers: list[str] = field(default_factory=list)
+    logs: bool = False
+    """A step outside Anthropic was left out because the session's task has read production logs (`walk`, `logs`)."""
 
 
 Look = Callable[[str], Step]
@@ -318,6 +329,7 @@ def walk(
     duplicate: bool = False,
     on: str | None = None,
     family: str | None = None,
+    logs: bool = False,
 ) -> Outcome:
     """The steps of the preference in order until one has a free access (module docstring). `serves(step)`: the
     step's catalog allows the session's model; `look(step)`: its access; `duplicate`: the owner's own subscription
@@ -325,10 +337,15 @@ def walk(
     on (None for a start and for a session on any other access) - only for that session an own subscription its
     provider refused is no access (`_unblocked`); `family`: the provider family the session is bound to - only its
     steps are walked (`plan`), so a session whose family has nothing free waits for a release there and never
-    crosses to the other family."""
+    crosses to the other family; `logs`: the session's task has read production logs - a step outside Anthropic
+    (`ANTHROPIC`) is left out whatever the settings allow, and offered as no choice (ADR-775 section 3,
+    `Outcome.logs`)."""
     out = Outcome()
     own = pool_used_up = False
     for step in plan(preference, family):
+        if logs and GATEWAY[KIND_OF[step]] != ANTHROPIC:
+            out.logs = True
+            continue
         if step in OWN_STEPS:
             if step == "subscription" and duplicate:
                 continue  # it serves from the organization's subscriptions (HOT-39)
@@ -394,7 +411,9 @@ def order_of(out: Outcome, *, depth: int, credit_exhausted: bool, binds: bool = 
         step, found = out.found
         return Order(KIND_OF[step], OWN if step in OWN_STEPS else found.source, found.key)
     if not out.releases:
-        return Order(reason=UNAVAILABLE)
+        # only an access outside Anthropic would serve, which the task's production logs bar: no access is used up
+        # for good, so the session ends as on a used-up access (ADR-775 section 3)
+        return Order(reason=QUOTA if out.logs else UNAVAILABLE)
     until = min(when for when, _step, _found in out.releases)
     choice = out.choice and not credit_exhausted
     if depth > 0:
@@ -737,8 +756,17 @@ class Facts:
     waiting: datetime | None = None
     """Until when the session's current order waits (`hub.session_access.wait`), None without an order and for one
     that does not wait: a time of the next try keeps to it (`recheck`)."""
+    logs: bool = False
+    """The session's task has read production logs (`LOGS_READ`): its accesses stay with Anthropic (ADR-775 section
+    3, `walk` with `logs`)."""
 
 
+LOGS_READ = (
+    "EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome = 'ok' OR q.outcome IS NULL))"
+)
+"""SQL over a session `s`: its task has read production logs - a log query of the task answered or has not finished
+(the rule of `logs_read` in the device state, `agent_hub.sessions.device_state.LOGS_READ_OUTCOME`, and of a refused
+claim, `agent_hub.loki.claims.READ`); the record is never deleted, so the mark outlives the task's close."""
 CHOSEN_MODEL = "s.requested_model IS NOT NULL OR t.model_id IS NOT NULL"
 """A person chose the session's model: its `subagent.request` asked for one, or the task has one."""
 BOUND_FAMILY = "COALESCE(s.bound_family, f.bound_family, CASE WHEN NOT (" + CHOSEN_MODEL + ") THEN p.bound_family END)"
@@ -766,8 +794,8 @@ SESSION = (
     "SELECT s.org_id, s.owner_id, s.device_id, s.depth, COALESCE(u.model_access, 'auto'), " + DECIDED_MODEL + ","
     " COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true), t.model_consent,"
     " d.kind = 'platform', %s = ANY(d.features), s.task_id, s.model_id, " + BOUND_FAMILY + ","
-    " s.bound_family IS NOT NULL, (SELECT a.wait->>'until' FROM hub.session_access a WHERE a.session_id = s.id)"
-    " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
+    " s.bound_family IS NOT NULL, (SELECT a.wait->>'until' FROM hub.session_access a WHERE a.session_id = s.id),"
+    " " + LOGS_READ + " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + " WHERE s.id = %s"
 )
 MODEL_OF = (
@@ -839,6 +867,7 @@ def facts_of(
         family=row[14],
         bound=bool(row[15]),
         waiting=None if row[16] is None else parse_time(row[16]),
+        logs=bool(row[17]),
     )
 
 
@@ -1270,6 +1299,7 @@ def _judge(
             duplicate=duplicate,
             on=_on(runs),
             family=facts.family,
+            logs=facts.logs,
         )
     exhausted = out.choice and credit.exhausted(connection, facts.org, now=facts.now)
     # an unbound session's order with an access for a runner that obeys binds it (`bind`, `applies`)
@@ -1396,7 +1426,14 @@ def _staying(reader: Reader, current: Sequence[Any] | None, duplicate: bool) -> 
 
     facts = reader.facts
     out = walk(
-        facts.preference, facts.settings, reader.serves, look, duplicate=duplicate, on=_on(current), family=facts.family
+        facts.preference,
+        facts.settings,
+        reader.serves,
+        look,
+        duplicate=duplicate,
+        on=_on(current),
+        family=facts.family,
+        logs=facts.logs,
     )
     return out if out.found is not None and out.found[0] == step else None
 

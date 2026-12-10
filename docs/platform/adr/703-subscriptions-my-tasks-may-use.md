@@ -4,9 +4,11 @@ Status: Accepted (2026-12-03); amended by [ADR-754](754-the-owner-of-an-organiza
 (2026-12-07): the summary, §1, §2, §4, §5, the consequences and the alternatives for organization shares - one shared with an organization names its owner and the
 shared subscriptions are grouped by organization; the operator's pool stays without owner; amended by
 [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) (2026-12-08): §1 - the scope rule is also the rule
-of the placement; amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-70):
+of the placement; amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-71):
 §1 - the hub, not the runner, chooses among the subscriptions of the scope and applies the order of the model access
-setting
+setting; amended by
+[ADR-796](796-calm-pages.md) (2026-12-08): §2 - on "My subscriptions" the ID of a shared subscription is no second
+line any more but handed out by a copy control beside its name
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -41,7 +43,12 @@ The user decided (2026-12-03):
    `claude_subscription` record of another owner is listed when its use mirror (`hub.subscription_use`) names an
    organization the caller is an active member of and the owner is an active member of as well (amended 2026-12-07
    after the second review of #703: the owner's client writes the mirror, so without this an outsider could name any
-   organization and fill its members' lists; a device of that organization never fetches such a record), or puts it into the operator's pool while the verified platform log
+   organization and fill its members' lists; amended again 2026-12-07 after the second review of #730: this is
+   narrower than what a device fetches and the runner allows - `store.shared_for` takes a record when the device is
+   eligible for its owner through any organization they share, and `Pool.allowed` checks only the sealed use - so on a
+   device that serves several organizations a session may use a record this list leaves out; that gap ended with
+   ADR-788 on 2026-12-08, see below), or puts it into the
+   operator's pool while the verified platform log
    grants the operator's subscriptions to one of those organizations and the owner holds the platform role `operator`
    there - the rule the runner applies to the sealed use (ADR-090 §3). The hub knows only the mirror. (Amended by
    [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md), 2026-12-08: this rule is
@@ -69,7 +76,8 @@ The user decided (2026-12-03):
    operator's pool stays without owner). `shared` of `GET /v1/me/subscriptions`, per subscription: its record ID
    (the tool's label is `shared-` and its last eight characters, the random part of the UUIDv7; the page names it
    "Shared subscription" with its ID as a small second line, `NoName` of ADR-073, which keeps ID fragments off the
-   main line of a screen), `via` (the pool, and only the organizations its use names that the caller and the owner are both active members of, §1), its newest
+   main line of a screen; since [ADR-796](796-calm-pages.md) the ID is not on the page at all: a copy control beside
+   the name hands it out), `via` (the pool, and only the organizations its use names that the caller and the owner are both active members of, §1), its newest
    reading **without the measuring device**, the hub's `state` and `fable_state` by the rule of a further subscription
    (ADR-081 §6), `mine` - per running window (`five_hour`, `week`, as ADR-103 §2 defines them) the caller's own
    requests, tokens, sessions, share of the tokens and estimated share of the quota (zero without use) - and `tasks`,

@@ -8,7 +8,7 @@
 // "Stay signed in" (rule E-40, on unless switched off; the choice is kept for this browser in `Prefs`) lets the unlock
 // keep the identity with this browser's device key, so a reload, a new tab or a restart opens without the passkey.
 import { useState } from 'react';
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { APP_START } from './StartRedirect';
 import { CeremonyCancelled } from '../../../core/account/ceremony';
 import { type SignIn, signIn } from '../../../core/account/login';
@@ -20,7 +20,7 @@ import { PrfMissing } from '../../prf-missing/PrfMissing';
 import { signOutHere } from '../../push/start';
 import { useAppEnv } from '../../shell/context';
 import { errorCode } from '../../shell/errors';
-import { safeNext } from '../../shell/guard';
+import { afterSignIn } from '../../shell/guard';
 
 type Status =
   | { readonly step: 'idle'; readonly notice: string | null }
@@ -34,7 +34,9 @@ export function LoginScreen() {
   const { t, error } = useI18n();
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const target = safeNext(params.get('next')) ?? APP_START;
+  // with the fragment the page that sent the user here had (a search text, an anchor: `loginTarget`)
+  const { hash } = useLocation();
+  const target = afterSignIn(params.get('next'), hash, APP_START);
   const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
   const [status, setStatus] = useState<Status>({ step: 'idle', notice: null });
   const [stay, setStay] = useState(() => app.prefs.staySignedIn());

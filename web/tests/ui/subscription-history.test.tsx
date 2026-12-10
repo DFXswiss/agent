@@ -180,8 +180,9 @@ async function world(milestones: unknown = MILESTONES): Promise<CredWorld> {
   return t;
 }
 
+/** The landing page with its charts opened (they are closed until asked for, ADR-796: `?charts=1`). */
 const page = (t: CredWorld) =>
-  mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+  mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions?charts=1');
 
 /** The query of the newest read of the summary. */
 const lastQuery = (t: CredWorld) => queryOf(t.client.of(SUMMARY).at(-1)!.target);
@@ -195,16 +196,18 @@ afterEach(() => {
 });
 
 describe('the course of "net free"', () => {
-  it('stands at the top with a line per category and provider, the values of the hub, and "Fable"', async () => {
+  it('stands below the list with a line per category and provider, the values of the hub, and "Fable"', async () => {
     const t = await world();
     page(t);
     const section_ = await screen.findByTestId('subscriptions.history');
     expect(await within(section_).findByTestId('uplot')).toHaveTextContent(
       'Net free over time: DFX Workspace · Claude',
     );
-    // above the categories, which follow unchanged
-    const categories = await screen.findByTestId('subscriptions.sections');
-    expect(section_.compareDocumentPosition(categories) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // below the figures and the list of the page, inside the disclosure of the charts
+    const list = await screen.findByTestId('subscriptions.list');
+    expect(list.compareDocumentPosition(section_) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByTestId('subscriptions.charts.panel')).toContainElement(section_);
+    expect(within(section_).getByTestId('subscriptions.history.range.label')).toHaveTextContent('Time range');
     // the summary is read with the window of 24 hours and its lead step at the app's clock, and a preview of 24 hours
     expect(READ.from).toBe(DAY.from - DAY.step * 1000);
     expect(Object.fromEntries(lastQuery(t))).toMatchObject({
@@ -270,7 +273,7 @@ describe('the course of "net free"', () => {
     expect(rows[0]).toHaveTextContent(/· preview100%$/);
     expect(rows[2]).toHaveTextContent(/· now54%$/);
     // now: the figure the list shows, both the hub's
-    expect(screen.getByTestId('subscriptions.section.free')).toHaveTextContent('net 54% free');
+    expect(screen.getByTestId('subscriptions.overview.figure.free')).toHaveTextContent(/54%$/);
     const milestones = within(section_).getByTestId('subscriptions.preview.milestones');
     expect(milestones).toHaveTextContent('When free again – without further use');
     const line = within(milestones).getByTestId('subscriptions.preview.line');
@@ -280,12 +283,12 @@ describe('the course of "net free"', () => {
     expect(marks.map((mark) => mark.getAttribute('data-mark'))).toEqual(['50', '75', '100']);
     expect(marks[0]).toHaveTextContent('50% freealready now');
     // the time to it from the page's clock, as the page writes a release
-    expect(marks[1]).toHaveTextContent(/^75% freefrom .+ \(in 3 h 0 min\)$/);
-    expect(marks[2]).toHaveTextContent(/^100% freefrom .+ \(in 3 h 0 min\)$/);
+    expect(marks[1]).toHaveTextContent(/^75% freefrom .+ \(in 3 hr\)$/);
+    expect(marks[2]).toHaveTextContent(/^100% freefrom .+ \(in 3 hr\)$/);
     // "Fable" of the page: the preview of what is left for Fable
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
     expect(within(section_).getAllByTestId('subscriptions.preview.mark')[0]).toHaveTextContent(
-      /^50% freefrom .+ \(in 3 h 0 min\)$/,
+      /^50% freefrom .+ \(in 3 hr\)$/,
     );
     expect(within(section_).getAllByTestId('monitoring.chart.table.row')[2]).toHaveTextContent(/· now15%$/);
     // off: the chart is the course alone, "now" at its right end, without the sentence and the milestones
@@ -332,7 +335,7 @@ describe('the course of "net free"', () => {
     expect(query.get('ahead')).toBe(String(seconds));
     // the milestones keep the next 7 days (the hub's `preview`), whatever the range: both marks in 3 hours
     const marks = within(section_).getAllByTestId('subscriptions.preview.mark');
-    expect(marks[2]).toHaveTextContent(/^100% freefrom .+ \(in 3 h 0 min\)$/);
+    expect(marks[2]).toHaveTextContent(/^100% freefrom .+ \(in 3 hr\)$/);
   });
 
   it('gives the chart no new data on a tick of the clock while the preview is off', async () => {
@@ -402,8 +405,9 @@ describe('the course of "net free"', () => {
     );
     const marks = screen.getAllByTestId('subscriptions.preview.mark');
     // from the page's clock, 10 minutes after the start of the preview
-    expect(marks[0]).toHaveTextContent(/^50% freiab .+ \(in 6 T 23 h\)$/);
-    expect(marks[1]).toHaveTextContent('75% freinicht innerhalb von 7 Tagen');
+    // percentages follow the locale: German sets a space before the sign
+    expect(marks[0]).toHaveTextContent(/^50 % freiab .+ \(in 6 Tg\. 23 Std\.\)$/);
+    expect(marks[1]).toHaveTextContent('75 % freinicht innerhalb von 7 Tagen');
     expect(screen.getByTestId('subscriptions.preview.milestones')).toHaveTextContent(
       'Wann wieder frei – ohne weiteren Verbrauch',
     );
@@ -435,7 +439,7 @@ describe('the course of "net free"', () => {
     expect(lastQuery(t).get('step')).toBe('300');
     // the course of the new range is not there yet: loading; the list keeps its figures
     expect(within(section_).getByTestId('subscriptions.history.loading')).toHaveTextContent('Loading chart…');
-    expect(screen.getByTestId('subscriptions.section.free')).toHaveTextContent('net 54% free');
+    expect(screen.getByTestId('subscriptions.overview.figure.free')).toHaveTextContent(/54%$/);
     await act(async () => release());
     expect(await within(section_).findByTestId('uplot')).toBeVisible();
     // the arrow keys: to 5 hours, back past 1 hour to 90 days

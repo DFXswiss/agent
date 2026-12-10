@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
+from agent_runner import taskkeys, taskseal
 from agent_runner.crypto.ids import uuid7
 from agent_runner.inbox.dispatch import VerifiedEvent
 from agent_runner.model import orders, retry
@@ -999,6 +1000,28 @@ def test_the_consumer_keeps_only_subagent_params_and_events_of_remote_children(r
             ("session.status", None, _request),
             ("session.status", remote.END_REASON, _request),
         ]
+
+    run(rig, body)
+
+
+def test_the_kept_events_of_a_remote_child_open_no_more_once_the_tasks_key_is_gone(rig: Rig) -> None:
+    """ADR-776 section 2a: a kept output of a remote child keeps only its header in the clear, the event sealed with
+    the task's key; once the task's wipe destroyed the key, it is skipped as an event that cannot be opened."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        _parent, child, _request = await placed_elsewhere(found)
+        row = await _row(found, child)
+        await events.output(child, "A secret answer.", "msg_s")
+        [(sealed,)] = await env.rows("SELECT sealed FROM runner.remote_child_event")
+        assert set(sealed) == {"header", taskseal.TASK_CT}
+        key = env.sync.storage_key
+        async with env.pool.connection() as conn:
+            assert await remote.final_text(conn, key, row) == "A secret answer."
+        assert taskkeys.current().destroy(TASK)
+        async with env.pool.connection() as conn:
+            assert await remote.final_text(conn, key, row) == ""
 
     run(rig, body)
 

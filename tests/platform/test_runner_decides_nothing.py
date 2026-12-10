@@ -1,4 +1,4 @@
-"""E-70: a runner device decides nothing about the model access of a session (KONZEPT E-70, ADR-818 sections 1 and
+"""E-71: a runner device decides nothing about the model access of a session (KONZEPT E-71, ADR-818 sections 1 and
 10).
 
 The hub decides which model access a session runs on - the kind and, within the organization's subscriptions, which
@@ -173,6 +173,9 @@ ALLOWED: dict[str, str] = {
     "github/gitobj.py::tree_sha": "the entries of a Git tree in Git's order",
     "github/keeper_migrations.py::_id_renames": "the new migration files of a branch in their order",
     "github/keeper_migrations.py::_renumbered": "the new migration files of a branch in their order",
+    "loki/reads.py::task_outside": "the sessions of a task outside the permitted access, in a stable query (ADR-775)",
+    "queries/refetch.py::_pull": "the scopes of a read pulled again from the hub, in a stable order",
+    "contexts/gittree.py::record_blobs": "the blobs a context checkpoint leaves out, recorded in sha order (ADR-776)",
     "github/merge_base.py::_exported": "the skipped files of a workspace export, listed by path",
     "github/merge_base.py::write_changes": "the written and deleted files of a prepared merge by path",
     "github/merge_base.py::write_import": "the directories and files of a prepared merge in path order",

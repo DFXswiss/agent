@@ -27,6 +27,9 @@ Commands (entries they append):
   `device_decertify` follows the newest certificate, and wraps the newest epoch for every certified platform device
   without a wrap (`GET`/`POST /v1/platform/key`; the device keys from the log verified here, every epoch derived from
   the root seed, so the operator keeps nothing else);
+- `central --device ID` (rule E-62, ADR-538 section 1): appends nothing to the log; signs the central certificate of a
+  device the log verified here certifies now, at its head, and stores it (`POST /v1/platform/central`); the hub then
+  routes credential work to that device (step P1). Only for a device that runs no session VM;
 - `grant-org-access --org ID [--revoke]`: `org_platform_access` (ADR-026);
 - `grant-role inviter|operator|support --user ID [--name NAME]`, `revoke-role inviter|operator|support --user ID`:
   `role_grant`, `role_revoke` (`operator`: receives the requests of ADR-079 §4; `support`: reads and writes the
@@ -83,9 +86,9 @@ from agent_core.signing import (
 )
 from agent_hub.clock import Clock, epoch_seconds, system_clock
 from agent_hub.config import LIMITS
+from agent_hub.crypto import central, platformkey
 from agent_hub.crypto import identity as identity_codes
 from agent_hub.crypto import invite as invite_codes
-from agent_hub.crypto import platformkey
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.crypto.encoding import format_time as entry_time
 from agent_hub.crypto.errors import CryptoError
@@ -529,6 +532,28 @@ def sync_key(operator: Operator, out: TextIO) -> None:
     print(f"platform key epoch {epoch} {made}; wraps stored {answer['stored']} ignored {answer['ignored']}", file=out)
 
 
+def central_certificate(log: VerifiedPlatformLog, key: Ed25519PrivateKey, device: str) -> dict[str, object]:
+    """The root-signed central certificate of `device` at the head of the log verified here (ADR-538 section 1): only
+    for a device that log certifies now (`not_certified` otherwise), never from the hub's word."""
+    state = log.state
+    if state.status(device) != CERTIFIED:
+        raise Refused("not_certified")
+    return central.make_certificate(key, device=device, seq=state.seq)
+
+
+def certify_central(operator: Operator, device: str, out: TextIO) -> None:
+    """`central --device ID`: name a certified platform device a central executor (ADR-538 section 1). The operator
+    names only a device that runs no session VM (the runbook of the central executor); repeating it changes nothing
+    while the hub holds a certificate of the same head."""
+    log, _pending = operator.snapshot()
+    if log is None:
+        raise Refused("log_empty")
+    certificate = central_certificate(log, operator.key, device)
+    answer = operator.request("POST", "/v1/platform/central", {"certificate": certificate})
+    made = "stored" if answer["stored"] else "already stored"
+    print(f"central certificate of {device} at seq {log.state.seq} {made}", file=out)
+
+
 def show_waiting(operator: Operator, out: TextIO) -> None:
     """Print the workgroups whose tasks wait for the operator (one line each)."""
     data = operator.request("GET", "/v1/platform/waiting")
@@ -636,6 +661,8 @@ def dispatch(args: argparse.Namespace, http: httpx.Client | None, clock: Clock, 
         simple(operator, {"type": "platform_policy", "name": args.name, "on": args.value == "on"}, out)
     elif command == "grant-operator-subscriptions":
         simple(operator, {"type": "org_operator_subscriptions", "org": args.org, "granted": not args.revoke}, out)
+    elif command == "central":
+        certify_central(operator, args.device, out)
     else:
         roles(operator, args, out)
     return EXIT_OK
@@ -717,6 +744,8 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     subscriptions.add_argument("--org", type=uuid_text, required=True)
     subscriptions.add_argument("--revoke", action="store_true")
     command("key", "create or renew the platform key and wrap it for every certified platform device (ADR-470)")
+    named_central = command("central", "name a certified platform device a central executor (ADR-538)")
+    named_central.add_argument("--device", type=uuid_text, required=True)
     decertify = command("decertify", "decertify a platform device")
     decertify.add_argument("--device", type=uuid_text, required=True)
     users = command("certify-user", "certify the identity keys of existing accounts (direct admission, ADR-060)")

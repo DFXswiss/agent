@@ -1,4 +1,4 @@
-"""U-RUN-operations (KONZEPT E-70, ADR-818 section 5): a child session starts before a device state lists it, so the
+"""U-RUN-operations (KONZEPT E-71, ADR-818 section 5): a child session starts before a device state lists it, so the
 registration of its `subagent.request` names the model it asked for (`child_model`, only towards a hub that decides
 the model access) and the hub answers its access order (`child_access`), which the runner keeps for the child's
 start."""

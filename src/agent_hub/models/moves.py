@@ -1,4 +1,4 @@
-"""What the hub writes when it changes the model access of a session (KONZEPT E-70, ADR-818 section 6, step 4).
+"""What the hub writes when it changes the model access of a session (KONZEPT E-71, ADR-818 section 6, step 4).
 
 The hub decides the moves, waits and pauses of a session (`agent_hub.models.access.decide`); a runner that obeys the
 orders only carries them out and no longer reports a wait (`session_wait`) or a switch (`session.model_switched`) of

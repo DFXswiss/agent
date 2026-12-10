@@ -155,7 +155,9 @@ device opens the bot token and handles the texts in plaintext is the deviation f
 `telegram.link` at the central executor (Summary, §1, §4), only their package step (a §2 row and an entry in P4) waits
 for the owner's decision, and the deviation ends at the latest with P6, whose strip removes the credential cache the
 bridge reads the record through; the chat texts it handles are session content under
-ADR-538 §4a / P7 (D-538-3). Whether this channel agrees with E-57 (content-free messages
+ADR-538 §4a / P7 (D-538-3). ADR-835 widens it: the same device downloads a linked account's voice messages with the
+token (`getFile` and the download) and carries the audio in memory, for the one hand-over only, to the orchestrator's
+guest, which transcribes it offline; the transcript becomes the prompt. Whether this channel agrees with E-57 (content-free messages
 to persons outside the platform) is pending the owner's [E-57](../KONZEPT.md#e-57) decision (ADR-706, [KONZEPT part D](../KONZEPT.md#d-offen)).
 
 The mode routes judge the orchestrator's agent as every agent inside a platform session
@@ -302,7 +304,7 @@ Decision:
   pause rules of task 01a2421b apply as to every session of that organization. The renewal (`model.gateways`) and the
   used-up check (`model.fallback`) judge the bound session for that organization too (`hosted.org_for`).
   (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2, §3 and §10, 2026-12-08, rule
-  E-70: the hub applies this rule unchanged and chooses the organization and, among its subscriptions, the one with
+  E-71: the hub applies this rule unchanged and chooses the organization and, among its subscriptions, the one with
   the most free quota (`agent_hub.models.access`); the runner chooses nothing - `hosted.pool_org_of`, `pool_org` and
   `org_for` are removed - and only checks the ordered entry against the organizations the session may be served for
   (`agent_runner.model.hosted.served_for`). Waits and their release are the hub's as well.)

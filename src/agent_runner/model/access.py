@@ -1,6 +1,6 @@
 """The building blocks of a session's model access: the owner's credential opened, the provisioning body and what was
 provisioned (05-runner.md sections 6.1 step 3, 10.1-10.3, 2.6; 03-api.md section 7.1; ADR-010, ADR-026, ADR-052;
-KONZEPT E-70, ADR-818).
+KONZEPT E-71, ADR-818).
 
 **The hub decides** which model access a session runs on and sends it as the session's access order
 (`model.orders`). This device carries the order out (`model.ordered`: `resolve` for a start or resume, `outcome` for
@@ -23,7 +23,13 @@ What `model.ordered` and the renewal (`model.gateways`) build an ordered access 
 - `platform_body(env, org_id, key)`: the provisioning of DFX access with the organization's daily platform budget
   (`platform_budget` of `GET /v1/device/state`, plus what the hub has not counted yet);
 - `serves(env, desired, step)`: the catalog of an access kind allows the session's required model
-  (`Desired.model_required`, ADR-641 section 2) - a required model is never replaced by another one.
+  (`Desired.model_required`, ADR-641 section 2) - a required model is never replaced by another one;
+- `logs_read(env, desired)` and `anthropic(kind)`: **production logs stay with Anthropic** (ADR-775 section 3). The
+  hub leaves an access outside Anthropic (DFX access) out of its decision once the task has read production logs
+  (`agent_hub.models.access`); the runner's check of a start or resume on an ordered DFX access refuses it as well
+  when the task read them - by the hub's mark or a query on this device - or when the hub refuses its claim
+  (`model.ordered`, `loki.claims`), and an unanswered claim ends the try with `ClaimUnanswered`: the start or resume
+  is tried again (`CLAIM_UNANSWERED`), never moved outside on a guess.
 
 The result of a start or resume is a `Resolved`: the `Choice` (kind, model, model environment of 05 section 10.3) and
 the body of `PUT .../credential` (`model.provision`), which holds the secret: it is handed to the guest and dropped,
@@ -43,7 +49,8 @@ from typing import Any
 
 from agent_runner.credentials import cache
 from agent_runner.errors import RunnerError
-from agent_runner.model import limits, operator, provision, selection, uncounted
+from agent_runner.loki import reads as log_reads
+from agent_runner.model import limits, operator, policy, provision, selection, uncounted
 from agent_runner.model.selection import Choice
 from agent_runner.orgs.db import session as store_session
 from agent_runner.sessions import records
@@ -94,12 +101,46 @@ async def binding(env: Any, desired: Desired) -> tuple[str | None, str | None]:
     return desired.bound_family, desired.bound_model_id
 
 
+def anthropic(kind: str) -> bool:
+    """The access kind (or label) `kind` runs Anthropic's models: the kinds of `provision.CREDENTIAL_KINDS`
+    (`loki.access.ANTHROPIC_ACCESS`); the organization's subscriptions are reported as `subscription`."""
+    return ("subscription" if kind == OPERATOR else kind) in provision.CREDENTIAL_KINDS
+
+
+async def logs_read(env: Any, desired: Desired) -> bool:
+    """The session's task has read production logs (ADR-775 section 3): the hub marks it in the desired state
+    (`policy.logs_read`, from its record of the log queries: it survives the task's close, the wipe of a closed task
+    and a move to another device), or a `loki.query` of the task executes or succeeded on this device
+    (`loki.reads.task_read`: the mark before the hub has sent its next desired state); without a daemon context only
+    the hub's mark is known. The hub orders no access outside Anthropic for such a task; the runner's check of an
+    order reads this as well (`model.ordered`)."""
+    if policy.logs_read(env.desired, desired.task_id):
+        return True
+    if env.context is None:
+        return False
+    async with store_session(env.context.pool) as conn:
+        return await log_reads.task_read(conn, desired.task_id)
+
+
 class AccessRefused(Exception):
     """No model access for the session: `reason` is a session failure reason."""
 
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+class ClaimUnanswered(AccessRefused):
+    """The hub did not answer the claim of a start outside Anthropic (`loki.claims`, ADR-775 section 3): a start or
+    resume tries again (`CLAIM_UNANSWERED`); every other caller sees no access (`UNAVAILABLE`)."""
+
+    def __init__(self) -> None:
+        super().__init__(UNAVAILABLE)
+
+
+CLAIM_UNANSWERED = "claim_unanswered"
+"""The internal reason of a start or resume whose claim the hub did not answer: retried, never reported; the session
+fails `UNAVAILABLE` only once its attempts are used up."""
 
 
 @dataclass(frozen=True)

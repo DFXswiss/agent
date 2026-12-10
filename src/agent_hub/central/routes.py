@@ -1,0 +1,81 @@
+"""Routes of the central certificate (03-api.md section 4.16a, ADR-538 section 1; the rules live in
+`agent_hub.central.store`).
+
+- `GET /v1/platform/central` (`root`, read `platform.central`): every stored central certificate and the devices
+  whose certificate is valid now;
+- `POST /v1/platform/central` (`root`, audit `platform_central.put`): a root-signed central certificate of a platform
+  device.
+
+After a stored certificate every active platform device gets the hint `reconcile`, so it reads the flag of its desired
+state (`central`) without waiting for the next reconcile.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from typing import Annotated, Any
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+
+from agent_hub.central import store
+from agent_hub.db.pool import transaction
+from agent_hub.http.context import Context, HubContext
+from agent_hub.http.routing import HubRouter
+from agent_hub.platformkey.store import platform_devices
+from agent_hub.stream.publish import hint
+
+router = HubRouter()
+
+UUID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+SIG_PATTERN = r"^[A-Za-z0-9_-]{85}[AQgw]$"
+
+
+class Closed(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class CertBody(Closed):
+    device: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
+    seq: Annotated[StrictInt, Field(ge=0, le=2**53 - 1)]
+    v: Annotated[StrictInt, Field(ge=1, le=1)]
+
+
+class Certificate(Closed):
+    cert: CertBody
+    sig: Annotated[StrictStr, Field(pattern=SIG_PATTERN)]
+
+
+class RootRequest(Closed):
+    certificate: Certificate
+
+
+async def _run[T](context: HubContext, work: Callable[[Any], T]) -> T:
+    def run() -> T:
+        with transaction(context.pool) as connection:
+            return work(connection)
+
+    return await asyncio.to_thread(run)
+
+
+@router.get("/v1/platform/central", auth="root", right="root", read_resource="platform.central")
+async def get_root(context: Context) -> dict[str, Any]:
+    root = context.config.platform_root_key
+    return await _run(context, lambda connection: store.root_view(connection, root))
+
+
+@router.post("/v1/platform/central", auth="root", right="root")
+async def post_root(context: Context, body: RootRequest) -> dict[str, Any]:
+    now, root = context.clock(), context.config.platform_root_key
+    certificate = body.certificate.model_dump()
+
+    def work(connection: Any) -> tuple[dict[str, bool], list[UUID]]:
+        answer = store.put_certificate(connection, root=root, certificate=certificate, now=now)
+        return answer, sorted(platform_devices(connection))
+
+    answer, devices = await _run(context, work)
+    if answer["stored"]:
+        for device in devices:
+            hint(device, "reconcile")
+    return answer

@@ -1,5 +1,5 @@
 """Running sessions whose access order changed: paused, resumed and continued as the hub ordered (KOR-50, ADR-081
-sections 4 and 5; KONZEPT E-70, ADR-818 section 6).
+sections 4 and 5; KONZEPT E-71, ADR-818 section 6).
 
 `run_once(deliverer)` is the reconcile step `model_fallback` (order 57, after `billing`, on every desired state) and
 the daemon task of the same name (every `TICK_S`). Each session is handled under the deliverer's lock of that session,

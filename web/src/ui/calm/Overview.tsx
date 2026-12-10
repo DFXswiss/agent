@@ -1,0 +1,146 @@
+// The overview of a calm landing page (ADR-796: at most 1.5 screens on a desktop, 3 on a phone, at most 10 items per
+// list): up to six summary figures (label, value, an optional hint and tone), then the first rows of a list as the
+// caller renders them (`OverviewList` or a `ResponsiveTable`), then the link "Show all {n}" to the sub-page when the
+// list has more, and an optional folded line for a remainder group ("12 unused subscriptions") that opens in place or
+// leads to its own page. A list of an overview carries `data-calm-list` and its items `data-calm-item`, so a guard can
+// count them.
+import '../../core/i18n/lazy/calm';
+import type { ComponentType, ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import { formatNumber } from '../../core/i18n';
+import { useI18n } from '../i18n';
+import type { RowAttributes, RowProps } from '../lists/WindowedList';
+import { Metric } from '../screens/monitoring/parts';
+import { Disclosure } from './Disclosure';
+import { type Tone, TONE_TEXT } from './tone';
+
+/** The most items a list of a landing page shows, and the most summary figures of an overview. */
+export const OVERVIEW_LIMIT = 10;
+export const OVERVIEW_FIGURES = 6;
+
+export interface Figure {
+  /** The qualifier of the figure's test id (`<testId>.figure.<id>`). */
+  readonly id: string;
+  readonly label: string;
+  /** The value as the page shows it (numbers formatted by the caller in the UI locale). */
+  readonly value: ReactNode;
+  readonly hint?: string;
+  readonly tone?: Tone;
+}
+
+/** The remainder group: a line that leads to its own page (`to`) or opens its content in place. */
+export type Remainder =
+  | { readonly label: string; readonly to: string }
+  | { readonly label: string; readonly content: ReactNode; readonly urlKey?: string };
+
+export interface OverviewProps {
+  /** The summary figures; only the first six are shown. */
+  readonly figures?: readonly Figure[];
+  /** The first rows of the list, rendered by the caller. */
+  readonly children?: ReactNode;
+  /** The size of the whole list and the sub-page that shows it: the link appears when the list has more than `limit`. */
+  readonly total?: number;
+  readonly limit?: number;
+  readonly allTo?: string;
+  readonly remainder?: Remainder;
+  /** Prefix of the test ids: `<testId>.figures`, `.figure.<id>`, `.show-all`, `.remainder`. */
+  readonly testId?: string;
+}
+
+const LINK = 'inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline';
+
+export function Overview(props: OverviewProps) {
+  const { figures = [], total = 0, limit = OVERVIEW_LIMIT, allTo, remainder, testId = 'calm.overview' } = props;
+  const { t, locale } = useI18n();
+  return (
+    <section className="flex min-w-0 flex-col gap-3" data-testid={testId}>
+      {figures.length > 0 && (
+        <dl
+          className="grid min-w-0 grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 lg:grid-cols-6"
+          data-testid={`${testId}.figures`}
+        >
+          {figures.slice(0, OVERVIEW_FIGURES).map((figure) => (
+            <Metric key={figure.id} label={figure.label} testId={`${testId}.figure.${figure.id}`}>
+              <span
+                className={`block break-words text-xl font-semibold ${TONE_TEXT[figure.tone ?? 'neutral']}`}
+                data-tone={figure.tone ?? 'neutral'}
+              >
+                {figure.value}
+              </span>
+              {figure.hint !== undefined && <span className="block text-xs text-gray-600">{figure.hint}</span>}
+            </Metric>
+          ))}
+        </dl>
+      )}
+      {props.children}
+      {/* the ways on to the whole list and to a remainder group stand side by side where there is room: two lines of
+          links below a list of ten are longer than what they say */}
+      {((allTo !== undefined && total > limit) || (remainder !== undefined && 'to' in remainder)) && (
+        <div className="flex min-w-0 flex-wrap gap-x-6" data-testid={`${testId}.more`}>
+          {allTo !== undefined && total > limit && (
+            <Link className={LINK} to={allTo} data-testid={`${testId}.show-all`} data-total={total}>
+              {t('calm.overview.show-all', { count: formatNumber(total, locale) })}
+            </Link>
+          )}
+          {remainder !== undefined && 'to' in remainder && (
+            <Link className={LINK} to={remainder.to} data-testid={`${testId}.remainder`}>
+              {remainder.label}
+            </Link>
+          )}
+        </div>
+      )}
+      {remainder !== undefined && !('to' in remainder) && (
+        <Disclosure
+          summary={remainder.label}
+          testId={`${testId}.remainder`}
+          {...(remainder.urlKey !== undefined && { urlKey: remainder.urlKey })}
+        >
+          {remainder.content}
+        </Disclosure>
+      )}
+    </section>
+  );
+}
+
+export interface OverviewListProps<T> {
+  /** The items in their order; only the first `limit` are shown. */
+  readonly items: readonly T[];
+  readonly getKey: (item: T) => string;
+  /** One row (a component defined at module level). */
+  readonly Row: ComponentType<RowProps<T>>;
+  /** The accessible name of the list. */
+  readonly label: string;
+  readonly limit?: number;
+  readonly rowAttributes?: (item: T) => RowAttributes;
+  /** The test id of the list; its items are `<testId>.item`. */
+  readonly testId?: string;
+}
+
+/** The first rows of a list on a landing page: at most `limit` (10), never a window or "Load more" – the rest is the
+ *  sub-page's. */
+export function OverviewList<T>(props: OverviewListProps<T>) {
+  const { items, getKey, Row, label, limit = OVERVIEW_LIMIT, rowAttributes, testId = 'calm.overview.list' } = props;
+  return (
+    <ul
+      aria-label={label}
+      className="flex min-w-0 flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white"
+      data-calm-list=""
+      data-testid={testId}
+    >
+      {items.slice(0, limit).map((item) => {
+        const { className = '', ...data } = rowAttributes?.(item) ?? {};
+        return (
+          <li
+            key={getKey(item)}
+            className={`min-h-11 min-w-0 px-3 py-2 ${className}`}
+            data-calm-item=""
+            data-testid={`${testId}.item`}
+            {...data}
+          >
+            <Row item={item} />
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

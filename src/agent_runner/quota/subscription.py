@@ -21,7 +21,7 @@ owner that is due:
 - **result**: `200` with a valid document -> `parsers.windows_snapshot` -> one outbox item `quota {owner_id, windows,
   fetched_at}` (none when the document reports no window); a malformed document, another status or a transport
   error is logged (status or error type only) and polled again after the interval.
-- **no limits** (KONZEPT E-70, ADR-818 section 6): a reading marks nothing on this device and an item carries no
+- **no limits** (KONZEPT E-71, ADR-818 section 6): a reading marks nothing on this device and an item carries no
   `limited` any more - the hub derives the state of the subscription from the windows it is sent and keeps the
   limits itself (`hub.access_limit`).
 - **account** (HOT-39, ADR-081 section 8): towards a hub with `subscriptions.api >= 3` a `200` of the usage endpoint

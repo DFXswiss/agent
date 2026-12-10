@@ -1,4 +1,4 @@
-"""The access order of a session as the hub sends it (KONZEPT E-70, ADR-818 sections 5 to 7; 03-api.md section 6.1
+"""The access order of a session as the hub sends it (KONZEPT E-71, ADR-818 sections 5 to 7; 03-api.md section 6.1
 `sessions[].access`, `contracts/common.json#/$defs/access_order`).
 
 The hub decides which model access a session runs on; this device carries the order out and chooses nothing
@@ -62,8 +62,9 @@ not usable, free again, or not covering the session's model."""
 SHARED_PREFIX = "sub-"
 NOT_RELEASED, SEALED_USE, RECORD_INVALID = "not_released", "sealed_use", "record_invalid"
 TOKEN_EXPIRED, UNREADABLE, ABSENT = "token_expired", "unreadable", "missing"
-ORDER_INVALID, MODEL_NOT_SERVED = "order_invalid", "model_not_served"
-"""The reasons of `access_refused` (`contracts/outbox/objects.json#/$defs/body_access_refused`)."""
+ORDER_INVALID, MODEL_NOT_SERVED, LOGS_READ = "order_invalid", "model_not_served", "logs_read"
+"""The reasons of `access_refused` (`contracts/outbox/objects.json#/$defs/body_access_refused`); `logs_read`: an order
+of DFX access for a task that has read production logs (ADR-775 section 3, `model.ordered.outside`)."""
 STATUSES = frozenset({401, 403, 429, 402})
 MODEL_NOT_IN_PLAN = "model_not_in_plan"
 ATTRIBUTE = "model_orders"

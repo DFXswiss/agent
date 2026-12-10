@@ -1,6 +1,6 @@
 """A subscription access refused by its provider while a session uses it: the session's prompts are held until its
 gateway holds a valid access (HOT-26; ADR-092 section 5, ADR-081 section 4 point 7; 05-runner.md section 10.7;
-KONZEPT E-70, ADR-818 section 6).
+KONZEPT E-71, ADR-818 section 6).
 
 A renewal of a Claude subscription (the measuring device of ADR-092, or a token file replaced from outside) revokes the
 former access token at once. A request a session's gateway still sends with it is answered `401`

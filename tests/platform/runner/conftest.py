@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 
 from agent_cli.pg import create_database, drop_database, ensure_cluster, stop_cluster
+from agent_runner import taskkeys
 from agent_runner.contexts import offload
 from agent_runner.encoding import b64u_encode
 from agent_runner.host import Account, Host
@@ -54,6 +55,16 @@ def _no_wait_for_the_next_order(monkeypatch: pytest.MonkeyPatch) -> None:
     and with a clock that only moves when the code sleeps it would never end. A test of it sets the times itself."""
     monkeypatch.setattr(ordered, "NEXT_S", 0.0)
     monkeypatch.setattr(ordered, "POLL_S", 0.0)
+
+
+@pytest.fixture(autouse=True)
+def _task_keys(tmp_path_factory: pytest.TempPathFactory) -> Iterator[taskkeys.TaskKeys]:
+    """The task keys of the test (`agent_runner.taskkeys`, ADR-776 section 2a), in a directory of its own, as the daemon
+    installs those of its home."""
+    keys = taskkeys.TaskKeys(tmp_path_factory.mktemp("taskkeys") / "keys" / "tasks")
+    taskkeys.install(keys)
+    yield keys
+    taskkeys.install(None)
 
 
 @pytest.fixture(autouse=True)

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from psycopg_pool import PoolTimeout
 
 from agent_guest import harness as guest_harness
 from agent_guest.schema import SchemaSet
@@ -22,9 +23,12 @@ from agent_runner.crypto.log.vectors import W1, LogBuilder, pid, sig_pk
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestProtocolError, GuestRefused, GuestUnreachable
 from agent_runner.inbox.pull import inbox_for
+from agent_runner.model import access, ordered
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import store_scope_key
+from agent_runner.queries import refetch
 from agent_runner.sessions import harness, records
+from agent_runner.sessions import start as start_module
 from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.start import Starter, StartTimer
 from agent_runner.vm.lifecycle import Bond
@@ -210,6 +214,48 @@ def test_missing_names_show_unknown_and_a_refresh_failure_does_not_stop_the_star
     run(rig, body)
 
 
+def test_a_reopened_task_this_device_wiped_takes_its_title_from_the_hub(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-776 section 2 step 4: a session of a task this device wiped and that was reopened takes the task's title the
+    hub sends again (`queries.refetch.latest_name`, covered in `test_refetch.py`), only while the device keeps no
+    `task.meta` of it since; a failing hub never stops the start."""
+
+    async def body(env: Any) -> None:
+        asked: list[tuple[str, str, str, str]] = []
+        answers: list[str | Exception | None] = ["Fix the login", RuntimeError("hub"), None]
+
+        async def latest_name(_context: Any, *, org_id: str, wg_id: str, task_id: str, kind: str) -> str | None:
+            asked.append((org_id, wg_id, task_id, kind))
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        monkeypatch.setattr(refetch, "latest_name", latest_name)
+        found = await kit(env)
+        starter = Starter(found.session_env)
+        for n in (1, 2, 3):
+            assert (await starter.start(desired(n))).started
+        markdowns = [
+            value["harness"]["context_markdown"] for name, value in found.guest.calls if name == "create_session"
+        ]
+        assert "Fix the login" in markdowns[0]
+        assert all("Fix the login" not in markdown for markdown in markdowns[1:])
+        assert asked == [(ORG, WG, TASK, refetch.TITLE)] * 3
+        # a task.meta kept since (here one that does not open): the hub is not asked
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.profile_event (kind, org_id, scope_id, object_id, event_id, ts, author_sig, sealed)"
+                " VALUES ('task.meta', %s, %s, %s, %s, '2026-11-21T12:00:00.000Z', 'x', '{}')",
+                (ORG, WG, TASK, "01930006-0000-7000-8000-000000000009"),
+            )
+        assert (await starter.start(desired(4))).started
+        assert len(asked) == 3
+
+    run(rig, body)
+
+
 def test_budget_of_the_org_goes_into_the_credential(rig: Rig) -> None:
     async def body(env: Any) -> None:
         state = {"platform_budget": {"usd_per_org_day": 4.0, "spent_today_by_org": {ORG: 1.25}}}
@@ -292,6 +338,83 @@ def test_no_model_access_fails_with_model_access_unavailable(rig: Rig, options: 
         transitions = await _fails(found, "model_access_unavailable", item)
         assert transitions == [("vm_assigning", None), ("vm_ready", None), ("failed", "model_access_unavailable")]
         assert "create_session" not in found.guest.names()
+
+    run(rig, body)
+
+
+def unanswered_claims(monkeypatch: pytest.MonkeyPatch, times: int) -> list[str]:
+    """`ordered.resolve` raises `ClaimUnanswered` `times` times (the hub did not answer the claim of a start outside
+    Anthropic, ADR-775 section 3), then resolves as usual; the sessions it was asked for."""
+    real = ordered.resolve
+    asked: list[str] = []
+
+    async def resolve(env: Any, wanted: Any) -> Any:
+        asked.append(wanted.session_id)
+        if len(asked) <= times:
+            raise access.ClaimUnanswered
+        return await real(env, wanted)
+
+    monkeypatch.setattr(ordered, "resolve", resolve)
+    monkeypatch.setattr(start_module, "CLAIM_PAUSE_S", 0.0)
+    return asked
+
+
+def test_a_start_whose_claim_the_hub_did_not_answer_is_taken_up_again(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        asked = unanswered_claims(monkeypatch, start_module.CLAIM_ATTEMPTS - 1)
+        report = await Starter(found.session_env).start(desired())
+        assert report.started
+        assert len(asked) == start_module.CLAIM_ATTEMPTS
+        deferred = [line for line in found.lines if "reason=claim_unanswered" in line]
+        assert len(deferred) == start_module.CLAIM_ATTEMPTS - 1
+        assert "create_session" in found.guest.names()
+
+    run(rig, body)
+
+
+def test_a_start_whose_claim_stays_unanswered_fails_without_any_access(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        unanswered_claims(monkeypatch, start_module.CLAIM_ATTEMPTS)
+        await _fails(found, "model_access_unavailable")
+        assert "create_session" not in found.guest.names()  # nothing started outside Anthropic on a guess
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(
+    ("causes", "reason"),
+    [
+        pytest.param(["claim"] * 3 + ["pool"] * 3, "agent_start_failed", id="claims-then-store"),
+        pytest.param(["pool"] * 2 + ["claim"] * 4, "model_access_unavailable", id="store-then-claims"),
+        pytest.param(["pool", "claim", "pool", "claim", "claim", "claim"], "model_access_unavailable", id="mixed"),
+    ],
+)
+def test_the_two_retries_of_a_start_are_counted_apart(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, causes: list[str], reason: str
+) -> None:
+    """A busy store (`STORE_ATTEMPTS`) and an unanswered claim (`CLAIM_ATTEMPTS`) each keep their own limit, in
+    whatever order they come: the start ends after the last cause of the list, never later."""
+
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        left = list(causes)
+
+        async def steps(_self: Any, *_args: Any) -> None:
+            if left.pop(0) == "pool":
+                raise PoolTimeout("the store is busy")
+            raise start_module.StartFailed(access.CLAIM_UNANSWERED)
+
+        monkeypatch.setattr(Starter, "_steps", steps)
+        monkeypatch.setattr(start_module, "CLAIM_PAUSE_S", 0.0)
+        report = await Starter(found.session_env).start(desired())
+        assert (report.started, report.reason) == (False, reason)
+        assert left == []
 
     run(rig, body)
 

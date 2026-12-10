@@ -1,4 +1,4 @@
-"""The access order carried out: this device provisions exactly what the hub ordered (KONZEPT E-70, ADR-818 sections
+"""The access order carried out: this device provisions exactly what the hub ordered (KONZEPT E-71, ADR-818 sections
 5 to 7; 05-runner.md section 10.1). It checks, and never chooses.
 
 This is the only way a session of this device gets a model access:
@@ -24,7 +24,8 @@ This is the only way a session of this device gets a model access:
   * `file`: such an organization may use the operator's token files, and the file is the runner's own and readable
     (the checks of `operator.Pool.scan`);
   * `platform`: this device holds the key of the organization's DFX access; a spent platform budget refuses the
-    start with `budget_exceeded` as before;
+    start with `budget_exceeded` as before; a start or resume there is refused (`logs_read`) once the task has read
+    production logs, and claimed at the hub first while it asks for claims (`outside`, ADR-775 section 3);
   * and the catalog of the ordered access serves the session's model (a required model is never replaced).
   A failed check raises `Refused`: nothing is provisioned, the refusal is reported once (`access_refused`) and no
   other access is taken in its place. The session then takes the hub's next order, for up to `NEXT_S` - the hub
@@ -51,6 +52,7 @@ import asyncio
 from dataclasses import dataclass, replace
 from typing import Any
 
+from agent_runner.loki import claims as log_claims
 from agent_runner.model import access, hosted, limits, operator, orders, pauses, provision, selection
 from agent_runner.model.access import AccessRefused, Resolved, Stamp, Wait
 from agent_runner.model.orders import Order
@@ -126,10 +128,27 @@ async def _own(env: Any, desired: Desired, order: Order, choice: selection.Choic
     return Resolved(choice=choice, credential=body, stamp=stamp, label=kind, key=key)
 
 
+async def outside(env: Any, desired: Desired) -> None:
+    """The check of a start or resume on an access outside Anthropic (DFX access; ADR-775 section 3): `Refused` with
+    `logs_read` when the session's task has read production logs (`access.logs_read`: the hub's mark, or a query of
+    the task on this device) or when the hub refuses the claim of the start (`loki.claims`: a query on another device
+    this device has not heard of yet); `access.ClaimUnanswered` when the hub does not answer the claim - the start or
+    resume is tried again, nothing leaves Anthropic on a guess. Nothing is asked without `outside_claims`."""
+    if await access.logs_read(env, desired):
+        raise Refused(orders.LOGS_READ)
+    answer = await log_claims.claim(env.context, env.desired, desired.session_id)
+    if answer == log_claims.UNANSWERED:
+        raise access.ClaimUnanswered
+    if answer == log_claims.READ:
+        raise Refused(orders.LOGS_READ)
+
+
 async def _platform(env: Any, desired: Desired, choice: selection.Choice, *, start: bool) -> Resolved:
     key = env.platform_key(desired.org_id)
     if key is None:
         raise Refused(orders.ABSENT)
+    if start:
+        await outside(env, desired)
     body, budget = await access.platform_body(env, desired.org_id, key)
     if start and provision.budget_exhausted(budget):
         raise AccessRefused(access.BUDGET)

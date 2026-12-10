@@ -15,7 +15,7 @@ from agent_runner.sync.http import HubRefusal
 
 from ..prompts.kit import CLAUDE_ID, run
 from ..reconcile.rig import Rig
-from ..sessions.kit import deciding, desired, session_id, wire
+from ..sessions.kit import TASK, deciding, desired, session_id, wire
 from .kit import CKit, archive
 from .test_checkpoint import due_now, objects, observe
 from .test_restore import TS, checkpointed, fallback_reasons, forge, start
@@ -179,33 +179,33 @@ def test_a_damaged_cached_copy_is_read_again_from_the_hub(rig: Rig) -> None:
 
     async def body(env: Any) -> None:
         ck, object_id = await checkpointed(env)
-        good = ck.contexts.cache.read_chunk(object_id, 0)
+        good = ck.contexts.cache.read_chunk(TASK, object_id, 0)
         assert good is not None
         damaged = bytearray(good)
         damaged[20] ^= 1
-        ck.contexts.cache.write_chunk(object_id, 0, bytes(damaged))
+        ck.contexts.cache.write_chunk(TASK, object_id, 0, bytes(damaged))
         ck.pk.kit.session_env.desired = deciding({"sessions": [wire(desired(2))]})
         assert (await start(ck))["restore"]["object_id"] == object_id
         assert any("cache_unusable" in line for line in ck.lines)
-        assert ck.contexts.cache.read_chunk(object_id, 0) == good  # repaired from the hub
+        assert ck.contexts.cache.read_chunk(TASK, object_id, 0) == good  # repaired from the hub
         # damaged here and not readable at the hub either: the emergency path, the cached row stays
-        ck.contexts.cache.write_chunk(object_id, 0, bytes(damaged))
+        ck.contexts.cache.write_chunk(TASK, object_id, 0, bytes(damaged))
         ck.store.refuse["chunk"] = (404, "not_found")
         ck.pk.kit.session_env.desired = deciding({"sessions": [wire(desired(4))]})
         assert "restore" not in await start(ck, 4)
         assert await fallback_reasons(ck) == ["context_unavailable"]
         assert object_id in [obj.object_id for obj in await objects(ck)]
         del ck.store.refuse["chunk"]
-        ck.contexts.cache.write_chunk(object_id, 0, good)
+        ck.contexts.cache.write_chunk(TASK, object_id, 0, good)
         # a copy only this device holds cannot be read again: the emergency path
         sid = session_id(1)
         ck.store.refuse["put"] = (503, "unavailable")
         ck.guest.archives[sid] = archive(work={"notes.txt": b"local only"})
         assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "taken"
         sealed = next(obj for obj in await objects(ck) if obj.state == "sealed")
-        raw = bytearray(ck.contexts.cache.read_chunk(sealed.object_id, 0) or b"")
+        raw = bytearray(ck.contexts.cache.read_chunk(TASK, sealed.object_id, 0) or b"")
         raw[20] ^= 1
-        ck.contexts.cache.write_chunk(sealed.object_id, 0, bytes(raw))
+        ck.contexts.cache.write_chunk(TASK, sealed.object_id, 0, bytes(raw))
         ck.pk.kit.session_env.desired = deciding({"sessions": [wire(desired(3))]})
         assert "restore" not in await start(ck, 3)
         assert await fallback_reasons(ck) == ["context_unavailable", "context_invalid"]

@@ -45,7 +45,7 @@ A session's gateway holds the credential it was provisioned with at the start (`
   session's lock); a deleted credential withdraws the session (`model_access_unavailable`). A credential that cannot be
   used right now, or a guest that does not take it, is tried again by the next renewal, which sees no stamp. Records
   within `COOLDOWN_S` of a provisioning are stale and ignored.
-- **The hub's order** (KONZEPT E-70, ADR-818 section 6): a running session's gateway follows its access order
+- **The hub's order** (KONZEPT E-71, ADR-818 section 6): a running session's gateway follows its access order
   (`ordered_target`). A new order of the same kind is provisioned in place - another subscription of the
   organization, or the owner's own record after one - and the model stays; an order of another kind keeps the gateway
   as it is until the step `model_fallback` has suspended the session, whose resume provisions the order; an order
@@ -201,7 +201,7 @@ Target = tuple[Stamp, dict[str, Any] | None] | str
 
 
 async def ordered_target(env: SessionEnv, session: LocalSession, wanted: Any, order: orders.Order) -> Target | None:
-    """`target` of a running session by its access order (KONZEPT E-70, ADR-818 section 6), None for an order whose
+    """`target` of a running session by its access order (KONZEPT E-71, ADR-818 section 6), None for an order whose
     access is renewed by the rules of its kind (the owner's own record: only a new version is opened; DFX access: the
     key and the budget):
 

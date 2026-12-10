@@ -20,7 +20,7 @@ runner log and the metrics.
   the format check of the subscription login); a refresh token or anything else is ignored with `reason=format`.
   A file is read again only when its identity (device, inode, modification time, size) changed, so a renewed token is
   picked up at the next scan and an unchanged file costs one `open`/`fstat`.
-- **No choice** (KONZEPT E-70, ADR-818 sections 1 and 10): the hub decides which subscription a session runs on and
+- **No choice** (KONZEPT E-71, ADR-818 sections 1 and 10): the hub decides which subscription a session runs on and
   sends it as the session's access order (`model.orders`). This device ranks no entry, estimates no load, keeps no
   block, no deferral and no exhaustion of an entry and moves no session to another one: it reads the entries, checks
   the ordered one (`model.ordered.entry`) and reports what its gateway observed (`model.orders.observed`). An entry is

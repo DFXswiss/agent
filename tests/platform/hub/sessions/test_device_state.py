@@ -285,6 +285,47 @@ def test_a_session_of_a_closed_task_says_so(world: World, fleet: Fleet) -> None:
     assert "task_closed" not in found[open_session]
 
 
+def log_query(desk: Desk, task: str, session: str, outcome: str | None) -> None:
+    """One attempt of a production log query of the task in the hub's record (ADR-775), `outcome` None while it runs."""
+    now = desk.hub.clock()
+    desk.execute(
+        "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id, device_id,"
+        " logql, range_start, range_end, row_limit, direction, outcome, entries, started_at, finished_at)"
+        " VALUES (%s, 1, %s, %s, %s, %s, %s, %s, '{app=\"api\"}', %s, %s, 100, 'backward', %s, %s, %s, %s)",
+        new_id(), desk.org, desk.wg, task, session, desk.scene.writer.id, desk.scene.device.id,
+        now - timedelta(hours=1), now, outcome, None if outcome is None else 3, now, None if outcome is None else now,
+    )  # fmt: skip
+
+
+def test_a_task_that_read_production_logs_says_so_after_its_close_and_on_another_device(
+    world: World, fleet: Fleet
+) -> None:
+    """ADR-775 section 3: every session entry of a task the hub ran a log query for that answered or has not finished
+    carries `logs_read`; the record is never deleted, so the mark survives the close (the runner wipes the task's
+    local traces) and a continuation on another device. A query that ended otherwise, or one of another task, marks
+    nothing; absent means false."""
+    desk = org_desk(world)
+    task, first = desk.started()
+    _other, other_session = desk.started()
+    log_query(desk, task, first, "upstream_error")
+    found = {item["session_id"]: item for item in state(fleet, desk.scene.device)["sessions"]}
+    assert "logs_read" not in found[first]
+    log_query(desk, task, first, None)  # still running: its lines may already reach the session
+    found = {item["session_id"]: item for item in state(fleet, desk.scene.device)["sessions"]}
+    assert found[first]["logs_read"] is True
+    assert "logs_read" not in found[other_session]
+    log_query(desk, task, first, "ok")
+    # the task is closed (the runner wipes its traces), then prompted again on another device
+    desk.transition(first, "stopped")
+    desk.execute("UPDATE hub.task SET state = 'closed', closed_at = %s WHERE id = %s", desk.hub.clock(), task)
+    desk.offline(desk.scene.device)
+    desk.online(desk.scene.other_device)
+    desk.hub.clock.advance(1)
+    second = desk.prompt(desk.scene.writer, task).json()["session_id"]
+    (moved,) = state(fleet, desk.scene.other_device)["sessions"]
+    assert (moved["session_id"], moved["resume_from"], moved["logs_read"]) == (second, first, True)
+
+
 def test_a_session_of_a_test_workgroup_asks_for_a_vm_of_its_own(world: World, fleet: Fleet) -> None:
     """ADR-112: every session of a test workgroup is `vm_dedicated` - no chosen VM is named for it; absent: false."""
     desk = org_desk(world)
