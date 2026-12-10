@@ -3828,8 +3828,42 @@ ADOPTER_WRONG = (
     "onto `.github/workflows/a38-pr-event.yml` unchanged",
     "list no CI workflow there",
     "reconciles the pull request after its CI finished",
+    # Review 1 pass 4: the adoption table row and the guard guide said the same
+    "Copy [the event signal](../examples/a38-pr-event.yml) unchanged",
+    "lists only the event signal `a38 pr event`",
+    "no CI workflow and never this guard workflow",
+    "reconciles a pull request after its CI finished",
 )
 """Review 1 pass 3 (3): an adopter adapts the release pairs and lists its light workflows under `workflow_run`."""
+ADOPTER_ROW = (
+    "| `.github/workflows/a38-pr-event.yml` | Copy [the event signal](../examples/a38-pr-event.yml) and adapt its "
+    "release branch pairs to the repository's release path (trigger, job condition and first step alike). It brings"
+)
+"""Review 1 pass 4: the adoption table row of the event signal, as step 5 says."""
+GUARD_GUIDE_INSTALL = (
+    "and the guard workflow lists its name `a38 pr event` under `workflow_run`, next to the light workflows the "
+    "repository's gate dispatches after Review 1. Adapt the event signal's release branch pairs to the repository's "
+    "release path (trigger, job condition and first step alike)."
+)
+GUARD_GUIDE_TRIGGER = (
+    "The installed workflow lists the event signal `a38 pr event` and, next to it, the light workflows the "
+    "repository's gate dispatches after Review 1 (ADR-902), never a heavy suite and never this guard workflow, so the "
+    "guard runs once per real release pull request event and once per finished dispatched light run, not for every CI "
+    "run; it takes a `pull_request` run only when it ended `success`, the schedule (`17,47 * * * *`) reconciles every "
+    "other case, such as a failed release run, and comments and a manual run start the guard at once."
+)
+"""Review 1 pass 4: the guard guide's installation and trigger texts, as step 5 of docs/a38.md says."""
+
+
+def test_the_adoption_table_row_adapts_the_event_signal() -> None:
+    assert normal(ADOPTER_ROW) in _doc("docs/a38.md")
+
+
+def test_the_guard_guide_lists_the_light_workflows_and_adapts_the_signal() -> None:
+    text = _doc("docs/a38-guard.md")
+    assert normal(GUARD_GUIDE_INSTALL) in text
+    assert normal(GUARD_GUIDE_TRIGGER) in text
+    assert [wrong for wrong in ADOPTER_WRONG if wrong in text] == []
 
 
 def test_the_guard_docs_name_the_failed_pull_request_run_among_the_set_aside_runs() -> None:
