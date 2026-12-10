@@ -303,6 +303,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "session": (
             Kept((("session", "id"),), ("id",), watched=SESSION_PLACEMENT + SESSION_RELEASE + SESSION_OUTSIDE_CLAIM),
         ),
+        # the current model access order of a session, replaced by its next order (ADR-818 section 5); the history
+        # keeps every order it replaced, with `cause` and `placed_at`, which the decision log does not hold
+        "session_access": (Kept((("session", "session_id"),), ("session_id",)),),
         "wg_placement": (Kept(WG, ("wg_id",)),),
         # the production-log release of a workgroup: a switch overwrites enabled, set_by and set_at (loki/release.py)
         "logs_release": (Kept(WG, ("wg_id",)),),
@@ -459,6 +462,21 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never deleted; outcome, entries and finished_at are set once when the query ends, the attempt is also"
             " in the audit (loki.read; 0106_production_logs, loki/service.py)",
+        ),
+        "access_decision": (
+            "kept",
+            "never deleted or changed: the writer may only read and insert, every decision of the hub on the model"
+            " access of a session adds a row (20261210100509_access_decisions, models/access.py)",
+        ),
+        "access_observation": (
+            "kept",
+            "never deleted or changed: the writer may only read and insert, every fact a runner reports about a model"
+            " access adds a row (20261210100510_access_limits, models/limits.py)",
+        ),
+        "access_limit": (
+            "kept",
+            "never deleted; ended_at is set once by a newer fact (a reading, a new login), a new limit adds a row"
+            " (20261210100510_access_limits, models/limits.py)",
         ),
     }
 )

@@ -12,7 +12,7 @@ from agent_runner.prompts.speaker import PREFIX
 from agent_runner.sessions.start import Starter
 
 from ..reconcile.rig import Rig
-from ..sessions.kit import OWNER, TASK, WG, desired, session_id
+from ..sessions.kit import OWNER, TASK, WG, deciding, desired, session_id
 from .kit import add_prompt, pull, run, setup
 
 AT = "2026-11-21T12:00:02.000Z"
@@ -20,6 +20,7 @@ AT = "2026-11-21T12:00:02.000Z"
 
 def routed(sid: str, *pairs: tuple[int, str], delivered: dict[str, list[str]] | None = None) -> dict[str, Any]:
     return {
+        **deciding(),
         "sessions": [],
         "pending_prompts": [
             {"task_id": TASK, "session_id": sid, "scope_id": WG, "scope_seq": seq, "event_id": event_id}

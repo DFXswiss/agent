@@ -1,13 +1,15 @@
-"""U-RUN-model (HOT-26; ADR-092 section 5, ADR-081 section 4): a session survives the renewal of its subscription.
+"""U-RUN-model (HOT-26; ADR-092 section 5, ADR-081 section 4; KONZEPT E-73, ADR-818 section 6): a session survives the
+renewal of its subscription.
 
 A renewal revokes the former access token at once. The upstream double below does what the provider does: a renewal
 makes the former token invalid in the middle of a turn, so the turn's next request is refused (`401`) and the turn
 ends with the error. The runner holds the session's prompts from that `usage` record on, waits until its turn ended
-and a valid access is there (the renewed file or record of the same subscription, else another usable file of the
-operator's pool), and continues the session with the renewal sentence - no person writes anything; towards a current
-hub the audit `session.model_switched` with the cause `renewed` gives the task its quiet line. After a few
-continuations without a successful answer, without a valid access in time, or when the session ended, the error stays
-visible as before and the prompts are delivered.
+and its gateway holds a valid access - the renewed file or record of the ordered subscription, or the entry a new
+order of the hub names; never another one this device picked -, and continues the session with the renewal sentence:
+no person writes anything. The audit `session.model_switched` of it is the hub's, this device writes none. After a
+few continuations without a successful answer, without a valid access in time, or when the session ended, the error
+stays visible as before and the prompts are delivered. A model the subscription does not cover takes the same way:
+the session waits for the hub's next order and never changes its model.
 
 Real session starts, the real journal handlers and the reconcile step `model_fallback` against the fake guest over
 the credential hub and a real store."""
@@ -27,21 +29,24 @@ import pytest
 from agent_runner.billing import pause as credit
 from agent_runner.credentials import cache, subscriptions
 from agent_runner.guestlink.errors import GuestUnreachable
-from agent_runner.model import access, fallback, gateways, operator, pauses, policy, retry, revocation
+from agent_runner.model import access, fallback, gateways, operator, orders, pauses, retry, revocation
 from agent_runner.model.operator import Entry, Use
+from agent_runner.model.orders import Order
 from agent_runner.quota import renewal
+from agent_runner.sessions.records import time_text
 from agent_runner.vm import records as vm_records
 
 from ..credentials.continued import continued_audits, continued_request, set_turn
 from ..credentials.kit import BOB
 from ..sessions.kit import desired, session_id
-from .fallback_kit import FKit, entry, fallback_kit, state
-from .kit import ALICE, TOKEN, api_key_body, model_env, store_record, subscription_body
+from .fallback_kit import AT, HOUR, FKit, fallback_kit, listed, on_file, order, state
+from .kit import ALICE, OPUS, TOKEN, api_key_body, model_env, store_record, subscription_body
 from .test_operator import pool_dir, put, token
 
 NEW = token(9)
 """The access token a renewal hands out."""
 Body = Callable[[FKit], Awaitable[None]]
+NOT_IN_PLAN = revocation.MODEL_NOT_IN_PLAN
 
 
 class Upstream:
@@ -58,12 +63,6 @@ class Upstream:
         return 200 if held in self.valid else 401
 
 
-def current(state_: dict[str, Any] | None = None) -> dict[str, Any]:
-    """A desired state of a hub with `model_fallback.api` 2 (HOT-26)."""
-    found = state_ or state(entry(1))
-    return {**found, "model_fallback": {"api": 2}}
-
-
 def run(dsn: str, tmp_path: Path | None, body: Body, **options: Any) -> None:
     async def main() -> None:
         async with model_env(dsn) as env:
@@ -75,7 +74,17 @@ def run(dsn: str, tmp_path: Path | None, body: Body, **options: Any) -> None:
     asyncio.run(main())
 
 
+def first_order(found: FKit) -> Order:
+    """What the hub of these suites orders for a new session: the operator's file `a` where the kit has the pool,
+    else the owner's own subscription."""
+    directory = found.pool.directory
+    pooled = directory is not None and (directory / "a.token").exists()
+    return orders.parse(on_file("a")) if pooled else Order(1, "subscription", "own")
+
+
 async def running(found: FKit, n: int = 1, state_: str = "working", **overrides: Any) -> str:
+    if "model_access_pref" not in overrides:
+        overrides.setdefault("access", first_order(found))
     assert (await found.start(n, **overrides)).started, found.log()
     await found.state(session_id(n), state_)
     return session_id(n)
@@ -130,16 +139,11 @@ def test_the_renewal_of_the_operator_file_in_the_middle_of_a_turn(store_dsn: str
         assert f"runner.model model_continued session_id={sid} from=operator to=operator cause=renewed" in found.log()
         assert not held(found, sid)
         assert not await deferred(found, sid)  # the waiting prompts follow the sentence
-        [audit] = await audits(found)
-        assert audit["detail"] == {
-            "from_access": "operator",
-            "to_access": "operator",
-            "from_model": audit["detail"]["to_model"],
-            "to_model": (await found.stored(sid)).model_id,
-            "cause": "renewed",
-            "until": None,
-        }
-        await found.env.sync.pusher.drain()  # the contract-checking hub takes the audit row
+        # the refusal went to the hub as a fact; the row `renewed` of the task is the hub's, this device writes none
+        assert [(item["seq"], item["status"]) for item in await found.kit.of_kind("access_observation")] == [(1, "401")]
+        assert await audits(found) == []
+        assert await found.limits() == 0
+        await found.env.sync.pusher.drain()  # the contract-checking hub takes the observation
         await found.state(sid, "working")
         assert await request(found, upstream, sid) == 200  # the turn goes on with the new token
         assert revocation.revocations(found.context).tries == {}
@@ -148,7 +152,7 @@ def test_the_renewal_of_the_operator_file_in_the_middle_of_a_turn(store_dsn: str
         for secret in (token(1), NEW):
             assert secret not in found.log()
 
-    run(store_dsn, tmp_path, body, own=False, desired_state=current())
+    run(store_dsn, tmp_path, body, own=False)
 
 
 def test_a_new_token_that_arrived_before_the_refusal_continues_at_once(store_dsn: str, tmp_path: Path) -> None:
@@ -170,25 +174,114 @@ def test_a_new_token_that_arrived_before_the_refusal_continues_at_once(store_dsn
         found.wall.now += retry.BACKOFF_S[0]
         await retry.run_once(found.deliverer)
         assert found.guest.texts() == [fallback.RENEWED]
-        assert await audits(found) == []  # an older hub: no audit row
+        assert await audits(found) == []
 
     run(store_dsn, tmp_path, body, own=False)
 
 
-def test_a_refused_file_that_is_not_renewed_moves_the_session_to_another_file(store_dsn: str, tmp_path: Path) -> None:
+def test_a_refused_file_that_is_not_renewed_keeps_the_session_until_the_hub_orders_another_file(
+    store_dsn: str, tmp_path: Path
+) -> None:
     async def body(found: FKit) -> None:
         sid = await running(found)
         upstream = Upstream(token(2))  # the file `a` was revoked from outside and never replaced
-        found.clock.now += operator.GRACE_S + 1
         assert await request(found, upstream, sid) == 401
         await found.state(sid, "idle")
+        # the file `b` would work, but this device moves no session by itself: it waits for the hub
+        await fallback.run_once(found.deliverer)
+        assert found.pool.bindings == {sid: "a"}
+        assert found.guest.texts() == []
+        assert held(found, sid)
+        # the hub learned the refusal and orders the other file: provisioned in place, then continued
+        found.set_desired(state(listed(1, on_file("b", 2))))
         await fallback.run_once(found.deliverer)
         assert found.pool.bindings == {sid: "b"}
         assert held_token(found, sid) == token(2)
         assert found.guest.texts() == [fallback.RENEWED]
+        assert not held(found, sid)
         assert await request(found, upstream, sid) == 200
 
-    run(store_dsn, tmp_path, body, own=False, desired_state=current())
+    run(store_dsn, tmp_path, body, own=False)
+
+
+def refuse_model(found: FKit, sid: str, model: str = OPUS) -> None:
+    """The provider answers that the subscription does not cover `model` ("usage credits are required")."""
+    found.emit(429, sid, model=model, refusal=NOT_IN_PLAN)
+
+
+def test_a_model_the_subscription_does_not_cover_waits_for_the_order_of_the_hub(store_dsn: str, tmp_path: Path) -> None:
+    """HOT-26, ADR-081 section 4 point 8 and ADR-818 section 6: the session keeps its model and its prompts wait; the
+    hub learns the refusal and decides. Another subscription of the organization takes the session in place; a wait
+    or another access kind is carried out like any order; this device picks nothing and remembers no access as not
+    covering a model."""
+
+    async def body(found: FKit) -> None:
+        context = found.context
+        sid = await running(found, state_="idle")
+        refuse_model(found, sid)
+        refuse_model(found, sid)  # a repeated refusal of the same model keeps the first note
+        await found.consume()
+        noted = revocation.revocations(context).refused[sid]
+        assert (noted.model, noted.label) == (OPUS, "operator")
+        assert held(found, sid)
+        assert f"model_refused session_id={sid} access=operator model={OPUS}" in found.log()
+        sent = await found.kit.of_kind("access_observation")
+        assert [(item["status"], item["model"]) for item in sent] == [(NOT_IN_PLAN, OPUS)] * 2
+        # nothing is marked and nothing is picked: the file `b` is there and the session stays on `a`
+        await fallback.run_once(found.deliverer)
+        assert (found.pool.bindings, found.guest.texts(), held(found, sid)) == ({sid: "a"}, [], True)
+        assert await found.limits() == 0
+        # the hub orders the other file: provisioned in place, and the session is told
+        found.set_desired(state(listed(1, on_file("b", 2))))
+        await fallback.run_once(found.deliverer)
+        assert found.pool.bindings == {sid: "b"}
+        assert found.guest.texts() == [fallback.MODEL_SERVED.format(model=OPUS)]
+        assert not held(found, sid)
+        assert await audits(found) == []
+        # refused there as well, and the hub answers with a wait: the refusal is settled and the wait carried out
+        await found.state(sid, "idle")
+        refuse_model(found, sid)
+        await found.consume()
+        until = AT + HOUR
+        waiting = {**on_file("b", 3), "wait": {"until": time_text(until), "dfx_choice": False}}
+        found.set_desired(state(listed(1, waiting)))
+        await fallback.run_once(found.deliverer)
+        assert sid not in revocation.revocations(context).refused
+        assert f"access_renewal_given_up session_id={sid} reason=ordered" in found.log()
+        pause = await found.pause_row(sid)
+        assert pause is not None
+        assert (pause.kind, pause.until) == (pauses.WAIT, pauses.stamp(until))
+
+    run(store_dsn, tmp_path, body, own=False)
+
+
+def test_a_refused_model_without_an_order_in_time_is_given_up(store_dsn: str, tmp_path: Path) -> None:
+    async def body(found: FKit) -> None:
+        # a session that was suspended meanwhile (idle rule): its next prompt resumes it on its order
+        other = await running(found, 2, state_="idle")
+        refuse_model(found, other)
+        await found.consume()
+        await found.state(other, "suspended")
+        await fallback.run_once(found.deliverer)
+        assert f"access_renewal_given_up session_id={other} reason=suspended" in found.log()
+        # no order within the time: the error stays visible and the prompts are delivered
+        third = await running(found, 3, state_="working")
+        refuse_model(found, third)
+        await found.consume()
+        await fallback.run_once(found.deliverer)  # its turn still runs
+        assert held(found, third)
+        found.clock.now += revocation.WAIT_S
+        await fallback.run_once(found.deliverer)
+        assert f"access_renewal_given_up session_id={third} reason=no_access" in found.log()
+        assert not held(found, third)
+        # a refusal of another model than the session runs on is reported, and the session goes on
+        fourth = await running(found, 4, model_id_pref=OPUS)
+        refuse_model(found, fourth, model="claude-fable-5-2")
+        await found.consume()
+        assert not held(found, fourth)
+        assert (await found.kit.of_kind("access_observation"))[-1]["model"] == "claude-fable-5-2"
+
+    run(store_dsn, tmp_path, body, own=False)
 
 
 def test_the_renewed_record_of_the_own_subscription(store_dsn: str) -> None:
@@ -206,10 +299,10 @@ def test_the_renewed_record_of_the_own_subscription(store_dsn: str) -> None:
         await fallback.run_once(found.deliverer)
         assert held_token(found, sid) == NEW
         assert found.guest.texts() == [fallback.RENEWED]
-        [audit] = await audits(found)
-        assert (audit["detail"]["from_access"], audit["detail"]["to_access"]) == ("subscription", "subscription")
+        assert f"model_continued session_id={sid} from=subscription to=subscription cause=renewed" in found.log()
+        assert await audits(found) == []  # the hub writes the row `renewed` when the record is stored
 
-    run(store_dsn, None, body, desired_state=current())
+    run(store_dsn, None, body)
 
 
 @pytest.mark.parametrize("actor", [BOB, None])
@@ -226,9 +319,9 @@ def test_the_renewal_keeps_the_person_of_the_interrupted_turn(
         sid = await running(found)
         await set_turn(found.env.pool, sid, actor)
         upstream = Upstream(token(2))  # the file `a` was revoked and never replaced
-        found.clock.now += operator.GRACE_S + 1
         assert await request(found, upstream, sid) == 401
         await found.state(sid, "idle")  # the turn ended with the error; `idle` closes it, the person stays
+        found.set_desired(state(listed(1, on_file("b", 2))))  # the hub orders the file that works
         await fallback.run_once(found.deliverer)
         assert found.guest.texts() == [fallback.RENEWED]
         assert found.guest.speakers() == [fallback.LINE]
@@ -241,9 +334,9 @@ def test_the_renewal_keeps_the_person_of_the_interrupted_turn(
             {"cause": "model", "continuation_id": prompt_id, "triggered_by": actor}
         ]
         assert f"cause=renewed acting={actor or '-'}" in found.log()
-        await found.env.sync.pusher.drain()  # the contract-checking hub takes both audit rows
+        await found.env.sync.pusher.drain()  # the contract-checking hub takes the audit row
 
-    run(store_dsn, tmp_path, body, own=False, desired_state=current())
+    run(store_dsn, tmp_path, body, own=False)
 
 
 def test_without_a_valid_access_in_time_the_error_stays(store_dsn: str) -> None:
@@ -309,17 +402,18 @@ def test_what_is_not_marked(store_dsn: str) -> None:
         parent = await running(found)
         child = await running(found, 2, depth=1, parent_session_id=parent)
         found.emit(401, child)  # a subagent's one turn ends with the error, like before
-        found.emit(429, parent)  # another refusal: the quota flow
+        found.emit(429, parent)  # another answer: a fact for the hub, no refusal of the token
+        refuse_model(found, child)
         await found.consume()
         assert revocation.revocations(found.context).refused == {}
         env = SimpleNamespace(context=None)
-        own = revocation.Seen(401, None, "subscription", "own:" + ALICE)
+        own = revocation.Seen(401, None, "subscription")
         revocation.observe(env, await found.stored(parent), own)
         context = SimpleNamespace()
         env = SimpleNamespace(context=context)
         session = await found.stored(parent)
         for status in (None, True, "401"):
-            revocation.observe(env, session, revocation.Seen(status, None, "subscription", "own:" + ALICE))
+            revocation.observe(env, session, revocation.Seen(status, None, "subscription"))
         assert revocation.revocations(context).refused == {}
 
     run(store_dsn, None, body)
@@ -411,22 +505,15 @@ def test_credit_first(store_dsn: str) -> None:
         await found.consume()
         revocation.provisioned(found.context, sid, found.clock())
         exhausted = {"api": 1, "active": True, "orgs": {desired().org_id: {"exhausted": True}}}
-        found.set_desired(state(entry(1), billing=exhausted))
+        found.set_desired(state(listed(1, order()), billing=exhausted))
         await fallback.run_once(found.deliverer)
         assert found.guest.texts() == []
         assert held(found, sid)
-        found.set_desired(state(entry(1)))
+        found.set_desired(state(listed(1, order())))
         await fallback.run_once(found.deliverer)
         assert found.guest.texts() == [fallback.RENEWED]
 
     run(store_dsn, None, body)
-
-
-def test_the_hub_interface_version() -> None:
-    assert not policy.renewed_api(state(entry(1)))
-    assert policy.renewed_api(current())
-    assert policy.api(current())
-    assert not policy.renewed_api(None)
 
 
 # -- hand-over of a renewal on this device (ADR-092 section 5) ------------------------------------------------------
@@ -440,7 +527,6 @@ def test_a_renewal_on_this_device_reaches_the_bound_sessions_first(store_dsn: st
         sid = await running(found, state_="idle")
         other = await running(found, 2, state_="idle")
         pool = found.pool
-        operator.attach(found.context, pool)
         setattr(found.context, operator.ATTRIBUTE, pool)
 
         async def kept(_context: Any, _pool: Any) -> None:

@@ -6,6 +6,7 @@ platform-log refresh without a restart; an entry of the log wins over the enviro
 remains for the move only, and `OPERATOR_SUBSCRIPTION_DIR` alone is a valid configuration. Points 2 and 7 below read
 accordingly.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the token files are replaced by further subscriptions of the operator with `use: pool`.
+Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): §4 and §6 - the hub selects the access and the file and holds the refusals; the runner carries its order out.
 
 - [KONZEPT](../KONZEPT.md): §4
 - Deviates from DESIGN.md: no
@@ -45,7 +46,9 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
    sees no difference at all. No usable file: the start ends with `model_access_unavailable` as before (or falls
    through to `platform` with `auto`). Exception (ADR-320, change of 2026-12-04): the main session of a user's hosted
    orchestrator in the user's private organization takes the pool of the first organization of that user the pool
-   serves, and only the pool (`agent_runner.model.hosted`).
+   serves, and only the pool (`agent_runner.model.hosted`). (Amended by
+   [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §1 and §2, 2026-12-08: the hub makes this
+   selection, with the same order; the runner contains no selection.)
 5. **Bound to the file, not to the value.** A session is bound to one file (table `runner.operator_binding`, file name
    only, kept across daemon restarts because the guest and its gateway keep running). The gateway lives in the guest
    VM and cannot read a host file, so "the gateway reads the current content for every upstream request" is realized
@@ -54,7 +57,9 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
    nothing and is not read). A token replaced in the file therefore reaches the gateway within about 2 s, long before
    the old access token expires; a session never ends because its token was renewed. The 30 s reconcile step `model`
    renews them as well.
-6. **Choice and refusals.** A new binding takes the usable file with the fewest bound sessions, then the one unused the
+6. **Choice and refusals.** (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §3, §4 and
+   §6, 2026-12-08: the hub chooses - the most free quota first - and applies the rules of the refusals below from the
+   facts the runner reports; the values stay.) A new binding takes the usable file with the fewest bound sessions, then the one unused the
    longest (last binding or last answered request), then by name. The runner learns the upstream status of each request
    from the gateway's `usage` journal record:
    - `401`/`403` for the content the session was provisioned with blocks the file until it changes (a refusal of a

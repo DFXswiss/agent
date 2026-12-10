@@ -25,7 +25,7 @@ from agent_runner.sessions.stop import stop_session
 from agent_runner.vm import records as vm_records
 
 from ..reconcile.rig import Rig, standard_world
-from .kit import KEY, ORG, TASK, WG, WG_OTHER, FakeVms, Kit, desired, kit, session_id, wire
+from .kit import KEY, ORG, TASK, WG, WG_OTHER, FakeVms, Kit, deciding, desired, kit, session_id, wire
 
 AT = "2026-11-21T12:00:05.000Z"
 
@@ -629,7 +629,12 @@ def test_reconcile_step_takes_the_desired_sessions_of_the_hub(rig: Rig) -> None:
         env.context.session_service = svc
         base = env.hub.active_state
         budget = {"usd_per_org_day": 2.0, "spent_today_by_org": {}}
-        env.hub.active_state = lambda: {**base(), "sessions": [wire(desired())], "platform_budget": budget}
+        env.hub.active_state = lambda: {
+            **base(),
+            **deciding(),
+            "sessions": [wire(desired())],
+            "platform_budget": budget,
+        }
         steps = [step for step in registry.reconcile_steps() if step.order <= 50]
         assert [step.name for step in steps][-1] == "sessions"
         run_ = await Engine(env.context, steps).run_once()

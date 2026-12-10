@@ -312,6 +312,11 @@ Decision:
   with `model_quota_exhausted` only while every entry is used up, continued by itself at the earliest release; the
   pause rules of task 01a2421b apply as to every session of that organization. The renewal (`model.gateways`) and the
   used-up check (`model.fallback`) judge the bound session for that organization too (`hosted.org_for`).
+  (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2, §3 and §10, 2026-12-08, rule
+  E-73: the hub applies this rule unchanged and chooses the organization and, among its subscriptions, the one with
+  the most free quota (`agent_hub.models.access`); the runner chooses nothing - `hosted.pool_org_of`, `pool_org` and
+  `org_for` are removed - and only checks the ordered entry against the organizations the session may be served for
+  (`agent_runner.model.hosted.served_for`). Waits and their release are the hub's as well.)
 - **Billing** stays the task's (KOR-31): the usage is booked on the private organization (its origin is the pool,
   `operator`) and the private organization's credit rules hold the session as for every session of a platform device;
   the pool organization's grant decides only which subscriptions may serve the owner - as for the owner's own sessions

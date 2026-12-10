@@ -1,9 +1,11 @@
-"""U-RUN-model: model access of a session start over real credential records (05-runner.md sections 6.1 step 3,
-10.1-10.3, 2.6; 03-api.md sections 6.1 and 7.1; ADR-010, ADR-026).
+"""U-RUN-model: the model access of a session start over real credential records (05-runner.md sections 6.1 step 3,
+10.1-10.3, 2.6; 03-api.md sections 6.1 and 7.1; ADR-010, ADR-026; KONZEPT E-73, ADR-818 section 5).
 
-The session start of RUN-04 (`Starter`) runs against the fake guest; the owner's records come from the credential hub
-of RUN-09, are verified and decrypted by the real cache. Every provisioning body is checked against
-`contracts/guest/session-credential.request.json`.
+The hub decides the access; the session start of RUN-04 (`Starter`) provisions exactly what the session's order
+names, against the fake guest. The owner's records come from the credential hub of RUN-09 and are verified and
+decrypted by the real cache. Every provisioning body is checked against
+`contracts/guest/session-credential.request.json`. An ordered access this device cannot provide is refused and
+reported; nothing else is taken in its place, whatever credentials the owner has.
 """
 
 from __future__ import annotations
@@ -16,13 +18,15 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
-from agent_runner.model import access
-from agent_runner.model.access import AccessRefused, Stamp, provisions, resolve
+from agent_runner.credentials import cache
+from agent_runner.model import access, ordered, orders
+from agent_runner.model.access import AccessRefused, Stamp, provisions
+from agent_runner.model.orders import Order
 from agent_runner.model.selection import BUILTIN
 from agent_runner.sessions.start import Starter
 
 from ..credentials.kit import make_record
-from ..sessions.kit import desired, session_id
+from ..sessions.kit import PLATFORM, deciding, desired, session_id
 from .kit import (
     ANTHROPIC,
     API_KEY,
@@ -44,6 +48,8 @@ REPO = Path(__file__).resolve().parents[4]
 SCHEMAS = SchemaSet(REPO / "contracts")
 CREDENTIAL = "guest/session-credential.request.json"
 Body = Callable[[Env], Awaitable[None]]
+OWN = Order(1, "subscription", "own")
+API = Order(1, "api_key", "own")
 
 
 def run(dsn: str, body: Body, **kwargs: Any) -> None:
@@ -63,26 +69,24 @@ def transition_access(found: Kit, transitions: list[dict[str, Any]]) -> list[tup
 
 
 @pytest.mark.parametrize(
-    ("records", "device", "preference", "want", "header", "value"),
+    ("records", "device", "order", "want", "header", "value"),
     [
-        # auto: subscription before API key before platform
-        (("subscription", "api_key"), "platform", "auto", "subscription", "authorization", f"Bearer {TOKEN}"),
-        (("api_key",), "platform", "auto", "api_key", "x-api-key", API_KEY),
-        ((), "platform", "auto", "platform", "authorization", f"Bearer {KEY}"),
-        # own hardware (org device) with the owner's API key (E2E-36)
-        (("api_key",), "org", "auto", "api_key", "x-api-key", API_KEY),
-        (("subscription",), "org", "subscription", "subscription", "authorization", f"Bearer {TOKEN}"),
-        # an explicit preference takes its kind even when an earlier one would be available
-        (("subscription", "api_key"), "platform", "api_key", "api_key", "x-api-key", API_KEY),
-        (("subscription",), "platform", "platform", "platform", "authorization", f"Bearer {KEY}"),
+        # the order names the kind; what else the owner has does not matter
+        (("subscription", "api_key"), "platform", OWN, "subscription", "authorization", f"Bearer {TOKEN}"),
+        (("subscription", "api_key"), "platform", API, "api_key", "x-api-key", API_KEY),
+        (("subscription", "api_key"), "platform", PLATFORM, "platform", "authorization", f"Bearer {KEY}"),
+        ((), "platform", PLATFORM, "platform", "authorization", f"Bearer {KEY}"),
+        # own hardware (org device) with the owner's API key or subscription (E2E-36)
+        (("api_key",), "org", API, "api_key", "x-api-key", API_KEY),
+        (("subscription",), "org", OWN, "subscription", "authorization", f"Bearer {TOKEN}"),
     ],
 )
-def test_the_start_provisions_the_chosen_kind(
+def test_the_start_provisions_the_ordered_kind(
     store_dsn: str,
     *,
     records: tuple[str, ...],
     device: str,
-    preference: str,
+    order: Order,
     want: str,
     header: str,
     value: str,
@@ -93,7 +97,7 @@ def test_the_start_provisions_the_chosen_kind(
         if "api_key" in records:
             store_record(env, "anthropic_api_key", api_key_body())
         found = await model_kit(env, device_kind=device)
-        report = await start(found, model_access_pref=preference)
+        report = await start(found, access=order)
         assert report.started, found.lines
         [(sid, credential)] = credentials(found)
         assert sid == session_id()
@@ -115,22 +119,25 @@ def test_the_start_provisions_the_chosen_kind(
         stamp = provisions(env.context).stamps[session_id()]
         assert stamp.access == want
         assert (stamp.version is None) == (want == "platform")
+        assert orders.memory(env.context).held == {session_id(): 1}
+        assert await found.of_kind("access_refused") == []
 
     run(store_dsn, body)
 
 
 @pytest.mark.parametrize(
-    ("records", "device", "preference"),
+    ("records", "device", "order", "reason", "refused"),
     [
-        ((), "org", "auto"),  # own hardware without credentials: no platform key on org devices (E2E-36)
-        ((), "platform", "subscription"),  # explicit preference without its credential: no silent fallback
-        (("subscription",), "platform", "api_key"),
-        (("api_key",), "org", "platform"),
-        ((), "platform", "bogus"),
+        # the ordered access is not on this device: refused and reported, no other access in its place
+        (("api_key",), "platform", OWN, "model_access_unavailable", "missing"),
+        (("subscription",), "platform", API, "model_access_unavailable", "missing"),
+        (("api_key",), "org", PLATFORM, "model_access_unavailable", "missing"),  # no platform key on an org device
+        # without an order no access at all, also with every credential at hand (ADR-818 section 7)
+        (("subscription", "api_key"), "platform", None, "access_order_missing", None),
     ],
 )
-def test_unavailable_access_fails_the_start(
-    store_dsn: str, records: tuple[str, ...], device: str, preference: str
+def test_an_access_this_device_cannot_provide_fails_the_start_and_nothing_takes_its_place(
+    store_dsn: str, *, records: tuple[str, ...], device: str, order: Order | None, reason: str, refused: str | None
 ) -> None:
     async def body(env: Env) -> None:
         if "subscription" in records:
@@ -138,10 +145,12 @@ def test_unavailable_access_fails_the_start(
         if "api_key" in records:
             store_record(env, "anthropic_api_key", api_key_body())
         found = await model_kit(env, device_kind=device)
-        report = await start(found, model_access_pref=preference)
-        assert (report.started, report.reason) == (False, "model_access_unavailable")
+        report = await start(found, access=order)
+        assert (report.started, report.reason) == (False, reason)
         assert credentials(found) == []
-        assert (await found.transitions())[-1] == ("failed", "model_access_unavailable")
+        assert (await found.transitions())[-1] == ("failed", reason)
+        expected = [] if refused is None else [{"session_id": session_id(), "seq": 1, "reason": refused}]
+        assert await found.of_kind("access_refused") == expected
 
     run(store_dsn, body)
 
@@ -150,49 +159,58 @@ def test_the_owner_model_is_used_when_the_catalog_allows_it(store_dsn: str) -> N
     async def body(env: Env) -> None:
         store_record(env, "claude_subscription", subscription_body())
         found = await model_kit(env)
-        assert (await start(found, 1, model_id_pref=OPUS)).started
-        assert (await start(found, 2, model_id_pref=FLASH)).started  # not allowed for a subscription
+        assert (await start(found, 1, access=OWN, model_id_pref=OPUS)).started
+        assert (await start(found, 2, access=OWN, model_id_pref=FLASH)).started  # not allowed for a subscription
         creates = [v["model"] for name, v in found.guest.calls if name == "create_session"]
         assert [(m["access"], m["model_id"]) for m in creates] == [("subscription", OPUS), ("subscription", None)]
+        # a required model is never replaced: the ordered access does not serve it, so the order is refused
+        report = await start(found, 3, access=OWN, model_id_pref=FLASH, model_required=True)
+        assert (report.started, report.reason) == (False, "model_access_unavailable")
+        assert await found.of_kind("access_refused") == [
+            {"session_id": session_id(3), "seq": 1, "reason": "model_not_served"}
+        ]
 
     run(store_dsn, body)
 
 
-def test_a_record_this_device_cannot_use_makes_the_kind_unavailable(store_dsn: str) -> None:
+def test_a_record_this_device_cannot_use_refuses_the_order(store_dsn: str) -> None:
     async def body(env: Env) -> None:
         # a body without a usable secret; then a record of a CK epoch the device does not hold
         store_record(env, "claude_subscription", {"token": "two words", "email": None, "kind": "setup_token"})
         found = await model_kit(env)
-        report = await start(found, 1, model_access_pref="subscription")
+        report = await start(found, 1, access=OWN)
         assert report.reason == "model_access_unavailable"
         assert "credential_unusable owner=" in "\n".join(found.lines)
         assert "kind=claude_subscription reason=body" in "\n".join(found.lines)
         env.hub.records[(desired().owner_id, "anthropic_api_key")] = make_record(
             api_key_body(), kind="anthropic_api_key", epoch=2
         )
-        report = await start(found, 2, model_access_pref="api_key")
+        report = await start(found, 2, access=API)
         assert report.reason == "model_access_unavailable"
         assert "kind=anthropic_api_key reason=key_missing" in "\n".join(found.lines)
+        assert [item["reason"] for item in await found.of_kind("access_refused")] == ["unreadable", "unreadable"]
+        # a further subscription's body under the owner's own kind is no own subscription at all: missing
+        # (and nothing is logged as unusable for it)
+        store_record(env, "claude_subscription", {**subscription_body(), "use": {"pool": False, "orgs": []}}, version=2)
+        await cache.refresh_owner(env.context, desired().owner_id)
+        unusable = "\n".join(found.lines).count("credential_unusable")
+        assert await access.owner_status(found.session_env, desired().owner_id, "claude_subscription") == access.MISSING
+        assert "\n".join(found.lines).count("credential_unusable") == unusable
 
     run(store_dsn, body)
 
 
-def test_a_hub_failure_while_fetching_makes_the_kind_unavailable_and_never_falls_back_silently(store_dsn: str) -> None:
-    """ADR-081 section 1: the hub answered something else than "missing", so the owner belongs to `own`; a DFX access
-    only with the owner's setting (or the task's consent)."""
-
+def test_a_hub_failure_while_fetching_refuses_the_order_and_never_falls_back_silently(store_dsn: str) -> None:
     async def body(env: Env) -> None:
         env.hub.get_refusals.append((503, {"error": "unavailable"}))
         found = await model_kit(env)
-        report = await start(found)  # auto: subscription fetch fails, no API key, platform barred
+        report = await start(found, access=OWN)  # the fetch of the ordered record fails; the platform key is there
         assert (report.started, report.reason) == (False, "model_access_unavailable")
         assert "credential_fetch_failed" in "\n".join(found.lines)
         assert "error=HubRefusal" in "\n".join(found.lines)
-        env.hub.get_refusals.append((503, {"error": "unavailable"}))
-        entry = {"session_id": session_id(2), "fallback": {"own_to_dfx": True, "operator_to_platform": True}}
-        found.session_env.desired = {"sessions": [entry]}
-        assert (await start(found, 2)).started
-        assert credentials(found)[0][1]["access"] == "platform"
+        assert credentials(found) == []
+        assert await found.of_kind("access_refused") == [{"session_id": session_id(), "seq": 1, "reason": "unreadable"}]
+        assert await access.owner_secret(found.session_env, desired().owner_id, "claude_subscription") is None
 
     run(store_dsn, body)
 
@@ -208,32 +226,36 @@ def test_a_spent_platform_budget_refuses_new_platform_sessions(store_dsn: str) -
         assert credentials(found) == []
         # the owner's own access is not limited by the platform budget
         store_record(env, "anthropic_api_key", api_key_body())
-        assert (await start(found, 2)).started
+        assert (await start(found, 2, access=API)).started
         # below the budget the platform session starts and its gateway gets the budget
-        found.session_env.desired = {"platform_budget": {"usd_per_org_day": 2, "spent_today_by_org": {org: 0.5}}}
-        assert (await start(found, 3, model_access_pref="platform")).started
+        found.session_env.desired = deciding(
+            {"platform_budget": {"usd_per_org_day": 2, "spent_today_by_org": {org: 0.5}}}
+        )
+        assert (await start(found, 3)).started
         assert credentials(found)[-1][1]["budget"] == {"usd_per_day": 2.0, "spent_usd": 0.5}
 
     run(store_dsn, body)
 
 
-def test_resolve_without_daemon_context_or_strategy(store_dsn: str) -> None:
+def test_an_order_without_daemon_context_or_strategy(store_dsn: str) -> None:
     async def body(env: Env) -> None:
         store_record(env, "anthropic_api_key", api_key_body())
         found = await model_kit(env)
         senv = found.session_env
         senv.context = None  # no daemon context: the owner's credentials cannot be opened
-        resolved = await resolve(senv, desired())
+        resolved = await ordered.resolve(senv, desired())
         assert resolved.choice.access == "platform"
         assert "credential=<redacted>" in repr(resolved)
         assert KEY not in repr(resolved)
+        with pytest.raises(ordered.Refused, match=orders.ABSENT):
+            await ordered.provide(senv, desired(access=API), API)
         senv.context = env.context
-        senv.strategies = {}  # a kind whose strategy refuses is skipped
+        senv.strategies = {}  # no strategy of the ordered kind: the order is refused, no other kind is tried
         with pytest.raises(AccessRefused) as refused:
-            await resolve(senv, desired())
+            await ordered.resolve(senv, desired(access=API))
         assert refused.value.reason == "model_access_unavailable"
         senv.strategies = BUILTIN
-        assert (await resolve(senv, desired())).choice.access == "api_key"
+        assert (await ordered.resolve(senv, desired(access=Order(2, "api_key", "own")))).choice.access == "api_key"
 
     run(store_dsn, body)
 
