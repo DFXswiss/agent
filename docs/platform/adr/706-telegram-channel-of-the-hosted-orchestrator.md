@@ -1,6 +1,6 @@
 # ADR-706: Telegram as a second channel of the hosted orchestrator's conversation – the user's own bot, explicitly linked accounts, text only, read and written by the executing device, the hub sees no content
 
-Status: Accepted, except where the bridge runs (open deviation from E-62 / ADR-538) and pending the owner's E-57 decision (2026-12-07; step 1, text only); amended by [ADR-835](835-telegram-voice-messages-and-files.md) (2026-12-09): voice messages become prompts, files get a fixed text until D-835-2 (§1, §6); amended on 2026-12-10 by the owner's order: the mirror sends Telegram HTML rendered from the orchestrator's Markdown, with the part as written when Telegram cannot parse it, link previews as Telegram shows them, and "typing…" while the orchestrator works (§5, §11)
+Status: Accepted, except where the bridge runs (open deviation from E-62 / ADR-538) and pending the owner's E-57 decision (2026-12-07; step 1, text only); amended by [ADR-835](835-telegram-voice-messages-and-files.md) (2026-12-09): voice messages become prompts, files get a fixed text until D-835-2 (§1, §6); amended on 2026-12-10 by the owner's order: the mirror sends Telegram HTML rendered from the orchestrator's Markdown, with the part as written when Telegram cannot parse it, and "typing…" while the orchestrator works (§5, §11)
 
 - [KONZEPT](../KONZEPT.md): [E-69](../KONZEPT.md#e-69), [Idee 34](../KONZEPT.md#k-idee-34), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50), [E-57](../KONZEPT.md#e-57), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: none beyond ADR-001; deviates from E-62 / ADR-538 - an open deviation until the owner decides (see "Deviation from E-62 / ADR-538 (open owner decision)"); whether the channel agrees with E-57 (the business agent's daily mail as the only written exception to content-free messages to persons outside the platform) is open for the owner (see "What this amends")
@@ -453,11 +453,13 @@ both under the MIT License, whose notices `telegram/markup.py` keeps for the cod
   answer is handled as in §6. This is no choice between alternatives of the device's own (ADR-820): the content and the
   chat are the same, only Telegram's representation of it; it is inventory item TG-14, which moves with the mirror
   (WP-34).
-- **Link previews**: Telegram shows them as for every bot (OpenClaw's and nanobot's default); the bridge no longer
-  switches them off.
+- **Link previews stay off** (open decision of the owner): OpenClaw and nanobot leave them on, but with them
+  Telegram's servers fetch every address of an answer, also a pre-signed or otherwise private one; they are not part
+  of the order of 2026-12-10.
 - **"typing…"**: while the served main session works on a turn (`prompt_delivering` or `working`: thinking, tools,
   subagents - any turn, also one the web started or the orchestrator began on its own), the mirror's pass sends
-  `sendChatAction` `typing` to every linked chat after the messages it sent, and renews it before Telegram stops
+  `sendChatAction` `typing` to every linked chat after the messages it sent (at once after a pass that delivered one,
+  since a message ends the indicator), and renews it before Telegram stops
   showing it (Telegram shows it for at most five seconds, `TYPING_SHOWN_S`, a fact of the protocol; with the mirror's
   pass every 2 s that is every 4 s, the interval of OpenClaw and nanobot). It reads the session's local state the pass
   reads anyway: no hub request is added. It stops with the turn, with the row no longer served or its record not

@@ -415,11 +415,12 @@ class TelegramClient:
     async def send_message(self, chat_id: int, text: str, *, html: bool = False) -> int:
         """Send `text` (`sendMessage`): as plain text, or with `html` as Telegram HTML (`parse_mode` `HTML`, the
         mirror's `telegram.markup`); the message's ID. A text that is empty or longer than `TEXT_MAX_UNITS` UTF-16 code
-        units is refused before any request (`split_text` and `markup.parts` cut it). Telegram shows a link preview as
-        it does for every bot that does not switch it off (OpenClaw's and nanobot's default, ADR-706 section 11)."""
+        units is refused before any request (`split_text` and `markup.parts` cut it). No link preview: Telegram would
+        fetch every address of the text (turning it on is an open decision of the owner, ADR-706 section 11)."""
         if not text or units(text) > TEXT_MAX_UNITS:
             raise ValueError(f"a message text has 1 to {TEXT_MAX_UNITS} UTF-16 code units")
-        params: dict[str, object] = {"chat_id": chat_id, "text": text}
+        # `link_preview_options` replaces the deprecated `disable_web_page_preview` (Bot API 7.0)
+        params: dict[str, object] = {"chat_id": chat_id, "text": text, "link_preview_options": {"is_disabled": True}}
         if html:
             params["parse_mode"] = "HTML"
         result = await self._call("sendMessage", params, self._options.timeout)

@@ -198,16 +198,23 @@ def test_characters_outside_the_bmp_count_two_units_and_are_never_cut() -> None:
     found = markup.parts(text)
     assert [units(part.plain) for part in found] == [4096, 1904]
     assert "".join(part.plain for part in found) == text
+    # one unit left before a character of two: it goes to the next part, the part stays within the bound
+    odd = "a" + text
+    found = markup.parts(odd)
+    assert [units(part.plain) for part in found] == [4095, 1906]
+    assert "".join(part.plain for part in found) == odd
 
 
 def test_only_the_fence_line_fits_cuts_hard_without_reopening() -> None:
     """A fenced block whose fence line alone nearly fills a part: no progress by closing and reopening, so the part is
     cut at the bound and every character arrives in order."""
-    fence = "```" + "x" * 30
-    text = fence + "\n" + "y" * 40 + "\n```"
-    found = markup.split_markdown(text, limit=36)
-    assert "".join(found) == text
-    assert all(units(part) <= 36 for part in found)
+    for fence in ("```" + "x" * 28, "```" + "x" * 30):  # its line fills the room before the closing fence, or more
+        text = fence + "\n" + "y" * 40 + "\n```"
+        found = markup.split_markdown(text, limit=36)
+        assert "".join(found) == text
+        assert all(units(part) <= 36 for part in found)
+        assert found[0].startswith(fence + "\n")
+    assert found[0] == fence + "\n" + "yy"  # cut at the bound, without a fence of its own
 
 
 def test_a_cut_inside_a_fence_with_room_reopens_it() -> None:
@@ -216,6 +223,61 @@ def test_a_cut_inside_a_fence_with_room_reopens_it() -> None:
     assert all(units(part) <= 40 for part in found)
     assert all(part.startswith("```\n") and part.rstrip().endswith("```") for part in found)
     assert sum(part.count("line") for part in found) == 20
+
+
+def fences_balanced(part: str) -> bool:
+    """Every fenced block the part opens it also closes."""
+    return markup._open_fence(part + "\n") is None
+
+
+def test_a_code_line_longer_than_a_part_keeps_the_block_and_the_prose_after_it() -> None:
+    """A log line of 5000 characters in a code block, then prose with emphasis: the line is cut hard inside the block,
+    which is closed at the end of each part and opened again; the prose after the block is prose again, rendered."""
+    prose = "Summary: **all good**. " + "More **text** here. " * 260
+    text = 'Here is the log:\n\n```json\n{"k":"' + "v" * 5000 + '"}\n```\n\n' + prose
+    found = markup.parts(text)
+    for part in found:
+        assert part.html is not None
+        assert units(part.html) <= TEXT_MAX_UNITS
+        assert units(part.plain) <= TEXT_MAX_UNITS
+        assert fences_balanced(part.plain)
+        assert telegram_html(part.html) is not None
+    code = [part for part in found if part.plain.startswith("```json\n")]
+    assert len(code) >= 2  # the line cut hard, and cut again where the HTML of a part is over the bound
+    assert all(part.html is not None and part.html.startswith('<pre><code class="language-json">') for part in code)
+    after = [part for part in found if "Summary" in part.plain or "More" in part.plain]
+    assert after
+    for part in after:
+        assert "```" not in part.plain
+        assert part.html is not None
+        assert "**" not in part.html
+        assert "<b>text</b>" in part.html
+    assert "".join(part.plain for part in found).count("v") == 5000
+
+
+def test_a_block_closed_before_the_cut_is_no_open_block() -> None:
+    text = "```\ncode\n```\n" + "word " * 20
+    found = markup.split_markdown(text, limit=40)
+    assert found[0].startswith("```\ncode\n```")
+    assert all(fences_balanced(part) for part in found)
+    assert sum(part.count("```") for part in found) == 2  # nothing closed or opened in addition
+
+
+def test_a_cut_that_moves_out_of_the_block_adds_no_fence() -> None:
+    """The cut first falls inside a block that opens late in the window; the smaller window for the closing fence moves
+    it before that block: the part ends there without a fence of its own."""
+    text = "a" * 30 + "\n" + "```\n" + "b" * 40 + "\n```"
+    found = markup.split_markdown(text, limit=38)
+    assert found[0] == "a" * 30 + "\n"
+    assert all(fences_balanced(part) for part in found)
+
+
+def test_a_link_whose_target_holds_code_keeps_its_label() -> None:
+    assert markup.html("[x](https://a.com/`b`)") == "x"
+
+
+def test_a_heading_with_bold_is_bold_once() -> None:
+    assert markup.html("# Title **bold**") == "<b>Title bold</b>"
 
 
 def test_the_limit_must_hold_a_fence() -> None:

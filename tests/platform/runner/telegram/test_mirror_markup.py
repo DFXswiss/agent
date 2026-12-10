@@ -126,6 +126,22 @@ def test_an_unparsable_part_goes_as_written(store_dsn: str, monkeypatch: pytest.
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_part_without_html_goes_as_written(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A part `markup.parts` could not fit as HTML (`Part.html` None) goes as written, without a parse mode, at once."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        await rig.output("x <y>", "m1")
+        monkeypatch.setattr(markup, "parts", lambda text: [markup.Part(None, text)])
+        assert await once(rig) == 2.0
+        assert rig.bot.sent == [(CHAT, "x <y>")]
+        assert rig.bot.modes == [None]
+        assert rig.bot.calls.count("sendMessage") == 1
+        assert "mirror_unparsable" not in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_markdown_telegram_cannot_parse_reaches_the_chat_as_written(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -212,9 +228,38 @@ def test_typing_while_the_session_works_renewed_before_it_ends_and_stopped_with_
         assert await once(rig) == 2.0
         assert len(rig.bot.actions) == 6
         await rig.state(MAIN, "working")
-        assert await once(rig) == 2.0  # a new turn: at once, not after the old renewal time
+        assert await once(rig) == 2.0  # a new turn: at once
         assert len(rig.bot.actions) == 8
+        await rig.state(MAIN, "idle")
+        rig.env.clock.now += 1
+        assert await once(rig) == 2.0
+        await rig.state(MAIN, "working")
+        rig.env.clock.now += 1
+        assert await once(rig) == 2.0  # a turn right after the last one: at once, not after the old renewal time
+        assert len(rig.bot.actions) == 10
         assert TOKEN not in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_message_in_the_middle_of_a_turn_renews_typing_at_once(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A message ends the indicator at Telegram: the pass that delivered one renews it at once, also within the 4 s; a
+    pass that delivered none waits for the renewal time."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, state="working")
+        assert await once(rig) == 2.0
+        assert len(rig.bot.actions) == 1
+        rig.env.clock.now += 1
+        await rig.output("Zwischenstand.", "m1", ts="2026-11-25T12:00:00.000Z")
+        assert await once(rig) == 2.0
+        assert rig.bot.calls[-2:] == ["sendMessage", "sendChatAction"]
+        assert len(rig.bot.actions) == 2
+        rig.env.clock.now += 1
+        assert await once(rig) == 2.0
+        assert len(rig.bot.actions) == 2
 
     run(store_dsn, monkeypatch, body)
 
@@ -263,12 +308,34 @@ def test_typing_waits_for_the_bots_pause_and_a_429_of_it_pauses_the_bot(
         assert await once(rig) == 2.0
         assert rig.bot.calls.count("sendChatAction") == 1  # the second chat is not tried while the pause holds
         assert bot.pause_of(rig.context, ALICE, BOT_ID).remaining() == 7.0
-        assert "runner.telegram typing_failed owner=" in rig.env.log()
+        assert rig.env.log().count("runner.telegram typing_failed owner=") == 1  # nothing more tried in the pause
         assert "kind=rate_limited" in rig.env.log()
         assert await once(rig) == 7.0
         rig.env.clock.now += 7
         assert await once(rig) == 2.0
         assert rig.bot.actions == [(CHAT, "typing"), (SECOND_CHAT, "typing")]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_429_of_a_message_in_the_same_pass_holds_the_typing_back(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pass's own message got a `429`: the pause holds, so no "typing…" is tried in that pass (no request, no
+    failure logged), and the first pass after the pause shows it at once."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, state="working")
+        await rig.output("eins", "m1")
+        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
+        assert await once(rig) == 3.0
+        assert "sendChatAction" not in rig.bot.calls
+        assert "typing_failed" not in rig.env.log()
+        rig.env.clock.now += 3
+        await rig.rows("UPDATE runner.telegram_out SET next_at = now() - interval '1 second' RETURNING 1")
+        assert await once(rig) == 2.0
+        assert rig.bot.sent == [(CHAT, "eins")]
+        assert rig.bot.actions == [(CHAT, "typing")]
 
     run(store_dsn, monkeypatch, body)
 

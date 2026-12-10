@@ -3917,7 +3917,7 @@ back polling, sending and linking until the central executor exists and ship onl
 **Client** (`agent_runner.telegram.client`): only six Bot API methods - `getMe`, `getUpdates` (long polling; never a
 webhook – the runner has no inbound port; it asks only for the update kinds `message` and `edited_message` - a
 `channel_post` would only be refused, and one that arrives anyway is), `sendMessage` (plain text, or for the mirror
-`parse_mode` `HTML`, ADR-706 §11; Telegram's link preview as for every bot), `sendChatAction` (`typing` only, item 4),
+`parse_mode` `HTML`, ADR-706 §11; no link preview: `link_preview_options` `{"is_disabled": true}`), `sendChatAction` (`typing` only, item 4),
 `deleteWebhook` (`drop_pending_updates` false: only to remove
 a webhook set for the bot elsewhere, item 5; it never sets one) and, for a voice message (ADR-835), `getFile` - and the
 download of a path `getFile` named (`GET <API>/file/bot<token>/<path>`, the path of plain segments only, read with a
@@ -4171,9 +4171,10 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    are cut like `split_text`, never inside a fenced code block (closed and opened again) or a tag (a part whose HTML is
    over 4096 units is cut again, smaller), and depend on the text alone. A part whose HTML Telegram refuses with `400`
    "can't parse entities" (`client.unparsable`) goes at once as written, without a parse mode (logged
-   `mirror_unparsable`); every other answer as in item 5. Link previews are Telegram's default.
+   `mirror_unparsable`); every other answer as in item 5. Link previews stay off.
    Typing (ADR-706 §11): while the served session works on a turn (`prompt_delivering`, `working`), a pass that got
-   past its checks sends `sendChatAction` `typing` to every linked chat after its messages, and again when the next
+   past its checks sends `sendChatAction` `typing` to every linked chat after its messages (at once after a pass that
+   delivered one: a message ends the indicator), and again when the next
    pass would come after Telegram stopped showing it (`mirror.TYPING_SHOWN_S` = 5 s, a fact of the protocol: every
    4 s at a pass every 2 s). It reads only the session's local state (no hub request), stops with the turn, with the
    row not served or its record not confirmed and when the device stops serving the owner; the bot's pause sends none,

@@ -238,20 +238,23 @@ def test_get_updates_with_a_result_of_the_wrong_form_is_invalid(result: object) 
     assert failure(Telegram(ok(result)), poll).kind == "invalid"
 
 
-def test_send_message_sends_plain_text_with_telegrams_link_preview() -> None:
-    """ADR-706 section 5 as amended on 2026-12-10: no parse mode for plain text, and the link preview Telegram shows by
-    default (OpenClaw's and nanobot's default) - no `link_preview_options`."""
+def test_send_message_sends_plain_text_without_a_link_preview() -> None:
     telegram = Telegram(ok({"message_id": 99, "chat": {"id": 42}, "text": "hello"}))
     assert call(telegram, send) == 99
-    assert telegram.body() == {"chat_id": 42, "text": "hello"}
+    assert telegram.body() == {"chat_id": 42, "text": "hello", "link_preview_options": {"is_disabled": True}}
     assert telegram.requests[0].url.path == f"/bot{TOKEN}/sendMessage"
     assert telegram.requests[0].headers["content-type"] == "application/json"
 
 
-def test_send_message_with_html_names_the_html_parse_mode() -> None:
+def test_send_message_with_html_names_the_html_parse_mode_without_a_link_preview() -> None:
     telegram = Telegram(ok({"message_id": 7}))
     assert call(telegram, lambda client: client.send_message(42, "<b>fett</b> &amp; mehr", html=True)) == 7
-    assert telegram.body() == {"chat_id": 42, "text": "<b>fett</b> &amp; mehr", "parse_mode": "HTML"}
+    assert telegram.body() == {
+        "chat_id": 42,
+        "text": "<b>fett</b> &amp; mehr",
+        "link_preview_options": {"is_disabled": True},
+        "parse_mode": "HTML",
+    }
 
 
 def test_send_chat_action_shows_typing() -> None:
