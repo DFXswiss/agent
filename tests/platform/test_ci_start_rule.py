@@ -65,10 +65,10 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-web.yml": "0d267634f970a358150248f0f81b58bc8b17ca6001a923997ebc820de2522c15",
     f"{WF}ci-cancel-platform-web-e2e.yml": "4a64e63c8a6064f3299dc0cb8f81e5e68f6d545bc354faf9c5358f02bac2f750",
     f"{WF}ci-cancel-test.yml": "bc8221495431f61385d17e8fdd95dece4cd8881a77a5a382937a469f1feb0935",
-    f"{WF}a38-guard.yml": "c29d63b0a8ff4d5b69b086caa9b801c68e200f8df1e53fa476f92837fe4af12c",
+    f"{WF}a38-guard.yml": "38b9acc382577fb988b75826489b0c83262419ea0072456a5df1afced59a14b4",
     f"{WF}a38-pr-event.yml": "7d9b1a61dcfbb7883243e6f3ef86ac347ec8735edb4945b5f74e4aa39605f713",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
-    "examples/a38-guard.yml": "f601f50080cf3130eefc2af6d055a5646072c4b7e003066583adc3462a6d313d",
+    "examples/a38-guard.yml": "4ee3f4515d9f069b771d09e3efb5a96891d9dfba268a5be75b0fc80b03bf6448",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
 """Extends `CONTROL_PINS`: the stable control workflow files of this rule, each pinned whole by the SHA-256 of its
@@ -3987,10 +3987,14 @@ GUARD_SENTENCES: dict[str, tuple[str, ...]] = {
         "(`pr` groups per pull request - one by its number, one by its head branch for its dispatched light runs - "
         "each with at most one waiting run, versus one `sweep` group)",
         # the concurrency paragraph
-        "manual run or the completion of its event signal or of a listed light workflow's run (a release pull "
-        "request's run or a light run the gate dispatched after Review 1, ADR-902); a dispatched light run, which "
-        "names no pull request number, by its head repository and branch, which stay the same across its heads, so a "
-        "pull request has at most two groups)",
+        "before any job exists: up to two `pr` groups per pull request, one keyed by its number "
+        "(its comments, a manual run for it and a release pull request's run of the event signal or a light "
+        "workflow) and one keyed by its head repository and branch (its light runs the gate dispatched after "
+        "Review 1, ADR-902, which name no pull request number; repository and branch stay the same across its "
+        "heads), and one repository-wide `sweep` group,",
+        "In each `pr` group one run works and at most one waits: GitHub replaces the waiting run by the newest, which "
+        "reads the pull request's state when it starts, so a burst of CI completions and comments costs at most two "
+        "runs per group instead of one each.",
         "every comment without the review or local-report marker (human comments and the guard's own comments alike), "
         "every marker comment of a poster the guard does not accept, a cancelled or skipped run, a `pull_request` run "
         "that did not end `success`, and every completed run that is neither a release pull request's nor a dispatched "
@@ -4027,13 +4031,15 @@ GUARD_SENTENCE_COMMENTS: dict[str, tuple[str, ...]] = {
     f"{WF}a38-guard.yml": (
         "the job runs only for a release pull request's successful run and for a completed light run dispatched after "
         "Review 1",
-        "(its event signal, a comment, a completed run of a listed light workflow or a manual run for it)",
-        "A dispatched light run names no pull request number; its head repository and branch, which stay the same "
-        "across its heads, key the group.",
+        "up to two groups per pull request, one keyed by its number (a comment, a manual run for it, a release pull "
+        "request's run of the event signal or a light workflow) and one keyed by its head repository and branch (its "
+        "light runs dispatched after Review 1, which name no pull request number; repository and branch stay the same "
+        "across its heads). In each group one run works and at most one waits,",
     ),
     "examples/a38-guard.yml": (
-        "A dispatched light run names no pull request number; its head repository and branch, which stay the same "
-        "across its heads, key the group.",
+        "up to two groups per pull request, one keyed by its number (a comment, a manual run for it, a release pull "
+        "request's run) and one keyed by its head repository and branch (its light runs dispatched after Review 1, "
+        "which name no pull request number). In each group one run works and at most one waits,",
     ),
 }
 GUARD_SENTENCES_WRONG: dict[str, tuple[str, ...]] = {
@@ -4049,6 +4055,10 @@ GUARD_SENTENCES_WRONG: dict[str, tuple[str, ...]] = {
         "and every comment on the pull request reach the guard",
         "only the event signal `a38 pr event` runs on the pull request head",
         "for example every five minutes",
+        # Review 1 pass 6: a pull request has up to two groups, each with one working and at most one waiting run
+        "before any job exists: one group per pull request",
+        "Per pull request one run works and at most one waits",
+        "so a pull request has at most two groups",
     ),
     "docs/platform/adr/902-no-ci-before-review-1.md": (
         "completed release runs and dispatched light runs",
@@ -4057,8 +4067,14 @@ GUARD_SENTENCES_WRONG: dict[str, tuple[str, ...]] = {
     f"{WF}a38-guard.yml": (
         "a completed CI workflow or a manual run",
         "A completed run of a fork's pull request names no pull request number",
+        "one group per pull request, whatever started the run",
+        "Per pull request one run works and at most one waits",
     ),
-    "examples/a38-guard.yml": ("completed run of a fork's pull request names no number",),
+    "examples/a38-guard.yml": (
+        "completed run of a fork's pull request names no number",
+        "one group per pull request, whatever started the run",
+        "started the run; one run works and at most one waits",
+    ),
 }
 
 
@@ -4297,6 +4313,15 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "The only exception: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from "
         "this repository's own branch) get no review comments by this repository's rule and keep their light checks "
         "without a Review 1 comment.",
+        # the Review 1 definition of point 1: a bot's association never counts (Review 1 pass 6)
+        "A Review 1 comment for the head is an issue comment on the pull request by an `OWNER`, `MEMBER`, "
+        "`COLLABORATOR` or `CONTRIBUTOR` who is no bot (`user.type` is not `Bot`) and whose write access the gate "
+        "checks through the permission API, or by an allowlisted platform App,",
+    ),
+    "docs/a38.md": (
+        "A Review 1 comment for the head is an issue comment by an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` "
+        "who is no bot (`user.type` is not `Bot`) and whose write access the gate checks through the permission API, "
+        "or by an allowlisted platform App,",
     ),
     "docs/platform/adr/902-no-ci-before-review-1.md": (
         "The label `ci` does not lift that gate, and a new commit voids it.",

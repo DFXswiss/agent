@@ -55,10 +55,11 @@ permissions:
   actions: write
   checks: read
 
-# Workflow-level concurrency, so waiting runs collapse before any job is created: one group per pull request, whatever
-# started the run; one run works and at most one waits, and GitHub replaces the waiting run by the newest one. A
-# dispatched light run names no pull request number; its head repository and branch, which stay the same across its
-# heads, key the group. A run with nothing to do gets a group of its own and its job is skipped: every comment
+# Workflow-level concurrency, so waiting runs collapse before any job is created: up to two groups per pull request, one
+# keyed by its number (a comment, a manual run for it, a release pull request's run) and one keyed by its head
+# repository and branch (its light runs dispatched after Review 1, which name no pull request number). In each group one
+# run works and at most one waits, and GitHub replaces the waiting run by the newest one. A run with nothing to do gets
+# a group of its own and its job is skipped: every comment
 # without the review or local-report marker (the guard's own marker comments included); every comment with a marker
 # of a bot other than the allowlisted platform App dfx-agent[bot] (user.type Bot), whatever its association, or of a
 # person whose association is not OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR (the App's comments are kept, since a pull

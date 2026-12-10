@@ -479,16 +479,16 @@ workflow approval. The guard authorizes waiting initial fork runs **before**
 it mutates Ready or Draft, so a failed convert-to-draft cannot skip approval.
 Serialize event-driven single-PR runs and all-open sweeps in workflow-level
 concurrency groups with `cancel-in-progress: false`, so waiting runs collapse
-before any job exists: one group per pull request
-(`pr`, keyed by the pull request number whether the run came from a comment, a
-manual run or the completion of its event signal or of a listed light workflow's run (a release pull request's run or a
-light run the gate dispatched after Review 1, ADR-902); a dispatched light run, which names no pull request number, by
-its head repository and branch, which stay the same across its heads, so a pull request has at most two groups) and one
+before any job exists: up to two `pr` groups per pull request, one keyed by its
+number (its comments, a manual run for it and a release pull request's run of the
+event signal or a light workflow) and one keyed by its head repository and branch
+(its light runs the gate dispatched after Review 1, ADR-902, which name no pull
+request number; repository and branch stay the same across its heads), and one
 repository-wide `sweep` group, so
-PR events cannot starve all-open reconciliation. Per pull request one run works
+PR events cannot starve all-open reconciliation. In each `pr` group one run works
 and at most one waits: GitHub replaces the waiting run by the newest, which reads
 the pull request's state when it starts, so a burst of CI completions and
-comments costs two runs instead of one each. A run with nothing to do gets an
+comments costs at most two runs per group instead of one each. A run with nothing to do gets an
 `idle` group of its own, so it never replaces a waiting run, and its job is
 skipped, which takes no runner: every comment without the review or local-report marker (human comments and the
 guard's own comments alike), every marker comment of a poster the guard does not accept, a cancelled or skipped run, a
