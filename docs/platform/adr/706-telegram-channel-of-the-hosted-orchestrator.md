@@ -53,8 +53,8 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   ([ADR-908](908-telegram-pictures-and-files-as-attachments.md); a guest without that change answers it with the fixed
   text that files are not accepted yet). A sticker, a location, an edit of an earlier message, a
   forwarded message (`forward_origin`: its text was written by another person), a video, an animation or any other
-  message without text of a linked account in its private chat gets one fixed text that only text and voice messages
-  the user writes or speaks reach the orchestrator (`texts.TEXT_ONLY`, English and German) and becomes no prompt;
+  message without text of a linked account in its private chat gets one fixed text that only text and voice messages,
+  pictures and files the user sends reach the orchestrator (`texts.TEXT_ONLY`, English and German) and becomes no prompt;
   every other sender is refused silently (§6). The orchestrator writes only text; tool calls and their results are
   never mirrored.
 - Proactive messages need nothing new: whatever the orchestrator writes in its session (an answer, a question, a
@@ -535,10 +535,12 @@ naming a command an agent alone cannot carry out.
 
 ## Follow-up
 Step 2 – voice messages (transcribed) and files from Telegram, answers still text – is decided and built separately:
-[ADR-835](835-telegram-voice-messages-and-files.md) (voice messages built; files open until the owner's decision
-D-835-2). Since ADR-835 a voice message of a linked account is a prompt (its transcript), a document, a photo or an
-audio file gets the fixed text that files are not accepted yet, and the text-only answer of §1 names text and voice
-messages.
+[ADR-835](835-telegram-voice-messages-and-files.md) (voice messages) and
+[ADR-908](908-telegram-pictures-and-files-as-attachments.md) (files: the owner decided D-835-2 on 2026-12-10). Since
+ADR-835 a voice message of a linked account is a prompt (its transcript); since ADR-908 a document, a photo or an audio
+file is a prompt with the file attached, which the orchestrator passes on to the tasks it creates (a guest without that
+change still answers the fixed text that files are not accepted yet), and the text-only answer of §1 names text and
+voice messages, pictures and files.
 
 ## Deviation from E-62 / ADR-538 (open owner decision)
 E-62 and [ADR-538](538-a-runner-is-only-hardware.md) make a runner only hardware: credentials of users are opened and

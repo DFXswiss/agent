@@ -142,7 +142,7 @@ def test_an_album_reaches_the_orchestrator_as_one_prompt_per_file_that_names_it(
 @pytest.mark.parametrize(
     ("update", "scripted", "text", "downloads"),
     [
-        (document(1, size=OVER), {}, texts.ATTACHMENT_TOO_LARGE, 0),  # by the size the message names
+        (document(1, file_size=OVER), {}, texts.ATTACHMENT_TOO_LARGE, 0),  # by the size the message names
         (photo(1, ("p1", OVER), ("p2", OVER + 9)), {}, texts.ATTACHMENT_TOO_LARGE, 0),  # every size over the bound
         (document(1), {"getFile": [ok({"file_path": "doc/d1.pdf", "file_size": OVER})]}, texts.ATTACHMENT_TOO_LARGE, 0),
         (document(1), {"download": [httpx.Response(200, content=b"\0" * OVER)]}, texts.ATTACHMENT_TOO_LARGE, 1),
@@ -170,6 +170,9 @@ def test_an_oversize_or_unfetchable_file_gets_its_text_and_nothing_is_handed_ove
         assert rig.bot.calls.count("download") == downloads
         assert delivery.env.files == []
         assert (await updates(rig))[1][0] == store.ANSWERED
+        assert "voice_download_failed" not in rig.env.log()  # a file's failed download is named as one
+        if text == texts.ATTACHMENT_NOT_FETCHED:
+            assert "file_download_failed owner=" in rig.env.log()
 
     run(store_dsn, monkeypatch, body)
 

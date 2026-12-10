@@ -28,6 +28,7 @@ import pytest
 from agent_platform import attachments, commands, relay, tasks, telegramprompt
 from agent_platform.commands import Context
 from agent_platform.errors import PlatformError
+from agent_platform.orgs import find_org
 
 from .conftest import Tool
 from .hubfake import HubFake, User
@@ -155,11 +156,25 @@ def test_task_prompt_passes_a_file_on_from_a_named_task(
     code, target = tool.run("task", "create", "--wg", placed["wg"], "--text", "Another task")
     assert code == 0, target
     reference = f"{placed['task']}:{PROMPT_ID}/1"
-    code, sent = orch.run("task", "prompt", "--task", target["task_id"], "--text", "Here it is", "--attach", reference)
+
+    def lookups() -> int:
+        return len([r for r in hub.requests if r.path.endswith("/events") and r.query.get("kinds") == "prompt"])
+
+    prompt = ("task", "prompt", "--task", target["task_id"], "--text", "Here it is")
+    before = lookups()
+    code, sent = orch.run(*prompt, "--attach", reference)
     assert code == 0, sent
     assert [entry["name"] for entry in sent["attachments"]] == ["r.pdf"]
-    ref = opened(tool, target["task_id"])[-1]["body"]["attachments"][0]
-    assert saved(tool, target["task_id"], ref, tmp_path) == REPORT
+    once = lookups() - before
+    # the same prompt named twice (as two files of one prompt are): looked up once, attached twice
+    before = lookups()
+    path = f"{placed['task']}:attachments/{PROMPT_ID}/1-r.pdf"
+    code, sent = orch.run(*prompt, "--attach", reference, "--attach", path)
+    assert code == 0, sent
+    assert lookups() - before == once
+    assert [entry["name"] for entry in sent["attachments"]] == ["r.pdf", "r.pdf"]
+    refs = opened(tool, target["task_id"])[-1]["body"]["attachments"]
+    assert [saved(tool, target["task_id"], ref, tmp_path) for ref in refs] == [REPORT, REPORT]
 
 
 def test_attach_reads_the_prompts_from_the_newest_only_as_far_as_the_named_one(
@@ -258,6 +273,30 @@ def test_a_malformed_file_is_invalid_argument_and_nothing_is_sent(
     assert writes(hub, since) == []
 
 
+class RefusingStore(Store):
+    """The hub's attachment routes refusing every chunk with `refusal` (its status and code)."""
+
+    refusal: tuple[int, str] = (409, "quota_exceeded")
+
+    def put(self, request: Any, body: Any, wg: str, object: str, index: str) -> tuple[int, Any]:
+        return self.refusal[0], {"error": self.refusal[1]}
+
+
+@pytest.mark.parametrize("refusal", [(409, "quota_exceeded"), (403, "forbidden"), (413, "size_exceeded")])
+def test_a_final_refusal_of_the_upload_is_invalid_argument_not_an_unknown_outcome(
+    orch: Tool, hub: HubFake, placed: dict[str, str], refusal: tuple[int, str]
+) -> None:
+    """The hub refuses the file for good (the organisation's attachment quota, the right, a size): nothing was sent,
+    so the tool answers `invalid_argument` (`file_refused`) - the runner then tells the chat at once - and never
+    `hub_refused`, which the guest would name an outcome nobody can tell and the runner would hand over, and upload,
+    again. No prompt is sent."""
+    RefusingStore(hub).refusal = refusal
+    since = len(hub.requests)
+    code, document = orch.run("telegram-prompt", "--session", stdin=given(placed["task"], REPORT))
+    assert (code, document["error"], document.get("reason")) == (1, "invalid_argument", "file_refused")
+    assert not any(r.method == "POST" and r.path.endswith("/prompts") for r in hub.requests[since:])
+
+
 def test_stdin_takes_the_largest_file_and_cuts_what_is_beyond(
     orch: Tool, hub: HubFake, store: Store, placed: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -294,18 +333,21 @@ def test_the_fixed_first_line_says_untrusted_and_how_to_attach() -> None:
     assert "album" not in telegramprompt.file_text("", None)
 
 
-def test_files_go_only_with_a_first_prompt(tool: Tool, hub: HubFake, account: User) -> None:
-    """`task create` without a text starts the window without a first prompt: there is nothing to attach files to."""
+def test_files_go_only_with_a_first_prompt_and_at_most_ten(tool: Tool, hub: HubFake, account: User) -> None:
+    """`task create` without a text starts the window without a first prompt: there is nothing to attach files to.
+    `seal_blobs` keeps the bound of ten files per prompt itself, as `seal` does, before anything is read or sent."""
+    wg = default_wg(hub, account)
+    blob = attachments.Blob("a", "a/b", b"x", "a")
     opened_account = Context(tool.env, io.StringIO()).account(argparse.Namespace(platform_root_key=None))
     try:
         with pytest.raises(PlatformError) as refused:
-            tasks.task_create(
-                opened_account,
-                default_wg(hub, account),
-                None,
-                title="t",
-                blobs=[attachments.Blob("a", "a/b", b"x", "a")],
-            )
+            tasks.task_create(opened_account, wg, None, title="t", blobs=[blob])
+        assert refused.value.code == "invalid_argument"
+        org = find_org(opened_account, wg)
+        since = len(hub.requests)
+        with pytest.raises(PlatformError) as refused:
+            attachments.seal_blobs(opened_account, org, wg, [blob] * 11)
+        assert (refused.value.code, refused.value.fields.get("reason")) == ("invalid_argument", "too_many_files")
+        assert len(hub.requests) == since
     finally:
         opened_account.close()
-    assert refused.value.code == "invalid_argument"

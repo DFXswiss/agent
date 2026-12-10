@@ -95,7 +95,7 @@ bounds."""
 FILE_TOOL_TIMEOUT_S = 600.0
 """The guest's bound of the agent tool's run for a Telegram picture or file (`agent_guest.orchestrator.
 FILE_TOOL_TIMEOUT_SECONDS`, which the runner cannot import; a test keeps the two equal): the tool seals the file and
-uploads it in up to 21 chunks of 1 MiB through the relay before it sends the prompt (ADR-908)."""
+uploads it in up to 20 chunks of 1 MiB and the commit through the relay before it sends the prompt (ADR-908)."""
 FILE_TIMEOUT_S = FILE_TOOL_TIMEOUT_S + TELEGRAM_MARGIN_S
 """Read limit of a Telegram picture or file handed to the hosted orchestrator (ADR-908): the tool's run and the margin
 of the guest's answer, as `TELEGRAM_TIMEOUT_S` for a text."""

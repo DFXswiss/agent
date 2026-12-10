@@ -806,7 +806,8 @@ async def _voice_audio(
 
 
 def _fetch_texts(item: _Item) -> tuple[str, str]:
-    """The "too large" and "could not be fetched" texts of the update: a voice message's, or a file's (ADR-908)."""
+    """The "too large" and "could not be fetched" texts of the update: a voice message's, or a file's (ADR-908; its
+    failed downloads are logged as `file_download_failed`, a voice message's as `voice_download_failed`)."""
     if item.verdict.file is not None:
         return texts.ATTACHMENT_TOO_LARGE, texts.ATTACHMENT_NOT_FETCHED
     return texts.FILE_TOO_LARGE, texts.NOT_FETCHED
@@ -822,17 +823,18 @@ async def _audio(item: _Item, voice: media.Voice | media.File) -> bytes | bool:
     carries (`_unavailable`) - `unreachable` as a server error or a `429`. A fixed text kept for the bot's pause is owed
     (`_voice_text`): no new download for it."""
     too_large, not_fetched = _fetch_texts(item)
+    failed = "voice_download_failed" if item.verdict.voice is not None else "file_download_failed"
     try:
         return await media.fetch(item.client, voice)
     except FileTooLarge:
         return await _voice_text(item, too_large)
     except FileUnavailable:  # Telegram names no file to download: asking again gives the same answer
-        log_line(item.context, f"voice_download_failed owner={item.owner} kind=file_unavailable")
+        log_line(item.context, f"{failed} owner={item.owner} kind=file_unavailable")
         return await _voice_text(item, not_fetched)
     except TelegramError as error:
         if error.kind == "unauthorized":
             raise Revoked from None
-        log_line(item.context, f"voice_download_failed owner={item.owner} kind={error.kind}")
+        log_line(item.context, f"{failed} owner={item.owner} kind={error.kind}")
         if error.kind == "bad_request" or error.status == NOT_FOUND:
             too_big = TOO_BIG in (error.description or "").lower()
             return await _voice_text(item, too_large if too_big else not_fetched)

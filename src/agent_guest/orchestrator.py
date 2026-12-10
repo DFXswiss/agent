@@ -118,9 +118,9 @@ RELAY_WAIT_SECONDS = 40.0
 TOOL_TIMEOUT_SECONDS = 120.0
 FILE_TOOL_TIMEOUT_SECONDS = 600.0
 """The bound of the tool's run for a Telegram picture or file (``telegram_file``, ADR-908): it seals the file and
-uploads it in up to 21 chunks through the relay (each relayed request waits up to ``RELAY_WAIT_SECONDS``) before the
-prompt.
-The runner's ``guestlink.client.FILE_TOOL_TIMEOUT_S`` repeats it (a test keeps the two equal)."""
+uploads it in up to 20 chunks and the commit through the relay (each relayed request waits up to
+``RELAY_WAIT_SECONDS``) before the prompt. The runner's ``guestlink.client.FILE_TOOL_TIMEOUT_S`` repeats it (a test
+keeps the two equal)."""
 RELOAD_POLL_SECONDS = 1.0
 RELOAD_MAX_SECONDS = 24 * 3600.0
 SYSTEM_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}

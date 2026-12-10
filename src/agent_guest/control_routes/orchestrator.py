@@ -60,7 +60,8 @@ VOICE_MAX_BODY = 28 * 1024 * 1024
 """A voice message of at most ``transcribe.MAX_AUDIO_BYTES`` (20 MiB) as b64u (27962027 characters) with its frame."""
 FILE_MAX_BODY = VOICE_MAX_BODY
 """A Telegram picture or file of at most 20 MiB as b64u with its name, type, caption and album (ADR-908): the frame
-around the bytes is at most about 6 KiB, well within the room ``VOICE_MAX_BODY`` leaves above 27962027 characters."""
+around the bytes - the longest name and caption escaped as JSON, at most about 50 KiB - lies well within the room
+``VOICE_MAX_BODY`` leaves above 27962027 characters (a test holds it)."""
 
 
 def keys(context: ControlContext, request: Request) -> Response:

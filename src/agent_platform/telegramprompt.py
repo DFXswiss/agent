@@ -40,7 +40,9 @@ the guest control process runs it as that account), and not through the MCP serv
    text, so its agent knows the file and passes it on by that path (`task create --attach`, `tasks.attached`) - it
    does not open the picture itself (the profile `orchestrator` withholds `Read`, ADR-908 §4); the sessions of the task
    it creates do. Stdin is read up to `STDIN_MAX`, not `commands.MAX_STDIN`. The file is never written to a
-   disk. A repeat after a lost answer seals it again under the same event ID: the hub refuses the prompt
+   disk. A final refusal of the hub (`UPLOAD_REFUSALS`: the attachment quota, a size, the right) is `invalid_argument`
+   with the reason `file_refused`: nothing was sent. A repeat after a lost answer seals it again under the same event
+   ID: the hub refuses the prompt
    (`prompt_taken`) and the objects of that repeat stay unnamed (E-66: nothing is deleted).
 """
 
@@ -104,6 +106,11 @@ ALBUM_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 """Telegram's `media_group_id` as the guest's contract admits it (`orchestrator-telegram-file.request.json`)."""
 CAPTION_MAX = 4096
 FILE_KEYS = frozenset({"data", "name", "type", "caption", "album"})
+UPLOAD_REFUSALS = frozenset({"quota_exceeded", "size_exceeded", "forbidden", "request_invalid"})
+"""The hub's refusals of a Telegram file's upload or of its prompt that are final (the organisation's attachment
+quota, a size, the right, a malformed request; `agent_hub.attachments.store`): nothing was sent, so the tool answers
+`invalid_argument` (`file_refused`), which the guest names `request_invalid` and the runner answers at once with
+"could not be passed on" - not an outcome nobody can tell, which the runner would hand over (and upload) again."""
 STDIN_MAX = 29 * 1024 * 1024
 """The most this command reads on stdin: a Telegram file of up to 20 MiB as base64url (27962027 characters) in the
 guest's JSON with its name, type, caption, album and IDs (the guest's route takes at most 28 MiB,
@@ -163,6 +170,9 @@ def telegram_prompt(account: Account, given: dict[str, Any]) -> dict[str, Any]:
         if error.fields.get("hub_error") == "orchestrator_unavailable" and error.detail.get("reason") == "not_running":
             # the main session ended or the task closed between the check and the write: the hub stored nothing
             raise PlatformError("not_orchestrator") from None
+        if blobs and error.fields.get("hub_error") in UPLOAD_REFUSALS:
+            # the hub refused the file or its prompt for good: nothing was sent, and a repeat would upload it again
+            raise PlatformError("invalid_argument", reason="file_refused") from None
         raise
     return {"event_id": event_id, "scope_seq": sent["scope_seq"], "session_id": sent["session_id"]}
 

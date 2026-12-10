@@ -61,10 +61,12 @@ is the way from Telegram to such a prompt, and from the orchestrator's prompt to
   prompt_id}` (the guest change `ADR-908`, a body of at most 28 MiB as the voice route's, the canonical base64url
   checked by the route): the checks of a text, then the tool `telegram-prompt --session` as `agent-orch` with the file
   on stdin - never on a disk of the guest, a command line, in a log or the journal. Its run is bound by
-  `FILE_TOOL_TIMEOUT_SECONDS` (600 s: the upload of up to 21 chunks through the relay), the runner's read limit by
+  `FILE_TOOL_TIMEOUT_SECONDS` (600 s: the upload of up to 20 chunks and the commit through the relay), the runner's read limit by
   that and the margin of the answer (`guestlink.client.FILE_TIMEOUT_S`, a test keeps them equal). Refusals as for a
-  text; the tool's `invalid_argument` (a name or type the contract refuses after all) is `request_invalid`, which the
-  runner answers with `texts.ATTACHMENT_REFUSED`.
+  text; the tool's `invalid_argument` (a name or type the contract refuses after all, or a final refusal of the hub -
+  the organisation's attachment quota, a size, the right: `telegramprompt.UPLOAD_REFUSALS`, reason `file_refused`) is
+  `request_invalid`, which the runner answers at once with `texts.ATTACHMENT_REFUSED`: nothing was sent, and a repeat
+  would only upload the file again. Every other failure of the tool stays an outcome nobody can tell, as for a text.
 - Tool: the file is sealed under the current key of the orchestrator's task's workgroup (`attachments.seal_blobs`),
   uploaded and committed through the relay, then the prompt names it - as `task prompt --file` does. A repeat after a
   lost answer seals it again under the same event ID: the hub refuses the prompt (`prompt_taken`), and the objects of

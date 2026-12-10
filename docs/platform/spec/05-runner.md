@@ -3858,8 +3858,10 @@ only the session that is the **claimed** orchestrator (any other session `404 no
 claim; Claude Code never starts the tool. In session mode the tool runs only the guest's own command lines (`pair
 --session [--handover]`, `mcp --socket <path>`, `telegram-prompt --session`) and an allow-list of hub commands that print (`relay.SESSION_ALLOWED`:
 no local login, browser, pairing, registration, recovery or installation, no secret printed into the session, no
-long-running server), and refuses every option that writes a path (`--output`, `--config`): the session cannot make the
-account overwrite its own key store.
+long-running server), and refuses every option that writes or reads a path (`--output`, `--config`, and since ADR-908
+`--file`; also abbreviated, as the parser takes any unambiguous prefix, `relay.path_option`): the session cannot make the
+account overwrite its own key store, nor attach it to a prompt. It passes files on only with `--attach`, which names an
+attachment of a prompt (`tasks.attached`).
 
 ### 17.6 No context checkpoint, no idle suspend, the end
 
@@ -4048,15 +4050,18 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      write, each read - not as a whole); the store's writes and the hub's status come on top. Every
      other answer is that of a text. A document, a photo or an audio file of a linked account (ADR-908, the owner's
      decision of D-835-2) takes the voice message's path - its size checked by what Telegram names, the download right
-     before each hand-over, the same holds and bounds - to the guest route
-     `POST /v1/sessions/{id}/orchestrator/telegram/file` `{data, name, type, caption, album, prompt_id}`, whose tool
+     before each hand-over, the same holds and bounds, the hub asked again after it - to the guest route
+     `POST /v1/sessions/{id}/orchestrator/telegram/file` `{data, name, type, caption, album, prompt_id}` (the hand-over
+     bounded as a whole by `guestlink.client.FILE_TIMEOUT_S`, 610 s, so a file holds the batch behind it for about
+     850 s in the worst case), whose tool
      attaches it to a prompt of the orchestrator's task (the caption after a fixed first line); its texts for a file
      too large, not fetched or refused by the tool are `ATTACHMENT_TOO_LARGE`, `ATTACHMENT_NOT_FETCHED` and
      `ATTACHMENT_REFUSED`. A guest without the change `ADR-908` gets the fixed text that files are not accepted yet,
      once per album (`media_group_id`; the albums answered live in the daemon's memory, at most `inbound.ALBUMS_MAX`).
      A sticker,
      an animation (which Telegram sends with a `document` field too), a video, an edited message, a forwarded message (`forward_origin`) or any other message without text of a linked
-     account gets the fixed text that only text and voice messages reach the orchestrator, once per album too (an
+     account gets the fixed text that only text and voice messages, pictures and files reach the orchestrator, once
+     per album too (an
      album of videos); a service message in
      that chat (a message pinned, a setting changed: `inbound.SERVICE_FIELDS`) is settled without an answer and not
      counted `refused`, as nobody wrote it.
@@ -4248,8 +4253,10 @@ message is too large - Telegram lets the bot download at most 20 MB (`FILE_TOO_L
 at most 10 minutes are transcribed (`VOICE_TOO_LONG`), the voice message could not be transcribed
 (`UNTRANSCRIBABLE`), and the voice message could not be fetched from Telegram - send it again (`NOT_FETCHED`). The runner tables hold IDs, offsets, states and counters, never a token, a text, audio or a
 transcript;
-Telegram texts are ordinary task events with the task's retention. The bridge adds no right: the profile
-`orchestrator`, `relay_allowed` and `relay.SESSION_ALLOWED` are unchanged (ADR-706 §8).
+Telegram texts are ordinary task events with the task's retention. The bridge adds no right but one: the profile
+`orchestrator` and `relay.SESSION_ALLOWED` are unchanged (ADR-706 §8), and since ADR-908 `relay_allowed` (with the
+hub's `ORCHESTRATION_WRITES`) admits the upload and the commit of a prompt's attachments, so a Telegram picture or file
+reaches the orchestrator and goes on to the task it creates; `--file` stays refused in session mode.
 
 ## 18. Local sessions (removed from the runner; ADR-308 second revision; removed entirely by ADR-484)
 
