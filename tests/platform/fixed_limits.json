@@ -15,6 +15,43 @@
   "open": "a count of things people or sessions create that is still a fixed value: to become a setting (KONZEPT A14; listed in the report of KOR-45)"
  },
  "constants": {
+  "src/agent_hub/loki/answer.py": {
+   "MAX_ANSWER_BYTES": "size",
+   "MAX_LINE": "size",
+   "MAX_SERIES": "answer",
+   "MAX_VALUES": "answer"
+  },
+  "src/agent_hub/loki/client.py": {
+   "MAX_BODY_BYTES": "size",
+   "MAX_MESSAGE_BYTES": "size"
+  },
+  "src/agent_hub/loki/params.py": {
+   "DEFAULT_LIMIT": "page",
+   "MAX_AGE": "external",
+   "MAX_LIMIT": "page",
+   "MAX_QUERY": "size",
+   "MAX_SINCE_MINUTES": "time",
+   "MAX_SPAN": "time",
+   "MAX_STEP": "time",
+   "limit": "page"
+  },
+  "src/agent_hub/loki/routes.py": {
+   "MAX_MESSAGE": "size"
+  },
+  "src/agent_hub/loki/service.py": {
+   "MAX_OPEN": "rate",
+   "MAX_OPEN_OWNER": "rate",
+   "MAX_PER_MINUTE_OWNER": "rate",
+   "MAX_PER_MINUTE_TASK": "rate"
+  },
+  "src/agent_runner/loki/executors.py": {
+   "MAX_MESSAGE": "size"
+  },
+  "src/agent_runner/loki/window.py": {
+   "MAX_AGE_DAYS": "external",
+   "MAX_SPAN": "time",
+   "MAX_SPAN_SECONDS": "time"
+  },
   "src/agent_guest/api_routes/mcp.py": {
    "MAX_BODY": "size",
    "ROUTE_MAX_BODY": "size"
@@ -1224,6 +1261,7 @@
    "NAME_MAX": "size"
   },
   "src/agent_runner/queries/analysis_api.py": {
+   "MAX_SPAN": "time",
    "COUNT_MAX": "integer",
    "DEFAULT_LIMIT": "page",
    "MAX_ACTION": "size",
@@ -1725,6 +1763,20 @@
  },
  "sql": {},
  "contracts": {
+  "contracts/api/device-loki-query.request.json": {
+   "/properties/attempt/maximum": "retry"
+  },
+  "contracts/api/workgroup-logs.response.json": {
+   "/properties/queries/items/properties/attempt/maximum": "retry",
+   "/properties/queries/items/properties/limit/maximum": "page",
+   "/properties/queries/maxItems": "page"
+  },
+  "contracts/audit/loki.read.json": {
+   "/properties/attempt/maximum": "retry",
+   "/properties/entries/maximum": "integer",
+   "/properties/limit/maximum": "page",
+   "/properties/range_seconds/maximum": "time"
+  },
   "contracts/api/agent-claim.response.json": {
    "/properties/gen/maximum": "integer",
    "/properties/migrate_gen/maximum": "integer"
@@ -2600,6 +2652,13 @@
    "/$defs/actions_job/properties/steps/maxItems": "answer",
    "/$defs/cloudflare_smoke/properties/attempts/maximum": "retry",
    "/$defs/cloudflare_smoke/properties/status/anyOf/0/maximum": "integer",
+   "/$defs/params_loki_query/properties/limit/maximum": "page",
+   "/$defs/params_loki_query/properties/since_minutes/maximum": "time",
+   "/$defs/params_loki_query/properties/step/maximum": "time",
+   "/$defs/result_loki_query/properties/entries/maxItems": "page",
+   "/$defs/result_loki_query/properties/series/items/properties/values/items/maxItems": "structure",
+   "/$defs/result_loki_query/properties/series/items/properties/values/maxItems": "answer",
+   "/$defs/result_loki_query/properties/series/maxItems": "answer",
    "/$defs/dfx_debug_where/oneOf/0/properties/value/anyOf/1/maxItems": "answer",
    "/$defs/dfx_debug_where/oneOf/1/properties/children/maxItems": "answer",
    "/$defs/duration_ms/maximum": "integer",

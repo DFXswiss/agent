@@ -35,10 +35,14 @@
     is offered to none (`context_refused {object_id, reason: "model_family"}`, ADR-791, `start_failures.conversation`).
 - per session, only when set: the chosen VM of its task (`vm_id_pref`, ADR-075 section 6, while it is a live VM of the
   workgroup on this device; a subagent has none) and `task_closed: true` while its task is closed (the runner deletes
-  the task's work VMs at once, ADR-080 section 5). `vm_new_allowed` is no longer sent: no fixed number of VMs per
-  workgroup exists (ADR-075 addendum 2; absent means true). `vm_dedicated: true` for every session of a test
-  workgroup (`hub.wg_vm_policy.vm_per_task`, ADR-112: the runner runs the task in a fresh VM of its own and deletes it
-  after the task) - such a session gets no `vm_id_pref` (a chosen VM would be shared);
+  the task's work VMs at once, ADR-080 section 5). `logs_read: true` once the hub ran a production log query for a
+  session of the task that answered or has not finished (`hub.log_query`, outcome `ok` or none yet; ADR-775 section
+  3): the runner never starts, resumes or moves a session of that task outside Anthropic. The record is never deleted
+  (rule E-66), so the mark outlives the task's close, the runner's wipe of a closed task and a move to another device.
+  `vm_new_allowed` is no longer sent: no fixed number of VMs per workgroup exists (ADR-075 addendum 2; absent means
+  true). `vm_dedicated: true` for every session of a test workgroup (`hub.wg_vm_policy.vm_per_task`, ADR-112: the
+  runner runs the task in a fresh VM of its own and deletes it after the task) - such a session gets no `vm_id_pref`
+  (a chosen VM would be shared);
 - per session, always: `github_identity` / `task_github_identity`, the GitHub identities chosen for the session and its
   task (ADR-078 section 3, null without a choice); `fallback`, the owner's crossing rules of model access
   (`{own_to_dfx, operator_to_platform}`, defaults false/true without settings), and `model_consent`, the task's
@@ -78,6 +82,9 @@ from agent_hub.operations import remote
 from agent_hub.sessions import controls, prompts
 from agent_hub.sessions.derive import STOPPING
 
+LOGS_READ_OUTCOME = "ok"
+"""The outcome of a `hub.log_query` attempt whose lines reached the session; an attempt without an outcome yet (it runs,
+or its hub restarted before it finished) counts as well, one that ended otherwise does not (module docstring)."""
 PARENT_MODEL = (
     "(SELECT p.model_id FROM hub.session p"
     " WHERE p.id = s.parent_session_id AND p.device_id IS DISTINCT FROM s.device_id)"
@@ -176,6 +183,8 @@ def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
         item["vm_id_pref"] = row[10]
     if row[13]:
         item["task_closed"] = True
+    if row[22]:
+        item["logs_read"] = True  # the task's production logs stay with Anthropic (ADR-775 section 3)
     if row[6] == 0:
         previous = _resume_from(request, item["task_id"], item["session_id"])
         if previous is not None:
@@ -199,7 +208,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         " AND v.wg_id = s.wg_id AND v.state <> 'deleted' AND s.depth = 0), s.github_identity, t.github_identity,"
         " t.state = 'closed', COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true),"
         " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false), t.model_id IS NOT NULL,"
-        f" CASE {BINDING_OF} END, CASE {BINDING_MODEL_OF} END"
+        f" CASE {BINDING_OF} END, CASE {BINDING_MODEL_OF} END,"
+        " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s))"
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
         " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
         " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
@@ -209,7 +219,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         " LEFT JOIN hub.session pf ON pf.id = ps.failover_of"
         " WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
         " ORDER BY s.created_at, s.id",
-        (request.device_id,),
+        (LOGS_READ_OUTCOME, request.device_id),
     ).fetchall()
     sessions = [_entry(request, row) for row in rows if request.view.reads_wg(row[3])]
     _placed(request, sessions)

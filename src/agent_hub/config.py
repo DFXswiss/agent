@@ -61,6 +61,9 @@ SUBAGENT_MAX_TOTAL = "AGENT_HUB_SUBAGENT_MAX_TOTAL"
 SUBAGENT_MAX_RUNTIME_SECONDS = "AGENT_HUB_SUBAGENT_MAX_RUNTIME_SECONDS"
 CONTEXT_CLOSED_DAYS = "AGENT_HUB_CONTEXT_CLOSED_DAYS"
 MODES_TEST = "AGENT_HUB_MODES_TEST"
+LOKI_URL = "AGENT_HUB_LOKI_URL"
+LOKI_USER = "AGENT_HUB_LOKI_USER"
+LOKI_PASSWORD = "AGENT_HUB_LOKI_PASSWORD"
 CAPACITY_MOVE = "AGENT_HUB_CAPACITY_MOVE"
 
 TEST_PREFIX = "AGENT_HUB_TEST_"
@@ -98,6 +101,9 @@ KNOWN_VARIABLES = frozenset(
         SUBAGENT_MAX_RUNTIME_SECONDS,
         CONTEXT_CLOSED_DAYS,
         MODES_TEST,
+        LOKI_URL,
+        LOKI_USER,
+        LOKI_PASSWORD,
         CAPACITY_MOVE,
     }
 )
@@ -256,6 +262,22 @@ class ModelCatalog:
 DEFAULT_SUBAGENT_LIMITS = SubagentLimits()
 """The subagent limits without settings (ADR-088 section 2)."""
 
+DEFAULT_LOKI_USER = "agent-hub"
+"""The hub's one read login at the log store (ADR-775 section 2)."""
+_LOKI_URL_RE = re.compile(r"https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/[A-Za-z0-9._~-]{1,64}){0,8}/?")
+_LOKI_USER_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
+_LOKI_PASSWORD_RE = re.compile(r"[ -~]{1,256}")
+
+
+@dataclass(frozen=True)
+class LokiLogin:
+    """The hub's read login at the log store (`AGENT_HUB_LOKI_*`, ADR-775 section 2): the base URL (https) and the
+    login; user and password are never printed."""
+
+    url: str
+    user: str = field(repr=False)
+    password: str = field(repr=False)
+
 
 @dataclass(frozen=True)
 class HubConfig:
@@ -314,6 +336,9 @@ class HubConfig:
     section 1; default 30)."""
     modes_test: bool = False
     """`AGENT_HUB_MODES_TEST` (`1`): the hub offers the catalogue's test modes (KOR-75; E2E and development only)."""
+    loki: LokiLogin | None = None
+    """`AGENT_HUB_LOKI_URL`, `…_USER` (default `agent-hub`), `…_PASSWORD`: the hub's read login at the log store for
+    `loki.query` (ADR-775 section 2); None = every log query is refused `upstream_error`, nothing is read."""
     capacity_move: bool = False
     """`AGENT_HUB_CAPACITY_MOVE` (`1`): the gate of ADR-631 - the hub sends `capacity_move`, lists release requests to
     the devices and asks for the moves of `agent_hub.capacity`, places the child of an accepted `subagent.request`
@@ -639,6 +664,24 @@ def _switch(environ: Mapping[str, str], name: str) -> bool:
     return value == "1"
 
 
+def _loki(environ: Mapping[str, str]) -> LokiLogin | None:
+    """The hub's login at the log store: URL and password together or neither (no log access); the user defaults to
+    `agent-hub`. The message names the variable and the rule, never the value."""
+    url, user, password = _value(environ, LOKI_URL), _value(environ, LOKI_USER), _value(environ, LOKI_PASSWORD)
+    if url is None and password is None:
+        return None
+    if url is None or password is None:
+        raise ConfigError(f"{LOKI_URL} and {LOKI_PASSWORD} must be set together")
+    if _LOKI_URL_RE.fullmatch(url) is None:
+        raise ConfigError(f"{LOKI_URL} must be an https URL (host, optional port and path)")
+    login = DEFAULT_LOKI_USER if user is None else user
+    if _LOKI_USER_RE.fullmatch(login) is None:
+        raise ConfigError(f"{LOKI_USER} must be 1 to 64 of A-Z, a-z, 0-9, '.', '_' and '-'")
+    if _LOKI_PASSWORD_RE.fullmatch(password) is None:
+        raise ConfigError(f"{LOKI_PASSWORD} must be 1 to 256 printable ASCII characters")
+    return LokiLogin(url=url.rstrip("/"), user=login, password=password)
+
+
 def load_config(environ: Mapping[str, str]) -> HubConfig:
     """The configuration of the hub process from the environment; raises `ConfigError` on the first problem.
 
@@ -733,4 +776,5 @@ def load_config(environ: Mapping[str, str]) -> HubConfig:
         ),
         modes_test=_switch(environ, MODES_TEST),
         capacity_move=_switch(environ, CAPACITY_MOVE),
+        loki=_loki(environ),
     )

@@ -55,6 +55,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   // who started whom (ADR-715): the start tree of the organization (one task's is its tab "Sessions")
   StartsScreen: 'src/ui/screens/starts/routes.tsx',
   TaskModel: 'src/ui/task-tabs/details/DetailsTab.tsx',
+  // ADR-775: the release of a workgroup for production logs and the record of its log queries
+  ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   TaskBoard: 'src/ui/screens/tasks/TaskTable.tsx',
   TaskBoardCard: 'src/ui/screens/tasks/TaskTable.tsx',
   // a device once, as its card on the page "Devices", with its VMs below it (ADR-760); the monitoring page links there

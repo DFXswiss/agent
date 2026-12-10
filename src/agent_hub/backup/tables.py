@@ -176,6 +176,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("github_default", "(scope = 'org' AND scope_id = %(org)s) OR (scope = 'wg' AND scope_id = ANY(%(wgs)s))"),
     # the workgroups the org's company records are enabled for (ADR-113)
     TableRule("github_enablement", "wg_id = ANY(%(wgs)s)"),
+    # production logs (ADR-775): the release of a workgroup and the record of its log queries
+    TableRule("logs_release", "wg_id = ANY(%(wgs)s)"),
+    TableRule("log_query", WG_ROWS),
     # the App ID and slug of the org's company records that hold a GitHub App (ADR-681)
     TableRule("github_app", GITHUB_APP_ROWS),
     # the own rights profiles of the org and its workgroups (ADR-094)

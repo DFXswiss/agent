@@ -62,6 +62,7 @@ BOUNDS: dict[str, str] = {
     "/v1/device/personal-rules/{owner}": ONE,  # ADR-478 section 3: the owner's record of one workgroup
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
     "/v1/device/logs": "paged",
+    "/v1/workgroups/{wg}/logs": "paged",  # ADR-775: the record of the log queries of a workgroup
     "/v1/device/platform-log": "paged",
     "/v1/device/pull": "paged",
     "/v1/device/requests/{id}": ONE,

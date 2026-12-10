@@ -1,0 +1,6 @@
+{
+  "outcome": "failed",
+  "code": "rights_denied",
+  "message": "Production logs are not released to this workgroup.",
+  "retryable": false
+}

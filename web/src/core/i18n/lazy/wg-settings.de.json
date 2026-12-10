@@ -35,5 +35,15 @@
   "merge.green": "Jeder Check des Kopfs muss erfolgreich sein",
   "merge.separate": "Aufgaben trennen: eine Session, die an einem Pull Request geschrieben hat, darf ihn weder prüfen noch mergen",
   "error.profile_invalid": "„{value}“ ist kein Profilname.",
-  "error.count_invalid": "„{value}“ ist keine Zahl ab 0."
+  "error.count_invalid": "„{value}“ ist keine Zahl ab 0.",
+  "logs.title": "Produktionslogs",
+  "logs.intro": "Sessions dieser Arbeitsgruppe dürfen die Produktionslogs (Loki) nur über die Plattform abfragen, solange sie freigegeben ist. Die Plattform liest sie mit ihrem eigenen Login; jede Abfrage steht hier mit ihrem Text, nie mit einer Logzeile.",
+  "logs.released": "Freigegeben seit {since}.",
+  "logs.not-released": "Nicht freigegeben: Sessions dieser Arbeitsgruppe können keine Produktionslogs lesen.",
+  "logs.unconfigured": "Die Plattform hat noch keinen Login beim Log-Speicher; Abfragen werden abgelehnt, bis ein Operator ihn einrichtet.",
+  "logs.on": "Produktionslogs freigeben",
+  "logs.off": "Freigabe entziehen",
+  "logs.none": "Noch keine Log-Abfragen.",
+  "logs.running": "läuft",
+  "logs.row": "{started} · {outcome} · {entries} Einträge · Aufgabe {task}"
 }

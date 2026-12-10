@@ -1,0 +1,16 @@
+{
+  "result_type": "streams",
+  "entries": [
+    {
+      "ts": "1764583200123000000",
+      "labels": {
+        "app": "api",
+        "level": "error"
+      },
+      "line": "request failed"
+    }
+  ],
+  "series": [],
+  "rows_total": 1,
+  "truncated": false
+}

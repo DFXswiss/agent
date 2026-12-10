@@ -43,6 +43,7 @@
     "github.update_pull_request": "write",
     "human.approval": "ask",
     "human.question": "ask",
+    "loki.query": "read",
     "mac.release": "run",
     "mac.request": "run",
     "mail.find": "read",

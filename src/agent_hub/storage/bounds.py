@@ -182,6 +182,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "credential": ("entity", "one per sealed credential record"),
         "github_default": ("entity", "one per default GitHub identity of a scope"),
         "github_enablement": ("entity", "one per company GitHub account and enabled workgroup"),
+        "logs_release": ("entity", "one per workgroup released for production logs (ADR-775)"),
         "github_app": ("entity", "one per company GitHub account that holds a GitHub App"),
         "dfx_issuer": ("entity", "one per issuing device"),
         "dfx_key": ("entity", "one per DFX key of an org"),
@@ -232,6 +233,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "session_transition": ("record", "the state changes of a session"),
         "session_release": ("record", "every release request of a main session and its answer (ADR-631)"),
         "operation_transition": ("record", "the state changes of an operation"),
+        "log_query": ("record", "one per attempt of a log query the hub ran for a session (ADR-775), never deleted"),
         "ci_handover": (
             "record",
             "one per CI check a short device handed to a device with room (ADR-631 section 8), kept with its outcome"
