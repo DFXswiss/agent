@@ -177,10 +177,10 @@ against ADR-538 §4a / P7). The options before the owner:
 - Model and cost, measured on the build's architecture (aarch64, 4 vCPU, 2 threads, synthetic German and English
   speech): `small` transcribes at a third to two fifths of real time (61 s of German in 20 s, 0.33; 48 s of English
   in 19 s, 0.40; so 10 minutes in about 200 to 240 s, within the unit's 420 s) with about 800 MB of memory; `base` was three times faster but its German was not usable.
-  The engine measured is the build of `install.sh`: `GGML_NATIVE=OFF` and no `-march` or `-mcpu` of its own, so the
-  CPU backend is compiled for gcc's default `armv8-a` (`__ARM_ARCH` 8, no dot-product or matrix instructions); measured
-  again with exactly that build (2026-12-10, aarch64, 8 vCPU, 2 threads): 81 s of German in 22.5 s (0.28), 48 s of
-  English in 15.3 s (0.32), below the range above.
+  The engine as `install.sh` builds it has `GGML_NATIVE=OFF` and no `-march` or `-mcpu` of its own, so its CPU backend
+  is compiled for gcc's default `armv8-a` (`__ARM_ARCH` 8, no dot-product or matrix instructions); measured with
+  exactly that build (2026-12-10, aarch64, 8 vCPU, 2 threads, the decoder's call of the script): 81 s of German in
+  22.5 s (0.28), 48 s of English in 15.3 s (0.32), below the range above.
   The image grows by 492.2 MB: the model (487.6 MB), the engine (2.8 MB), and `opus-tools` and `libgomp1` with their
   libraries (1.8 MB); measured with the step of `install.sh` in a clean `ubuntu:24.04` on aarch64, after which no
   compiler, `make` or `cmake` is left.
