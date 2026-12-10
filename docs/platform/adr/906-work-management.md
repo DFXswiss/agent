@@ -201,6 +201,8 @@ changes a task column that is not in it):
 | a status archived with `move_to`; a topic given another workflow (the job) | `status_id` (and `status_at` with it) | every task that holds the status, in every workgroup – rule 2, exception (a) | `task.fields` with `reason` per task |
 | a sprint completed, a sprint archived, a board archived with its future sprints | `sprint_id` | tasks the caller may write; the others keep their value | `task.fields` with `reason` per task |
 | a parent's sprint set | `sprint_id` of its sub-tasks | as far as the caller may write them | `task.fields` with `reason: parent_sprint` |
+| a sub-task created, or given another parent | `sprint_id` of that sub-task (its parent's sprint) | the sub-task of the request | the `task.create` or `task.fields` row of the request, naming `sprint_id` |
+| an automatic watcher (creator, assignee, mention, a rule's `add_watcher`); an offer ended by a start | none (rows of `task_watcher`, `task_offer`) | – | `task.watch` with its `source`; `task.offer_answer` |
 | a task moved to another topic by the route | `topic_id`, `status_id`, `sprint_id` of the task and its sub-tasks; their keys (rows of `task_key`) | all or none, the caller writes all | `task.fields`, `task.key` per task |
 | the start of a topic's keys | none (rows of `task_key`) – rule 2, exception (b) | every task of the topic | `task.key` |
 | logging or voiding work | `remaining_seconds` | the task of the log | `task.worklog`, `task.worklog_void` |
@@ -238,7 +240,10 @@ resolution.
      workflow and fixed for good:** `category_default` is set when the workflow is created and never changes, a
      default status is never archived (its name and position can change), and so a workflow always has a live
      status in each category. There is no separate "initial" status: **a new task stands in the default status of
-     `todo`**, which is what `status_id` NULL with `status` `todo` means (item 4) – one concept, not two;
+     the category it is created in** – a captured task in the default of `todo`, a task created with its agent
+     (`POST /v1/tasks` with its first prompt, ADR-107 §5; `agent_hub/tasks/service.py` creates it `inProgress`) in
+     the default of `inProgress` –, which is what `status_id` NULL with that `status` means (item 4): one
+     concept, not two;
    - `workflow_transition` (`id`, `workflow_id`, `org_id`, `from_status_id` NULL = from every status, `to_status_id`,
      `conditions`, `position`, `archived_at`): one live transition per pair; it carries `org_id` so that every row
      of a workflow is exported with its organization by its own column;
@@ -450,7 +455,8 @@ resolution.
     - **Transitions** to or from an archived status are archived with it. A category is never left without a live
       status, because its default status cannot be archived (item 2).
 16. **Reading the configuration of a topic.** What the hub holds about a topic is read with one route: `GET
-    /v1/orgs/{org}/topics/work` (org member) answers `{topics: [topic_work]}` for every topic that has a row, and
+    /v1/orgs/{org}/topics/work` (org member) answers `{topics: [topic_work]}` for every topic that has a row – paged with `cursor` and `limit` (at most
+    `LIST_MAX`) like every list –, and
     `GET /v1/orgs/{org}/topics/{topic}/work` one of them (a topic without any row: the defaults), with `topic_work`
     `{topic_id, workflow_id | null, change_pending, keys {started} }` – the workflow in use (null: the default
     workflow), whether a change of it is still being worked off, and whether the topic's keys were started (section
@@ -860,7 +866,9 @@ refuse:* a second, hidden workflow rule per board.
    route that writes the field. Only a `future` or `active` sprint of a board of the task's topic takes tasks.
    Sub-tasks follow their parent (the hub sets their `sprint_id` with the parent's, as far as the caller may write
    them; one the caller may not write keeps its value, and the answer's `left` counts those of them the caller
-   reads) and are never planned on their own; an epic is in no sprint. A task moved to another topic leaves its sprint (section 1 item 14); the trigger `task_sprint_topic` keeps that for every writer (section 2 item 9).
+   reads) and are never planned on their own: a sub-task that is created, or that gets another parent, takes the
+   sprint of its parent in the same request (the audit row names `sprint_id`), and a `sprint_id` in a request for
+   a sub-task that differs from its parent's is `400 request_invalid` (`/sprint_id`); an epic is in no sprint. A task moved to another topic leaves its sprint (section 1 item 14); the trigger `task_sprint_topic` keeps that for every writer (section 2 item 9).
 3. **Start and complete.** `POST …/sprints/{sprint}/start` `{start_date, end_date}` (org member; `409 conflict` while
    the board has an active sprint, `400` for an `end_date` before `start_date`) changes no task. A sprint may be
    started empty: refusing an empty one would tell a caller who sees no task in it whether it holds tasks that
@@ -901,7 +909,8 @@ refuse:* a second, hidden workflow rule per board.
    The same package adds the sprint choice and the sprint and estimate figures to the board view (section 3 item
    5); the unit `time` reads the estimate columns of section 9, so that package comes after the one of the time.
 6. **Kanban mode** has no sprints. With `backlog_split` the tasks in the default status of the category `todo`
-   (`status_id` NULL with `status` `todo` – where every new task stands, section 1 item 2) are the board's
+   (`status_id` NULL with `status` `todo` – where every captured task stands, section 1 item 2; a task created
+   with its agent starts in progress and is on the board at once, never in this backlog) are the board's
    backlog (the Backlog page lists them, and the board view leaves those cards out: the column that holds that
    status shows its other statuses, and a column that holds only that status is not answered); without it the
    Backlog page is not offered.
@@ -1183,9 +1192,10 @@ and show wrong rows without notice.
    the board (section 4 item 4), computed from the sprint's dates and the current rows of its tasks the caller
    reads – no projection, so it comes with the sprints (WM-07). The board view answers it as `summary.sprint`
    (section 3 item 5), and `GET /v1/orgs/{org}/sprints/{sprint}/health` answers the same object alone, for a
-   gadget and the agent tool (`sprint health`). Everything else that shows these figures is a level of that
-   place or a link to it: a dashboard gadget (item 3) and the active sprint's line on the backlog page lead to
-   the board. How the scope changed during a sprint (`added`, `removed`) is the burndown report's, not health's.
+   gadget and the agent tool (`sprint health`). Everything else that shows these figures is a link to that place – the active sprint's line on the backlog
+   page – or, on a dashboard, its overview level: the panel `sprint_health` shows the same figures with "Open
+   board". Whether a dashboard panel may show them at all is the open decision D-906-3, which covers every
+   panel whose one place is elsewhere (item 3). How the scope changed during a sprint (`added`, `removed`) is the burndown report's, not health's.
 
    The reports page of a project shows one figure per report, five in all (section 10); each is the link to its
    report and no second presentation of it. Where a project has several boards, the
@@ -1208,7 +1218,11 @@ and show wrong rows without notice.
      as a chart with its legend; grouped by a sealed field the client counts the opened values with the bounded
      scan), `sprint_health` (the figures of the object `sprint_health` of item 2 – the overview level of the board's
      summary, with the link "Open board"), `created_resolved` (the chart of that report, with the link to it) and
-     `report` (the chart of one of the five reports with the link to it).
+     `report` (the chart of one of the five reports with the link to it). **Every panel shows something whose
+     one place is elsewhere** – the rows of a filter and a pie over them (the task overview with that filter), a
+     report's chart (the report's page), sprint health (the board's summary). The design takes each panel as the
+     overview level of that place, with the link to it and never a second full presentation; whether that is
+     allowed, or a gadget may only be a figure with a link, is the open decision D-906-3 for all four alike.
 
    With nothing opened the page is the summary and at most ten rows of one line each, so it passes C2 at both sizes
    whatever the gadgets hold. The hub stores no dashboard table: the gadgets read the routes above.
@@ -1285,7 +1299,9 @@ a sealed profile needs no table.
    (`task.agent_offer`; otherwise the offer only shows on the task page). The task page and the
    notification show "No agent is working on this task. Start one?" with "Start agent" – the existing start, the
    person's own first prompt (ADR-107 §5) – and "Not now"; `POST /v1/tasks/{task}/offers/{offer}/answer` records the
-   answer. An open offer ends when an agent starts on the task by any way.
+   answer. An open offer ends when an agent starts on the task by any way: the hub sets the answer `started` with
+   the person whose prompt started the agent and writes the audit row `task.offer_answer` for it, as for an
+   answer by the route.
 6. **Where and as whom a rule runs.** The change that triggers a rule writes an `automation_event` row in its own
    transaction; the hub job `work.automation` takes the events in order per organization, outside any request, and
    runs each matching enabled rule in one transaction per rule and task. The actions of a rule name exactly the task of
@@ -1302,8 +1318,17 @@ a sealed profile needs no table.
    admin's rule must not move tasks that admin has no access to. A rule whose author left the organization or lost
    the admin role stops acting (`not_permitted`) until an admin saves it again, as a working mode ends when its
    chooser loses write access (ADR-098). Audit rows of a rule's changes carry `actor_kind: automation`, `actor_id` =
-   the rule ID, `on_behalf_of` = the author and `rule_run` = the run ID; `actor_in` of a transition is evaluated for
-   the author.
+   the rule ID, `on_behalf_of` = the author and, in their detail, `rule_run` = the run ID; `actor_in` of a
+   transition is evaluated for the author. **What the new actor kind changes, all with the rules (WM-14):** the
+   kind is added to `ACTOR_KINDS` in `src/agent_hub/audit/chain.py` and to the set `AGENT_ACTORS` there – the
+   check of `validate_row` admits `on_behalf_of` only for the kinds of that set (today `main_agent` and
+   `subagent`), and a rule acts on behalf of its author exactly as they do –; to the `actor_kind` enums of
+   `contracts/api/org-audit.response.json`, `contracts/api/me-audit.response.json` and of `list_audit` in
+   `contracts/mcp/objects.json`; to the CHECK of `hub.audit.actor_kind`; and to the two clients' words for an
+   actor ("rule {name}"). `contracts/common.json` holds no actor kinds. **Where `rule_run` stands:** it is a
+   property of the audit detail, not a column: WM-14 adds the optional `rule_run` (a UUID) to the closed detail
+   contracts of the rows a rule can write – `contracts/audit/task.fields.json`, `task.watch.json` (the action
+   `add_watcher`) and `task.offer.json` – by the rule of the closed contract (section 11).
 7. **Every run is recorded.** `automation_run` [AO] (`id`, `rule_id`, `rule_version`, `org_id`, `task_id`, `trigger`,
    `event_id`, `at`, `result` `done` | `no_match` | `not_permitted` | `failed` | `loop_stopped` | `throttled`,
    `error_code`, `actions` – per action its code, its outcome and the IDs it set: a status, a user, a sprint, never
@@ -1317,7 +1342,9 @@ a sealed profile needs no table.
 8. **Loop protection.** An event caused by a run carries that run and `depth + 1`; at depth 6 the run is
    `loop_stopped`. A rule does not run on a task again within one chain of causes. **The throttle counts
    triggering events, not runs:** at most 100 events per rule and 1 000 per organization in an hour start runs; an
-   event beyond is recorded as one run `throttled`. A sprint trigger is one event whatever the number of its tasks –
+   event beyond is recorded as one run `throttled`: for the throttle of a rule the run of that rule; for the
+   throttle of the organization one run of the oldest enabled rule the event matches (`error_code`
+   `org_throttle`), since a run always names a rule – an event that matches no rule records nothing. A sprint trigger is one event whatever the number of its tasks –
    at most 1 000, the bound of a sprint –, and the rule runs once per task of the sprint within that one event, so
    a rule on `sprint.completed` reaches every task of the sprint and no throttle cuts a sprint in half. A rule whose last 20 runs all failed is disabled by the
    hub (`enabled` false, audit `automation.disable` with `reason: failing`) and its author is notified.
@@ -1341,8 +1368,10 @@ a sealed profile needs no table.
 archive, unarchive), `api/automation-runs.*`, `api/task-automation-runs.*`, `api/task-offer-answer.*`; `common.json`
 (`automation_trigger`, `automation_action`, `automation_result`); `events/automation.profile.json`; audit
 `automation.put`, `automation.enable`, `automation.disable`, `automation.archive`, `automation.unarchive`,
-`task.offer`, `task.offer_answer`
-and the actor kind `automation` of an audit row (`common.json`, beside `main_agent` and `subagent`); notification
+`task.offer`, `task.offer_answer`; the actor kind `automation` of an audit row in
+`api/org-audit.response.json`, `api/me-audit.response.json` and `mcp/objects.json` (`list_audit`), with
+`src/agent_hub/audit/chain.py` (`ACTOR_KINDS`, `AGENT_ACTORS`) and the CHECK of `hub.audit`; the detail property
+`rule_run` in `audit/task.fields.json`, `audit/task.watch.json` and `audit/task.offer.json`; notification
 kinds `automation.notice`, `task.agent_offer`; `changes/WM-14.md`.
 
 **Bounds.** 200 live rules per organization and 50 per topic; 5 conditions and 10 actions per rule; the limits of
@@ -1375,7 +1404,9 @@ is no write; the run table alone records it.
    `assignee` | `mention` | `rule`, `ended_at` NULL, `ended_by`); one open row per task and user; unwatching sets
    `ended_at` and keeps the row (as `task_pin` does); watching again adds a row. The creator, each assignee and each
    mentioned person start watching automatically, as far as they read the task; a person who unwatched is not
-   re-added by `creator` or `assignee`. Automatic watching is part of the feature: while the work-management switch
+   re-added by `creator` or `assignee`. Every watcher row has its audit row `task.watch` with its `source`, an
+   automatic one too: it is written in the transaction of the act that caused it (the creation, the assignment,
+   the mention, a rule's run) with that act's actor. Automatic watching is part of the feature: while the work-management switch
    is off the hub writes no watcher row for anyone (section 11 item 2), so a task created then has no watchers
    until someone watches it. `PUT` and `DELETE /v1/tasks/{task}/watch` (`task:read`, oneself; `DELETE`
    ends the watching and removes no row), `POST /v1/tasks/{task}/watchers` `{user_id}` (`task:write`; the user reads
@@ -1552,7 +1583,8 @@ no burndown by time.
    | `start_date`, `due_date` | WM-09 | WM-22 |
    | `estimate_seconds` | WM-16b | not in the form: set on the task page (WM-17) |
 
-   Nothing else: a new task stands in the default status of `todo` (no `status_id`, `transition_id` or
+   Nothing else: a new task stands in the default status of the category it is created in – `todo` for a
+   captured task, `inProgress` for a task created with its agent, as today – (no `status_id`, `transition_id` or
    `resolution_id` at creation – a status is changed by the fields route), gets its rank after the organization's
    last (no `rank`), and has no remaining estimate of its own until one is set.
 5. **The task page** (`/o/:org/t/:task`, tab Details) gets two columns from `lg`: on the left the key and type, the
@@ -1657,9 +1689,9 @@ no burndown by time.
     | Timeline | epics open, due in the window, late dependencies | ten epics by rank; per epic a closed disclosure with its first ten children by rank and "Show all {n}" | `…/timeline/all` (epics); the children of an epic: the task overview filtered by that parent |
     | Reports | one key figure per report – five: burndown, burnup, velocity, cumulative flow, created against resolved –, each the link to its report | no list; a chart opens on the report's own sub-page, which a person opens on purpose | `…/reports/:report` (the chart with its data table behind a disclosure; a table of more than ten rows shows ten and "Show all {n}" in place, C6) |
     | Projects, Dashboards, Workflows, Issue types, Automation (rules), runs of rules | their counts | ten rows | `…/all` (the runs: `…/runs/all`) |
-    | One workflow (`/o/:org/workflows/:workflow`) | statuses, transitions, projects that use it | two lists: its first ten statuses in the order to do, in progress, completed (the three default statuses first in their category) and its first ten transitions, each with "Show all {n}" | `…/:workflow/statuses` (up to 30, grouped by category, with add, rename, order, archive and restore) and `…/:workflow/transitions` (up to 200 as a table with search and filters by from and to status, with add, conditions, archive) |
+    | One workflow (`/o/:org/workflows/:workflow`) | statuses, transitions, projects that use it | two lists: its first ten statuses in the order to do, in progress, completed (the three default statuses first in their category) and its first ten transitions, each with "Show all {n}" | `…/:workflow/statuses` (up to 30, grouped by category, with add, rename, order, archive and restore) and `…/:workflow/transitions` (up to 200 as a table with search and filters by from and to status, with add, conditions, archive and – behind the filter "Archived" – restore) |
     | Resolutions (`/o/:org/workflows/resolutions`) | – (a full-list sub-page of Workflows) | – | itself: at most 20 rows and "Done" |
-    | Project settings (`…/settings`) – one version, here, in 06-web.md §5.7 and in the package | – (the page is its own summary) | no list: six lines, each a value and a link – the key (prefix; "Start keys" for an admin), the workflow in use (to its page; a pending change), the types offered (their number; to `…/settings/types`), the boards (their number; to `…/settings/boards`), the rules of the project (their number; to `…/settings/automation`), the fields of the topic (to the existing dialog) | – |
+    | Project settings (`…/settings`) – one version, here, in 06-web.md §5.7 and in the package | – (the page is its own summary) | no list: six lines, each a value and a link – the key (the prefix; the line opens the dialog "Key of this project", where an admin starts the keys and sets or renames the prefix – the old prefix stays among the former keys), the workflow in use (to its page; a pending change), the types offered (their number; to `…/settings/types`), the boards (their number; to `…/settings/boards`), the rules of the project (their number; to `…/settings/automation`), the fields of the topic (to the existing dialog) | – |
     | Boards of a project (`…/settings/boards`) | boards, archived boards | the live boards, at most ten by their bound, each a row to its settings, and "Create board"; the computed default board is the one row while none is stored | `…/settings/boards/all`: every board, the archived ones behind the filter "Archived" with "Restore" |
     | Types offered (`…/settings/types`) | types offered, types hidden | the first ten types in their order with "Show all {n}" | `…/settings/types/all` (up to 55: the five built-in and the organization's own, with order and hide) |
     | One board's settings (`…/settings/boards/:board`; the board is in the path) | mode, columns, statuses in no column, quick filters | two lists that cannot exceed ten rows by their bounds: the live columns (at most ten per board, each row naming its statuses, edited in the row's dialog) and the quick filters (at most ten); "Archive board" | none needed: both lists are bounded at ten, and an archived column is not listed because archiving a column is final (section 3 item 4) |
@@ -1687,9 +1719,12 @@ no burndown by time.
     with the filter `parent` – an existing place, so the task page holds its overview level and a link, and the
     package of the task page adds that filter to the overview; the organization's rules with their full list, runs and
     the runs' full list. A figure gadget is a link whose label is the one figure of the place it leads to (ADR-642
-    §1); a panel gadget is the overview level of the saved filter or report it names – its beginning and a link, as
-    a landing page's overview is of its sub-page (06-web.md §12.3b) – and a dashboard holds a filter or report once
-    (decision D-906-3).
+    §1); a panel gadget is the overview level of the place it names – the task overview with a saved filter (its first
+    ten rows, or a pie over them), a report's page (its chart) or the summary of a sprint's board (sprint health)
+    –: its beginning or its figures and a link, as
+    a landing page's overview is of its sub-page (06-web.md §12.3b), never a second full presentation; a dashboard
+    holds each such place once. This reading of E-61 for all four kinds of panel is the open decision D-906-3,
+    option (a); with option (b) the panels become figure gadgets with links.
 13. **Accessibility.** Semantic lists and buttons for cards and rows, visible focus, names for every icon control,
     the keyboard drag of section 3, live regions for moves and refusals, AA contrast in both themes, targets of at
     least 44 px, `prefers-reduced-motion` respected (no drag or drop animation), no function on hover only.
@@ -1761,10 +1796,10 @@ calm. *A second header row for the project:* navigation in the header, which ADR
    against its workflow.
 3. **Clients read it from the hub.** `GET /v1/config` gains `features {work_management: bool}`. The web client hides
    the navigation entries, header actions and routes of this ADR while it is false (a route then shows the not-found
-   page); the agent tool cannot read the configuration route with an agent key, so its commands learn the state
-   from the hub's `404` for a switched-off route (after reading the named object through an existing route, see
-   "The extension points as built" below) and end with the sentence that this hub has work management switched
-   off, in the way they report a route an older hub does not have (ADR-455 §9). Neither client holds a switch of its own,
+   page); the agent tool learns the switch the same way, from `features.work_management` of its own signed `GET
+   /v1/config`, once per command run ("The extension points as built" below): while it is false – or the hub is an
+   older one without `features` – a command ends with the sentence that this hub has work management switched
+   off, before any request to a route of the feature. Neither client holds a switch of its own,
    so nothing is configured per device ([E-50](../KONZEPT.md#e-50)).
 4. **Tests** run both states: the hub fixture names the environment, and every package tests its routes switched on
    (`local`) and the `404` and the unchanged old behaviour switched off.
@@ -1796,23 +1831,35 @@ sub-directories, which that guard does not read: `contracts/vectors/environment/
   refusal path), so that a client can tell "this hub has the feature off" from "this value is malformed". Without
   that, both read alike.
 - **`task_reader`** is filled by `agent_hub/tasks/reader.py` from discovered files (`<area>/task_reader.py`).
-- **The audit detail of `task.fields`** is a closed contract (`contracts/audit/task.fields.json`): every package
+- **The audit detail of `task.fields`** is a closed contract (`contracts/audit/task.fields.json`, today `status`,
+  `urgency`, `assignee_id`, `topic_id` and `additionalProperties: false`): every package
   that adds a field adds its property there (and to `task.create.json` where the field can be set at creation),
   in its contract commit; an audit row with a property the contract does not name fails the hub's own check.
+  **Every detail property this ADR names has its package:** `status_id`, `from_status_id`, `transition_id`,
+  `resolution_id`, `system` and `reason` with the values `workflow_change` and `status_archived` (WM-02); the
+  type, parent and colour properties (WM-03); `sprint_id`, `points` and the `reason` values `sprint_complete`,
+  `sprint_archived` and `parent_sprint` (WM-07); the two dates (WM-09); the two estimates (WM-16b); `rule_run`
+  (WM-14, also in `task.watch.json` and `task.offer.json`). The details of the other actions are contracts of
+  their own, each added whole by its package: `task.rank` (the rank before and after), `task.key`, `task.watch`
+  and `task.unwatch` (`source`), `task.mention`, `task.worklog` and `task.worklog_void` (`remaining_before`,
+  `remaining_after`), `task.offer` and `task.offer_answer`, `topic.keys_start` (`adopted`).
 - **Web:** a route of the feature carries the handle `WORK_ROUTE` and shows the not-found page while the switch
   is off; a navigation entry of the feature is a `NavEntry` with `hidden` computed from the switch.
-- **The agent tool cannot read the switch:** `GET /v1/config` is anonymous and an agent key is not admitted to it.
-  The tool therefore relies on the hub's `404` for a switched-off route and says "work management is switched off
-  on this hub" (`work_management_off`, `agent_platform/work.py`). Because `404` is also the answer for an object
-  the caller cannot read, a command first reads the object it names through an existing route (the task, the
-  organization) and only then calls the feature's route: a `404` after a successful read means the switch.
-  **So that every command can do this:** every command on an organization's route names its organization (required; the tool's
-  convention, `src/agent_platform/customfields.py:1039`) and reads the organization first; a command on a task's
-  route reads the task first (`GET /v1/tasks/{task}`). The objects of this design – a workflow, a board, a
-  sprint, a rule, a resolution, an own type – have no read outside the feature; when the feature's route for such
-  an object answers `404`, the tool asks the feature's list route of that organization without an object (`GET
-  /v1/orgs/{org}/topics/work`, which exists from the first package with such objects on): `404` there is the
-  switch, an answer there means the named object is unknown.
+- **The agent tool reads the switch like the web client.** `GET /v1/config` is a route of the class `anon`, which
+  an active agent key passes (`BROWSER_ADMITTED` and `agent_allowed` in `src/agent_hub/agents/scope.py`), the hub
+  signs its answer to a signed request, and the relay forwards every `GET` of a session (`relay_allowed` in
+  `src/agent_runner/orchestrator/scope.py`). So a command of the feature reads `features.work_management` from
+  its signed `GET /v1/config` once per command run (`agent_platform/work.py`): off, or an older hub whose answer
+  has no `features`, ends the command with the refusal "work management is switched off on this hub"
+  (`work_management_off`) before any request to a route of the feature; on, a `404` of such a route means what it
+  means everywhere – not found or not readable –, never "switched off". The tool guesses nothing from a `404` and
+  reads no object first. (That the hub answers an API path no route serves with `404` whatever its query is a
+  rule of 03-api.md §1 on its own merits.) Every command on an organization's route names its organization, as the
+  tool's commands do today (`src/agent_platform/customfields.py:1039`).
+- **Either order of the two pull requests.** This text describes the first package as pull request #914 builds
+  it. Whichever of #914 and this design reaches `develop` first, the other follows it: the "planned" marks of the
+  first package's sections are turned to built by that package's own pull request when the design is already on
+  `develop`, and otherwise by one follow-up pull request of its task once it is (package rule 10).
 
 **Audit actions of this ADR – one list** (each write route of 03-api.md §4.18 names its action there; the contract
 of each is `contracts/audit/<action>.json`, added by the package of the route): `task.fields`, `task.create`,
@@ -1896,7 +1943,7 @@ of the board, the backlog and the timeline (decision note of WM-06).
 |---|---|---|
 | D-906-1 | The word for a topic in the user interface: "Thema / Topic" as today, or "Projekt / Project" as a Jira user expects it? One term for one thing (C10). | "Projekt / Project" everywhere, in one change; the data name `topic` stays. Until decided the catalogs keep "Thema / Topic", also for the new navigation entry and pages (§10 item 1, "The word"); addresses and code are neutral, so either answer is a change of catalog entries only. |
 | D-906-2 | Who configures workflows, types, keys, boards and rules: admins of the organization only, or every member (as topics, fields and labels today)? | Admins only; planning (sprints, rank, fields of a task) stays with every member who may write the tasks. |
-| D-906-3 | May a dashboard gadget show the first ten rows of a saved filter, as the overview level of that filter (§10 item 12), or only a figure with a link? | Rows as the overview level; it is what a dashboard is for, and the full list keeps its one place. |
+| D-906-3 | A panel gadget of a dashboard shows rows or a chart whose one place is elsewhere: the first ten rows of a saved filter (its place: the task overview with that filter), a pie chart by a field (the same), the chart of a report (the report's page), sprint health (the summary of the sprint's board). The order names these gadgets ("filter results, pie chart by field, sprint health, assigned to me"); E-61 and ADR-642 §1 want every view at one place. (a) The panel is the overview level of that place and links to it – its beginning or its figures, never a second full presentation (§7 item 3, §10 item 12) –, or (b) a gadget is only a figure with a link? | (a), and the design is built so: it is what a dashboard is for, and every full list, chart page and board keeps its one place. With (b) the four panel types become figure gadgets with links and the panels are dropped. |
 | D-906-4 | Dark mode for the whole web client as part of this work (WM-04), or the new pages only? | The whole client: one look, one switch. |
 | D-906-5 | A board column shows its first ten cards on the landing page (C3). Is that the reading of E-70 the owner wants for a board? | Yes; the alternative is an explicit exception of the owner for work surfaces, which this design does not assume. |
 | D-906-6 | Rule [E-74](../KONZEPT.md#e-74) was entered from the task order of 2026-12-10, which was written in English and given through the owner's agent. Does the owner confirm the entry as a rule of the owner? | Confirm. If the owner declines, the entry and its requirement row are removed and this ADR cites E-41 alone. |

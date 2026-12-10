@@ -1847,7 +1847,7 @@ parts in `ui/work/`, state in `core/work/`. Each route is the one place of its v
 | `/o/:org/p/:topic/timeline/all` | every epic | org:member | WM-22 |
 | `/o/:org/p/:topic/reports` | one key figure per report, five: burndown, burnup, velocity, cumulative flow, created against resolved – each the link to its report | org:member | WM-13 |
 | `/o/:org/p/:topic/reports/:report` (`burndown`, `burnup`, `velocity`, `flow`, `created-resolved`) | one of the five reports with its chart; sprint health is no report: its one place is the summary of the board | org:member | WM-13 |
-| `/o/:org/p/:topic/settings` | six lines, each a value and a link (the one version of this page; ADR-906 §10 item 11): the key (the prefix and whether the keys were started; never a last number; "Start keys" for an admin), the workflow in use and whether a change of it is pending (the hub's `GET /v1/orgs/{org}/topics/{topic}/work`; to the workflow's page), the types offered (to `…/settings/types`), the boards (to `…/settings/boards`), the rules of the project (to `…/settings/automation`; the line comes with WM-15's page), the fields of the topic (the existing dialog) | org:member (edit: admin) | WM-19 |
+| `/o/:org/p/:topic/settings` | six lines, each a value and a link (the one version of this page; ADR-906 §10 item 11): the key (the prefix and whether the keys were started; never a last number; the line opens the dialog "Key of this project", the one web place where an admin starts the keys and sets or renames the prefix – the old prefix stays among the former keys), the workflow in use and whether a change of it is pending (the hub's `GET /v1/orgs/{org}/topics/{topic}/work`; to the workflow's page), the types offered (to `…/settings/types`), the boards (to `…/settings/boards`), the rules of the project (to `…/settings/automation`; the line comes with WM-15's page), the fields of the topic (the existing dialog) | org:member (edit: admin) | WM-19 |
 | `/o/:org/p/:topic/settings/types`, `…/settings/types/all` | which of the organization's and the built-in types the project offers (the types themselves are edited at `/o/:org/issue-types`): summary (offered, hidden), the first ten in their order and "Show all {n}"; the full list of up to 55 with order and hide | org:member (edit: admin) | WM-19 |
 | `/o/:org/p/:topic/settings/boards`, `…/settings/boards/all` | the boards of the project: summary (boards, archived), the live boards – at most ten by their bound, each a row to its settings – and "Create board"; while no board is stored, the computed default board is the one row and "Configure" creates it. The full list holds every board, the archived ones behind the filter "Archived" with "Restore" | org:member (edit: admin) | WM-19 |
 | `/o/:org/p/:topic/settings/boards/:board` | one board's configuration, the board named in the path: summary (mode, columns, statuses in no column, quick filters) and two lists bounded at ten – the live columns (at most ten per board; a row names its statuses and its limit and opens the column's dialog) and the quick filters (at most ten) –, so the page needs no sub-page; "Archive board". An archived column is not listed and cannot be restored: archiving a column is final, and a new column does the same | org:member (edit: admin) | WM-19 |
@@ -1856,7 +1856,7 @@ parts in `ui/work/`, state in `core/work/`. Each route is the one place of its v
 | `/o/:org/dashboards`, `/o/:org/dashboards/all`, `/o/:org/dashboards/:dashboard` | dashboards and one dashboard with its gadgets | org:member | WM-24 |
 | `/o/:org/workflows`, `/o/:org/workflows/all` | the workflows of the organization (category "Organization") | org:member (edit: admin) | WM-19 |
 | `/o/:org/workflows/:workflow` | one workflow as a calm page: summary (statuses, transitions, projects that use it), its first ten statuses in the order to do, in progress, completed and its first ten transitions, each list with "Show all {n}"; rename, archive, "Assign to project" | org:member (edit: admin) | WM-19 |
-| `/o/:org/workflows/:workflow/statuses`, `…/:workflow/transitions` | the full lists and the editing: up to 30 statuses grouped by category (add, rename, order, archive with "move tasks to", restore; a default status only renamed); up to 200 transitions as a table with search and the filters from and to (add, name, conditions, archive) | org:member (edit: admin) | WM-19 |
+| `/o/:org/workflows/:workflow/statuses`, `…/:workflow/transitions` | the full lists and the editing: up to 30 statuses grouped by category (add, rename, order, archive with "move tasks to", restore; a default status only renamed); up to 200 transitions as a table with search and the filters from and to (add, name, conditions, archive, restore behind the filter "Archived") | org:member (edit: admin) | WM-19 |
 | `/o/:org/workflows/resolutions` | the resolutions of the organization, offered by every workflow: add, rename, order, archive, restore (at most 20; the built-in "Done" is shown first and cannot be changed) | org:member (edit: admin) | WM-19 |
 | `/o/:org/t/:task/watchers` | the full list of the task's watchers (the task page shows the count and the first ten), with "Add watcher" | task:read (add: task:write) | WM-17 |
 | `/o/:org/t/:task/worklogs` | the work logs of the task: who, when, how long, the note; "Log work", "Edit" and "Remove" for one's own log and for an admin | task:read (write: task:write) | WM-17 |
@@ -1927,7 +1927,9 @@ the status there (the statuses of the same category; between two projects of one
 stays) and says that the sprint is left and a new key is given, and that the resolution stays; its
 sub-tasks move with it, and when the hub refuses because one of them cannot be written by the person
 (`subtasks_not_writable`) the dialog says "A sub-task of this task cannot be moved by you" and changes nothing.
-Giving a sub-task a parent of another project is the same move of that sub-task and asks the same. **A tree lives
+Giving a sub-task a parent of another project is the same move of that sub-task and asks the same. A sub-task
+has no sprint control of its own: it shows its parent's sprint, takes it when it is created and when it gets another
+parent, and the dialogs say so ("This sub-task joins {sprint} of its parent"). **A tree lives
 in one workgroup:** the parent picker offers tasks of the task's own workgroup, so a person always reads the parent,
 the epic and the children of a task they read; a change of
 type that the hub refuses with `hierarchy_invalid` says "This type does not fit the task's parent or sub-tasks".
@@ -2014,10 +2016,15 @@ to that report). Below stand its **panel gadgets**, at most ten rows (C3),
 each one line with its title and a `Disclosure` that is closed when the page opens (C6; `?open=<gadget>` opens it):
 filter results (ten rows and "Show all {n}" into the task overview with that filter), a pie by a field with its
 legend, sprint health (the overview level of the board's summary, with "Open board"), created against resolved
-and the chart of one of the five reports (each with the link to its report). With nothing opened the page is the summary and
+and the chart of one of the five reports (each with the link to its report). **Every panel shows something whose
+one place is elsewhere** – the task overview with that filter for filter results and the pie, the report's page for
+a chart, the board's summary for sprint health – and is designed as the overview level of that place with the link
+to it, never as a second full presentation. Whether a panel may be that, or a gadget may only be a figure with a
+link, is the open decision D-906-3 of ADR-906 §13 for all four kinds of panel alike: (a) the overview level with
+its link (the recommendation, designed so here), (b) only a figure with a link. With nothing opened the page is the summary and
 at most ten lines, so it meets C2 at both sizes. A gadget is a figure or a panel, never both. "Add gadget",
 "Configure", "Move", "Remove" (in the separated danger group, confirmed), "Share". **One word for one thing (C10):**
-"Dashboard" names these pages only; the link of Home that reads "Dashboard of all tasks" today (§4.0) gets the label
+"Dashboard" names these pages only; the link of Home that reads "Dashboard of all tasks" today (§5.1a) gets the label
 "All tasks", the name of the page it leads to, in both catalogs with WM-24, and this section calls that page the task
 overview.
 
@@ -2027,8 +2034,8 @@ rules are listed at `/o/:org/automation`, a project's rules at its settings, the
 A rule shows whose rights it acts with ("acts as {name}") and, where runs were `not_permitted`, the sentence that
 its author may not write those tasks. The page of one workflow is a calm page (the route table above): its summary and the first ten statuses and
 transitions; the editing happens on its two full-list sub-pages. `…/:workflow/statuses` lists the statuses in
-three groups by category. Each group starts with its **default status**, marked "Default" – where a new task (in "To do") and
-every task without a more specific status stands; it comes with the workflow, can be renamed, and can neither be
+three groups by category. Each group starts with its **default status**, marked "Default" – where a new task (a captured one in "To do", one
+created with its agent in "In progress") and every task without a more specific status stands; it comes with the workflow, can be renamed, and can neither be
 archived nor replaced by another. Further statuses are added, renamed, reordered and archived – an archive always
 asks "move tasks to", whether tasks hold the status or not, because the hub asks for it always –, and the
 transitions are a table (from, to, name, conditions). The resolutions are not part of a workflow: they are the
@@ -2072,6 +2079,7 @@ created, edited, archived and restored; ADR-906 §10 and the package scopes say 
 
 | Object | Listed | Created and edited | Archived | Restored | Package |
 |---|---|---|---|---|---|
+| key prefix of a project | `…/settings`, the line "Key" | the dialog "Key of this project" opened from that line: start the keys, set or rename the prefix | not offered: a prefix is renamed, and the old prefix stays among the former keys | – | WM-19 |
 | workflow | `/o/:org/workflows` (ten), `…/workflows/all` | "Create workflow" on the list; `/o/:org/workflows/:workflow` | on its page | `…/workflows/all`, filter "Archived" | WM-19 |
 | status | `…/:workflow` (ten), `…/:workflow/statuses` | on `…/:workflow/statuses` | there, with "move tasks to" (never a default status) | there, filter "Archived" | WM-19 |
 | transition | `…/:workflow` (ten), `…/:workflow/transitions` | on `…/:workflow/transitions` | there | there, filter "Archived" | WM-19 |

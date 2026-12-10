@@ -95,24 +95,31 @@ specification sections it names).
 10. **Specification.** A package turns the "planned" marks of the sections it builds into the built state (the
     heading keeps `ADR-906`, the mark names the package as built) and updates the old statements its change touches
     (REVIEW.md, "A changed rule, an old text"). The marks exist only once this design (pull request #906) is on
-    `develop`. A package merged before that – WM-01 (pull request #914) – cannot turn them: its marks are turned by
-    one follow-up pull request of that package's task, opened as soon as #906 is merged; from then on each package
-    turns its own marks in its own pull request, and WM-26 checks that none is left.
+    `develop`. Pull request #914 (WM-01) and #906 may be merged in either order. When a package's pull request is
+    merged first, it cannot turn the marks: they are turned by one follow-up pull request of that package's task,
+    opened as soon as #906 is merged. When #906 is merged first, the package turns its marks in its own pull
+    request, as every later package does. WM-26 checks that none is left.
 11. **The audit detail of `task.fields` is a closed contract** (`contracts/audit/task.fields.json`; likewise
     `task.create.json`). Every package that adds a field of a task adds the field's property there in its contract
-    commit; a field without its property fails the hub's audit check, not only a review.
+    commit; a field without its property fails the hub's audit check, not only a review. The same holds for every
+    other property of an audit detail; each has one owning package (the list: ADR-906 §11, "The audit detail of
+    `task.fields`"): `status_id`, `from_status_id`, `transition_id`, `resolution_id`, `system` and the `reason`
+    values `workflow_change` and `status_archived` WM-02; type, parent and colour WM-03; `sprint_id`, `points` and
+    the `reason` values `sprint_complete`, `sprint_archived` and `parent_sprint` WM-07; the dates WM-09; the
+    estimates WM-16b; `rule_run` (in `task.fields.json`, `task.watch.json` and `task.offer.json`) WM-14; `source`
+    of `task.watch.json` WM-16a.
 12. **Vector files** of this design stand in sub-directories of `contracts/vectors/`
     (`environment/hosts.json`, `rank/midpoints.json`, `query/<area>.json`): a file directly in that directory is a
     crypto vector and must have its generated section in the runner's copy and its use in the web crypto suite
     (`tests/platform/runner/crypto/test_runner_vectors.py`, `web/tests/core/crypto/vectors.test.ts`).
-13. **The agent tool and the switch.** A command cannot read `features` (the configuration route admits no agent
-    key). It reads the object it names through an existing route first and then calls the feature's route; a `404`
-    there is the switch (`work_management_off`, `agent_platform/work.py`), not a missing right. Therefore every
-    command on a route of an organization takes `--org` (required, the tool's convention,
-    `src/agent_platform/customfields.py:1039`) and reads the organization first, and every command on a route of a
-    task reads the task first. An object of this design (a workflow, a board, a sprint, a rule, a resolution, an
-    own type) has no read outside the feature: on a `404` for it the tool asks `GET /v1/orgs/{org}/topics/work` –
-    `404` there is the switch, an answer means the object is unknown.
+13. **The agent tool and the switch.** A command learns the switch like the web client: once per command run it
+    reads `features.work_management` of its signed `GET /v1/config` (the configuration route admits an agent key
+    like every `GET`). Off, or an older hub whose answer has no `features`: the command ends with the refusal
+    `work_management_off` (`agent_platform/work.py`) before any request to a route of the feature. On: a `404` of
+    such a route means that the object does not exist or is not readable for the caller. The tool never guesses the
+    switch from a `404`, reads no object first for that purpose and sends no probe request. A command on a route of
+    an organization takes `--org` (required, the tool's convention, `src/agent_platform/customfields.py:1039`). The
+    hub's own rule stays: an API path that no route serves answers `404` whatever its query.
 14. **Commands have one list.** The command of every route, with an option for the organization, for the object
     and for every field of the request, stands in the table "Routes and commands" of `agent-parity.md`, section
     "Work management (planned)"; a package builds exactly its rows and moves them into the checked tables of that
@@ -325,10 +332,12 @@ Shared files and how the parallel packages avoid each other:
   switch is off; the later routes that answer rows add `readers` themselves); in the web client the switch from
   the configuration (`core/work/`), the route handle `WORK_ROUTE` (not-found page while off) and `NavEntry.hidden`
   for the feature's navigation entries; in the agent tool `agent_platform/work.py` with the refusal "work
-  management is switched off on this hub" (`work_management_off`) from the hub's `404`, after the command read
-  its object through an existing route (rule 13). **Not in WM-01:** `detail.reason: "feature_off"` on the `400` of
+  management is switched off on this hub" (`work_management_off`), which a command gives from
+  `features.work_management` of its signed `GET /v1/config`, read once per command run, before any request to a
+  route of the feature (rule 13; a `404` of such a route is then "not found", never the switch). **Not in WM-01:** `detail.reason: "feature_off"` on the `400` of
   a switched-off field – WM-02 adds it, with the first such fields. **Follow-up:** the "planned" marks WM-01 could
-  not turn are turned by one pull request of its task once #906 is on `develop` (rule 10).
+  not turn – when #914 is merged before #906 – are turned by one pull request of its task once #906 is on
+  `develop`; when #906 is merged first, #914 turns them itself (rule 10).
 - **Areas:** `src/agent_hub/features*`, `src/agent_hub/config_api/`, `src/agent_hub/tasks/fields.py`,
   `src/agent_hub/tasks/` (the two answers), `contracts/api/config.response.json`, `contracts/api/objects.json`
   (`task_reader`), `web/src/core/work/`, `src/agent_platform/`.
@@ -346,8 +355,9 @@ Shared files and how the parallel packages avoid each other:
   resolution is cleared when the task is not completed, `status_at` is set on insert and on every status change;
   for every writer and whatever the switch says –, **the three default statuses of a workflow** (one per category,
   named in the creating request, set once, never archived; `status_id` NULL is the default status and its only
-  stored form, the API answers the effective ID; a new task stands in the default of `todo` – there is no
-  "initial" status), the workflow routes (every stored
+  stored form, the API answers the effective ID; a new task stands in the default status of the category it is created in
+  – `todo` for a captured task, `inProgress` for a task created with its agent
+  (`src/agent_hub/tasks/service.py:479`) – there is no "initial" status), the workflow routes (every stored
   value from the body with client-chosen IDs; a status's category and default flag and a transition's ends set
   once; **every archived status names `move_to`, whether tasks hold it or not, and the tasks are moved by the
   change job – no count of tasks, no bound, no `413`**; the mapping of a workflow change names **every live
@@ -518,7 +528,12 @@ Shared files and how the parallel packages avoid each other:
   sprint of another topic), the group `sprint` of `group_by`, **the sprint part of archiving a board** (WM-05's route: `409 conflict` `sprint_active`, the future
   sprints archived with it), the backlog answer (open tasks in no sprint or in a closed or archived one) and its
   pages, the sprint
-  of a task that moves to another topic, kanban `backlog_split` (the backlog is the default status of `todo`),
+  of a task that moves to another topic, kanban `backlog_split` (the backlog is the default status of `todo`; a task created with its agent starts in
+  `inProgress` and is therefore never in that backlog), **the sprint of a sub-task** (it takes its parent's sprint
+  when it is created and when it gets another parent, audit `reason: parent_sprint`; a `sprint_id` in the request
+  that differs from the parent's is `400` at `/sprint_id`), the audit detail properties `sprint_id`, `points` and
+  the `reason` values `sprint_complete`, `sprint_archived` and `parent_sprint` in `contracts/audit/task.fields.json`
+  (rule 11),
   **the sprint choice `?sprint=` and the sprint and estimate figures of the board view and its column pages** (hub
   and contract of WM-05's routes), **every figure in the board's unit** (`estimate {unit, …}`: points, the
   remaining time of WM-16b, or the count – in the board view and the backlog), **sprint health** (the object
@@ -534,7 +549,8 @@ Shared files and how the parallel packages avoid each other:
   file, migrations, `contracts/`, `src/agent_platform/sprints.py`.
 - **Tests:** hub (one active sprint under concurrent starts, complete into the backlog and into a sprint as a caller
   who may write every open task, as one who reads but may not write some (`left`) and as one who does not read some
-  (counted in no number), sub-tasks follow their parent with the same `left`, a future sprint archived with tasks of
+  (counted in no number), sub-tasks follow their parent with the same `left`, a sub-task created under and
+  re-parented to a parent in another sprint, a sub-task created with a differing `sprint_id` refused, a future sprint archived with tasks of
   the three kinds, an active and a closed sprint not archived, a board archived with an active sprint (refused) and
   with future sprints, a sprint on a kanban board refused (`board_not_scrum`), a scrum board with an active and with a future sprint not changed to kanban (`sprints_exist`) and changed once they are completed or archived, a sprint created without and with another `board_id`, the read of one sprint, the board view
   by sprint, the board view and the backlog of a board that counts in points, in time and in tasks, bounds, a closed sprint refuses changes; WM-HUB-sprint, WM-HUB-topic-move, WM-HUB-rights, WM-HUB-nodelete);
@@ -654,7 +670,16 @@ Shared files and how the parallel packages avoid each other:
   at every run; `not_permitted` where the author may not write the task or is no active admin any more), the run
   lists, which neither list nor count runs on tasks the caller does not read, the rule named in `task history` of
   the agent tool, loop protection, the hub's disabling of a failing rule,
-  the actor kind `automation` with `on_behalf_of`, the handler for a status that goes (the rule is disabled with
+  **the actor kind `automation` with `on_behalf_of`** – added to `ACTOR_KINDS` and to `AGENT_ACTORS` of
+  `src/agent_hub/audit/chain.py` (its row check, line 193, refuses `on_behalf_of` for every kind outside
+  `AGENT_ACTORS`), to the `actor_kind` enums of `contracts/api/org-audit.response.json`,
+  `contracts/api/me-audit.response.json` and `list_audit` in `contracts/mcp/objects.json`, to the CHECK of
+  `hub.audit.actor_kind` and to the words both clients show for an actor –, **the audit detail property
+  `rule_run`** (the run's ID, added to the closed contracts `contracts/audit/task.fields.json`, `task.watch.json`
+  and `task.offer.json`; rule 11), **the rule of a throttled run** (the organization's throttle records one run
+  `throttled` with `error_code` `org_throttle` for the oldest enabled rule the event matches, so `rule_id` is
+  never empty), **an offer ended by a start** (when an agent starts on the task, the hub answers the open offer
+  `started` with `answered_by` = the person whose prompt started the agent and writes `task.offer_answer`), the handler for a status that goes (the rule is disabled with
   `reason: status_gone`, its author notified), the sprint of `set_field` as `active` or `next` of one named board,
   conditions stored as trees and written as queries by the agent tool, **a rule names no task** (a condition over
   a field or function marked as naming a task – `parent`, `epic`, `key`, `childrenOf()`, `linkedTasks()`, except
@@ -668,7 +693,9 @@ Shared files and how the parallel packages avoid each other:
   who reads only some tasks; depth, the same-rule guard, both throttles counted in events, a rule on
   `sprint.completed` of a sprint with 1 000 tasks reaching every task, a rule that sets a parent's sprint with
   sub-tasks its author may and may not write, a rule archived and unarchived, a rule with each task-naming field
-  refused, a scan of every stored rule and run for a task ID other than the run's `task_id`, the 20 failures; an offer ended by a start;
+  refused, a scan of every stored rule and run for a task ID other than the run's `task_id`, the 20 failures; an offer ended by a start with its audit row; an audit row of a rule accepted by the chain's
+  row check with `on_behalf_of` and `rule_run`, and read through the organization's audit route, the caller's own
+  and `list_audit`; the rule a throttled run of the organization's throttle names;
   the job after a restart with open events; WM-HUB-rights, WM-HUB-nodelete); contract; agent tool.
 
 ### WM-15 – Automation in the web client
@@ -687,7 +714,9 @@ Shared files and how the parallel packages avoid each other:
 ### WM-16a – Watchers, notifications and mentions at the hub
 
 - **Scope:** ADR-906 §9 items 1–4: `task_watcher`, `task_mention`, their routes (the watcher list paged),
-  automatic watching (only while the switch is on: with it off no watcher row is written), `work_notifications`
+  automatic watching (only while the switch is on: with it off no watcher row is written; every watcher row,
+  also an automatic one, has its audit row `task.watch` with `source`, contract `contracts/audit/task.watch.json`),
+  `work_notifications`
   with one key per new kind (`rule` for `automation.notice`),
   mentions in the texts of one task only (its prompts and task-level whiteboard entries; no mentions on the
   whiteboards of a workgroup or the organization), `watching` in `task_reader` and `watchers` in `task_row`, its
@@ -751,7 +780,8 @@ Shared files and how the parallel packages avoid each other:
 ### WM-19 – Project settings, the workflow editor, the resolutions, the organization's issue types
 
 - **Scope:** the entry "Settings" of a project's views; `…/settings` – one version: six lines, each a value and a
-  link: the key (prefix, the start of the keys), the workflow in use and a pending change of it (from the hub's
+  link: the key (its link opens the dialog "Key of this project", the one web place to start the keys and to set
+  or rename the prefix), the workflow in use and a pending change of it (from the hub's
   read of the topic's configuration), the types offered, the boards, the rules of the project (to WM-15's
   `…/settings/automation`; the line appears with that page), the fields of the topic (the existing dialog);
   `…/settings/types` and `…/settings/types/all` (which types the project offers); **the boards of the project**:
@@ -769,8 +799,8 @@ Shared files and how the parallel packages avoid each other:
   `/o/:org/workflows`, `…/all`,
   **one workflow as a calm page** – `/o/:org/workflows/:workflow` (summary; the first ten statuses and the first
   ten transitions, each with "Show all {n}") with its two full-list sub-pages `…/:workflow/statuses` (up to 30,
-  by category, with the editing and archive with `move_to`) and `…/:workflow/transitions` (up to 200 as a table
-  with search and filters, with conditions) –, **the types offered as a calm page** (`…/settings/types` with ten
+  by category, with the editing, archive with `move_to` and restore) and `…/:workflow/transitions` (up to 200 as a
+  table with search and filters, with conditions, archive and restore behind the filter "Archived") –, **the types offered as a calm page** (`…/settings/types` with ten
   rows and `…/settings/types/all`), **one board's settings within their bounds** (`…/settings/boards/:board`: at
   most ten live columns and ten quick
   filters, so two lists of at most ten rows and no sub-page; the status map is edited in a column's dialog) and
@@ -847,8 +877,10 @@ Shared files and how the parallel packages avoid each other:
   panels in the schema of the body), the view type `work.dashboard`, `/o/:org/dashboards`, `…/all` and one dashboard as a
   calm page: at most six figure gadgets as its summary (each a value of the hub; a query with a client rest is
   refused as a figure) and at most ten panel gadgets as one-line rows with closed disclosures (`?open=`); a gadget
-  is a link to, or the overview level of, the one place of what it shows – the task overview with a filter, one of
-  the five reports, or for sprint health the summary of the sprint's board (WM-20); add,
+  is a link to, or the overview level of, the one place of what it shows – the task overview with a filter (filter
+  results, a pie by a field), one of the five reports (its chart), or for sprint health the summary of the
+  sprint's board (WM-20); that a panel may be such an overview level is the open decision D-906-3 for all four
+  kinds of panel alike (option (a), designed so; with option (b) every panel becomes a figure with a link); add,
   configure, move and remove a gadget, share; the commands `dashboard …`; the label of Home's link "Dashboard of all
   tasks" becomes "All tasks" in both catalogs, so "Dashboard" names one thing.
 - **Tests:** hub (the kind accepted with the switch on, refused with it off and from a non-member); contract; web

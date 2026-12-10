@@ -555,12 +555,12 @@ What holds for every command below:
   `--resolution`, `--type`, `--board`, `--sprint`, `--rule`, `--dashboard`, `--filter`, `--topic`). A command on a
   route of a task takes `--task`, which accepts the task's ID, `#<number>` or a key (`KEY-123`; with `--org`, because
   a key and a number are an organization's).
-- **The switch.** The tool cannot read `features` (`GET /v1/config` admits no agent key). It follows package rule 13:
-  a command reads the organization (or the task) it names through an existing route first and then calls the route of
-  the feature; a `404` there means that work management is switched off on this hub, and the command ends with that
-  sentence (`work_management_off`, `agent_platform/work.py`). For an object that has no read outside the feature (a
-  workflow, a board, a sprint, a rule, a resolution, an own type) the tool tells an unknown object from the switch by
-  one request to `GET /v1/orgs/{org}/topics/work`: `404` there is the switch.
+- **The switch.** The tool learns the switch like the web client (package rule 13): once per command run it reads
+  `features.work_management` of the hub's configuration with its signed `GET /v1/config`. When the feature is off, or
+  the answer of an older hub has no `features`, the command ends with the refusal `work_management_off`
+  (`agent_platform/work.py`) before any request to a route of the feature. When it is on, a `404` of such a route
+  means what it says: the object does not exist or the caller may not read it. The tool never guesses the switch from
+  a `404`, reads no object first for that purpose and sends no probe request.
 - An option exists for every field of the request; where a structure is larger than options carry, `--file` takes
   it as JSON.
 
