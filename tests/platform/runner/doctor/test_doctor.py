@@ -415,12 +415,20 @@ def test_a_clock_outside_the_signature_window(case: Case) -> None:
     assert found["clock"] == [("fail", "skew_seconds", ">120")]
 
 
-def slow_state(case: Case, *, ahead: float, takes: float) -> None:
-    """The hub's clock is `ahead` seconds behind the device's (negative: before it); it stamps `hub_time` when the
-    request arrives, and building and sending the desired state takes `takes` seconds of both clocks."""
+def slow_state(case: Case, *, ahead: float, takes: float, way: float = 0) -> None:
+    """The hub's clock is `ahead` seconds behind the device's (negative: before it); the request takes `way` seconds
+    to reach the hub, which stamps `hub_time` when it arrives, and building and sending the desired state takes
+    `takes` seconds of both clocks."""
     case.wall = WALL + ahead
     case.hub.wall = lambda: case.wall - ahead
     original = case.hub.active_state
+    verify = case.hub.verify
+
+    def arrive(*args: Any) -> str | None:
+        case.wall += way
+        return verify(*args)
+
+    case.hub.verify = arrive  # type: ignore[method-assign]
 
     def slow() -> dict[str, Any]:
         state = original()
@@ -448,6 +456,17 @@ def test_a_real_skew_still_fails_behind_a_slow_answer(case: Case, ahead: float, 
     case.enroll()
     slow_state(case, ahead=ahead, takes=11)
     assert check_map(case.cli("doctor")[1])["clock"] == [("fail", "skew_seconds", value)]
+
+
+@pytest.mark.parametrize(("ahead", "result", "value"), [(8, "ok", "4"), (9, "fail", "5")])
+def test_a_clock_ahead_counts_less_the_requests_way_to_the_hub(
+    case: Case, ahead: float, result: str, value: str
+) -> None:
+    """The limit of the round trip the other way: a device ahead whose request needs 4 s to reach the hub reads its
+    skew less those 4 s (the time before the hub stamped `hub_time` cannot be told from skew)."""
+    case.enroll()
+    slow_state(case, ahead=ahead, takes=0, way=4)
+    assert check_map(case.cli("doctor")[1])["clock"] == [(result, "skew_seconds", value)]
 
 
 @pytest.mark.parametrize(

@@ -101,8 +101,9 @@ finishes it on that device alone).
 ## 2. A runner device's side
 
 `runner_update.py <phase> --commit <sha>` as root, phases `adopt` (§2.1), `plan`, `preflight`, `prepare`, `switch`,
-`images`, `cleanup` or `all`. Every step of the runner account runs with the daemon's environment as launchd builds
-it for the LaunchDaemon: the account's `HOME`, `USER`, `LOGNAME` and `SHELL` from the account database, the plist's
+`images`, `cleanup` or `all`. Every `agent-runner` command (among them `doctor`, `status` and the drain) and every
+program from the daemon's `PATH` (`pg_ctl`, `claude`) that a step runs as the runner account runs with the daemon's
+environment as launchd builds it for the LaunchDaemon: the account's `HOME`, `USER`, `LOGNAME` and `SHELL` from the account database, the plist's
 `EnvironmentVariables` over them. The installers write no `HOME` into the plist, and none is needed there: without
 it in a step's environment Lima's `limactl` stops and `doctor` reports `lima_missing` and `vz_unavailable` on a
 healthy device; an account the database does not know is red `account_unknown`. `plan` fetches the commit into `<base>/repo.git` and runs its `components.py` as the runner account; the

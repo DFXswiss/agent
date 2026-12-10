@@ -2,8 +2,9 @@
 
 Runs as root on the device (`sudo -n <python> - <phase> --commit <sha>`; the release command pipes this file of the
 release commit in). Standard library only: it runs before the release's own environment exists. Every runner step runs
-as the runner account named in the installed LaunchDaemon, with the daemon's environment as launchd builds it: the
-account's `HOME`, `USER`, `LOGNAME` and `SHELL`, the plist's `EnvironmentVariables` over them (`Device.with_env`).
+as the runner account named in the installed LaunchDaemon (`Device.as_user`); its `agent-runner` commands and the
+programs it runs from the daemon's `PATH` get the daemon's environment as launchd builds it: the account's `HOME`,
+`USER`, `LOGNAME` and `SHELL`, the plist's `EnvironmentVariables` over them (`Device.with_env`).
 
 Layout below `RELEASE_BASE` (the runner account's): `repo.git` (a bare clone), `releases/<sha>/` (a worktree of the
 commit with its own `.venv`, complete once `.release-prepared` exists), `current`, a link to the active release, and

@@ -623,8 +623,9 @@ def round_trip_skew(sent: float, received: float, hub_time: float) -> float:
     """How far the device clock is off the hub's, judged against the round trip: the hub stamped `hub_time` somewhere
     between the request leaving (`sent`, device clock) and its answer arriving (`received`), so only the distance
     outside that window is skew. Positive: the device clock is ahead. The time the hub takes to build its answer and
-    the transfer are no skew. A device clock that is really off still lies outside the window: ahead by its whole skew,
-    behind by its skew less the round trip (the hub stamps `hub_time` when the request arrives)."""
+    the transfer are no skew. A device clock that is really off still lies outside the window by its skew less at most
+    the round trip: ahead less the time until the hub stamped `hub_time` (the request's way to the hub), behind less
+    the time after it (the hub's build and the answer's way back)."""
     if hub_time < sent:
         return sent - hub_time
     if hub_time > received:
