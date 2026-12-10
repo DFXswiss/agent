@@ -1,0 +1,6 @@
+{
+  "summary": "The content of a skill file names its type string beside its length bound, as strict validators require; it accepts the same values.",
+  "parts": [
+    "contracts/skills/manifest.json#/$defs/skill"
+  ]
+}

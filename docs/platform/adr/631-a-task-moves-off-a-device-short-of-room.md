@@ -630,7 +630,9 @@ open, it is recorded here; the sections above stay as accepted.
    off the hub asks for no release, holds no prompt back for an open mark and refuses no operation, but it still clears
    an open mark (the job's timeout, the session's end), still holds the prompts of a session `stopping` for the move
    that no person asked to stop, and completes the move of a session released before with them, a cut turn repeated
-   first, so switching it off strands no mark and loses no cut turn.
+   first, so switching it off strands no mark and loses no cut turn. In step 4 (#675) the switch gates where a child is
+   placed (`child_elsewhere`); the hub always takes the item `child_prompt` and always lists `child_prompts`,
+   `remote_children` and `parent_elsewhere`, which list no child while none was placed elsewhere.
 2. **Request identity (section 3).** The device item is named `session_release` (outbox item kinds use underscores)
    and carries the device time `at`, like the other session items. The release request carries `requested_at`, the
    hub's time of the request, and `session_release` echoes it, so the device answers every new request and the hub
@@ -663,22 +665,38 @@ open, it is recorded here; the sections above stay as accepted.
      rebuilds them from the hub's listing and the parent's `operation.params`.
    - A turn end is matched to its instruction by a `session.status` mark the child's device writes when it accepts
      the instruction, in the child's own event order; a remote child that ends pings its parent once, as a local child.
+   - The turn ends with a second mark the child's device writes where it ends the turn itself: `session.status` with
+     state `idle`, reason `instruction_ended` and the instruction's ID, with `turn_ceiling` when the child accepted
+     another prompt during that turn. Only an end mark above the instruction's start mark in the child's event order
+     ends that instruction's turn. The parent's device reads no `session.hook` event of a remote child (unlike
+     section 7 item 4, "Result and notice"): a `Stop` or `StopFailure` ends no turn there, so a turn the platform
+     continues after a retryable model error stays the instruction's turn.
    - A child whose instruction cannot be handed over answers `refused` with a code, which fails the parent's
      `subagent.instruct`. A placed child whose request does not arrive fails after 600 s from a drained inbox pull, at
-     most 3600 s from first sight.
+     most 3600 s from first sight. A refused instruction, or one whose operation is no longer `accepted` or
+     `executing`, keeps no task (section 2) and is not listed in `child_prompts`.
    - The child's device reports with the child's state whether a job runs in one of its work VMs (`jobs`); this is
      implemented with the subagents (step 4), not with the runner's release (step 2) as Implementation 2 says.
    - Children of a task with a dedicated Mac also stay on the parent's device, as those of a dedicated VM.
+   - The parent's device closes a remote turn before it pings it; a restarted parent's device pings the turns of live
+     remote children that ended within the last hour again, with the same ping ID, and the guest drops a repeat.
 6. **Test runs and CI checks (section 8).**
    - The source keeps waiting for a handed run after its own restart (decided 2026-12-05 by the person instructing
      the task); a run whose result never comes ends `failed`/`timeout` after its limit plus two hours. A target
      restart ends the run `failed` and never repeats it. A handed run is cancelled on the target when its task closes
      or its session ends. The target skips a run accepted 25 minutes or more ago, so the hub's 30-minute expiry ends
      it instead of a late start. The source takes only the result the hub attests, written by the target.
+   - **The result before the hub attests it.** While `handed_runs_out` of the source's device state lists nothing for
+     a handed run yet, the source also takes the first `operation.result` of the operation signed by the device it
+     handed the run to (the target), as soon as it reaches the source's inbox; once the hub lists the run ended with a
+     result, the source takes exactly that attested one.
    - A CI check uses the device-wide hint `handover_room` for the controller's `capacity` probe and asks
      `POST /v1/device/ci-handovers/room` before it uploads anything; a refused check backs off per size. A check that
      the target never started may run on the source after all; one that started is never repeated (D-14). For a CI
      check, short counts waiting `ci` starts as well as `work` starts, because both use one admission.
+   - **Booked (section 1).** A handed test run or CI check stays booked on its target after it started until a
+     heartbeat or connect of the target came 15 s (one heartbeat interval, `SAMPLE`) after its start; before, its VM
+     is in no capacity sample the hub has, so the hub would count its room twice.
 7. **The note on the task page (section 9).** The note shows while the session the newest `task.moved` row names (the
    released one) is the current main session, is the session the current one repeats a cut turn from, or is the main
    session right before the current one - then only while the current one runs on the row's target device. After a

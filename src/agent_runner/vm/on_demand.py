@@ -41,17 +41,13 @@ if TYPE_CHECKING:
     from agent_runner.vm.pool import VmEnv
 
 
-def _no_build() -> Any:
-    return None
-
-
 @dataclass
 class OnDemand:
     """The on-demand golden of one own device's VM manager (module docstring)."""
 
     env: VmEnv
     home: Path
-    build: Callable[[], Any] = _no_build
+    build: Callable[[], Any]
     """Start `agent-runner image build` in the background; returns a handle with `poll()` (None while it runs)."""
     running: Any = field(default=None, repr=False)
 

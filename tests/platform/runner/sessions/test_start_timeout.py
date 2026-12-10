@@ -136,7 +136,7 @@ def test_an_agent_that_makes_progress_keeps_its_start(rig: Rig) -> None:
         await step(env)
         for used in (4_000_000, 9_000_000):  # the first look sees CPU time, the second sees it grow
             now[0] += AGENT_START_TIMEOUT_S
-            found.guest.cpu_usec = {sid: used}
+            found.guest.cpu_usec = {session_id(9): 1, sid: used}  # another session of the VM is reported first
             await step(env)
             assert (await found.stored(sid)).state == "agent_starting"
         assert [line for line in found.lines if "agent_start_slow" in line] == [

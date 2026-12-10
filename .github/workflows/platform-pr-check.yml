@@ -1,0 +1,35 @@
+# The required check of every pull request (.github/pr-guard.json, ADR-863): the pull-request lifecycle marks a pull
+# request ready only when each of its required workflows has a green run for the head, and a workflow with a `paths`
+# filter has no run for a pull request outside its paths - so the required workflow is this one, which runs for every
+# pull request into every branch, drafts included, in seconds. It checks out the head without credentials and checks
+# that the repository's JSON configuration files parse; the fast checks of the change itself are platform-static.yml
+# and platform-web.yml (their paths), which the lifecycle waits for as well when they run. The heavy suites (test.yml,
+# platform-runner.yml, platform-web-e2e.yml) run only on an explicit manual start.
+name: platform-pr-check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# one group per pull request: a newer head cancels the run of the older one
+concurrency:
+  group: platform-pr-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The JSON configuration files parse
+        run: |
+          status=0
+          while IFS= read -r -d '' file; do
+            python3 -I -m json.tool "$file" > /dev/null || { echo "::error file=$file::not valid JSON"; status=1; }
+          done < <(find .github .agent -name '*.json' -print0 2>/dev/null)
+          exit "$status"
