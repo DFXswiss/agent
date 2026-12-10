@@ -1246,6 +1246,13 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             ("upper-failure", "FAILURE()"),
             ("expression-not-cancelled-case", "${{ !Cancelled() }}"),
             ("success-or-context", "success() || github.event_name == 'workflow_dispatch'"),
+            ("coerced-number-string", "always() && 1 == '1'"),
+            ("coerced-null", "always() && null == 0"),
+            ("coerced-false", "always() && false == 0"),
+            ("coerced-empty-string", "always() && '' == 0"),
+            ("from-json", "always() && fromJSON('true') == 1"),
+            ("contains", "always() && contains(fromJSON('[1]'), '1')"),
+            ("format", "always() && format('{{0}}', 'x') == '{0}'"),
         )
     ],
     *[
@@ -2313,6 +2320,16 @@ its failure into a pass or a skip."""
         ("success() || inputs.head", True),
         ("contains(github.ref, 'x') || always()", True),
         ("failure() == true", True),  # a comparison with a status function: unknown, refused
+        # GitHub coerces types in comparisons and runs all of these; a comparison or a function call is an unknown
+        ("always() && 1 == '1'", True),
+        ("always() && null == 0", True),
+        ("always() && false == 0", True),
+        ("always() && '' == 0", True),
+        ("always() && fromJSON('true') == 1", True),
+        ("always() && contains(fromJSON('[1]'), '1')", True),
+        ("always() && format('{{0}}', 'x') == '{0}'", True),
+        ("Always() && NULL == 0", True),
+        ("always() && !(1 != '1')", True),
         ("success() ||", True),  # unreadable: refused
         # allowed: never true after a failed step
         ("success()", False),
