@@ -1,0 +1,179 @@
+"""Routes of the agent vault (03-api.md sections 4.8 and 6.1; ADR-101, ADR-904 stage S1a).
+
+| Route | Right |
+|---|---|
+| `GET /v1/vault/items?scope=&scope_id=` | `user`: the items of a collection the caller reads (`store.require`) |
+| `GET /v1/vault/items/{id}` | `user`: one item the caller reads |
+| `PUT /v1/vault/items/{id}` | `user`: a version of an item in a collection the caller writes (`store.put_item`) |
+| `PUT /v1/vault/items/{id}/policy` | `user`: the policy of an item the caller writes (`store.set_policy`) |
+| `POST /v1/vault/items/{id}/revoke` | `user`: the revocation of an item the caller writes (`store.revoke`) |
+| `POST /v1/device/vault/items/{id}/use` | `device`: the sealed record for one task and tool (`store.use`) |
+
+Every answer carries only ciphertext and routing metadata (ADR-003). A refused use is audited before the refusal
+(`403 forbidden` with `detail.reason`), so the audit keeps it although the answer is an error.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from typing import Annotated, Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from agent_hub.credentials.routes import user_author
+from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.crypto.errors import CryptoError
+from agent_hub.device.keys import ActiveDevice, device_id
+from agent_hub.errors import HubError
+from agent_hub.http.context import Context, CurrentPrincipal, HubContext
+from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
+from agent_hub.orgs.routes import parse_id, user_id
+from agent_hub.vault import store
+
+router = HubRouter()
+MAX_SAFE_INTEGER = 2**53 - 1
+UUID7 = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+Uuid = Annotated[str, Field(pattern=UUID7)]
+Version = Annotated[int, Field(strict=True, ge=0, le=MAX_SAFE_INTEGER)]
+Tool = Literal["browser", "mail", "web_request", "ssh", "totp", "test_env", "work_env"]
+
+
+class PutBody(BaseModel):
+    """Body of `PUT /v1/vault/items/{id}` (the record form is checked by `store`)."""
+
+    model_config = ConfigDict(extra="forbid")
+    record: dict[str, Any]
+    expected_version: Version
+    expires_at: str | None = None
+
+
+class PolicyFields(BaseModel):
+    """`policy` of `PUT /v1/vault/items/{id}/policy`."""
+
+    model_config = ConfigDict(extra="forbid")
+    wgs: list[Uuid] = Field(max_length=store.MAX_POLICY_WGS)
+    tasks: list[Uuid] | None = Field(max_length=store.MAX_POLICY_TASKS)
+    tools: list[Tool] | None = Field(max_length=len(store.TOOLS))
+
+
+class PolicyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    policy: PolicyFields
+
+
+class EmptyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class UseBody(BaseModel):
+    """Body of `POST /v1/device/vault/items/{id}/use`."""
+
+    model_config = ConfigDict(extra="forbid")
+    task_id: Uuid
+    tool: Tool
+
+
+async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
+    def run() -> T:
+        with context.pool.connection() as connection, connection.transaction():
+            return work(connection)
+
+    return await asyncio.to_thread(run)
+
+
+def _path(text: str, *, write: bool = False) -> UUID:
+    found = parse_id(text)
+    if found is None:
+        raise HubError("forbidden" if write else "not_found")
+    return found
+
+
+def _expiry(text: str | None) -> Any:
+    if text is None:
+        return None
+    try:
+        return parse_time(text)
+    except CryptoError:
+        raise HubError("request_invalid", detail={"pointers": ["/expires_at"]}) from None
+
+
+@router.get("/v1/vault/items", auth="browser", right="user", read_resource="vault.items")
+async def get_items(
+    context: Context, principal: CurrentPrincipal, *, scope: str = "", scope_id: str = ""
+) -> dict[str, Any]:
+    user, found_id = user_id(principal), _path(scope_id)
+    if scope not in store.SCOPES:
+        raise HubError("not_found")
+
+    def work(connection: Any) -> list[dict[str, Any]]:
+        found = store.collection(connection, scope, found_id)
+        store.require(connection, user, found, write=False)
+        return store.items_of(connection, found)
+
+    return {"items": await _in_transaction(context, work)}
+
+
+@router.get("/v1/vault/items/{id}", auth="browser", right="user", read_resource="vault.item")
+async def get_item(context: Context, principal: CurrentPrincipal, id: str) -> dict[str, Any]:
+    user, item_id = user_id(principal), _path(id)
+    return await _in_transaction(context, lambda c: store.readable(c, user, item_id).meta())
+
+
+@router.put("/v1/vault/items/{id}", auth="browser", right="user", max_body=EVENT_BATCH_BYTES)
+async def put_item(context: Context, principal: CurrentPrincipal, id: str, body: PutBody) -> dict[str, Any]:
+    user, item_id, now = user_id(principal), _path(id, write=True), context.clock()
+    write = store.Write(body.record, body.expected_version, _expiry(body.expires_at))
+
+    def work(connection: Any) -> int:
+        author = user_author(connection, principal)
+        return store.put_item(connection, item_id=item_id, write=write, author=author, user=user, now=now)
+
+    return {"version": await _in_transaction(context, work)}
+
+
+@router.put("/v1/vault/items/{id}/policy", auth="browser", right="user")
+async def put_policy(context: Context, principal: CurrentPrincipal, id: str, body: PolicyBody) -> dict[str, Any]:
+    user, item_id, now = user_id(principal), _path(id, write=True), context.clock()
+    fields = body.policy
+    policy = store.Policy(
+        tuple(fields.wgs),
+        None if fields.tasks is None else tuple(fields.tasks),
+        None if fields.tools is None else tuple(fields.tools),
+    )
+
+    def work(connection: Any) -> dict[str, Any]:
+        item = store.writable(connection, user, item_id)
+        store.set_policy(connection, item, policy, ("user", user), now)
+        return policy.json()
+
+    return {"policy": await _in_transaction(context, work)}
+
+
+@router.post("/v1/vault/items/{id}/revoke", auth="browser", right="user")
+async def post_revoke(context: Context, principal: CurrentPrincipal, id: str, body: EmptyBody) -> dict[str, Any]:
+    user, item_id, now = user_id(principal), _path(id, write=True), context.clock()
+
+    def work(connection: Any) -> str:
+        item = store.writable(connection, user, item_id)
+        return format_time(store.revoke(connection, item, ("user", user), now))
+
+    return {"revoked_at": await _in_transaction(context, work)}
+
+
+@router.post("/v1/device/vault/items/{id}/use", auth="device", right="device")
+async def post_use(context: Context, principal: ActiveDevice, id: str, body: UseBody) -> dict[str, Any]:
+    device, item_id, now = device_id(principal), _path(id), context.clock()
+    root_key = context.config.platform_root_key
+
+    def work(connection: Any) -> tuple[store.Item, str | None]:
+        return store.use(
+            connection, item_id, device=device, task_id=UUID(body.task_id), tool=body.tool, now=now, root_key=root_key
+        )
+
+    item, reason = await _in_transaction(context, work)
+    if reason is not None:
+        raise HubError("forbidden", detail={"reason": reason})
+    meta = item.meta()
+    return {key: meta[key] for key in ("id", "scope", "scope_id", "kind", "version", "record")}

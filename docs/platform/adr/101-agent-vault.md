@@ -60,6 +60,43 @@ for people and stays internal; agent.dfx.swiss gets its own vault, separate in d
   become the first item kinds when this is built.
 - Every tool that uses an item is a platform operation with a class (ADR-094) and runs on the execution device.
 
+## Stage 1 as built (S1a, ADR-904)
+
+ADR-904 (hosted session with the owner's full capabilities, rule E-74, decided 2026-12-10) commissions this vault for
+its stage S1 and changes decision 1 with its decision 2: besides the collections of an organization or workgroup there
+are **personal collections**, sealed under the owner's credential key `CK` like the owner's credential records, which
+only the owner can open. Stage S1a builds the foundation; nothing of it uses an item yet.
+
+- **Items and collections (decision 1).** A vault item record (`04-crypto.md` §4.4a, `agent_hub.crypto.vault` with
+  its runner copy): the credential record's form with `scope`/`scope_id` - `cred` and the owner (personal), `wg` or
+  `org` and that scope - sealed under the collection's current key epoch (`CK`, `WK`, `OK`) and signed by its author.
+  Kinds: `login`, `api_key` (an API key or token), `mailbox`, `ssh_key`, `totp`, `certificate`, `secure_note`; the
+  body `{name, purpose?, tags?, fields}` (`contracts/vault/<kind>.json`). The hub keeps the row in `hub.vault_item`
+  (hub migration `20261210225037_vault_items`): the record as sent and only the routing metadata (collection, kind,
+  version, epoch, expiry, policy, revocation; ADR-003). Who reads and writes is who holds the key: the owner for a
+  personal collection, readers and writers of a workgroup, members and admins of an organization (`agent_hub.vault`).
+- **Who may use what (decision 4).** Per item a policy: the workgroups whose tasks may use it, the tasks (or every
+  task of those workgroups) and the tools (or every tool of `browser`, `mail`, `web_request`, `ssh`, `totp`,
+  `test_env`, `work_env`). A workgroup's item is usable in its workgroup by default, every other item nowhere until
+  its policy names workgroups. A personal item is released only to workgroups where its owner has access, and serves
+  only the owner's own tasks there - the release of a personal capability of rule E-72 point 1B (ADR-904 decision 13).
+  The hub decides every use (`POST /v1/device/vault/items/{id}/use`, rule E-71): the device gets the sealed record
+  only when it holds the collection's key and nothing refuses it (`revoked`, `expired`, `workgroup`, `task`, `tool`,
+  `owner`), with the reason visible. Working modes are not part of the policy (ADR-904 decision 11 (a): no new mode).
+- **Audit and revocation (decision 6).** `vault.put`, `vault.policy`, `vault.revoke` and `vault.use` (with the tool,
+  the task and, for a refusal, its reason) carry no content. A revocation is a mark that takes effect at once for
+  every device, which asks the hub at each use; the hub never deletes an item (rule E-66), and every change keeps the
+  old values without the ciphertext in `row_history`.
+- **People (decision 5), agent tool part.** `agent-platform vault list|add|rotate|revoke|policy` (11-agent-access.md
+  §8.4): fields only from stdin, never printed; `list` opens and checks every item and shows name, purpose, tags and
+  metadata. No step asks for a confirmation; every confirmation of ADR-904 stays an optional setting of the owner
+  (rule E-11).
+
+Not built in S1a (later pull requests of ADR-904 stage S1): the use without seeing (web requests, browser sign-in,
+mailbox, one-time codes), the masked environment of test and work VMs and the per-item plain value (decisions 2 and 3,
+ADR-904 question 3), SSH forwarding (brought forward from stage 2), the vault view of the web client with its test
+vectors of the record (decision 5), notifications on unusual use (decision 6), requests for items by agents.
+
 ## Alternatives considered
 - **Use the operator's staff vault.** Rejected by the owner: it is internal to the operator; agent needs its own.
 - **Secrets as files in work VMs.** Rejected: a VM image, a log or a compromised session would expose them (E-37).

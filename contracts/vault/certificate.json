@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/vault/certificate.json",
+  "title": "vault item body certificate",
+  "description": "Plaintext body of a vault item of kind certificate inside the record ciphertext (04-crypto.md section 4.4a, ADR-101 decision 1): a certificate (PEM), with its key. name, purpose and tags describe the item; fields hold its values, which no output of the agent tool, the hub or a log shows (ADR-101 decision 5).",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[ -~]{1,120}$"
+    },
+    "purpose": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "tags": {
+      "type": "array",
+      "description": "each tag at most once (the agent tool refuses a repeated one)",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"
+      },
+      "maxItems": 20
+    },
+    "fields": {
+      "type": "object",
+      "properties": {
+        "certificate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        "private_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        "chain": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        }
+      },
+      "required": [
+        "certificate"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "name",
+    "fields"
+  ],
+  "additionalProperties": false
+}

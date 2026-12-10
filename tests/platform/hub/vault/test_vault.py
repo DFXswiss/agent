@@ -1,0 +1,360 @@
+"""U-HUB-vault (ADR-101 decisions 1, 2, 4 and 6; ADR-904 decisions 2 and 13; 03-api.md sections 4.8 and 6.1): the
+items of personal, workgroup and organization collections, written by the holders of the collection's key, read only
+by them, their policy, their revocation (a mark, E-66) and their use by a device for one task and tool, audited
+without content."""
+
+from __future__ import annotations
+
+import json
+from datetime import timedelta
+from typing import Any
+
+import httpx
+
+from agent_hub.crypto import vault
+from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
+from agent_hub.crypto.keys import Identity
+from tests.platform.hub.credentials.support import CANARY, Desk, Json
+from tests.platform.hub.kept import history
+from tests.platform.hub.orgs.support import Actor
+
+KEY = bytes(range(32))
+
+
+def _record(
+    author: Actor,
+    scope: str,
+    scope_id: str,
+    *,
+    item_id: str | None = None,
+    version: int = 1,
+    epoch: int = 1,
+    kind: str = "login",
+    signer: Identity | None = None,
+    header_author: str | None = None,
+) -> Json:
+    fields = vault.new_header(
+        id=item_id or uuid7(),
+        scope=scope,
+        scope_id=scope_id,
+        kind=kind,
+        version=version,
+        epoch=epoch,
+        author=header_author or author.id,
+        ts="2026-12-10T12:00:00.000Z",
+    )
+    body = json.dumps({"name": "x", "fields": {"password": CANARY}}).encode()
+    return vault.seal_item(KEY, fields, body, (signer or author.identity).sig)
+
+
+def _put(
+    actor: Actor,
+    record: Json,
+    *,
+    expected: int | None = None,
+    path: str | None = None,
+    checked: bool = True,
+    **body: Any,
+) -> httpx.Response:
+    version = int(record["header"]["version"])
+    return actor.browser.put(
+        path or f"/v1/vault/items/{record['header']['id']}",
+        json={"record": record, "expected_version": version - 1 if expected is None else expected, **body},
+        extensions={"contract": checked},
+    )
+
+
+def _stored(actor: Actor, record: Json, **body: Any) -> str:
+    response = _put(actor, record, **body)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"version": record["header"]["version"]}
+    return str(record["header"]["id"])
+
+
+def _refused(response: httpx.Response) -> tuple[int, Any]:
+    return response.status_code, response.json()
+
+
+def _policy(
+    actor: Actor,
+    item: str,
+    wgs: list[str],
+    tasks: list[str] | None = None,
+    tools: list[str] | None = None,
+    *,
+    checked: bool = True,
+) -> httpx.Response:
+    return actor.browser.put(
+        f"/v1/vault/items/{item}/policy",
+        json={"policy": {"wgs": wgs, "tasks": tasks, "tools": tools}},
+        extensions={"contract": checked},
+    )
+
+
+def _task(desk: Desk, wg: str, owner: Actor) -> str:
+    task = uuid7()
+    now = desk.hub.clock()
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s)",
+            (task, desk.scene.org, wg, owner.id, now, now, now),
+        )
+    return task
+
+
+def _second_wg(desk: Desk) -> str:
+    """A further workgroup of the scene's org where the writer writes."""
+    scene = desk.scene
+    wg = uuid7()
+    scene.draft.add("wg_create", scene.admin, wg=wg, epoch=1)
+    scene.draft.add("grant", scene.admin, subject=scene.writer.id, wg=wg, access="write")
+    response = scene.draft.post(scene.admin, scene.draft.wraps(scene.admin, "wg", wg, 1, [scene.admin, scene.writer]))
+    assert response.status_code == 200, response.text
+    return wg
+
+
+def _org_epoch(desk: Desk, org: str) -> int:
+    [(epoch,)] = desk.world.rows("SELECT max(epoch) FROM hub.scope_epoch WHERE scope = 'org' AND scope_id = %s", org)
+    return int(epoch)
+
+
+def _use(desk: Desk, device: Actor, item: str, task: str, tool: str = "web_request") -> httpx.Response:
+    return desk.client(device).post(f"/v1/device/vault/items/{item}/use", json={"task_id": task, "tool": tool})
+
+
+def test_a_workgroup_writer_stores_versions_and_its_readers_read_them(desk: Desk) -> None:
+    writer, reader, wg = desk.scene.writer, desk.scene.reader, desk.scene.wg
+    first = _record(writer, "wg", wg)
+    item = _stored(writer, first)
+    got = reader.browser.get(f"/v1/vault/items/{item}").json()
+    assert (got["scope"], got["scope_id"], got["org_id"], got["kind"], got["version"]) == (
+        "wg",
+        wg,
+        desk.scene.org,
+        "login",
+        1,
+    )
+    assert got["policy"] == {"wgs": [wg], "tasks": None, "tools": None}
+    assert (got["expires_at"], got["revoked_at"], got["created_by"]) == (None, None, writer.id)
+    assert got["record"] == first
+    # a new version with an expiry, and its repeat: an idempotent retry
+    second = _record(writer, "wg", wg, item_id=item, version=2)
+    expiry = format_time(desk.hub.clock() + timedelta(days=30))
+    assert _put(writer, second, expires_at=expiry).json() == {"version": 2}
+    assert _put(writer, second, expires_at=expiry).json() == {"version": 2}
+    listed = reader.browser.get("/v1/vault/items", params={"scope": "wg", "scope_id": wg}).json()["items"]
+    assert [(entry["id"], entry["version"], entry["expires_at"]) for entry in listed] == [(item, 2, expiry)]
+    assert [row[5] for row in desk.audit("vault.put")] == [
+        {"scope": "wg", "kind": "login", "version": 1},
+        {"scope": "wg", "kind": "login", "version": 2},
+    ]
+    # the hub keeps what an update replaced (E-66), selected by the workgroup, never the sealed body
+    [(op, key, old, kind, sel)] = history(desk.hub.pool, "vault_item", "update")
+    assert (op, key, kind, sel, old["version"]) == ("update", {"id": item}, "wg", wg, 1)
+    assert "ct" not in old
+    # nothing of the content is stored in plaintext
+    stored = desk.world.rows("SELECT header_text FROM hub.vault_item WHERE id = %s", item)
+    assert CANARY not in str(stored)
+    # a reader does not write; a stranger reads nothing
+    refused = _put(reader, _record(reader, "wg", wg))
+    assert _refused(refused) == (403, {"error": "forbidden"})
+    stranger = desk.scene.stranger
+    assert stranger.browser.get(f"/v1/vault/items/{item}").status_code == 404
+    assert stranger.browser.get("/v1/vault/items", params={"scope": "wg", "scope_id": wg}).status_code == 404
+
+
+def test_a_personal_collection_is_only_its_owners(desk: Desk) -> None:
+    writer, reader = desk.scene.writer, desk.scene.reader
+    item = _stored(writer, _record(writer, "cred", writer.id, kind="api_key"))
+    assert writer.browser.get(f"/v1/vault/items/{item}").json()["org_id"] is None
+    listed = writer.browser.get("/v1/vault/items", params={"scope": "cred", "scope_id": writer.id}).json()["items"]
+    assert [(entry["id"], entry["scope"], entry["policy"]["wgs"]) for entry in listed] == [(item, "cred", [])]
+    # another user neither reads, lists nor writes into it, and learns nothing of it
+    assert reader.browser.get(f"/v1/vault/items/{item}").status_code == 404
+    assert reader.browser.get("/v1/vault/items", params={"scope": "cred", "scope_id": writer.id}).status_code == 404
+    assert writer.browser.get(f"/v1/vault/items/{uuid7()}").status_code == 404
+    other_scope = {"scope": "task", "scope_id": writer.id}
+    assert writer.browser.get("/v1/vault/items", params=other_scope, extensions={"contract": False}).status_code == 404
+    foreign = _record(reader, "cred", writer.id)
+    assert _refused(_put(reader, foreign)) == (404, {"error": "not_found"})
+    # the record must be sealed under the owner's current CK epoch
+    assert _refused(_put(writer, _record(writer, "cred", writer.id, epoch=2))) == (400, {"error": "epoch_stale"})
+    assert [row[5] for row in desk.audit("vault.put")] == [{"scope": "cred", "kind": "api_key", "version": 1}]
+
+
+def test_an_organization_collection_is_written_by_admins_and_read_by_members(desk: Desk) -> None:
+    admin, writer, org = desk.scene.admin, desk.scene.writer, desk.scene.org
+    epoch = _org_epoch(desk, org)
+    item = _stored(admin, _record(admin, "org", org, epoch=epoch, kind="certificate"))
+    got = writer.browser.get(f"/v1/vault/items/{item}").json()
+    assert (got["scope"], got["org_id"], got["policy"]["wgs"]) == ("org", org, [])
+    assert _refused(_put(writer, _record(writer, "org", org, epoch=epoch))) == (403, {"error": "forbidden"})
+    assert desk.scene.stranger.browser.get(f"/v1/vault/items/{item}").status_code == 404
+    unknown = _record(admin, "org", uuid7(), epoch=epoch)
+    assert _refused(_put(admin, unknown)) == (404, {"error": "not_found"})
+    assert _refused(_put(admin, _record(admin, "wg", uuid7()))) == (404, {"error": "not_found"})
+
+
+def test_a_write_is_refused_for_each_fault(desk: Desk) -> None:
+    writer, reader, wg = desk.scene.writer, desk.scene.reader, desk.scene.wg
+    item = _stored(writer, _record(writer, "wg", wg))
+    # form and signature
+    forged = _record(writer, "wg", wg, signer=Identity.generate())
+    assert _refused(_put(writer, forged)) == (401, {"error": "signature_invalid"})
+    broken = {**_record(writer, "wg", wg), "ct": "!"}
+    assert _refused(_put(writer, broken, checked=False)) == (400, {"error": "header_invalid"})
+    # the path names another item; the header names another author
+    other = _record(writer, "wg", wg)
+    response = _put(writer, other, path=f"/v1/vault/items/{uuid7()}")
+    assert _refused(response) == (400, {"error": "request_invalid", "detail": {"pointers": ["/record/header/id"]}})
+    assert _refused(_put(writer, _record(writer, "wg", wg, header_author=reader.id))) == (
+        400,
+        {"error": "header_invalid"},
+    )
+    assert (
+        writer.browser.put(
+            "/v1/vault/items/not-a-uuid", json={"record": other, "expected_version": 0}, extensions={"contract": False}
+        ).status_code
+        == 403
+    )
+    # versions
+    response = _put(writer, _record(writer, "wg", wg, version=2), expected=0)
+    assert _refused(response) == (400, {"error": "request_invalid", "detail": {"pointers": ["/record/header/version"]}})
+    response = _put(writer, _record(writer, "wg", wg, item_id=item, version=3), expected=2)
+    assert _refused(response) == (409, {"error": "version_conflict", "detail": {"expected": 1}})
+    # an ID of another collection or another kind
+    moved = _record(writer, "cred", writer.id, item_id=item, version=2)
+    assert _refused(_put(writer, moved)) == (409, {"error": "id_conflict"})
+    rekinded = _record(writer, "wg", wg, item_id=item, version=2, kind="totp")
+    assert _refused(_put(writer, rekinded)) == (409, {"error": "id_conflict"})
+    # an expiry that is no time
+    response = _put(writer, _record(writer, "wg", wg), expires_at="tomorrow", checked=False)
+    assert _refused(response) == (400, {"error": "request_invalid", "detail": {"pointers": ["/expires_at"]}})
+
+
+def test_the_policy_names_only_workgroups_and_tasks_of_the_collection(desk: Desk) -> None:
+    scene = desk.scene
+    writer, reader, admin, wg, org = scene.writer, scene.reader, scene.admin, scene.wg, scene.org
+    personal = _stored(writer, _record(writer, "cred", writer.id))
+    task = _task(desk, wg, writer)
+    response = _policy(writer, personal, [wg], [task], ["web_request", "browser"])
+    assert response.json() == {"policy": {"wgs": [wg], "tasks": [task], "tools": ["web_request", "browser"]}}
+    assert _policy(writer, personal, [wg], [task], ["web_request", "browser"]).status_code == 200  # a repeat
+    assert [row[5] for row in desk.audit("vault.policy")] == [{"wgs": 1, "tasks": 1, "tools": "web_request,browser"}]
+    # a personal item only to workgroups of its owner (E-72 point 1B); another person's item is not found
+    assert _refused(_policy(writer, personal, [uuid7()])) == (403, {"error": "forbidden"})
+    assert _refused(_policy(reader, personal, [wg])) == (404, {"error": "not_found"})
+    # tasks of the named workgroups only, no name twice
+    other_wg = _second_wg(desk)
+    elsewhere = _task(desk, other_wg, writer)
+    pointer = {"error": "request_invalid", "detail": {"pointers": ["/policy/tasks"]}}
+    assert _refused(_policy(writer, personal, [wg], [elsewhere])) == (400, pointer)
+    assert _refused(_policy(writer, personal, [wg], [task, task])) == (400, pointer)
+    twice = {"error": "request_invalid", "detail": {"pointers": ["/policy/wgs"]}}
+    assert _refused(_policy(writer, personal, [wg, wg])) == (400, twice)
+    tools = {"error": "request_invalid", "detail": {"pointers": ["/policy/tools"]}}
+    assert _refused(_policy(writer, personal, [wg], None, ["ssh", "ssh"])) == (400, tools)
+    assert _policy(writer, personal, [wg, other_wg], []).json()["policy"]["tasks"] == []
+    # a workgroup's item only to its workgroup; only its writers set it
+    shared = _stored(writer, _record(writer, "wg", wg))
+    assert _refused(_policy(writer, shared, [other_wg])) == (400, twice)
+    assert _refused(_policy(reader, shared, [wg])) == (403, {"error": "forbidden"})
+    assert _policy(writer, shared, []).json()["policy"]["wgs"] == []
+    # an organization's item only to the organization's workgroups
+    company = _stored(admin, _record(admin, "org", org, epoch=_org_epoch(desk, org)))
+    assert _policy(admin, company, [wg, other_wg]).status_code == 200
+    stranger_wg = desk.world.rows("SELECT id::text FROM hub.wg WHERE org_id <> %s LIMIT 1", org)[0][0]
+    assert _refused(_policy(admin, company, [stranger_wg])) == (400, twice)
+    # unknown items and paths
+    assert _refused(_policy(writer, uuid7(), [])) == (404, {"error": "not_found"})
+    assert (
+        writer.browser.put(
+            "/v1/vault/items/x/policy",
+            json={"policy": {"wgs": [], "tasks": None, "tools": None}},
+            extensions={"contract": False},
+        ).status_code
+        == 403
+    )
+
+
+def test_a_revoked_item_is_kept_and_takes_no_write(desk: Desk) -> None:
+    writer, reader, wg = desk.scene.writer, desk.scene.reader, desk.scene.wg
+    item = _stored(writer, _record(writer, "wg", wg, kind="ssh_key"))
+    assert _refused(reader.browser.post(f"/v1/vault/items/{item}/revoke", json={})) == (403, {"error": "forbidden"})
+    revoked = writer.browser.post(f"/v1/vault/items/{item}/revoke", json={}).json()["revoked_at"]
+    assert writer.browser.post(f"/v1/vault/items/{item}/revoke", json={}).json() == {"revoked_at": revoked}
+    assert reader.browser.get(f"/v1/vault/items/{item}").json()["revoked_at"] == revoked
+    assert [row[5] for row in desk.audit("vault.revoke")] == [{"kind": "ssh_key", "version": 1}]
+    gone = {"error": "conflict", "detail": {"reason": "revoked"}}
+    assert _refused(_put(writer, _record(writer, "wg", wg, item_id=item, version=2, kind="ssh_key"))) == (409, gone)
+    assert _refused(_policy(writer, item, [wg])) == (409, gone)
+    # the row stays (E-66); the revocation's old values are kept as well
+    assert desk.world.rows("SELECT count(*) FROM hub.vault_item WHERE id = %s", item) == [(1,)]
+    assert [old["revoked_at"] for _op, _key, old, _kind, _sel in history(desk.hub.pool, "vault_item")] == [None]
+    assert writer.browser.post("/v1/vault/items/x/revoke", json={}, extensions={"contract": False}).status_code == 403
+    assert writer.browser.post(f"/v1/vault/items/{uuid7()}/revoke", json={}).status_code == 404
+
+
+def test_a_device_uses_an_item_only_within_its_policy(desk: Desk) -> None:
+    scene = desk.scene
+    writer, reader, device, wg = scene.writer, scene.reader, scene.device, scene.wg
+    shared = _stored(writer, _record(writer, "wg", wg))
+    task = _task(desk, wg, writer)
+    used = _use(desk, device, shared, task)
+    assert used.status_code == 200, used.text
+    assert used.json() == {
+        "id": shared,
+        "scope": "wg",
+        "scope_id": wg,
+        "kind": "login",
+        "version": 1,
+        "record": writer.browser.get(f"/v1/vault/items/{shared}").json()["record"],
+    }
+    rows = desk.world.rows(
+        "SELECT actor_kind, device_id::text, task_id::text, wg_id::text, result, detail FROM hub.audit"
+        " WHERE action = 'vault.use' ORDER BY seq"
+    )
+    assert rows == [("device", device.id, task, wg, "ok", {"tool": "web_request"})]
+    # each refusal names its reason and is audited although the answer is an error
+    assert _policy(writer, shared, [wg], [task], ["browser"]).status_code == 200
+    reasons = [
+        _use(desk, device, shared, task, "ssh"),
+        _use(desk, device, shared, _task(desk, wg, writer)),
+    ]
+    assert [_refused(response) for response in reasons] == [
+        (403, {"error": "forbidden", "detail": {"reason": "tool"}}),
+        (403, {"error": "forbidden", "detail": {"reason": "task"}}),
+    ]
+    other_wg = _second_wg(desk)
+    assert _refused(_use(desk, device, shared, _task(desk, other_wg, writer), "browser"))[1]["detail"] == {
+        "reason": "workgroup"
+    }
+    expired = _record(writer, "wg", wg)
+    _stored(writer, expired, expires_at=format_time(desk.hub.clock() - timedelta(seconds=1)))
+    assert _refused(_use(desk, device, str(expired["header"]["id"]), task))[1]["detail"] == {"reason": "expired"}
+    writer.browser.post(f"/v1/vault/items/{shared}/revoke", json={})
+    assert _refused(_use(desk, device, shared, task, "browser"))[1]["detail"] == {"reason": "revoked"}
+    denied = desk.world.rows(
+        "SELECT result, detail FROM hub.audit WHERE action = 'vault.use' AND result = 'denied' ORDER BY seq"
+    )
+    assert [detail["reason"] for _result, detail in denied] == ["tool", "task", "workgroup", "expired", "revoked"]
+    # unknown tasks and items, and a device without the collection's key, learn nothing
+    assert _use(desk, device, uuid7(), task).status_code == 404
+    assert _use(desk, device, shared, uuid7()).status_code == 404
+    assert _use(desk, desk.stranger_device(), shared, task).status_code == 404
+    assert _use(desk, device, "x", task).status_code == 404
+    # a personal item serves only its owner's tasks in the workgroups it is released to (E-72 point 1B)
+    personal = _stored(writer, _record(writer, "cred", writer.id, kind="api_key"))
+    assert _refused(_use(desk, device, personal, task))[1]["detail"] == {"reason": "workgroup"}
+    assert _policy(writer, personal, [wg]).status_code == 200
+    assert _use(desk, device, personal, task).status_code == 200
+    theirs = _task(desk, wg, reader)
+    assert _refused(_use(desk, device, personal, theirs))[1]["detail"] == {"reason": "owner"}
+    # an organization's item, for the organization's devices
+    admin, org = scene.admin, scene.org
+    company = _stored(admin, _record(admin, "org", org, epoch=_org_epoch(desk, org)))
+    assert _policy(admin, company, [wg]).status_code == 200
+    assert _use(desk, device, company, task).status_code == 200
+    assert _use(desk, desk.stranger_device(), company, task).status_code == 404

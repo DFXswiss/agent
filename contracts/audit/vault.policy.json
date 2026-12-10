@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/vault.policy.json",
+  "title": "audit detail vault.policy",
+  "description": "detail of audit rows with action vault.policy: the policy of a vault item replaced (ADR-101 decision 4): the number of workgroups and tasks (null: every task) and the tools (comma-separated, null: every tool). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "wgs": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50
+    },
+    "tasks": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "tools": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z_]{1,16}(,[a-z_]{1,16}){0,6}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "wgs",
+    "tasks",
+    "tools"
+  ],
+  "additionalProperties": false
+}

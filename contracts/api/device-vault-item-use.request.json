@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-vault-item-use.request.json",
+  "title": "POST /v1/device/vault/items/{id}/use request",
+  "description": "The sealed item for one use by one task and tool (03-api.md section 6.1, ADR-101 decisions 2 and 4); a refusal is 403 forbidden with detail.reason, audited as vault.use.",
+  "type": "object",
+  "properties": {
+    "task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "tool": {
+      "$ref": "../common.json#/$defs/vault_tool"
+    }
+  },
+  "required": [
+    "task_id",
+    "tool"
+  ],
+  "additionalProperties": false
+}

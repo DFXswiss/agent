@@ -1,0 +1,45 @@
+{
+  "id": "01930060-0000-7000-8000-000000000090",
+  "scope": "wg",
+  "scope_id": "0193000c-0000-7000-8000-00000000000c",
+  "org_id": "0193000b-0000-7000-8000-00000000000b",
+  "kind": "login",
+  "version": 1,
+  "epoch": 1,
+  "expires_at": null,
+  "policy": {
+    "wgs": [
+      "0193000c-0000-7000-8000-00000000000c"
+    ],
+    "tasks": null,
+    "tools": [
+      "browser",
+      "web_request"
+    ]
+  },
+  "policy_set_at": "2026-12-10T12:00:00.000Z",
+  "created_at": "2026-12-10T12:00:00.000Z",
+  "created_by": "0193000a-0000-7000-8000-00000000000a",
+  "updated_at": "2026-12-10T12:00:00.000Z",
+  "updated_by": "0193000a-0000-7000-8000-00000000000a",
+  "revoked_at": null,
+  "record": {
+    "header": {
+      "v": 1,
+      "alg": "A256GCM-HKDF",
+      "id": "01930060-0000-7000-8000-000000000090",
+      "scope": "wg",
+      "scope_id": "0193000c-0000-7000-8000-00000000000c",
+      "kind": "login",
+      "version": 1,
+      "epoch": 1,
+      "author": "0193000a-0000-7000-8000-00000000000a",
+      "ts": "2026-12-10T12:00:00.000Z",
+      "salt": "FRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRU",
+      "nonce": "FhYWFhYWFhYWFhYW"
+    },
+    "ct": "FxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcX",
+    "sig": "GBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGA"
+  },
+  "password": "x"
+}

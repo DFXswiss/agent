@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/vault-items-list.request.json",
+  "title": "GET /v1/vault/items request",
+  "description": "Query scope and scope_id: one collection of the agent vault the caller reads (03-api.md section 4.8, ADR-101, ADR-904 decision 2).",
+  "type": "object",
+  "properties": {
+    "scope": {
+      "$ref": "../common.json#/$defs/vault_scope"
+    },
+    "scope_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "scope",
+    "scope_id"
+  ],
+  "additionalProperties": false
+}

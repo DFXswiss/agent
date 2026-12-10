@@ -1356,6 +1356,30 @@
     {
       "action": "cloudflare.pages",
       "group": "runner"
+    },
+    {
+      "action": "vault.put",
+      "group": "credential"
+    },
+    {
+      "action": "vault.policy",
+      "group": "credential"
+    },
+    {
+      "action": "vault.revoke",
+      "group": "credential"
+    },
+    {
+      "action": "vault.use",
+      "group": "credential"
+    },
+    {
+      "action": "read.vault.items",
+      "group": "read"
+    },
+    {
+      "action": "read.vault.item",
+      "group": "read"
     }
   ]
 }
