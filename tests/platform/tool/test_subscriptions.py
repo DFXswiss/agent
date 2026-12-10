@@ -637,7 +637,7 @@ def test_usage_names_the_people_of_the_workspace(tool: Tool, hub: HubFake, accou
     stranger = uuid7()  # named by no organization of the user
     span = {"since": "2026-11-26T10:00:00.000Z", "until": "2026-11-26T13:00:00.000Z"}
     people = [_person(bob.id, 20, 0.5, None), _person(stranger, 10, 0.25, None), _person(account.id, 10, 0.25, None)]
-    workspace = {"subscription_id": uuid7(), "owner_id": bob.id, "primary": False, "own": False, "workspace": True,
+    workspace: Json = {"subscription_id": uuid7(), "owner_id": bob.id, "primary": False, "own": False, "workspace": True,
                  **span, "measured": None, "total": {}, "people": people}  # fmt: skip
     state_of(hub).usage = {"period": "week", "subscriptions": [workspace]}
     code, found = tool.run("subscriptions", "usage", "--period", "week")
