@@ -171,6 +171,10 @@ ANTHROPIC = "anthropic"
 """The upstream of the accesses that run Anthropic's models: the only ones a task that has read production logs may
 use (ADR-775 section 3, `walk` with `logs`)."""
 CREDENTIAL = {"subscription": "claude_subscription", "api_key": "anthropic_api_key"}
+CODEX_AGENT_KIND = "codex-app-server"
+"""The `agent_kind` of a Codex session (ADR-431; `agent_hub.sessions.lifecycle` takes it from here)."""
+CODEX_CREDENTIAL = "openai_api_key"
+"""The credential kind of a Codex session's one access (`codex_outcome`, ADR-431)."""
 """The credential kind of the owner's own record of each own step."""
 
 OWN, SHARED, FILE = "own", "shared", "file"
@@ -760,6 +764,8 @@ class Facts:
     logs: bool = False
     """The session's task has read production logs (`LOGS_READ`): its accesses stay with Anthropic (ADR-775 section
     3, `walk` with `logs`)."""
+    codex: bool = False
+    """The session runs Codex (`hub.session.agent_kind`, ADR-431): its one access is `codex_outcome`."""
 
 
 LOGS_READ = (
@@ -796,7 +802,8 @@ SESSION = (
     " COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true), t.model_consent,"
     " d.kind = 'platform', %s = ANY(d.features), s.task_id, s.model_id, " + BOUND_FAMILY + ","
     " s.bound_family IS NOT NULL, (SELECT a.wait->>'until' FROM hub.session_access a WHERE a.session_id = s.id),"
-    " " + LOGS_READ + " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
+    " " + LOGS_READ + ", s.agent_kind = '" + CODEX_AGENT_KIND + "'"
+    " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + " WHERE s.id = %s"
 )
 MODEL_OF = (
@@ -869,6 +876,7 @@ def facts_of(
         bound=bool(row[15]),
         waiting=None if row[16] is None else parse_time(row[16]),
         logs=bool(row[17]),
+        codex=bool(row[18]),
     )
 
 
@@ -921,6 +929,22 @@ def own_step(connection: Connection, facts: Facts, step: str, model: str | None 
         # for the session that got the refusal; a start is tried on it (`_unblocked`)
         return Step(REFUSED, until=until, lasting=latest is not None and until is None)
     return Step(FREE) if latest is None else Step(USED_UP, until=until)
+
+
+def codex_outcome(connection: Connection, facts: Facts, catalog: ModelCatalog) -> Outcome:
+    """The whole walk of a Codex session (ADR-431): the owner's own `openai_api_key` record as the access kind
+    `api_key`, on the OpenAI default of the catalog (`ModelCatalog.openai_default`, the model the device state names
+    for the session) - never another kind, never DFX access or a subscription, and no access without that record or
+    without an enabled OpenAI route. A record the session's device cannot open is tried again after `RECHECK`, as
+    `own_step` does."""
+    out = Outcome()
+    if catalog.openai_default() is None or not has_record(connection, facts.owner, CODEX_CREDENTIAL):
+        return out
+    if not is_eligible(connection, facts.device, facts.owner):
+        _take(out, "api_key", Step(UNUSABLE, until=recheck(facts.now, RECHECK, facts.waiting)))
+        return out
+    _take(out, "api_key", Step(FREE))
+    return out
 
 
 def platform_step(connection: Connection, facts: Facts) -> Step:
@@ -1194,8 +1218,10 @@ def bind(connection: Connection, facts: Facts, order: Order, catalog: ModelCatal
     device carries out (`applies`) binds the session to the provider family of that access - the family of the
     binding it takes over, which the walk kept it in - and to its model (`bound_model`), for its whole lifetime. A
     bound session, an order without an access and an order for a runner that chooses itself bind nothing: such a
-    runner's first transition that reports a model access does (`agent_hub.sessions.transitions.record`)."""
-    if facts.bound or not applies(facts, order):
+    runner's first transition that reports a model access does (`agent_hub.sessions.transitions.record`). A Codex
+    session binds nothing (ADR-431): its runtime keeps it on its one access, the owner's OpenAI key, and the provider
+    families of ADR-791 name no OpenAI family."""
+    if facts.bound or facts.codex or not applies(facts, order):
         return
     assert order.kind is not None  # an order that applies names an access
     connection.execute(BIND, (FAMILIES[order.kind], bound_model(facts, order.kind, catalog), facts.session))
@@ -1288,7 +1314,9 @@ def _judge(
         locked=locked,
         gateway=_gateway(connection, facts),
     )
-    if hosted is not None:
+    if facts.codex:
+        out = codex_outcome(connection, facts, catalog)
+    elif hosted is not None:
         out = pooled(reader.serves, reader.look)
     else:
         duplicate = facts.owner in duplicate_owners(connection, [facts.owner])

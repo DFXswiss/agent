@@ -66,6 +66,7 @@ from agent_hub.models import access, limits, quotas
 from agent_hub.models.allowed import check, require_feature
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.lifecycle import CODEX_AGENT_KIND, task_agent_kind
 from agent_hub.sessions.taskstate import Actor, audit
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.shared import released_in
@@ -102,6 +103,9 @@ def set_task_model(
     if task.owner_id != user:
         raise HubError("forbidden")  # the task runs on its owner's accesses (ADR-641 section 1)
     check(catalog, model_id)  # `agent_hub.models.allowed`
+    if model_id is not None and task_agent_kind(connection, task.id) == CODEX_AGENT_KIND:
+        # a Codex task runs the OpenAI model of the catalog; a model choice for it is not offered (ADR-431)
+        raise HubError("request_invalid", detail={"pointers": ["/model_id"]})
     if model_id is not None:
         require_feature(connection, task.org_id, root_key)
     effects = Effects()

@@ -7,9 +7,10 @@ test hub (`scripts/hub_test_server.py` starts it on `--port` with the hub's writ
   int, "promised_full"?: bool, "codex"?: bool}`: a new platform device with real keys (with `cpu_use_pct` it reports
   that CPU use, its free, measured, promised and queued memory as a current runner does, CAPACITY-STATE and E-71;
   `cores` false leaves its cores out, `queued` VMs wait in its queue, `promised_full` has every VM place promised, and
-  `codex` adds the Codex app-server capability for explicit runtime selection). Every online device reports a load measurement with each heartbeat (ADR-819: without a fresh load score the hub places no
-  session on a device), stored through the hub's own `agent_hub.stream.presence.record_load`: the given CPU use, else
-  `CPU_USE_PCT`, and the used share of its VM memory as its RAM use -
+  `codex` adds the Codex app-server capability for explicit runtime selection). Every online device reports a load
+  measurement with each heartbeat (ADR-819: without a fresh load score the hub places no session on a device), stored
+  through the hub's own `agent_hub.stream.presence.record_load`: the given CPU use, else `CPU_USE_PCT`, and the used
+  share of its VM memory as its RAM use -
   `device_invite` in the platform log (root-signed requests with the public test root key, decision WEB-01 12), the
   enrollment signed by the device (`POST /v1/device/enroll`), `device_certify` (with retries on `seq_conflict`) - so
   that the browser verifies its certification against the compiled root key. Every device created before is set

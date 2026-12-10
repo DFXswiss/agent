@@ -81,7 +81,7 @@ from agent_hub.scheduler import load
 from agent_hub.sessions import failover, prompts
 from agent_hub.sessions.derive import ENDING, STOPPING
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.lifecycle import create_main_session
+from agent_hub.sessions.lifecycle import create_main_session, task_agent_feature
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task
 
 Connection = psycopg.Connection[Any]
@@ -339,7 +339,13 @@ def _start(connection: Connection, task: TaskRow, *, now: datetime, online_secon
     ).fetchone()
     at = now if newest is None or newest[0] is None else max(now, cast(datetime, newest[0]) + TICK)
     decision = load.decide(
-        connection, task.wg_id, at, online_seconds, pin=load.task_pin(connection, task.id), owner=task.owner_id
+        connection,
+        task.wg_id,
+        at,
+        online_seconds,
+        pin=load.task_pin(connection, task.id),
+        owner=task.owner_id,
+        required_feature=task_agent_feature(connection, task.id),  # a Codex task only where Codex runs (ADR-431)
     )
     created = UUID(uuid7(int(at.timestamp() * 1000)))  # as `agent_hub.tasks.service.new_session_id`
     create_main_session(connection, task, created, decision, at, actor=HUB, effects=effects, reason=WAKE_REASON)

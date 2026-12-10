@@ -12,7 +12,7 @@ import pytest
 
 from agent_guest.schema import SchemaSet
 from agent_runner.errors import RunnerError
-from agent_runner.model.catalog import PACKAGED, Price, load_catalog, parse_catalog
+from agent_runner.model.catalog import PACKAGED, CatalogInvalid, Price, load_catalog, parse_catalog
 
 REPO = Path(__file__).resolve().parents[4]
 FLASH = "deepseek/deepseek-v4.1-flash-1017"
@@ -87,12 +87,11 @@ def test_optional_openai_route_may_be_explicitly_disabled() -> None:
 
 
 @pytest.mark.parametrize("route", [[], {"default": OPUS, "allowed": []}, {"default": OPUS, "allowed": ["x"]}])
-def test_malformed_optional_openai_route_is_disabled_without_breaking_claude(route: object) -> None:
+def test_a_malformed_optional_openai_route_fails_the_catalog_visibly(route: object) -> None:
     data = packaged()
     data["access"]["openai_api_key"] = route
-    catalog = parse_catalog(data)
-    assert catalog.policy("openai_api_key").default is None
-    assert catalog.policy("platform").default == FLASH
+    with pytest.raises(CatalogInvalid, match="access/openai_api_key"):
+        parse_catalog(data)
 
 
 def _broken(mutate: Callable[[dict[str, Any]], None]) -> dict[str, Any]:

@@ -43,6 +43,9 @@
     "agent_guest.catalog": {
       "policy_from": "format"
     },
+    "agent_guest.codex_stdio": {
+      "DEFAULT_TIMEOUT": "transport"
+    },
     "agent_guest.control": {
       "POLL_SECONDS": "transport",
       "SWITCH_SECONDS": "physics"

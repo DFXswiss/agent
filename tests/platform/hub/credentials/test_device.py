@@ -237,7 +237,9 @@ def test_anthropic_and_openai_key_notices_are_cleared_independently(desk: Desk) 
     assert _changed(client) == []
 
 
-def test_an_openai_notice_is_hidden_and_pruned_after_a_runner_downgrade(desk: Desk) -> None:
+def test_an_openai_notice_is_hidden_after_a_runner_downgrade_and_never_deleted(desk: Desk) -> None:
+    """Rule E-66: the hub deletes nothing it received for a device's missing feature; the notice is only hidden while
+    the device does not announce `credential.openai` and listed again once it does."""
     writer, device = desk.scene.writer, desk.scene.device
     with desk.hub.pool.connection() as connection:
         connection.execute("UPDATE hub.device SET features = %s WHERE id = %s", ([CREDENTIAL_OPENAI], device.id))
@@ -247,13 +249,12 @@ def test_an_openai_notice_is_hidden_and_pruned_after_a_runner_downgrade(desk: De
     with desk.hub.pool.connection() as connection:
         connection.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", (device.id,))
     assert _changed(client) == []
-    assert jobs.prune_notices(desk.hub.app.state.hub) == 1
-    assert (
-        desk.world.rows(
-            "SELECT 1 FROM hub.credential_notice WHERE device_id = %s AND kind = 'openai_api_key'", device.id
-        )
-        == []
-    )
+    assert jobs.prune_notices(desk.hub.app.state.hub) == 0
+    query = "SELECT 1 FROM hub.credential_notice WHERE device_id = %s AND kind = 'openai_api_key'"
+    assert desk.world.rows(query, device.id) == [(1,)]
+    with desk.hub.pool.connection() as connection:
+        connection.execute("UPDATE hub.device SET features = %s WHERE id = %s", ([CREDENTIAL_OPENAI], device.id))
+    assert _changed(client) == [writer.id]
 
 
 def test_a_rotation_notices_every_rotated_kind(desk: Desk) -> None:

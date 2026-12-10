@@ -25,7 +25,7 @@ event, for a body naming null (back to the automatic name) and for one that does
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -72,15 +72,19 @@ async def remember(
 ) -> bool:
     """Keep the event when it is newer than the stored one of its object; True when stored.
 
-    `scope_seq` is the event's verified position in its scope; a `task.agent_name` needs it (it decides "newer")."""
+    `scope_seq` is the event's verified position in its scope; a `task.agent_name` needs it (it decides "newer").
+    A `task.meta` is also the task's origin (`task_agent_kind`) while it is the oldest one seen, by its signed header
+    (`ts`, then the event ID), whatever order they arrive in; a row from before the origin was kept has none and
+    keeps none (`origin_ts` null: the task's route is the default)."""
     kind = str(header["kind"])
     if kind == AGENT_NAME and scope_seq is None:
         raise ValueError(f"{kind} needs its scope_seq")
+    meta = kind == "task.meta"
     cur = await conn.execute(
         "INSERT INTO runner.profile_event"
         " (kind, org_id, scope_id, object_id, event_id, ts, author_sig, sealed, scope_seq,"
-        " origin_author_sig, origin_sealed)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " origin_author_sig, origin_sealed, origin_ts, origin_event_id)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
         " ON CONFLICT (kind, org_id, scope_id, object_id) DO UPDATE SET"
         " event_id = EXCLUDED.event_id, ts = EXCLUDED.ts, author_sig = EXCLUDED.author_sig, sealed = EXCLUDED.sealed,"
         " scope_seq = EXCLUDED.scope_seq"
@@ -97,11 +101,32 @@ async def remember(
             author_sig,
             Jsonb(dict(sealed)),
             scope_seq,
-            author_sig if kind == "task.meta" else None,
-            Jsonb(dict(sealed)) if kind == "task.meta" else None,
+            author_sig if meta else None,
+            Jsonb(dict(sealed)) if meta else None,
+            header["ts"] if meta else None,
+            header["id"] if meta else None,
         ),
     )
-    return cur.rowcount == 1
+    stored = cur.rowcount == 1
+    if meta:
+        # an older `task.meta` that arrives after a newer one is the origin (never one of a row without an origin)
+        await conn.execute(
+            "UPDATE runner.profile_event SET origin_author_sig = %s, origin_sealed = %s, origin_ts = %s,"
+            " origin_event_id = %s WHERE kind = 'task.meta' AND org_id = %s AND scope_id = %s AND object_id = %s"
+            " AND origin_ts IS NOT NULL AND (origin_ts, origin_event_id) > (%s, %s)",
+            (
+                author_sig,
+                Jsonb(dict(sealed)),
+                header["ts"],
+                header["id"],
+                header["org"],
+                header["scope_id"],
+                object_of(kind, header),
+                header["ts"],
+                header["id"],
+            ),
+        )
+    return stored
 
 
 async def _body(
@@ -150,6 +175,10 @@ ROUTE_MISSING = "missing"
 ROUTE_INVALID = "invalid"
 
 
+def _self(principal: str) -> str:
+    return principal
+
+
 async def task_agent_kind(
     conn: AsyncConnection[Any],
     storage_key: bytes,
@@ -158,15 +187,20 @@ async def task_agent_kind(
     wg_id: str,
     task_id: str,
     owner_id: str,
+    acting: Callable[[str], str] = _self,
 ) -> str:
-    """The starter-signed task route, the legacy default, or a typed internal refusal marker."""
+    """The runtime the task's origin `task.meta` names (`remember`): `ROUTE_MISSING` without an origin (a row from
+    before it was kept, or none yet), `ROUTE_INVALID` for an origin that does not open, is not of this task or whose
+    author does not act for the task's owner. `acting`: the principal whose rights an author uses (the verified org
+    log's `OrgState.acting`: the user of the owner's own agent, else the author itself), so a task the owner's agent
+    started counts as the owner's."""
     cur = await conn.execute(
         "SELECT origin_author_sig, origin_sealed FROM runner.profile_event"
         " WHERE kind = 'task.meta' AND org_id = %s AND scope_id = %s AND object_id = %s",
         (org_id, wg_id, task_id),
     )
     row = await cur.fetchone()
-    if row is None:
+    if row is None or row[0] is None:
         return ROUTE_MISSING
     author_sig, sealed = str(row[0]), row[1]
     try:
@@ -178,7 +212,7 @@ async def task_agent_kind(
             or header["scope_id"] != wg_id
             or header["wg"] != wg_id
             or header["task"] != task_id
-            or header["author"] != owner_id
+            or acting(str(header["author"])) != owner_id
         ):
             return ROUTE_INVALID
         key = await load_scope_key(conn, storage_key, "wg", wg_id, header["epoch"])

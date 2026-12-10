@@ -266,6 +266,14 @@ class ModelCatalog:
         and of the model of a task, ADR-641 section 1)."""
         return any(model_id in models for models in self.allowed.values())
 
+    def openai_default(self) -> str | None:
+        """The model of a Codex session (ADR-431): the default of the optional OpenAI route
+        (`access.openai_api_key.default`), None while the catalog has no enabled route - then no Codex session gets an
+        access."""
+        entry = cast(Mapping[str, Any], self.document.get("access", {})).get(OPENAI_CATALOG_ACCESS)
+        found = entry.get("default") if isinstance(entry, Mapping) else None
+        return found if isinstance(found, str) and found in self.allowed.get(OPENAI_CATALOG_ACCESS, ()) else None
+
 
 DEFAULT_SUBAGENT_LIMITS = SubagentLimits()
 """The subagent limits without settings (ADR-088 section 2)."""

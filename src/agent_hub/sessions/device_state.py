@@ -187,10 +187,13 @@ def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
         "fallback": {"own_to_dfx": row[14], "operator_to_platform": row[15]},
         "model_consent": row[16],
     }
-    if row[19]:
-        item["model_required"] = True  # the task's model (ADR-641 section 2)
-    if row[23] != "claude-code":
+    if row[23] == access.CODEX_AGENT_KIND:
         item["agent_kind"] = row[23]
+        # a Codex session runs the OpenAI default of the hub's catalog on the owner's OpenAI key; a task model never
+        # applies to it (ADR-431, `access.codex_outcome`)
+        item["model_id_pref"] = request.config.model_catalog.openai_default()
+    elif row[19]:
+        item["model_required"] = True  # the task's model (ADR-641 section 2)
     if row[20] is not None:
         item["binding"] = {"family": row[20], "model_id": row[21]}  # ADR-791
     if row[18]:
@@ -220,14 +223,15 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     """The five fields for the device of `request` (module docstring)."""
     rows = request.connection.execute(
         "SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state, s.parent_session_id, s.depth, s.owner_id,"
-        f" CASE WHEN s.agent_kind = 'codex-app-server' THEN 'api_key' ELSE COALESCE(u.model_access, 'auto') END,"
-        " CASE WHEN s.agent_kind = 'codex-app-server' THEN NULL ELSE COALESCE(t.model_id, {PARENT_MODEL}, u.model_id) END,"
+        " CASE WHEN s.agent_kind = 'codex-app-server' THEN 'api_key' ELSE COALESCE(u.model_access, 'auto') END,"
+        f" COALESCE(t.model_id, {PARENT_MODEL}, u.model_id),"
         " (SELECT v.id FROM hub.vm v WHERE v.id = t.placement_vm_id AND v.device_id = s.device_id"
         " AND v.wg_id = s.wg_id AND v.state <> 'deleted' AND s.depth = 0), s.github_identity, t.github_identity,"
         " t.state = 'closed', COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true),"
         " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false), t.model_id IS NOT NULL,"
         f" CASE {BINDING_OF} END, CASE {BINDING_MODEL_OF} END,"
-        " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s)), s.agent_kind"
+        " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s)),"
+        " s.agent_kind"
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
         " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
         " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"

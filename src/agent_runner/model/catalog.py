@@ -21,7 +21,6 @@ million tokens.
 
 from __future__ import annotations
 
-import contextlib
 import json
 import math
 import re
@@ -177,10 +176,9 @@ def parse_catalog(data: object) -> Catalog:
     for kind in ACCESS_KINDS:
         access[kind] = _access_policy(kind, access_raw.get(kind), models)
     for kind in OPTIONAL_ACCESS_KINDS:
-        if kind not in access_raw:
-            continue
-        # Optional runtime metadata is fail-closed: it must not break the existing Claude catalog.
-        with contextlib.suppress(CatalogInvalid):
+        # an optional route may be absent; one that is there and breaks the rules fails the catalog visibly
+        # (`model_catalog_invalid access/<kind>`), as the hub's catalog does (ADR-820 sections 4 and 5)
+        if kind in access_raw:
             access[kind] = _access_policy(kind, access_raw[kind], models)
     return Catalog(access=access, models=models)
 

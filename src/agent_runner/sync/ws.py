@@ -35,7 +35,7 @@ through a signed HTTP fetch by the hint handlers.
   `log.policy` for the switches, the operator-subscription list and the role `operator` of the platform log; ADR-096:
   `log.support` for the support release and the role `support`; ADR-471: `log.platform_join` for a platform
   device's own `device_assign_org` and the joins of `platform_join` in the device state; the optional Codex token is
-  derived from the exact current ready golden's builder receipt and the explicit model-catalog route). A
+  derived from the exact current ready golden's builder receipt alone). A
   header, not a query parameter: an older hub refuses unknown query parameters but ignores unknown headers.
 - The same request names the device's hardware (`agent_runner.hardware`, determined once per daemon) in the header
   `Agent-Device-Name` (percent-encoded UTF-8; left out when nothing is known): the proposal for the device's label,
@@ -58,7 +58,6 @@ from websockets.asyncio.client import connect as _ws_connect
 from websockets.exceptions import ConnectionClosedOK, WebSocketException
 
 from agent_runner import hardware
-from agent_runner.model.catalog import OPENAI_CATALOG_ACCESS, load_catalog
 from agent_runner.sync import outbox
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.extensions import ConnectHook, HeartbeatSection
@@ -218,7 +217,10 @@ def _read_json(path: Path) -> object:
 
 
 async def connection_features(context: Any) -> tuple[str, ...]:
-    """Features for one live connection; optional Codex metadata fails closed without blocking the socket."""
+    """Features for one live connection: `features`, and `agent.codex-app-server` only while the current ready golden's
+    host receipt attests the pinned Codex runtime (`_codex_receipt_attested`) - a measurement of what this device can
+    run; whether Codex is offered at all is the hub's decision (its model catalog, ADR-431). Receipt metadata that
+    cannot be read means the runtime is not attested; it never blocks the socket."""
     found = await asyncio.to_thread(features, context)
     config = getattr(context, "config", None)
     pool = getattr(context, "pool", None)
@@ -227,9 +229,6 @@ async def connection_features(context: Any) -> tuple[str, ...]:
     try:
         ready = await records.ready_golden(pool)
         if ready is None or ready.version != Path(ready.version).name:
-            return found
-        catalog = await asyncio.to_thread(load_catalog, config.model_catalog)
-        if catalog.enabled_default(OPENAI_CATALOG_ACCESS) is None:
             return found
         source = await asyncio.to_thread(golden.load_source, config.golden_template)
         document = await asyncio.to_thread(_read_json, config.home / "golden" / f"{ready.version}.json")

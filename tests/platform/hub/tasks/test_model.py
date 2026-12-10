@@ -194,3 +194,18 @@ def test_a_malformed_body_is_refused(desk: Desk) -> None:
         response = desk.scene.writer.browser.put(f"/v1/tasks/{task}/model", json=body, **NO_CONTRACT)
         assert response.status_code == 400, body
         assert response.json()["error"] == "request_invalid"
+
+
+def test_a_codex_task_takes_no_model_and_may_still_clear_one(desk: Desk) -> None:
+    """ADR-431: a Codex task runs the OpenAI model of the catalog; `PUT /v1/tasks/{task}/model` refuses a model for it
+    at `/model_id` and stores nothing, clearing stays allowed."""
+    _announce(desk)
+    task, session = desk.started()
+    desk.execute("UPDATE hub.session SET agent_kind = 'codex-app-server' WHERE id = %s", session)
+    response = _put(desk.scene.writer, task, OPUS_48)
+    assert (response.status_code, response.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/model_id"]}},
+    )
+    assert desk.rows("SELECT model_id FROM hub.task WHERE id = %s", task) == [(None,)]
+    assert _put(desk.scene.writer, task, None).status_code == 200

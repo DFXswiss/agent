@@ -17,7 +17,8 @@ may stand for other records of the owner, ADR-078), but only up to the time the 
 committed after the fetch keeps a newer notice. An owner stays listed until every changed kind was re-read, so a
 re-read of one kind never hides the deletion of another. Notices of devices that are no longer eligible are never
 listed and are removed by the job `credentials.prune_notices`. An `openai_api_key` notice additionally requires the
-device feature `credential.openai`; a downgrade hides and prunes a stale notice without widening the notice schema.
+device feature `credential.openai`; after a downgrade such a notice is only hidden (`owners_for`), never removed for
+that reason (rule E-66), without widening the notice schema.
 """
 
 from __future__ import annotations
@@ -96,21 +97,10 @@ def owners_for(connection: Connection, device_id: UUID, root_key: bytes) -> list
 
 
 def prune(connection: Connection, root_key: bytes) -> int:
-    """Remove ineligible notices and OpenAI notices of devices without its feature; the number removed."""
+    """Remove ineligible notices; the number removed. An `openai_api_key` notice of a device without the feature
+    `credential.openai` is not removed: `owners_for` only hides it (rule E-66, the hub deletes nothing it received
+    beyond what it deleted before), and it is listed again once the device announces the feature."""
     removed = 0
-    openai_devices = [
-        str(row[0])
-        for row in connection.execute(
-            "SELECT DISTINCT device_id FROM hub.credential_notice WHERE kind = %s ORDER BY device_id",
-            (OPENAI_API_KEY,),
-        ).fetchall()
-    ]
-    outdated = outdated_devices(connection, openai_devices, CREDENTIAL_OPENAI)
-    if outdated:
-        removed += connection.execute(
-            "DELETE FROM hub.credential_notice WHERE kind = %s AND device_id = ANY(%s::uuid[])",
-            (OPENAI_API_KEY, outdated),
-        ).rowcount
     for device_id, owner_id in connection.execute(
         "SELECT DISTINCT device_id, owner_id FROM hub.credential_notice ORDER BY device_id, owner_id"
     ).fetchall():

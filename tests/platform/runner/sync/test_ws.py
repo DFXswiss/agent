@@ -367,9 +367,12 @@ def test_codex_feature_without_a_ready_golden_keeps_ordinary_features(harness: H
 
 
 @pytest.mark.parametrize("route", [None, {"default": None, "allowed": []}, [], "invalid_json"])
-def test_codex_feature_requires_an_explicit_valid_catalog_route(
+def test_codex_feature_follows_the_attested_receipt_whatever_the_catalog_says(
     harness: Harness, tmp_path: Path, route: object
 ) -> None:
+    """Rule E-71: the device announces what it can run - the attested runtime of its ready golden -, never a policy of
+    its catalog; whether Codex is offered is the hub's decision (ADR-431)."""
+
     async def body() -> None:
         async with harness.env() as env:
             if route == "invalid_json":
@@ -381,7 +384,7 @@ def test_codex_feature_requires_an_explicit_valid_catalog_route(
             configure_codex(env, tmp_path, catalog)
             await add_ready_golden(env, "ready-route", "golden-ready-route")
             write_codex_receipt(tmp_path, "ready-route", "golden-ready-route")
-            assert await connection_features(env.context) == FEATURES
+            assert await connection_features(env.context) == (*FEATURES, ws_module.CODEX_APP_SERVER)
 
     run(body)
 

@@ -641,7 +641,7 @@ def carry_over(
             binding.online_window(),
             pin=load.task_pin(connection, task.id),
             owner=task.owner_id,
-        required_feature=task_agent_feature(connection, task.id),
+            required_feature=task_agent_feature(connection, task.id),
         )
     )
     new_id = UUID(uuid7(int(created.timestamp() * 1000)))

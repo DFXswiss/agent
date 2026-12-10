@@ -85,13 +85,16 @@ def test_codex_session_is_explicit_and_cannot_take_a_hub_model_choice(world: Wor
         desk.hub.clock(),
     )
     desk.execute("UPDATE hub.session SET agent_kind = 'codex-app-server' WHERE id = %s", session)
+    desk.execute("UPDATE hub.task SET model_id = 'claude-opus-4-8' WHERE id = %s", task)
     [item] = state(fleet, desk.scene.device)["sessions"]
+    # the test catalog has no enabled OpenAI route: no model, and never the task's or the owner's
     assert (item["task_id"], item["agent_kind"], item["model_access_pref"], item["model_id_pref"]) == (
         task,
         "codex-app-server",
         "api_key",
         None,
     )
+    assert "model_required" not in item
 
 
 def test_delivery_follows_the_working_transitions(world: World, fleet: Fleet) -> None:

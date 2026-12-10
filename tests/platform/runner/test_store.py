@@ -246,8 +246,8 @@ TABLES = {
     # 0006 (RUN-09): the last response number of a device request
     "device_request": ["id", "kind", "user_id", "state", "updated_at", "last_seq"],
     # 0002 (RUN-04): latest profile events for the harness context of a session; 0009 (KOR-03): keyed per scope
-    # 0036 (KOR-52, ADR-095) adds scope_seq; `20261210231117_task_route_origin` keeps the first signed task route across
-    # later metadata edits
+    # 0036 (KOR-52, ADR-095) adds scope_seq; `20261210231117_task_route_origin` keeps the oldest signed task route
+    # across later metadata edits
     "profile_event": [
         "kind",
         "org_id",
@@ -260,6 +260,8 @@ TABLES = {
         "scope_seq",
         "origin_author_sig",
         "origin_sealed",
+        "origin_ts",
+        "origin_event_id",
     ],
     # 0003 (RUN-05): verified prompt events of the device's workgroups
     # 0016 (HOT-14) adds author_id

@@ -1,23 +1,21 @@
 """Creating main sessions and placing them on a device (03-api.md sections 4.6.1-4.6.3, ADR-002, ADR-021).
 
 `create_main_session` inserts a session of depth 0 in state `requested` (agent `claude-code` by default, or the
-task-pinned `codex-app-server`; `triggered_by` = the author of the prompt it is created for, ADR-083 section 2) with
-its first transition and the audit row `session.requested` - a session that continues another one with its marks (`Continues`: `failover_of`,
-`restore_object`, `moved_from`), which the decision of its model access reads -, then `place` applies the scheduler's
-decision: with a device it sets `device_id`, `estimate_ms` and `placed_at` (the hub time of the placement, from which
-the watchdog measures a placed `requested` session, `agent_hub.failover.watchdog`), records the hint
-`session.start {session_id}` for that device and writes the placement log line `scheduler.placed session= device=`
-with the scores of all candidates (`Placement.detail`, ADR-819 section 11), and the hub decides the model access of the
-placed session in the same transaction (`agent_hub.models.access.decide_placed`, ADR-818 section 1: the access order,
-the decision log and the log line `access.chosen`); without one the session waits (`device_id` NULL) and the task
-stays `scheduling` with the scheduler's reason - when that reason becomes `load_unknown` the line
-`scheduler.waiting session= reason=load_unknown not_eligible=` names the devices without a measurement, once per
-change of the reason. Both end with the `session` frame and the task derivation.
-The frame of a newly created main session also carries the task's `task_usage`
-(`agent_hub.consumption.totals.usage_totals`): the context share is the newest main session's, unknown until its
-first usage item, so the chat's usage strip drops the former main session's share at once. Callers hold the task row
-(`lock_task`) or have just created it.
-"""
+task-pinned `codex-app-server`; `triggered_by` = the author of the prompt it is created for, ADR-083 section 2) with its
+first transition and the audit row `session.requested` - a session that continues another one with its marks
+(`Continues`: `failover_of`, `restore_object`, `moved_from`), which the decision of its model access reads -, then
+`place` applies the scheduler's decision: with a device it sets `device_id`, `estimate_ms` and `placed_at` (the hub time
+of the placement, from which the watchdog measures a placed `requested` session, `agent_hub.failover.watchdog`), records
+the hint `session.start {session_id}` for that device and writes the placement log line `scheduler.placed session=
+device=` with the scores of all candidates (`Placement.detail`, ADR-819 section 11), and the hub decides the model
+access of the placed session in the same transaction (`agent_hub.models.access.decide_placed`, ADR-818 section 1: the
+access order, the decision log and the log line `access.chosen`); without one the session waits (`device_id` NULL) and
+the task stays `scheduling` with the scheduler's reason - when that reason becomes `load_unknown` the line
+`scheduler.waiting session= reason=load_unknown not_eligible=` names the devices without a measurement, once per change
+of the reason. Both end with the `session` frame and the task derivation. The frame of a newly created main session also
+carries the task's `task_usage` (`agent_hub.consumption.totals.usage_totals`): the context share is the newest main
+session's, unknown until its first usage item, so the chat's usage strip drops the former main session's share at once.
+Callers hold the task row (`lock_task`) or have just created it."""
 
 from __future__ import annotations
 
@@ -30,8 +28,8 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.consumption.totals import usage_totals
-from agent_hub.models import access
 from agent_hub.device.features import CODEX_APP_SERVER
+from agent_hub.models import access
 from agent_hub.scheduler.core import LOAD_UNKNOWN, Decision, Placement
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
@@ -41,7 +39,7 @@ Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.scheduler")
 DEFAULT_AGENT_KIND = "claude-code"
 AGENT_KIND = DEFAULT_AGENT_KIND
-CODEX_AGENT_KIND = "codex-app-server"
+CODEX_AGENT_KIND = access.CODEX_AGENT_KIND
 AGENT_KINDS = frozenset({DEFAULT_AGENT_KIND, CODEX_AGENT_KIND})
 START_HINT = "session.start"
 
@@ -135,7 +133,8 @@ def create_main_session(
     """A new main session of the task, placed by `decision` (module docstring); `reason` is the reason of its first
     transition (`capacity_exhausted` for the hub's attempt after a refusal, `agent_hub.sessions.retry`),
     `triggered_by` the author of the first prompt it is created for, `continues` the marks of the session it
-    continues (`Continues`), stored with its row and so before `place` decides its model access; `agent_kind` selects the task's runtime."""
+    continues (`Continues`), stored with its row and so before `place` decides its model access; `agent_kind` selects
+    the task's runtime."""
     inherited = connection.execute(
         "SELECT 1 FROM hub.session WHERE task_id = %s AND depth = 0 LIMIT 1", (task.id,)
     ).fetchone()

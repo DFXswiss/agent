@@ -536,3 +536,36 @@ def test_budget_spent_and_the_purge_listener_without_a_session_service(store_dsn
         assert API_KEY not in "\n".join(found.lines)
 
     run(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    ("selected", "hub", "wire"),
+    [
+        (access.CODEX_AGENT, "claude-code", None),  # a mismatch: on the wire the hub's `agent_kind` names
+        ("claude-code", access.CODEX_AGENT, "openai_responses"),
+        (access.CODEX_AGENT, access.CODEX_AGENT, "openai_responses"),
+    ],
+)
+def test_a_withdrawal_always_replaces_what_the_gateway_holds(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, selected: str, hub: str, wire: str | None
+) -> None:
+    """A withdrawal never leaves a secret in the VM's gateway, also when the task's route no longer reads as the hub's
+    (ADR-431): it replaces the credential on the wire the session was provisioned on."""
+
+    async def task_agent(*_args: object) -> str:
+        return selected
+
+    async def body(env: Env) -> None:
+        found = await running(env, "api_key")
+        monkeypatch.setattr(access, "task_agent", task_agent)
+        sid = session_id()
+        stored = await found.stored(sid)
+        monkeypatch.setattr(gateways, "desired_of", lambda *_args: desired(agent_kind=hub))
+        found.guest.calls.clear()
+        await gateways.withdraw(found.session_env, stored, "test")
+        [(_sid, credential)] = credentials(found)
+        assert "withdrawn" in credential["auth_value"]
+        assert credential.get("wire_api") == wire
+        assert sid not in provisions(env.context).stamps
+
+    run(store_dsn, body)

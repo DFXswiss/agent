@@ -750,3 +750,15 @@ def test_malformed_reports_are_refused(checkpoints: Checkpoints) -> None:
     for body, pointer in cases:
         found = report(checkpoints, body, extensions=NOT_CONTRACT)
         assert found == (400, {"error": "request_invalid", "detail": {"pointers": [pointer]}}), body
+
+
+def test_a_codex_task_is_woken_only_on_a_device_that_announces_the_codex_runtime(checkpoints: Checkpoints) -> None:
+    """ADR-431: the new session of a woken Codex task keeps the task's runtime and waits for a device that announces
+    `agent.codex-app-server` instead of taking one that cannot run it."""
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    desk.execute("UPDATE hub.session SET agent_kind = 'codex-app-server' WHERE id = %s", session)
+    failed(checkpoints, session, "guest_unreachable")
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("started")]})
+    query = "SELECT device_id, agent_kind FROM hub.session WHERE task_id = %s AND id <> %s"
+    assert desk.rows(query, task, session) == [(None, "codex-app-server")]

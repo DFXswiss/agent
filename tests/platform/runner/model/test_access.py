@@ -11,7 +11,9 @@ reported; nothing else is taken in its place, whatever credentials the owner has
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -22,8 +24,8 @@ from agent_guest.schema import SchemaSet
 from agent_runner.credentials import cache
 from agent_runner.model import access, ordered, orders
 from agent_runner.model.access import AccessRefused, Stamp, provisions
+from agent_runner.model.catalog import PACKAGED, parse_catalog
 from agent_runner.model.orders import Order
-from agent_runner.model.catalog import parse_catalog
 from agent_runner.model.selection import BUILTIN
 from agent_runner.sessions.start import Starter
 
@@ -175,85 +177,136 @@ def test_the_owner_model_is_used_when_the_catalog_allows_it(store_dsn: str) -> N
     run(store_dsn, body)
 
 
-def test_codex_uses_only_the_starter_route_openai_key_and_openai_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
-    catalog = parse_catalog(
-        {
-            "version": 1,
-            "access": {
-                "platform": {"default": "platform/model", "allowed": ["platform/model"]},
-                "api_key": {"default": "claude/model", "allowed": ["claude/model"]},
-                "openai_api_key": {"default": "gpt/codex", "allowed": ["gpt/codex"]},
-                "subscription": {"default": None, "allowed": []},
-            },
-            "models": {
-                "platform/model": {"context_window": 10, "max_output": 2},
-                "claude/model": {"context_window": 20, "max_output": 4},
-                "gpt/codex": {"context_window": 30, "max_output": 6},
-            },
+CODEX = "codex-app-server"
+GPT = "gpt-codex-test"
+OPENAI_KEY = "test-openai-key-OPENAIMARKER-0123456789abcdef"
+
+
+def codex_catalog(*, allowed: tuple[str, ...] = (GPT,)) -> Any:
+    """The packaged catalog with an enabled OpenAI route (`access.openai_api_key`) of `allowed`."""
+    data = json.loads(PACKAGED.read_text(encoding="utf-8"))
+    data["models"][GPT] = {"context_window": 30000, "max_output": 6000}
+    data["access"]["openai_api_key"] = {"default": allowed[0] if allowed else None, "allowed": list(allowed)}
+    return parse_catalog(data)
+
+
+def routed(monkeypatch: pytest.MonkeyPatch, selected: str) -> None:
+    """The task's origin names `selected` (`access.task_agent`; its own reading of the store is
+    `test_profile_scopes.py`, its call here `test_the_route_of_a_task_without_an_origin_is_missing`)."""
+
+    async def task_agent(*_args: object) -> str:
+        return selected
+
+    monkeypatch.setattr(access, "task_agent", task_agent)
+
+
+def test_a_codex_session_runs_on_the_owners_openai_key_and_the_model_the_hub_sent(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-431: the hub orders the own API key; the runner opens the owner's `openai_api_key` (never the Anthropic
+    key the owner also has) and provisions the Responses wire on the model the hub sent."""
+    routed(monkeypatch, CODEX)
+
+    async def body(env: Env) -> None:
+        store_record(env, "anthropic_api_key", api_key_body())
+        store_record(env, "openai_api_key", api_key_body(OPENAI_KEY))
+        found = await model_kit(env)
+        found.session_env = replace(found.session_env, catalog=codex_catalog())
+        report = await start(found, access=API, agent_kind=CODEX, model_access_pref="api_key", model_id_pref=GPT)
+        assert report.started, found.lines
+        [(_sid, credential)] = credentials(found)
+        assert SCHEMAS.errors(CREDENTIAL, credential) == []
+        assert credential == {
+            "wire_api": "openai_responses",
+            "upstream_base_url": "https://api.openai.com",
+            "auth_header": "authorization",
+            "auth_value": f"Bearer {OPENAI_KEY}",
+            "extra_headers": [],
+            "access": "api_key",
+            "models_allowed": [{"model_id": GPT, "context_window": 30000}],
         }
-    )
+        assert await found.of_kind("access_refused") == []
 
-    async def selected(*_args: object) -> str:
-        return access.CODEX_AGENT
+    run(store_dsn, body)
 
-    async def own_key(*_args: object) -> tuple[str, int]:
-        return ("openai-key-not-real", 7)
 
-    monkeypatch.setattr(access, "task_agent", selected)
-    monkeypatch.setattr(access, "owner_status", own_key)
-    env = SimpleNamespace(catalog=catalog)
-    request = desired(agent_kind=access.CODEX_AGENT, model_access_pref="api_key", model_id_pref=None)
-    found = asyncio.run(access.walk(env, request))
-    assert found.found is not None
-    assert (found.found.choice.access, found.found.choice.model_id) == ("api_key", "gpt/codex")
-    assert found.found.credential == {
-        "wire_api": "openai_responses",
-        "upstream_base_url": "https://api.openai.com",
-        "auth_header": "authorization",
-        "auth_value": "Bearer openai-key-not-real",
-        "extra_headers": [],
-        "access": "api_key",
-        "models_allowed": [{"model_id": "gpt/codex", "context_window": 30}],
-    }
+@pytest.mark.parametrize(
+    ("selected", "order", "model", "records", "refused"),
+    [
+        (CODEX, PLATFORM, GPT, ("openai_api_key",), "order_invalid"),  # only the own API key
+        (CODEX, OWN, GPT, ("openai_api_key",), "order_invalid"),
+        (CODEX, API, "claude-opus-5-5", ("openai_api_key",), "model_not_served"),  # not on the OpenAI route
+        (CODEX, API, None, ("openai_api_key",), "model_not_served"),  # the hub sent no model
+        (CODEX, API, GPT, ("anthropic_api_key",), "missing"),  # no OpenAI key, never the Anthropic one instead
+        ("claude-code", API, GPT, ("openai_api_key",), "order_invalid"),  # the origin names no Codex
+    ],
+)
+def test_a_codex_order_the_runner_cannot_carry_out_is_refused(
+    store_dsn: str,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    selected: str,
+    order: Order,
+    model: str | None,
+    records: tuple[str, ...],
+    refused: str,
+) -> None:
+    routed(monkeypatch, selected)
 
-    async def missing(*_args: object) -> str:
-        return access.MISSING
+    async def body(env: Env) -> None:
+        for kind in records:
+            store_record(env, kind, api_key_body(OPENAI_KEY if kind == "openai_api_key" else API_KEY))
+        found = await model_kit(env)
+        found.session_env = replace(found.session_env, catalog=codex_catalog())
+        report = await start(found, access=order, agent_kind=CODEX, model_access_pref="api_key", model_id_pref=model)
+        assert (report.started, report.reason) == (False, "model_access_unavailable")
+        assert credentials(found) == []
+        assert await found.of_kind("access_refused") == [{"session_id": session_id(), "seq": 1, "reason": refused}]
 
-    monkeypatch.setattr(access, "owner_status", missing)
-    absent = asyncio.run(access.walk(env, request))
-    assert (absent.found, absent.missing) == (None, {"api_key"})
+    run(store_dsn, body)
 
-    async def unusable(*_args: object) -> str:
-        return access.UNUSABLE
 
-    monkeypatch.setattr(access, "owner_status", unusable)
-    invalid_key = asyncio.run(access.walk(env, request))
-    assert (invalid_key.found, invalid_key.unusable, invalid_key.missing) == (None, True, set())
+@pytest.mark.parametrize("selected", ["missing", "invalid"])
+def test_a_claude_code_task_never_fails_on_its_route(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, selected: str
+) -> None:
+    """A missing or unreadable origin selects nothing: a Claude Code session starts on its order as always."""
+    routed(monkeypatch, selected)
 
-    disabled_data = {
-        "version": 1,
-        "access": {
-            "platform": {"default": "platform/model", "allowed": ["platform/model"]},
-            "api_key": {"default": "claude/model", "allowed": ["claude/model"]},
-            "openai_api_key": {"default": None, "allowed": []},
-            "subscription": {"default": None, "allowed": []},
-        },
-        "models": {
-            "platform/model": {"context_window": 10, "max_output": 2},
-            "claude/model": {"context_window": 20, "max_output": 4},
-        },
-    }
-    env.catalog = parse_catalog(disabled_data)
-    monkeypatch.setattr(access, "owner_status", own_key)
-    disabled = asyncio.run(access.walk(env, request))
-    assert disabled.found is None
+    async def body(env: Env) -> None:
+        store_record(env, "anthropic_api_key", api_key_body())
+        found = await model_kit(env)
+        report = await start(found, access=API)
+        assert report.started, found.lines
+        [(_sid, credential)] = credentials(found)
+        assert (credential["access"], credential["auth_value"]) == ("api_key", API_KEY)
 
-    async def default_route(*_args: object) -> str:
-        return "claude-code"
+    run(store_dsn, body)
 
-    monkeypatch.setattr(access, "task_agent", default_route)
-    with pytest.raises(AccessRefused, match="model_access_unavailable"):
-        asyncio.run(access.walk(env, request))
+
+def test_the_route_of_a_task_without_an_origin_is_missing(store_dsn: str) -> None:
+    async def body(env: Env) -> None:
+        found = await model_kit(env)
+        assert await access.task_agent(found.session_env, desired(agent_kind=CODEX)) == "missing"
+        assert await access.task_agent(SimpleNamespace(context=None), desired()) == "missing"
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    ("selected", "hub", "want"),
+    [
+        (CODEX, CODEX, True),
+        ("claude-code", "claude-code", False),
+        ("missing", "claude-code", False),
+        ("invalid", "claude-code", False),
+        ("missing", CODEX, None),
+        ("claude-code", CODEX, None),
+        (CODEX, "claude-code", None),
+    ],
+)
+def test_route_of_runs_codex_only_where_hub_and_origin_agree(selected: str, hub: str, want: bool | None) -> None:
+    assert access.route_of(selected, hub) is want
 
 
 def test_a_record_this_device_cannot_use_refuses_the_order(store_dsn: str) -> None:

@@ -35,7 +35,8 @@ The same peer-bound gateway accepts the additive `POST /model/v1/responses` wire
 OpenAI credential. It uses the public Responses upstream without redirects, keeps credentials outside the session,
 requires a confirmed turn and stateless streaming input, and keeps its headers and usage parsing separate from the
 Messages wire. API-key and approved plan credentials share this transport but remain explicit credential choices.
-This addendum supplies transport only: launcher, catalogue exposure and onboarding remain separate increments.
+This addendum supplies the transport; the Codex launcher, its access order and the onboarding of the key are
+ADR-431.
 
 ## Consequences
 - Usage/cost/context are tamper-resistant (gateway, not the session).

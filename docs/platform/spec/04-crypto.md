@@ -215,7 +215,7 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 token for Pages deployments with its account, the owner's list of projects and the release (ADR-524; only the device
 opens it, for `cloudflare.pages_deploy` and `cloudflare.pages_rollback`).
 Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}` (or, for a company record
-for a company record only, the GitHub App form below), `anthropic_api_key {key}`, `openai_api_key {key}`,
+only, the GitHub App form below), `anthropic_api_key {key}`, `openai_api_key {key}`,
 `claude_subscription {token, email, kind:"setup_token"|"login_token", expires_at?}` (`login_token`: transferred from
 the user's local Claude Code login by the agent tool, ADR-056), `mailbox {imap_host, imap_port, imap_user,
 imap_password, email}`, `dfx_debug {address, signature, api_url, use?}` (ADR-110), `personal_rules {text, wg?, quote?,

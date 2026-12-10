@@ -343,6 +343,12 @@ def test_catalog_accepts_an_explicit_openai_route() -> None:
     document["access"]["openai_api_key"] = {"default": model, "allowed": [model]}
     catalog = parse_model_catalog(document)
     assert catalog.allowed["openai_api_key"] == (model,)
+    # the model of a Codex session (ADR-431), none without an enabled route or without the route at all
+    assert catalog.openai_default() == model
+    assert parse_model_catalog(example_catalog()).openai_default() is None
+    without = example_catalog()
+    del without["access"]["openai_api_key"]
+    assert parse_model_catalog(without).openai_default() is None
 
 
 @pytest.mark.parametrize(

@@ -15,7 +15,10 @@ This is the only way a session of this device gets a model access:
   the hub's `until` and `dfx_choice` (`_waits`, `model.pauses`; `model.session_request` keeps its first prompt
   back). It never waits (below); `resolve(env, desired)` is the same for a start, which may wait in its own task.
 - `provide(env, desired, order)` - the runner's own check of the ordered access (ADR-090 section 3):
-  * `own`: the owner's record of that kind opens on this device (`access.owner_status`);
+  * `own`: the owner's record of that kind opens on this device (`access.owner_status`); for a Codex session (the
+    hub's `agent_kind` and the task's signed origin agree, `access.route_of`; a mismatch is `order_invalid`) only an
+    `api_key` order, the owner's `openai_api_key` record and the model the hub sent where the OpenAI route of this
+    device's catalog allows it (`_codex`, ADR-431);
   * `shared`: only the ordered record is opened for it (`operator.refresh_shared`: besides the ordered records only
     those a live session is bound to, whose sealed use is checked while it runs); the row of `subscriptions.shared`
     names an organization the session may be served for (`hosted.served_for`: its own, for the hosted orchestrator
@@ -55,6 +58,7 @@ from typing import Any
 from agent_runner.loki import claims as log_claims
 from agent_runner.model import access, hosted, limits, operator, orders, pauses, provision, selection
 from agent_runner.model.access import AccessRefused, Resolved, Stamp, Wait
+from agent_runner.model.catalog import OPENAI_CATALOG_ACCESS
 from agent_runner.model.orders import Order
 from agent_runner.sessions.desired import Desired
 from agent_runner.sessions.records import time_text
@@ -93,8 +97,23 @@ def _base(env: Any, desired: Desired) -> selection.Request:
     )
 
 
-def _served(env: Any, desired: Desired, order: Order) -> selection.Choice:
-    """The model of the session on the ordered access; `Refused` when its catalog does not serve the model."""
+def _codex(env: Any, desired: Desired, order: Order) -> selection.Choice:
+    """The model of a Codex session on its order (ADR-431): only the owner's own API key, on the model the hub sent
+    (`model_id_pref`, the OpenAI default of the hub's catalog) when this device's catalog allows it for the OpenAI
+    route - checked, never chosen; `Refused` otherwise."""
+    if order.kind != "api_key" or order.source != orders.OWN:
+        raise Refused(orders.ORDER_INVALID)
+    model = desired.model_id_pref
+    if model is None or model not in env.catalog.policy(OPENAI_CATALOG_ACCESS).allowed:
+        raise Refused(orders.MODEL_NOT_SERVED)
+    return selection.Choice(access="api_key", model_id=model)
+
+
+def _served(env: Any, desired: Desired, order: Order, *, codex: bool = False) -> selection.Choice:
+    """The model of the session on the ordered access; `Refused` when its catalog does not serve the model. `codex`:
+    the session runs Codex (`_codex`)."""
+    if codex:
+        return _codex(env, desired, order)
     step = "subscription" if order.label == orders.OPERATOR else str(order.kind)
     base = _base(env, desired)
     if order.kind == "platform":
@@ -111,18 +130,22 @@ def model_of(env: Any, desired: Desired, order: Order) -> selection.Choice:
     """The access kind and model `provide` gives the session on the ordered access (`_served`), without opening,
     binding or provisioning anything: for a caller that must know the model before it provisions
     (`model.gateways._other_kind`). `Refused` when the catalog of the ordered access does not serve the model."""
-    return _served(env, desired, order)
+    return _served(env, desired, order, codex=desired.agent_kind == access.CODEX_AGENT)
 
 
-async def _own(env: Any, desired: Desired, order: Order, choice: selection.Choice) -> Resolved:
+async def _own(env: Any, desired: Desired, order: Order, choice: selection.Choice, *, codex: bool = False) -> Resolved:
     kind = str(order.kind)
-    status = await access.owner_status(env, desired.owner_id, provision.CREDENTIAL_KINDS[kind])
+    credential = provision.OPENAI_API_KEY if codex else provision.CREDENTIAL_KINDS[kind]
+    status = await access.owner_status(env, desired.owner_id, credential)
     if isinstance(status, str):
         raise Refused(orders.ABSENT if status == access.MISSING else orders.UNREADABLE)
     secret, version = status
-    body = provision.owner_credential(
-        kind=kind, secret=secret, upstream=access.upstream_anthropic(env.context), catalog=env.catalog
-    )
+    if codex:
+        body = provision.openai_credential(secret=secret, catalog=env.catalog, model_id=str(choice.model_id))
+    else:
+        body = provision.owner_credential(
+            kind=kind, secret=secret, upstream=access.upstream_anthropic(env.context), catalog=env.catalog
+        )
     key = limits.own_key(desired.owner_id) if kind == "subscription" else None
     stamp = Stamp(access=kind, owner_id=desired.owner_id, version=version)
     return Resolved(choice=choice, credential=body, stamp=stamp, label=kind, key=key)
@@ -204,11 +227,15 @@ async def provide(env: Any, desired: Desired, order: Order, *, start: bool = Tru
     renewal of a running session, whose gateway refuses requests over the budget itself."""
     if order.kind is None or (order.label == orders.OPERATOR and env.context is None):
         raise Refused(orders.ORDER_INVALID)
-    choice = _served(env, desired, order)
+    codex = access.route_of(await access.task_agent(env, desired), desired.agent_kind)
+    if codex is None:
+        # the hub's `agent_kind` and the task's signed origin name different runtimes (ADR-431)
+        raise Refused(orders.ORDER_INVALID)
+    choice = _served(env, desired, order, codex=codex)
     if order.kind == "platform":
         return await _platform(env, desired, choice, start=start)
     if order.source == orders.OWN:
-        return await _own(env, desired, order, choice)
+        return await _own(env, desired, order, choice, codex=codex)
     name, token, identity = await entry(env, desired, order)
     return await access.on_entry(env, desired, _base(env, desired), name, (token, identity))
 

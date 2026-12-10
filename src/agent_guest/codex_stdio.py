@@ -42,7 +42,9 @@ MAX_LINE = 1024 * 1024
 READ_CHUNK = 64 * 1024
 MAX_MESSAGES = 65536
 MAX_PROMPT = MAX_TEXT
-MAX_PROMPTS = 256
+REMEMBERED_PROMPTS = 256
+"""Outcomes kept for the replay of a repeated prompt ID: a bound of memory, not of the session - the oldest outcome is
+forgotten for a new one, and no prompt is ever refused for the count."""
 MAX_REQUEST_ID = 9007199254740991
 DEFAULT_TIMEOUT = 30.0
 UNSUPPORTED_CODE = -32601
@@ -59,7 +61,6 @@ class FailureCode(StrEnum):
     INVALID_CONFIGURATION = "invalid_configuration"
     INVALID_PROMPT = "invalid_prompt"
     PROMPT_CONFLICT = "prompt_conflict"
-    PROMPT_LIMIT = "prompt_limit"
     NOT_STARTED = "not_started"
     ALREADY_RUNNING = "already_running"
     NO_ACTIVE_TURN = "no_active_turn"
@@ -169,6 +170,7 @@ class CodexStdioSession:
     _opened: OpenResult | None = field(default=None, init=False)
     _active: _ActiveTurn | None = field(default=None, init=False)
     _prompts: dict[str, tuple[str, TurnResult]] = field(default_factory=dict, init=False)
+    _turns: int = field(default=0, init=False)
     _turn_ids: set[str] = field(default_factory=set, init=False)
     _terminal: ProtocolFailure | None = field(default=None, init=False)
     _closed: bool = field(default=False, init=False)
@@ -246,19 +248,19 @@ class CodexStdioSession:
             invalid = self._prompt_failure(prompt_id, text, digest)
             if invalid is not None:
                 result = TurnResult(prompt_id=prompt_id, thread_id=self._thread_id, failure=invalid)
-                if self._rememberable_prompt_id(prompt_id) and len(self._prompts) < MAX_PROMPTS:
-                    self._prompts[prompt_id] = (digest or "", result)
+                if self._rememberable_prompt_id(prompt_id):
+                    self._remember(prompt_id, (digest or "", result))
                 return result
             assert isinstance(text, str)  # established by _prompt_failure
             assert digest is not None  # established by _prompt_failure
             unavailable = self._unavailable()
             if unavailable is not None:
                 result = TurnResult(prompt_id=prompt_id, thread_id=self._thread_id, failure=unavailable)
-                self._prompts[prompt_id] = (digest, result)
+                self._remember(prompt_id, (digest, result))
                 return result
             if self._thread_id is None:
                 result = TurnResult(prompt_id=prompt_id, failure=ProtocolFailure(FailureCode.NOT_STARTED))
-                self._prompts[prompt_id] = (digest, result)
+                self._remember(prompt_id, (digest, result))
                 return result
             if self._active is not None:
                 return TurnResult(
@@ -266,10 +268,11 @@ class CodexStdioSession:
                     thread_id=self._thread_id,
                     failure=ProtocolFailure(FailureCode.ALREADY_RUNNING),
                 )
-            active = _ActiveTurn(self._thread_id, prompt_id, len(self._prompts) + 1)
+            self._turns += 1
+            active = _ActiveTurn(self._thread_id, prompt_id, self._turns)
             self._active = active
             placeholder = TurnResult(prompt_id=prompt_id, thread_id=self._thread_id)
-            self._prompts[prompt_id] = (digest, placeholder)
+            self._remember(prompt_id, (digest, placeholder))
         if not self._call_lock.acquire(blocking=False):
             return self._finish_turn(active, ProtocolFailure(FailureCode.ALREADY_RUNNING))
         try:
@@ -642,9 +645,17 @@ class CodexStdioSession:
     def _prompt_failure(self, prompt_id: object, text: object, digest: str | None) -> ProtocolFailure | None:
         if not self._rememberable_prompt_id(prompt_id) or not isinstance(text, str) or digest is None:
             return ProtocolFailure(FailureCode.INVALID_PROMPT)
-        if len(self._prompts) >= MAX_PROMPTS:
-            return ProtocolFailure(FailureCode.PROMPT_LIMIT)
         return None
+
+    def _remember(self, prompt_id: str, entry: tuple[str, TurnResult]) -> None:
+        """Keep the outcome of `prompt_id` for its replay; at `REMEMBERED_PROMPTS` the oldest other outcome is forgotten
+        first (never the running turn's)."""
+        if prompt_id not in self._prompts and len(self._prompts) >= REMEMBERED_PROMPTS:
+            running = None if self._active is None else self._active.prompt_id
+            oldest = next((key for key in self._prompts if key != running), None)
+            if oldest is not None:
+                del self._prompts[oldest]
+        self._prompts[prompt_id] = entry
 
     @staticmethod
     def _prompt_digest(text: object) -> str | None:

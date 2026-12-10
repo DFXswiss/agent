@@ -64,8 +64,9 @@ BUDGET = "budget_exceeded"
 DEFAULT_UPSTREAM_ANTHROPIC = "https://api.anthropic.com"
 ATTRIBUTE = "model_provisions"
 OPERATOR = "operator"
-CODEX_AGENT = "codex-app-server"
 """The access label of a subscription of the organization (reported as the access kind `subscription`)."""
+CODEX_AGENT = "codex-app-server"
+"""The `agent_kind` of a Codex session (ADR-431)."""
 CLAUDE, OPENROUTER = "claude", "openrouter"
 FAMILY_OF = {"subscription": CLAUDE, "api_key": CLAUDE, OPERATOR: CLAUDE, "platform": OPENROUTER}
 """The provider family of each label and access kind (ADR-791): the owner's subscription and API key and the
@@ -323,29 +324,34 @@ def dfx_key(env: Any) -> str | None:
 
 
 async def task_agent(env: Any, desired: Desired) -> str:
-    """The runtime selected in the starter-signed metadata; Codex never trusts the hub field alone."""
+    """The runtime the task's origin `task.meta` names (`profiles.task_agent_kind`), with the verified org log deciding
+    whose rights its author uses (`OrgState.acting`: the owner's own agent acts for the owner). The hub's
+    `agent_kind` alone never selects Codex (`route_of`); this device fetches nothing and tries nothing again for it:
+    an origin that has not arrived yet refuses the order, and the hub orders again (`model.ordered`)."""
     if env.context is None:
         return profiles.ROUTE_MISSING
+    log = env.book.log(desired.org_id)  # the session environment's verified book; it builds and replaces nothing
+    acting = (lambda principal: principal) if log is None else log.state.acting
+    async with env.transaction() as conn:
+        return await profiles.task_agent_kind(
+            conn,
+            env.storage_key,
+            org_id=desired.org_id,
+            wg_id=desired.wg_id,
+            task_id=desired.task_id,
+            owner_id=desired.owner_id,
+            acting=acting,
+        )
 
-    async def read() -> str:
-        async with env.transaction() as conn:
-            return await profiles.task_agent_kind(
-                conn,
-                env.storage_key,
-                org_id=desired.org_id,
-                wg_id=desired.wg_id,
-                task_id=desired.task_id,
-                owner_id=desired.owner_id,
-            )
 
-    found = await read()
-    if found == profiles.ROUTE_MISSING and desired.agent_kind == CODEX_AGENT:
-        try:
-            await env.refresh_profiles()
-        except Exception:
-            return profiles.ROUTE_INVALID
-        found = await read()
-    return found
+def route_of(selected: str, desired: str) -> bool | None:
+    """Whether a session runs Codex: True when the hub's `agent_kind` (`desired`) and the task's origin (`selected`,
+    `task_agent`) both name it, False for a Claude Code session whose origin names no Codex - also a missing or
+    unreadable origin, so a Claude Code task never fails on its route -, None for a mismatch (the hub names Codex and
+    the origin does not, or the other way round)."""
+    if desired == CODEX_AGENT:
+        return True if selected == CODEX_AGENT else None
+    return None if selected == CODEX_AGENT else False
 
 
 def serves(env: Any, desired: Desired, step: str) -> bool:

@@ -138,7 +138,18 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-from agent_guest import codex_runtime, contexts, fscrypt, harness, journalseal, profiles, registry, skills, tmux, toolsready
+from agent_guest import (
+    codex_runtime,
+    contexts,
+    fscrypt,
+    harness,
+    journalseal,
+    profiles,
+    registry,
+    skills,
+    tmux,
+    toolsready,
+)
 from agent_guest.clock import iso_ms
 from agent_guest.codex_stdio import CodexStdioSession, FailureCode, ThreadConfig
 from agent_guest.control import ControlContext
@@ -668,18 +679,7 @@ class SessionManager:
             undo.append(partial(self._drop_folder, session_id, base))
             os.chmod(base, BASE_MODE)
             folder_key = self._encrypt(session_id, base, data)
-            runtime = "home/.claude" if start.agent == "claude" else unit.CODEX_STATE_DIR
-            for sub in ("work", "home", runtime):
-                os.mkdir(f"{base}/{sub}", 0o700)
-            owned = [f"{base}/work", f"{base}/home"]
-            self._seed_runtime(base, start.agent, owned)
-            for path in owned:
-                self.system.chown(path, uid)
-            if staged is not None:
-                contexts.restore(staged, base, lambda parent, name: self.system.chown(name, uid, dir_fd=parent))
-            if start.agent == "claude":
-                forget_logins(base)
-                skills.install(base, data["harness"].get("skills"), lambda path: self.system.chown(path, uid))
+            self._layout(base, uid, start, data, staged)
             harness.write(self.paths.harness_file(session_id), text)
             undo.append(lambda: Path(self.paths.harness_file(session_id)).unlink(missing_ok=True))
             keys = notice_keys(
@@ -719,6 +719,25 @@ class SessionManager:
             created_at=iso_ms(now),
         )
         self._ready(session, start)
+
+    def _layout(
+        self, base: str, uid: int, start: _Start, data: Mapping[str, Any], staged: contexts.Staged | None
+    ) -> None:
+        """The directories of a new session in its base, owned by its account: `work/`, `home/` and the runtime's own
+        (`home/.claude` for Claude Code, the Codex state directory; `_seed_runtime`), the restored workspace, and for
+        Claude Code the forgotten logins and the organization's skills."""
+        runtime = "home/.claude" if start.agent == "claude" else unit.CODEX_STATE_DIR
+        for sub in ("work", "home", runtime):
+            os.mkdir(f"{base}/{sub}", 0o700)
+        owned = [f"{base}/work", f"{base}/home"]
+        self._seed_runtime(base, start.agent, owned)
+        for path in owned:
+            self.system.chown(path, uid)
+        if staged is not None:
+            contexts.restore(staged, base, lambda parent, name: self.system.chown(name, uid, dir_fd=parent))
+        if start.agent == "claude":
+            forget_logins(base)
+            skills.install(base, data["harness"].get("skills"), lambda path: self.system.chown(path, uid))
 
     @staticmethod
     def _seed_runtime(base: str, agent: AgentRuntime, owned: list[str]) -> None:

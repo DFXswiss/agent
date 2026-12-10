@@ -9,6 +9,7 @@ import json
 import logging
 import secrets
 import threading
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -1021,3 +1022,42 @@ def test_without_a_bound_configuration_no_decision_is_made(keys: Keys, caplog: p
             "subscription", SHARED, pooled
         )
     settings.unbind()
+
+
+GPT = "gpt-codex-test"
+
+
+def _codex_catalog(keys: Keys, *, enabled: bool = True) -> Any:
+    """The test catalog with an enabled OpenAI route (`access.openai_api_key`, ADR-431)."""
+    base = keys.hub.config.model_catalog
+    document = json.loads(json.dumps(CATALOG))
+    allowed = (GPT,) if enabled else ()
+    document["access"]["openai_api_key"] = {"default": GPT if enabled else None, "allowed": list(allowed)}
+    return replace(base, allowed={**base.allowed, "openai_api_key": allowed}, document=document)
+
+
+def _decide_codex(keys: Keys, session: str, catalog: Any) -> Order | None:
+    _obeys(keys, session, True)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        return access.decide(
+            connection, session, T0, trigger=access.START, catalog=catalog, root_key=keys.hub.config.platform_root_key
+        )
+
+
+def test_a_codex_session_runs_only_on_the_owners_openai_key(keys: Keys) -> None:
+    """ADR-431: the one access of a Codex session is the owner's own `openai_api_key` as the kind `api_key` - never
+    the owner's Claude records, a subscription of the organization or DFX access -, only while the catalog has an
+    enabled OpenAI route; a record the device cannot open is tried again later; the session binds no family."""
+    writer = keys.bill.scene.writer.id
+    session = _session(keys, agent_kind="codex-app-server")
+    _record(keys, writer, "anthropic_api_key")
+    _record(keys, writer, "claude_subscription")
+    assert _decide_codex(keys, session, _codex_catalog(keys)) == Order(reason=access.UNAVAILABLE)
+    _record(keys, writer, "openai_api_key")
+    assert _decide_codex(keys, session, _codex_catalog(keys, enabled=False)) == Order(reason=access.UNAVAILABLE)
+    assert _decide_codex(keys, session, _codex_catalog(keys)) == Order("api_key", "own")
+    assert keys.rows("SELECT bound_family FROM hub.session WHERE id = %s", session) == [(None,)]
+    keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", writer)
+    assert _decide_codex(keys, session, _codex_catalog(keys)) == Order(
+        wait_until=T0 + access.RECHECK, reason=access.UNAVAILABLE
+    )

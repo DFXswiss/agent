@@ -110,7 +110,7 @@ from agent_runner.model import access, hosted, operator, ordered, orders, pauses
 from agent_runner.model.access import Stamp, provisions
 from agent_runner.orgs.db import session as store_session
 from agent_runner.prompts.resume import child_model, desired_of
-from agent_runner.sessions import profiles, records
+from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail
 from agent_runner.sessions.records import LocalSession
@@ -359,8 +359,7 @@ async def owner_target(env: SessionEnv, session: LocalSession) -> tuple[Stamp, d
     """`target` of a session on the owner's own `subscription` or `api_key` credential."""
     kind, owner = session.model_access, session.owner_id or ""
     desired = desired_of(env, session)
-    selected = await access.task_agent(env, desired)
-    codex = _codex_route(selected, desired.agent_kind)
+    codex = access.route_of(await access.task_agent(env, desired), desired.agent_kind)
     if codex is None:
         return None
     credential_kind = provision.OPENAI_API_KEY if codex else provision.CREDENTIAL_KINDS[str(kind)]
@@ -392,15 +391,6 @@ def _owner_body(env: SessionEnv, session: LocalSession, kind: str, secret: str, 
             return None
     upstream = access.upstream_anthropic(env.context)
     return provision.owner_credential(kind=kind, secret=secret, upstream=upstream, catalog=env.catalog)
-
-
-def _codex_route(selected: str, desired: str) -> bool | None:
-    """Codex for a valid explicit Codex route, Claude for an ordinary route, None for a mismatch."""
-    if selected == profiles.ROUTE_INVALID or (selected == profiles.ROUTE_MISSING and desired == access.CODEX_AGENT):
-        return None
-    if selected not in {profiles.ROUTE_MISSING, desired}:
-        return None
-    return selected == access.CODEX_AGENT
 
 
 async def bound_target(
@@ -500,23 +490,21 @@ async def withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
 async def _withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
     kind = str(session.model_access)
     desired = desired_of(env, session)
-    selected = await access.task_agent(env, desired)
-    codex = _codex_route(selected, desired.agent_kind)
-    if codex is not None:
-        upstream = (
-            provision.OPENAI_UPSTREAM
-            if codex
-            else env.upstream_openrouter
-            if kind == "platform"
-            else access.upstream_anthropic(env.context)
-        )
-        await put(
-            env,
-            session,
-            provision.withdrawn_credential(
-                kind=kind, upstream=upstream, wire_api="openai_responses" if codex else None
-            ),
-        )
+    route = access.route_of(await access.task_agent(env, desired), desired.agent_kind)
+    # the withdrawal always replaces what the gateway holds, also for a route that no longer reads: then on the wire
+    # the hub's `agent_kind` names, which is the one the session was provisioned on
+    codex = desired.agent_kind == access.CODEX_AGENT if route is None else route
+    if codex:
+        upstream = provision.OPENAI_UPSTREAM
+    elif kind == "platform":
+        upstream = env.upstream_openrouter
+    else:
+        upstream = access.upstream_anthropic(env.context)
+    await put(
+        env,
+        session,
+        provision.withdrawn_credential(kind=kind, upstream=upstream, wire_api="openai_responses" if codex else None),
+    )
     provisions(env.context).stamps.pop(session.id, None)
     if await _paused(env, session):
         _line(env, f"access_withdrawn session_id={session.id} access={kind} cause={cause} paused=true")
@@ -675,8 +663,7 @@ async def on_purge(context: Any, owner: str, credential_kind: str) -> None:
         if session.owner_id != owner or session.model_access != kind:
             continue
         desired = desired_of(service.env, session)
-        selected = await access.task_agent(service.env, desired)
-        codex = _codex_route(selected, desired.agent_kind)
+        codex = access.route_of(await access.task_agent(service.env, desired), desired.agent_kind)
         if codex is None:
             await withdraw(service.env, session, "route_invalid")
             continue

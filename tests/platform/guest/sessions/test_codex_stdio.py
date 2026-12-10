@@ -229,6 +229,37 @@ def test_prompt_replay_and_conflict_never_dispatch_a_second_turn() -> None:
     assert calls == ["ok"]
 
 
+def test_a_long_session_forgets_the_oldest_replay_and_never_refuses_a_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    """More prompts than `REMEMBERED_PROMPTS` all run: the oldest outcome is forgotten for a new one, never the
+    running turn's, and the newest still replays."""
+    monkeypatch.setattr(codex, "REMEMBERED_PROMPTS", 2)
+    turns = ("turn-a", "turn-b", "turn-c")
+    transport = FakeTransport(
+        [
+            *opening(),
+            *[
+                item
+                for index, turn in enumerate(turns)
+                for item in (
+                    response(3 + index, {"turn": {"id": turn}}),
+                    delta(THREAD, turn, turn),
+                    completed(THREAD, turn),
+                )
+            ],
+        ]
+    )
+    session = opened(transport)
+    results = [session.turn(f"p-{index}", f"text {index}") for index in range(3)]
+    assert [code(result.failure) for result in results] == [None, None, None]
+    assert list(session._prompts) == ["p-1", "p-2"]
+    assert session.turn("p-2", "text 2").replayed
+    # with no room at all the running turn's own placeholder is the only outcome kept
+    monkeypatch.setattr(codex, "REMEMBERED_PROMPTS", 0)
+    session._prompts.clear()
+    session._remember("p-9", ("digest", results[0]))
+    assert list(session._prompts) == ["p-9"]
+
+
 def test_interrupt_is_sent_once_and_an_interrupted_turn_does_not_close_the_thread() -> None:
     transport = FakeTransport([*opening(), response(3, {"turn": {"id": TURN_1}})], blocking=True)
     session = opened(transport)
@@ -473,7 +504,7 @@ def test_invalid_prompts_are_refused_before_dispatch(prompt_id: Any, text: Any) 
     assert len(transport.writes) == before
 
 
-def test_prompt_limit_not_started_closed_busy_and_starting_states_are_typed(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_not_started_closed_busy_and_starting_states_are_typed(monkeypatch: pytest.MonkeyPatch) -> None:
     not_started = CodexStdioSession(FakeTransport(), CONFIG)
     assert code(not_started.turn("p-1", "text").failure) == FailureCode.NOT_STARTED
     never_started = CodexStdioSession(FakeTransport(), CONFIG)
@@ -482,10 +513,6 @@ def test_prompt_limit_not_started_closed_busy_and_starting_states_are_typed(monk
 
     transport = FakeTransport(opening())
     session = opened(transport)
-    monkeypatch.setattr(codex, "MAX_PROMPTS", 0)
-    assert code(session.turn("p-2", "text").failure) == FailureCode.PROMPT_LIMIT
-    monkeypatch.setattr(codex, "MAX_PROMPTS", 256)
-
     session._active = codex._ActiveTurn(THREAD, "other", 1)
     assert code(session.turn("p-3", "text").failure) == FailureCode.ALREADY_RUNNING
     session._active = None

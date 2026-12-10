@@ -792,6 +792,8 @@ covers that.
 | `src/agent_guest/capacity.py` | GU-14 |
 | `src/agent_guest/catalog.py` | GU-09, GU-10 |
 | `src/agent_guest/clock.py` | none - time and IDs |
+| `src/agent_guest/codex_runtime.py` | none - reads the attested Codex runtime of the build manifest and starts that pinned program |
+| `src/agent_guest/codex_stdio.py` | none - the Codex app-server protocol over stdio |
 | `src/agent_guest/config.py` | GU-16, GU-26, GU-29 |
 | `src/agent_guest/contexts.py` | GU-21, GU-27, GU-35 |
 | `src/agent_guest/contract_version.py` | none - version from files |
