@@ -2,9 +2,9 @@
 (SUB-SUMMARY, ADR-091 sections 3b-3d; the page shows the same answer, `web/src/core/subscriptions/summary.ts`).
 
 Nothing here computes a figure: every number comes from `GET /v1/me/subscriptions/summary` as it is (2026-12-04: "Ich
-erwarte nicht von dir, dass du das berechnest. Ich erwarte von dir, dass du das nachguckst."). The tool only brings
-what the hub cannot know, as the page does (`query`): the records of `subscriptions list` that do not verify (`skip`)
-and per record with a name the key of its name (`names`: the first 16 hex digits of the SHA-256 of the name in lower
+erwarte nicht von dir, dass du das berechnest. Ich erwarte von dir, dass du das nachguckst."), and depends only on the
+database (2026-12-10: the hub decides itself which records verify). The tool only brings, as the page does (`query`),
+per record with a name the key of its name (`names`: the first 16 hex digits of the SHA-256 of the name in lower
 case; the primary record by its own sealed name), so the hub recognises a token file named like a record - only for
 the holder of the platform role `operator` with an organization the platform log grants (`token_files`): nobody else
 has token files, and the hub would learn a guessable name for nothing. Names, the order by name and the texts are the
@@ -86,16 +86,15 @@ def _record_name(entry: dict[str, Any]) -> str | None:
 
 
 def query(entries: list[dict[str, Any]], *, names: bool) -> dict[str, str]:
-    """What only the owner knows, from the entries of `subscriptions list` (module docstring); the keys of the names
-    only with `names` (`token_files`)."""
-    skip = [entry["id"] for entry in entries if entry.get("status") == "unverifiable"]
+    """The keys of the sealed names from the entries of `subscriptions list` (module docstring), only with `names`
+    (`token_files`); never what the tool could open: the hub decides itself which records verify (owner rule
+    2026-12-10)."""
     keys = [
         f"{entry['id']}:{name_key(name)}"
         for entry in entries
         if names and entry.get("status") != "unverifiable" and (name := _record_name(entry)) is not None
     ]
-    found = {"skip": ",".join(skip), "names": ",".join(keys)}
-    return {key: value for key, value in found.items() if value}
+    return {"names": ",".join(keys)} if keys else {}
 
 
 def token_files(account: Account) -> bool:

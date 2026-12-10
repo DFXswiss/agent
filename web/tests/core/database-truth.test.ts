@@ -1,0 +1,87 @@
+// U-WEB-database-truth (owner rule 2026-12-10, CONTRIBUTING.md "The frontend shows what the database holds"): "Das
+// Frontend zeigt an, was in der Datenbank steht. Punkt. Nichts anderes." A guard against the forms a violation took:
+//
+// - a module-level `Map`, `WeakMap`, `Set` or `WeakSet` that starts empty, in a module of `src/core` that reads the hub
+//   (`.request(`), can keep a hub answer across loads (the "kept answers" of "My subscriptions"). Every such map must be
+//   named below with why it is no copy of a hub answer shown later (request sharing within one load, a throttle, a memo
+//   of immutable verified state, a write guard). A new one fails here until a review accepts it with its reason - or,
+//   better, it is removed. A cache in a module that does not call the hub itself is a matter of the review;
+// - the query of the figures of "My subscriptions" carries no verdict of the browser (`skip`, `unloaded`);
+// - the page never reuses a record answer by its listed version (`keptAnswers`, `recordAnswer` with a kept map).
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const ROOT = join(import.meta.dirname, '../../src');
+
+/** Every TypeScript file below `dir`. */
+function files(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return files(path);
+    return /\.tsx?$/.test(name) ? [path] : [];
+  });
+}
+
+/**
+ * The module-level maps of modules that read the hub that are no copy of a hub answer shown later, each with its
+ * reason (`<file>:<name>`). Judged in the review of PR 898 (2026-12-10).
+ */
+const ACCEPTED: Readonly<Record<string, string>> = {
+  'core/tasks/send.ts:retries': 'a write retry guard per store generation; holds no answer that is shown',
+  'core/tasks/org-events.ts:loads': 'shares one running read per scope within one store generation',
+  'core/tasks/org-events.ts:byScope': 'a memo keyed by the immutable verified events object of a scope',
+  'core/tasks/list.ts:rowsCache': 'a memo keyed by the immutable list and rows objects of the store',
+  'core/tasks/list.ts:titleQueues': 'a queue of title reads per store; their results go into the store',
+  'core/store/slices/monitoring.ts:reads': 'the sequence of the newest read per key: only the newest read applies',
+  'core/store/slices/monitoring.ts:loading': 'shares one running read per key',
+  'core/jobs/self-wraps.ts:queues': 'a work queue of self-wraps per store; holds no answer',
+  'core/jobs/log-verify.ts:platformLocks': 'serialises the verification of the platform log per store',
+  'core/net/old-pages.ts:heads': 'compatibility with an older hub: the page heads of one paging',
+  'core/net/pages.ts:unsupported': 'compatibility with an older hub: marks a client whose hub pages no list',
+  'core/org/pages.ts:unpaged': 'compatibility with an older hub: marks a client whose hub pages no org list',
+  'core/whiteboards/actions.ts:unpaged': 'compatibility with an older hub: marks a client whose hub pages no board',
+  'core/credentials/rotation.ts:handledSets': 'which key sets a rotation handled in this store generation',
+  'core/agents/naming.ts:previousNames': 'keeps the identity of an index of decrypted names between renders',
+  'core/agents/naming.ts:pulled': 'shares one running read of an agent log per store generation',
+  'core/operations/load.ts:shared': 'shares one running read per operation',
+  'core/account/own-name.ts:attempted': 'a write-attempt guard: writes the own name once per session',
+  'core/attention/load.ts:throttles': 'throttles re-reads of the counters to one per second',
+  'core/attention/load.ts:tasks': 'shares one running read of a task row',
+  'core/community/engine.ts:engines': 'the community engine of a store; it reads the hub itself',
+  'core/org/orgname.ts:attempted': 'a write-attempt guard: writes an organization name once per session',
+  'core/support/area.ts:verifiedWith': 'a memo keyed by an immutable verified event entry',
+  'core/support/area.ts:infos': 'a memo keyed by the immutable verified events object of a scope',
+  'core/requests/bodies.ts:registered': 'the checks of the request kinds, registered at start; no hub data',
+};
+
+/** A module-level `Map`, `WeakMap`, `Set` or `WeakSet` that starts empty and may be written (the form of a cache),
+ *  also with a type annotation and type arguments; a constant filled from a literal or typed `Readonly…` is none. */
+const MAP_RE =
+  /^(?:export )?(?:const|let) (\w+)(\s*:[^=\n]+)?\s*=\s*new (?:Weak)?(?:Map|Set)\b(?:<[^()\n]*>)?\(\s*\)/gm;
+
+describe('the frontend shows what the database holds', () => {
+  it('keeps no hub answer in a module-level map of a module that reads the hub, beyond the accepted ones', () => {
+    const found: string[] = [];
+    for (const path of files(join(ROOT, 'core'))) {
+      const text = readFileSync(path, 'utf8');
+      if (!text.includes('.request(')) continue;
+      for (const match of text.matchAll(MAP_RE)) {
+        if (match[2]?.includes('Readonly') === true) continue;
+        found.push(`${relative(ROOT, path)}:${match[1]!}`);
+      }
+    }
+    const unaccepted = found.filter((name) => ACCEPTED[name] === undefined);
+    expect(unaccepted, 'a new module-level map in a module that reads the hub: see CONTRIBUTING.md').toEqual([]);
+    // an accepted entry that is gone is taken out of the list, so the list stays what the code holds
+    expect(Object.keys(ACCEPTED).filter((name) => !found.includes(name))).toEqual([]);
+  });
+
+  it('sends no verdict of the browser to the figures of "My subscriptions" and reuses no record answer', () => {
+    const summary = readFileSync(join(ROOT, 'core/subscriptions/summary.ts'), 'utf8');
+    expect(summary).not.toMatch(/query\.set\(\s*'(skip|unloaded)'/);
+    expect(summary).not.toMatch(/add\(\s*'(skip|unloaded)'/);
+    const subscriptions = readFileSync(join(ROOT, 'core/subscriptions/subscriptions.ts'), 'utf8');
+    expect(subscriptions).not.toMatch(/keptAnswers|listedVersions/);
+  });
+});

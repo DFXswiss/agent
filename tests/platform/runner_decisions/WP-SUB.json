@@ -1,19 +1,14 @@
 {
-  "ceiling": 11,
+  "ceiling": 6,
   "names": {
     "agent_runner.model.access": {
-      "Walk.earliest": "MQ-33",
-      "_select": "MQ-21",
-      "decide": "MQ-21"
+      "_select": "MQ-21"
     },
     "agent_runner.model.fallback": {
       "TICK_S": "MQ-34"
     },
-    "agent_runner.model.operator": {
-      "LIVE_SHARE": "MQ-25",
-      "Pool.choose": "MQ-25",
-      "START_SHARE": "MQ-25",
-      "pick": "MQ-25"
+    "agent_runner.model.ordered": {
+      "NEXT_S": "MQ-33"
     },
     "agent_runner.model.reconcile": {
       "fallback_step": "MQ-34"

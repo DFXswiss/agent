@@ -71,6 +71,13 @@ a subscription login (`agent_hub.requests.purposes.can`).
 of `GET /v1/device/state` and reports `session.prompt_withdrawn`. The hub refuses to request a withdrawal from a device
 that has not announced it (`409 peer_outdated`).
 
+`model.access_order` (KONZEPT E-73, ADR-818 sections 5 and 7): the runner carries out the access order of a session
+(`sessions[].access` of `GET /v1/device/state`, `child_access` of the registration answer of `subagent.request`) and
+chooses no model access itself. The hub records an order as applied - a placement that counts for the next choice -
+only for a device that announced it, decides again for the live sessions of a device that announces it for the first
+time (`agent_hub.models.access.adopt`), and answers `child_access` only to such a device (the parser of an older
+runner refuses unknown fields of that answer).
+
 `ci.checks` (ADR-631 section 8): the device has a CI area that runs checks (`ci/area.json` with a spool). The hub hands
 a CI check of a device short of room only to such a device (`agent_hub.handover.target`).
 
@@ -119,11 +126,13 @@ TASK_MODEL = "task.model"
 """The runner runs a task's model as a required model (`model_required`, ADR-641 section 2)."""
 TELEGRAM = "telegram"
 """The runner has the Telegram bridge and handles `telegram.link` (ADR-706)."""
+MODEL_ACCESS_ORDER = "model.access_order"
+"""The runner obeys the access order of a session and chooses no model access itself (ADR-818 section 5)."""
 MAX_FEATURES = 32
-"""Room for every token a runner announces (at most 26 since `log.agents_alongside`, `task.model`, a CI area and
-`telegram`, ADR-432, ADR-641, ADR-631 and ADR-706: the 22 of `agent_runner.sync.ws.FEATURES`, the three GitHub ways and
-`ci.checks`) and some more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test
-keeps the runner's full announcement whole."""
+"""Room for every token a runner announces (at most 27 since `telegram`, ADR-706, and `model.access_order`, ADR-818,
+after a CI area, ADR-631: the 23 of `agent_runner.sync.ws.FEATURES`, the three GitHub ways and `ci.checks`) and some
+more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's full
+announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
@@ -150,3 +159,9 @@ def outdated_devices(connection: Connection, devices: Iterable[str], feature: st
         "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND NOT (%s = ANY(features))", (wanted, feature)
     ).fetchall()
     return sorted(str(row[0]) for row in rows)
+
+
+def announced(connection: Connection, device_id: object, feature: str) -> bool:
+    """The device announced `feature` on its last connection."""
+    row = connection.execute("SELECT %s = ANY(features) FROM hub.device WHERE id = %s", (feature, device_id)).fetchone()
+    return row is not None and bool(row[0])

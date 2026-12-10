@@ -117,7 +117,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - `src/agent_runner/requests/service.py` | SE-42, SE-62, SE-64
 - `src/agent_runner/requests/tasks.py` | none - task wiring only
 - `src/agent_runner/terminal/__init__.py` | none - docstring only
-- `src/agent_runner/terminal/attached.py` | SE-27, SE-33
+- `src/agent_runner/terminal/attached.py` | AR-05, SE-27, SE-33
 - `src/agent_runner/terminal/requests.py` | SE-14, SE-39
 
 ## Items

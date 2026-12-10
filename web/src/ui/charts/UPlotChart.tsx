@@ -11,13 +11,14 @@
 // preview's `span` when it has one ("now" in its middle, set again with the points). Every tick of the time axis gets
 // the room of its label (`tickSpace`), so labels never overlap; the value axis is as wide as its widest label
 // (`yAxisSize`), so its title never covers a label. A bar chart (`ChartProps.bars`, `bars.ts`) draws filled
-// bars from each point on up to the end of the last one, its tooltip names the bar the cursor is in, and it takes the
+// bars from each point on up to the end of the last one, several series stacked (`stacked`; legend and tooltip name
+// each series' own value), its tooltip names the bar the cursor is in, and it takes the
 // focus: the arrow keys, Page Up and Page Down (a day), Home and End choose a bar, whose tooltip shows and is read out
 // (a live region); a click that focuses it leaves the cursor to the mouse.
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef } from 'react';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
-import { barIndex, barKey, barRange } from './bars';
+import { barIndex, barKey, barRange, stacked } from './bars';
 import { fitting, pointTime, splitAt, stepIndex, topPoints } from './preview';
 import { colorOf, type ChartProps, NOW_STROKE, PREVIEW_FILL, PREVIEW_TEXT } from './types';
 
@@ -160,6 +161,10 @@ export const xRange = (preview: ChartProps['preview'], min: number, max: number,
   return bars === undefined ? [min, max] : barRange(min, max, bars);
 };
 
+/** The value of the series at `position` at the point `index` of `props` (null: none, or no point). */
+export const barValue = (props: ChartProps, position: number, index: number | null): number | null =>
+  index === null ? null : (props.data.series[position]?.values[index] ?? null);
+
 /** A series of a bar chart: filled bars from each point on (`ChartProps.bars`), in the colour of its position. */
 const barSeries = (label: string, index: number, value: NonNullable<uPlot.Series['value']>): uPlot.Series => ({
   label,
@@ -172,8 +177,9 @@ const barSeries = (label: string, index: number, value: NonNullable<uPlot.Series
 });
 
 /** The series of `props` as uPlot takes them: the times, then per series its values – with a preview its measured and
- *  its foreseen part (`splitAt`). */
-function aligned({ data, preview }: ChartProps): uPlot.AlignedData {
+ *  its foreseen part (`splitAt`), in a bar chart the tops of the stacked bars (`stacked`). */
+export function aligned({ data, preview, bars }: ChartProps): uPlot.AlignedData {
+  if (bars !== undefined) return [data.x, ...stacked(data.series.map((item) => item.values))] as uPlot.AlignedData;
   const series = data.series.flatMap((item) => {
     if (preview === undefined) return [item.values];
     const parts = splitAt(data.x, item.values, preview.from);
@@ -213,6 +219,9 @@ export default function UPlotChart(props: ChartProps) {
       'pointer-events-none absolute z-10 whitespace-pre rounded bg-gray-900 px-2 py-1 text-xs text-white';
     tooltip.dataset.testid = 'monitoring.chart.tooltip';
     const value = (_plot: uPlot, found: number | null) => (found === null ? '–' : latest.current.format(found));
+    // the legend of a bar chart names the value of the series itself, not the top of its stacked bar
+    const own = (_plot: uPlot, _top: number | null, seriesIndex: number, index: number | null) =>
+      value(_plot, barValue(latest.current, seriesIndex - 1, index));
     const options: uPlot.Options = {
       width: Math.max(element.clientWidth, 200),
       height: HEIGHT,
@@ -221,7 +230,7 @@ export default function UPlotChart(props: ChartProps) {
         ...names.flatMap((label, index) => [
           bars === undefined
             ? { label, stroke: colorOf(index), width: 2, spanGaps: false, value }
-            : barSeries(label, index, value),
+            : barSeries(label, index, own),
           // the foreseen part: dashed, as steps (a value holds until the next point), named as the preview
           ...(!ahead
             ? []

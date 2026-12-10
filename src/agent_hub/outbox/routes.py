@@ -7,7 +7,8 @@ runner starts a push at most every 100 ms and sends a late push once more at mos
 may arrive while the first request is processed or after later pushes (the device's stream row serialises them). The
 push runs in one transaction in a worker thread (`agent_hub.outbox.process`); after the commit its frames, hints and
 signals go out through `agent_hub.stream.publish` and `agent_hub.signals`, also in a worker thread (subscribers may do
-I/O). A push that PostgreSQL aborts as a deadlock victim (the global audit lock meets row locks of other writers,
+I/O); then the writes an item left for after the commit run, each in a transaction of its own (`Outcome.follow`). A
+push that PostgreSQL aborts as a deadlock victim (the global audit lock meets row locks of other writers,
 decision HUB-10 25) is run once more.
 """
 
@@ -61,4 +62,7 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
     outcome = await asyncio.to_thread(run)
     await asyncio.to_thread(outcome.flush)
     await publish_rows_async(context, outcome.notices)
+    # what an item left for a transaction of its own (a decision of the model access made again locks task rows,
+    # which nobody may do after the lock of the audit chain the push held)
+    await asyncio.to_thread(outcome.follow, context)
     return outcome.answer()

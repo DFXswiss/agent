@@ -1,4 +1,9 @@
 {
+  "access_order_missing": {
+    "title": "No model access assigned",
+    "body": "The platform did not tell the device which model access this session runs on.",
+    "action": "Send the prompt again. If it happens again, contact support with the error code."
+  },
   "account_code_invalid": {
     "title": "Code not valid",
     "body": "An account code has 12 characters (letters and the digits 2–7).",

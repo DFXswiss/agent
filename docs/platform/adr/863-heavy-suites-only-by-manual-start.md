@@ -7,7 +7,10 @@ Status: Accepted (2026-12-09, corrected by the owner the same day); amends
 [ADR-692](692-pull-request-ci-of-this-repository-after-review-1.md); amended by [ADR-889](889-one-ci-start-rule.md)
 (2026-12-10): the label is `ci`, the light checks (`platform-static`, `platform-pr-check`) run on a pull request only
 while it is not a draft or carries it, leaving draft starts nothing; the label `ci` starts them, `platform-web` is heavy and runs only by hand, and
-the platform CI controller follows the same rule
+the platform CI controller follows the same rule; its start parts are superseded by
+[ADR-902](902-no-ci-before-review-1.md) (2026-12-10): no light check and no signal or guard job starts on a pull request
+before a Review 1 comment names its current head, the gate `ci after review 1` dispatches the light checks, and the
+guard no longer runs once per pull request event
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

@@ -15,7 +15,7 @@ from agent_runner.sync.http import HubRefusal
 
 from ..prompts.kit import CLAUDE_ID, run
 from ..reconcile.rig import Rig
-from ..sessions.kit import TASK, desired, session_id, wire
+from ..sessions.kit import TASK, deciding, desired, session_id, wire
 from .kit import CKit, archive
 from .test_checkpoint import due_now, objects, observe
 from .test_restore import TS, checkpointed, fallback_reasons, forge, start
@@ -26,7 +26,7 @@ def follow_up(ck: CKit, n: int, source: str, ref: str | None = None, ref_session
     item: dict[str, Any] = {**wire(desired(n)), "resume_from": source}
     if ref is not None:
         item["context"] = {"object_id": ref, "session_id": ref_session or source, "created_at": TS, "size": 1}
-    ck.pk.kit.session_env.desired = {"sessions": [item]}
+    ck.pk.kit.session_env.desired = deciding({"sessions": [item]})
 
 
 async def stopped_with_final_checkpoint_due(env: Any) -> tuple[CKit, str, str]:
@@ -184,14 +184,14 @@ def test_a_damaged_cached_copy_is_read_again_from_the_hub(rig: Rig) -> None:
         damaged = bytearray(good)
         damaged[20] ^= 1
         ck.contexts.cache.write_chunk(TASK, object_id, 0, bytes(damaged))
-        ck.pk.kit.session_env.desired = {"sessions": [wire(desired(2))]}
+        ck.pk.kit.session_env.desired = deciding({"sessions": [wire(desired(2))]})
         assert (await start(ck))["restore"]["object_id"] == object_id
         assert any("cache_unusable" in line for line in ck.lines)
         assert ck.contexts.cache.read_chunk(TASK, object_id, 0) == good  # repaired from the hub
         # damaged here and not readable at the hub either: the emergency path, the cached row stays
         ck.contexts.cache.write_chunk(TASK, object_id, 0, bytes(damaged))
         ck.store.refuse["chunk"] = (404, "not_found")
-        ck.pk.kit.session_env.desired = {"sessions": [wire(desired(4))]}
+        ck.pk.kit.session_env.desired = deciding({"sessions": [wire(desired(4))]})
         assert "restore" not in await start(ck, 4)
         assert await fallback_reasons(ck) == ["context_unavailable"]
         assert object_id in [obj.object_id for obj in await objects(ck)]
@@ -206,7 +206,7 @@ def test_a_damaged_cached_copy_is_read_again_from_the_hub(rig: Rig) -> None:
         raw = bytearray(ck.contexts.cache.read_chunk(TASK, sealed.object_id, 0) or b"")
         raw[20] ^= 1
         ck.contexts.cache.write_chunk(TASK, sealed.object_id, 0, bytes(raw))
-        ck.pk.kit.session_env.desired = {"sessions": [wire(desired(3))]}
+        ck.pk.kit.session_env.desired = deciding({"sessions": [wire(desired(3))]})
         assert "restore" not in await start(ck, 3)
         assert await fallback_reasons(ck) == ["context_unavailable", "context_invalid"]
 

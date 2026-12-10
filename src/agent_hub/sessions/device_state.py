@@ -8,18 +8,19 @@
   for the task (`task.model_id`, KONZEPT E-65, ADR-641 section 2), then also `model_required: true` (the session runs
   only on an access whose catalog allows it), else - for a child whose parent runs on another device - the model its
   parent runs on (`hub.session.model_id`, as the parent's device reported it; not required, ADR-631 section 7), else
-  the owner's default model. `binding` `{family, model_id}` once
-  the session is bound (ADR-791: `bound_family`/`bound_model_id`, set by its first transition that reported a model
-  access), else the binding of the session it continues after a device failure or a failed attempt (`failover_of`),
-  else - for a child whose parent runs on another device and whose task has no model - its parent's binding as the
-  parent's own device state lists it (ADR-791 section 2: the parent's own, else that of its `failover_of`), absent while
-  none is bound: the runner then serves the session only from that family and on that model, whatever the preferences
-  say. A local child takes its parent's binding on its parent's device instead
-  (`agent_runner.subagents.controller.inherited`). The hub never sees the parameters of a `subagent.request`: a child
-  whose request named a `model_id` keeps that model as a required model on its device, which drops a listed binding -
-  also one to that very model - as a local child with a model of its own takes none
-  (`agent_runner.prompts.resume.requested`, also after a resume), so the child binds itself to its requested model's
-  family at its first resolution. A main session names
+  the owner's default model. `binding` `{family, model_id}` once the session is bound (ADR-791:
+  `bound_family`/`bound_model_id`, set by the hub with its first order of a model access that a runner carries out,
+  `agent_hub.models.access.bind`, ADR-818 section 11, else by its first transition that reported a model access),
+  else the binding of the session it continues after a device failure or a failed attempt (`failover_of`), else - for
+  a child whose parent runs on another device and for which neither its task nor its request (`requested_model`,
+  ADR-818 section 5) chose a model - its parent's binding as the parent's own device state lists it (ADR-791 section
+  2: the parent's own, else that of its `failover_of`; the hub decides the child's access within the parent's own
+  binding, `agent_hub.models.access.BOUND_FAMILY`, which a parent that requests a child always has), absent while
+  none is bound: the runner then serves the session only from
+  that family and on that model, whatever the preferences say. A local child is bound to its parent's binding by the
+  hub's first order (`agent_hub.models.access.bind`). A child whose request named a `model_id`
+  keeps that model as a required model on its device, which drops a listed binding
+  (`agent_runner.prompts.resume.requested`, also after a resume). A main session names
   - `resume_from`: the task's previous main session when it had ended (`stopped`/`failed`) by the time the new one
     was created, **on any device** (a session still `stopping` is never resumed from); a session a device refused
     for lack of capacity before it ever worked ran no agent and is skipped: the session before it counts (KOR-14);
@@ -50,6 +51,9 @@
   task (ADR-078 section 3, null without a choice); `fallback`, the owner's crossing rules of model access
   (`{own_to_dfx, operator_to_platform}`, defaults false/true without settings), and `model_consent`, the task's
   consent to DFX access (ADR-081 sections 1 and 5, KOR-50);
+- per session, only when the hub decided it: `access`, the access order of the session (KONZEPT E-73, ADR-818 section
+  5; `agent_hub.models.access.orders`): the model access the hub chose for it - `{seq, kind, source, subscription_id |
+  file, wait, cause}` -, which a runner that announced `model.access_order` carries out; an older runner reads past it.
 - per session, only when set: `interrupt_at`, the hub time of the newest interrupt accepted during the current turn of
   a `working` session, while that turn lasts (`agent_hub.sessions.controls`): the runner carries it out even when the
   hint `session.control` was lost. A stop needs no field: the session is listed `stopping`.
@@ -82,6 +86,7 @@ from agent_hub.capacity import marks
 from agent_hub.contexts import start_failures
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
+from agent_hub.models import access
 from agent_hub.operations import remote
 from agent_hub.sessions import controls, prompts
 from agent_hub.sessions.derive import STOPPING
@@ -100,8 +105,9 @@ BINDING_OF = (
     " WHEN ps.bound_family IS NOT NULL THEN ps.bound_family ELSE pf.bound_family"
 )
 """The `CASE` branches of the family of `binding` of a session `s` (module docstring): its own, else that of the
-session it continues (`f`, `failover_of`), else - for a child placed on another device than its parent whose task has
-no model (`ps`) - its parent's own, else that of the session its parent continues (`pf`); NULL while none is bound."""
+session it continues (`f`, `failover_of`), else - for a child placed on another device than its parent for which
+neither its task nor its request chose a model (`ps`) - its parent's own, else that of the session its parent
+continues (`pf`); NULL while none is bound."""
 BINDING_MODEL_OF = (
     "WHEN s.bound_family IS NOT NULL THEN s.bound_model_id WHEN f.bound_family IS NOT NULL THEN f.bound_model_id"
     " WHEN ps.bound_family IS NOT NULL THEN ps.bound_model_id ELSE pf.bound_model_id"
@@ -129,6 +135,14 @@ def _interrupts(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
     for item in sessions:
         if item["session_id"] in found:
             item["interrupt_at"] = format_time(found[item["session_id"]])
+
+
+def _orders(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
+    """`access` of each session the hub decided the model access of (module docstring)."""
+    found = access.orders(request.connection, [item["session_id"] for item in sessions])
+    for item in sessions:
+        if item["session_id"] in found:
+            item["access"] = found[item["session_id"]]
 
 
 def _placed(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
@@ -222,7 +236,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
         " LEFT JOIN hub.session f ON f.id = s.failover_of"
         " LEFT JOIN hub.session ps ON ps.id = s.parent_session_id AND ps.device_id IS DISTINCT FROM s.device_id"
-        " AND t.model_id IS NULL"
+        " AND t.model_id IS NULL AND s.requested_model IS NULL"
         " LEFT JOIN hub.session pf ON pf.id = ps.failover_of"
         " WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
         " ORDER BY s.created_at, s.id",
@@ -231,6 +245,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     sessions = [_entry(request, row) for row in rows if request.view.reads_wg(row[3])]
     _placed(request, sessions)
     _interrupts(request, sessions)
+    _orders(request, sessions)
     mains = [item for item in sessions if item["depth"] == 0]
     held = _moves(request, mains)
     routed = prompts.routing(request.connection, sorted({item["task_id"] for item in mains}))

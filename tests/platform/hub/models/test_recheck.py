@@ -1,0 +1,129 @@
+"""U-HUB-models (ADR-818 sections 2, 3 and 6): a time of the next try is no release. An own record the device cannot
+open and a deferral nobody named the end of are tried again after a fixed time; read anew that time would move with
+every look, and every pass of the hub would record a new order for a session that waits for it. So the time the
+session's order waits until stands while it lies ahead (`access.recheck`). And an own subscription that is used up
+without a known end names no release at all - nothing waits until a time that has passed."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.models import access, limits
+from agent_hub.models.access import FILE, FREE, USED_UP, Order, Step
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_access import (
+    LATER,
+    T0,
+    _current,
+    _decide,
+    _file,
+    _files,
+    _limit,
+    _log,
+    _session,
+    _settings,
+)
+from tests.platform.hub.models.test_choice import _record
+from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
+
+SECOND = timedelta(seconds=1)
+
+
+def test_the_time_of_the_next_try_stands_while_the_session_waits_for_it() -> None:
+    span = access.RECHECK
+    inside = T0 + timedelta(seconds=120)
+    assert access.recheck(T0, span) == T0 + span
+    assert access.recheck(T0, span, inside) == inside
+    assert access.recheck(T0, span, T0 + span) == T0 + span
+    # a time that has passed, and a wait for something later than a next try, give the try its own time
+    assert access.recheck(T0, span, T0) == T0 + span
+    assert access.recheck(T0, span, T0 - SECOND) == T0 + span
+    assert access.recheck(T0, span, T0 + span + SECOND) == T0 + span
+    # a deferral without an end is such a time; one with an end keeps its end
+    assert access.deferral({"until": None}, T0) == T0 + limits.DEFER
+    assert access.deferral({"until": None}, T0, T0 + SECOND) == T0 + SECOND
+    assert access.deferral({"until": format_time(LATER)}, T0, T0 + SECOND) == LATER
+
+
+def test_two_passes_inside_the_recheck_time_record_nothing(keys: Keys) -> None:
+    """A session without an access whose owner's own record the device cannot open: its order waits for the next
+    try. Every look inside that time gives the same order - no new `seq`, no new row of the log."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, "claude_subscription")
+    _settings(keys, "subscription")
+    keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", writer)
+    session = _session(keys)
+    first = Order(wait_until=T0 + access.RECHECK, reason=access.UNAVAILABLE)
+    assert _decide(keys, session, T0, applied=True) == first
+    for seconds in (1, 150, 299):
+        assert _decide(keys, session, T0 + timedelta(seconds=seconds), applied=True, again=True) == first
+    assert (_current(keys, session)[0], len(_log(keys, session))) == (1, 1)
+    # the time has come: the next try gets its own time, once
+    at = T0 + access.RECHECK
+    again = Order(wait_until=at + access.RECHECK, reason=access.UNAVAILABLE)
+    assert _decide(keys, session, at, applied=True, again=True) == again
+    assert _decide(keys, session, at + SECOND, applied=True, again=True) == again
+    assert (_current(keys, session)[0], len(_log(keys, session))) == (2, 2)
+
+
+def test_two_passes_inside_a_deferral_without_an_end_record_nothing(keys: Keys) -> None:
+    """The only candidate of a session is a token file its device reports deferred without an end: the session waits
+    on it until the longest a deferral lasts, and a look inside that time keeps that end."""
+    device = keys.bill.platform(keys.device)
+    _grant_operator_subscriptions(keys)
+    _settings(keys, "subscription")
+    _files(keys, device, _file("deferred", 5, "deferred"))
+    session = _session(keys, device)
+    first = Order("subscription", FILE, "operator:deferred", T0 + limits.DEFER, False)
+    assert _decide(keys, session, T0, applied=True) == first
+    for seconds in (1, 60):
+        assert _decide(keys, session, T0 + timedelta(seconds=seconds), applied=True, again=True) == first
+    assert (_current(keys, session)[0], len(_log(keys, session))) == (1, 1)
+
+
+def test_an_own_subscription_used_up_without_a_known_end_names_no_release(keys: Keys) -> None:
+    """`quotas.own_release` answers `now` for a limit without a known end. That is no release: the step is used up
+    and names no time, as a candidate of the organization and the model picker read it."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, "claude_subscription")
+    _settings(keys, "subscription")
+    session = _session(keys)
+    hub = keys.hub
+
+    def step() -> Step:
+        with hub.pool.connection() as connection:
+            facts = access.facts_of(connection, session, T0, hub.config.platform_root_key)
+            assert facts is not None
+            return access.own_step(connection, facts, "subscription")
+
+    assert step() == Step(FREE)
+    # the measuring device reported a limit and no time it ends
+    keys.execute(
+        "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"
+        " VALUES (%s, %s, NULL, false, %s, %s)",
+        writer,
+        T0,
+        keys.device.id,
+        T0,
+    )
+    assert step() == Step(USED_UP)
+    # no wait until a time that has passed: with nothing else the session gets no access, and its order stands
+    none = Order(reason=access.UNAVAILABLE)
+    assert _decide(keys, session, T0, applied=True) == none
+    assert _decide(keys, session, T0 + SECOND, applied=True, again=True) == none
+    assert (_current(keys, session)[0], len(_log(keys, session))) == (1, 1)
+    # a known end is a release
+    keys.execute("UPDATE hub.quota_limit SET until = %s WHERE owner_id = %s", LATER, writer)
+    assert step() == Step(USED_UP, until=LATER)
+    # refused by its provider besides: the session on it has no access; for every other one it stays used up - with
+    # its release, and without one when nobody knows it
+    _limit(keys, limits.own_key(writer), "blocked", session)
+    assert step() == Step(access.REFUSED, until=LATER)
+    assert access._unblocked(step()) == Step(USED_UP, until=LATER)
+    keys.execute("UPDATE hub.quota_limit SET until = NULL WHERE owner_id = %s", writer)
+    assert step() == Step(access.REFUSED, lasting=True)
+    assert access._unblocked(step()) == Step(USED_UP)
+    keys.execute("DELETE FROM hub.quota_limit WHERE owner_id = %s", writer)
+    assert step() == Step(access.REFUSED)
+    assert access._unblocked(step()) == Step(FREE)

@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from agent_runner.errors import RunnerError
-from agent_runner.model import access
+from agent_runner.model import access, orders
 from agent_runner.orgs.book import book_for
 from agent_runner.reconcile.engine import Run
 from agent_runner.sessions import records
@@ -23,7 +23,7 @@ from agent_runner.startguard.reconcile import AGENT_START_MAX_S, AGENT_START_TIM
 from agent_runner.vm import records as vm_records
 
 from ..reconcile.rig import Rig, standard_world
-from .kit import Kit, desired, guest_unreachable, kit, session_id
+from .kit import PLATFORM, Kit, deciding, desired, guest_unreachable, kit, session_id, wire
 
 
 def run(rig: Rig, body: Any) -> None:
@@ -39,6 +39,8 @@ async def started(env: Any) -> tuple[Kit, SessionService, list[float]]:
     now = [1000.0]
     found.session_env.clock = lambda: now[0]
     assert (await Starter(found.session_env).start(desired())).started
+    # the hub lists the starting session with its access order: a start set up again provisions that order
+    found.session_env.desired = deciding({"sessions": [wire(desired(state="agent_starting"))]})
     found.guest.calls.clear()
     service = SessionService(found.session_env)
     setattr(env.context, ATTRIBUTE, service)
@@ -177,6 +179,8 @@ def test_a_stalled_subagent_is_set_up_again_on_another_vm_then_fails(rig: Rig) -
         report = await Starter(found.session_env).start(desired(2, depth=1, parent_session_id=session_id()))
         assert report.started
         setattr(env.context, reconcile.CONTROLLER, SimpleNamespace(specs={child: object()}))  # its request is kept
+        # and so is the order its registration answer named: the hub does not list the child yet (ADR-818 section 5)
+        orders.remember(found.session_env.context, child, PLATFORM)
         old = (await found.stored(child)).vm_id
         reconcile._restarted(env.context).add(session_id())  # the main session is not the subject here
         await step(env)
