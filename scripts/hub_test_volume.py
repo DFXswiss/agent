@@ -107,6 +107,7 @@ COUNTS: dict[str, int] = {
     "community_messages": 2_000,
     "pr_links": 1_000,
     "task_links": 1_000,
+    "log_queries": 500,
     "shared_subscriptions": 400,
     "subscriptions": 64,
     "subscription_sessions": 300,
@@ -450,6 +451,8 @@ class Seeder:
         lap("pr links")
         self.task_links(founder, org, tasks, counts["task_links"])
         lap("task links")
+        self.log_queries(founder, org, tasks[0], big["session"], counts["log_queries"])
+        lap("log queries")
         self.platform_invites(counts["platform_invites"])
         lap("platform invites")
         self.community(founder, counts["community_messages"])
@@ -1085,6 +1088,32 @@ class Seeder:
                     for index, other in enumerate(others)
                 ],
             )
+
+    def log_queries(self, founder: Actor, org: Org, task: str, session: str, count: int) -> None:
+        """The workgroup released for production logs and `count` log queries of the big session in its record
+        (ADR-775 section 3; the list `wg-settings.logs` pages past its page and window): rows without a log line,
+        inserted directly like the tasks themselves."""
+        start = now() - timedelta(days=1)
+        device = self.device.id if self.device else founder.id
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO hub.logs_release (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, true, %s, %s)",
+                (org.wg, org.id, founder.id, start),
+            )
+            cursor.executemany(
+                "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id,"
+                " triggered_by, device_id, logql, range_start, range_end, row_limit, direction, outcome, entries,"
+                " started_at, finished_at) VALUES (%s, 1, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 100, 'backward',"
+                " 'ok', %s, %s, %s)",
+                [
+                    (
+                        str(uuid7()), org.id, org.wg, task, session, founder.id, founder.id, device,
+                        f'{{app="api"}} |= "error {index}"', at - timedelta(hours=1), at, index % 100, at,
+                        at + timedelta(seconds=1),
+                    )
+                    for index, at in ((index, start + timedelta(seconds=index)) for index in range(count))
+                ],
+            )  # fmt: skip
 
     def platform_invites(self, count: int) -> None:
         """Open platform invitations at the list cap (one platform-log append)."""
