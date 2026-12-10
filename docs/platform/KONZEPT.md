@@ -459,8 +459,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   und [§16 Punkt 4](#k-16-b4) (in der Session selbst wird weiterhin nichts ausgeführt); ergänzt
   [Idee 27](#k-idee-27) und [Idee 28](#k-idee-28) ([A6](#a-6)).
 - **Umsetzung:** gebaut – [ADR-059](adr/059-work-vm-on-request.md) (KOR-29).
-  **Geändert durch [E-74](#e-74)** (2026-12-10): Einträge des Agenten-Tresors, die ihr Eigentümer einzeln und befristet
-  erlaubt, dürfen in eine Arbeits-VM; Plattform-Zugangsdaten bleiben draussen
+  **Geändert durch [E-74](#e-74)** (2026-12-10): Einträge des Agenten-Tresors, die ihr Eigentümer einzeln erlaubt,
+  dürfen in eine Arbeits-VM – ausgeschaltet, bis er sie erlaubt, höchstens ein Task und 8 Stunden, protokolliert, nur
+  in Workgroups ohne anderen Schreibenden; Plattform-Zugangsdaten bleiben draussen
   ([ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) Entscheid 3).
 
 <a id="e-09"></a>
@@ -993,7 +994,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [Entscheidungen](decisions/KOR-74.md)): Operation `mail.find` ohne VM, das Passwort bleibt auf dem Gerät; E2E-74
   (`e2e/platform/specs/e2e-74-mailbox.spec.ts`).
   **Geändert durch [E-74](#e-74)** (2026-12-10): Einträge des Agenten-Tresors, die ihr Eigentümer einzeln erlaubt,
-  dürfen als maskierte Umgebung oder Datei in eine Arbeits-VM
+  dürfen als maskierte Umgebung oder Datei in eine Arbeits-VM – ausgeschaltet, bis er sie erlaubt, höchstens ein Task
+  und 8 Stunden, protokolliert, nur in Workgroups ohne anderen Schreibenden
   ([ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) Entscheid 3).
 
 <a id="e-38"></a>
@@ -1010,9 +1012,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   eigenes)“ und zum vorgelegten Konzept: „nur als Konzept anlegen, noch nicht umsetzen“
 - **Bezug:** baut auf [E-37](#e-37) (eine Sitzung hält nie das Geheimnis, das sie nennt) und [E-33](#e-33) auf. Als
   Arbeitsweise nie Pflicht und nie von selbst an ([E-32](#e-32)).
-- **Umsetzung:** nicht beauftragt – Konzept [ADR-101](adr/101-agent-vault.md). **Beauftragt durch [E-74](#e-74)**
-  (2026-12-10): Stufe 1 mit persönlichen Sammlungen und der SSH-Weiterleitung, als Stufe S1 von
-  [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md).
+- **Umsetzung:** offen – **beauftragt durch [E-74](#e-74)** (2026-12-10): Stufe 1 von
+  [ADR-101](adr/101-agent-vault.md) mit persönlichen Sammlungen und der SSH-Weiterleitung, als Stufe S1 von
+  [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md); zuvor nicht beauftragt, nur Konzept.
 
 <a id="e-39"></a>
 
@@ -2403,8 +2405,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   die Laptop-Brücke von ADR-904 §4 darf auf seinem Rechner laufen (Entscheid 5). Ändert [E-50](#e-50) für die
   Laptop-Brücke, die erreicht, was nur auf dem Laptop liegt, und ihre Einstellungen dort hält (Entscheid 5). Ändert
   [E-37](#e-37) und den Satz von [E-08](#e-08), dass die Arbeits-VM keine Zugangsdaten enthält, für die Einträge, die
-  der Auftraggeber einzeln erlaubt (Entscheid 3). Beauftragt [E-38](#e-38) ([ADR-101](adr/101-agent-vault.md)) mit
-  persönlichen Sammlungen unter dem Schlüssel `CK` des Nutzers (Entscheid 2). Hält [E-11](#e-11) (jede Bestätigung
+  der Auftraggeber einzeln erlaubt – ausgeschaltet, bis er sie erlaubt, höchstens ein Task und 8 Stunden,
+  protokolliert, nur in Workgroups ohne anderen Schreibenden (Entscheid 3). Beauftragt [E-38](#e-38)
+  ([ADR-101](adr/101-agent-vault.md)) mit persönlichen Sammlungen unter dem Schlüssel `CK` des Nutzers und ändert
+  ADR-101 Entscheide 1 und 2 (Entscheide 2 und 3). Ändert [ADR-098](adr/098-working-modes.md) §5 für Nachrichten,
+  die Sessions des Auftraggebers in seinem Namen senden (Entscheid 8). Hält [E-11](#e-11) (jede Bestätigung
   ist eine freiwillige Einstellung), [E-62](#e-62) (Zugangsdaten nur beim zentralen Ausführungsdienst) und
   [E-72](#e-72) (persönliche Fähigkeiten nur in Workgroups, für die der Auftraggeber sie freigibt, Entscheid 13).
 - **Umsetzung:** offen – [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md), Stufen S1 bis S4

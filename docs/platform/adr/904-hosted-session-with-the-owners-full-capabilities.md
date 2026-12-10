@@ -27,7 +27,7 @@ agent gehostet ist, jedoch zu 100% die selben berechtigungen hat und alles tun k
 is the owner's local Claude Code session on the laptop. Asked to choose between business only, remote control of the
 local session, and everything including private matters, the owner chose the last: "Wirklich alles, auch Privates".
 That replaces the owner's earlier personal rule that private matters never run on agent.dfx.swiss. Where private and
-business sessions run is proposed in question 12: private ones in the owner's private organization
+business sessions run is decided in question 12: private ones in the owner's private organization
 ([§2 Punkt 3](../KONZEPT.md#k-2-b3)), business ones in the DFX organization.
 
 What the local session has today (inventory by kind, no names):
@@ -103,7 +103,7 @@ that lists the row, or the question the row names); **no** – not possible, wit
 | 2h | Developer tools on a remote Chrome | today (platform browser) / change (that Chrome) | Browsing is the platform browser today. That specific remote Chrome: its developer port reached from the work VM through the SSH forwarding of stage S1. |
 | 3a | Shell, files, builds, container runtime | today (Linux, macOS) / change (the laptop) | Linux, including the container runtime: the work VM ([E-08](../KONZEPT.md#e-08)). macOS with Xcode: a dedicated Mac ([ADR-325](325-dedicated-mac.md)). The laptop itself, its files: laptop bridge (section 4). |
 | 3b | The open Chrome window through AppleScript, Finder, apps | change | Laptop bridge (section 4), only while the owner is logged in on the laptop and macOS granted the bridge its Automation right. |
-| 3c | macOS keychain | no (as a credential source) / change (acting on the laptop) | Credentials move to the vault ([E-50](../KONZEPT.md#e-50): nothing lies only on one device). Reading keychain items through the bridge stays off unless question 6 says otherwise. |
+| 3c | macOS keychain | no (as a credential source, and not through the bridge, decision 6) / change (its credentials re-issued into the vault, stage S1) | Credentials move to the vault ([E-50](../KONZEPT.md#e-50): nothing lies only on one device). Reading keychain items through the bridge stays off (decision 6). |
 | 4 | SSH to company hosts | change | Vault item of kind SSH key, forwarded into the work VM as an agent connection, never as a file (ADR-101 decision 2; its stage 2, brought forward into stage S1 here). The tunnel aliases become a non-secret configuration in the private memory repository or a secure note of the vault. Production only through the bastion; the bastion rules are unchanged (question 9). |
 | 5a | GitHub CLI | today | The `github.*` operations as the owner's identity ([ADR-628](628-github-identity-of-the-task-owner.md)); no token in the session or the work VM. |
 | 5b | `dfx-debug` | today | Operation `dfx.debug` with the sign-in the owner released ([ADR-110](110-dfx-debug-queries-by-the-platform.md)). |
@@ -111,18 +111,18 @@ that lists the row, or the question the row names); **no** – not possible, wit
 | 5d | DNS/CDN | today (Pages) / change (other calls) | `cloudflare.pages_deploy` and `cloudflare.pages_rollback` ([ADR-524](524-cloudflare-pages-deployments-by-the-platform.md), built: [05-runner.md](../spec/05-runner.md) §12.4); every other call as a vault item through the web-request tool (stage S1). |
 | 5e | Accounting service, dashboards, uptime monitoring, cloud provider, container and package registries | change | Vault items: used without seeing through the web-request tool, or as masked environment of a test VM (ADR-101 decision 2) or of a work VM (amendment, question 3), for tools that cannot be driven otherwise; plain value only with the per-item permission of ADR-101 decision 3 (question 3). Stage S1. Short-lived credentials where the provider offers them come later, with ADR-101 stage 3. |
 | 5f | Staff password manager | no (by design) | ADR-101 decision 7 and its rejected alternative: the agent vault never synchronises with the staff vault. An item a session needs is copied into the agent vault by a person. |
-| 5g | `agent-platform` (acting as the owner on the platform) | today (reads, operations) / change (create and steer tasks; no stage, only with question 10) | Every session has the platform tools of its rights. Creating tasks and prompting other sessions is the hosted orchestrator's alone ([ADR-320](320-hosted-orchestrator.md)); giving it to this session is question 10. |
-| 6 | Secrets under the non-exportable hardware key | no (the key) / change (the secrets) | The key cannot leave the hardware by design. Each secret is re-issued at its provider into the vault (section 3); decrypting on the laptop through the bridge with a touch of the key is option (b) of question 4. |
+| 5g | `agent-platform` (acting as the owner on the platform) | today (reads, operations; tasks through the hosted orchestrator) / no (create and steer tasks in this session, decision 10) | Every session has the platform tools of its rights. Creating tasks and prompting other sessions stays the hosted orchestrator's alone ([ADR-320](320-hosted-orchestrator.md)); the session captures work through it (decision 10). |
+| 6 | Secrets under the non-exportable hardware key | no (the key) / change (the secrets) | The key cannot leave the hardware by design. Each secret a session needs is re-issued at its provider into the vault (section 3, decision 4 (a), stage S1); recovery material stays out of hosted sessions (decision 4 (c)); no decrypting through the bridge (decision 4: (b) not). |
 
 ### 3. Credentials
 
-- **Where.** The agent vault of [ADR-101](101-agent-vault.md) (Proposed) is commissioned for this purpose (question
+- **Where.** The agent vault of [ADR-101](101-agent-vault.md) is commissioned for this purpose (decision
   2). Private items live in a personal collection of the owner (below) or in a collection of the owner's private
   organization, business items in a collection of a DFX workgroup; a session uses only the items whose policy admits its workgroup, task and tool (ADR-101 decision 4). The
   policy limits sessions and tools, not key holders: ADR-101 decision 1 seals an item under its collection's scope key,
   so every holder of that key - the workgroup's members and the organization's admins by inherited keys
   ([ADR-058](058-admins-read-every-workgroup.md)) - can open its value in the vault view. For items only the owner
-  should read, this design proposes **personal collections**, sealed under the owner's credential key `CK` like the
+  should read, there are **personal collections** (decision 2), sealed under the owner's credential key `CK` like the
   owner's other credential records (a change of ADR-101 decision 1, question 2). Either way the central executor opens
   and puts them in place ([ADR-538](538-a-runner-is-only-hardware.md), "Target" line of ADR-101); section 5 says who can
   read them.
@@ -131,13 +131,13 @@ that lists the row, or the question the row names); **no** – not possible, wit
   view or with the agent tool; then the old one is revoked where the provider allows it. Reason: the laptop copies stay
   valid otherwise, and the hardware key exists precisely so that its secrets never exist elsewhere.
 - **How a session uses them.** Without seeing them (ADR-101 decision 2): web requests with the item as header, SSH
-  forwarding into the work VM, one-time codes, masked environment of a test VM. Two amendments of ADR-101, each only
+  forwarding into the work VM, one-time codes, masked environment of a test VM. Two amendments of ADR-101, decided
   with question 3: masked environment also in a work VM, and the plain value as a file in the work VM for a
   command-line tool that only reads a credential file - per item, limited in time and audited (ADR-101 decision 3).
   ADR-101 rejected secrets as files in work VMs because an image, a log or a compromised session would expose them;
   the amendment accepts that risk for the items the owner names and only for their time limit.
 - **The hardware key** keeps the secrets that must never leave the owner's hands (for example recovery material).
-  Those stay laptop-only and are not available to a hosted session, unless the owner answers question 4 with (b).
+  Those stay laptop-only and are not available to a hosted session (decision 4 (c)).
 
 ### 4. Laptop bridge (question 5: yes, stage S4, last)
 
@@ -169,13 +169,13 @@ that lists the row, or the question the row names); **no** – not possible, wit
   the runner process - sealed between the session's guest and the laptop agent's key - exists only once the guest has a
   boot key (P3 of ADR-538) and the session content is sealed (P7, with the open decision D-538-3 of
   [ADR-538](538-a-runner-is-only-hardware.md) §4a and §9). Until then the runner of a platform device sees every
-  command and output of the bridge in plaintext, as it sees the jobs of a work VM today. Question 5 asks whether S4 may
-  start with that residual. The audit records type, time, outcome and duration, never a command or an output.
+  command and output of the bridge in plaintext, as it sees the jobs of a work VM today. Decision 5: before P7 the bridge
+  serves only tasks on an own device of the private organization, where the runner is the owner's. The audit records type, time, outcome and duration, never a command or an output.
 - **The owner's control on the laptop.** The owner may choose (optional setting, [E-11](../KONZEPT.md#e-11)) a
   confirmation per operation - a notification on the laptop with the command and Allow/Deny - or a standing permission
   per task and category (shell, AppleScript, files, Chrome) for a limited time. A menu bar switch and
-  `agent-platform host off` stop the bridge at once. The categories "keychain" and "hardware key" are off unless
-  question 6 or 4 says otherwise. These settings live on the laptop on purpose: a compromised hub or central executor
+  `agent-platform host off` stop the bridge at once. The categories "keychain" and "hardware key" do not exist
+  (decisions 6 and 4). These settings live on the laptop on purpose: a compromised hub or central executor
   must not be able to open the owner's computer. [ADR-820](820-a-device-decides-nothing.md) and E-71 cover runner
   devices and guests, not a person's agent tool; the bridge is the person's own gate, like a passkey, not a policy of
   the platform.
@@ -218,10 +218,10 @@ model traffic of such a device may pass the central relay depending on D-538-1 o
 | S1 | ADR-101 stage 1 (items, collections, personal collections, web requests, masked environment, per-item plain value) plus SSH forwarding into the work VM (ADR-101 stage 2 brought forward); the re-issue of the laptop's credentials into the vault | 2c, 2h, 3c (credentials), 4, 5d, 5e, 6 (a) | 2; 3 for work VM environment and plain values; 4 (a) for the re-issued secrets; 9 for SSH; 13 for items used by released workgroups |
 | S2 | `mail.draft`, `mail.send`, `mail.label`, `telegram.send`, `telegram.find`; mailboxes that need the provider's own sign-in | 2a, 2b, 2d, 2e | 8; S1 (the Telegram and sign-in credentials are vault items); 13 |
 | S3 | Personal knowledge source | 1c | 7 (b) |
-| S4 | Laptop bridge | 2g, 3a (laptop), 3b, 3c, 6 (b) | 5; 6 for the keychain; 4 (b) for the hardware key; 13 |
+| S4 | Laptop bridge | 2g, 3a (laptop), 3b | 5; 6 (keychain off); 4 (no hardware-key access); 13 |
 
-Each stage is its own pull request with its own ADR changes and tests. A new working mode or profile is added only if
-question 11 asks for one.
+Each stage is its own pull request with its own ADR changes and tests. No new working mode or profile is added
+(decision 11 (a)).
 
 ### 7. Decisions of the owner
 
