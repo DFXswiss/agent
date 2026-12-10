@@ -1,0 +1,138 @@
+"""The feature switches of the hub per environment (ADR-906 section 11, the pattern of ADR-871 section 6).
+
+`features.json` next to this module is the versioned file: per feature one switch per environment (`dev`, `stg`,
+`prd` of ADR-758, and `local` for a hub outside the three). Switching a feature on in an environment is a one-line
+change of that file in a pull request; an environment follows its branch, so the release pull requests carry the switch
+along `develop` -> `staging` -> `main`. Nothing else switches a feature: no environment variable, no setting of a
+device, no client (KONZEPT E-50, E-71) - the hub reads the file at its start and is the switch.
+
+- The environment of a hub comes from the host of its public URL (`AGENT_HUB_PUBLIC_URL`) by the rule of ADR-758
+  section 1: `dev-<service>.<zone>` is `dev`, `stg-<service>.<zone>` is `stg`, any other DNS name is `prd`, and a host
+  that is no DNS name with a zone (`localhost`, an address: development and the test suites) is `local`.
+  `environment_of` is the twin of `agent_runner.github.approval_policy.environment_of`, which the hub cannot import;
+  both are tested against `contracts/vectors/environment.json`. The one difference: the approval gate runs nowhere
+  outside the three environments (None there), while a product feature needs a defined value (`local`).
+- Every form error is `FeaturesInvalid` and stops the hub's start (`agent_hub.config.load_config`): a file that does
+  not load switches nothing on by accident.
+- `Switches` is what one hub process holds (`HubConfig.features`): its environment and the features that are on.
+  A route declares its feature (`HubRouter`, `feature=`; `agent_hub.http.pipeline` answers it `404 not_found` while the
+  feature is off), a task field its feature (`agent_hub.tasks.fields.TaskField`), and any other code asks
+  `context.config.features.enabled(<feature>)`. `GET /v1/config` publishes the switches (`features`), so the web
+  client and the agent tool read them from the hub and hold none of their own.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+SCHEMA = "features/v1"
+PATH = Path(__file__).with_name("features.json")
+LOCAL = "local"
+ENVIRONMENTS = ("dev", "stg", "prd", LOCAL)
+WORK_MANAGEMENT = "work_management"
+FEATURES = (WORK_MANAGEMENT,)
+"""The features the hub knows: the file names exactly these, and a route or a field names one of them."""
+TOP_KEYS = frozenset({"schema", "features"})
+FEATURE_KEYS = frozenset({"environments"})
+
+
+class FeaturesInvalid(ValueError):
+    """The feature file is missing, no JSON or not in the form of `SCHEMA`; the hub does not start."""
+
+
+@dataclass(frozen=True)
+class Switches:
+    """The switches of one hub process: its environment and the features that are on there."""
+
+    environment: str
+    on: frozenset[str] = frozenset()
+
+    def enabled(self, feature: str) -> bool:
+        """Whether `feature` is on in this hub's environment (an unknown name is off)."""
+        return feature in self.on
+
+    def published(self) -> dict[str, bool]:
+        """`features` of `GET /v1/config`: every known feature with its switch."""
+        return {name: name in self.on for name in FEATURES}
+
+
+OFF = Switches(LOCAL)
+"""Every feature off: the value of a configuration that was built without the feature file."""
+
+
+@dataclass(frozen=True)
+class Features:
+    """The parsed file: per feature the switch of every environment."""
+
+    switches: Mapping[str, Mapping[str, bool]]
+
+    def of(self, environment: str) -> Switches:
+        """The switches of a hub in `environment` (one of `ENVIRONMENTS`)."""
+        if environment not in ENVIRONMENTS:
+            raise FeaturesInvalid(f"{environment!r} is no environment")
+        return Switches(environment, frozenset(name for name, found in self.switches.items() if found[environment]))
+
+
+def _object(value: Any, keys: frozenset[str], where: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise FeaturesInvalid(f"{where} must be an object")
+    unknown = set(value) - keys
+    if unknown:
+        raise FeaturesInvalid(f"{where} has unknown keys: {', '.join(sorted(unknown))}")
+    missing = keys - set(value)
+    if missing:
+        raise FeaturesInvalid(f"{where} misses keys: {', '.join(sorted(missing))}")
+    return value
+
+
+def parse(data: Any) -> Features:
+    """The feature file of `data` (the loaded JSON); `FeaturesInvalid` for anything out of form."""
+    entry = _object(data, TOP_KEYS, "features file")
+    if entry["schema"] != SCHEMA:
+        raise FeaturesInvalid(f"schema must be {SCHEMA}")
+    features = _object(entry["features"], frozenset(FEATURES), "features")
+    found: dict[str, Mapping[str, bool]] = {}
+    for name in FEATURES:
+        feature = _object(features[name], FEATURE_KEYS, f"features.{name}")
+        switches = _object(feature["environments"], frozenset(ENVIRONMENTS), f"features.{name}.environments")
+        for environment in ENVIRONMENTS:
+            if not isinstance(switches[environment], bool):
+                raise FeaturesInvalid(f"features.{name}.environments.{environment} must be true or false")
+        found[name] = {environment: switches[environment] for environment in ENVIRONMENTS}
+    return Features(found)
+
+
+def load(path: Path = PATH) -> Features:
+    """The feature file (`PATH`); `FeaturesInvalid` when it is missing, no JSON or out of form."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise FeaturesInvalid(f"features file unreadable: {type(error).__name__}") from None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        raise FeaturesInvalid("features file is no JSON") from None
+    return parse(data)
+
+
+def environment_of(hub_url: str | None) -> str:
+    """The environment of a hub by its public URL (module docstring): `dev`, `stg`, `prd`, else `local`."""
+    host = (urlsplit(hub_url or "").hostname or "").lower()
+    if "." not in host or host.replace(".", "").isdigit():
+        return LOCAL
+    label = host.split(".", 1)[0]
+    if label.startswith("dev-"):
+        return "dev"
+    if label.startswith("stg-"):
+        return "stg"
+    return "prd"
+
+
+def switches(hub_url: str, path: Path = PATH) -> Switches:
+    """The switches of the hub with the public URL `hub_url`, from the feature file."""
+    return load(path).of(environment_of(hub_url))

@@ -1,5 +1,6 @@
-"""`GET /v1/config` (anon): relying party, origin, platform root key, hub key, version, limits and the model allow-lists
-of `AGENT_HUB_MODEL_CATALOG` (03-api.md sections 2, 4.1 and 12)."""
+"""`GET /v1/config` (anon): relying party, origin, platform root key, hub key, version, limits, the model allow-lists
+of `AGENT_HUB_MODEL_CATALOG` (03-api.md sections 2, 4.1 and 12) and the feature switches of the hub's environment
+(`features`, ADR-906 section 11: the clients read them here and hold none of their own)."""
 
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ def client_config(context: HubContext) -> dict[str, Any]:
         "limits": {**LIMITS, **config.subagent_limits.published()},
         "models": {kind: list(catalog.allowed[kind]) for kind in ACCESS_KINDS},
         "defaults": {"platform": catalog.platform_default},
+        "features": config.features.published(),
     }
 
 

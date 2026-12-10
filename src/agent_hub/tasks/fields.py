@@ -15,11 +15,25 @@ The hub holds IDs and codes only; title, description, GitHub organisation, repos
   (`agent_hub.tasks.service.add_prompt`, which moves `todo` to `inProgress`). Repeating the stored values changes
   nothing. A changed status or person refreshes the attention record: a `todo` task without an agent that is
   assigned to another person than its owner waits for that person (`needs_decision/assigned`, ADR-351).
+
+**The fields are an extension point** (ADR-906, work package WM-01; ADR-027 section 4: files are added, lists are never
+edited): an area registers the fields of its columns as `agent_hub/<area>/task_fields.py:FIELDS`, a mapping from the
+field's name - its key in the request and its column of `hub.task` - to a `TaskField`. The four fields above are the
+entries of the tasks area (`agent_hub.tasks.task_fields`). An entry names the JSON types of its value and its form
+check (`parse`), its check against the stored data under the task's row lock (`check`), its value in the audit row
+`task.fields` (`audit`), whether a change of it notifies the task's watchers (`notifies`), what a move of the task to
+another topic does to it (`topic_move`) and the feature it belongs to (`feature`, `agent_hub.features`): while that
+feature is off in the hub's environment the field is refused like any field the hub does not take (`400
+request_invalid` with its pointer). `requested` checks a request body against the registered fields, `update` applies
+it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import re
+import threading
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -29,8 +43,10 @@ import psycopg
 from agent_hub.attention import store as attention_store
 from agent_hub.audit.recorder import unchanged
 from agent_hub.errors import HubError
+from agent_hub.features import FEATURES, Switches
 from agent_hub.http.context import HubContext
 from agent_hub.orgs import rights
+from agent_hub.registry import ExtensionPoint, RegistryError, merge_mappings
 from agent_hub.sessions import rows
 from agent_hub.sessions.derive import CLOSED, IDLE
 from agent_hub.sessions.effects import Effects
@@ -42,11 +58,101 @@ URGENCIES = ("low", "normal", "high", "urgent")
 TODO, IN_PROGRESS, COMPLETED = STATUSES
 NONE = "none"
 """The filter value of a list for a task without a person or without a topic."""
-NAMES = ("status", "urgency", "assignee_id", "topic_id")
+STATUS, TOPIC = "status", "topic_id"
+"""The two fields `update` itself knows: a status closes or reopens the task, a topic moves it."""
+TASK_FIELDS = ExtensionPoint("task_fields", "FIELDS")
+NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,62}")
+"""A field's name: it is written into the statement as the column of `hub.task`."""
 
 
-def _invalid(pointer: str) -> HubError:
-    return HubError("request_invalid", detail={"pointers": [pointer]})
+def _invalid(*pointers: str) -> HubError:
+    return HubError("request_invalid", detail={"pointers": list(pointers)})
+
+
+def audit_text(value: Any) -> Any:
+    """The default value of a field in the audit row `task.fields`: its text, null for none (codes and IDs only)."""
+    return None if value is None else str(value)
+
+
+@dataclass(frozen=True)
+class TaskField:
+    """One field of `PUT /v1/tasks/{task}/fields` (module docstring)."""
+
+    parse: Callable[[Any, str], Any]
+    """The stored value of the request's value, or `400 request_invalid` with the pointer it is given."""
+    types: tuple[type, ...] = (str,)
+    """The JSON types a value that is not null may have; another one is a form error of the body."""
+    check: Callable[[Connection, TaskRow, Any, str], None] | None = None
+    """The check of a parsed value against the stored data, on the locked task (`request_invalid` with the pointer)."""
+    audit: Callable[[Any], Any] = audit_text
+    """The value in the detail of the audit row `task.fields`: codes, IDs and numbers only, never a text."""
+    notifies: bool = False
+    """A change of the field notifies the task's watchers (`task.changed`, ADR-906 section 9; read by WM-16a)."""
+    topic_move: Callable[[Connection, TaskRow, UUID | None], Any] | None = None
+    """The field's value after a move of the task to another topic (or to none) that does not name the field itself;
+    None: a move leaves the field as it is."""
+    feature: str | None = None
+    """The feature of `agent_hub.features.FEATURES` the field belongs to; None: always taken."""
+
+
+_lock = threading.Lock()
+_state: dict[str, dict[str, TaskField]] = {}
+
+
+def configure(found: Mapping[str, TaskField] | None = None) -> dict[str, TaskField]:
+    """Set the fields (None discovers `<area>/task_fields.py:FIELDS`, areas in sorted order) and return them."""
+    known = dict(merge_mappings(TASK_FIELDS) if found is None else found)
+    for name, entry in known.items():
+        if not isinstance(name, str) or NAME_RE.fullmatch(name) is None or not isinstance(entry, TaskField):
+            raise RegistryError("task_fields.py FIELDS must map column names to TaskField entries")
+        if entry.feature is not None and entry.feature not in FEATURES:
+            raise RegistryError(f"task_fields.py FIELDS: {name} names no feature of agent_hub.features")
+    with _lock:
+        _state["fields"] = known
+    return known
+
+
+def registered() -> dict[str, TaskField]:
+    """The registered fields by name (discovered on first use)."""
+    found = _state.get("fields")
+    return found if found is not None else configure()
+
+
+def optional_id(value: Any, pointer: str) -> UUID | None:
+    """None, or an ID in canonical UUID form (`400 request_invalid` with the pointer otherwise)."""
+    if value is None:
+        return None
+    try:
+        found = UUID(value) if isinstance(value, str) else None
+    except ValueError:
+        found = None
+    if found is None or str(found) != value:
+        raise _invalid(pointer)
+    return found
+
+
+def _not_taken(entry: TaskField, value: Any, switches: Switches) -> bool:
+    """Whether the hub does not take `value` for the field at all: its feature is off here, or the value has another
+    JSON type than the field's."""
+    if entry.feature is not None and not switches.enabled(entry.feature):
+        return True
+    return value is not None and type(value) not in entry.types
+
+
+def requested(body: Mapping[str, Any], switches: Switches) -> dict[str, Any]:
+    """The fields a request body names, checked for their form, in the order of the registered fields
+    (`400 request_invalid`): an empty body and a name the hub does not take point at the body (the name of an unknown
+    field is request text), a value of another JSON type than its field's and a field whose feature is off in this
+    hub's environment at the field; then each value is parsed, and the first one out of form is refused with its
+    pointer."""
+    known = registered()
+    named = [name for name in known if name in body]
+    pointers = [f"/{name}" for name in named if _not_taken(known[name], body[name], switches)]
+    if not body or len(named) != len(body):
+        pointers.append("")
+    if pointers:
+        raise _invalid(*pointers)
+    return {name: known[name].parse(body[name], f"/{name}") for name in named}
 
 
 def check_code(value: object, allowed: tuple[str, ...], pointer: str) -> str:
@@ -78,24 +184,35 @@ def check_topic(connection: Connection, org_id: UUID, topic: UUID | None, pointe
 
 
 def stored(connection: Connection, task_id: UUID) -> dict[str, Any]:
-    """The stored fields of a task (`NAMES`)."""
+    """The stored value of every registered field of a task."""
+    names = tuple(registered())
     row = cast(
         tuple[Any, ...],
-        connection.execute(
-            "SELECT status, urgency, assignee_id, topic_id FROM hub.task WHERE id = %s", (task_id,)
-        ).fetchone(),
+        connection.execute(f"SELECT {', '.join(names)} FROM hub.task WHERE id = %s", (task_id,)).fetchone(),
     )
-    return dict(zip(NAMES, row, strict=True))
+    return dict(zip(names, row, strict=True))
 
 
 def _detail(changes: Mapping[str, Any]) -> dict[str, Any]:
-    return {name: None if value is None else str(value) for name, value in changes.items()}
+    """The detail of the audit row `task.fields`: each changed field with its entry's audit value."""
+    known = registered()
+    return {name: known[name].audit(value) for name, value in changes.items()}
 
 
 def initial(urgency: str, assignee_id: UUID | None, topic_id: UUID | None) -> dict[str, Any]:
     """The initial ticket fields of a new task for the detail of its audit `task.create`, codes and IDs only (ADR-455
     section 1: the first entry of the task's history; the status of a new task follows from the row itself)."""
     return _detail({"urgency": urgency, "assignee_id": assignee_id, "topic_id": topic_id})
+
+
+def _after_move(connection: Connection, task: TaskRow, changes: Mapping[str, Any]) -> dict[str, Any]:
+    """`changes` of a request that moves the task to another topic, with the value every other registered field takes
+    through the move (`TaskField.topic_move`); a field the request names itself keeps the request's value."""
+    moved = dict(changes)
+    for name, entry in registered().items():
+        if entry.topic_move is not None and name not in changes:
+            moved[name] = entry.topic_move(connection, task, changes[TOPIC])
+    return moved
 
 
 def update(
@@ -108,20 +225,26 @@ def update(
     effects: Effects,
 ) -> TaskRow:
     """`PUT /v1/tasks/{task}/fields` on a locked, writable task (module docstring); the caller checked the values'
-    form, this checks person and topic against the organization and stops the sessions of a completed task through
-    `stop`."""
-    check_assignee(connection, task.org_id, changes.get("assignee_id"), "/assignee_id")
-    check_topic(connection, task.org_id, changes.get("topic_id"), "/topic_id")
+    form (`requested`), this runs each named field's check against the stored data (person and topic against the
+    organization), applies what a move to another topic does to the other fields and stops the sessions of a
+    completed task through `stop`."""
+    known = registered()
+    for name, value in changes.items():
+        check = known[name].check
+        if check is not None:
+            check(connection, task, value, f"/{name}")
     current = stored(connection, task.id)
+    if TOPIC in changes and changes[TOPIC] != current[TOPIC]:
+        changes = _after_move(connection, task, changes)
     changed = {name: value for name, value in changes.items() if current[name] != value}
     if not changed:
         unchanged()
         return task
-    plain = {name: value for name, value in changed.items() if name != "status"}
+    plain = {name: value for name, value in changed.items() if name != STATUS}
     if plain:
         assignments = ", ".join(f"{name} = %s" for name in plain)
         connection.execute(f"UPDATE hub.task SET {assignments} WHERE id = %s", (*plain.values(), task.id))
-    status = changed.get("status")
+    status = changed.get(STATUS)
     if status == COMPLETED:
         task = close_task(connection, task, now, actor, effects)
         from agent_hub.tasks.service import stop_sessions  # noqa: PLC0415 - the service imports this module

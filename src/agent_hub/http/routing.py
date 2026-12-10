@@ -31,6 +31,7 @@ from starlette.types import Scope
 
 from agent_hub.audit.actions import AUDIT_ACTIONS
 from agent_hub.config import LIMITS
+from agent_hub.features import FEATURES, Switches
 
 Auth = Literal["anon", "browser", "anon_or_browser", "device", "device_enroll", "agent", "root"]
 AUTH_CLASSES = frozenset(get_args(Auth))
@@ -85,6 +86,10 @@ class RouteSpec:
     anon_limit: str = "anonymous"
     """The rate-limit class an unsigned request of the route takes (`agent_hub.http.limits.PER_MINUTE`): `anonymous`,
     or `webhook` for GitHub's deliveries, which come in bursts from few addresses (ADR-798 A1)."""
+    feature: str | None = None
+    """The feature of `agent_hub.features.FEATURES` the route belongs to (ADR-906 section 11); None: always there.
+    While the feature is off in the hub's environment the pipeline answers the route like an unknown one
+    (`404 not_found`)."""
 
     @property
     def signed(self) -> bool:
@@ -102,11 +107,14 @@ def make_spec(
     max_body: int,
     streaming: bool,
     anon_limit: str = "anonymous",
+    feature: str | None = None,
 ) -> RouteSpec:
     """Check a declaration; a broken one stops the import of the area (fail closed)."""
     rights = (right,) if isinstance(right, str) else tuple(right)
     if auth not in AUTH_CLASSES:
         raise ValueError(f"{method} {path}: unknown auth class")
+    if feature is not None and feature not in FEATURES:
+        raise ValueError(f"{method} {path}: feature must name a feature of agent_hub.features")
     if anon_limit not in ANON_LIMITS or (anon_limit != "anonymous" and auth != "anon"):
         raise ValueError(f"{method} {path}: anon_limit must be anonymous, or webhook for an anon route")
     if not rights or not set(rights) <= RIGHTS:
@@ -128,6 +136,7 @@ def make_spec(
         max_body=max_body,
         streaming=streaming,
         anon_limit=anon_limit,
+        feature=feature,
     )
 
 
@@ -153,6 +162,7 @@ class HubRouter(APIRouter):
         max_body: int = REQUEST_BODY_BYTES,
         streaming: bool = False,
         anon_limit: str = "anonymous",
+        feature: str | None = None,
         **kwargs: Any,
     ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
         spec = make_spec(
@@ -164,6 +174,7 @@ class HubRouter(APIRouter):
             max_body=max_body,
             streaming=streaming,
             anon_limit=anon_limit,
+            feature=feature,
         )
         decorator = self.api_route(path, methods=[method, "HEAD"] if method == "GET" else [method], **kwargs)
 
@@ -175,10 +186,12 @@ class HubRouter(APIRouter):
         return register
 
     def hub_websocket(
-        self, path: str, *, auth: Auth, right: str | Sequence[str]
+        self, path: str, *, auth: Auth, right: str | Sequence[str], feature: str | None = None
     ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
         """A WebSocket route; its upgrade request passes the same gate (never response-signed, 03-api.md section 1)."""
-        spec = make_spec("GET", path, auth=auth, right=right, read_resource=None, max_body=0, streaming=True)
+        spec = make_spec(
+            "GET", path, auth=auth, right=right, read_resource=None, max_body=0, streaming=True, feature=feature
+        )
         decorator = self.websocket(path)
 
         def register(endpoint: Callable[..., Any]) -> Callable[..., Any]:
@@ -225,3 +238,10 @@ def match_route(routes: Iterable[BaseRoute], scope: Scope) -> RouteMatch:
         if match is Match.FULL:
             return RouteMatch(route=route, spec=route_spec(route), path_params=dict(child.get("path_params", {})))
     return RouteMatch(route=None, spec=None, path_params={})
+
+
+def switched_off(match: RouteMatch, switches: Switches) -> bool:
+    """Whether the matched route belongs to a feature that is off in this hub's environment (ADR-906 section 11): the
+    hub then has no such route for anybody."""
+    feature = None if match.spec is None else match.spec.feature
+    return feature is not None and not switches.enabled(feature)
