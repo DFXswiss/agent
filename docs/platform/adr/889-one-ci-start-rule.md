@@ -198,7 +198,9 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    (`open-heads.json` of #888) keeps every handled command, by comment ID with its head and names (`orders`), for as
    long as the read of the newest 100 comments returns it - also while its pull request is closed or its head is pushed
    over, because a reopen or a push back makes that head current again; a failed read forgets nothing - and every
-   command not applied yet (`pending`). A restarted controller skips every comment the ledger names, so a heavy check that had ended is not
+   command not applied yet (`pending`); a ledger without `orders` (written before #895) makes the first read of each
+   repository's comments mark the commands it returns handled without applying them, so the deploy replays none.
+   A restarted controller skips every comment the ledger names, so a heavy check that had ended is not
    started again - also when the runner no longer joins its key (it keeps a key for `KEEP_S`, one hour, and forgets it
    when it restarts), so a flaky failure never comes back `success`. A heavy check that was queued or running at the
    restart comes back from the ledger's head (`Controller._resume`), also on a draft without the label `ci` (the

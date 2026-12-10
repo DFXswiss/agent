@@ -1445,18 +1445,24 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    marking a draft ready whose head never ran them, queues them on the next poll - once per head: leaving draft never
    starts again or restarts a light check the head already ran under `ci` (ADR-889, so a Ready of the guard changes
    nothing) -, and a queued light check of a pull request that became an
-   unlabelled draft again waits ("waiting for the label ci or ready for review"). A heavy check is never queued by the
+   unlabelled draft again waits ("waiting for the label ci or ready for review"); a running one that no command ordered
+   is stopped in the runner (`cancel`, reason `stopped`, log line `ci.check_paused`, audited `ended` `cancelled`),
+   waits the same way and later starts under the key `.../<name>#<n>` (the `n`-th stop), so the runner never joins the
+   stopped check. A light check a command names runs also on an unlabelled draft, also one that already waits there.
+   A heavy check is never queued by the
    controller itself - not by a Review 1 comment, a release rule, a label or ready for review - only by the **manual
    platform command**: a comment `/agent-ci run <40-hex head sha> [<check> ...]` on the pull request by a person's
    account (`user.type` `User`) with write access (GitHub's collaborator permission `admin` or `write`), given by a
    person or on a person's explicit order. The controller reads the newest 100 comments of the repository once per poll
    (`AppGitHub.orders`, Metadata read for the permission); the command queues the named checks (without names: every
-   heavy check) for exactly that head of an open pull request; a command for another head starts nothing; a check
-   already run on the head is not started twice. A heavy check that has a run on a head always gets its own status
-   `agent/<name>`, also with `statuses` `aggregate` (step 6, `controller.posts_check`). A replay never starts a check
-   again; only a new comment does: the controller's ledger (`open-heads.json`) keeps every handled command that names a
-   current head (comment ID, head and names) and every command not applied yet, and a restarted controller skips the
-   comments it names. A heavy check queued or running at the restart comes back from the ledger's heads
+   heavy check) for exactly that head of an open pull request; a command for another head starts nothing while that
+   head is not the current one, and applies once it is (it is read again every poll); a check already run on the head
+   is not started twice. A heavy check that has a run on a head always gets its own status `agent/<name>`, also with
+   `statuses` `aggregate` (step 6, `controller.posts_check`). A replay never starts a check again; only a new comment
+   does: the controller's ledger (`open-heads.json`) keeps every handled command (comment ID, head and names) as long
+   as the read of the newest 100 comments returns it, and every command not applied yet, and a restarted controller
+   skips the comments it names; a ledger without handled commands (written before #895) makes the first read after the
+   deploy mark the commands it returns handled without applying them. A heavy check queued or running at the restart comes back from the ledger's heads
    (`Controller._resume`), also on an unlabelled draft, which is followed again for exactly that; for one that had
    ended, the restarted controller's `agent/ci` counts the light checks alone and may turn `success` under the same
    digest, and what keeps a failed heavy check blocking the merge is its own `agent/<name>` from before the restart,

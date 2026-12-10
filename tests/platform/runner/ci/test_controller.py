@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_runner.ci import aggregate
-from agent_runner.ci.area import DEFERRED, NOT_READY, TARGET
+from agent_runner.ci.area import DEFERRED, NOT_READY, TARGET, TIME
 from agent_runner.ci.bounds import LINK_WAIT_S
 from agent_runner.ci.controller import (
     ARCHIVE_KEEP_S,
@@ -138,6 +138,8 @@ class FakeLink:
             return dict(self.results[body["check_id"]])
         if op == "audit":
             self.audits.append(body)
+        if op == "report" and TIME.fullmatch(str(body.get("queued_at"))) is None:
+            raise LinkRefused("request_invalid")  # as the runner's area refuses it (`area.TIME`)
         return {}
 
     def ops(self, name: str) -> list[dict[str, Any]]:
@@ -1237,6 +1239,7 @@ def test_a_restart_supersedes_the_running_checks_of_a_head_that_is_no_longer_the
             "own": ["unit", "lint"],
             "ordered": [],
             "attempts": {},
+            "queued_at": "1970-01-12T13:46:40.000Z",
         }
     ]
     assert os.stat(before.ledger).st_mode & 0o777 == 0o600
@@ -1462,6 +1465,8 @@ def test_the_ledger_leaves_out_what_does_not_fit_and_sends_its_cancels_again(tmp
         {**good, "attempts": {"unit": True}},
         {**good, "attempts": {"unit": "1"}},
         {**good, "attempts": {"Bad Name": 1}},
+        {**good, "queued_at": 5},
+        {**good, "queued_at": "yesterday"},
     ]
     cancels = {
         "ck-00000000000a": "superseded",

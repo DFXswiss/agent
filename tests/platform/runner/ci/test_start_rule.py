@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_runner.ci.area import TIME
 from agent_runner.ci.controller import HELD, PAUSED, Controller, light_allowed
 from agent_runner.ci.definition import parse
 from agent_runner.ci.github import COMMAND, AppGitHub, GitHubUnavailable, Order, Pull, order_of
@@ -503,6 +504,125 @@ def test_a_command_starts_a_light_check_stopped_on_an_unlabelled_draft_again(tmp
     _tick(control)
     assert _statuses(github, "agent/lint")[-1][0] == "success"
     assert len(link.ops("cancel")) == 1
+
+
+@pytest.mark.parametrize("ledger", ["with-queued_at", "older-ledger"])
+def test_a_head_resumed_on_an_unlabelled_draft_reports_a_valid_queued_at(tmp_path: Path, ledger: str) -> None:
+    """Review 2 of #895, finding 1: a head followed again after a restart only for its orphan (an unlabelled draft) got
+    no run of its own, so its reports had an empty `queued_at`, which the runner refuses (`area.TIME`; the fake link
+    refuses it the same way). It takes the ledger's time, or now for a ledger that has none."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    queued = control.heads[(REPO, 7)].queued_at
+    data = _ledger(control)
+    assert [entry["queued_at"] for entry in data["heads"]] == [queued]
+    if ledger == "older-ledger":
+        for entry in data["heads"]:
+            del entry["queued_at"]
+        control.ledger.write_text(json.dumps(data), encoding="utf-8")
+    reported = len(link.ops("report"))
+    restarted = _restart(control)
+    _tick(restarted)
+    after = [body["queued_at"] for body in link.ops("report")[reported:]]
+    assert after
+    assert all(TIME.fullmatch(value) for value in after)
+    if ledger == "with-queued_at":
+        assert set(after) == {queued}
+    assert not any(line.startswith("ci.report_refused") for line in logs)
+
+
+def test_a_ledger_without_orders_replays_no_command_after_the_deploy(tmp_path: Path) -> None:
+    """Review 2 of #895, finding 7: a ledger written before the handled commands were kept has no `orders`; the first
+    start after the deploy marks the commands of its first read handled without applying them, so `suite` does not
+    start again. A new comment still applies."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    suite = next(f"ck-{i:012x}" for i, body in enumerate(link.ops("check"), 1) if body["check"]["name"] == "suite")
+    link.finish(suite, "failed")
+    _tick(control, poll=False)
+    data = _ledger(control)
+    del data["orders"], data["pending"]  # as a start before #895 wrote it
+    control.ledger.write_text(json.dumps(data), encoding="utf-8")
+    restarted = _restart(control)
+    for _ in range(3):
+        _tick(restarted)
+    assert [name for _number, _sha, name in _started(link)].count("suite") == 1
+    assert "ci.orders_seeded commands=1" in logs
+    assert list(restarted.handled) == [1]
+    assert restarted.seeding == set()
+    orders.append(Order(2, 7, SHA, ("suite",), WALL + 3600 + 1))
+    _tick(restarted)
+    _tick(restarted)
+    assert [name for _number, _sha, name in _started(link)].count("suite") == 2
+
+
+def test_seeding_keeps_the_bound_of_the_handled_commands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent_runner.ci import controller as module  # noqa: PLC0415
+
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    monkeypatch.setattr(module, "ORDERS_SEEN_MAX", 2)
+    github.open = [Pull(7, SHA, "develop")]
+    orders.extend(Order(ident, 7, SHA, ("suite",), WALL + 1) for ident in range(1, 4))
+    control.ledger.write_text(json.dumps({"heads": [], "cancels": {}}), encoding="utf-8")  # a ledger before #895
+    _tick(control)
+    assert "ci.orders_seeded commands=3" in logs
+    assert (list(control.seen), list(control.handled)) == ([2, 3], [2, 3])
+    assert "suite" not in [name for _number, _sha, name in _started(link)]
+
+
+def test_a_restart_does_not_attribute_a_draft_whose_light_checks_are_only_paused(tmp_path: Path) -> None:
+    """Review 2 of #895, finding 8: the ledger names only a paused light check of an unlabelled draft (queued, never
+    started, not ordered); after a restart the draft is not attributed and its archive is not fetched (ADR-889 rule 1),
+    the orphan ends; the label later starts the check."""
+    control, link, github, _clock, logs, _orders = _mixed(tmp_path)
+    link.fits = {"standard": False}
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    _tick(control)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _tick(control)
+    assert [entry["checks"] for entry in _ledger(control)["heads"]] == [{"lint": None}]
+    pulls, archives = len(link.ops("pull")), len(github.archives)
+    restarted = _restart(control)
+    link.fits = {}
+    _tick(restarted)
+    _tick(restarted)
+    assert len(link.ops("pull")) == pulls
+    assert len(github.archives) == archives
+    assert restarted.orphans == []
+    assert restarted.heads == {}
+    assert "ci.orphan_ended number=7 reason=paused" in logs
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    _tick(restarted)
+    _tick(restarted)
+    assert _started(link) == [(7, SHA, "lint")]
+
+
+def test_a_stopped_attempt_is_audited_and_waits_from_its_stop(tmp_path: Path) -> None:
+    """Review 2 of #895, observation 2: the attempt `_pause` stops is audited `ended` (`cancelled`, `stopped`) like
+    every check that ends, and the next attempt counts its wait from the stop."""
+    control, link, github, clock, _logs, _orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    _tick(control)
+    _tick(control)
+    clock[0] += 50.0
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _tick(control)
+    ended = [audit["detail"] for audit in link.audits if audit["detail"]["stage"] == "ended"]
+    assert [(detail["result"], detail["reason"]) for detail in ended] == [("cancelled", "stopped")]
+    run = control.heads[(REPO, 7)].runs[0]
+    assert (run.state, run.reason, run.audited, run.queued_at) == ("queued", None, False, clock[0])
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    _tick(control)
+    link.finish("ck-000000000002")
+    _tick(control, poll=False)
+    ended = [audit["detail"] for audit in link.audits if audit["detail"]["stage"] == "ended"]
+    assert [detail["result"] for detail in ended] == ["cancelled", "passed"]
 
 
 def test_a_command_does_not_start_a_check_that_ended_again(tmp_path: Path) -> None:

@@ -132,8 +132,11 @@ takes it, like the last word of a superseded head; a head refused now cancels th
 is no longer checked" the same way; a head this start follows again under the same definition takes its open checks
 back (`ci.orphan_resumed`): the started ones keep their VMs and are not run twice, the queued ones queue again
 (`ci.orphan_ended number=<n> reason=<reason>` for the others). A draft without the label `ci` is followed again for
-exactly that (step 2), so its heavy checks do not stay `pending`. A missing ledger is empty; one that does not fit is
-logged (`ci.ledger_invalid`) and overwritten.
+exactly that (step 2), so its heavy checks do not stay `pending`; an orphan with paused light checks only (nothing
+started, nothing ordered) on such a draft ends without attributing it (`ci.orphan_ended reason=paused`). A missing
+ledger is empty; one that does not fit is logged (`ci.ledger_invalid`) and overwritten. A ledger without `orders`
+(written before #895) makes the first read of each repository's commands mark them handled without applying them
+(`seeding`, `ci.orders_seeded`), so the deploy replays none.
 
 Which of these statuses reach GitHub is the repository's setting `statuses` (`repos.py`, `aggregate.py`): the
 statuses per check above on `agent/<name>` (`checks`), the aggregate of all checks of the head on `agent/ci` alone
@@ -202,7 +205,7 @@ from typing import Any, Protocol
 from cryptography.hazmat.primitives import hashes, hmac
 
 from agent_runner.ci import aggregate
-from agent_runner.ci.area import CANCEL_REASONS, CHECK_ID, DEFERRED, NOT_READY, SHA, Owner
+from agent_runner.ci.area import CANCEL_REASONS, CHECK_ID, DEFERRED, NOT_READY, SHA, TIME, Owner
 from agent_runner.ci.attribution import RELEASE_RULE, Attribution, Pulls, Refusal, attribute, release_attribution
 from agent_runner.ci.bounds import LINK_WAIT_S
 from agent_runner.ci.definition import NAME, PATH, Check, DefinitionError, parse, stamped, version_of
@@ -482,6 +485,15 @@ class Orphan:
     own: tuple[str, ...] = ()
     ordered: tuple[str, ...] = ()
     attempts: tuple[tuple[str, int], ...] = ()
+    queued_at: str = ""
+    """When the earlier start queued the head's checks (`Head.queued_at`, `area.TIME`): a resumed head reports it again
+    (`Controller._resume`), so its page keeps one run; empty in a ledger of an older start."""
+
+    @property
+    def live(self) -> bool:
+        """An open check that this start must follow: one that started (its VM runs), or one a command ordered (it
+        runs also on a draft without the label `ci`); not a paused light check."""
+        return any(check_id is not None or name in self.ordered for name, check_id in self.checks)
 
     def entry(self) -> dict[str, Any]:
         return {
@@ -494,6 +506,7 @@ class Orphan:
             "own": list(self.own),
             "ordered": list(self.ordered),
             "attempts": dict(self.attempts),
+            "queued_at": self.queued_at,
         }
 
 
@@ -524,7 +537,10 @@ def orphan_of(value: object) -> Orphan | None:
     )
     own, ordered = _names_of(value.get("own", [])), _names_of(value.get("ordered", []))
     attempts = _attempts_of(value.get("attempts", {}))
+    queued_at = value.get("queued_at", "")
     if own is None or ordered is None or attempts is None:
+        return None
+    if not isinstance(queued_at, str) or not (queued_at == "" or TIME.fullmatch(queued_at)):
         return None
     if (
         not isinstance(repo, str)
@@ -546,7 +562,7 @@ def orphan_of(value: object) -> Orphan | None:
         if NAME.fullmatch(name) is None or not known:
             return None
         pairs.append((name, check_id))
-    return Orphan(repo, number, sha, version, tuple(pairs), link, own, ordered, attempts)
+    return Orphan(repo, number, sha, version, tuple(pairs), link, own, ordered, attempts, queued_at)
 
 
 Command = tuple[str, int, str, tuple[str, ...]]
@@ -768,6 +784,9 @@ class Controller:
     dropped: dict[int, None] = field(default_factory=dict)
     """Comments of manual commands that named no current head when they were read (logged once, at most
     `ORDERS_SEEN_MAX`): read again on every poll, so one whose head is listed later still applies."""
+    seeding: set[str] = field(default_factory=set)
+    """Repositories whose next successful read of the commands only marks them handled (`_orders`): set when the ledger
+    was written by a start without `orders`, so the first start after the deploy of #900 replays no command."""
     handled: dict[int, Command] = field(default_factory=dict)
     """Comment ID -> the manual command it holds, for every handled command the read of the newest comments still
     returns (at most `ORDERS_SEEN_MAX`): kept in the ledger, so a restart never applies one again (ADR-889)."""
@@ -919,6 +938,10 @@ class Controller:
             self.log("ci.ledger_invalid")
             return
         self._load_commands(orders, pending)
+        if "orders" not in data:
+            # a ledger of a start before #895 knows no handled command: the first read of each repository marks the
+            # commands it returns handled without applying them, so the deploy replays none (`_orders`)
+            self.seeding = {repository.key for repository in self.config.repositories}
         found = [orphan_of(entry) for entry in heads]
         self.orphans = [orphan for orphan in found if orphan is not None and self.config.repository(orphan.repo)]
         self.cancels.update(
@@ -965,6 +988,7 @@ class Controller:
             tuple(run.check.name for run in runs if posts_check(head.repository, run)),
             tuple(run.check.name for run in runs if run.ordered),
             tuple((run.check.name, run.attempt) for run in runs if run.attempt),
+            head.queued_at,
         ).entry()
 
     def _save_ledger(self) -> None:
@@ -1023,6 +1047,10 @@ class Controller:
                 await self._end_orphan(repository, orphan, "superseded", NEWER_HEAD)
             elif self.refused.get((repository.key, orphan.number)) == orphan.sha:
                 await self._end_orphan(repository, orphan, "stopped", NOT_CHECKED)
+            elif head is None and not orphan.live and not light_allowed(pull):
+                # paused light checks of a draft without the label `ci` only: nothing runs, their statuses already say
+                # they wait for the label; the label or ready for review later starts them on the head
+                self.log(f"ci.orphan_ended number={orphan.number} reason=paused")
             elif head is None or head.sha != orphan.sha:
                 kept.append(orphan)
             elif head.version != orphan.version:
@@ -1038,7 +1066,11 @@ class Controller:
         next tick; one the runner no longer knows ends `error`, `runner_restarted`). Every open check of the orphan that
         this start has no run for comes back as well - a heavy one a person's manual command had ordered (ADR-889: a
         restart never applies the command again), a light one of a draft without the label `ci`: a started one with its
-        result, a queued one queued again (held or paused as its head says) - so none stays `pending`."""
+        result, a queued one queued again (held or paused as its head says) - so none stays `pending`. A head that got
+        no run of its own in this start (a draft without the label `ci`) takes the time its checks were queued from the
+        ledger, else now: the runner refuses a report without it (`area.TIME`, Review 2 of #895)."""
+        if not head.queued_at:
+            head.queued_at = orphan.queued_at or format_time(datetime.fromtimestamp(self.wall(), UTC))
         started = {name: check_id for name, check_id in orphan.checks if check_id is not None}
         names = {name for name, _check_id in orphan.checks}
         known = {run.check.name for run in head.runs}
@@ -1170,10 +1202,10 @@ class Controller:
             self.log(f"ci.github_failed call=orders error={error.kind}")
             return
         heads = {pull.number: pull.head_sha for pull in pulls}
-        returned = {order.comment_id for order in found}
-        for ident, (repo, _number, _sha, _names) in list(self.handled.items()):
-            if repo == repository.key and ident not in returned:
-                del self.handled[ident]
+        self._forget(repository, {order.comment_id for order in found})
+        if repository.key in self.seeding:
+            self._seed(repository, found)
+            return
         for order in sorted(found, key=lambda order: order.comment_id):
             if order.comment_id in self.seen:
                 continue
@@ -1199,6 +1231,26 @@ class Controller:
             names |= set(order.names) or {ALL_HEAVY}
             self.pending[key] = (order.sha, names)
             self.log(f"ci.order number={order.number} checks={len(order.names) or 'heavy'}")
+
+    def _forget(self, repository: Repository, returned: set[int]) -> None:
+        """Forget the handled commands of the repository that a successful read of its newest comments no longer
+        returns: they can never be read again, so no restart can apply them (`_orders`)."""
+        for ident, (repo, _number, _sha, _names) in list(self.handled.items()):
+            if repo == repository.key and ident not in returned:
+                del self.handled[ident]
+
+    def _seed(self, repository: Repository, found: Sequence[Order]) -> None:
+        """The first read of the repository's commands after a ledger without `orders` (`seeding`): every command it
+        returns is marked handled without being applied, so the deploy replays none (Review 2 of #895)."""
+        self.seeding.discard(repository.key)
+        for order in sorted(found, key=lambda order: order.comment_id):
+            self.seen[order.comment_id] = None
+            self.handled[order.comment_id] = (repository.key, order.number, order.sha, order.names)
+        while len(self.seen) > ORDERS_SEEN_MAX:
+            del self.seen[next(iter(self.seen))]
+        while len(self.handled) > ORDERS_SEEN_MAX:
+            del self.handled[next(iter(self.handled))]
+        self.log(f"ci.orders_seeded commands={len(found)}")
 
     def _take_orders(self, key: tuple[str, int], head: Head) -> None:
         """Copy a pending manual command of `head` into `head.orders`; it stays pending (and in the ledger) until
@@ -1308,7 +1360,8 @@ class Controller:
     def _orphaned(self, repository: Repository, pull: Pull) -> bool:
         """The ledger names open checks of exactly the pull request's head (`orphans`): the head is followed again, also
         on a draft without the label `ci`, so `_settle` hands it those checks (`_resume`) instead of keeping them
-        `pending`."""
+        `pending`. An orphan of such a draft with paused light checks only (`Orphan.live` false) never gets here:
+        `_settle` ends it before, so the draft is not attributed and its archive not fetched (ADR-889 rule 1)."""
         return any(
             (orphan.repo.lower(), orphan.number, orphan.sha) == (repository.key, pull.number, pull.head_sha)
             for orphan in self.orphans
@@ -1338,7 +1391,9 @@ class Controller:
         """ADR-889 rule 1 for a pull request that became a draft without the label `ci` again: a light check of it that
         no command ordered keeps no VM. A started one is cancelled in the runner (`stopped`, sent again until the runner
         takes it) and queued again, paused (`Head.paused`); its next start carries a new key (`Run.attempt`), so the
-        runner never joins the stopped check. The label `ci` or ready for review starts it again."""
+        runner never joins the stopped check. The label `ci` or ready for review starts it again. The stopped attempt is
+        audited `ended` (`cancelled`, `stopped`) like every check that ends, and the next attempt counts its wait from
+        now (`Run.queued_at`, the pickup time and the room wait of ADR-817)."""
         if head.light:
             return
         for run in head.runs:
@@ -1346,7 +1401,11 @@ class Controller:
                 continue
             await self._cancel(run.check_id, "stopped")
             self.log(f"ci.check_paused number={head.number} check={run.check.name} check_id={run.check_id}")
-            run.check_id, run.started_at, run.state, run.ready = None, None, "queued", False
+            run.state, run.reason = "cancelled", "stopped"
+            await self._audit_end(head, run, duration_ms=None, workvm_id=None)
+            run.check_id, run.started_at, run.state, run.reason, run.ready = None, None, "queued", None, False
+            run.audited = False  # the next attempt is audited when it ends
+            run.queued_at = self.clock()
             run.attempt += 1
             run.want = ("pending", PAUSED)
 
