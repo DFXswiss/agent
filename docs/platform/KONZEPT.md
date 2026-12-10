@@ -2176,14 +2176,6 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [calm-pages-work-packages.md](calm-pages-work-packages.md) und unter [Offene Abweichungen](#d-offen); die offenen
   Entscheide des Auftraggebers (Anrede, Begriffe, Grenzwerte und weitere) nennt ADR-796.
 
-## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
-
-**Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
-offene Fragen nach dem Wortlaut des Konzepts: A1–A7 aus dem Abgleich der vollständigen Fassung vom 2026-11-23 (dem
-Auftraggeber am selben Abend mitgeteilt), A8–A18 aus dem Restplan vom 2026-11-24, A19 aus
-KOR-72 vom 2026-11-26, A20 und A21 aus dem CI-Konzept vom 2026-11-25/26. Sie gelten für alle Arbeiten, bis er
-anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Aussage gilt, [E-01](#e-01)).
-
 <a id="e-71"></a>
 
 ### E-71 – Der Hub wählt das Abo einer Session, nicht das Gerät: das Abo mit dem meisten freien Kontingent
@@ -2216,6 +2208,14 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   „netto frei“ (`agent_hub/models/explain.py`). Formen, die nur ein Runner vor ADR-818 sendet, bleiben zur
   Verträglichkeit in den Verträgen (ADR-818 §7); die Zeilen der Tabelle `runner.access_limit` räumt der Rückbau
   nach [ADR-538](adr/538-a-runner-is-only-hardware.md) §6 ab ([E-62](#e-62)).
+
+## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
+
+**Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
+offene Fragen nach dem Wortlaut des Konzepts: A1–A7 aus dem Abgleich der vollständigen Fassung vom 2026-11-23 (dem
+Auftraggeber am selben Abend mitgeteilt), A8–A18 aus dem Restplan vom 2026-11-24, A19 aus
+KOR-72 vom 2026-11-26, A20 und A21 aus dem CI-Konzept vom 2026-11-25/26. Sie gelten für alle Arbeiten, bis er
+anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Aussage gilt, [E-01](#e-01)).
 
 <a id="a-1"></a>
 - **A1 – Hilfs-KIs:** Subagenten dürfen dasselbe wie ihr Hauptagent ([E-11](#e-11) ist jünger als

@@ -1,8 +1,8 @@
 # ADR-818: The hub chooses the subscription of a session – a runner device only carries the choice out
 
 Status: Accepted (2026-12-08; rule E-71 of the owner). Amends ADR-052 §4 and §6, ADR-081 §2 to §5, ADR-090 §3,
-ADR-091 §3b, ADR-092 §5, ADR-538 §3, ADR-641 §2 and §6, ADR-703 §1 and ADR-788 §1, §3, §4 and §5; section 12 lists
-each part. Built in the six steps of section 14, all of them built.
+ADR-091 §3b, ADR-092 §5, ADR-538 §3, ADR-641 §2 and §6, ADR-703 §1, ADR-775 §3 and ADR-788 §1, §3, §4 and §5;
+section 12 lists each part. Built in the six steps of section 14, all of them built.
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
@@ -395,6 +395,7 @@ them and what stays as execution.)
 | [ADR-703](703-subscriptions-my-tasks-may-use.md) | §1 | "the user's model access setting decides the order", applied by the runner | applied by the hub (section 2) |
 | [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) | §1, §3, §4, §5 | the placement on a released subscription, and the move when a release ends, happen on the runner | the hub places and orders the move; the runner's check and "never keeps the token" stay (sections 5, 6, 7) |
 | [ADR-791](791-one-model-and-provider-family-per-session.md) | §2, §3, §4 | the runner binds a session at its first resolution, its walk keeps the session in its family, and a child takes its parent's binding on the runner | the hub sets the binding with its decision and decides inside the bound family, also for a child; the runner executes the binding and keeps its checks of §5 (section 11) |
+| [ADR-775](775-production-logs-through-the-hub.md) | §3 | after a read of production logs the runner's walk leaves the platform step out and claims a start there at the hub | the hub's decision leaves DFX access out for such a task (`walk` with `logs`, `LOGS_READ`) and gives no access with `model_quota_exhausted` when nothing else serves; the runner's check of an ordered start or resume on DFX access refuses the order (`access_refused` `logs_read`, which keeps no limit) and makes the claim (section 5) |
 
 Each of these decisions carries a dated note that points here. Specifications, contracts and docstrings change with
 the step that changes the code (section 14). All six steps are built, so the open deviation this decision had in
@@ -428,7 +429,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
 2. Observations and `hub.access_limit`; the states of the model picker on the central limits. Built: the outbox
    item `access_observation` with its contract (`contracts/changes/ADR-818.md`; no runner sends it before step 3),
    `hub.access_observation` (the append-only record of the facts) and `hub.access_limit`
-   (`agent_hub.models.limits`, hub migration `0110_access_limits`), the rules of section 6, and one state for every
+   (`agent_hub.models.limits`, hub migration `20261210100510_access_limits`), the rules of section 6, and one state for every
    reader: the decision, "My subscriptions" (list, summary, the samples of the course) and the model picker read the
    central limits through the same functions (`quotas.further_usage`, `own_release`, `operator_files`). A token file
    also keeps the state its device reports until the runner's own marks are removed (step 5). The hub decides again
@@ -452,7 +453,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
    the refused one; an own API key and the platform key of a platform device are kept under `apikey:<owner>` and
    `platform:<device>` - and an immediate re-decision for that session (`limits.refuse`, then `occasions.reported`, trigger `refusal`); every
    order the hub changes from an outbox item is announced with the hint `reconcile {}`. Hub migration
-   `0111_access_orders`, runner migration `0086_access_refused_item`. A further subscription the hub limits before
+   `20261210100511_access_orders`, runner migration `20261210100508_access_refused_item`. A further subscription the hub limits before
    any reading of it shows that state on "My subscriptions" as well (`quotas.further_state`): page and decision read
    one state. **Runner** (`agent_runner.model.orders`, `model.ordered`): towards a hub with `subscriptions.api >= 6`
    a start, a resume and a continuation provision exactly the ordered access after the runner's own check

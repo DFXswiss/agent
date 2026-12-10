@@ -2250,7 +2250,11 @@ the feature `model.access_order`.
   its row of
   `subscriptions.shared` names the organization the session is served for, its sealed use allows it, the record
   verifies and its token is current; a token file is the runner's own and readable, and the organization may use the
-  operator's files; the catalog of the access serves the session's model. A failed check provisions nothing, is
+  operator's files; the catalog of the access serves the session's model; and a start or resume on DFX access is
+  refused (`logs_read`) once the session's task has read production logs - the hub's mark `logs_read` or a query of
+  the task on this device -, and is first claimed at the hub while it sends `outside_claims` (`ordered.outside`,
+  `loki.claims`, ADR-775 §3: a refused claim is `logs_read`, an unanswered one tries the start again,
+  `claim_unanswered`). A failed check provisions nothing, is
   reported once as the outbox item `access_refused {session_id, seq, reason}`, and no other access is taken in its
   place: the session takes the hub's next order for up to 90 s (the hub decides again at once, and with its job
   `models.access_review` within 60 s when that decision failed), at most three orders - the third refusal is not
@@ -3443,9 +3447,10 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   only be read by sessions that run on an Anthropic model ..."); and only while every session of the task that has not
   ended (`stopped`, `failed`) is on such an access too, else `rights_denied` (`loki.reads.task_outside`); a session in
   state `resuming` counts as outside whatever its `model_access`.
-- **Logs kept** (`loki.reads.task_read`, `model.access.walk`): once a `loki.query` of a task is executing or succeeded
-  (its row in `runner.operation`; no runner migration), no session of the task is started, resumed or moved by a
-  fallback onto the platform access; a query that ended `failed` stops counting. That row is the device's own mark
+- **Logs kept** (`loki.reads.task_read`, `model.ordered.outside`): once a `loki.query` of a task is executing or
+  succeeded (its row in `runner.operation`; no runner migration), the runner's check refuses an order that would start
+  or resume a session of the task on the platform access (`access_refused` `logs_read`, §10.1) - the hub orders none
+  for such a task anyway (`agent_hub.models.access`, ADR-818); a query that ended `failed` stops counting. That row is the device's own mark
   until the next desired state: the lasting mark is the hub's `logs_read` on the task's session entries (derived
   from `hub.log_query`, `model.policy.logs_read`), which outlives the task's close, the wipe of a closed task and a
   move to another device.

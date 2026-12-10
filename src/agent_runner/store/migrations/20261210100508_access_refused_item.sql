@@ -1,6 +1,7 @@
 -- `runner.outbox` accepts the item `access_refused` (ADR-818 section 5, contracts/changes/ADR-818.md): the runner's
 -- own check refused the access order of a session, so it provisioned nothing for it. The kinds of the contract and of
 -- this check stay one list.
+-- requires: 20261210100507_access_observation_item
 ALTER TABLE runner.outbox DROP CONSTRAINT outbox_item_kind_check;
 ALTER TABLE runner.outbox ADD CONSTRAINT outbox_item_kind_check CHECK (
     item_kind IN (

@@ -344,7 +344,8 @@ def walk(
     own = pool_used_up = False
     for step in plan(preference, family):
         if logs and GATEWAY[KIND_OF[step]] != ANTHROPIC:
-            out.logs = True
+            # marked only for a step that would serve the session: one no access serves gets no access, never "used up"
+            out.logs = out.logs or serves(step)
             continue
         if step in OWN_STEPS:
             if step == "subscription" and duplicate:

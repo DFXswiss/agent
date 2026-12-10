@@ -13,12 +13,21 @@ from typing import Any
 from agent_hub.models import access
 from agent_hub.models.access import FILE, FREE, OPERATOR, USED_UP, Order, Settings, Step
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import LATER, T0, _decide, _log, _session, _settings
+from tests.platform.hub.models.test_access import LATER, T0, _current, _decide, _log, _session, _settings
+from tests.platform.hub.models.test_reported import _report
 from tests.platform.hub.orgs.support import new_id
 
 
-def _walk(steps: dict[str, Step], preference: str = "auto", *, logs: bool, **options: Any) -> access.Outcome:
-    return access.walk(preference, Settings(**options), lambda _step: True, steps.__getitem__, logs=logs)
+def _walk(
+    steps: dict[str, Step],
+    preference: str = "auto",
+    *,
+    logs: bool,
+    serves: frozenset[str] | None = None,
+    **options: Any,
+) -> access.Outcome:
+    allowed = frozenset(steps) if serves is None else serves
+    return access.walk(preference, Settings(**options), allowed.__contains__, steps.__getitem__, logs=logs)
 
 
 DFX_ONLY = {
@@ -40,6 +49,10 @@ def test_the_walk_leaves_every_access_outside_anthropic_out_after_a_read() -> No
     only = _walk({"platform": Step(FREE, offered=True)}, "platform", logs=True)
     assert (only.found, only.releases, only.logs) == (None, [], True)
     assert access.order_of(only, depth=0, credit_exhausted=False) == Order(reason=access.QUOTA)
+    # DFX access that would not serve the session's model is no access it leaves for the logs: nothing is used up
+    unserved = _walk({"platform": Step(FREE, offered=True)}, "platform", logs=True, serves=frozenset())
+    assert (unserved.found, unserved.logs) == (None, False)
+    assert access.order_of(unserved, depth=0, credit_exhausted=False) == Order(reason=access.UNAVAILABLE)
     # the owner's own access is untouched, and DFX access barred by the crossing rule is offered as no choice - the
     # organization's subscriptions run Anthropic's models and stay a choice
     pool = Step(FREE, FILE, "operator:a", offered=True)
@@ -89,3 +102,23 @@ def test_the_decision_keeps_a_task_that_read_production_logs_off_dfx_access(keys
     # a session decided again after its task read the logs leaves DFX access
     _read(keys, session, "ok")
     assert _decide(keys, session, T0, trigger=access.TIMER) == Order(reason=access.QUOTA)
+
+
+def test_a_refusal_for_production_logs_bars_dfx_access_for_no_other_task(keys: Keys) -> None:
+    """The runner refused a DFX order because the task read production logs (`access_refused` `logs_read`): a fact of
+    that task, not of the access - the hub decides again for the session and keeps no limit, so the device's DFX
+    access stays for every other task (a `runner_refused` limit would bar it for the whole device)."""
+    _settings(keys, "platform")
+    keys.issuer_ready()
+    keys.bill.add_prices()
+    keys.issued()
+    read, other = _session(keys), _session(keys)
+    assert _decide(keys, read, T0, applied=True) == Order("platform")
+    keys.hub.clock.advance(61)
+    _read(keys, read, "ok")  # a query on another device, which the runner's claim learned of
+    refusal = ("access_refused", {"session_id": read, "seq": 1, "reason": "logs_read"})
+    assert _report(keys, keys.device, refusal) == [("ok", None)]
+    assert _current(keys, read)[:2] == (2, None)
+    assert _log(keys, read)[-1][1] == "refusal"
+    assert keys.rows("SELECT count(*) FROM hub.access_limit")[0][0] == 0
+    assert _decide(keys, other, T0) == Order("platform")

@@ -1,4 +1,4 @@
--- 0109_access_decisions: the model access the hub decided for a session, and the log of its decisions (KONZEPT E-71,
+-- 20261210100509_access_decisions: the model access the hub decided for a session, and the log of its decisions (KONZEPT E-71,
 -- ADR-818 sections 1, 4 and 8; 02-data-model.md section 2.6).
 --
 -- `hub.session_access` holds the current access order of a session (ADR-818 section 5): `seq` grows with every new

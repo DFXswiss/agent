@@ -1,5 +1,6 @@
--- 0111_access_orders: what the protocol of the access order needs (KONZEPT E-71, ADR-818 sections 5 and 6, step 3 of
+-- 20261210100511_access_orders: what the protocol of the access order needs (KONZEPT E-71, ADR-818 sections 5 and 6, step 3 of
 -- section 14; 02-data-model.md section 2.4, contracts/changes/ADR-818.md).
+-- requires: 20261210100510_access_limits
 --
 -- `hub.session.requested_model` is the model a subagent asked for (`child_model` of the registration of its
 -- `subagent.request`): the hub decides the access of the child for that model, as a required model. NULL for every

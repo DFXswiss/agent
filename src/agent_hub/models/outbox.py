@@ -201,13 +201,20 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
         _again(item, access.OBSERVATION, limits.sessions_on(item.connection, [key]))
 
 
+LOGS_READ = "logs_read"
+"""The refusal of an order of DFX access for a task that has read production logs (ADR-775 section 3): a fact of the
+task, not of the access - it keeps no limit, which would bar DFX access for every task on the device."""
+
+
 def access_refused(item: ItemContext, body: AccessRefusedBody) -> None:
     """Keep that the runner's own check refused an access order and decide again for the session (module
-    docstring)."""
+    docstring). A refusal for production logs (`LOGS_READ`) is only decided again: the decision leaves DFX access out
+    for that task by itself (`access.Facts.logs`), and no other task on the device loses it."""
     org, _wg, _task, session = session_on_device(item, body.session_id)
-    refusal = limits.Refused(session, body.seq, org, item.device, body.reason)
-    if not limits.refuse(item.connection, refusal, item.now):
-        raise HubError("not_found")
+    if body.reason != LOGS_READ:
+        refusal = limits.Refused(session, body.seq, org, item.device, body.reason)
+        if not limits.refuse(item.connection, refusal, item.now):
+            raise HubError("not_found")
     _again(item, access.REFUSAL, [session])
 
 
