@@ -20,15 +20,17 @@ from tests.platform.hub.orgs.support import Actor
 KIND = "claude_subscription"
 
 
-def _store(desk: Desk, owner: Actor, record: Json) -> UUID:
-    """Store `record` as the hub stores a written record (no write checks: the verdict must find what is wrong)."""
+def _store(desk: Desk, owner: Actor, record: Json, record_id: str | None = None) -> UUID:
+    """Store `record` as the hub stores a written record of `owner` (no write checks: the verdict must find what is
+    wrong), under its header's ID or `record_id`."""
     header = record["header"]
+    row = record_id or header["id"]
     with desk.hub.pool.connection() as connection, connection.transaction():
         connection.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
             " created_at, is_primary) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, false)",
             (
-                header["id"],
+                row,
                 owner.id,
                 KIND,
                 header["version"],
@@ -40,7 +42,7 @@ def _store(desk: Desk, owner: Actor, record: Json) -> UUID:
                 desk.hub.clock(),
             ),
         )
-    return UUID(header["id"])
+    return UUID(row)
 
 
 def _verdict(desk: Desk, record_id: UUID) -> str:
@@ -100,13 +102,18 @@ def test_a_stored_header_that_does_not_name_the_record_or_a_writer_is_unverifiab
             return verdict.verdict(connection, replace(stored, header_text=text), epochs)
 
         assert judged(stored.header_text) == verdict.VERIFIED
-        # not a header, not an object, another record, owner or kind
-        for text in ("x", "[]", json.dumps({**header, "id": str(uuid7())}), json.dumps({**header, "kind": "github"})):
+        # not a header, not an object
+        for text in ("x", "[]"):
             assert judged(text) == verdict.UNVERIFIABLE
-        assert judged(json.dumps({**header, "owner": desk.scene.reader.id})) == verdict.UNVERIFIABLE
         # an author that is no text, no ID, or nobody the hub knows (no user, device or agent of the owner)
         for author in (5, "not-an-id", str(uuid7())):
             assert judged(json.dumps({**header, "author": author})) == verdict.UNVERIFIABLE
+    # a record the owner signed whose header names another record, owner or kind: the signature holds, the header
+    # does not belong to the stored row
+    for other in ({"owner": desk.scene.reader.id}, {"kind": "github"}):
+        assert _verdict(desk, _store(desk, writer, _sealed(desk, writer, header=other))) == verdict.UNVERIFIABLE
+    moved = _sealed(desk, writer)
+    assert _verdict(desk, _store(desk, writer, moved, record_id=str(uuid7()))) == verdict.UNVERIFIABLE
 
 
 def _need(desk: Desk, owner: Actor, record: UUID, blocker: str | None) -> None:
