@@ -258,6 +258,10 @@ def test_the_sessions_are_cut_at_their_limit(situation: Situation, monkeypatch: 
     assert _ids(body) == [first, later]
     assert _ids(body, "sessions") == [first_main, children[0]]
     assert body["sessions_cut"] is True
+    # the figures of the head are the database's over every session of the listed tasks, also the cut ones (owner rule
+    # 2026-12-10: the client counts nothing)
+    assert body["totals"]["sessions"] == 5
+    assert sum(item["count"] for item in body["totals"]["models"]) == 5
     monkeypatch.setattr(read, "SESSIONS_MAX", 4)
     whole = tree(situation, situation.scene.reader)
     # oldest first over both tasks

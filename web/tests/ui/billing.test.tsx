@@ -5,6 +5,7 @@ import { marketPrices } from '../../src/core/consumption/prices';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { routes as billingRoutes } from '../../src/ui/screens/billing/routes';
+import { FRESH_MS } from '../../src/ui/hooks/useFreshReload';
 import { BillingSection, section } from '../../src/ui/settings/sections/billing';
 import { CreditBadge, headerItem, REFRESH_MS } from '../../src/ui/shell/header/billing';
 import { ChargesTab } from '../../src/ui/task-tabs/charges/ChargesTab';
@@ -193,7 +194,7 @@ describe('the market prices of the USD equivalent (ADR-477 section 7)', () => {
     expect(screen.queryByTestId('billing.market.load-failed')).toBeNull();
   });
 
-  it('reads the prices again with "Reload" and keeps them when a re-read fails', async () => {
+  it('reads the prices again with "Reload" and shows the failure of a re-read, never the earlier list', async () => {
     const t = await credWorld();
     t.client.on(`GET /v1/orgs/${t.org}/billing`, () => BILLING);
     let answer: () => unknown = () => {
@@ -208,15 +209,45 @@ describe('the market prices of the USD equivalent (ADR-477 section 7)', () => {
     fireEvent.click(screen.getByTestId('billing.reload'));
     expect(await screen.findByTestId('billing.market.prices')).toHaveTextContent('vCPU: 0.02290217 USD');
     expect(screen.queryByTestId('billing.market.load-failed')).toBeNull();
-    // a re-read that fails keeps the list shown
+    // a re-read that fails says so: the earlier list is no longer what the database holds (owner rule 2026-12-10)
     answer = () => {
       throw new HubError('unavailable', 503);
     };
     fireEvent.click(screen.getByTestId('billing.reload'));
     await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/market-prices`)).toHaveLength(3));
-    await act(async () => undefined);
-    expect(screen.getByTestId('billing.market.prices')).toBeVisible();
-    expect(screen.queryByTestId('billing.market.load-failed')).toBeNull();
+    expect(await screen.findByTestId('billing.market.load-failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('billing.market.prices')).toBeNull();
+  });
+
+  it('reads the balance again while the page is open and when it becomes visible again', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const t = await credWorld();
+      t.client.on(`GET /v1/orgs/${t.org}/billing`, () => BILLING);
+      t.client.on(`GET /v1/orgs/${t.org}/market-prices`, () => ({ currency: 'USD', prices: [], in_force: inForce }));
+      setActiveOrg(t.store, t.org);
+      mount(t, [{ path: '/settings', element: <BillingSection /> }], '/settings');
+      await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/billing`)).toHaveLength(1));
+      // the balance changes with every booking: read again on the interval, never only on mount (owner rule 2026-12-10)
+      await act(async () => {
+        vi.advanceTimersByTime(FRESH_MS);
+      });
+      await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/billing`)).toHaveLength(2));
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/billing`)).toHaveLength(3));
+      // a failed re-read shows the failure, never the balance of the earlier read
+      t.client.on(`GET /v1/orgs/${t.org}/billing`, () => {
+        throw new HubError('unavailable', 503);
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(FRESH_MS);
+      });
+      expect(await screen.findByTestId('billing.load-failed')).toHaveAttribute('data-code', 'unavailable');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('refuses every malformed entry', () => {

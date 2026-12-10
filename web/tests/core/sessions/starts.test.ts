@@ -1,14 +1,14 @@
-// U-WEB-core-starts (ADR-715): who started whom without React - the read and its checks, the pin, the sessions the
-// live channel adds, the tree over several levels with its creators (a person, an agent, an orchestrator session
-// inside and outside the tree, none, a cycle), its rows, totals and time, and the short ID and model of a node.
+// U-WEB-core-starts (ADR-715): who started whom without React - the read with the hub's totals and its checks, the
+// pin, when the live channel asks for a new read, the tree over several levels with its creators (a person, an agent,
+// an orchestrator session inside and outside the tree, none, a cycle), its rows, and the short ID and model of a node.
+// The page shows the hub's read as it is (owner rule 2026-12-10): no live session is merged, nothing is counted here.
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
-  dataTime,
+  changedSince,
   flattenStarts,
   fromEntry,
   isStartSession,
-  liveSessions,
   loadStarts,
   modelFamily,
   modelLabel,
@@ -17,9 +17,7 @@ import {
   type StartNode,
   type StartSession,
   type Starts,
-  startTotals,
   startTree,
-  unknownTask,
 } from '../../../src/core/sessions/starts';
 import { putSession, type SessionEntry, type SessionRow, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { sessionRow, taskRow, taskWorld } from '../tasks/world';
@@ -63,6 +61,7 @@ function starts(overrides: Partial<Starts> = {}): Starts {
     more: 0,
     sessions: [session(1, T1, null, FABLE), session(2, T1, 1), session(3, T1, 2), session(4, T1, 3), session(5, T1, 1)],
     sessionsCut: false,
+    totals: { sessions: 5, models: [] },
     // the session of T2 was in the store when the read was sent
     seen: new Set([id(11)]),
     ...overrides,
@@ -90,13 +89,6 @@ describe('the tree', () => {
       [id(4), 4],
       [id(5), 2],
     ]);
-    expect(startTotals(rows)).toEqual({
-      sessions: 5,
-      models: [
-        { model: OPUS, count: 4 },
-        { model: FABLE, count: 1 },
-      ],
-    });
   });
 
   it('puts the tasks an orchestrator created below it: inside the tree, at the top, or as a group of their own', () => {
@@ -127,7 +119,6 @@ describe('the tree', () => {
         children: [expect.objectContaining({ key: id(1), role: null })],
       },
     ]);
-    expect(startTotals(flattenStarts(outside)).sessions).toBe(2);
     // the session that asked a person with `person.request` (the hub names that person, `user`)
     const asked = startTree({
       ...read,
@@ -198,14 +189,9 @@ describe('the tree', () => {
     expect(keys(tree)).toEqual([`user:${PERSON}`, id(1), id(9)]);
   });
 
-  it('adds the sessions of the live channel and ignores a child of an unknown parent', () => {
-    const live = [session(6, T1, 4, FABLE, 120), session(7, T1, 99)];
-    const rows = flattenStarts(startTree(starts(), live));
-    expect(rows.map((item) => item.node.key)).toContain(id(6));
-    expect(rows.find((item) => item.node.key === id(6))!.depth).toBe(5);
+  it('ignores a child of an unknown parent', () => {
+    const rows = flattenStarts(startTree(starts({ sessions: [...starts().sessions, session(7, T1, 99)] })));
     expect(rows.map((item) => item.node.key)).not.toContain(id(7));
-    expect(dataTime(starts(), live)).toBe(Date.parse(at(120)));
-    expect(dataTime(starts(), [])).toBe(Date.parse(at(100)));
   });
 
   it('shows the short ID and the model of a node', () => {
@@ -219,16 +205,6 @@ describe('the tree', () => {
     expect(modelFamily(null)).toBe('other');
     expect(modelLabel(FABLE)).toBe('Fable 5.2');
     expect(modelLabel(null)).toBeNull();
-    const counts = startTotals(
-      flattenStarts(
-        startTree(starts({ sessions: [session(1, T1, null, null), session(2, T1, 1, 'b'), session(3, T1, 1, 'a')] })),
-      ),
-    );
-    expect(counts.models).toEqual([
-      { model: null, count: 1 },
-      { model: 'a', count: 1 },
-      { model: 'b', count: 1 },
-    ]);
   });
 });
 
@@ -240,41 +216,31 @@ describe('the live channel', () => {
       estimatedAt: null,
     }) as never;
 
-  it('brings the new sessions of the listed tasks and tells a session of an unlisted task', () => {
+  it('asks for a new read for a session the read does not show or a changed model, never merges one', () => {
     const read = starts();
-    const sessions = {
-      known: entry({ session_id: id(1), task_id: T1 }),
-      child: entry({ session_id: id(9), task_id: T1, parent_session_id: id(1), model_id: FABLE, created_at: at(130) }),
-      broken: entry({ session_id: id(10), task_id: T1, created_at: 'yesterday' }),
-      other: entry({ session_id: id(11), task_id: T2, created_at: at(90) }),
+    const known = {
+      known: entry({ session_id: id(1), task_id: T1, model_id: FABLE }),
+      // T2's session was in the store when the read was sent: not listed on purpose (closed long ago, or beyond the
+      // limit), whatever its time says
+      other: entry({ session_id: id(11), task_id: T2, created_at: at(140) }),
+      // a listed session whose model the live channel does not name
+      nameless: entry({ session_id: id(2), task_id: T1, model_id: null }),
     };
-    expect(liveSessions(read, sessions)).toEqual([session(9, T1, 1, FABLE, 130)]);
-    // a listed session whose model changed since the read: the live row replaces the read's (badge and totals)
-    const switched = {
-      ...sessions,
-      switched: entry({ session_id: id(2), task_id: T1, parent_session_id: id(1), model_id: FABLE, created_at: at(2) }),
-    };
-    expect(liveSessions(read, switched)).toEqual([session(9, T1, 1, FABLE, 130), session(2, T1, 1, FABLE)]);
-    const rows = flattenStarts(startTree(read, liveSessions(read, switched)));
-    expect(rows.filter((item) => item.node.key === id(2))).toHaveLength(1);
-    expect(startTotals(rows).models).toEqual([
-      { model: FABLE, count: 3 },
-      { model: OPUS, count: 3 },
-    ]);
+    expect(changedSince(read, ORG, known)).toBe(false);
+    // a new session of a listed task
+    const child = entry({ session_id: id(9), task_id: T1, parent_session_id: id(1), created_at: at(130) });
+    expect(changedSince(read, ORG, { ...known, child })).toBe(true);
+    // a listed session whose model changed since the read
+    const switched = entry({ session_id: id(2), task_id: T1, model_id: FABLE });
+    expect(changedSince(read, ORG, { ...known, nameless: switched })).toBe(true);
+    // a session of a task the read did not list that reached the store after the read was sent, also when it started
+    // before `generated_at` (committed just after the read's snapshot)
+    const fresh = entry({ session_id: id(14), task_id: T2, created_at: at(99) });
+    expect(changedSince(read, ORG, { ...known, fresh })).toBe(true);
+    expect(changedSince(read, WG, { ...known, fresh })).toBe(false); // another organization
+    // the tree is the read's alone: a live session never joins it
+    expect(keys(startTree(read))).not.toContain(id(9));
     expect(fromEntry(entry({ session_id: id(12), parent_session_id: 5 }))).toMatchObject({ parent_session_id: null });
-    // T2's session was in the store when the read was sent: it was not listed on purpose (closed long ago, or beyond
-    // the limit), whatever its time says
-    expect(unknownTask(read, ORG, sessions)).toBe(false);
-    const late = { other: entry({ session_id: id(11), task_id: T2, created_at: at(140) }) };
-    expect(unknownTask(read, ORG, late)).toBe(false);
-    const fresh = { ...sessions, fresh: entry({ session_id: id(13), task_id: T2, created_at: at(140) }) };
-    expect(unknownTask(read, ORG, fresh)).toBe(true);
-    expect(unknownTask(read, WG, fresh)).toBe(false); // another organization
-    // a session that reached the store after the read was sent counts also when it started before `generated_at`
-    // (committed just after the read's snapshot)
-    expect(unknownTask(read, ORG, { racing: entry({ session_id: id(14), task_id: T2, created_at: at(99) }) })).toBe(
-      true,
-    );
   });
 });
 
@@ -292,6 +258,14 @@ describe('the read', () => {
       more: 3,
       sessions: [session(1, T1, null), session(2, T2, null)],
       sessions_cut: true,
+      // the hub's figures over every session of the listed tasks, also the cut ones: shown as they are
+      totals: {
+        sessions: 7,
+        models: [
+          { model: OPUS, count: 6 },
+          { model: null, count: 1 },
+        ],
+      },
     };
     // a session in the store before the read is sent, and one that arrives while it runs
     putSession(t.store, sessionRow(t, { session_id: id(7), task_id: T1 }) as SessionRow, [], t.clock.now);
@@ -307,6 +281,7 @@ describe('the read', () => {
       more: 3,
       sessions: [session(1, T1, null)],
       sessionsCut: true,
+      totals: body.totals,
       seen: new Set([id(7)]),
     });
     expect(t.store.getState().tasks.tasks[T1]).toBeDefined();
@@ -321,8 +296,14 @@ describe('the read', () => {
       more: 0,
       sessions: [],
       sessions_cut: false,
+      totals: { sessions: 0, models: [] },
     };
     const broken: unknown[] = [
+      { ...valid, totals: undefined },
+      { ...valid, totals: { sessions: -1, models: [] } },
+      { ...valid, totals: { sessions: 1, models: [{ model: 3, count: 1 }] } },
+      { ...valid, totals: { sessions: 1, models: [{ model: null, count: 0 }] } },
+      { ...valid, totals: { sessions: 1, models: 'x' } },
       null,
       { ...valid, generated_at: 'soon' },
       { ...valid, generated_at: 5 },

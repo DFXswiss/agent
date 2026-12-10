@@ -27,7 +27,6 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { FIRST_TILE, isTile, type Tile, tileList, tileSplit } from '../../../core/attention/tiles';
 import { selectNoTask } from '../../../core/attention/view';
 import { formatNumber } from '../../../core/i18n';
-import { ownerRequests } from '../../../core/subscriptions/subscriptions';
 import { withFiles } from '../../../core/subscriptions/summary';
 import { writableWorkgroups } from '../../../core/tasks/send';
 import { useNow } from '../../countdown/useNow';
@@ -104,8 +103,9 @@ export function HomeScreen() {
   const wgName = (id: string) =>
     directory.workgroups.get(id) ?? (id === state.defaultWg ? t('home.wg.default') : t('home.wg.unnamed'));
   const list = tileList(show, userId, now);
-  // the subscriptions that need their owner: first in the list of "Needs a decision" and counted in its tile
-  const requests = owned === null ? 0 : ownerRequests(owned).length;
+  // the subscriptions that need their owner: first in the list of "Needs a decision" and counted in its tile – the
+  // number is the hub's, from the database (owner rule 2026-12-10), never a count of the rows this browser opened
+  const requests = across?.subscription_requests ?? 0;
   // the tile counts every org, the list only this one: where they differ the list names the split right at its head
   // (the subscriptions stand in both, so they count on both sides)
   const split = tileSplit(show, org, across, show === 'decision' ? requests : 0);

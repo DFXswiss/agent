@@ -19,6 +19,7 @@ import { formatEventTime, localTimeZone } from '../../../../core/i18n';
 import { useNow } from '../../../countdown/useNow';
 import { requestErrorCode } from '../../../../core/requests/client';
 import type { SettingsSection } from '../../../registries/settings-sections';
+import { useFreshReload } from '../../../hooks/useFreshReload';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
@@ -135,8 +136,8 @@ function Details({ billing, org }: { readonly billing: OrgBilling; readonly org:
 
 /**
  * The market prices of the USD equivalent (ADR-477 section 7), each with its source, for an admin of the organization:
- * the hub answers `not_found` to anyone else, and then nothing is shown. Read again with the section's "Reload"
- * (`round`); a failed re-read keeps the list shown.
+ * the hub answers `not_found` to anyone else, and then nothing is shown. Read again with the section's "Reload" and its
+ * re-reads (`round`); a failed re-read shows the failure, never the list of an earlier read.
  */
 function MarketPriceList({ org, round }: { readonly org: string; readonly round: number }) {
   const { app } = useAppEnv();
@@ -152,13 +153,8 @@ function MarketPriceList({ org, round }: { readonly org: string; readonly round:
     let live = true;
     loadMarketPrices(app.tasks, org).then(
       (value) => live && setRead({ org, value, error: null }),
-      (error: unknown) =>
-        live &&
-        setRead((last) =>
-          last !== null && last.org === org && last.value !== null
-            ? last
-            : { org, value: null, error: requestErrorCode(error) },
-        ),
+      // a failed read shows its failure, never an earlier read as if it were current (owner rule 2026-12-10)
+      (error: unknown) => live && setRead({ org, value: null, error: requestErrorCode(error) }),
     );
     return () => {
       live = false;
@@ -236,18 +232,31 @@ export function BillingSection() {
   const load = useCallback(() => {
     if (org === null) return;
     loadOrgBilling(app.tasks, org).then(
-      (value) => setBilling({ org, value }),
-      (error: unknown) => setLoadError(requestErrorCode(error)),
+      (value) => {
+        setBilling({ org, value });
+        setLoadError(null);
+      },
+      // a failed read shows its failure, never the balance of an earlier read as if it were current
+      (error: unknown) => {
+        setBilling(null);
+        setLoadError(requestErrorCode(error));
+      },
     );
   }, [app, org]);
   useEffect(load, [load]);
-  // the market prices read again with every "Reload" (a newly added price, a failure that passed)
+  // the market prices read again with every read of the balance (a newly added price, a failure that passed)
   const [round, setRound] = useState(0);
-  const reload = () => {
-    setLoadError(null);
+  const refresh = () => {
     load();
     setRound((n) => n + 1);
   };
+  const reload = () => {
+    setLoadError(null);
+    refresh();
+  };
+  // the balance changes with every booking (`billing.settle`): read again while the page is open (owner rule
+  // 2026-12-10, `useFreshReload`), never only on mount and "Reload"
+  useFreshReload(app.store, refresh);
   return (
     <div className="flex flex-col gap-3" data-testid="billing.section">
       <ActiveOrg testId="billing.org" />

@@ -560,9 +560,11 @@
             "used_percent": 100.0
           },
           "fetched_at": "2026-11-21T11:59:00.423Z",
+          "free_percent": 0.0,
           "label": "seat-b",
           "limited_at": null,
           "readable": true,
+          "release_at": "2026-11-21T14:00:00.123Z",
           "resets_at": "2026-11-21T14:00:00.123Z",
           "state": "exhausted",
           "until": "2026-11-21T14:00:00.123Z",
@@ -1147,9 +1149,11 @@
             "used_percent": 100.0
           },
           "fetched_at": "2026-11-21T11:59:00.423Z",
+          "free_percent": 0.0,
           "label": "seat-b",
           "limited_at": null,
           "readable": true,
+          "release_at": "2026-11-21T14:00:00.123Z",
           "resets_at": "2026-11-21T14:00:00.123Z",
           "state": "exhausted",
           "until": "2026-11-21T14:00:00.123Z",

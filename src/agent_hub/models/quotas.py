@@ -203,11 +203,16 @@ def operator_entry(entry: dict[str, Any], now: datetime) -> dict[str, Any]:
     # Fable is a cap inside the week, 2026-12-02), so the general week limits it as much as its own
     fable = binding_window(entry["windows"], now, fable=True)
     fable_release = subscription_state(entry["windows"], now, fable=True)
+    # what the page shows of it, by the hub (owner rule 2026-12-10: the client computes no figure): what is left of
+    # its fullest window at `now`, and the time it is usable again (exhausted: the device's release) or the reset
+    exhausted = entry["state"] == "exhausted" and entry["until"] is not None
     return {
         "label": entry["name"],
         "state": entry["state"],
         "readable": entry["readable"],
         "used_percent": None if fullest is None else fullest["used_percent"],
+        "free_percent": None if fullest is None else max(0.0, FULL - float(fullest["used_percent"])),
+        "release_at": entry["until"] if exhausted else None if fullest is None else fullest["resets_at"],
         "resets_at": None if fullest is None else fullest["resets_at"],
         "limited_at": entry["limited_at"],
         "until": entry["until"],

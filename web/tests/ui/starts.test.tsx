@@ -1,8 +1,8 @@
 // U-WEB-ui-starts (ADR-715, 06-web.md section 5.3a): "Who started whom" in jsdom against the core test world and a
 // fake hub - the tree over several levels from one request (no request per session), the header with the time of the
-// data and the sessions per model, the creators, a pin stored at the hub that orders the tasks also in another
-// browser, the live update when a session starts (in a listed task at once, in a new task by one new read, at most
-// once per window of the monitoring overview), an orchestrator outside the tree, the notes of a cut answer, failures, and the tab "Sessions"
+// data and the sessions per model as the hub counted them, the creators, a pin stored at the hub that orders the tasks
+// also in another browser, the live update when a session starts (by one new read of the hub, at most once per window
+// of the monitoring overview), an orchestrator outside the tree, the notes of a cut answer, failures, and the tab "Sessions"
 // of a task as the tree of that one task with its link to the organization's.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -60,6 +60,8 @@ class Hub {
   tasks: { task: Record<string, unknown>; creator: unknown }[] = [];
   more = 0;
   cut = false;
+  /** Sessions the hub counts beyond those its answer lists (a cut answer). */
+  uncounted = 0;
   failure: HubError | null = null;
   clock = 200;
   /** How far the browser's clock moves while a read runs (milliseconds). */
@@ -91,12 +93,20 @@ class Hub {
             (b.pinned_at ?? '').localeCompare(a.pinned_at ?? ''),
         );
       const listed = new Set(tasks.map((item) => item.task.task_id));
+      const sessions = this.sessions.filter((item) => listed.has(item.task_id));
+      // the hub counts the head's figures (owner rule 2026-12-10); the page shows them as they are
+      const counts = new Map<string | null, number>();
+      for (const item of sessions) counts.set(item.model_id, (counts.get(item.model_id) ?? 0) + 1);
+      const models = [...counts]
+        .map(([model, count]) => ({ model, count }))
+        .sort((a, b) => b.count - a.count || (a.model ?? '').localeCompare(b.model ?? ''));
       return {
         generated_at: at(this.clock),
         tasks,
         more: this.more,
-        sessions: this.sessions.filter((item) => listed.has(item.task_id)),
+        sessions,
         sessions_cut: this.cut,
+        totals: { sessions: sessions.length + this.uncounted, models },
       };
     });
     for (const task of [T1, T2, T3]) {
@@ -297,7 +307,7 @@ describe('who started whom', () => {
     expect(starts(t.client, t)).toHaveLength(1);
   });
 
-  it('updates live: a session of a listed task at once, a new task by one new read', async () => {
+  it('updates live by one new read of the hub: a session of a listed task, a new task, a changed model', async () => {
     const { t, hub } = await setup();
     mount(t);
     await waitFor(() => expect(nodes()).toHaveLength(9));
@@ -310,23 +320,38 @@ describe('who started whom', () => {
         created_at: at(n),
         ...extra,
       }) as unknown as SessionRow;
-    // a subagent started below the deepest session: shown without a request
+    // a subagent started below the deepest session: the live frame alone changes nothing on the page (owner rule
+    // 2026-12-10: the page shows the hub's read) - it asks for one new read once the window of the monitoring overview
+    // has passed since the last one, and the read brings it
+    hub.sessions.push(node(240, T1, 4, FABLE));
+    t.clock.now += RELOAD_MS;
     act(() => putSession(t.store, row(240, T1, 4), [], t.clock.now));
+    expect(nodes().map((item) => item.dataset.key)).not.toContain(sid(240));
+    expect(screen.getByTestId('starts.as-of').textContent).toMatch(/· 7 sessions$/);
+    await waitFor(() => expect(starts(t.client, t)).toHaveLength(2), { timeout: 4000 });
     await waitFor(() => expect(nodes().map(keyOf)).toContainEqual([sid(240), 5]));
     expect(screen.getByText('Level 5')).toBeTruthy();
     expect(screen.getByTestId('starts.as-of').textContent).toMatch(/· 8 sessions$/);
-    expect(starts(t.client, t)).toHaveLength(1);
-    // a session of a task the read did not list (created after it): one new read brings the task, once the window of
-    // the monitoring overview has passed since the last read
+    // a session of a task the read did not list (created after it): one new read brings the task
     const T4 = '0190f000-0000-7000-8000-000000000104';
     hub.tasks.push({ task: taskRow(t, { task_id: T4, number: 4 }), creator: null });
     hub.sessions.push(node(250, T4, null));
     t.clock.now += RELOAD_MS;
     act(() => putSession(t.store, row(250, T4, null), [], t.clock.now));
-    await waitFor(() => expect(starts(t.client, t)).toHaveLength(2), { timeout: 4000 });
+    await waitFor(() => expect(starts(t.client, t)).toHaveLength(3), { timeout: 4000 });
     await waitFor(() => expect(nodes().map((item) => item.dataset.key)).toContain(sid(250)));
     expect(nodes().map((item) => item.dataset.key)).toContain('unknown');
     expect(screen.getAllByTestId('starts.origin').at(-1)!.textContent).toContain('Creator not recorded');
+  });
+
+  it('shows the figures of the head as the hub counted them, also over sessions its answer cut', async () => {
+    const { t, hub } = await setup();
+    hub.cut = true;
+    hub.uncounted = 3;
+    mount(t);
+    await waitFor(() => expect(nodes()).toHaveLength(9));
+    // 9 nodes, 7 sessions listed, the hub counts 10: the page shows the hub's figure, never a count of its nodes
+    expect(screen.getByTestId('starts.as-of').textContent).toMatch(/· 10 sessions$/);
   });
 
   it('reads again for new tasks at most once per window of the monitoring overview', async () => {
@@ -474,7 +499,14 @@ describe('who started whom', () => {
     const view = mount(t);
     expect(screen.getByTestId('starts.loading')).toBeTruthy();
     view.unmount();
-    release({ generated_at: at(1), tasks: [], more: 0, sessions: [], sessions_cut: false });
+    release({
+      generated_at: at(1),
+      tasks: [],
+      more: 0,
+      sessions: [],
+      sessions_cut: false,
+      totals: { sessions: 0, models: [] },
+    });
   });
 });
 

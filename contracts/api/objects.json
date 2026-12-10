@@ -4101,6 +4101,30 @@
             }
           ]
         },
+        "free_percent": {
+          "description": "what is left of the fullest window at the time of the answer, computed by the hub (owner rule 2026-12-10: the client computes no figure); null without a window; absent from an older hub",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "release_at": {
+          "description": "the time the page names: an exhausted one's release (until), else the reset of its fullest window; null when unknown; absent from an older hub",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "resets_at": {
           "anyOf": [
             {

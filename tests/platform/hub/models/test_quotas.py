@@ -335,6 +335,14 @@ def test_the_quotas_of_an_org_with_own_and_operator_subscriptions(keys: Keys) ->
     # every token file brings its state and release for the one count of the browser (ADR-091 section 3b)
     files = {entry["label"]: (entry["state"], entry["until"]) for entry in found["operator"]["subscriptions"]}
     assert files["max-01"] == ("exhausted", format_time(soon))
+    # what the page shows of each is the hub's (owner rule 2026-12-10): what is left of the fullest window and the time
+    # it names - an exhausted one's release, else the reset of its fullest window
+    entries = found["operator"]["subscriptions"]
+    shown = {entry["label"]: (entry["free_percent"], entry["release_at"]) for entry in entries}
+    assert shown["max-01"] == (None, format_time(soon))
+    assert shown["max-02"] == (45.0, None)
+    assert shown["max-05"] == (90.0, format_time(soon))
+    assert shown["max-07"] == (0.0, format_time(later))
     assert set(found) == {"own", "operator", "platform"}
     # a platform device that left the org is not counted
     keys.execute(

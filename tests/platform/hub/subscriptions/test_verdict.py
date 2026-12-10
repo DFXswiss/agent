@@ -72,6 +72,43 @@ def test_a_record_that_does_not_verify_is_unverifiable(desk: Desk) -> None:
     assert _verdict(desk, _store(desk, writer, _sealed(desk, writer, epoch=7))) == verdict.UNVERIFIABLE
 
 
+def _need(desk: Desk, owner: Actor, record: UUID, blocker: str | None) -> None:
+    device = desk.scene.device.id
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
+            " VALUES (%s, %s, 'token_expired', %s, %s, %s, %s)",
+            (record, owner.id, blocker, desk.hub.clock(), desk.hub.clock(), device),
+        )
+
+
+def test_the_hub_counts_the_subscriptions_that_ask_their_owner_to_act(desk: Desk) -> None:
+    """`subscription_requests` of `GET /v1/me/attention/summary` (the tile "Needs a decision"): counted by the hub from
+    the database, never by the browser over the rows it could open."""
+    writer = desk.scene.writer
+
+    def requests() -> int:
+        response = writer.browser.get("/v1/me/attention/summary")
+        assert response.status_code == 200, response.text
+        return int(response.json()["subscription_requests"])
+
+    assert requests() == 0
+    login = _store(desk, writer, _sealed(desk, writer))
+    _need(desk, writer, login, "manual")
+    check = _store(desk, writer, _sealed(desk, writer))
+    _need(desk, writer, check, "human_check")
+    # the platform logs it in itself: nothing asks the owner
+    renewing = _store(desk, writer, _sealed(desk, writer))
+    _need(desk, writer, renewing, None)
+    # a record that does not verify asks nobody
+    forged = _sealed(desk, writer)
+    forged["sig"] = b64u_encode(bytes(64))
+    _need(desk, writer, _store(desk, writer, forged), "manual")
+    assert requests() == 2
+    # another user's records are not the caller's
+    assert desk.scene.reader.browser.get("/v1/me/attention/summary").json()["subscription_requests"] == 0
+
+
 def test_the_figures_never_follow_what_the_client_could_open(desk: Desk) -> None:
     writer = desk.scene.writer
     good = _store(desk, writer, _sealed(desk, writer))

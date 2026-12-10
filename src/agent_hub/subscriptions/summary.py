@@ -83,7 +83,7 @@ from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
 from agent_hub.models.quotas import is_fable, operator_subscriptions, subscription_usage
 from agent_hub.orgs.logs import member_orgs
-from agent_hub.subscriptions import history
+from agent_hub.subscriptions import history, need
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Shared, usable_by
 from agent_hub.subscriptions.store import owner_records, rows_for
@@ -1239,6 +1239,26 @@ def read(connection: Connection, user: UUID, query: Query, platform: PlatformSta
     if usable:
         records += history.shared_rows(connection, [shared.id for shared in usable], span)
     return Inputs(rows, records, files)
+
+
+def owner_requests(connection: Connection, user: UUID, platform: PlatformState | None, now: datetime) -> int:
+    """How many of the caller's subscriptions ask their owner to act (`subscription_requests` of `GET
+    /v1/me/attention/summary`, the tile "Needs a decision"), from the database (owner rule 2026-12-10): every own record
+    the hub verifies (`verdict_rule`) whose need names a blocker (a login or the provider's check for humans; one the
+    platform logs in itself has none), and for the holder of the role `operator` every token file of a granted
+    organization that cannot be read (its operator logs it in)."""
+    stored = owner_records(connection, user)
+    verdicts = verdict_rule.verdicts(connection, user, stored)
+    needs = need.of_owner(connection, user)
+    records = sum(
+        1
+        for identity in stored
+        if verdicts[identity.id] == VERIFIED
+        and (found := needs.get(identity.id)) is not None
+        and found["blocker"] is not None
+    )
+    files = sum(1 for entry in _files(connection, _granted(connection, user, platform), now) if not entry["readable"])
+    return records + files
 
 
 def course_of(inputs: Inputs, span: history.Query) -> Course | None:

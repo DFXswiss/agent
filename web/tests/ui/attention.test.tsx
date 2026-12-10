@@ -365,10 +365,20 @@ describe('situation view', () => {
       w.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: w.me.id, primary: false, record: sealed }));
     };
     const tile = () => screen.getByTestId('overview.count.decision');
-    // only the subscription asks: the list is not empty, the tile counts it (0 tasks of the summary + 1), the sum of the
-    // open tasks does not (it is no task)
+    /** The hub counts the subscriptions that ask their owner (`subscription_requests`, owner rule 2026-12-10): the tile
+     *  shows that number, never a count of the rows this browser opened. */
+    const requests = (w: TaskWorld, count: number) => {
+      const across = w.client.routes.get('GET /v1/me/attention/summary')!;
+      w.client.on('GET /v1/me/attention/summary', async (body, target) => ({
+        ...((await across(body, target)) as object),
+        subscription_requests: count,
+      }));
+    };
+    // only the subscription asks: the list is not empty, the tile counts it (0 tasks of the summary + the hub's 1), the
+    // sum of the open tasks does not (it is no task)
     const t = await world();
     t.client.on('GET /v1/me/subscriptions', () => listed(true));
+    requests(t, 1);
     await serveRecord(t);
     const router = mount(t, `/o/${t.org}?show=decision`);
     const group = screen.getByTestId('attention.group.situation:decision');
@@ -402,6 +412,7 @@ describe('situation view', () => {
     // a subscription that needs nothing asks nobody: the empty list says so
     const none = await world();
     none.client.on('GET /v1/me/subscriptions', () => listed(false));
+    requests(none, 0);
     await serveRecord(none);
     cleanupAll();
     mount(none, `/o/${none.org}?show=decision`);
@@ -409,6 +420,15 @@ describe('situation view', () => {
     expect(await within(third).findByTestId('attention.empty')).toHaveTextContent('Nothing waits for a decision.');
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '0'));
     expect(within(third).queryByTestId('attention.subscription')).toBeNull();
+    // the tile shows the hub's number, also where it differs from the rows this browser opened (a record it cannot
+    // open, a token file it does not load): the database decides
+    const differs = await world();
+    differs.client.on('GET /v1/me/subscriptions', () => listed(false));
+    requests(differs, 3);
+    await serveRecord(differs);
+    cleanupAll();
+    mount(differs, `/o/${differs.org}?show=decision`);
+    await waitFor(() => expect(tile()).toHaveAttribute('data-count', '3'));
   });
 
   it('answers a question from the view and reports a failed send', async () => {
