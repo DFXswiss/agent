@@ -459,6 +459,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   und [§16 Punkt 4](#k-16-b4) (in der Session selbst wird weiterhin nichts ausgeführt); ergänzt
   [Idee 27](#k-idee-27) und [Idee 28](#k-idee-28) ([A6](#a-6)).
 - **Umsetzung:** gebaut – [ADR-059](adr/059-work-vm-on-request.md) (KOR-29).
+  **Geändert durch [E-74](#e-74)** (2026-12-10): Einträge des Agenten-Tresors, die ihr Eigentümer einzeln erlaubt,
+  dürfen in eine Arbeits-VM – ausgeschaltet, bis er sie erlaubt, höchstens ein Task und 8 Stunden, protokolliert, nur
+  in Workgroups ohne anderen Schreibenden; Plattform-Zugangsdaten bleiben draussen
+  ([ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) Entscheid 3).
 
 <a id="e-09"></a>
 
@@ -882,6 +886,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** offen – Zielbild, Wahl und Abbaupfad [ADR-098](adr/098-working-modes.md) (KOR-72); gebaut wird in
   den dort in §9 genannten Paketen. Schritt 1 (Grundlage: Katalog, Wahl per Oberfläche, Werkzeug und Satz, Ausschalten,
   Treiber-Rahmen, nur ein Testmodus) in KOR-75, [spec/18-working-modes.md](spec/18-working-modes.md).
+  **Geändert durch [E-74](#e-74)** (2026-12-10): Die Zugänge des Auftraggebers zu Postfächern, Projektverwaltung,
+  Telegram und Browserwerkzeugen ziehen auf die Plattform, und die Laptop-Brücke von
+  [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) §4 darf auf dem Rechner eines Nutzers laufen,
+  der sie einrichtet.
 
 <a id="e-33"></a>
 
@@ -985,6 +993,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut für das Postfach – [ADR-099](adr/099-mailboxes-read-by-the-platform.md) (KOR-74,
   [Entscheidungen](decisions/KOR-74.md)): Operation `mail.find` ohne VM, das Passwort bleibt auf dem Gerät; E2E-74
   (`e2e/platform/specs/e2e-74-mailbox.spec.ts`).
+  **Geändert durch [E-74](#e-74)** (2026-12-10): Einträge des Agenten-Tresors, die ihr Eigentümer einzeln erlaubt,
+  dürfen als maskierte Umgebung oder Datei in eine Arbeits-VM – ausgeschaltet, bis er sie erlaubt, höchstens ein Task
+  und 8 Stunden, protokolliert, nur in Workgroups ohne anderen Schreibenden
+  ([ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) Entscheid 3).
 
 <a id="e-38"></a>
 
@@ -1000,7 +1012,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   eigenes)“ und zum vorgelegten Konzept: „nur als Konzept anlegen, noch nicht umsetzen“
 - **Bezug:** baut auf [E-37](#e-37) (eine Sitzung hält nie das Geheimnis, das sie nennt) und [E-33](#e-33) auf. Als
   Arbeitsweise nie Pflicht und nie von selbst an ([E-32](#e-32)).
-- **Umsetzung:** nicht beauftragt – Konzept [ADR-101](adr/101-agent-vault.md).
+- **Umsetzung:** offen – **beauftragt durch [E-74](#e-74)** (2026-12-10): Stufe 1 von
+  [ADR-101](adr/101-agent-vault.md) mit persönlichen Sammlungen und der SSH-Weiterleitung, als Stufe S1 von
+  [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md); zuvor nicht beauftragt, nur Konzept.
 
 <a id="e-39"></a>
 
@@ -1306,6 +1320,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   **Geschärft durch [E-73](#e-73)** (2026-12-08): Zentral liegt auch die Entscheidung, welches Abo und welchen
   Modellzugang eine Session nutzt; kein Gerät trifft sie für sich
   ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
+  **Geändert durch [E-74](#e-74)** (2026-12-10): Die Laptop-Brücke von
+  [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) §4 erreicht, was nur auf dem Laptop des
+  Nutzers liegt, und hält ihre Einstellungen dort; nur für den Nutzer, der sie einrichtet.
 
 <a id="e-51"></a>
 
@@ -2368,7 +2385,40 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-74"></a>
 
-### E-74 – Arbeitsmanagement wie in Jira: wer Jira kennt, findet sich auf agent.dfx.swiss sofort zurecht
+### E-74 – Eine gehostete Session kann alles, was die lokale Session des Auftraggebers kann, auch Privates
+
+- **Datum:** 2026-12-10
+- **Regel:** Der Auftraggeber kann auf agent.dfx.swiss eine Session starten, die auf der Plattform läuft und dieselben
+  Ergebnisse erreichen kann wie seine lokale Claude-Code-Session auf dem Laptop, geschäftlich wie privat. Private
+  Sessions laufen in seiner privaten Organisation, geschäftliche in der Organisation DFX; er wählt die Organisation beim
+  Anlegen des Tasks. Die Session behält ihre Sandbox und erreicht die Ergebnisse mit Plattform-Operationen, ihrer
+  Arbeits-VM und dem Agenten-Tresor; was so nicht erreichbar ist, nennt
+  [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) §2. Die dreizehn Entscheide von ADR-904 §7
+  gelten wie dort empfohlen. Die frühere persönliche Regel des Auftraggebers, dass Privates nie auf agent.dfx.swiss
+  läuft, ist damit ersetzt.
+- **Wortlaut:** „ich will dass ich auf agent.dfx.swiss eine claude session starten kann die auf agent gehostet ist,
+  jedoch zu 100% die selben berechtigungen hat und alles tun kann, was du hier tun kannst“ – auf die Wahl zwischen
+  nur Geschäftlichem, Fernsteuerung der lokalen Session und allem: „Wirklich alles, auch Privates“ – zu den Entscheiden
+  von ADR-904: „ja, starte die Umsetzung“.
+- **Bezug:** ändert [E-32](#e-32) zweimal: Die Zugänge des Auftraggebers zu Postfächern, Projektverwaltung, Telegram
+  und Browserwerkzeugen ziehen trotz des letzten Satzes von E-32 auf die Plattform (ADR-904 Entscheide 2 und 8), und
+  die Laptop-Brücke von ADR-904 §4 darf auf seinem Rechner laufen (Entscheid 5). Ändert [E-50](#e-50) für die
+  Laptop-Brücke, die erreicht, was nur auf dem Laptop liegt, und ihre Einstellungen dort hält (Entscheid 5). Ändert
+  [E-37](#e-37) und den Satz von [E-08](#e-08), dass die Arbeits-VM keine Zugangsdaten enthält, für die Einträge, die
+  der Auftraggeber einzeln erlaubt – ausgeschaltet, bis er sie erlaubt, höchstens ein Task und 8 Stunden,
+  protokolliert, nur in Workgroups ohne anderen Schreibenden (Entscheid 3). Beauftragt [E-38](#e-38)
+  ([ADR-101](adr/101-agent-vault.md)) mit persönlichen Sammlungen unter dem Schlüssel `CK` des Nutzers und ändert
+  ADR-101 Entscheide 1 und 2 (Entscheide 2 und 3). Ändert [ADR-098](adr/098-working-modes.md) §5 für Nachrichten,
+  die Sessions des Auftraggebers in seinem Namen senden (Entscheid 8). Hält [E-11](#e-11) (jede Bestätigung
+  ist eine freiwillige Einstellung), [E-62](#e-62) (der zentrale Ausführungsdienst öffnet die Zugangsdaten und setzt sie ein; kein Runner-Gerät hält
+  sie) und
+  [E-72](#e-72) (persönliche Fähigkeiten nur in Workgroups, für die der Auftraggeber sie freigibt, Entscheid 13).
+- **Umsetzung:** offen – [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md), Stufen S1 bis S4
+  (§6), je ein Pull Request; die Laptop-Brücke zuletzt.
+
+<a id="e-75"></a>
+
+### E-75 – Arbeitsmanagement wie in Jira: wer Jira kennt, findet sich auf agent.dfx.swiss sofort zurecht
 
 - **Datum:** 2026-12-10
 - **Regel:** Wer Jira kennt, findet sich auf agent.dfx.swiss sofort zurecht: dieselben Konzepte, dieselben Orte,
@@ -2588,7 +2638,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   der Entscheide von [E-55](#e-55) die Namen von Repositories anderer Produkte.
 - Die Zitate von [E-70](#e-70), [E-71](#e-71) und [E-73](#e-73) sind Auszüge aus längeren gesprochenen Anweisungen; jede Auslassung
   ist mit „[…]“ gekennzeichnet.
-- Das Zitat von [E-74](#e-74) ist ein Auszug aus einem längeren schriftlichen Auftrag in englischer Sprache; jede
+- Das Zitat von [E-75](#e-75) ist ein Auszug aus einem längeren schriftlichen Auftrag in englischer Sprache; jede
   Auslassung ist mit „[…]“ gekennzeichnet. Ausgelassen sind die Rolle des beauftragten Agenten, die Arbeitsregeln für
   Pakete, Reviews und Merges, Einzelheiten der Punkte 3 bis 6 und die Abnahme, keine Namen, Adressen, Konten oder
   Personen.
@@ -2628,5 +2678,5 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 | [E-70](#e-70) Ruhige Seiten | Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut. Elf Routen bestehen die Prüfung der Kriterien C2, C3, C7, C8, C9 und C12 schon heute (`*`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/o/:org/workgroups`, `/o/:org/skills`, `/o/:org/monitoring`, `/settings/preferences`, `/settings/connections`); ihre übrigen Kriterien gehören zu ihren Arbeitspaketen. Bei den anderen (Stand 2026-12-08, gemessen mit einer grossen echten Organisation bei 1470 × 923 px): Seiten sind beim Aufruf viele Bildschirmhöhen lang (Pull Requests 15, Einträge ohne Gerät im Monitoring 13, Audit 11, Konto und Sicherheit 9, Session 8,5, Task-Tabelle 7, Start 5,8, Benachrichtigungen 4,2, Workgroup-Einstellungen 3,5); die Task-Tabelle beginnt unter 16 Zählern und 11 Auswahlfeldern; Zeiten stehen mit Millisekunden; Zustände, Operationstypen und Audit-Aktionen stehen als roher Code; IDs stehen statt Namen; ein Befehl ist an mehreren Stellen der einzige Weg; Anrede, Begriffe und Schreibweise wechseln. Jede Route, die die Prüfung noch nicht besteht, steht in der Ausnahmeliste `web/e2e/volume/calm-allow.ts` mit ihrem Arbeitspaket; eine Route, die sie besteht, steht nicht darin (sonst schlägt der Lauf fehl), und die Liste wird nur kürzer. Die Telefongrösse und die drei Support-Seiten sind im Browser noch nicht angesehen | Arbeitspakete WP-1 … WP-8 in [calm-pages-work-packages.md](calm-pages-work-packages.md) (WP-1 nach dem Umbau der Task-Übersicht im Design „DFX Work“); für Anrede und Begriffe (WP-7, WP-8) vorher die Entscheide D-796-1 und D-796-2 des Auftraggebers ([ADR-796](adr/796-calm-pages.md)) |
 | [E-71](#e-71) Eine Auslastung je Gerät | Die Regel ist umgesetzt. Als einzige alte Form nimmt der Hub in einem Heartbeat noch die beiden entfernten Zähler `cpu_load_pct` und `cpu_load_max_pct` an und verwirft sie (nicht gespeichert, nicht gelesen, nicht ausgeliefert), damit ein Gerät mit dem Runner vor E-71 verbunden bleibt; ein solches Gerät meldet keine Messung und bekommt bis zu seiner Aktualisierung keine neue Session. Die Auslegungen der Umsetzung (unter anderem: der grössere der beiden Werte als Auslastung) stehen als offene Entscheidungen des Auftraggebers in [ADR-819](adr/819-one-load-score-per-device.md) | Folgeschritt, sobald jedes Gerät eine Auslastung meldet: die beiden Zähler entfallen aus Vertrag und Hub ([ADR-819](adr/819-one-load-score-per-device.md), Abschnitt 9, Schritt 2) |
 | [E-71](#e-71) Ein Gerät entscheidet nichts | Runner und Gast-Agent entscheiden heute noch an vielen Stellen selbst: Wahl und Rangfolge (VM, Konto, Golden, Grösse; das Modell auf dem vom Hub vorgegebenen Zugang), Zulassung nach eigener Regel, Ausweich- und Wiederholungsregeln, Zeitpläne, die Wahl des messenden Geräts und Fristen und Schwellen aus Konstanten und Einstellungen des Geräts (Liste mit Stelle, Urteil und Risiko in [runner-logic-inventory.md](runner-logic-inventory.md)) | Die Arbeitspakete in runner-logic-inventory.md ([ADR-820](adr/820-a-device-decides-nothing.md)); gebaut sind die Wahl des Abos durch den Hub ([E-73](#e-73), [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)) und ein Lastwert je Gerät ([ADR-819](adr/819-one-load-score-per-device.md)) |
-| [E-74](#e-74) Arbeitsmanagement wie in Jira | Gebaut ist der Stand von [E-41](#e-41): erfasste Tasks mit drei festen Status, Dringlichkeit, Person, Thema, Labels, eigenen Feldern, Verknüpfungen, Liste, Tabelle, Board der Agenten-Situationen, gespeicherten Ansichten, Verlauf und Import ([ADR-107](adr/107-captured-tasks.md), [ADR-108](adr/108-task-dashboard.md), [ADR-455](adr/455-jira-like-tickets.md)). Es fehlen: eigene Status und Workflows, Vorgangstypen, Hierarchie und Schlüssel, Rang und Statusboard, Sprints und Backlog, Start- und Fälligkeitsdatum mit Zeitachse, Abfragesprache, Berichte und Dashboards, Automatisierungsregeln, Beobachter, Zeiterfassung, Sammelbearbeitung, Tastenkürzel, der dunkle Modus. Entworfen und spezifiziert, nicht gebaut | Pakete WM-01 … WM-26 in [work-management-work-packages.md](work-management-work-packages.md) ([ADR-906](adr/906-work-management.md)); vorher die Entscheide D-906-1 … D-906-10 des Auftraggebers (ADR-906 Abschnitt 13), je mit Empfehlung, nach der gebaut wird, solange er nichts anderes entscheidet; darunter D-906-6: die Bestätigung des Eintrags E-74 selbst, die angefragt ist |
+| [E-75](#e-75) Arbeitsmanagement wie in Jira | Gebaut ist der Stand von [E-41](#e-41): erfasste Tasks mit drei festen Status, Dringlichkeit, Person, Thema, Labels, eigenen Feldern, Verknüpfungen, Liste, Tabelle, Board der Agenten-Situationen, gespeicherten Ansichten, Verlauf und Import ([ADR-107](adr/107-captured-tasks.md), [ADR-108](adr/108-task-dashboard.md), [ADR-455](adr/455-jira-like-tickets.md)). Es fehlen: eigene Status und Workflows, Vorgangstypen, Hierarchie und Schlüssel, Rang und Statusboard, Sprints und Backlog, Start- und Fälligkeitsdatum mit Zeitachse, Abfragesprache, Berichte und Dashboards, Automatisierungsregeln, Beobachter, Zeiterfassung, Sammelbearbeitung, Tastenkürzel, der dunkle Modus. Entworfen und spezifiziert, nicht gebaut | Pakete WM-01 … WM-26 in [work-management-work-packages.md](work-management-work-packages.md) ([ADR-906](adr/906-work-management.md)); vorher die Entscheide D-906-1 … D-906-10 des Auftraggebers (ADR-906 Abschnitt 13), je mit Empfehlung, nach der gebaut wird, solange er nichts anderes entscheidet; darunter D-906-6: die Bestätigung des Eintrags E-75 selbst, die angefragt ist |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

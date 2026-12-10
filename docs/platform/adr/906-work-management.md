@@ -1,12 +1,12 @@
 # ADR-906: Work management – workflows, issue types, keys, rank and boards, sprints, timeline, a query language, reports, automation, watchers and time logging on top of the captured tasks
 
-Status: Accepted (2026-12-10) as the design of rule E-74. Specified, not built: the work packages WM-01 … WM-26
+Status: Accepted (2026-12-10) as the design of rule E-75. Specified, not built: the work packages WM-01 … WM-26
 ([work-management-work-packages.md](../work-management-work-packages.md)) build it behind the feature switch of
 section 11; until a package is merged the built state of the documents it names holds. Extends
 [ADR-107](107-captured-tasks.md), [ADR-108](108-task-dashboard.md) and [ADR-455](455-jira-like-tickets.md); nothing of
 them is superseded. The open decisions of the owner are listed in section 13.
 
-- [KONZEPT](../KONZEPT.md): [E-74](../KONZEPT.md#e-74), [E-41](../KONZEPT.md#e-41), [A22](../KONZEPT.md#a-22), [E-04](../KONZEPT.md#e-04), [E-26](../KONZEPT.md#e-26), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-70](../KONZEPT.md#e-70)
+- [KONZEPT](../KONZEPT.md): [E-75](../KONZEPT.md#e-75), [E-41](../KONZEPT.md#e-41), [A22](../KONZEPT.md#a-22), [E-04](../KONZEPT.md#e-04), [E-26](../KONZEPT.md#e-26), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
 - Summary: The captured tasks become a complete work management that a person who knows Jira finds their way around at once: workflows with statuses in three categories and transitions, issue types with a hierarchy and keys per topic, a rank, status boards with drag and drop, sprints and a backlog, start and due dates with a timeline, a query language, reports and dashboards, automation rules, watchers, notifications and time logging. The hub holds IDs, codes, numbers and times and computes every figure; every name and text stays sealed; nothing is deleted; old clients keep working; everything ships behind one feature switch per environment
 
@@ -16,7 +16,7 @@ commands and alternatives. Other documents cite them as "ADR-906 §n".
 
 ## Context
 
-The owner ordered ([E-74](../KONZEPT.md#e-74)) that anyone who knows Jira finds their way around agent.dfx.swiss at
+The owner ordered ([E-75](../KONZEPT.md#e-75)) that anyone who knows Jira finds their way around agent.dfx.swiss at
 once: the same concepts, the same places, the same flows, with an agent that can execute any ticket as the extra. The
 order names six parts: a status board with drag and drop; custom statuses and workflows; issue types with a hierarchy
 and keys; a backlog and sprints; a timeline; and a query language, reports, dashboards, automation, watchers, time
@@ -1214,7 +1214,7 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
 
    **Whom this concerns:** only a view saved with a new column, a new group or a sort by a new column after
    WM-25, read by a client older than WM-25. Every existing view, and every view that names no new value, is
-   read and written by every client as today (E-74: existing saved views keep working). **No mitigation exists
+   read and written by every client as today (E-75: existing saved views keep working). **No mitigation exists
    on the base, and none is added:** the tool's `hub_outdated` (`src/agent_platform/errors.py`,
    `customfields.outdated()`) tells of a hub that is older than the tool, not of a tool older than a stored
    body, and an older tool cannot be taught anything by this design; so the older tool's stale or missing
@@ -2300,7 +2300,7 @@ of the board, the backlog and the timeline (decision note of WM-06).
 | D-906-3 | A panel gadget of a dashboard shows rows or a chart whose one place is elsewhere: the first ten rows of a saved filter (its place: the task overview with that filter), a pie chart by a field (the same), the chart of a report (the report's page), sprint health (the summary of the sprint's board). The order names these gadgets ("filter results, pie chart by field, sprint health, assigned to me"); E-61 and ADR-642 §1 want every view at one place. (a) The panel is the overview level of that place and links to it – its beginning or its figures, never a second full presentation (§7 item 3, §10 item 12) –, or (b) a gadget is only a figure with a link? | (a), and the design is built so: it is what a dashboard is for, and every full list, chart page and board keeps its one place. With (b) the four panel types become figure gadgets with links and the panels are dropped. |
 | D-906-4 | Dark mode for the whole web client as part of this work (WM-04), or the new pages only? | The whole client: one look, one switch. |
 | D-906-5 | A board column shows its first ten cards on the landing page (C3). Is that the reading of E-70 the owner wants for a board? | Yes; the alternative is an explicit exception of the owner for work surfaces, which this design does not assume. |
-| D-906-6 | Rule [E-74](../KONZEPT.md#e-74) was entered from the task order of 2026-12-10, which was written in English and given through the owner's agent. Does the owner confirm the entry as a rule of the owner? | Confirm. If the owner declines, the entry and its requirement row are removed and this ADR cites E-41 alone. |
+| D-906-6 | Rule [E-75](../KONZEPT.md#e-75) was entered from the task order of 2026-12-10, which was written in English and given through the owner's agent. Does the owner confirm the entry as a rule of the owner? | Confirm. If the owner declines, the entry and its requirement row are removed and this ADR cites E-41 alone. |
 | D-906-7 | A rule acts with the rights of the admin who last saved it and changes nothing in a workgroup that admin may not write (§8 item 6). Should a rule of the organization instead act in every workgroup, as the platform? | No: keep the author's rights; an organization that wants a rule everywhere has it saved by an admin who writes everywhere. |
 | D-906-8 | A tree – a parent, its children and their epic – lives in one workgroup (Context, rule 3; §2 item 3): a parent must be a task of the child's workgroup (a task's workgroup never changes, so a tree stays where it was made). The cost: an epic and all its stories and sub-tasks are planned in one workgroup; work of one epic that is done in several workgroups needs an epic per workgroup (a topic, a board, a sprint and the timeline still span workgroups, and an epic may hold stories of other topics). The alternative: trees across workgroups, with a view of every tree per reader (progress, sums and swimlanes over the children each reader reads) and recorded exceptions – the opaque ID of a parent or epic a reader cannot read, a refusal that tells of an unreadable open child or sub-task, a type change judged over unreadable children. Is one workgroup per tree accepted? | One workgroup per tree. It is what lets every reader of a task read its parent, epic and children, so that no figure differs per reader and nothing of a hierarchy reveals a task; the alternative was drafted and needed four recorded exceptions and a per-reader object for every tree. |
 | D-906-9 | A rule names no task, and no transition condition looks at the tasks that block a task (§8 items 3 and 4; §1 item 7): a rule's condition may not use `parent`, `epic`, `key`, `childrenOf()` or `linkedTasks()` (only `parent IS [NOT] EMPTY`), its action `set_field` cannot set a parent, a run records no task but its own, and the catalog of conditions has no `blockers_completed`. The cost: no rule "for the children of epic X" (a label or a sprint serves instead), no rule that moves a task under a parent, and a workflow cannot hold a task until its blockers are done (the timeline marks a late dependency). The alternative: allow them, with the parts of a rule that name a task answered only to members who read that task, and with a recorded exception for the refusal that tells of an open blocker in a workgroup the caller cannot read. Is this accepted? | As designed: every member reads the rules, so a rule must carry no trace of a task, and a link may lead into a workgroup the caller cannot read. Both can be added later without a change of stored data. |
@@ -2331,7 +2331,7 @@ of the board, the backlog and the timeline (decision note of WM-06).
   [work-management-work-packages.md](../work-management-work-packages.md) (packages, database changes, tests,
   design acceptance).
 - Evidence per package: hub tests with a real PostgreSQL, contract tests, web unit tests, end-to-end tests on desktop
-  and phone, agent tool tests; the eight acceptance flows of E-74 as end-to-end tests (WM-26).
+  and phone, agent tool tests; the eight acceptance flows of E-75 as end-to-end tests (WM-26).
 
 ## Deviation from DESIGN.md
 

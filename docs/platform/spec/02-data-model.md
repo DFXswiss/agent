@@ -265,7 +265,7 @@ children numbered by `created_at`, `id`); the partial index `task_open_owner` (`
 | `attachment_object` | `id` uuid PK (UUIDv7 chosen by the uploading browser), `org_id`, `wg_id` (no foreign key: `wg` is a projection of the log), `author_id` (the uploading user), `state` CHECK in (`uploading`,`complete`), `chunks`, `size` (sealed bytes stored so far), `digest` NULL, `created_at`, `updated_at` (last chunk), `completed_at` NULL; indexes on `org_id` and on `updated_at` of uploads | `complete` ⇔ `completed_at` and `digest` set. Only complete objects are read. Migration `0045_attachments`; uploads without a chunk for 6 h are moved into `attachment_object_removed` / `attachment_chunk_removed` by the job `attachments.expire` (E-66, §2.10); the quota `AGENT_HUB_ATTACHMENT_ORG_BYTES` sums every object of the org. File name, media type and the prompt that names the object are never stored here (they are inside the prompt's ciphertext) |
 | `attachment_chunk` | (`object_id` → `attachment_object` on delete cascade, `chunk_index`) PK, `ct` bytea (sealed chunk, `04-crypto.md` §4.14), `sha256` bytea | ciphertext only; inside the transactional backup |
 
-#### 2.4.6 Work management **(planned, [ADR-906](../adr/906-work-management.md), rule [E-74](../KONZEPT.md#e-74); built by WM-02 … WM-23)**
+#### 2.4.6 Work management **(planned, [ADR-906](../adr/906-work-management.md), rule [E-75](../KONZEPT.md#e-75); built by WM-02 … WM-23)**
 
 Specified, not built: until the package named in the last column is merged, the tables and columns of this section do
 not exist and §2.4 above is the built state. Exact types, NULL, defaults, foreign keys, indexes and the kind of every

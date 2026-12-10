@@ -1826,7 +1826,7 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   `ci.check.reason`, `ci.check.exit`, `ci.check.summary`, `ci.check.started`, `ci.check.duration`, `ci.check.log`,
   `ci.loading`, `ci.empty`, `ci.failed` (the shared `LoadError` of §12.6 with its "Try again").
 
-### 5.7 Work management **(planned, [ADR-906](../adr/906-work-management.md), rule [E-74](../KONZEPT.md#e-74); built by WM-04 … WM-25)**
+### 5.7 Work management **(planned, [ADR-906](../adr/906-work-management.md), rule [E-75](../KONZEPT.md#e-75); built by WM-04 … WM-25)**
 
 Specified, not built. A person who knows Jira finds the same concepts at the same places: projects with a board, a
 backlog, a timeline, reports and settings; a task page with a detail column; dashboards; a query language; rules.

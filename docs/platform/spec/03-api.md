@@ -301,7 +301,7 @@ read them for the history) joined in the client with the task's verified `task.m
 `task.fields`, `label.profile` and `view.profile` (§10). An older hub answers the link routes `404` and refuses the
 kinds (`kind_not_allowed`).
 
-**Work management (planned, ADR-906, rule E-74).** The three status codes stay and become the category of a task's
+**Work management (planned, ADR-906, rule E-75).** The three status codes stay and become the category of a task's
 status; own statuses with transitions, issue types, a parent, keys per topic, a rank, sprints, story points, dates,
 estimates, watchers and work logs are added by the routes and fields of §4.18. Until its packages are merged, and
 wherever the feature switch is off, everything in this section holds unchanged.
@@ -1144,7 +1144,7 @@ GitHub tells the hub when something changes; the central executors read what cha
 | `GET /v1/platform/github-hooks` | browser, `platform:admin` | `{hooks:[{id, owner, created_at, retired_at?, active, deliveries, last_delivery_at?}], truncated}` the newest 100, `truncated` when older ones were left out, never a secret (read resource `platform.github_hooks`) |
 | `POST /v1/platform/github-hooks/{id}/retire` | browser, `platform:operator` | `{}` → `{id, retired:true}`; an unknown or ended hook `404 not_found`; audit `github_hook.retire {owner}` |
 
-### 4.18 Work management **(planned, [ADR-906](../adr/906-work-management.md), rule [E-74](../KONZEPT.md#e-74); built by WM-01 … WM-24)**
+### 4.18 Work management **(planned, [ADR-906](../adr/906-work-management.md), rule [E-75](../KONZEPT.md#e-75); built by WM-01 … WM-24)**
 
 Specified, not built: until the package named with a route is merged the hub does not have it, and §4.6 is the built
 state of the tasks. The schemas are written by the packages (`contracts/api/`, the names in ADR-906); every change is

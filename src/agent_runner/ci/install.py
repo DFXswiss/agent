@@ -27,19 +27,28 @@ Install, in this order:
    of the controller's group, so the runner can give its socket that group and read the spool.
 2. **Directories** below `--base` (default `/var/agent-ci`): the base and `log/` (controller, 0750), `spool/`
    (controller, group-readable by the runner: 0750, its archives 0640), `run/` (the runner's socket directory: owned by
-   the runner's account, group the controller's, 0750; not under `/var/run`, which macOS empties at boot) and the
-   textfile directory of the metrics (`--textfile-dir`, default `<base>/metrics`, controller, 0755).
+   the runner's account, group the controller's, 0750; not under `/var/run`, which macOS empties at boot), `images/`
+   (the image archives of builds, ADR-865: owned by the runner's account, group the controller's, 0770, so the runner
+   writes an archive and the controller reads and deletes it), `registry/` (the registry tokens of `agent-ci registry
+   set`: controller, 0700) and the textfile directory of the metrics (`--textfile-dir`, default `<base>/metrics`,
+   controller, 0755).
 3. **Configuration** (`--config`, controller, 0600; `repos.py`): the repositories (`--repository
    repo=<owner/name>,org=<uuid>,wg=<uuid>,task=<uuid>,session=<uuid>[,size=<size>][,statuses=<mode>][,reports=<mode>]
-   [,release=<head>><base>]...`, repeatable; the fixed task of each repository, D-12; `statuses=` the commit statuses
-   of its heads, `checks`, `both` (default) or `aggregate` of `repos.py`; `release=` repeatable, the release rules of
-   `repos.py`, e.g. `release=develop>main`), `task_url`, `poll_seconds`, `socket` (`<base>/run/ci.sock`), `spool` and
-   `app.key_file` (`<base>/app.pem`). An existing configuration keeps its `app` entries (`client_id`, `app_id`,
-   `slug`, `key_file`) and the `installation_id` of every repository it names: install never overwrites what
-   `agent-ci setup` wrote. Without `--repository` the existing repositories stay.
+   [,release=<head>><base>]...[,build=<branch>><image>:<tag>]...`, repeatable; the fixed task of each repository,
+   D-12; `statuses=` the commit statuses of its heads, `checks`, `both` (default) or `aggregate` of `repos.py`;
+   `reports=` how the results reach GitHub, `statuses`, `check_runs` or `both` of `repos.py`; `release=` repeatable,
+   the release rules of `repos.py`, e.g. `release=develop>main`; `build=` repeatable, the build rules of `repos.py`,
+   e.g. `build=develop>example-org/example-api:beta`, a rule on `main` or `master` refused as
+   `build_branch_production`), `task_url`, `poll_seconds`, `socket` (`<base>/run/ci.sock`), `spool`, `images`
+   (`<base>/images`), `app.key_file` (`<base>/app.pem`) and, once a repository has build rules, the entry of Docker
+   Hub in `registries` (`credential_file` `<base>/registry/registry-1.docker.io.json`, `token_host` `auth.docker.io`;
+   an existing entry stays). An existing configuration keeps its `app` entries (`client_id`, `app_id`, `slug`,
+   `key_file`) and the `installation_id` of every repository it names: install never overwrites what `agent-ci setup`
+   wrote. Without `--repository` the existing repositories stay.
 4. **The runner's switch** `<runner home>/ci/area.json` (`--runner-home`, default `<home of the runner account>/
-   .local/share/agent-runner`; runner, 0640): `socket`, `gid` (the controller's group) and `spool`; every other key -
-   `merge_gate` above all - stays as it is and is never written by install. The runner reads it at its next start.
+   .local/share/agent-runner`; runner, 0640): `socket`, `gid` (the controller's group), `spool` and `images`; every
+   other key - `merge_gate` above all - stays as it is and is never written by install. The runner reads it at its next
+   start.
 5. **Program**: what the service starts. With `--source <commit|path>` install provisions the controller's own
    program environment: a virtual environment `<program dir>/<id>` (`--program-dir`, default `/usr/local/agent-ci`:
    root, group the controller's, 0750; outside the base, which the controller's account owns and could rename, and
@@ -86,11 +95,19 @@ Install, in this order:
 Every refusal and failure of `install` and `uninstall` ends the command with exit status 1 (2 for an option the parser
 or `--repository` refuses); only a run that is done, or a dry run, ends with 0.
 
-Uninstall (`--purge` also removes the app key and the setup state of `agent-ci setup`) unloads the service, removes the
-plist if install wrote it, restores the three keys of `area.json` it changed (or removes the file it created),
-removes the configuration it created, the program environments it built, the membership it added, the account and
-group it created, the record, and the directories it created (the record directory last) when they are empty (a
-directory that still holds files, or a link in its place, is kept and named).
+Uninstall (`--purge` also removes the app key, the setup state of `agent-ci setup` and the registry tokens of `agent-ci
+registry set` the configuration names below `<base>/registry/`) unloads the service, removes the plist if install
+wrote it, restores the keys of `area.json` it changed (`AREA_KEYS`, or removes the file it created), removes the
+configuration it created, the program environments it built, the membership it added, the account and group it
+created, the record, and the directories it created (the record directory last) when they are empty (a directory that
+still holds files, or a link in its place, is kept and named - `registry/` with a token in it without `--purge`).
+
+`agent-ci --config <file> registry set --host <host> --username <name>` (as root, after install; ADR-865 section 5)
+writes the registry token of a registry the configuration names (`registries`) for the build rules' images: the token
+is read from standard input (never from an argument), checked once at the registry's token service for every image of
+the build rules at that registry (`publish.Publisher.check_token`), and only then written as `{"username", "token"}`
+to the configuration's `credential_file` (which must lie in `<base>/registry/`; controller, 0600, in the directory
+0700 of the controller's account). Nothing prints or logs the token.
 
 The system calls go through `Host` (`MacHost` on the device); the tests use a double of it.
 """
@@ -114,7 +131,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from agent_runner.ci.publish import Publisher, PublishError
 from agent_runner.ci.repos import (
+    PRODUCTION_CODE,
+    REGISTRY,
+    REGISTRY_TOKEN_HOST,
     REPORT_DEFAULT,
     REPORT_MODES,
     SIZES,
@@ -122,6 +143,8 @@ from agent_runner.ci.repos import (
     STATUS_MODES,
     UUID,
     ConfigError,
+    Registry,
+    builds_of,
     parse,
     releases_of,
     repo_name,
@@ -146,6 +169,12 @@ FIRST_ID = 600
 MAX_ID = 2**31 - 1
 SOCKET = "ci.sock"
 KEY_FILE = "app.pem"
+IMAGES = "images"
+REGISTRY_DIR = "registry"
+AREA_KEYS = ("socket", "gid", "spool", "images")
+"""The keys of the runner's `area.json` install writes and uninstall restores."""
+USERNAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,254}")
+"""The account name of a registry token (`registry set`)."""
 NAME = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 REQUIRED = {"repo", "org", "wg", "task", "session"}
 REPOSITORY_KEYS = REQUIRED | {"size", "statuses", "reports"}
@@ -479,18 +508,42 @@ class Options:
     record_dir: Path = RECORD_DIR
 
 
+def _builds_option(texts: Sequence[str]) -> list[dict[str, str]]:
+    """The build rules of `build=<branch>><image>:<tag>` (`repository_option`)."""
+    rules = []
+    for text in texts:
+        branch, arrow, target = text.partition(">")
+        image, colon, tag = target.rpartition(":")
+        if not arrow or not colon:
+            raise InstallFailed("repository_invalid", "build=<branch>><image>:<tag>")
+        rules.append({"branch": branch, "image": image, "tag": tag})
+    try:
+        builds_of(rules, "build")
+    except ConfigError as error:
+        if error.code == PRODUCTION_CODE:
+            raise InstallFailed(PRODUCTION_CODE, "main and master are built by no build rule") from None
+        raise InstallFailed(
+            "repository_invalid", "build=<branch>><namespace>/<name>:<tag>, each branch and image tag once"
+        ) from None
+    return rules
+
+
 def repository_option(text: str) -> dict[str, Any]:
     """`repo=<owner/name>,org=<uuid>,wg=<uuid>,task=<uuid>,session=<uuid>[,size=<size>][,statuses=<mode>]
-    [,release=<head>><base>]...` as a configuration entry; `release=` may repeat (the release rules of `repos.py`, e.g.
-    `release=develop>main`), `statuses=` is `checks`, `both` or `aggregate` (`repos.STATUS_MODES`), `reports=` is
-    `statuses`, `check_runs` or `both` (`repos.REPORT_MODES`, ADR-871 section 10)."""
+    [,release=<head>><base>]...[,build=<branch>><image>:<tag>]...` as a configuration entry; `release=` may repeat (the
+    release rules of `repos.py`, e.g. `release=develop>main`), `build=` too (the build rules of `repos.py`, e.g.
+    `build=develop>example-org/example-api:beta`), `statuses=` is `checks`, `both` or `aggregate`
+    (`repos.STATUS_MODES`), `reports=` is `statuses`, `check_runs` or `both` (`repos.REPORT_MODES`, ADR-871 section
+    10)."""
     pairs = [part.partition("=") for part in text.split(",")]
+    repeated = ("release", "build")
     rules = [value.strip() for key, sep, value in pairs if sep and key.strip() == "release"]
-    found = {key.strip(): value.strip() for key, sep, value in pairs if sep and key.strip() != "release"}
-    if len(found) + len(rules) != len(pairs) or not REQUIRED <= set(found) <= REPOSITORY_KEYS:
+    builds = [value.strip() for key, sep, value in pairs if sep and key.strip() == "build"]
+    found = {key.strip(): value.strip() for key, sep, value in pairs if sep and key.strip() not in repeated}
+    if len(found) + len(rules) + len(builds) != len(pairs) or not REQUIRED <= set(found) <= REPOSITORY_KEYS:
         raise InstallFailed(
             "repository_invalid",
-            "repo=,org=,wg=,task=,session= are required, size=, statuses=, reports= and release= are optional",
+            "repo=,org=,wg=,task=,session= are required, size=, statuses=, reports=, release= and build= are optional",
         )
     if repo_name(found["repo"]) is None or found.get("size", "standard") not in SIZES:
         raise InstallFailed("repository_invalid", "repo or size")
@@ -507,6 +560,7 @@ def repository_option(text: str) -> dict[str, Any]:
         releases_of(releases, "release")
     except ConfigError:
         raise InstallFailed("repository_invalid", "release=<head branch>><base branch>, each once") from None
+    build_rules = _builds_option(builds)
     entry: dict[str, Any] = {
         "repo": found["repo"],
         "org_id": found["org"],
@@ -521,6 +575,8 @@ def repository_option(text: str) -> dict[str, Any]:
         entry["reports"] = found["reports"]
     if releases:
         entry["releases"] = releases
+    if build_rules:
+        entry["builds"] = build_rules
     return entry
 
 
@@ -665,6 +721,18 @@ def configuration(existing: Mapping[str, Any] | None, options: Options) -> dict[
     data["app"] = app
     data["socket"] = str(options.base / "run" / SOCKET)
     data["spool"] = str(options.base / "spool")
+    data["images"] = str(options.base / IMAGES)
+    entries = data.get("repositories")
+    if isinstance(entries, list) and any(isinstance(entry, dict) and entry.get("builds") for entry in entries):
+        registries = dict(data["registries"]) if isinstance(data.get("registries"), dict) else {}
+        registries.setdefault(
+            REGISTRY,
+            {
+                "credential_file": str(options.base / REGISTRY_DIR / f"{REGISTRY}.json"),
+                "token_host": REGISTRY_TOKEN_HOST,
+            },
+        )
+        data["registries"] = registries
     if options.task_url is not None:
         data["task_url"] = options.task_url
     if options.poll_seconds is not None:
@@ -1139,6 +1207,8 @@ def plan_install(host: Host, options: Options) -> Plan:
         ("controller", options.base / "log", 0o750, controller),
         ("spool, group-readable by the runner", options.base / "spool", 0o750, controller),
         ("runner's socket directory", options.base / "run", 0o750, (runner_uid, gid)),
+        ("image archives, the runner's, group of the controller", options.base / IMAGES, 0o770, (runner_uid, gid)),
+        ("registry tokens, controller only", options.base / REGISTRY_DIR, 0o700, controller),
         ("metrics", textfile_dir, 0o755, controller),
         ("runner's CI area", runner_home / "ci", 0o750, runner),
     ):
@@ -1151,13 +1221,14 @@ def plan_install(host: Host, options: Options) -> Plan:
     area = _json_file(host, area_path, "area_invalid")
     area_mark = None
     if "area" not in plan.record:
-        previous = None if area is None else {key: area[key] for key in ("socket", "gid", "spool") if key in area}
+        previous = None if area is None else {key: area[key] for key in AREA_KEYS if key in area}
         area_mark = _setter(plan.record, "area", {"path": str(area_path), "previous": previous, "owner": list(runner)})
     settings = {
         **(area or {}),
         "socket": str(options.base / "run" / SOCKET),
         "gid": gid,
         "spool": str(options.base / "spool"),
+        "images": str(options.base / IMAGES),
     }
     _write(plan, area_path, _text(settings), (0o640, *runner), "runner", mark=area_mark)
     service = service_plist(options, (), textfile_dir)
@@ -1222,11 +1293,12 @@ def _bootstrap(host: Host) -> None:
 
 
 def _restore_area(host: Host, path: Path, previous: Mapping[str, Any], owner: Sequence[int]) -> None:
-    """The runner's `area.json` with the three keys install changed as they were before it (module docstring)."""
+    """The runner's `area.json` with the keys install changed (`AREA_KEYS`) as they were before it (module
+    docstring)."""
     current = _json_file(host, path, "area_invalid")
     if current is None:
         return
-    for key in ("socket", "gid", "spool"):
+    for key in AREA_KEYS:
         current.pop(key, None)
     current.update(previous)
     host.write(path, _text(current), mode=0o640, uid=owner[0], gid=owner[1])
@@ -1240,7 +1312,7 @@ def _area_steps(plan: Plan, area: object) -> None:
         plan.add(f"remove {path}", _remover(host, path))
         return
     owner = area.get("owner") or [0, 0]
-    plan.add(f"restore socket, gid and spool of {path}", lambda: _restore_area(host, path, previous, owner))
+    plan.add(f"restore {', '.join(AREA_KEYS)} of {path}", lambda: _restore_area(host, path, previous, owner))
 
 
 def _directory_steps(plan: Plan, record: Mapping[str, Any]) -> None:
@@ -1290,6 +1362,23 @@ def _checked(record: Mapping[str, Any], base: Path, config: Path, record_dir: Pa
             raise InstallFailed("record_invalid", "dirs")
 
 
+def _registry_files(host: Host, config: Path, base: Path) -> list[Path]:
+    """The registry tokens the configuration names in `<base>/registry/` (`--purge`); none of a configuration that
+    cannot be read or names none."""
+    try:
+        data = _json_file(host, config, "config_invalid")
+    except (InstallFailed, OSError):
+        return []
+    registries = data.get("registries") if data is not None else None
+    entries = registries.values() if isinstance(registries, dict) else []
+    files = [
+        Path(entry["credential_file"])
+        for entry in entries
+        if isinstance(entry, dict) and isinstance(entry.get("credential_file"), str)
+    ]
+    return [path for path in files if path.parent == base / REGISTRY_DIR and _inside(path, [base / REGISTRY_DIR])]
+
+
 def plan_uninstall(host: Host, base: Path, config: Path, *, purge: bool, record_dir: Path = RECORD_DIR) -> Plan:
     """Every step of `uninstall` (module docstring), nothing applied yet."""
     record = _load_record(host, record_dir)
@@ -1303,7 +1392,7 @@ def plan_uninstall(host: Host, base: Path, config: Path, *, purge: bool, record_
         plan.add(f"remove {path}", _remover(host, path))
     _area_steps(plan, record.get("area"))
     removed = [config] if isinstance(record.get("config"), str) else []
-    removed += [base / KEY_FILE, state_path(config)] if purge else []
+    removed += [base / KEY_FILE, state_path(config), *_registry_files(host, config, base)] if purge else []
     for path in removed:
         plan.add(f"remove {path}", _remover(host, path))
     program = _program_record(record)
@@ -1364,6 +1453,78 @@ def install(options: Options, line: Callable[[str], None], host: Host | None = N
         line(f"agent-ci install failed: {_reason(error)}")
         return 1
     line("agent-ci install: dry run, nothing changed" if options.dry_run else "agent-ci install: done")
+    return 0
+
+
+def _registry_target(
+    system: Host, config: Path, host: str, *, username: str, token: str, record_dir: Path
+) -> tuple[Registry, list[str], Path, tuple[int, int], Path]:
+    """What `registry set` writes and checks: the registry, its images, the base, the controller's account and the
+    file; `InstallFailed` before anything is sent or written."""
+    if USERNAME.fullmatch(username) is None:
+        raise InstallFailed("username_invalid", "letters, digits, ., _, @ and -")
+    if not token or any(character.isspace() for character in token):
+        raise InstallFailed("token_missing", "the token on standard input, one line")
+    raw = system.read(config)
+    if raw is None:
+        raise InstallFailed("config_invalid", str(config))
+    try:
+        settings = parse(json.loads(raw))
+    except (ValueError, ConfigError):
+        raise InstallFailed("config_invalid", str(config)) from None
+    registry = settings.registries.get(host)
+    if registry is None:
+        raise InstallFailed("registry_unknown", host)
+    images = sorted({rule.image for entry in settings.repositories for rule in entry.builds if rule.registry == host})
+    if not images:
+        raise InstallFailed("registry_unused", f"no build rule names an image at {host}")
+    record = _load_record(system, record_dir)
+    if not record:
+        raise InstallFailed("nothing_installed", str(record_dir / RECORD))
+    base = Path(str(record.get("base", BASE)))
+    if registry.credential_file.parent != base / REGISTRY_DIR or not _inside(registry.credential_file, [base]):
+        raise InstallFailed("credential_file_invalid", f"{registry.credential_file} (in {base / REGISTRY_DIR}/)")
+    account = str(record.get("account", ACCOUNT))
+    uid = _ident(_read_attribute(system, f"/Users/{account}", "UniqueID"), f"account {account}")
+    gid = _ident(_read_attribute(system, f"/Groups/{account}", "PrimaryGroupID"), f"group {account}")
+    return registry, images, base, (uid, gid), registry.credential_file
+
+
+def registry_set(
+    config: Path,
+    host: str,
+    username: str,
+    line: Callable[[str], None],
+    read: Callable[[], str],
+    *,
+    system: Host | None = None,
+    transport: Any = None,
+    record_dir: Path = RECORD_DIR,
+) -> int:
+    """`agent-ci registry set --host <host> --username <name>` (module docstring): 0 when the token was checked and
+    written, 1 when refused."""
+    machine = system or MacHost()
+    if machine.euid() != 0:
+        line("agent-ci registry set: run it as root (sudo)")
+        return 1
+    token = read().strip()
+    try:
+        registry, images, base, owner, path = _registry_target(
+            machine, config, host, username=username, token=token, record_dir=record_dir
+        )
+        Publisher(registry.host, registry.token_host, lambda: (username, token), transport=transport).check_token(
+            images
+        )
+        machine.mkdir(base / REGISTRY_DIR, mode=0o700, uid=owner[0], gid=owner[1])
+        data = json.dumps({"username": username, "token": token}).encode()
+        machine.write(path, data, mode=0o600, uid=owner[0], gid=owner[1])
+    except PublishError as error:
+        line(f"agent-ci registry set failed: token_refused {error.call} {error.reason}")
+        return 1
+    except (InstallFailed, OSError) as error:
+        line(f"agent-ci registry set failed: {_reason(error)}")
+        return 1
+    line(f"agent-ci registry set: done ({len(images)} image(s) checked, {path})")
     return 0
 
 
