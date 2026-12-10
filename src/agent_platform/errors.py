@@ -342,6 +342,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The hub does not support this yet (custom fields, labels, saved views, links or the import of ADR-455); "
         "nothing was changed. Run the command again once the platform is updated."
     ),
+    ("hub_refused", "work_management_off"): (
+        "Work management is switched off on this hub (workflows, issue types, boards, sprints, the timeline, the "
+        "query language, reports and automation), or the hub does not have it yet; nothing was changed. It is "
+        "switched per environment by the platform, not by a setting of yours: use the task commands that exist "
+        "(`agent-platform task list`, `agent-platform task edit`), and run the command again once it is switched on."
+    ),
     ("not_found", "topic_unknown"): (
         "The organization has no topic with this ID: find it with `agent-platform topic list --org <org_id>`, or "
         "create one with `agent-platform topic create`."

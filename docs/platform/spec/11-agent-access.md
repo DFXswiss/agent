@@ -487,6 +487,14 @@ list returns these rows only to clients that ask with `?account=1` (old web clie
 audit: `GET /v1/me/audit` lists the user's account-level audit rows (agent pairing, claim, revocation, passkeys,
 recovery) with `agent_id`; the settings show it as "Security activity".
 
+A command of work management (ADR-906) reaches the routes of that feature through `agent_platform.work.call`: the
+hub's `404 not_found` there – the answer of a hub that has work management switched off (03-api.md §4.1,
+`features`), and of an older hub without the route – ends the command as `hub_refused` with `reason`
+`work_management_off`, whose next step says that work management is switched off on this hub. The tool holds no
+switch of its own and cannot read the hub's with its key (`GET /v1/config` is an anonymous route), so the hub's
+answer is its source; a command that names an object reads it first through a route that exists whatever the switch
+says.
+
 Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`, `hub_unreachable`, `hub_refused`,
 `pairing_timeout`, `pairing_failed`, `claude_login_missing`, `claude_login_expired`, `claude_cli_missing`,
 `setup_token_failed`, `no_org`, `no_device`, `not_admin`, `invalid_argument`, `state_damaged`, `internal`, `no_write_access`, `not_inviter`,
