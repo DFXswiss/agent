@@ -1,0 +1,90 @@
+"""U-HUB-subscriptions (owner rule 2026-12-10, `agent_hub.subscriptions.verdict`): the hub decides from the database
+whether a stored subscription record verifies, and the figures of "My subscriptions" follow that verdict only - never
+what a client could open or load (the query parameters `skip` and `unloaded` of older clients change nothing)."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+from agent_hub.credentials.records import load_identity
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
+from agent_hub.crypto.ids import uuid7
+from agent_hub.subscriptions import verdict
+from tests.platform.hub.credentials.support import Desk, Json
+from tests.platform.hub.orgs.support import Actor
+
+KIND = "claude_subscription"
+
+
+def _store(desk: Desk, owner: Actor, record: Json) -> UUID:
+    """Store `record` as the hub stores a written record (no write checks: the verdict must find what is wrong)."""
+    header = record["header"]
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+            " created_at, is_primary) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, false)",
+            (
+                header["id"],
+                owner.id,
+                KIND,
+                header["version"],
+                header["epoch"],
+                canonical(header).decode("ascii"),
+                b64u_decode(record["ct"]),
+                b64u_decode(record["sig"]),
+                desk.hub.clock(),
+                desk.hub.clock(),
+            ),
+        )
+    return UUID(header["id"])
+
+
+def _verdict(desk: Desk, record_id: UUID) -> str:
+    with desk.hub.pool.connection() as connection:
+        identity = load_identity(connection, record_id, KIND)
+        assert identity is not None
+        return verdict.verdicts(connection, identity.owner.id, [identity])[record_id]
+
+
+def _sealed(desk: Desk, owner: Actor, **options: Any) -> Json:
+    return desk.record(owner, KIND, record_id=uuid7(), **options)
+
+
+def test_the_hub_verifies_a_record_from_the_stored_record_and_keys(desk: Desk) -> None:
+    writer = desk.scene.writer
+    # the owner's identity and a device eligible for the owner's CK are writers
+    assert _verdict(desk, _store(desk, writer, _sealed(desk, writer))) == verdict.VERIFIED
+    assert _verdict(desk, _store(desk, writer, _sealed(desk, writer, author=desk.scene.device))) == verdict.VERIFIED
+
+
+def test_a_record_that_does_not_verify_is_unverifiable(desk: Desk) -> None:
+    writer, reader = desk.scene.writer, desk.scene.reader
+    forged = _sealed(desk, writer)
+    forged["sig"] = b64u_encode(bytes(64))
+    assert _verdict(desk, _store(desk, writer, forged)) == verdict.UNVERIFIABLE
+    # another user signed it
+    assert _verdict(desk, _store(desk, writer, _sealed(desk, writer, author=reader))) == verdict.UNVERIFIABLE
+    # a device not eligible for the owner's CK signed it
+    stranger = desk.stranger_device()
+    assert _verdict(desk, _store(desk, writer, _sealed(desk, writer, author=stranger))) == verdict.UNVERIFIABLE
+    # an epoch of the owner's CK the hub does not hold
+    assert _verdict(desk, _store(desk, writer, _sealed(desk, writer, epoch=7))) == verdict.UNVERIFIABLE
+
+
+def test_the_figures_never_follow_what_the_client_could_open(desk: Desk) -> None:
+    writer = desk.scene.writer
+    good = _store(desk, writer, _sealed(desk, writer))
+    forged = _sealed(desk, writer)
+    forged["sig"] = b64u_encode(bytes(64))
+    bad = _store(desk, writer, forged)
+    plain = writer.browser.get("/v1/me/subscriptions/summary")
+    assert plain.status_code == 200, plain.text
+    verdicts = {item["key"]: item["verdict"] for item in plain.json()["general"]["subscriptions"]}
+    assert verdicts == {str(good): "verified", str(bad): "unverifiable"}
+    # what a client says it could not open or load changes no figure (owner rule 2026-12-10)
+    told = writer.browser.get("/v1/me/subscriptions/summary", params={"skip": str(good), "unloaded": str(bad)})
+    assert told.status_code == 200, told.text
+    assert {key: value for key, value in told.json().items() if key != "at"} == {
+        key: value for key, value in plain.json().items() if key != "at"
+    }

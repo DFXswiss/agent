@@ -23,7 +23,8 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.crypto import credential as credential_format
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.subscriptions.summary import name_key
 from agent_runner.sync.http import MAX_RESPONSE_BYTES
@@ -40,18 +41,45 @@ PRIMARY = "0193002d-0000-7000-8000-0000000000a1"
 POOL = "0193002d-0000-7000-8000-0000000000a2"
 NAMED = "0193002d-0000-7000-8000-0000000000a3"
 VIEW = "0193002d-0000-7000-8000-0000000000a4"
-SKIPPED = "0193002d-0000-7000-8000-0000000000a5"
-UNLOADED = "0193002d-0000-7000-8000-0000000000a6"
+FORGED = "0193002d-0000-7000-8000-0000000000a5"
+"""A record whose stored signature does not verify: the hub's verdict `unverifiable`."""
+UNOPENED = "0193002d-0000-7000-8000-0000000000a6"
+"""A record that verifies at the hub, whatever a client could open of it (it once came as `unloaded`)."""
 
 
-def _record(meter: Meter, owner: Actor, record: str, *, primary: bool = False) -> None:
+def _epoch(meter: Meter, owner: Actor) -> None:
+    """The owner's `CK` epoch 1 at the hub (as registration writes it)."""
+    meter.execute(
+        "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)"
+        " ON CONFLICT DO NOTHING",
+        owner.id,
+        meter.hub.clock(),
+    )
+
+
+def _record(meter: Meter, owner: Actor, record: str, *, primary: bool = False, forged: bool = False) -> None:
+    """A subscription record sealed under the owner's `CK` epoch 1 and signed by the owner's identity, as the hub
+    stores it; `forged`: its signature does not verify (the hub's verdict `unverifiable`, never the client's)."""
+    _epoch(meter, owner)
+    fields = credential_format.new_header(
+        id=record,
+        owner=owner.id,
+        kind="claude_subscription",
+        version=1,
+        epoch=1,
+        author=owner.id,
+        ts=format_time(meter.hub.clock()),
+    )
+    sealed = credential_format.seal_credential(secrets.token_bytes(32), fields, b"{}", owner.identity.sig)
+    sig = secrets.token_bytes(64) if forged else b64u_decode(str(sealed["sig"]))
     meter.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, 'h', %s, %s, %s, %s, %s)",
+        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, %s, %s, %s, %s, %s, %s)",
         record,
         owner.id,
-        secrets.token_bytes(32),
-        secrets.token_bytes(64),
+        canonical(sealed["header"]).decode("ascii"),
+        b64u_decode(str(sealed["ct"])),
+        sig,
         meter.hub.clock(),
         meter.hub.clock(),
         primary,
@@ -87,8 +115,8 @@ def _scene(keys: Keys) -> dict[str, str]:
     """The fixed readings (module docstring); the query of the page for them."""
     meter = keys.bill.meter
     writer = meter.scene.writer
-    for record in (PRIMARY, POOL, NAMED, VIEW, SKIPPED, UNLOADED):
-        _record(meter, writer, record, primary=record == PRIMARY)
+    for record in (PRIMARY, POOL, NAMED, VIEW, FORGED, UNOPENED):
+        _record(meter, writer, record, primary=record == PRIMARY, forged=record == FORGED)
     _use(meter, writer, POOL, pool=True, orgs=[])
     _use(meter, writer, NAMED, pool=False, orgs=[keys.org])
     clock = meter.hub.clock()
@@ -108,8 +136,8 @@ def _scene(keys: Keys) -> dict[str, str]:
     ) == ("ok", None)
     _reading(meter, writer, POOL, fetched, window("five_hour", 20, later), window("seven_day", 100, soon))
     _reading(meter, writer, VIEW, fetched, window("five_hour", 33, later), window("seven_day", 50, week))
-    _reading(meter, writer, SKIPPED, fetched, window("seven_day", 10, week))
-    _reading(meter, writer, UNLOADED, fetched, window("seven_day", 30, week))
+    _reading(meter, writer, FORGED, fetched, window("seven_day", 10, week))
+    _reading(meter, writer, UNOPENED, fetched, window("seven_day", 30, week))
     keys.bill.platform(keys.issuer)
     snapshot = [
         _subscription("Seat-A", "usable", fetched_at=fetched, windows=[window("five_hour", 60, later)]),
@@ -120,8 +148,6 @@ def _scene(keys: Keys) -> dict[str, str]:
     assert keys.status("operator_quota", {"at": fetched, "subscriptions": snapshot}) == ("ok", None)
     since = bucket_start(clock) - timedelta(hours=1)
     return {
-        "skip": SKIPPED,
-        "unloaded": UNLOADED,
         "names": f"{NAMED}:{name_key('seat-a')},{VIEW}:{name_key('View')}",
         "since": format_time(since),
         "until": format_time(since + timedelta(hours=1, minutes=30)),
@@ -193,7 +219,7 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
     general = answer["general"]
     by_key = {item["key"]: item for item in general["subscriptions"]}
     # the records in the hub's order, then the token file that is no record (Seat-A is the record named seat-a)
-    assert set(by_key) == {PRIMARY, POOL, NAMED, VIEW, SKIPPED, UNLOADED, "operator:seat-b"}
+    assert set(by_key) == {PRIMARY, POOL, NAMED, VIEW, FORGED, UNOPENED, "operator:seat-b"}
     assert by_key[PRIMARY]["figure"] == {
         "free_percent": 60 * 70 / 100,
         "usable": True,
@@ -214,24 +240,25 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
         True,
         False,
     )
-    assert (by_key[VIEW]["category"], by_key[SKIPPED]["verdict"], by_key[UNLOADED]["verdict"]) == (
+    # the hub's own verdicts from the stored records (owner rule 2026-12-10), never the client's
+    assert (by_key[VIEW]["category"], by_key[FORGED]["verdict"], by_key[UNOPENED]["verdict"]) == (
         "view",
         "unverifiable",
-        "unloaded",
+        "verified",
     )
-    assert by_key[SKIPPED]["figure"] is None
-    assert by_key[UNLOADED]["figure"] is None
+    assert by_key[FORGED]["figure"] is None
+    assert by_key[UNOPENED]["figure"]["free_percent"] == 70.0
     assert by_key["operator:seat-b"]["entry"]["label"] == "seat-b"
     workspace, view = general["sections"]
     assert (workspace["category"], workspace["counted"], workspace["usable"], workspace["unverifiable"]) == (
         "workspace",
-        5,
+        4,
         2,
         1,
     )
     assert workspace["headline"]["accounts"] == 4
-    assert view["headline"]["free_percent"] == 67 * 50 / 100
-    assert view["view_only"] == 1
+    assert view["headline"]["free_percent"] == (67 * 50 / 100 + 70) / 2
+    assert view["view_only"] == 2
     # both used up (0 %): one rank, first
     assert {item["key"] for item in general["orders"]["least_free"] if item["rank"] == 0} == {POOL, "operator:seat-b"}
     assert general["history"]["step"] == 1800
@@ -268,7 +295,7 @@ def test_the_summary_is_the_callers_own_and_needs_the_role_for_token_files(keys:
     assert plain["general"]["history"] is None
     assert plain["fable"]["history"] is None
     refused = writer.browser.get(
-        "/v1/me/subscriptions/summary", params={"skip": "nope"}, extensions={"contract": False}
+        "/v1/me/subscriptions/summary", params={"names": "nope"}, extensions={"contract": False}
     )
     assert refused.status_code == 400
     assert refused.json()["error"] == "request_invalid"

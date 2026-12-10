@@ -2,19 +2,20 @@
 // `agent_platform/subscriptions.py` `subscriptions list`), measured centrally – nothing runs on the user's computer:
 //
 // - `GET /v1/me/subscriptions`: every `claude_subscription` record of the user with its newest reading (windows,
-//   reading device, `unreadable`). Each record is fetched (`GET /v1/subscriptions/{id}`; again only when its listed
-//   version changed, `keptAnswers`) and opened here like every own
+//   reading device, `unreadable`). Each record is fetched at every load (`GET /v1/subscriptions/{id}`; nothing of an
+//   earlier load is kept, owner rule 2026-12-10) and opened here like every own
 //   record (owner, ID and kind of the header, author the user, any active agent of the user or a device the verified logs
 //   entitle to the user's `CK`, signature, `CK` of the record's epoch) for what only the owner may read: name, note,
 //   address, whether it holds a token ("not logged in" without one) and its use. A record that does not open still
-//   shows its reading (`unverifiable` with the code) but nothing the hub says about it: no state, no need – it is
-//   never usable, in no count and never asks for a login (ADR-082 section 9.14; `unverifiable`).
+//   shows its reading (`unverifiable` with the code) but nothing the hub says about it: no state, no need, never a
+//   login (ADR-082 section 9.14; `unverifiable`). Whether it counts is the hub's verdict from the database.
 // - The token files of the holder of the platform role `operator` (KOR-50, ADR-081 section 6) and every figure – the
 //   one figure of each subscription, the totals per category and provider ("usable now: X of N", the next release, the
 //   ONE count of the subscriptions on the platform, ADR-091 section 3b), the preview and the course – are the hub's
-//   (`summary.ts`, `GET /v1/me/subscriptions/summary`, ADR-091 sections 3b-3d as of 2026-12-04): the browser brings what
-//   only it knows of the own records (which do not verify, which it could not load, the keys of their sealed names) and
-//   shows the figures as they are. A token file's row comes from its entry in that answer (`operatorRow`).
+//   (`summary.ts`, `GET /v1/me/subscriptions/summary`, ADR-091 sections 3b-3d as of 2026-12-04): they depend only on
+//   the database - the hub decides itself which records verify; what the browser could open or load is its display
+//   only and changes no figure - and the page shows them as they are. A token file's row comes from its entry in that
+//   answer (`operatorRow`).
 // - `shared` of the same answer (ADR-703, `sharedRows`): every subscription of another owner the user's sessions may
 //   use (the operator's pool, an organization's share); one shared with an organization names its owner by ID
 //   (ADR-754), the pool's names nobody. The hub counts them in "DFX Workspace" like the own ones (the headline, "usable
@@ -343,8 +344,9 @@ const unreadableNeed = (reading: Reading): Need => ({
 });
 
 function recordRow(item: Listed, opened: Opened | null, code: string | null): SubscriptionRow {
-  // a record that does not open here is "not verifiable" and nothing else (ADR-082 section 9.14): never usable, never
-  // counted, no login asked for – the hub's state and need come from plaintext no one signed for this owner
+  // a record that does not open here shows "not verifiable" and nothing else (ADR-082 section 9.14): no use, no login
+  // asked for – the hub's state and need come from plaintext no one signed for this owner. Its figures and whether it
+  // counts are the hub's (`summary.ts`), from the database alone.
   if (opened === null) {
     return {
       key: item.id,
@@ -388,9 +390,9 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
 
 /** A record the browser could not load now - the hub refused or did not answer, the own keys could not be read, or an
  *  author the logs do not know while a log is missing: no verdict on the record, so it is not "not verifiable" (only a
- *  record that does not verify is, ADR-082 section 9.14), and its reading and the hub's need stay; but what the hub says
- *  about its use is no signed word of the owner, so it counts as usable nowhere until it opens (the query of
- *  `summary.ts` names it `unloaded`). */
+ *  record that does not verify is, ADR-082 section 9.14), and its reading and the hub's need stay; what the hub says
+ *  about its use is no signed word of the owner, so the row names no use until it opens. Its figures are the hub's as
+ *  for every record: that the browser could not load it is a matter of the display only. */
 function unloadedRow(item: Listed, code: string): SubscriptionRow {
   return {
     key: item.id,
@@ -411,12 +413,11 @@ function unloadedRow(item: Listed, code: string): SubscriptionRow {
   };
 }
 
-/** A record that does not verify (ADR-082 section 9.14): shown as "not verifiable" with its reason, never usable, in
- *  no count of the provider and never offered to a session (the runner refuses it before it caches it). */
+/** A record that does not open here (ADR-082 section 9.14): shown as "not verifiable" with its reason; never offered
+ *  to a session (the runner refuses it before it caches it). Its count is the hub's. */
 export const unverifiable = (row: SubscriptionRow): boolean => row.status === 'unverifiable';
 
-/** A record the browser could not load now (`unloadedRow`): no verdict, and what the hub says about its use counts
- *  nowhere (the query of `summary.ts` names it `unloaded`). */
+/** A record the browser could not load now (`unloadedRow`): no verdict of the browser, no name or use shown. */
 export const unloaded = (row: SubscriptionRow): boolean =>
   row.source === 'record' && row.status !== 'unverifiable' && row.code !== null;
 
@@ -493,61 +494,23 @@ export function operatorOrgs(context: RequestsContext): string[] {
     .filter((org) => platform.operatorSubscribed(org));
 }
 
-/**
- * The answers of `GET /v1/subscriptions/{id}` kept per store, by record ID (2026-12-04: up to 200 subscriptions per
- * user). The list is read again every minute; a record whose listed `version` is the version of its kept answer is
- * opened from that answer - verified and opened again like a fetched one - so a reload asks the hub only for the
- * records that changed, not once per subscription (the hub allows a browser session 600 requests a minute). A record
- * no longer listed is forgotten.
- */
-const keptAnswers = new WeakMap<object, Map<string, unknown>>();
-
-/** The version in the header of a kept answer, undefined for a malformed one. */
-const answerVersion = (answer: unknown): unknown =>
-  isRecord(answer) && isRecord(answer.record) && isRecord(answer.record.header)
-    ? answer.record.header.version
-    : undefined;
-
-/** The listed `version` of every record of a checked list (`listedItems`), by ID. */
-function listedVersions(body: unknown): Map<string, unknown> {
-  const items = (body as { readonly subscriptions: readonly unknown[] }).subscriptions;
-  return new Map(
-    items.flatMap((item) => (isRecord(item) && typeof item.id === 'string' ? [[item.id, item.version]] : [])),
-  );
-}
-
-/** The record `item` as the hub answers it: the kept answer while its version is the listed one, else fetched (and
- *  kept); `not_found` and every refusal are thrown. */
-async function recordAnswer(
-  context: RequestsContext,
-  kept: Map<string, unknown>,
-  item: Listed,
-  version: unknown,
-): Promise<unknown> {
-  const known = kept.get(item.id);
-  if (known !== undefined && typeof version === 'number' && answerVersion(known) === version) return known;
-  kept.delete(item.id);
-  const answer = await context.client.request('GET', `/v1/subscriptions/${encodeURIComponent(item.id)}`);
-  kept.set(item.id, answer);
-  return answer;
-}
+/** The record `item` as the hub answers it now (owner rule 2026-12-10: "Das Frontend zeigt an, was in der Datenbank
+ *  steht."): read at every load, never an answer kept from an earlier one; `not_found` and every refusal are thrown. */
+const recordAnswer = (context: RequestsContext, item: Listed): Promise<unknown> =>
+  context.client.request('GET', `/v1/subscriptions/${encodeURIComponent(item.id)}`);
 
 /** Every own subscription record of the user (module comment), in the alphabetical order (`byName`), then those of
- *  other owners the user's sessions may use (`sharedRows`, ADR-703); a reload opens a record unchanged since the last
- *  read from its kept answer (`recordAnswer`). */
+ *  other owners the user's sessions may use (`sharedRows`, ADR-703). Every load reads the list, each record and the
+ *  logs of the organizations it needs from the hub again: nothing of an earlier load is reused. */
 export async function loadSubscriptions(context: LoadContext): Promise<SubscriptionRow[]> {
   const body = await context.client.request('GET', '/v1/me/subscriptions');
   const listed = listedItems(body);
-  const versions = listedVersions(body);
-  const kept = keptAnswers.get(context.store) ?? new Map<string, unknown>();
-  keptAnswers.set(context.store, kept);
-  for (const id of [...kept.keys()]) if (!versions.has(id)) kept.delete(id);
   const { userId, identity, profile } = context.store.getState().me;
   const rows: SubscriptionRow[] = [];
   if (listed.length > 0) {
-    // the devices that log a subscription in write its record: their keys come from the verified logs
-    for (const org of meOrgs(profile).map((item) => item.org_id))
-      if (context.store.getState().orgs.byId[org]?.log == null) await context.refreshLog(org).catch(() => false);
+    // the devices that log a subscription in write its record: their keys come from the verified logs, read again with
+    // the data (a log loaded earlier may name a device no longer entitled, or miss a new one)
+    for (const org of meOrgs(profile).map((item) => item.org_id)) await context.refreshLog(org).catch(() => false);
     // an author the logs do not know is a verdict only when every log of the user's orgs is there and not blocked and
     // the platform log is where one of them needs it (the keys of a device that wrote a record come from them);
     // otherwise no verdict now
@@ -570,7 +533,7 @@ export async function loadSubscriptions(context: LoadContext): Promise<Subscript
     for (const item of listed) {
       let answer: unknown;
       try {
-        answer = await recordAnswer(context, kept, item, versions.get(item.id));
+        answer = await recordAnswer(context, item);
       } catch (error) {
         if (error instanceof HubError && error.code === 'not_found') continue;
         rows.push(unloadedRow(item, requestErrorCode(error)));
@@ -592,9 +555,10 @@ export async function loadSubscriptions(context: LoadContext): Promise<Subscript
   const shared = sharedRows(body);
   // the page names the organization and the owner of a shared one from that organization's verified log and names
   // (ADR-754): its log is read like the logs of the own records' organizations above
+  // (each once per load: one already read above is not read twice)
+  const read = new Set(listed.length > 0 ? meOrgs(profile).map((item) => item.org_id) : []);
   const orgs = new Set(shared.flatMap((row) => sharedOrg(row) ?? []));
-  for (const org of orgs)
-    if (context.store.getState().orgs.byId[org]?.log == null) await context.refreshLog(org).catch(() => false);
+  for (const org of orgs) if (!read.has(org)) await context.refreshLog(org).catch(() => false);
   return [...rows.sort(byName), ...shared];
 }
 
