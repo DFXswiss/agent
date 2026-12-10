@@ -1839,6 +1839,9 @@ that name a session of a workgroup the
 device is assigned to on another device, when that session registered a pull-request link
 (`outbox/handlers_metrics.session_of_workvm`, `contexts.store.own_session` with `elsewhere`; the hub finds such a link
 by the index `pr_link_session` of hub migration `0079_pr_link_session`); runtime was already booked for a session of a served organization (`billing.outbox.served_session`).
+A CI check the hub handed to another device (`hub.ci_handover`) runs there under the source session's ID; the hub
+takes that check's `job_memory` item also from the device it was handed to, open or ended
+(`handover.runs.handled_for`).
 
 **Review 1** (`AppGitHub.first_review`, `Controller._reviewed`; target of ADR-538 §4a, last steps of P7: the central
 executor gives the `review` answer instead of the runner, note in §18.1): the runner's record of this device first, every tick;

@@ -965,7 +965,9 @@ whose device would not start its VM now may run on another device:
 - **Target**: finds the run in `handed_runs` of its device state, records the operation once in its own table, fetches
   and verifies the copy (the author device's signature, the IDs of the task, the chunks), runs the command in a fresh
   run VM, stores the log for the task and writes the run's events and `operation.result` for the session - so the
-  result, the state and the log reach the session as for a local run. A handed run is never executed on the session's
+  result, the state and the log reach the session as for a local run. Once the job ended it sends the job's memory and
+  CPU timeline (`job_memory`, JOB-TIMELINE, §5) under the session's ID; the hub takes it from the device the run was
+  handed to, open or ended (`handover.runs.handled_for`). A handed run is never executed on the session's
   device. A restart of the target while it runs ends it `failed` (`timeout`), as every operation found `executing`;
   it is never started twice. The hub lists a run while it has not started, with `decided_at` (it expires the run 30
   minutes after its acceptance while it has not started), and a started one while it must end, with `cancel`
