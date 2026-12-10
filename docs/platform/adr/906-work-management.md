@@ -640,9 +640,9 @@ the dashboard, in saved views, by the API and by the agent tool.
 7. **Text in an address.** A query text names sealed things, so the web client keeps it in the fragment
    (`#query=…`), never in the path or the query string, which reach the hub on a reload (criterion C4).
 
-**Zero knowledge.** The hub sees the resolved tree of a search (IDs, codes, numbers, dates) in a request and stores
-it nowhere but in the read log's row of that request, as it stores every filter of a list request today; the query
-text lives only in the client and sealed in `filter.profile`, `board.profile` and `dashboard.profile`.
+**Zero knowledge.** The hub sees the resolved tree of a search (IDs, codes, numbers, dates) as a parameter of a list
+or count request and keeps of it no more than it keeps of the other filters of such a request; the query text lives
+only in the client and sealed in `filter.profile`, `board.profile` and `dashboard.profile`.
 
 **Contracts.** `query/grammar.ebnf`, `query/fields.json`, `vectors/query.json`; `api/workgroup-tasks.request.json`
 and `api/orgs-tasks-counts.request.json` (`where`; the counts also `group_by`), `api/orgs-tasks-counts.response.json`
@@ -780,8 +780,9 @@ a sealed profile needs no table.
 7. **Every run is recorded.** `automation_run` [AO] (`id`, `rule_id`, `rule_version`, `org_id`, `task_id`, `trigger`,
    `event_id`, `at`, `result` `done` | `no_match` | `not_permitted` | `failed` | `loop_stopped` | `throttled`,
    `error_code`, `actions` – per action its code, target IDs and outcome –, `depth`, `cause_run_id`). `GET
-   /v1/orgs/{org}/automation/rules/{rule}/runs` (org admin) pages the runs on tasks the caller reads and answers the
-   number of the others as `hidden`, without their tasks; `GET /v1/tasks/{task}/automation-runs` (`task:read`) pages
+   /v1/orgs/{org}/automation/rules/{rule}/runs` and `GET /v1/orgs/{org}/automation/runs?topic=<id>|none` (org admin;
+   the runs of one rule, and of the rules of one project or of the organization-wide rules) page the runs on tasks
+   the caller reads and answer the number of the others as `hidden`, without their tasks; `GET /v1/tasks/{task}/automation-runs` (`task:read`) pages
    the runs of one task; the task history shows a change of a rule as "by rule <name>".
 8. **Loop protection.** An event caused by a run carries that run and `depth + 1`; at depth 6 the run is
    `loop_stopped`. A rule does not run on a task again within one chain of causes. At most 100 runs per rule and
@@ -864,7 +865,7 @@ is no write; the run table alone records it.
    workgroup-scope kind **`task.worklog`** (`task` set, `ref` = the work-log ID, right wg write) `{note}` (at most
    500 characters). `POST /v1/tasks/{task}/worklogs` `{worklog_id, started_at, seconds, user_id?, adjust?,
    remaining_seconds?}`, `GET /v1/tasks/{task}/worklogs`, `POST /v1/tasks/{task}/worklogs/{worklog}/void`
-   (`task:write`; another person's log: org admin).
+   (`task:write`; another person's log: an org admin who may write the task).
 6. **Estimates.** `task.estimate_seconds` (original) and `task.remaining_seconds`, set with the fields route. Logging
    work lowers the remaining estimate by the logged time, not below zero (`adjust: auto`, default), sets it
    (`adjust: set` with `remaining_seconds`) or leaves it (`adjust: leave`). `task_row` carries `time {original,

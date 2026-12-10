@@ -1138,20 +1138,32 @@ additive. Tables: 02-data-model.md §2.4.6.
 
 **The switch (WM-01, ADR-906 §11).** `GET /v1/config` gains `features {work_management: bool}`, from the versioned
 file `src/agent_hub/features.json` and the environment of the hub's public host (`dev`, `stg`, `prd`, else `local`).
-While it is false every route of this section answers `404 not_found`, the new fields of `POST /v1/tasks`, `PUT
-/v1/tasks/{task}/fields` and `PUT /v1/me/settings` are refused (`400 request_invalid` with the pointer), the new
-event kinds are refused (`kind_not_allowed`) and the jobs `work.*` do nothing. A client reads the switch here and
-holds none of its own.
+While it is false every new route of this section answers `404 not_found`; the new fields and parameters of existing
+routes (the table below, `where` and `group_by` included) are refused (`400 request_invalid` with the pointer) and
+left out of the answers; the new event kinds are refused (`kind_not_allowed`); no automation event, no notification of
+a new kind and no run is written and the jobs `work.*` do nothing. A client reads the switch here and holds none of
+its own. The switch gates what can be reached, not what the hub keeps: whatever it says, every task has a `rank`
+(trigger `task_rank`), `status_at` follows every change of `status` (trigger `task_status_sync`), `status_id` NULL is
+the valid default status, and the two report projections are written with every audit row – so switching on needs no
+data step. Keys exist only in topics whose keys an admin started, which the switch gates.
 
-**Existing routes that gain fields.** All optional; an absent field changes nothing.
+**Rights and reads (ADR-906, Context).** A task is changed only with `task:write` on it; an act over several tasks
+changes those the caller may write and answers the number left (`left`), never which. Every list, count and figure
+covers only tasks of workgroups the caller reads. The hub writes a notification about a task only for a recipient who
+reads it then.
+
+**Existing routes that gain fields.** All optional; an absent field changes nothing. No second route writes a field
+of a task, lists tasks or counts them: the three routes that do it today are extended (REVIEW.md, "Use what already
+exists").
 
 | Route | Gains | Package |
 |---|---|---|
-| `PUT /v1/tasks/{task}/fields`, `POST /v1/tasks` | `status_id`, `resolution_id` (WM-02); `issue_type`, `type_id`, `parent_id`, `color` (WM-03); `sprint_id`, `points` (WM-07); `start_date`, `due_date` (WM-09); `estimate_seconds`, `remaining_seconds` (WM-16). `status: <code>` keeps its meaning – the move to the default status of that category – and is checked like a transition (below) in a topic with an own workflow; `status: "completed"` still closes the task. Each field is checked by its package's rules (`400 request_invalid` with the pointer; `409 transition_not_allowed`, `409 condition_failed`, `409 hierarchy_invalid`; `413 quota_exceeded`) | as named |
+| `PUT /v1/tasks/{task}/fields`, `POST /v1/tasks` | `status_id`, `transition_id`, `resolution_id` (WM-02); `issue_type`, `type_id`, `parent_id`, `color` (WM-03); the write-only position `rank {before_task_id \| after_task_id}` (WM-05); `sprint_id`, `points` (WM-07); `start_date`, `due_date` (WM-09); `estimate_seconds`, `remaining_seconds` (WM-16b). **A status is changed by this route and no other:** `status_id` names the target status; the hub checks, under the row lock of the task, that a live transition of the task's workflow leads there and that its conditions hold, and refuses with `409 transition_not_allowed` (`detail.allowed`), `409 condition_failed` (`detail.conditions`) or, while a change of the topic's workflow is pending, `409 conflict` (`detail.reason` `workflow_change`). `status: <code>` keeps its meaning – the move to the default status of that category – and is checked the same way in a topic with an own workflow; `status: "completed"` still closes the task. A client from before ADR-906 meets the two new codes only in a topic to which an admin gave an own workflow; it shows its sentence for an unknown refusal and changes nothing. A request is applied whole or not at all (a status with a rank: the drop on a board; a sprint with a rank: the drop in the backlog). **A move to another topic** (`topic_id`, as today) keeps the category and the rank, takes `status_id` in the same category of the target workflow from the request or sets it to NULL (another category `400 request_invalid` `/status_id`), sets the resolution to the target's default for a `completed` task, clears `sprint_id` unless the request names a sprint of the target topic, ends the task's key and gives it one of the target topic when that has keys, refuses a type the target does not offer (`400` `/issue_type`), and moves the task's sub-tasks with it (one the caller may not write: `403 forbidden`, nothing changes); a sub-task alone is `409 hierarchy_invalid`. Each field is checked by its package's rules (`400 request_invalid` with the pointer; `409 hierarchy_invalid`; `413 quota_exceeded`) | as named |
 | `task_row` (every route that answers tasks) | `status_id`, `resolution_id`, `status_at`; `issue_type`, `type_id`, `parent_id`, `color`, `children {total, completed}`, `key {topic_id, number}`; `rank`; `sprint_id`, `points`; `start_date`, `due_date`; `time {original, remaining, spent}`, `time_children`, `watching`, `watchers` (a count) | as above, WM-05 |
-| `GET /v1/workgroups/{wg}/tasks` | filters `status_id`, `issue_type`, `parent` (an ID or `none`), `sprint` (an ID or `none`), `due_before`, `due_after`; `order=rank` and `order=due` with their own cursors | WM-02 … WM-09 |
-| `PUT /v1/me/settings`, `GET /v1/me` | `theme` (`system`, `light`, `dark`; WM-04), `work_notifications {assigned, status, changed, mentioned, due, offer, sprint}` (WM-16), `shortcuts` (bool; WM-23) | as named |
-| audit `task.create`, `task.fields` | the new fields with their new values; `task.fields` also `from_status_id`, `transition_id`, `system: true` for a status change of the hub itself, `reason: workflow_change`, and `rule_run` for a change of a rule (actor kind `automation`) | as above |
+| `GET /v1/workgroups/{wg}/tasks` (and `GET /v1/device/workgroups/{wg}/tasks`, §6.1) | filters `status_id`, `issue_type`, `parent` (an ID or `none`), `sprint` (an ID or `none`), `due_before`, `due_after`; `order=rank` and `order=due` with their own cursors (WM-02 … WM-09); **`where`** (WM-10): the resolved tree of a query of ADR-906 §6 – `{and\|or\|not}` nodes and leaves `{field, op, value}` over hub fields with IDs, codes, numbers and dates, never a name or a query text – as the base64url of its canonical JSON, at most 6 000 characters, combinable with every other filter, order and the cursor; a malformed tree or one beyond the bounds `400 request_invalid` `/where`; a statement over 5 s `503 unavailable`. The clients list several workgroups as today: one request per readable workgroup, merged by the order | as named |
+| `GET /v1/orgs/{org}/tasks/counts` | `where` as above and `group_by` (`status`, `statusCategory`, `type`, `priority`, `assignee`, `sprint`, `project`, `parent`); with `group_by` the answer gains `groups: [{key, count}]` beside `by_status`, `by_urgency` and `total`, over the same rows | WM-10 |
+| `PUT /v1/me/settings`, `GET /v1/me` | `theme` (`system`, `light`, `dark`; WM-04), `work_notifications {assigned, status, changed, mentioned, due, offer, sprint}` (WM-16a), `shortcuts` (bool; WM-23) | as named |
+| audit `task.create`, `task.fields` | the new fields with their new values; `task.fields` also `from_status_id`, `transition_id`, `system: true` for a status change of the hub itself, `reason: workflow_change`, and for a change of a rule the actor kind `automation` with `actor_id` = the rule, `on_behalf_of` = its author and `rule_run` | as above |
 
 **New routes.** "admin" is `org:admin`, "member" `org:member`; a route over tasks counts only tasks of workgroups the
 caller reads. Every list is paged with `cursor` and `limit` (at most `LIST_MAX`). A write that names a version
@@ -1163,41 +1175,39 @@ with the action named in ADR-906.
 | `GET /v1/orgs/{org}/workflows`, `GET …/workflows/{workflow}` | member | → `{workflows: [workflow]}` / `{workflow}` with statuses, transitions, resolutions (IDs, categories, positions, flags, condition codes) | WM-02 |
 | `PUT /v1/orgs/{org}/workflows/{workflow}` | admin | the full structure and `expected_version` (absent for a new one) → `{workflow}`; an omitted stored object `400`; archiving a status in use needs `move_to` | WM-02 |
 | `POST /v1/orgs/{org}/workflows/{workflow}/archive`, `…/unarchive` | admin | `{}` → `{workflow}`; in use by a topic `409 conflict` | WM-02 |
-| `PUT /v1/orgs/{org}/topics/{topic}/workflow` | admin | `{workflow_id \| null, mapping}` → `{topic_workflow}`; the job `work.workflow_change` moves the tasks | WM-02 |
-| `POST /v1/tasks/{task}/transition` | `task:write` | `{to_status_id \| to_category, transition_id?, resolution_id?, rank?}` → `{task}`; `409 transition_not_allowed` (`detail.allowed`), `409 condition_failed` (`detail.conditions`), `409 conflict` (`detail.reason` `workflow_change`) | WM-02 (`rank`: WM-05) |
+| `PUT /v1/orgs/{org}/topics/{topic}/workflow` | admin | `{workflow_id \| null, mapping}` → `{topic_workflow}`; the job `work.workflow_change` maps the status of every task of the topic to the mapped status of the same category, in every workgroup (configuration: a task cannot stay in a status its topic no longer has); the hub's own status changes apply meanwhile | WM-02 |
 | `GET /v1/tasks/{task}/transitions` | `task:read` | → `{transitions: [{transition_id, to_status_id, category, blocked_by: [condition codes]}]}` for the caller now | WM-02 |
 | `GET /v1/orgs/{org}/issue-types`; `PUT …/issue-types/{type}`; `POST …/issue-types/{type}/archive`, `…/unarchive` | member; admin | own types (`level`, `icon`, `color`) | WM-03 |
 | `GET`, `PUT /v1/orgs/{org}/topics/{topic}/types` | member; admin | the types a topic offers, in order, with `hidden` | WM-03 |
-| `GET /v1/tasks/{task}/children` | `task:read` | → `{children: [task_row], progress {total, todo, inProgress, completed, points_total, points_completed}}` | WM-03 |
-| `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` | member | → `{task_id}` of a readable task, else `404` | WM-03 |
-| `POST /v1/orgs/{org}/topics/{topic}/keys/adopt` | admin | `{items: [{task_id, number}]}` (1–500) → `{adopted, last}`; a taken number `409 conflict` and nothing is written | WM-03 |
-| `POST /v1/tasks/rank` | `task:write` on each, `task:read` on the anchor | `{task_ids (1–100), before_task_id \| after_task_id}` → `{ranks: [{task_id, rank}]}` | WM-05 |
+| `GET /v1/tasks/{task}/children` | `task:read` | → `{children: [task_row], progress {total, todo, inProgress, completed, points_total, points_completed}}` over the children the caller reads | WM-03 |
+| `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` | member | → `{task_id}` of a readable task, by its current or an ended key, else `404` | WM-03 |
+| `POST /v1/orgs/{org}/topics/{topic}/keys/start` | admin | `{items?: [{task_id, number}]}` (at most 2 000; tasks of the topic the caller reads, each number positive and named once, else `400` and nothing is written) → `{adopted, last}`: creates the topic's counter and numbers every task of the topic, in every workgroup – the named ones as named, the others by `created_at`, `id` after the highest; once per topic (a repetition with the same items answers the stored result, other items `409 conflict`) | WM-03 |
+| `POST /v1/tasks/rank` | `task:write` on each (one missing: `403 forbidden`, nothing is moved), `task:read` on the anchor | `{task_ids (1–100), before_task_id \| after_task_id}` → `{ranks: [{task_id, rank}]}`; nothing but the order of several tasks relative to an anchor in one transaction (one task: the fields route's `rank`) | WM-05 |
 | `GET /v1/orgs/{org}/topics/{topic}/boards`; `GET …/boards/{board}` | member | the boards of a topic, the computed default with `board_id: null` when none is stored | WM-05 |
 | `PUT /v1/orgs/{org}/boards/{board}`; `POST …/boards/{board}/archive`, `…/unarchive` | admin | the full configuration (mode, swimlane, estimate, columns, status map, limits) and `expected_version` | WM-05 |
-| `GET /v1/orgs/{org}/boards/{board}/view` | member | `?sprint=active\|<id>\|none&lane=&q=` → `{columns: [{column_id, status_ids, count, wip_max, over_limit, cards}], lanes, summary, transitions}` (ten cards per column by rank) | WM-05 |
-| `GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards` | member | `?lane=&q=&cursor=` → one column by rank | WM-05 |
-| `GET /v1/orgs/{org}/boards/{board}/sprints`; `PUT /v1/orgs/{org}/sprints/{sprint}` | member | sprints of a board; create or edit dates and position of a `future` or `active` sprint | WM-07 |
-| `POST /v1/orgs/{org}/sprints/{sprint}/start`, `…/complete`, `…/archive` | member | `{start_date, end_date}`; `{move_open_to: "backlog" \| <sprint id>}`; `{}` → `{sprint}` (`complete` also `{moved}`) | WM-07 |
-| `POST /v1/orgs/{org}/sprints/{sprint}/tasks` (`{sprint}` may be `none`: the backlog) | `task:write` on each | `{task_ids (1–100), rank?}` → `{tasks}` | WM-07 |
-| `GET /v1/orgs/{org}/boards/{board}/backlog`; `GET …/backlog/tasks` | member | the sprints and the backlog with counts, points and ten rows each; `?sprint=<id>\|none&cursor=` one list | WM-07 |
+| `GET /v1/orgs/{org}/boards/{board}/view` | member | `?lane=&where=` → `{columns: [{column_id, status_ids, count, wip_max, over_limit, cards}], lanes, summary {by_category}, transitions}` (ten cards per column by rank); WM-07 adds `?sprint=active\|<id>\|none` and `summary.sprint`, `summary.points {total, completed}` | WM-05, WM-07 |
+| `GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards` | member | `?lane=&where=&cursor=` (WM-07: `&sprint=`) → one column by rank | WM-05 |
+| `GET /v1/orgs/{org}/boards/{board}/sprints`; `PUT /v1/orgs/{org}/sprints/{sprint}` | member | sprints of a board; create or edit dates and position of a `future` or `active` sprint; changes no task | WM-07 |
+| `POST /v1/orgs/{org}/sprints/{sprint}/start`, `…/archive` | member | `{start_date, end_date}`; `{}` → `{sprint}`; changes no task | WM-07 |
+| `POST /v1/orgs/{org}/sprints/{sprint}/complete` | member | `{move_open_to: "backlog" \| <sprint id>}` → `{sprint, moved, left}`: closes the sprint and moves its open tasks that the caller may write (`sprint_id` NULL or the named `future` sprint); an open task the caller may not write keeps the closed sprint's ID and counts as backlog; `moved` and `left` are numbers | WM-07 |
+| `GET /v1/orgs/{org}/boards/{board}/backlog`; `GET …/backlog/tasks` | member | the active and future sprints and the backlog (open tasks in no sprint or in a closed one) with counts, points and ten rows each; `?sprint=<id>\|none&cursor=` one list. A task is planned by the fields route (`sprint_id`, `rank`), one request per task | WM-07 |
 | `GET /v1/orgs/{org}/topics/{topic}/timeline` | member | `?from=&to=&parent=&cursor=` → `{rows: [{task, span, progress}], links: [{link_id, from_task_id, to_task_id, late}]}` | WM-09 |
-| `POST /v1/orgs/{org}/tasks/search` | member | `{where, order, cursor, limit}` (the resolved tree of ADR-906 §6: IDs, codes, numbers, dates; never a query text) → `{tasks, next}` | WM-10 |
-| `POST /v1/orgs/{org}/tasks/count` | member | `{where, group_by?}` → `{total, groups?: [{key, count}]}` | WM-10 |
 | `GET /v1/orgs/{org}/sprints/{sprint}/report`; `GET …/sprints/{sprint}/health` | member | `?tz=&unit=` → the series of burndown and burnup; the sprint's health figures | WM-12 |
 | `GET /v1/orgs/{org}/boards/{board}/reports/velocity` | member | `?sprints=` → committed and completed per closed sprint, the average | WM-12 |
 | `GET /v1/orgs/{org}/topics/{topic}/reports/flow`, `…/reports/created-resolved` | member | `?from=&to=&tz=[&bucket=]` → the series | WM-12 |
-| `GET /v1/orgs/{org}/automation/rules`; `PUT …/rules/{rule}`; `POST …/rules/{rule}/enable`, `…/disable`, `…/archive` | member; admin | rules in codes and IDs, with `expected_version` | WM-14 |
-| `GET /v1/orgs/{org}/automation/rules/{rule}/runs`; `GET /v1/tasks/{task}/automation-runs` | admin; `task:read` | the runs, newest first | WM-14 |
+| `GET /v1/orgs/{org}/automation/rules` (`?topic=<id>\|none`); `PUT …/rules/{rule}`; `POST …/rules/{rule}/enable`, `…/disable`, `…/archive` | member; admin | rules in codes and IDs, with `expected_version`. A rule acts with the rights of its author (`updated_by`, the admin who last saved it), checked at every run: it changes a task only while the author is an active admin and may write that task, else the run is `not_permitted` and nothing changes | WM-14 |
+| `GET /v1/orgs/{org}/automation/rules/{rule}/runs`; `GET /v1/orgs/{org}/automation/runs` (`?topic=<id>\|none`); `GET /v1/tasks/{task}/automation-runs` | admin; admin; `task:read` | the runs, newest first; the two rule lists answer only runs on tasks the caller reads and the number of the others as `hidden` | WM-14 |
 | `POST /v1/tasks/{task}/offers/{offer}/answer` | `task:write` | `{answer: "started" \| "dismissed"}` → `{offer}` | WM-14 |
-| `PUT`, `DELETE /v1/tasks/{task}/watch` | `task:read` | the caller starts or ends watching → `{watching}` | WM-16 |
-| `GET /v1/tasks/{task}/watchers`; `POST /v1/tasks/{task}/watchers` | `task:read`; `task:write` | → `{watchers: [{user_id, since, source}]}`; `{user_id}` adds a member who reads the task | WM-16 |
-| `POST /v1/tasks/{task}/mentions` | `task:write` | `{event_id, user_ids (1–20)}` → `{notified, skipped}` | WM-16 |
-| `GET`, `POST /v1/tasks/{task}/worklogs`; `POST /v1/tasks/{task}/worklogs/{worklog}/void` | `task:read`; `task:write` (another person's log: admin) | `{worklog_id, started_at, seconds, user_id?, adjust?, remaining_seconds?}` → `{worklog, time}` | WM-16 |
-| `POST /v1/tasks/bulk` | `task:write` on each | `{task_ids (1–100), fields}` (the hub fields of the fields route) → `{results: [{task_id, ok, error?}]}`; a task's own refusal is its result, a failure of the hub fails the call | WM-23 |
+| `PUT`, `DELETE /v1/tasks/{task}/watch` | `task:read` | the caller starts or ends watching (ending sets `ended_at`, no row is removed) → `{watching}` | WM-16a |
+| `GET /v1/tasks/{task}/watchers`; `POST /v1/tasks/{task}/watchers` | `task:read`; `task:write` | → `{watchers: [{user_id, since, source}]}`; `{user_id}` adds a member who reads the task (else `400`) | WM-16a |
+| `POST /v1/tasks/{task}/mentions` | `task:write` | `{event_id, user_ids (1–20)}` → `{notified, skipped}`; a user who does not read the task is `skipped` and gets nothing | WM-16a |
+| `GET`, `POST /v1/tasks/{task}/worklogs`; `POST /v1/tasks/{task}/worklogs/{worklog}/void` | `task:read`; `task:write` (another person's log: admin with `task:write`) | `{worklog_id, started_at, seconds, user_id?, adjust?, remaining_seconds?}` → `{worklog, time}` | WM-16b |
+
+There is no bulk route: a change of several tasks is the request of that change once per task (ADR-906 §10 item 10).
 
 New error codes (§11): `409 transition_not_allowed`, `409 condition_failed`, `409 hierarchy_invalid`. New quota
 scopes of `413 quota_exceeded`: `workflow`, `board`, `sprint`, `automation`. Session tool (§8): `list_tasks` gains
-`query` (WM-10). New event kinds (§10, 04-crypto.md §4.3): `workflow.profile`, `type.profile`, `topic.work`,
+`query` (WM-10), sent as `where` to the device route. New event kinds (§10, 04-crypto.md §4.3): `workflow.profile`, `type.profile`, `topic.work`,
 `board.profile`, `sprint.profile`, `filter.profile`, `dashboard.profile`, `automation.profile`, `task.worklog`.
 
 ## 5. Browser live channel

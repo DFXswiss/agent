@@ -551,22 +551,23 @@ where the hub says so (`features.work_management`).
 | What a person does in the web client | Command of `agent-platform` | Package |
 |---|---|---|
 | see, create, edit, archive a workflow; assign it to a project with a status mapping | `workflow list\|show\|create\|edit\|archive\|unarchive --org`, `topic workflow set --org --topic --workflow [--map OLD=NEW]` | WM-02 |
-| move a task to a status; see the transitions it may take and what blocks them | `task transition --task --to <status> [--resolution]`, `task transitions --task`; `task edit --status` keeps moving to the default status of the category | WM-02 |
-| own issue types; the types a project offers | `type list\|create\|edit\|archive --org`, `topic types --org --topic [--set …]` | WM-03 |
+| move a task to a status; see the transitions it may take and what blocks them | `task transition --task --to <status> [--resolution]` (the fields route with `status_id`; there is no transition route), `task transitions --task`; `task edit --status` keeps moving to the default status of the category | WM-02 |
+| move a task to another project | `task edit --topic <topic> [--status <status of the target workflow>] [--sprint] [--type]` (the fields route; prints what the move changed: status, sprint, key, sub-tasks) | WM-02, WM-03, WM-07 |
+| own issue types of the organization; the types a project offers | `type list\|create\|edit\|archive --org`, `topic types --org --topic [--set …]` | WM-03 |
 | set type, parent and epic colour; see the children and their progress | `task capture\|edit --type --parent --color`, `task children --task` | WM-03 |
-| set a project's key; adopt an existing key list | `topic key set --org --topic --key`, `topic key adopt --org --topic --field <name> [--apply]` | WM-03 |
+| start a project's keys and set its prefix; adopt an existing key list | `topic key set --org --topic --key SEC [--adopt-field <name>] [--apply]` (dry run by default; says which tasks it cannot read and that they get new numbers) | WM-03 |
 | choose the theme | `settings set --theme system\|light\|dark` | WM-04 |
 | order tasks | `task rank --task … --before\|--after <task>` | WM-05 |
 | configure a board; see it | `board list\|show\|create\|edit\|archive --org --topic`, `board view --board [--sprint] [--lane]` | WM-05 |
-| create, edit, start, complete, archive a sprint; plan tasks into it; see the backlog; estimate | `sprint list\|show\|create\|edit\|start\|complete\|archive --board`, `sprint add\|remove --sprint --task …`, `backlog show --board`, `task edit --points --sprint` | WM-07 |
+| create, edit, start, complete, archive a sprint; plan tasks into it; see the backlog; estimate | `sprint list\|show\|create\|edit\|start\|complete\|archive --board`, `sprint add\|remove --sprint --task …` (the fields route, one request per task), `backlog show --board`, `task edit --points --sprint`; `sprint complete` prints how many open tasks moved and how many it left because the caller may not write them | WM-07 |
 | set start and due date; see the timeline | `task edit --start --due`, `timeline show --org --topic [--from --to] [--epic]` | WM-09 |
-| search with a query; save, share, delete a filter | `task search --org --query "<text>" [--limit] [--count] [--group-by]`, `task filter save\|list\|show\|rename\|share\|delete` | WM-10 |
+| search with a query; save, share, delete a filter | `task search --org --query "<text>" [--limit] [--count] [--group-by]` (the existing list and count routes with `where`; no new route), `task list\|overview --query`, `task filter save\|list\|show\|rename\|share\|delete` | WM-10 |
 | see the reports | `report burndown\|burnup --sprint`, `report velocity --board`, `report flow\|created-resolved --org --topic [--from --to]`, `sprint health --sprint` | WM-12 |
-| set up, switch, archive a rule; see its runs; answer an offer to start an agent | `automation list\|show\|create\|edit\|enable\|disable\|archive --org [--topic] [--file]`, `automation runs --rule \| --task`, `task offer answer --task --offer --start\|--dismiss` | WM-14 |
-| watch a task; see and add watchers; notification preferences | `task watch\|unwatch --task`, `task watchers --task [--add USER]`, `notifications settings [--set KIND=on\|off]` | WM-16 |
-| mention a person | `task prompt` and `whiteboard` texts with `--mention USER` (the tool writes the mention and names the person to the hub) | WM-16 |
-| log work, void a log, set estimates | `task log-work --task --time 2h30m [--started] [--note] [--remaining]`, `task worklogs --task [--void ID]`, `task edit --estimate --remaining` | WM-16 |
-| edit many tasks at once | `task bulk --task … [--status] [--assignee] [--sprint] [--urgency] [--parent] [--points] [--watch]` | WM-23 |
+| set up, switch, archive a rule; see its runs; answer an offer to start an agent | `automation list\|show\|create\|edit\|enable\|disable\|archive --org [--topic] [--file]`, `automation runs --rule \| --topic \| --org \| --task`, `task offer answer --task --offer --start\|--dismiss`; `automation show` names the admin whose rights the rule acts with | WM-14 |
+| watch a task; see and add watchers; notification preferences | `task watch\|unwatch --task`, `task watchers --task [--add USER]`, `notifications settings [--set KIND=on\|off]` | WM-16a |
+| mention a person | `task prompt` and `whiteboard` texts with `--mention USER` (the tool writes the mention and names the person to the hub) | WM-16a |
+| log work, void a log, set estimates | `task log-work --task --time 2h30m [--started] [--note] [--remaining]`, `task worklogs --task [--void ID]`, `task edit --estimate --remaining` | WM-16b |
+| edit many tasks at once | `task bulk --task … [--status] [--assignee] [--sprint] [--urgency] [--parent] [--points] [--watch]` (no bulk route: the fields route once per task, a result per task) | WM-23 |
 | keyboard shortcuts, the command palette, drag and drop | n/a: ways of operating the web client; every action they reach has its command above | – |
 | dashboards and gadgets | `dashboard list\|show\|create\|edit\|share\|delete --org` (a gadget's figures are the commands `task search --count`, `report …`, `sprint health`) | WM-24 |
 | table columns, grouping, history and import with the new fields | `task list\|overview\|show` print them, `--group-by type\|sprint\|epic`, `task history`, `task import` with the columns `type`, `parent`, `sprint`, `points`, `start`, `due`, `estimate` | WM-25 |

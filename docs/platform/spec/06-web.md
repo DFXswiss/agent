@@ -164,10 +164,10 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 The fragment of `/invite#<code>` is read once, then removed with `history.replaceState` so it does not remain in
 history; it is never sent to the hub, logged or stored.
 
-**Planned routes (ADR-906 §10; built by WM-13 … WM-24).** The routes of the work management – `/o/:org/projects`,
+**Planned routes (ADR-906 §10; built by WM-13 … WM-24).** The routes of the work management – `/o/:org/p`,
 `/o/:org/p/:topic` with `/board`, `/backlog`, `/timeline`, `/reports` and `/settings`, `/o/:org/dashboards`,
-`/o/:org/workflows` and their sub-pages – are listed in §5.7 and enter the table above with the package that builds
-each.
+`/o/:org/workflows`, `/o/:org/issue-types`, `/o/:org/automation` and their sub-pages – are listed in §5.7 and enter
+the table above with the package that builds each.
 
 Every way into the app that used to name `/` names `/app`: the sign-in without `next`, "to my account" of an
 invitation, the end of a recovery, leaving an organization, "Home" of the not-found and "not available" pages, the brand
@@ -1816,21 +1816,26 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 Specified, not built. A person who knows Jira finds the same concepts at the same places: projects with a board, a
 backlog, a timeline, reports and settings; a task page with a detail column; dashboards; a query language; rules.
 Everything here is shown only while the hub's configuration says `features.work_management` (`GET /v1/config`,
-03-api.md §4.18); without it the routes show the not-found page and the entries are absent. The name "Jira" and nothing of
-Atlassian's brand appear in the client. A **project** is a topic (the word in the catalogs is the owner's decision
-D-906-1). Every figure, order and permission on these pages is the hub's answer (rule
+03-api.md §4.18); without it the routes show the not-found page and the entries are absent. The name "Jira" and
+nothing of Atlassian's brand appear in the client. A **project** is a topic. **The word is switchable:** the
+navigation entry, the headings and the buttons take it from one set of catalog keys (`work.project.*`), which read
+"Thema / Topic" – the client's term today – until the owner decides D-906-1, and "Projekt / Project" after a decision
+for it; the addresses say `p` and the code says `topic`, so the decision changes catalog entries only. This section
+writes "project". Every figure, order and permission on these pages is the hub's answer (rule
 [E-58](../KONZEPT.md#e-58)); the client opens sealed names and formats.
 
 **Routes.** `:topic` is the topic's ID; a key never stands in a path. Screens live in `ui/screens/work/`, shared
-parts in `ui/work/`, state in `core/work/`.
+parts in `ui/work/`, state in `core/work/`. Each route is the one place of its view and enters
+`web/tests/ui/one-place.test.tsx` with the package that builds it.
 
 | Route | Screen | Right | Package |
 |---|---|---|---|
-| `/o/:org/projects` | the projects of the organization: figures and the ten most recently active | org:member | WM-18 |
-| `/o/:org/projects/all` | its full list with search, order and filters | org:member | WM-18 |
+| `/o/:org/p` | the projects of the organization: figures and the ten most recently active | org:member | WM-18 |
+| `/o/:org/p/all` | its full list with search, order and filters | org:member | WM-18 |
 | `/o/:org/p/:topic` | leads to the project's board | org:member | WM-18 |
-| `/o/:org/p/:topic/board` (`?board=`, `?sprint=`, `?lane=`) | the status board | org:member | WM-20 |
+| `/o/:org/p/:topic/board` (`?board=`, `?sprint=`, `?lane=`, `?qf=`) | the status board | org:member | WM-20 |
 | `/o/:org/p/:topic/board/:column` | one column in full | org:member | WM-20 |
+| `/o/:org/p/:topic/board/lanes` | every swimlane with its count, each a link to the board with `?lane=` | org:member | WM-20 |
 | `/o/:org/p/:topic/backlog` | sprints and backlog | org:member | WM-21 |
 | `/o/:org/p/:topic/backlog/all` (`?sprint=`) | one of its lists in full | org:member | WM-21 |
 | `/o/:org/p/:topic/timeline` (`?zoom=`, `?from=`) | epics over time | org:member | WM-22 |
@@ -1838,13 +1843,20 @@ parts in `ui/work/`, state in `core/work/`.
 | `/o/:org/p/:topic/reports` | one key figure per report | org:member | WM-13 |
 | `/o/:org/p/:topic/reports/:report` (`burndown`, `burnup`, `velocity`, `flow`, `created-resolved`) | one report with its chart | org:member | WM-13 |
 | `/o/:org/p/:topic/settings` | key, workflow in use, link to the fields of the topic | org:member (edit: admin) | WM-19 |
-| `/o/:org/p/:topic/settings/types`, `…/settings/board` | the types the project offers; the board configuration | org:member (edit: admin) | WM-19 |
-| `/o/:org/p/:topic/settings/automation`, `…/automation/all`, `…/automation/runs` | rules, every rule, the runs | org:member (edit and runs: admin) | WM-15 |
+| `/o/:org/p/:topic/settings/types`, `…/settings/board` | which of the organization's and the built-in types the project offers (the types themselves are edited at `/o/:org/issue-types`); the board configuration | org:member (edit: admin) | WM-19 |
+| `/o/:org/p/:topic/settings/automation`, `…/automation/all` | the rules of this project: ten, every rule; a link "{n} rules of the organization also apply" to `/o/:org/automation` | org:member (edit: admin) | WM-15 |
+| `/o/:org/p/:topic/settings/automation/runs`, `…/automation/runs/all` | the runs of this project's rules: the ten newest, the full list (search, order, filters by rule and result) | org:admin | WM-15 |
 | `/o/:org/dashboards`, `/o/:org/dashboards/all`, `/o/:org/dashboards/:dashboard` | dashboards and one dashboard with its gadgets | org:member | WM-24 |
-| `/o/:org/workflows`, `/o/:org/workflows/all`, `/o/:org/workflows/:workflow` | the workflows of the organization and the editor of one | org:member (edit: admin) | WM-19 |
+| `/o/:org/workflows`, `/o/:org/workflows/all`, `/o/:org/workflows/:workflow` | the workflows of the organization and the editor of one (category "Organization") | org:member (edit: admin) | WM-19 |
+| `/o/:org/issue-types`, `/o/:org/issue-types/all` | the organization's own issue types: create, name, level, icon, colour, archive (category "Organization") | org:member (edit: admin) | WM-19 |
+| `/o/:org/automation`, `/o/:org/automation/all` | the rules for every project (`topic_id` NULL) (category "Organization") | org:member (edit: admin) | WM-15 |
+| `/o/:org/automation/runs`, `/o/:org/automation/runs/all` | the runs of the organization's rules: the ten newest, the full list | org:admin | WM-15 |
 
 **Shared parts (`ui/work/`, WM-06).** `Lozenge` – a status name on its category colour, built on the calm
-`StateLabel`; `TypeIcon` and `PriorityIcon` with accessible names; `Avatar` (initials on one of the eight label
+`StateLabel`; `TypeIcon` and `PriorityIcon` with accessible names, in the platform's own pairing of shape and colour
+(ADR-906 §10 item 7: layers on indigo for an epic, an open book on blue for a story, a circle with a dot on gray for
+a task, a warning triangle on red for a bug, a corner arrow on gray for a sub-task; priority as a signal of one to
+four bars) – never the pairing a well-known tracker made familiar; `Avatar` (initials on one of the eight label
 colours, by user ID); `KeyLink` (`KEY-123`, or `#42` without a key); `Card` (key, title, type icon, priority icon,
 avatar, up to three labels and a count of the rest, epic badge in the epic's colour, points, the agent's status mark
 of §5.1a, children progress); `Progress`; the drag-and-drop layer for pointer, touch and keyboard. A card's menu
@@ -1856,29 +1868,43 @@ project without a key shows its name alone.
 **Header (WM-18).** Two header items: the search (a field from `md`, an icon control below; `/` focuses it) takes a
 key (`KEY-123`, `#42`: opens the task), a title text (the dashboard's title search) or a query (opens the dashboard
 with it); "Create" (`c`) opens the capture form of §5.1a as a dialog, below `md` as a sheet (`ui/responsive/Sheet`),
-extended by type, parent, sprint, points and dates and preset from the current page. Every "Capture task" button
-opens the same dialog.
+extended by type and parent (WM-18), sprint and points (WM-21) and the dates (WM-22) and preset from the current
+page. Every "Capture task" button opens the same dialog.
 
 **The task page (WM-08, WM-17).** Tab Details of §5.2b, from `lg` in two columns. Left: key and type icon, title,
 description, children (the hub's `GET /v1/tasks/{task}/children`: ten by rank with progress, "Show all {n}" on the
-tab's sub-view `?show=children`), links, the fields of the topic, activity. Right, the detail column: the status
-button – the lozenge with a menu of the hub's transitions (`GET /v1/tasks/{task}/transitions`); a blocked transition
-is listed with its reason and the control that lifts it (assign, set points, set the due date); entering a
-`completed` status with more than one resolution asks for it –, assignee, reporter (the owner), type, priority,
-labels, sprint, epic or parent (a picker over the hub's search), start and due date, points, time tracking (original,
-remaining, logged as a bar; "Log work"), watchers ("Watch" / "Stop watching", the count, the list on request). Below
-`lg` the detail column is a compact block above the content. The agent's state (status mark, "Start agent", the
+tab's sub-view `?show=children`), links, the custom fields of the topic. Right, the detail column: the status
+button – the lozenge with a menu of the hub's transitions (`GET /v1/tasks/{task}/transitions`); choosing one is the
+fields route with `status_id`; a blocked transition is listed with its reason and the control that lifts it (assign,
+set points, set the due date); entering a `completed` status with more than one resolution asks for it –, assignee,
+reporter (the owner), type, priority, labels, project, sprint, epic or parent (a picker over the task list with
+`where`), start and due date, points, time tracking (original, remaining, logged as a bar; "Log work"), watchers
+("Watch" / "Stop watching", the count, the list on request), then the blocks "Model", "Details" (workgroup, created
+by and when, last change, the links to the tabs Costs and Pull requests) and, behind a disclosure, "Consumption".
+Below `lg` the detail column is a compact block above the content. The agent's state (status mark, "Start agent", the
 attention record) stays where it is and is never derived from the status. A rule's offer shows as one line "No agent
-is working on this task. Start one?" with "Start agent" and "Not now".
+is working on this task. Start one?" with "Start agent" and "Not now". **No activity on this tab:** the tab
+"History" (§5.2d) stays the one place of the task's changes, with the runs of rules on the task as its entries; the
+Details tab links to it. Changing the project of a task asks, where the target project uses another workflow, for
+the status there (the statuses of the same category) and says that the sprint is left and a new key is given.
+**Inventory.** WM-08 converts this tab, so its pull request lists every piece of information and every control of
+§5.2b – "About this task", "Consumption", "Fields", "Model", "Custom fields and labels", "Links", "Pull requests",
+the "being unlocked" line – with its place afterwards; the plan is the table of ADR-906 §10 item 5, and nothing of
+it is removed.
 
-**Board (WM-20).** Summary (C14): to do, in progress, completed, points completed of total, days left of the sprint.
-Then the columns of the hub's board view, each with its name, count, limit and at most ten cards by rank and "Show
-all {n}" to `…/board/:column`. A column over its limit carries the mark "Over the limit ({count} of {max})". With
-swimlanes each lane is a `Disclosure` with its name and count; the first lane that has cards is open. Controls (C5):
-the search, the quick filters (as chips) and the sprint choice; swimlane, board choice and "Configure board" behind
-"More filters" and the action group. Dragging a card: columns no transition leads to are dimmed; a column of several
-statuses shows a zone per reachable status; the drop is one request (transition and rank) and a refusal returns the
-card with the reason. From `md` the columns stand side by side in a box that scrolls sideways only when they do not
+**Board (WM-20).** Summary (C14): to do, in progress, completed – and on a scrum board points completed of total and
+days left of the sprint –, each a value of the hub's board view. Then the columns of that view, each with its name,
+count, limit and at most ten cards by rank and "Show all {n}" to `…/board/:column`. A column over its limit carries
+the mark "Over the limit ({count} of {max})". With swimlanes the page lists the lanes instead: at most ten, each a
+`Disclosure` with its name and count, all closed when the page opens (`?lane=` opens one), "Show all {n}" to
+`…/board/lanes`. **Filters (C5, ADR-906 §3 item 8a):** at most three visible controls – the search, the sprint
+choice on a scrum board, and the quick filters the board's configuration pins as toggles (one on a scrum board, two
+on a kanban board); every other quick filter and the filters by assignee, type, epic and label are behind "More
+filters" with the number of active hidden filters; every active filter is a removable chip; "Reset" while any is
+active; the state in the address (`?sprint=`, `?qf=`, one parameter per filter). The swimlane choice, the board
+choice and "Configure board" are view options in the action group, not filters. Dragging a card: columns no
+transition leads to are dimmed; a column of several statuses shows a zone per reachable status; the drop is one
+request of the fields route (`status_id` and `rank`) and a refusal returns the card with the reason. From `md` the columns stand side by side in a box that scrolls sideways only when they do not
 fit (`data-scroll-ok="board columns"`); below `md` one column is shown at a time, chosen in a segmented control with
 the counts, and a card moves through "Move to …". Empty: "No tasks in this column".
 
@@ -1887,7 +1913,10 @@ active sprint as one line (name, days left, points, link "Open board"); the next
 sprints as disclosures; the backlog with ten rows and "Show all {n}" to `…/backlog/all`. A row: key, type, title,
 epic badge, assignee, points, status lozenge. Rows are ranked and moved between the lists by drag or "Move to …";
 "Create sprint", "Start sprint" (goal, start, end), "Complete sprint" (what is completed, what is open, where the
-open tasks go) are dialogs. A board in kanban mode shows the backlog only with `backlog_split`.
+open tasks go) are dialogs. After completing, the dialog says how many open tasks moved and, when the hub left some
+because the person may not write them, how many stay for others to plan (the hub's `moved` and `left`). A drop
+between the lists is one request of the fields route per task (`sprint_id`, `rank`). A board in kanban mode shows
+the backlog only with `backlog_split`.
 
 **Timeline (WM-22).** Summary: open epics, due in the window, late dependencies. Ten epics by rank, each a row with
 its bar from the hub's span; its children behind a disclosure; "Show all {n}" to `…/timeline/all`. Zoom week | month |
@@ -1906,12 +1935,21 @@ the result is exact (the hub's count) or searched ("searched {n} tasks", "Search
 the simple filters into a query; "Save filter" keeps it (`filter.profile`), listed in the views menu under "Filters".
 The text stands in the fragment (`#query=`), never in the path or the query string.
 
-**Dashboards (WM-24).** A dashboard is a grid of at most 12 gadgets (one column below `md`): filter results (ten
-rows and "Show all {n}" into the dashboard of tasks with that filter), pie by a field (the chart behind a
-disclosure, its legend with counts as the visible list), sprint health, assigned to me, created against resolved, a
-report's key figure. "Add gadget", "Configure", "Remove" (in the separated danger group, confirmed), "Share".
+**Dashboards (WM-24).** One dashboard is a calm page built with the `Overview` block: it opens with its **figure
+gadgets**, at most six, as the summary (C14) – each one value the hub delivers with its label and a link to its
+place: the count of a saved filter or query that has no client rest ("Assigned to me" is a preset), the days left
+of a sprint, completed of scope, created minus resolved. Below stand its **panel gadgets**, at most ten rows (C3),
+each one line with its title and a `Disclosure` that is closed when the page opens (C6; `?open=<gadget>` opens it):
+filter results (ten rows and "Show all {n}" into the dashboard of tasks with that filter), a pie by a field with its
+legend, sprint health, created against resolved, a report's chart. With nothing opened the page is the summary and
+at most ten lines, so it meets C2 at both sizes. A gadget is a figure or a panel, never both. "Add gadget",
+"Configure", "Move", "Remove" (in the separated danger group, confirmed), "Share".
 
-**Settings, workflows, automation (WM-19, WM-15).** The workflow editor lists the statuses in three groups by
+**Settings, workflows, issue types, automation (WM-19, WM-15).** The organization's own issue types are created and
+edited at `/o/:org/issue-types`; a project's settings only choose which types it offers. The organization-wide
+rules are listed at `/o/:org/automation`, a project's rules at its settings, the runs at the `…/runs` page of each.
+A rule shows whose rights it acts with ("acts as {name}") and, where runs were `not_permitted`, the sentence that
+its author may not write those tasks. The workflow editor lists the statuses in three groups by
 category (add, rename, reorder, initial, default of the category, archive with "move tasks to"), the transitions as
 a table (from, to, name, conditions) and the resolutions; "Assign to project" asks for the mapping of every status in
 use. The board settings map statuses to columns and set limits, swimlane, estimate and mode. A rule is edited in
@@ -1921,8 +1959,10 @@ list shows time, task, result and what each action did.
 **Keyboard and bulk (WM-23).** The shortcuts of ADR-906 §10 item 8 through one registry (`core/shortcuts/`),
 inactive while a text input, the terminal or a dialog's text field has the focus, listed by `?`, switched off in
 "Preferences". The command palette (`.`, Ctrl+K) is a dialog with a filtered list of at most ten actions and places.
-The table of §5.1a and `…/backlog/all` get row checkboxes and a bar for up to 100 chosen tasks (transition, assign,
+The table of §5.1a and `…/backlog/all` get row checkboxes and a bar for up to 100 chosen tasks (status, assignee,
 sprint, urgency, parent, points, labels, watch) with a confirmation that names the changes and a result per task.
+There is no bulk route: the client sends the existing request of each change once per task, one at a time, waits out
+the hub's rate limit and can be stopped between two tasks.
 
 **Notifications (WM-17).** The new kinds of 03-api.md §4.18 are sentences of the catalogs composed from IDs ("{name}
 assigned {key} to you", "{key} moved to {status}"); "Preferences" gets the switches per kind. A mention is picked
@@ -2786,8 +2826,9 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
   "Account", reached from the one account entry of the header (an icon named "Account and settings", on every width);
   the header holds no other navigation ([ADR-765](../adr/765-header-without-navigation.md)); the tree with every page
   is ADR-642 §2.
-- **Planned (ADR-906 §10 items 1–3; built by WM-18):** the category "Tasks" gains the pages "Projects" and
-  "Dashboards", the category "Organization" the page "Workflows"; while a project is open the sidebar shows, from
+- **Planned (ADR-906 §10 items 1–3; built by WM-18, WM-19, WM-15):** the category "Tasks" gains the pages
+  "Projects" (the word from the catalogs: "Themen / Topics" until decision D-906-1) and "Dashboards", the category
+  "Organization" the pages "Workflows", "Issue types" and "Automation"; while a project is open the sidebar shows, from
   `lg`, the project and its five views (Board, Backlog, Timeline, Reports, Settings) as a third level below "Tasks",
   and below `lg` these views are the page bar. The header still holds no navigation; it gains two actions as header
   items, the search and the primary button "Create" (§5.7).
@@ -2908,8 +2949,8 @@ read "the surface token" from then on; the theme is `system` (default), `light` 
 stored at the hub. The toasts, tooltips, the text protocol and command blocks stay dark in both themes. WM-06 adds the
 tokens of the work management – the status lozenges of the three categories, the marks for a column over its limit
 and for an overdue task, each with a light and a dark pair of at least 4.5:1 – and the type and priority icons as
-path data in the pattern of `ui/shell/icons.tsx`, taken from the Lucide set (ISC licence); the values are in ADR-906
-§10.
+path data in the pattern of `ui/shell/icons.tsx`, taken from the Lucide set (ISC licence), in a pairing of shape and
+colour of the platform's own that copies no other tracker's; the values are in ADR-906 §10.
 
 At application start the DFX loader is centred on `gray-50` until the first application, error, or unsupported page
 replaces it. When reduced motion is requested, the loader is paused on its first frame. This start loader is not the
