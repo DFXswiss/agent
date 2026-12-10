@@ -63,7 +63,8 @@ free, but the room the promise leaves (`memory_free_mib` below the measured figu
 VMs waiting in the device's queue leave too little once they have their RAM (`memory_free_mib - memory_queued_mib`;
 alone when the RAM itself is free). A runner before CAPACITY-STATE reports only `memory_free_mib`, already less its
 queue: `memory` then means that figure. A runner that reports no free memory: `slots` - `vm_slots_free` is under 10 %
-of `vm_slots_total` (a device without them is low). The warning shows room, not load, and orders nothing.
+of `vm_slots_total` (a device without them is low). The warning shows room, not load, and orders nothing; its reasons
+do make a device strained for a new session (point 7 above, `Capacity.strain`).
 Every device list serves the warning with its reasons and the figures behind it, and the load (`Capacity.fields`:
 `capacity_low`, `capacity_reasons`, `memory_use`, `load`, `session_limit`), so no client judges the inputs a second
 time.

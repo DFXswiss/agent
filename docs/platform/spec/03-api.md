@@ -520,7 +520,8 @@ to the hub's `resume_from` are removed.
 Capacity warning: the device carries `capacity_low:true` in all device lists (UI badge) when it is short of the room
 for a new VM (`contracts/changes/CAPACITY-STATE.md`): less than 10 % of the RAM above the reserve free for a new VM
 once the work VMs waiting in its queue have their RAM (`(memory_free_mib - memory_queued_mib) * 10 <
-vm_memory_budget_mib`; a device without that RAM is short). The warning shows room, not load, and orders nothing; the
+vm_memory_budget_mib`; a device without that RAM is short). The warning shows room, not load, and orders nothing
+(its reasons do make a device strained for a new session, point (7) of the eligibility above, ADR-910); the
 CPU is no reason of it any more (`contracts/changes/E-71.md`: the reason `cpu` ended). Next to it every device list
 carries `capacity_reasons`, what the hub found short (`scheduler.core.Capacity.reasons`; each figure short below a
 tenth of the RAM above the reserve): `memory` – the RAM really free (`memory_measured_free_mib`) is short; `promised` – the RAM

@@ -11,9 +11,13 @@ Status: Accepted (2026-12-10, the owner's decision of the same day); amends [ADR
 
 ## Context
 
-The owner, 2026-12-10: fix the placement so that work VMs (test runs, task work VMs) do not queue for 45 minutes and
-more on a full small device while other devices of the same workgroup have free slots; a device with a long queue gets
-no new sessions while others have room.
+The owner, 2026-12-10, in the owner's words: "fix the placement in DFXswiss/agent so that work VMs (test runs, task
+work VMs) don't queue for 45+ minutes on a full small device while other devices of the same workgroup have free
+slots", "Session placement must weigh real capacity: free VM slots, memory headroom and the device's queued work-VM
+demand, so a device with a long queue gets no new sessions while others have room", and "A queued work VM may start on
+another device of the same workgroup/org when its own device has no slot (keep whatever isolation, credentials and
+data-locality rules the code enforces; if a work VM truly must stay with its session, say why in the PR and instead
+prevent the overload via 2 plus a cap on queued demand per device)".
 
 Measured the same day (monitoring of the organization, about 16:30 UTC), three platform devices of one organization:
 
@@ -36,9 +40,10 @@ Two tasks got "no work VM could start yet (waited 30/45 minutes)" three times in
    sessions (ADR-075 addendum 2: the runner measures the VM's room itself). So the small device stayed eligible with
    no free slot and 26 VMs in its queue, and its score - CPU and RAM of the host, not the demand waiting for it - was
    not reliably above the large devices' at every placement.
-3. **Everything of a task stays where it started.** A task's subagents start on their parent's device and its follow-up
-   sessions on its device; only ADR-631 moves a task, places a child or hands a test run elsewhere, and only while the
-   hub runs with `AGENT_HUB_CAPACITY_MOVE=1`. The platform's audit of 2026-12-05 to 2026-12-10 holds no release, move
+3. **What a task has stays where it is.** A task's subagents start on their parent's device and its work VMs and test
+   runs on its session's device; only ADR-631 moves a running task, places a child or hands a test run elsewhere, and
+   only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`. A follow-up's new main session (after a stop, a retry or
+   a failover) is placed through `core.choose` like a new task. The platform's audit of 2026-12-05 to 2026-12-10 holds no release, move
    or handover of a test run or CI check, so the switch is off in production: no queued work VM ever moved.
 
 ### Why a work VM stays with its session
@@ -86,6 +91,19 @@ thresholds in the order, and the smallest robust bound is the empty queue. The l
 short-lived entry for long: the queue counts only tickets still waiting (`agent_runner.admission.Admission.queue`), so
 a VM whose start was granted leaves it, and when they are strained together the score orders them as before.
 
+**What the cap does not reach.** Point 8 caps the demand that *comes to* a device: no new task and no follow-up's new
+main session lands on a device with a queue while another device has room. It does not cap the demand of the tasks
+that already run there: their work VMs and test runs start on their session's device and their new subagents on their
+parent's device, so a device that was full before the roll-out (the small device of the finding, 52 sessions) keeps
+its queue until those tasks end or ADR-631 moves them. ADR-631 is that second half of the cap and is built: with
+`AGENT_HUB_CAPACITY_MOVE=1` a device that is short (`agent_hub.capacity.room.is_short`: its capacity warning on and a
+work start waiting longer than 60 s) releases its tasks to a device with room, a test run waiting there is handed to a
+device with room with a copy of its workspace, and a new child starts on a device with room. No hub-side cap beyond
+those two is possible without a work VM on another device than its session (rejected above): a work VM request of a
+running session is the runner's admission on that device, and the hub can only refuse it, which would fail the session's
+work instead of letting it wait. Whether the switch goes on in production is the owner's decision per environment
+(Consequences).
+
 ### 4. What does not use it
 
 The targets of ADR-631 - a moved task, a child placed elsewhere, a handed test run or CI check - are the scheduler's
@@ -99,9 +117,12 @@ that found a target before would find none.
 
 - New tasks go to a device with room for their work. On the measured day the small device would have taken no new task
   while the large ones had free slots and empty queues.
+- The next main session of a task already on a strained device (after a stop, a retry or a failover; every path through
+  `core.choose`) leaves that device whenever another device has room; it continues from its checkpoint there as every
+  follow-up on another device does, and its new work VMs start there.
 - Sessions that already run on a strained device stay there, with their subagents and work VMs; its queue drains as they
-  finish. Moving them is ADR-631's job and needs `AGENT_HUB_CAPACITY_MOVE=1` (the owner's or operator's switch of the
-  hub's environment; no device changes).
+  finish. Moving them is ADR-631's job and needs `AGENT_HUB_CAPACITY_MOVE=1` (the owner's switch of the hub's
+  environment; no device changes). Until it is on, the existing demand of a full device is not capped (section 3).
 - The roll-out changes no stored data, no contract, no runner and no migration. A hub process that starts with this
   code judges the next placement by point 8; a session already placed, a VM in a queue and a running turn are not
   touched.
