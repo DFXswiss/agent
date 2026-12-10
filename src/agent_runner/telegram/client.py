@@ -9,8 +9,10 @@ the deviation ends at the latest with P6, whose strip removes the credential cac
 the chat texts it handles are session content under ADR-538 §4a / P7
 (D-538-3).
 
-Three methods and no other: `getMe` (`get_me`), `getUpdates` (`get_updates`, long polling) and `sendMessage`
-(`send_message`, plain text: no parse mode, no link preview). Every request is a `POST` with a JSON body through one
+Four methods and no other: `getMe` (`get_me`), `getUpdates` (`get_updates`, long polling), `sendMessage`
+(`send_message`, plain text: no parse mode, no link preview) and `deleteWebhook` (`delete_webhook`, keeping the pending
+updates: a webhook set for the bot elsewhere makes every `getUpdates` a `409`, ADR-706 section 6). Every request
+is a `POST` with a JSON body through one
 `httpx.AsyncClient` per bot (`verify=tls_context()`, one TLS context per process; redirects never followed; no proxy
 or certificate variables of the environment). The long poll's HTTP timeout is its poll timeout plus `POLL_MARGIN_S`;
 it asks only for the update kinds of `ALLOWED_UPDATES`, so the bridge can refuse every other kind.
@@ -72,7 +74,7 @@ from agent_runner.telegram.forms import TOKEN_PATTERN
 
 API_HOST = "api.telegram.org"
 API_URL = f"https://{API_HOST}"
-METHODS = frozenset({"getMe", "getUpdates", "sendMessage"})
+METHODS = frozenset({"getMe", "getUpdates", "sendMessage", "deleteWebhook"})
 """The Bot API methods this client can call; there is no other."""
 ALLOWED_UPDATES = ("message", "edited_message")
 """The update kinds the long poll asks for (step 1: text messages; an `edited_message` gets the text-only answer). No
@@ -326,6 +328,13 @@ class TelegramClient:
                 raise TelegramError("invalid")
             updates.append(update)
         return updates
+
+    async def delete_webhook(self) -> None:
+        """Remove the bot's webhook (`deleteWebhook` without `drop_pending_updates`: Telegram keeps the updates for the
+        next `getUpdates`)."""
+        result = await self._call("deleteWebhook", {"drop_pending_updates": False}, self._options.timeout)
+        if result is not True:
+            raise TelegramError("invalid")
 
     async def send_message(self, chat_id: int, text: str) -> int:
         """Send `text` as plain text without a link preview (`sendMessage`); the message's ID. A text that is empty or

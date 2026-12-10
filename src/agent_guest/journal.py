@@ -136,9 +136,7 @@ def _new_boot(connection: sqlite3.Connection, boot: str | None) -> bool:
 
 
 class Journal:
-    def __init__(
-        self, connection: sqlite3.Connection, clock: Clock, schemas: SchemaSet | None, *, path: str | None = None
-    ) -> None:
+    def __init__(self, connection: sqlite3.Connection, clock: Clock, schemas: SchemaSet | None, *, path: str) -> None:
         self._db = connection
         self._clock = clock
         self._schemas = schemas
@@ -394,8 +392,6 @@ class Journal:
         the journal's lock: the flush to the disk a checkpoint needs does not hold up a commit (HOT-51 stage 2); a
         passive checkpoint does not wait for the writers either. Its own lock keeps `close` from closing the
         connection while it runs, and a closed journal opens none."""
-        if self._path is None:
-            return
         with self._checkpoint_lock:
             if self._closed:
                 return

@@ -385,6 +385,123 @@ def test_an_import_of_changes_that_fails_after_a_move_keeps_the_moved_file_known
     assert files(context) == []
 
 
+def test_an_index_write_failure_after_an_import_of_changes_keeps_the_known_state(
+    context: ControlContext,
+    base: Path,
+    work: Path,
+    tmp_path: Path,
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The moves are done when the index cannot be written (the disk is full): the import stands, the known state in
+    memory is the new one, and the next scan reports nothing."""
+    repo = work / "repo"
+    repo.mkdir()
+    (repo / "a.txt").write_text("a\n")
+    found = make(context, base)
+    found.start()
+    tree = _staged(tmp_path, **{"a.txt": "A\n"})
+
+    def failing() -> None:
+        raise OSError("disk full")
+
+    try:
+        survey = found.survey_paths(tree, "repo", ["a.txt"])
+        monkeypatch.setattr(found, "_save_index", failing)
+        with found.changing("repo", survey, [], ["a.txt"]):
+            os.rename("a.txt", repo / "a.txt", src_dir_fd=tree)
+    finally:
+        os.close(tree)
+    assert "capture index not written after an import" in capsys.readouterr().err
+    monkeypatch.undo()
+    assert found.scan() == 0
+    assert files(context) == []
+
+
+def test_a_failed_import_of_changes_takes_over_only_what_is_already_done(
+    context: ControlContext, base: Path, work: Path, tmp_path: Path
+) -> None:
+    """A body that fails partway: a deleted file already gone is forgotten; a file still there, a path below a parent
+    that is missing or cannot be read, a path that was never known and a written file not yet moved stay as they
+    were - the next scan reports exactly the session's own state."""
+    repo = work / "repo"
+    (repo / "node_modules").mkdir(parents=True)
+    for name in ("done.txt", "kept.txt", "notyet.txt"):
+        (repo / name).write_text(f"{name}\n")
+    (repo / "node_modules" / "x.js").write_text("x\n")  # below an excluded directory: never known
+    found = make(context, base)
+    found.start()
+    assert "repo/node_modules/x.js" not in found.known
+    tree = _staged(tmp_path, **{"notyet.txt": "new\n", "fresh.txt": "fresh\n"})
+    long_name = "n" * 300  # its stat fails with another error than a missing file (the name is too long)
+    deleted = ["done.txt", "kept.txt", "missing/x.txt", long_name, "node_modules/x.js"]
+    written = ["fresh.txt", "notyet.txt"]
+    try:
+        survey = found.survey_paths(tree, "repo", written)
+
+        def failing_after_the_deletions() -> None:
+            with found.changing("repo", survey, deleted, written):
+                (repo / "done.txt").unlink()
+                (repo / "node_modules" / "x.js").unlink()
+                raise RuntimeError("kept.txt changed meanwhile")
+
+        with pytest.raises(RuntimeError):
+            failing_after_the_deletions()
+    finally:
+        os.close(tree)
+    assert "repo/done.txt" not in found.known
+    assert "repo/fresh.txt" not in found.known  # not in place yet: never taken over
+    assert {"repo/kept.txt", "repo/notyet.txt"} <= set(found.known)
+    assert found.known["repo/notyet.txt"].sha256 == sha(b"notyet.txt\n")  # not moved: the old state stays
+    assert found.scan() == 0
+    assert files(context) == []
+
+
+def test_a_survey_of_changes_leaves_out_what_it_cannot_or_must_not_hash(
+    context: ControlContext, base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Paths below an excluded directory, below a missing or invalid parent and beyond the text budget: the survey
+    leaves the first ones out and keeps no text beyond its budget."""
+    found = make(context, base)
+    stage = tmp_path / "stage"
+    (stage / "src").mkdir(parents=True)
+    (stage / "node_modules").mkdir()
+    (stage / "node_modules" / "x.js").write_text("x\n")
+    (stage / "src" / "a.txt").write_text("aaaa\n")
+    (stage / "src" / "b.txt").write_text("bbbb\n")
+    monkeypatch.setattr(scanner, "TEXT_CACHE_TOTAL", 6)  # room for one of the two texts
+    tree = os.open(stage, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        paths = ["node_modules/x.js", "gone/c.txt", "src//d.txt", "src/a.txt", "src/b.txt"]
+        survey = found.survey_paths(tree, "repo", paths)
+    finally:
+        os.close(tree)
+    assert sorted(survey.files) == ["src/a.txt", "src/b.txt"]
+    assert survey.files["src/a.txt"][1] == b"aaaa\n"
+    assert survey.files["src/b.txt"][1] is None  # beyond the budget: hashed, no text kept
+    assert survey.files["src/b.txt"][0].sha256 == sha(b"bbbb\n")
+
+
+def test_a_written_file_never_known_and_not_surveyed_is_no_change_of_the_known_state(
+    context: ControlContext, base: Path, work: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new file over ``HASH_LIMIT``: neither surveyed nor known before, nothing to forget."""
+    repo = work / "repo"
+    repo.mkdir()
+    found = make(context, base)
+    found.start()
+    monkeypatch.setattr(scanner, "HASH_LIMIT", 8)
+    tree = _staged(tmp_path, **{"big.txt": "much more than eight bytes\n"})
+    try:
+        survey = found.survey_paths(tree, "repo", ["big.txt"])
+        with found.changing("repo", survey, [], ["big.txt"]):
+            os.rename("big.txt", repo / "big.txt", src_dir_fd=tree)
+    finally:
+        os.close(tree)
+    assert "repo/big.txt" not in found.known
+
+
 def test_a_written_file_over_the_hash_limit_is_forgotten(
     context: ControlContext, base: Path, work: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

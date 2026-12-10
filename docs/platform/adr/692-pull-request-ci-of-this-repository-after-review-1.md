@@ -2,14 +2,18 @@
 
 Status: Accepted (2026-12-07); partly superseded by [ADR-758](758-three-environments-each-follows-its-branch.md)
 (2026-12-07): the release pull requests that are not held are `develop` -> `staging` and `staging` -> `main`, no
-longer `develop` -> `main`, and pushes to `staging` run the suites as well; amended by
+longer `develop` -> `main`, and pushes to `staging` run the suites as well (since
+[ADR-854](854-only-lean-checks-run-automatically.md), 2026-12-09, the release pull requests wait for the label `CI`
+and no push to a branch runs the heavy suites); amended by
 [ADR-823](823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md) (2026-12-08): the heavy suites start with the
 label `CI`, ready for review or the defect-free Review 1 comment (which sets `CI`), a held run skips its heavy jobs
 instead of failing them, the release also starts on the label and on ready for review (sections 2 to 6 below describe
 the state before), and `platform-static` is no longer held; extended by
 [ADR-817](817-ci-never-queues-for-hours.md) (2026-12-08): the gate delegates a head the platform CI checks (built
 switched off), the release workflow also starts on a commit status, and the release sweep cancels the runs of closed
-pull requests
+pull requests; amended by [ADR-863](863-heavy-suites-only-by-manual-start.md) (2026-12-09): nothing is held or
+released any more - the heavy suites run only on an explicit manual start, never on a pull request event, a label or
+the Review 1 comment
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

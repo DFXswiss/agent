@@ -1,8 +1,14 @@
 """GitHub's webhooks on the central executor (ADR-798 A1.3 and A1.4; hub side `agent_hub.webhooks`).
 
-GitHub tells the hub when something changes; the hub keeps each delivery's routed fields and sends the platform devices
-the content-free hint `github_events`. This module reads them and routes them to whoever waits, so nothing polls
-GitHub while it waits.
+GitHub tells the hub when something changes; the hub keeps each delivery's routed fields sealed for the platform key
+and sends the platform devices the content-free hint `github_events`. This module reads them and routes them to whoever
+waits, so nothing polls GitHub while it waits.
+
+**Sealed fields** (`opened`): an event's repository, head commit, pull request number and state come sealed for the
+platform key of its `epoch` (`platformkey.open_github_delivery`, 04-crypto.md section 4.15); the device opens them with
+the key it holds (`platform_key`, from `platformkey.sync`). An event that names nothing sealed is routed as it is; one
+whose fields do not open here (no key of that epoch, a refused ciphertext) is logged (`open_failed`) and changes
+nothing - the slow fallback poll covers it, as for a delivery that never came.
 
 **The feed** (`pull`): `GET /v1/device/github-events?after=<seq>` page by page until `more` is false, on every hint and
 at least every `PULL_S` (`run`, a daemon task; a hint may be lost, the hub never queues one). The first read of a daemon
@@ -12,11 +18,15 @@ it stops asking for `REFUSED_S` and keeps polling as before. A hub that cannot b
 goes on from the same `after`.
 
 **Liveness**: each answer names the GitHub owners whose hooks are active; those whose hook GitHub delivered to at least
-once (`last_delivery_at`: a hook not yet set up at GitHub, or with a wrong secret, never is) count as live until
-`LIVE_S` after the answer (`quota.ResponseCache.set_live`). While live, the fresh windows of the repository and of the
-checks of a commit are `quota.FRESH_LIVE_S` (10 minutes, the slow fallback); once the feed stops answering they fall
-back to ADR-798's windows within `LIVE_S`. A pull request gets no fresh window (its `mergeable_state` changes with every
-check of its head, and no event names the pull request reliably).
+once (`delivered_at`: a hook not yet set up at GitHub, or with a wrong secret, never is) count as live until
+`LIVE_S` after the answer (`quota.ResponseCache.set_live`) - but only while this device can route what comes (`opens`):
+the answer names the epoch the hub seals for (none while no epoch is certified, and a hub of before names none), the
+device holds its key, and every event of the answer opened. Otherwise deliveries arrive that route nothing, and the
+fallback stays ADR-798's minute. (The hub, updated first, names the last delivery `delivered_at`; a runner of before
+reads `last_delivery_at` and so is never live against a sealing hub.) While live, the fresh windows of the repository
+and of the checks of a commit are `quota.FRESH_LIVE_S` (10 minutes, the slow fallback); once the feed stops answering
+they fall back to ADR-798's windows within `LIVE_S`. A pull request gets no fresh window (its `mergeable_state`
+changes with every check of its head, and no event names the pull request reliably).
 
 **Routing an event** (`apply`): it ends exactly the kept answers it can change (`quota.ResponseCache.touch`) and wakes
 the waits for the checks of its commit (`Waiters`):
@@ -37,8 +47,8 @@ event of its commit, at most until its fallback time (`fallback_s`: `quota.FRESH
 `quota.FRESH_CHECKS_S`) and at most `DRAIN_CHECK_S` at a time, so a planned restart's drain never waits for it
 (`operations.drain`).
 
-The meter counts `events` applied and the waits woken by an event (`woken_event`) or by their fallback time
-(`woken_poll`, `quota.Meter.webhook`).
+The meter counts `events` applied (those that name a repository once opened) and the waits woken by an event
+(`woken_event`) or by their fallback time (`woken_poll`, `quota.Meter.webhook`).
 """
 
 from __future__ import annotations
@@ -48,8 +58,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from agent_runner.crypto import platformkey
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.github import client as github_client
 from agent_runner.github import quota
+from agent_runner.orgs.db import session
+from agent_runner.orgs.keys import load_scope_key
+from agent_runner.platformkey.sync import SCOPE as PLATFORM_SCOPE
+from agent_runner.platformkey.sync import SCOPE_ID as PLATFORM_SCOPE_ID
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
@@ -108,6 +124,8 @@ class Feed:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     """Set by the hint: the daemon task pulls at once."""
+    keys: dict[int, bytes] = field(default_factory=dict)
+    """The opened platform keys by epoch this daemon has used for the sealed fields (`platform_key`)."""
 
 
 def feed_for(context: Any) -> Feed:
@@ -151,8 +169,85 @@ def apply(cache: quota.ResponseCache, waiters: Waiters, item: Mapping[str, Any])
     return waiters.wake((path, sha)) > 0, False
 
 
+async def platform_key(context: Any, storage_key: bytes, feed: Feed, epoch: int) -> bytes | None:
+    """The opened platform key of `epoch` this device holds (`platformkey.sync`), kept in `Feed.keys` once found;
+    None when the device holds none (yet) or its row does not open."""
+    found = feed.keys.get(epoch)
+    if found is not None:
+        return found
+    pool = getattr(context, "pool", None)
+    if pool is None:
+        return None
+    try:
+        async with session(pool) as conn:
+            found = await load_scope_key(conn, storage_key, PLATFORM_SCOPE, PLATFORM_SCOPE_ID, epoch)
+    except CryptoError:
+        found = None
+    if found is not None:
+        feed.keys[epoch] = found
+    return found
+
+
+async def opened(context: Any, storage_key: bytes, feed: Feed, item: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The event with its routed fields opened (module docstring, "Sealed fields"); the event as it is when it names
+    nothing sealed; None when its sealed fields do not open here."""
+    sealed, epoch, seq = item.get("sealed"), item.get("epoch"), item.get("seq")
+    if sealed is None and epoch is None:
+        return item
+    if not isinstance(sealed, str) or not isinstance(epoch, int) or not isinstance(seq, int):
+        return None
+    key = await platform_key(context, storage_key, feed, epoch)
+    if key is None:
+        return None
+    try:
+        fields = platformkey.open_github_delivery(key, epoch=epoch, seq=seq, sealed=sealed)
+    except CryptoError:
+        return None
+    return {**item, **{name: value for name, value in fields.items() if value is not None}}
+
+
+async def opens(context: Any, storage_key: bytes, feed: Feed, epoch: object) -> bool:
+    """Whether this device opens what the hub seals now: the feed names the epoch (`epoch`, absent while none is
+    certified) and the device holds its key (`platform_key`)."""
+    if not isinstance(epoch, int) or isinstance(epoch, bool):
+        return False
+    return await platform_key(context, storage_key, feed, epoch) is not None
+
+
+async def route(
+    context: Any, storage_key: bytes, feed: Feed, settings: github_client.GitHubSettings, answer: Mapping[str, Any]
+) -> int:
+    """Route the events of one answer of the feed (its `events` and `hooks` are lists, `pull`) and mark its owners
+    live while this device can route what comes (module docstring, "Liveness"); the number of events applied (those
+    that name a repository)."""
+    events: list[Any] = answer["events"]
+    hooks: list[Any] = answer["hooks"]
+    routable = await opens(context, storage_key, feed, answer.get("epoch"))
+    applied = 0
+    for item in events:
+        found = await opened(context, storage_key, feed, item) if isinstance(item, dict) else None
+        if found is None:
+            _line(context, f"open_failed seq={item.get('seq') if isinstance(item, dict) else None}")
+            routable = False
+            continue
+        _, keeper = apply(settings.cache, feed.waiters, found)
+        if keeper:
+            feed.keeper.set()
+        if isinstance(found.get("repo"), str):
+            applied += 1
+    if routable:
+        owners = [
+            str(item["owner"])
+            for item in hooks
+            if isinstance(item, dict) and isinstance(item.get("owner"), str) and item.get("delivered_at")
+        ]
+        settings.cache.set_live(owners, settings.wall() + LIVE_S)
+    return applied
+
+
 async def pull(context: Any) -> int:
-    """Read the feed to its end and route every event (module docstring); the number of events applied."""
+    """Read the feed to its end and route every event (module docstring); the number of events applied (those that
+    name a repository)."""
     feed = feed_for(context)
     settings = github_client.settings_for(context)
     if settings.wall() < feed.refused_until:
@@ -179,18 +274,7 @@ async def pull(context: Any) -> int:
             if not isinstance(events, list) or not isinstance(following, int) or not isinstance(hooks, list):
                 _line(context, "pull_invalid")
                 break
-            owners = [
-                str(item["owner"])
-                for item in hooks
-                if isinstance(item, dict) and isinstance(item.get("owner"), str) and item.get("last_delivery_at")
-            ]
-            settings.cache.set_live(owners, settings.wall() + LIVE_S)
-            for item in events:
-                if isinstance(item, dict):
-                    _, keeper = apply(settings.cache, feed.waiters, item)
-                    if keeper:
-                        feed.keeper.set()
-                    applied += 1
+            applied += await route(context, sync.storage_key, feed, settings, answer)
             feed.after = following
             if answer.get("more") is not True:
                 break

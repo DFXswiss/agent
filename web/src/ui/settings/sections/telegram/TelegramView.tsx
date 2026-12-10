@@ -4,13 +4,14 @@
 //   password field; its text lives only in this form until the sealing call and is cleared after it) and the optional
 //   username for the deep link. `bot_in_use` (another account's bot) has its own sentence.
 // - With a bot: its ID and username, the confirmed notice, the state the hub reports (`GET /v1/me/telegram`, shown as
-//   it is), the linked Telegram accounts (user ID and link time; each removable), "Link a Telegram account"
-//   (`TelegramLink`) and "Disconnect the bot" with one confirmation. While the hub reports `token_revoked` or
+//   it is; read again every `STATUS_POLL_MS` while it is `unchecked`), the linked Telegram accounts (user ID and link
+//   time; each removable), "Link a Telegram account" (`TelegramLink`, with the deep link only while the state is `ok`:
+//   `deepLinkName`) and "Disconnect the bot" with one confirmation. While the hub reports `token_revoked` or
 //   `mismatch`, whose texts ask to connect the bot again, the same notice and token form follow the state: a new token
 //   of the same bot keeps the linked accounts (`connectTelegram`).
 // The record is opened and sealed in the browser under the user's `CK` (`core/credentials/telegram`); the token never
 // reaches this view from the record.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import '../../../../core/i18n/lazy/telegram-bot';
 import { MAX_ACCOUNTS } from '../../../../core/credentials/telegram-body';
 import { deleteCredential } from '../../../../core/credentials/records';
@@ -45,6 +46,9 @@ interface Ready {
   readonly record: TelegramRecord;
   readonly status: Status;
 }
+
+/** How often the hub's state of the bot is read again while it is `unchecked` (`TelegramView`). */
+const STATUS_POLL_MS = 5_000;
 
 /** The notice on end-to-end encryption and its confirmation are shown in English and German, whatever the language of
  *  the interface (ADR-706 section 5). */
@@ -248,12 +252,21 @@ function StatusLine({ status }: { readonly status: Status }) {
   );
 }
 
+/** The username the deep link of a link may use: the record's only while the hub reports the bot `ok`. The record's
+ *  `bot_username` is what the user typed when connecting, never checked against `getMe`; while the device has not
+ *  accepted the token (any other state, or none) the link offers the code to send by hand (ADR-706 section 7). */
+const deepLinkName = (record: Extract<TelegramRecord, { status: 'verified' }>, status: Status): string | null =>
+  status.kind === 'ready' && status.value?.state === 'ok' ? record.botUsername : null;
+
 function Accounts({
   record,
+  username,
   onChanged,
   loading,
 }: {
   readonly record: Extract<TelegramRecord, { status: 'verified' }>;
+  /** The bot's username for the deep link (`deepLinkName`), null for the code by hand. */
+  readonly username: string | null;
   readonly onChanged: () => void;
   /** The section reads the record again: what it shows may be outdated, so no "Remove" starts a write on it. */
   readonly loading: boolean;
@@ -316,7 +329,7 @@ function Accounts({
           {t('credentials.save-failed', { reason: reason(failure) })}
         </p>
       )}
-      <TelegramLink username={record.botUsername} full={record.accounts.length >= MAX_ACCOUNTS} onLinked={onChanged} />
+      <TelegramLink username={username} full={record.accounts.length >= MAX_ACCOUNTS} onLinked={onChanged} />
     </div>
   );
 }
@@ -446,6 +459,44 @@ export function TelegramView() {
       live = false;
     };
   }, [app, state]);
+  // the device checks a new token soon after the write: while the hub reports `unchecked`, its state is read again
+  // every `STATUS_POLL_MS` (only the state, not the record), until any other state or answer, or the section goes
+  const unchecked =
+    state.kind === 'ready' && state.status.kind === 'ready' && state.status.value?.state === 'unchecked';
+  // the section is on screen: an answer that comes after it went changes nothing
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // the state read last: a read of the status applies only to the state it was asked for
+  const latest = useRef<Ready | null>(null);
+  useEffect(() => {
+    latest.current = state.kind === 'ready' ? state : null;
+  }, [state]);
+  useEffect(() => {
+    if (!unchecked) return;
+    let asking = false;
+    const timer = setInterval(() => {
+      if (asking) return; // one read at a time
+      asking = true;
+      const asked = latest.current;
+      loadTelegramStatus(app.tasks).then(
+        (value) => {
+          asking = false;
+          if (!mounted.current) return;
+          // a reload that started (or ended) meanwhile reads the state itself: its answer wins, this one is dropped
+          setState((current) => (current === asked ? { ...current, status: { kind: 'ready', value } } : current));
+        },
+        () => {
+          asking = false; // a failed read keeps the shown state; the next tick asks again
+        },
+      );
+    }, STATUS_POLL_MS);
+    return () => clearInterval(timer);
+  }, [app, unchecked]);
   const shown = state.kind === 'ready' ? state : state.kind === 'loading' ? state.previous : null;
   const record: TelegramRecord | null = shown?.record ?? null;
   const status: Status | null = shown?.status ?? null;
@@ -496,7 +547,12 @@ export function TelegramView() {
           <p className="font-medium">{t('telegram-bot.status.title')}</p>
           <StatusLine status={status} />
           {reconnects(status) && <ConnectForm onConnected={reload} username={record.botUsername} />}
-          <Accounts record={record} onChanged={reload} loading={state.kind === 'loading'} />
+          <Accounts
+            record={record}
+            username={deepLinkName(record, status)}
+            onChanged={reload}
+            loading={state.kind === 'loading'}
+          />
           <Disconnect onDone={reload} loading={state.kind === 'loading'} />
         </>
       )}

@@ -15,7 +15,8 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   accepted prompt of a main session is remembered as its running turn with that reason (`sessions.moving`, the cut of
   ADR-631 section 6); the `stopped` report of a main session released or cut for a move carries `device_short` and,
   after a cut, `cut` and `prompt_event_id` (`Moves.ends`), as the device's own end does; a `resuming` session woken
-  for a person's terminal (`resume_reason` `terminal_wake`, KONZEPT E-56) whose guest reports `prompt_delivering` -
+  for a person's terminal (`resume_reason` `terminal_wake`, KONZEPT E-56) or by the Telegram bridge for a text
+  (`telegram_wake`, ADR-706; `records.WAKE_REASONS`) whose guest reports `prompt_delivering` -
   its resumed agent is ready - becomes `idle`, the step of a resumed agent that comes back without a prompt (the start
   chain is never entered again from `resuming`), so the window finds its pane and the idle suspension takes it again
   once nobody is on it - also when the window closed before the agent was ready;
@@ -65,7 +66,7 @@ from agent_runner.sessions import moving, records
 from agent_runner.sessions.clip import cap, clip
 from agent_runner.sessions.events import fail, reports_restore, session_event
 from agent_runner.sessions.moving import move_end, moves_of
-from agent_runner.sessions.records import TERMINAL_WAKE, LocalSession
+from agent_runner.sessions.records import WAKE_REASONS, LocalSession
 from agent_runner.sync import outbox as deferred
 
 EVENT_KINDS = ("session.output", "session.tool", "session.hook", "session.file")
@@ -288,8 +289,9 @@ async def _apply_state(journal: Any, conn: AsyncConnection[Any], session: LocalS
             await records.update(conn, session.id, **fields)
     else:
         target = "working" if state == "prompt_accepted" else state
-        if target == "prompt_delivering" and session.state == "resuming" and session.resume_reason == TERMINAL_WAKE:
-            # woken for a person's terminal (E-56): its resumed agent is ready and waits for the person
+        if target == "prompt_delivering" and session.state == "resuming" and session.resume_reason in WAKE_REASONS:
+            # woken for a person's terminal (E-56) or for a Telegram text (ADR-706): no prompt of the runner's queue
+            # follows, its resumed agent is ready and waits
             target = "idle"
         if state == "prompt_accepted":
             # the hub never counts a turn of the platform's own prompt or of typed text as a delivered prompt

@@ -1,4 +1,4 @@
--- 0102_central_executor: the central certificate and the routing of operations to a central executor (rule E-62,
+-- 0106_central_executor: the central certificate and the routing of operations to a central executor (rule E-62,
 -- ADR-538 sections 1 and 4, step P1; 02-data-model.md section 2.7, 03-api.md sections 4.16a and 8.3).
 --
 -- `central_certificate` holds the root-signed central certificates of platform devices (04-crypto.md section 4.15a):

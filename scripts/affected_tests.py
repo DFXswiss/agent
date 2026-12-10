@@ -44,9 +44,9 @@ unknown revision the selection is the whole of `tests/platform`.
 the outputs of the job `plan` of `platform-runner.yml`): the platform targets and how many shards they need, the
 changed platform modules whose coverage is gated and whether the Linux guest tests run. The shards are the fewest among
 which the shard plugin's assignment by measured seconds (`tests/platform/shard_seconds.json`) keeps each within
-`SHARD_SECONDS`, at most `SHARDS`, the count of the whole suite. A push to `develop` does not
-use it: there every suite runs in full. The legacy suite (`test.yml`) and the web client (`platform-web.yml`) choose by
-the file list and the path filter of their own workflows.
+`SHARD_SECONDS`, at most `SHARDS`, the count of the whole suite. A manual run (`workflow_dispatch`, ADR-854) does
+not use it: there every suite runs in full. The legacy suite (`test.yml`) and the web client (`platform-web.yml`)
+choose by the file list and the path filter of their own workflows.
 """
 
 from __future__ import annotations
@@ -98,17 +98,18 @@ WHOLE_READ = ("contracts", "images")
 DATA_SUFFIXES = (".json", ".md", ".txt", ".toml", ".yaml", ".yml", ".sql", ".sh", ".in")
 """Source files besides modules that can name other files (`ORIGIN.json` names the hub files the runner copies)."""
 DATA_LIMIT = 1_000_000
-SHARD_SECONDS = 675.0
+SHARD_SECONDS = 490.0
 """The measured worker-seconds of `tests/platform/shard_seconds.json` (under coverage, `scripts/pytest_shard.py`) one
-platform shard may hold. On GitHub's runners the tests of a shard took about 112 s + 0.313 s per worker-second (fit on
-the passing shards of the push run of 8 December; 0.442 s per worker-second without the fixed part), so 675 stay under
-324 s either way: 10 % below the 360 s of tests the 9-minute job leaves after about 2.5 minutes of setup."""
-SHARDS = 19
+platform shard may hold. GitHub's runners differ in speed by up to 1.6 times: in the pull request run of 9 December
+(48185335087, nineteen shards dealt by the table of 8 December) a shard of 627 worker-seconds (by the table renewed that
+day) took 467 s of tests and ran out of its 9 minutes, one of 586 took 305 s, and one of 811 passed. 490 stay within the
+390 s of tests the 9-minute job leaves after about 2.5 minutes of setup also at the slowest rate seen, 0.745 s per
+worker-second (365 s, 6 % below); on the 8 December fit (112 s + 0.313 s per worker-second) they take about 265 s."""
+SHARDS = 28
 """The shards of the whole platform suite (`.github/workflows/platform-runner.yml`: a push, and every run that tests
-everything): the fewest that keep each shard of the committed table within `SHARD_SECONDS` (668 worker-seconds each,
-about 321 s of tests on GitHub's runners; eighteen would hold 705, about 333 s). It is also the most a pull request
-gets. A full run then starts more jobs than the organization's 20 concurrent GitHub jobs; the rest wait for a runner,
-which no job's time limit counts (ADR-552)."""
+everything): the fewest that keep each shard of the committed table within `SHARD_SECONDS` (482 worker-seconds each;
+twenty-seven would hold 499). It is also the most a pull request gets. A full run then starts more jobs than the
+organization's 20 concurrent GitHub jobs; the rest wait for a runner, which no job's time limit counts (ADR-552)."""
 LEGACY_PACKAGES = ("agent_cli", "agent_core")
 """Packages of the legacy suite (`test.yml`): a platform test runs for them only when it uses them (`dependents`)."""
 PLATFORM_SOURCES = (
@@ -508,8 +509,9 @@ def _cover(paths: list[str], root: Path) -> list[str]:
     """The modules whose coverage a partial run gates: the changed platform modules, and the platform modules an
     existing changed test imports directly. No package reaches 100 % with its own tests alone (measured 2026-12-04:
     the guest 98 %, the agent tool 99 %), so a narrower gate cannot be whole: coverage a test change lowers elsewhere
-    (a deleted test, a module reached only indirectly) shows on the push to develop, where the whole gate runs (the
-    owner's decision of 2026-12-04, "Nur Auswahl, Prüfung auf develop")."""
+    (a deleted test, a module reached only indirectly) shows on the next manual run of the whole suite, where the
+    whole gate runs (the owner's decision of 2026-12-04, "Nur Auswahl, Prüfung auf develop"; since ADR-854 a push to
+    develop starts no suite)."""
     found = {path for path in paths if path.startswith(COVERED) and path.endswith(".py")}
     return sorted(found | set(_tested(paths, root)))
 
