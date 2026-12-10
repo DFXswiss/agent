@@ -80,8 +80,9 @@ async def step(run: Run) -> None:
         return await hubstate.task_state(client, task_id)
 
     await wiper.sweep(listed, ask)
+    named = frozenset(listed | set(closed))
     for row in await wiper.due(PER_RUN):
-        await wiper.attempt(row, listed)
+        await wiper.attempt(row, listed, named=named, ask=ask)
 
 
 STEPS = [ReconcileStep(90, "task_wipe", step)]

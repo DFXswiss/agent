@@ -628,6 +628,11 @@ TABLES = {
     # 0082_read_refetch (ADR-776): the scopes a wiped task's reads ask the hub for again
     "read_refetch": ["scope_id", "task_tag", "from_seq", "upto_seq", "title_seq", "agent_name_seq"],
     "read_refetch_withdrawn": ["event_tag"],
+    # 0084_merge_gate_facts (ADR-776 section 4): what the merge gate reads of a wiped task, references and tags only
+    "merge_gate_fact": [
+        *("seq", "wg_id", "kind", "session_tag", "repo", "number", "head_sha", "outcome", "profile", "sha"),
+        "created_at",
+    ],
     "schema_version": ["version", "name", "checksum", "applied_at"],
 }
 OUTBOX_KINDS = [

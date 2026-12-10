@@ -471,7 +471,8 @@ Serialize event-driven single-PR runs and all-open sweeps in workflow-level
 concurrency groups with `cancel-in-progress: false`, so waiting runs collapse
 before any job exists: one group per pull request
 (`pr`, keyed by the pull request number whether the run came from a comment, a
-manual run or the completion of its event signal or a CI workflow; a fork's completed run, which
+manual run or the completion of its event signal, or of a CI workflow in an older installation that still lists one
+(ADR-863 lists none); a fork's completed run, which
 names no number, by its head repository and branch, which stay the same across
 its heads, so a fork's pull request has at most two groups) and one
 repository-wide `sweep` group, so
@@ -559,7 +560,7 @@ Supported events:
 - `issue_comment`: created, edited, deleted, for PRs only.
 - Scheduled all-open reconciliation on the trusted default branch; cadence is repository configuration.
 - `workflow_dispatch`: an explicit repository and PR number, or `all_open=true` reconciliation.
-- `workflow_run`: completed. The installed workflow lists the event signal `a38 pr event` and each CI workflow `name` and never lists this guard workflow. The guard asks the API which open pull requests have the run's head branch or contain `head_sha`. `workflow_run.pull_requests` is not authoritative. The head is not checked out. No open pull request is a successful no-op. `check_run` and `check_suite` are not used because GitHub does not start a workflow from a check Actions itself created.
+- `workflow_run`: completed. The installed workflow lists only the event signal `a38 pr event` (ADR-863): no CI workflow and never this guard workflow, so the guard runs at most once per real pull request event instead of once more for every finished CI run; the schedule (`17,47 * * * *`) reconciles a pull request after its CI finished, and comments and a manual run start the guard at once. The guard asks the API which open pull requests have the run's head branch or contain `head_sha`. `workflow_run.pull_requests` is not authoritative. The head is not checked out. No open pull request is a successful no-op. `check_run` and `check_suite` are not used because GitHub does not start a workflow from a check Actions itself created.
 
 Issue-only events are ignored. The example workflow puts Bot comments containing `<!-- PR-GUARD:` into an `idle` concurrency group of their own and skips their job, so they never replace a waiting run, while the CLI also ignores the guard's own comments as defense in depth. Human comments are not skipped. The installed workflow deliberately has no `pull_request_review` trigger because that event loads workflow code from PR context. After approving or dismissing a policy review, dispatch the default-branch workflow for immediate reassessment. Do not post a separate comment such as `A38 recheck`. Further comments do not invalidate a declaration that is already valid for the current head. Scheduled reconciliation catches other review and base changes. The CLI can consume submitted/edited/dismissed review events supplied by an external trusted event handler, but never grant elevated credentials to PR-context workflow code. Never check out the PR head in a privileged bot job.
 

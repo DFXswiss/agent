@@ -452,7 +452,11 @@ read of the task asks the hub for that range again - the title (also of a sessio
 name by their position, one request each, and only while the device keeps no such event of the task since -,
 only into memory (`agent_runner.queries.refetch`); `read_refetch_withdrawn` – `event_tag` PK, the
 SHA-256 of a fixed prefix and the event ID of a prompt of a wiped task this device withdrew, so the refetched chat
-leaves it out) and added columns are listed in
+leaves it out); ADR-776 (migration `0084_merge_gate_facts`): `merge_gate_fact` – what the merge gate of a workgroup
+reads of a wiped task (`seq` PK, `wg_id`, `kind` `verdict`/`commit`, `session_tag` = SHA-256 of a fixed prefix and the
+session ID, never the ID; of a verdict `repo`, `number`, `head_sha`, `outcome`, `profile`; of a commit `sha`;
+`created_at`), written by the wipe before it deletes the task's rows and read by `agent_runner.reviews.store` next to
+the live `runner.operation` rows) and added columns are listed in
 [`../spec-deviations.md`](../spec-deviations.md#02-data-model).
 
 ## 5. Guest journal (SQLite, `/var/lib/agent-guest/journal.db`, owner root (the `agent-guest-control` process), 0600; the unprivileged `agent-guest-api` process writes only through `api.sock`)

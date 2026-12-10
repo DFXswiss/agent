@@ -101,7 +101,7 @@ import re
 import shutil
 import stat
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import IO, Any
@@ -113,6 +113,7 @@ from agent_runner import bulkio, sealfile, taskkeys, taskseal
 from agent_runner.contexts import gitpart
 from agent_runner.errors import RunnerError
 from agent_runner.queries import refetch
+from agent_runner.reviews import gate_facts
 from agent_runner.taskkeys import TaskKeys
 
 ACTION = "runner.task_wiped"
@@ -777,8 +778,27 @@ class Wiper:
                 return name
         return None
 
-    async def attempt(self, row: Row, listed: frozenset[str]) -> str:
-        """One attempt: `done`, `waiting`, `failed` or `reopened` (the row went meanwhile)."""
+    async def naming(self, row: Row, named: frozenset[str], ask: Ask | None) -> Row:
+        """The row as its audits name the task: a task learned `closed` that the desired state no longer names
+        (`named`: the tasks it lists, open or closed - the device may have left the task's workgroup since) is asked
+        about again, and one the hub answers `gone` is recorded `gone`, so its audits name it only as their target
+        (`audit_body`); without an answer it stays as it was."""
+        if row.learned != "closed" or row.task_id in named or ask is None:
+            return row
+        if await ask(row.task_id) != "gone":
+            return row
+        async with self.pool.connection() as conn:
+            await conn.execute("UPDATE runner.task_wipe SET learned = 'gone' WHERE task_id = %s", (row.task_id,))
+        self.line(f"runner.task_wipe learned task_id={row.task_id} state=gone")
+        return replace(row, learned="gone")
+
+    async def attempt(
+        self, row: Row, listed: frozenset[str], *, named: frozenset[str] | None = None, ask: Ask | None = None
+    ) -> str:
+        """One attempt: `done`, `waiting`, `failed` or `reopened` (the row went meanwhile). With `named` and `ask` the
+        task's naming in its audits is checked first (`naming`)."""
+        if named is not None:
+            row = await self.naming(row, named, ask)
         try:
             if row.task_id in listed:
                 raise _Held("listed")
@@ -823,6 +843,8 @@ class Wiper:
                 raise _Held(held)
             ids = ids.union(await collect(conn, task_id))
             await refetch.mark(conn, task_id)  # its read and profile events: a later read asks the hub again
+            # what the workgroup's merge gate reads of the task stays, as references with session tags (ADR-776 4)
+            await gate_facts.keep(conn, task_id)
             rows = await delete_rows(conn, ids.all, task_id)
             # the task's key goes before the commit (ADR-776 section 2a): what PostgreSQL keeps of the deleted rows -
             # dead row versions, WAL, a clone of the store - is ciphertext no key opens any more; a failed commit

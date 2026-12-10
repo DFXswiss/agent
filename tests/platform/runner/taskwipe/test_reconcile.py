@@ -104,11 +104,13 @@ def test_the_step_records_waits_and_wipes(store_dsn: str, tmp_path: Path) -> Non
                 assert await cursor.fetchone() == (0,)
                 cursor = await conn.execute("SELECT origin_seq, item_kind, body_ct FROM runner.outbox ORDER BY 1")
                 items = [outbox.open_item(KEY, seq, kind, bytes(blob)) for seq, kind, blob in await cursor.fetchall()]
-            # the task learned `gone` is named only as the target: the hub no longer lets the device name it as its task
+            # a task learned `gone` is named only as the target: the hub no longer lets the device name it as its task -
+            # also the closed task, which the desired state no longer names and the hub answers `not_found` for now
             assert [(item["action"], item.get("task_id"), item["target_id"]) for item in items] == [
                 (ACTION, None, held),
-                (ACTION, closed, closed),
+                (ACTION, None, closed),
             ]
+            assert asked == [f"/v1/device/tasks/{held}", f"/v1/device/tasks/{closed}"]
             assert items[1]["detail"]["guest_left"] == 0  # its VM is gone: it took the session with its disk
             assert untouched not in context.log.getvalue()
         finally:
