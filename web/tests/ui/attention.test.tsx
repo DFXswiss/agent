@@ -392,6 +392,28 @@ describe('situation view', () => {
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '1'));
     expect(screen.getByTestId('overview.total')).toHaveAttribute('data-count', '8');
     expect(within(group).queryByTestId('attention.empty')).toBeNull();
+    // a new `subscription.attention` reloads the list at once - and with it the hub's count of the tile, so tile and
+    // list follow the same reads (owner rule 2026-12-10)
+    const lists = t.client.of('GET /v1/me/subscriptions').length;
+    const counts = t.client.of('GET /v1/me/attention/summary').length;
+    act(() =>
+      t.store.update('notifications', (notifications) => ({
+        ...notifications,
+        rows: {
+          ...notifications.rows,
+          signal: {
+            notification_id: 'signal',
+            kind: 'subscription.attention',
+            created_at: '2099-01-01T00:00:00.000Z',
+          } as never,
+        },
+      })),
+    );
+    await waitFor(() => expect(t.client.of('GET /v1/me/subscriptions').length).toBeGreaterThan(lists));
+    // (at most once a second: `refreshAcross` reads after its throttle)
+    await waitFor(() => expect(t.client.of('GET /v1/me/attention/summary').length).toBeGreaterThan(counts), {
+      timeout: 3000,
+    });
     // the list of another tile shows no subscription; the first tile shows it again
     fireEvent.click(screen.getByTestId('overview.count.working'));
     expect(router.state.location.search).toBe('?show=working');

@@ -8,20 +8,21 @@ a client cannot decrypt is a matter of its display only.
 A record is `verified` when every check below passes, else `unverifiable`:
 
 1. the stored header names the record's ID, its owner and the kind `claude_subscription`;
-2. its author is a writer of the owner's records, with the signing key the database holds now: the owner (registered
-   identity, `hub.user_identity`), an active own-identity agent of the owner whose certificate verifies under that
-   identity (`agent_hub.agents.store.agent_author_key`, ADR-082 section 9.5) or a device that reads the owner's `CK`
-   by the verified membership logs of the owner's organizations - the `cred` reader rule W2 the clients apply
-   (`agent_hub.log.wraps.cred_readers`: a membership the owner entered by its own consent and that is anchored, an
-   assignment to a workgroup the owner has explicit access to), without the platform devices the verified platform
-   log excludes (`PlatformState.excluded`, ADR-471);
+2. its author is a writer of the owner's records: the owner (its registered identity, `hub.user_identity`), or a
+   reader of the owner's `CK` by the verified membership logs of the owner's organizations - the `cred` reader rule W2
+   the clients apply (`agent_hub.log.wraps.cred_readers`): an active agent of the owner no log revokes (ADR-082
+   section 9.5, ADR-432), or a device of a membership the owner entered by its own consent and that is anchored,
+   assigned to a workgroup the owner has explicit access to, without the platform devices the verified platform log
+   excludes (`PlatformState.excluded`, ADR-471) - with the signing key that log names for it. An owner without an
+   organization has no such reader;
 3. the stored signature verifies under that key (`agent_hub.crypto.credential.verify_credential`);
 4. the record's epoch is an epoch of the owner's `CK` the hub holds (`hub.scope_epoch`, scope `cred`).
 
-These are the checks a client makes before it opens the record (`openSubscription` of the web, `deviceKeys` and
-`credReaders` for a device), as far as they need no secret key; whether the client holds the key of the epoch is not
-asked: that is the client's display. The writers are looked up once per read (`verdicts`): the readers of the owner's
-`CK` once (the verified logs are cached by their head, so they are always the database's), every other author once.
+These are the checks a client makes before it opens the record (`openSubscription` and `authorKey` of the web:
+`activeAgentKey`, `deviceKeys` and `credReaders`), as far as they need no secret key; whether the client holds the key
+of the epoch is not asked: that is the client's display. The writers are looked up once per read (`verdicts`): the
+readers of the owner's `CK` once (the verified logs are cached by their head, so they are always the database's),
+every other author once.
 """
 
 from __future__ import annotations
@@ -33,11 +34,10 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.agents.store import agent_author_key
 from agent_hub.credentials.records import SUBSCRIPTION, Identity, identity_key, record_json
 from agent_hub.crypto import credential as credential_format
+from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
-from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
 from agent_hub.log.wraps import cred_readers
 from agent_hub.orgs.logs import member_orgs, verified_log
@@ -62,13 +62,8 @@ def _author_key(connection: Connection, owner: UUID, author: str, writers: Write
         return None
     if author_id == owner:
         return identity_key(connection, owner)
-    device = connection.execute("SELECT sig_pub FROM hub.device WHERE id = %s", (author_id,)).fetchone()
-    if device is not None:
-        return bytes(device[0]) if str(author_id) in writers.readers() else None
-    try:
-        return agent_author_key(connection, owner, author_id)
-    except HubError:
-        return None
+    found = writers.readers().get(str(author_id))
+    return None if found is None else b64u_decode(found)
 
 
 @dataclass
@@ -80,7 +75,7 @@ class Writers:
     owner: UUID
     platform: PlatformState | None
     keys: dict[str, bytes | None] = field(default_factory=dict)
-    found: frozenset[str] | None = None
+    found: dict[str, str] | None = None
 
     def key(self, author: str) -> bytes | None:
         """The signing key of `author` when it is a writer of the owner's records, else None (`_author_key`)."""
@@ -88,8 +83,10 @@ class Writers:
             self.keys[author] = _author_key(self.connection, self.owner, author, self)
         return self.keys[author]
 
-    def readers(self) -> frozenset[str]:
-        """The readers of the owner's `CK` by the verified logs of the owner's organizations (module docstring)."""
+    def readers(self) -> dict[str, str]:
+        """The readers of the owner's `CK` besides the owner by the verified logs of the owner's organizations - its
+        active, not revoked agents and the devices of the reader rule - each with the signing key (b64u) the log names
+        for it (module docstring)."""
         if self.found is None:
             orgs = member_orgs(self.connection, self.owner)
             states = [verified_log(self.connection, org, self.platform).state for org in orgs]
@@ -97,7 +94,13 @@ class Writers:
             excluded: frozenset[str] = frozenset()
             if platform is not None:
                 excluded = excluded.union(*(platform.excluded(state) for state in states))
-            self.found = cred_readers(states, str(self.owner), excluded)
+            readers = cred_readers(states, str(self.owner), excluded) - {str(self.owner)}
+            self.found = {}
+            for state in states:
+                for reader in readers:
+                    principal = state.member(reader)
+                    if principal is not None:
+                        self.found.setdefault(reader, principal.sig)
         return self.found
 
 

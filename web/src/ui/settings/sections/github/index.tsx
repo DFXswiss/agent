@@ -55,7 +55,11 @@ export function GithubSection() {
   // never closes a connection flow or the confirmation of a disconnect
   const refresh = useCallback(() => {
     loadGithub(app.tasks).then(
-      () => setRefreshError(null),
+      // an answer ends every failure shown, also one of the first read
+      () => {
+        setRefreshError(null);
+        setLoadError(null);
+      },
       (error: unknown) => setRefreshError(requestErrorCode(error)),
     );
   }, [app]);

@@ -1394,7 +1394,8 @@ the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat fo
 
 What the task has consumed, one presentation in three levels (§12.3b), read from `GET /v1/tasks/{task}/consumption`
 when the tab opens, when the task changes its state, every minute while it works (the figures grow), after a reconnect
-and with "Reload" (a failed re-read keeps the figures shown; a first read that fails is an alert):
+and with "Reload" (a failed read is an alert, also a re-read: the figures of an earlier read are not shown as current,
+owner rule 2026-12-10):
 
 - **Summary** (`consumption.summary`): first the USD equivalent at market prices (`consumption.equivalent`, ADR-477
   section 7) - the total named "a comparison value at market prices, not money spent", the part of the AI tokens, per

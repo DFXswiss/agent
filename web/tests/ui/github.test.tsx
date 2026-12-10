@@ -248,6 +248,20 @@ describe('GitHub section', () => {
     await waitFor(() => expect(screen.queryByTestId('github.refresh-failed')).toBeNull());
   });
 
+  it('shows the section after a failed first read once a re-read answers', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const t = await world();
+    t.client.on('GET /v1/me/credentials', () => {
+      throw new HubError('unavailable', 503);
+    });
+    page(t);
+    expect(await screen.findByTestId('github.load-failed')).toBeVisible();
+    connected(t, await record(t));
+    act(() => vi.advanceTimersByTime(SUBSCRIPTIONS_REFRESH_MS));
+    expect(await screen.findByTestId('github.connected')).toBeVisible();
+    expect(screen.queryByTestId('github.load-failed')).toBeNull();
+  });
+
   it('connects through the device code flow', async () => {
     const t = await world();
     const answers = deviceAnswers(t);

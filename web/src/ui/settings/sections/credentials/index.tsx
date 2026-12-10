@@ -43,7 +43,11 @@ export function CredentialsSection() {
   // never closes a login, the key field or the mailbox the user is working in
   const refresh = useCallback(() => {
     loadCredentials(app.tasks).then(
-      () => setRefreshError(null),
+      // an answer ends every failure shown, also one of the first read
+      () => {
+        setRefreshError(null);
+        setLoadError(null);
+      },
       (error: unknown) => setRefreshError(requestErrorCode(error)),
     );
   }, [app]);

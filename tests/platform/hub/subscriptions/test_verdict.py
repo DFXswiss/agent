@@ -18,7 +18,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import verdict
 from tests.platform.hub.agents.own import own_agent
 from tests.platform.hub.credentials.support import Desk, Json
-from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries
 
 KIND = "claude_subscription"
 
@@ -99,8 +99,8 @@ def test_the_writers_are_looked_up_once_per_read(desk: Desk, monkeypatch: Any) -
 
 def test_a_device_writes_only_while_the_verified_logs_name_it_a_reader(desk: Desk, monkeypatch: Any) -> None:
     """A device is a writer by the `cred` reader rule of the verified logs, as the clients judge it - not by the
-    eligibility of the projections: one the logs do not name (a membership that is not anchored, a platform device the
-    platform log excludes) is no writer, also while the projections still call it eligible."""
+    eligibility of the projections: one the logs do not name (a membership that is not anchored, for example) is no
+    writer, also while the projections still call it eligible."""
     writer, device = desk.scene.writer, desk.scene.device
     record = _store(desk, writer, _sealed(desk, writer, author=device))
     with desk.hub.pool.connection() as connection:
@@ -109,14 +109,41 @@ def test_a_device_writes_only_while_the_verified_logs_name_it_a_reader(desk: Des
     assert _verdicts(desk, writer, [record]) == {record: verdict.UNVERIFIABLE}
 
 
-def test_an_active_own_identity_agent_is_a_writer_and_a_revoked_one_is_not(desk: Desk) -> None:
-    # a user without an organization and `CK` yet: the agent is confirmed before the user's first `CK` epoch
+def test_a_platform_device_writes_while_certified_and_not_after_its_decertification(desk: Desk) -> None:
+    """The platform exclusions apply to the readers (`PlatformState.excluded`, as the web client applies them), with the
+    real verified platform log: a platform device assigned to a workgroup of the owner's organization writes while the
+    platform log certifies it, and no longer once the platform log decertifies it - while its device row still says
+    active."""
+    world, hub = desk.world, desk.hub
+    device = world.device("platform")
+    log = PlatformLog()
+    certified = log.certify(device)
+    insert_platform_entries(hub.pool, log.entries, hub.clock())
+    private = world.private_org()
+    owner = private.founder
+    private.add("device_assign", owner, device=device.id, wg=private.default_wg, platform_seq=certified)
+    wraps = private.wraps(owner, "wg", private.default_wg, 1, [device]) + private.wraps(
+        owner, "org", private.id, 1, [device]
+    )
+    assert private.post(owner, wraps).status_code == 200
+    desk.ck(owner, 1)
+    record = _store(desk, owner, _sealed(desk, owner, author=device))
+    assert _verdict(desk, record) == verdict.VERIFIED
+    log.add("device_decertify", device=device.id)
+    insert_platform_entries(hub.pool, log.entries[-1:], hub.clock(), first=len(log.entries) - 1)
+    assert world.rows("SELECT state FROM hub.device WHERE id = %s", device.id) == [("active",)]
+    assert _verdict(desk, record) == verdict.UNVERIFIABLE
+
+
+def test_an_agent_writes_only_while_the_verified_logs_name_it(desk: Desk) -> None:
+    """An agent author is a writer only while a verified log of the owner names it an active agent no log revokes, as
+    the web client judges it (`activeAgentKey`): an owner without an organization has no logs, so not even its active
+    own-identity agent with a valid certificate (`hub.agent`) writes for it."""
     writer = desk.world.user()
     own = own_agent(desk.hub, writer, [])
     desk.ck(writer, 1)
     record = _store(desk, writer, _sealed(desk, writer, author=own.actor))
-    assert _verdict(desk, record) == verdict.VERIFIED
-    # revoked: its records no longer verify (the web client refuses the author as well)
+    assert _verdict(desk, record) == verdict.UNVERIFIABLE
     assert writer.browser.delete(f"/v1/me/agents/{own.agent.agent_id}").status_code == 200
     assert _verdict(desk, record) == verdict.UNVERIFIABLE
 

@@ -212,6 +212,26 @@ describe('credentials list', () => {
     }
   });
 
+  it('shows the section after a failed first read once a re-read answers', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const t = await world();
+      let fail = true;
+      t.client.on('GET /v1/me/credentials', () => {
+        if (fail) throw new HubError('unavailable', 503);
+        return t.hub.list();
+      });
+      credentialsPage(t);
+      expect(await screen.findByTestId('credentials.load-failed')).toBeVisible();
+      fail = false;
+      act(() => vi.advanceTimersByTime(SUBSCRIPTIONS_REFRESH_MS));
+      expect(await screen.findByTestId('credentials.empty')).toBeVisible();
+      expect(screen.queryByTestId('credentials.load-failed')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('lists every kind with its summary, version and codes, never a secret', async () => {
     const t = await world();
     await seed(t, 'github', GITHUB, { author: t.device });
