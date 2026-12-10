@@ -55,3 +55,5 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+# CI start rule live check A: reverted before the pull request is closed.
