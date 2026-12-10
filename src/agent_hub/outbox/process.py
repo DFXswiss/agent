@@ -27,9 +27,10 @@
 4. **Bookkeeping.** One receipt per stored item (`ok` or `rejected`, ADR-030), one `outbox.rejected` audit row per
    rejected item, and `device_stream.last_origin_seq` = the last stored item - all in the same transaction.
 
-`acked_through` is the stream position after the push. The returned `Outcome` holds the response and the effects to
-send after the commit (`Outcome.flush`). Server-side failures (`5xx` refusals, lost database connections) fail the
-whole push; the runner retries it.
+`acked_through` is the stream position after the push. The returned `Outcome` holds the response, the effects to
+send after the commit (`Outcome.flush`) and the writes the items left for after it (`Outcome.follow`: a transaction
+of its own each, because this one holds the lock of the audit chain from rule 2 on). Server-side failures (`5xx`
+refusals, lost database connections) fail the whole push; the runner retries it.
 """
 
 from __future__ import annotations
@@ -133,6 +134,8 @@ class Outcome:
     after: list[Callable[[], None]] = field(default_factory=list)
     notices: list[Any] = field(default_factory=list)
     """The notification rows of the stored items, published by the route after the commit (`publish_rows`)."""
+    later: list[Callable[[Any], None]] = field(default_factory=list)
+    """What the stored items left for after the commit, each in a transaction of its own (`ItemContext.later`)."""
 
     def answer(self) -> dict[str, Any]:
         """The response body of `POST /v1/device/outbox`."""
@@ -147,6 +150,17 @@ class Outcome:
                 call()
             except Exception:  # the push is committed: a failing announcement never turns it into an error
                 LOG.error("an outbox effect could not be sent", exc_info=True)
+
+    def follow(self, context: Any) -> None:
+        """Run what the stored items left for after the commit (`later`), in their order, each with the hub context
+        of the route: the push is committed and holds no lock any more, so each call writes in a transaction of its
+        own. A call that fails is logged and neither stops the others nor turns the committed push into an error."""
+        calls, self.later = self.later, []
+        for call in calls:
+            try:
+                call(context)
+            except Exception:
+                LOG.error("a write after an outbox push failed", exc_info=True)
 
 
 def _position(connection: Connection, device: UUID) -> int:
@@ -359,6 +373,7 @@ def process(
                 outcome.effects.extend(item.effects)
                 outcome.after.extend(item.after)
                 outcome.notices.extend(item.notices)
+                outcome.later.extend(item.later)
         code = None if refusal is None else refusal.code
         if refusal is None:
             outcome.results.append(Result(seq, "ok"))

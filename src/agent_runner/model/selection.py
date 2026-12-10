@@ -1,10 +1,10 @@
-"""Model access selection of a session (docs/platform/spec/05-runner.md sections 10.1, 10.3 and 10.5; ADR-010).
+"""The model of a session on its ordered access kind (docs/platform/spec/05-runner.md sections 10.1, 10.3 and 10.5;
+ADR-010; KONZEPT E-73, ADR-818).
 
-`select(request, catalog=..., strategies=...)` decides the access kind and the model of one session from the owner's
-preference (`model_access_pref`, `model_id_pref` of `GET /v1/device/state`) and what this device can offer:
-
-- `auto` tries the kinds in the order `subscription` -> `api_key` -> `platform` and takes the first available one;
-- an explicit preference that is not available fails with `model_access_unavailable` (no silent fallback).
+The hub decides the access kind of every session (its access order, `model.orders`); this module chooses none and
+knows no order between the kinds. `select(request, catalog=..., strategies=...)` answers the model and the model
+environment of one session on the one access kind `request.preference` names (`model.ordered` puts the ordered kind
+there); a kind this device cannot offer and anything that is no access kind fail with `model_access_unavailable`.
 
 Each kind is a `Strategy` that answers `None` (not available on this device) or a `Choice`:
 
@@ -28,13 +28,12 @@ The catalog lives in `model.catalog` (re-exported here for the callers of RUN-04
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 from agent_runner import registry
 from agent_runner.errors import RunnerError
 from agent_runner.model.catalog import (
-    ACCESS_KINDS,
     AccessPolicy,
     Catalog,
     CatalogInvalid,
@@ -45,8 +44,6 @@ from agent_runner.model.catalog import (
 
 __all__ = ["AccessPolicy", "Catalog", "CatalogInvalid", "ModelInfo", "load_catalog", "parse_catalog"]
 
-PREFERENCES = ("auto", *ACCESS_KINDS)
-AUTO_ORDER = ACCESS_KINDS
 UNAVAILABLE = "model_access_unavailable"
 # Claude Code assumes these limits for unknown models (05-runner.md section 10.3).
 CONTEXT_ASSUMED = 1_000_000
@@ -133,14 +130,6 @@ BUILTIN: dict[str, Strategy] = {
 }
 
 
-def order(preference: str) -> tuple[str, ...]:
-    """The access kinds a preference may use, in the order they are tried (`model_access_unavailable` for an unknown
-    preference)."""
-    if preference not in PREFERENCES:
-        raise RunnerError(UNAVAILABLE, "preference")
-    return AUTO_ORDER if preference == "auto" else (preference,)
-
-
 def strategies(_package: str = registry.ROOT_PACKAGE) -> dict[str, Strategy]:
     """The strategies of the session area's environment: the built-in kinds (the closed list of access kinds is
     complete since RUN-12, so the discovered extension point of RUN-04 is gone)."""
@@ -148,11 +137,10 @@ def strategies(_package: str = registry.ROOT_PACKAGE) -> dict[str, Strategy]:
 
 
 def select(request: Request, *, catalog: Catalog, strategies: Mapping[str, Strategy] = BUILTIN) -> Choice:
-    """The access of the session, or `RunnerError("model_access_unavailable")` (see the module docstring)."""
-    kinds: Sequence[str] = order(request.preference)
-    for kind in kinds:
-        strategy = strategies.get(kind)
-        choice = strategy(request, catalog) if strategy is not None else None
-        if choice is not None:
-            return choice
-    raise RunnerError(UNAVAILABLE, request.preference)
+    """The model of the session on the access kind `request.preference` names, or
+    `RunnerError("model_access_unavailable")` (see the module docstring)."""
+    strategy = strategies.get(request.preference)
+    choice = strategy(request, catalog) if strategy is not None else None
+    if choice is None:
+        raise RunnerError(UNAVAILABLE, request.preference)
+    return choice

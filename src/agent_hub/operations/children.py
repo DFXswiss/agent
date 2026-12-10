@@ -14,10 +14,11 @@ child in `sessions`) and the task derivation (`refresh_task` as the device: the 
 frame). The child's
 `github_identity` is the one the registration names, else the parent session's (ADR-078 section 3); its `triggered_by`
 is the operation's (ADR-083 section 2); its `agent_profile` the resolved snapshot of the profile the request named
-(ADR-094 section 1; NULL: the child works with its parent's rights). The model of the child is chosen by the runner
-(the parent's access kind, or the `model_id` the runner allowed); a child placed on another device is listed to its
-device with its task's model, else its parent's (`agent_hub.sessions.device_state`). The caller holds the task row
-(lock order of `agent_hub.sessions.taskstate`).
+(ADR-094 section 1; NULL: the child works with its parent's rights). The hub decides the model access of the child in
+the same transaction (`agent_hub.models.access.decide_placed`, ADR-818 section 1: the access order, the decision log
+and the log line `access.chosen`) on the device the child is placed on, for the model its request asked for when the
+registration names one (`child_model`, kept as `session.requested_model`: a required model), else for the task's or
+the owner's model. The caller holds the task row (lock order of `agent_hub.sessions.taskstate`).
 
 Behind the hub switch `AGENT_HUB_CAPACITY_MOVE` (ADR-631 section 7) the child's device is chosen by
 `agent_hub.operations.placement.device_for` under the audit lock the registration holds, which books it there until
@@ -39,6 +40,7 @@ import psycopg
 
 from agent_hub.audit.agents import agent_kind
 from agent_hub.crypto.ids import uuid7
+from agent_hub.models import access
 from agent_hub.operations import placement, remote
 from agent_hub.profiles.model import Profile
 from agent_hub.profiles.store import snapshot
@@ -78,6 +80,7 @@ def create_child(
     github_identity: str | None = None,
     triggered_by: UUID | None = None,
     agent_profile: Profile | None = None,
+    requested_model: str | None = None,
     capacity_move: bool = False,
 ) -> UUID:
     """Create the child session of an accepted `subagent.request` (module docstring); its ID."""
@@ -90,9 +93,9 @@ def create_child(
     elsewhere = device != parent.device_id
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
-        " origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity, agent_profile)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'requested', %s, %s, %s,"
-        " COALESCE(%s::uuid, (SELECT github_identity FROM hub.session WHERE id = %s)), %s)",
+        " origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity, agent_profile,"
+        " requested_model) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'requested', %s, %s, %s,"
+        " COALESCE(%s::uuid, (SELECT github_identity FROM hub.session WHERE id = %s)), %s, %s)",
         (
             child,
             task.id,
@@ -110,6 +113,7 @@ def create_child(
             github_identity,
             parent.id,
             snapshot(agent_profile),
+            requested_model,
         ),
     )
     connection.execute(
@@ -129,6 +133,8 @@ def create_child(
         target=("session", child),
         on_behalf_of=triggered_by,
     )
+    # the hub decides the model access of the child it creates (ADR-818 section 1)
+    access.decide_placed(connection, child, now, trigger=access.CHILD)
     if elsewhere:
         # ADR-631 section 7: the request is the child's first instruction there; the parent's device learns of it
         remote.record_start(connection, child, operation_id, now)

@@ -10,12 +10,17 @@ item's content never blocks the device's outbox. A `5xx` refusal or any other ex
 from the hub's own state - fails the whole push, which the runner retries. Effects after the
 commit are recorded, never sent directly: frames, hints and signals in `item.effects`
 (`agent_hub.sessions.effects.Effects`), other calls in `item.after`, the notification rows it wrote in `item.notices`
-(published after the commit with their recipients' unread counts, `agent_hub.notifications.rules.publish_rows`). A
-refused item's recorded effects are dropped with its savepoint.
+(published after the commit with their recipients' unread counts, `agent_hub.notifications.rules.publish_rows`),
+writes that need a transaction of their own in `item.later`. A refused item's recorded effects are dropped with its
+savepoint.
 
 Lock order inside the push (`agent_hub.events.store`, `agent_hub.sessions.taskstate`): the events of the push are
 stored first (org rows, scope heads, audit lock), then the handlers run in `origin_seq` order; a handler locks task
-rows before session rows and writes its audit rows last.
+rows before session rows and writes its audit rows last. A handler whose effect locks the task rows of other sessions
+and then takes the lock of the audit chain again - a decision of the model access made again
+(`agent_hub.models.outbox`) - does not do it in the push: the push may hold the lock of the audit chain already (its
+events, an earlier item), and every other writer of a session takes the task row first. It leaves that work in
+`item.later`, which the route runs after the commit (`agent_hub.outbox.process.Outcome.follow`).
 """
 
 from __future__ import annotations
@@ -76,6 +81,10 @@ class ItemContext:
     after: list[Callable[[], None]] = field(default_factory=list)
     notices: list[Any] = field(default_factory=list)
     """Notification rows (`agent_hub.notifications.rules.Notification`) the item wrote."""
+    later: list[Callable[[Any], None]] = field(default_factory=list)
+    """Work the item leaves for after the commit of its push that writes again, in a transaction of its own: each
+    call gets the hub context of the route (its pool and configuration). For a write that must lock task rows after
+    the push took the lock of the audit chain (module docstring) - it cannot be made inside the push."""
 
     @property
     def connection(self) -> Connection:

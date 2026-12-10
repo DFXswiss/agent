@@ -43,7 +43,7 @@ def _listed(owner: Actor) -> dict[str, object]:
 
 
 def test_the_device_state_announces_the_subscriptions_api(meter: Meter) -> None:
-    assert meter.state(meter.low)["subscriptions"] == {"api": 5, "shared": [], "duplicates": []}
+    assert meter.state(meter.low)["subscriptions"] == {"api": 6, "shared": [], "duplicates": []}
 
 
 def test_an_owner_with_only_further_subscriptions_is_polled(meter: Meter) -> None:

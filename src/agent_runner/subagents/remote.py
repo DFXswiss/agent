@@ -54,7 +54,7 @@ exactly that child.
   (`controller.Subagents.specs`, so its amender takes it, kept until its agent started: `forget_started`), and answers
   step `accepted` once the start ran. A child whose request named no model and whose task has none starts bound to
   its parent's family and model (ADR-791 section 2), which the hub lists as its `binding`
-  (`agent_hub.sessions.device_state`), as a local child takes its parent's binding (`controller.inherited`); one whose
+  (`agent_hub.sessions.device_state`), as the hub binds a local child to its parent's (ADR-818 section 11); one whose
   request named a model starts with that model as a required model and without the listed binding, also one to that
   model, as a local child with a model of its own (`prompts.resume.requested`).
 - `_deliver` gives the child the further instructions one per turn, under the child's lock, with the sender line of
