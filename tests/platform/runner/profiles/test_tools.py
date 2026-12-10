@@ -276,3 +276,15 @@ def test_guest_versions() -> None:
     assert not session_request.knows_profiles("0.4")
     assert not session_request.knows_profiles(None)
     assert session_request.harness_line(model.Profile("none", frozenset(), "task"), 0).count("none") == 2
+
+
+def test_the_harness_line_names_a_right_apart_from_the_types() -> None:
+    """ADR-912: `browser.input` is never requested, so the line does not offer it as a type."""
+    profile = model.Profile("development", frozenset({"browser.open", "browser.input", "github.commit"}), "all")
+    line = session_request.harness_line(profile, 0)
+    assert "Operation types this session may request: browser.open, github.commit." in line
+    assert "Rights (used by tools, never requested): browser.input." in line
+    only = session_request.harness_line(model.Profile("x", frozenset({"browser.input"}), "all"), 1)
+    assert "may request: none. Rights (used by tools, never requested): browser.input. Reads: all." in only
+    plain = session_request.harness_line(model.Profile("y", frozenset({"github.get_issue"}), "all"), 0)
+    assert "Rights (used by tools" not in plain

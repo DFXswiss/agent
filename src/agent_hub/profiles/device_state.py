@@ -10,10 +10,12 @@
   organization's and the workgroup's own), so the runner can check the profile of a `subagent.request` before it
   registers it (the hub decides bindingly, H2b).
 
-`for_device` (ADR-912): a device that has not announced `orchestrator.lookups` gets the built-in `orchestrator` without
-its read-only lookups - the profile it knows, by which its older runner still finds the hosted orchestrator (the name
-and no operation type) - so a hub that already gives the lookups leaves no runner without its orchestrator; such a
-device offers the orchestrator nothing new anyway.
+`for_device` (ADR-912): a device that has not announced `orchestrator.lookups` knows neither the lookups nor the right
+`browser.input`. It gets the built-in `orchestrator` without its read-only lookups - the profile it knows, by which its
+older runner still finds the hosted orchestrator (the name and no operation type) - and every profile with
+`browser.open` but without `browser.input` without `browser.open`: its runner maps every browser tool to
+`browser.open` and could not keep such a session from acting in a page, so it gets no browser (fail closed). Profiles
+with both entries, which the migration gave every profile that had the browser, reach it unchanged.
 
 The section's presence tells a runner that this hub knows profiles; a runner without it (an older hub) knows none.
 """
@@ -26,16 +28,23 @@ from typing import Any
 from agent_hub.device.features import ORCHESTRATOR_LOOKUPS, announced
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.profiles import store
-from agent_hub.profiles.model import ORCHESTRATOR, ORCHESTRATOR_OPERATIONS, Profile
+from agent_hub.profiles.model import BROWSER_INPUT, BROWSER_OPEN, ORCHESTRATOR, ORCHESTRATOR_OPERATIONS, Profile
 
 API = 1
 
 
 def for_device(profile: Profile, lookups: bool) -> Profile:
-    """`profile` as a device gets it: without the orchestrator's lookups for a device that does not know them."""
-    if lookups or profile.name != ORCHESTRATOR:
+    """`profile` as a device gets it (module docstring): for a device that does not know the right `browser.input`,
+    without the orchestrator's lookups and without `browser.open` where the profile lacks the right - such a runner
+    maps every browser tool to `browser.open`, so it would let that profile act in a page."""
+    if lookups:
         return profile
-    return Profile(profile.name, profile.operations - ORCHESTRATOR_OPERATIONS, profile.reads)
+    operations = profile.operations
+    if profile.name == ORCHESTRATOR:
+        operations = operations - ORCHESTRATOR_OPERATIONS
+    if BROWSER_INPUT not in operations:
+        operations = operations - {BROWSER_OPEN}
+    return Profile(profile.name, operations, profile.reads)
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:

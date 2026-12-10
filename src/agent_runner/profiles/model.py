@@ -23,6 +23,8 @@ REACHES = ("task", "workgroup", "all")
 NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 TYPE_RE = re.compile(r"[a-z][a-z_]*(\.[a-z][a-z_]*)+")
 BROWSER_INPUT = "browser.input"
+RIGHTS = frozenset({BROWSER_INPUT})
+"""The entries of a profile that are rights, no operation types (`contracts/ops/classes.json` `rights`, ADR-912)."""
 TOOL_NAMES: Mapping[str, str] = dict.fromkeys(
     (
         "browser_click",

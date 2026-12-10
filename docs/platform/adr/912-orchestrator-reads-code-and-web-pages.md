@@ -51,8 +51,8 @@ download of the repository; the orchestrator uses it only for a short check.
 
 Until now every browser tool stood for `browser.open`. A profile that may open the browser could therefore also click,
 type, submit forms, sign in, upload and download. The owner's directive asks for reading a page only. So the contract
-gets a **right**: an entry of a profile's `operations` that is no operation type (it is never requested: the hub refuses
-it as `unknown_type`) and that tools stand for (`contracts/ops/classes.json` `rights`, `agent_hub.profiles.model.RIGHTS`):
+gets a **right**: an entry of a profile's `operations` that is no operation type (it is never requested: a request is
+refused - `rights_denied` where the profile lacks the right, else `unknown_type`) and that tools stand for (`contracts/ops/classes.json` `rights`, `agent_hub.profiles.model.RIGHTS`):
 
 - `browser.input` (class `run`) is what `browser_click`, `browser_hover`, `browser_type`, `browser_select`,
   `browser_press`, `browser_evaluate`, `browser_upload`, `browser_download` and `browser_dialog` need; the browser
@@ -105,8 +105,12 @@ A runner from before this change still tests "the name and no operation type". S
 lookups only to a device that announced the feature `orchestrator.lookups` (`agent_runner.sync.ws.FEATURES`); every
 other device gets the built-in `orchestrator` without them in the section `agent_profiles`
 (`agent_hub.profiles.device_state.for_device`) - the profile it knows, by which it still finds the hosted
-orchestrator, and nothing it would apply differently. The hub decides this by the device's announcement, as for every
-feature (ADR-060 decision 6); the device decides nothing.
+orchestrator, and nothing it would apply differently. Such a runner also does not know the right `browser.input`: it
+maps every browser tool to `browser.open`. So the hub sends it every profile that has `browser.open` but not
+`browser.input` without `browser.open` (fail closed): a profile saved after the hub's update with the browser to read
+only gets no browser on such a device rather than one it could act in. The profiles with both entries - every profile
+that had the browser before, by the migration - reach it unchanged. The hub decides this by the device's announcement,
+as for every feature (ADR-060 decision 6); the device decides nothing.
 
 ### 5. Existing profiles and orchestrators
 
@@ -140,8 +144,8 @@ short check and still captures a task for real work.
   - With the new hub and an older runner, the hub sends that runner the orchestrator without its lookups (§4), so the
     older runner still finds the hosted orchestrator (subscriptions, Telegram bridge) and the orchestrator has its old
     rights there; once the runner is updated and announces `orchestrator.lookups`, it gets the lookups. An older runner
-    forwards the browser input tools by `browser.open`, but it never gets `browser.open` for the orchestrator, and an
-    older guest withholds every browser tool of the orchestrator by name.
+    forwards the browser input tools by `browser.open`, but it never gets `browser.open` for a profile without
+    `browser.input` (§4), and an older guest withholds every browser tool of the orchestrator by name.
 - Rollback: an older hub keeps the widened snapshots and the right in them and sends them unchanged; an older runner
   then no longer finds the hosted orchestrator until a migration sets the orchestrator's snapshots back, and an older
   guest withholds the orchestrator's new tools by name. An older runner and guest ignore the right (they map every

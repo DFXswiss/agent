@@ -1,4 +1,4 @@
-"""MIG-01 for migration 20261210170003_orchestrator_read_only_lookups (ADR-912 section 4): it applies on the previous
+"""MIG-01 for migration 20261210170003_orchestrator_read_only_lookups (ADR-912 section 5): it applies on the previous
 schema with data. Every stored profile with `browser.open` but without the new right `browser.input` - task and session
 snapshots and the definitions of organizations and workgroups - gets the right, in sorted order, so nobody loses a
 browser tool; the orchestrator's snapshots are left out. Every task and session whose snapshot is the old built-in
