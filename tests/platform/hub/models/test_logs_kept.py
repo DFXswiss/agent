@@ -122,3 +122,7 @@ def test_a_refusal_for_production_logs_bars_dfx_access_for_no_other_task(keys: K
     assert _log(keys, read)[-1][1] == "refusal"
     assert keys.rows("SELECT count(*) FROM hub.access_limit")[0][0] == 0
     assert _decide(keys, other, T0) == Order("platform")
+    # an order the hub never made is refused as for every reason, and leaves nothing to decide
+    unknown = ("access_refused", {"session_id": read, "seq": 99, "reason": "logs_read"})
+    assert _report(keys, keys.device, unknown) == [("rejected", "not_found")]
+    assert _current(keys, read)[0] == 2

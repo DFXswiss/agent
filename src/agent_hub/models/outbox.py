@@ -16,9 +16,11 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   the hub or its database fails the push.
 - `access_refused` (ADR-818 section 5; `device:session` and an unknown `seq` as `access_observation`): the runner's
   own check refused the access order `seq` of a session and provisioned nothing. The hub keeps the refusal with the
-  runner's reason (`agent_hub.models.limits.refuse`: the access is none on that device for a time) and decides again
-  for that session at once ("Deciding again" below); a new order is announced with the hint `reconcile {}`, as for
-  every order the hub changes from an outbox item of this area.
+  runner's reason (`agent_hub.models.limits.refuse`: the access is none on that device for a time) - except a refusal
+  for production logs (`logs_read`, ADR-775 section 3), a fact of the task that keeps no limit: the decision leaves
+  DFX access out for that task by itself - and decides again for that session at once ("Deciding again" below); a
+  new order is announced with the hint `reconcile {}`, as for every order the hub changes from an outbox item of this
+  area.
 - `quota` (an extension after the usage area's handler): a stored reading of a subscription - a further one or the
   owner's own - is a new reading of its access, as a token file's (`_read`).
 - `dfx_key_state` (platform devices only): `issuer: true` enters the device in `hub.dfx_issuer`, `false` removes it
@@ -211,10 +213,11 @@ def access_refused(item: ItemContext, body: AccessRefusedBody) -> None:
     docstring). A refusal for production logs (`LOGS_READ`) is only decided again: the decision leaves DFX access out
     for that task by itself (`access.Facts.logs`), and no other task on the device loses it."""
     org, _wg, _task, session = session_on_device(item, body.session_id)
-    if body.reason != LOGS_READ:
-        refusal = limits.Refused(session, body.seq, org, item.device, body.reason)
-        if not limits.refuse(item.connection, refusal, item.now):
-            raise HubError("not_found")
+    if body.reason == LOGS_READ:
+        if limits.ordered(item.connection, session, body.seq) is None:
+            raise HubError("not_found")  # an order the hub never made, as for every reason
+    elif not limits.refuse(item.connection, limits.Refused(session, body.seq, org, item.device, body.reason), item.now):
+        raise HubError("not_found")
     _again(item, access.REFUSAL, [session])
 
 

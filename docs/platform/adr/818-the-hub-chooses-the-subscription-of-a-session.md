@@ -191,8 +191,10 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   the row of `subscriptions.shared` names the session's organization, that the sealed use allows it, that the record
   verifies and that its token is current. For `own` it checks that the record opens on this device, for `file` that
   the file is its own and readable. If a check fails, it provisions nothing for that order and reports
-  `access_refused {session, seq, reason}`. The hub then decides again without that entry (`runner_refused`). The
-  runner never takes another entry in its place.
+  `access_refused {session, seq, reason}`. The hub then decides again without that entry (`runner_refused`). A
+  start or resume on DFX access is refused as well when the task has read production logs (`logs_read`, ADR-775 §3);
+  that refusal is a fact of the task and keeps no limit: the hub only decides again, and its decision leaves DFX
+  access out for that task. The runner never takes another entry in its place.
 
 ### 6. After the choice: the runner reports, the hub decides
 
@@ -451,7 +453,8 @@ Each is applied in its simplest reading until the owner decides otherwise.
    `hub.session.requested_model`, a required model); the outbox item `access_refused {session_id, seq, reason}`
    makes a limit `runner_refused` for the access on that device for 300 s - for a record only while its version is
    the refused one; an own API key and the platform key of a platform device are kept under `apikey:<owner>` and
-   `platform:<device>` - and an immediate re-decision for that session (`limits.refuse`, then `occasions.reported`, trigger `refusal`); every
+   `platform:<device>`; a refusal for production logs, `logs_read`, keeps none - and an immediate re-decision for
+   that session (`limits.refuse`, then `occasions.reported`, trigger `refusal`); every
    order the hub changes from an outbox item is announced with the hint `reconcile {}`. Hub migration
    `20261210100511_access_orders`, runner migration `20261210100508_access_refused_item`. A further subscription the hub limits before
    any reading of it shows that state on "My subscriptions" as well (`quotas.further_state`): page and decision read
