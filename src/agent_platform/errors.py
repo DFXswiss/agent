@@ -498,8 +498,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("not_found", "no_telegram_bot"): (
         "No Telegram bot is connected, or the stored one cannot be opened: connect one with `agent-platform telegram "
-        "connect --confirm-notice` (the token from @BotFather on stdin, after your user agreed to the notice) or in the "
-        'web (settings "Telegram").'
+        "connect --confirm-notice` (the token from @BotFather on stdin, after your user agreed to the notice) or in "
+        'the web (settings "Telegram").'
     ),
     ("not_found", "account_not_linked"): (
         "This Telegram account is not linked to the bot: list the linked accounts with their Telegram IDs with "

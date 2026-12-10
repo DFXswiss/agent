@@ -408,7 +408,7 @@ def _uninstall_as_root(config: Config, host: Host, *, keep_identity: bool) -> di
     account = service.runner_user(host, user)
     if "HOME" not in env:
         # `env -i` drops the `HOME` of `sudo -H`, and a plist written before 2026-12-10 names none: without it the
-        # cleaners' `limactl` finds no `~/.lima` (as the release script's doctor did, `scripts/release/runner_update.py`)
+        # cleaners' `limactl` finds no `~/.lima` (as the release script's doctor did, `runner_update.py`)
         found = host.account(account)
         if found is None:
             raise RunnerError("service_user_invalid")

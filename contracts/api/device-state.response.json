@@ -219,6 +219,10 @@
                 ],
                 "description": "the task's GitHub identity (ADR-078 section 3)"
               },
+              "orchestrator_kept": {
+                "type": "boolean",
+                "description": "the main session of a hosted orchestrator's task (ADR-320 section 4): a suspend keeps its orchestrator, so the runner's golden switch may pause it to move its VM to a new golden; absent means false"
+              },
               "logs_read": {
                 "type": "boolean",
                 "description": "the hub ran a production log query for a session of the task that answered or has not finished (hub.log_query, ADR-775 section 3): no session of the task is started, resumed or moved to a model access outside Anthropic; kept after the task's close, the runner's wipe and a move to another device; absent means false"

@@ -920,7 +920,8 @@ stops being fresh after 30 seconds; such a device takes no new session until it 
 A live workgroup VM (`running` or `stopped`, not made for one task, §3.10) whose golden is not the newest `ready` one
 is *outdated*. An `idle` main session works no more than a suspended one (HOT-38): once nothing else holds the VM,
 the switch pauses it first (retire hook `pause`, the prompts area: the guest's `suspend` as after
-`SESSION_IDLE_SECONDS`; never a session with an open prompt, the main orchestrator's session or a session a person's
+`SESSION_IDLE_SECONDS`; never a session with an open prompt, the main orchestrator's session - except the hosted
+orchestrator's main session the hub marks `orchestrator_kept` whose state is kept (§17.7) - or a session a person's
 terminal is attached to, ADR-544) and judges again; one
 that cannot be paused holds the VM as `session_active`. It **may
 move** when every session on it that is not `stopped`/`failed` is a main session in `suspended` whose newest context
@@ -931,7 +932,8 @@ has nothing to save (HOT-24): it never worked (no prompt accepted for it on this
 its newest request found no complete turn and it never had a checkpoint (`nothing`: guest `state_conflict`, archive
 `context_incomplete`).
 Otherwise it is *held*; each cause is reported with `since` (persisted, `runner.golden_switch_hold`):
-`session_active` (a session that is not paused, also the main orchestrator, which is never suspended; at the last
+`session_active` (a session that is not paused, also the main orchestrator, which is never suspended - except the
+hosted orchestrator's main session of §17.7, which the switch pauses once its state is kept; at the last
 check before the stop also a paused session whose agent unit still runs, or without `session_id` a VM whose agent
 units cannot be read, step 3 below), `subagent` (a
 child on the VM that has not ended: it has its own workspace and no checkpoint; it ends with its turn,
@@ -3720,7 +3722,8 @@ An own Mac becomes an org device through one signed, versioned package (`agent_r
 | Updates | `install/update.py` | Feed read at most hourly, verified with the installed version's keys; installed when no session works, inside 02:00–05:00 or after 7 days of waiting; store kept as an APFS clone; kept only when the runner reports a new hub connection within 10 min, else the way back; two failures mark a version bad. |
 | Agent way | `install/admin.py`, `agent_platform/ownmac.py` | One `osascript … with administrator privileges` with a constant root script (package copied, digest checked on the copy, request and owner moved into the spool, `installer`). |
 
-Settings of an own device's runner (plist `EnvironmentVariables`): `HOME=~/.local/share/dfx-agent-runner`, the
+Settings of an own device's runner (plist `EnvironmentVariables`): `AGENT_RUNNER_HOME=~/.local/share/dfx-agent-runner`,
+`HOME=<the owner's home>` (so `limactl` run with exactly this environment finds `~/.lima`), the
 manifest's `HUB_URL` and `PLATFORM_ROOT_KEY`, no `MEMORY_RESERVE_MIB` (§1.3.1) and no pool setting (the warm pool is 1
 like on every device, §3.2), `GOLDEN_TEMPLATE` of the
 payload, `LOGIN_AUTOMATION=off`, `VM_PREFIX=dfx-` (`TEST_MODE=1` only for a test build whose hub is loopback HTTP).
@@ -3894,8 +3897,8 @@ deleted (retire hook `orchestrator.state`), it reads the state (`.../orchestrato
 AAD `P‖"orchestrator-state\0"‖canonical({"epoch","owner","pairing","session"})`; without a `CK` nothing is kept
 (`cred_key_missing`). The row never leaves the device. The retire hook vouches for a paused orchestrator session whose
 state is kept for the pairing it holds, so the golden switch moves it although it has no context checkpoint. Before the
-move the golden switch pauses such a session itself (`Deliverer.pause`: an idle main session of the built-in profile
-`orchestrator` whose state is kept), the one exception to §17.6's rule that an orchestrator session is never suspended:
+move the golden switch pauses such a session itself (`Deliverer.pause`: an idle main session the hub marks
+`orchestrator_kept` in the desired state, `hosted.keeps_on_suspend`, whose state is kept here), the one exception to §17.6's rule that an orchestrator session is never suspended:
 without it the VM of the hosted orchestrator stayed on the old golden after a runner release (2026-12-10, its old guest
 without the route `orchestrator/telegram`). Once the session runs on another VM, the runner opens the state and the new guest takes it (`.../orchestrator/import`). The
 session's conversation continues from the task's messages; the agent is the same, no new approval. A move to another

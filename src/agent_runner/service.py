@@ -3,8 +3,8 @@
 `/Library/LaunchDaemons/swiss.dfx.agent-runner.plist` with `UserName=<runner user>`, `RunAtLoad`, `KeepAlive`,
 `ProcessType=Interactive` (no launchd throttling, HOT-61), `SoftResourceLimits.NumberOfFiles` (`files.plist_limit`,
 HOT-61), `EnvironmentVariables` (`AGENT_RUNNER_HOME`, `PATH`, the runner account's `HOME` and the other non-default
-runner settings, see decisions/RUN-01.md) and logs in `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`. Install and uninstall run
-`launchctl bootout` / `bootstrap system` (root required). Under pytest the plist is written into the runner home
+runner settings, see decisions/RUN-01.md) and logs in `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`. Install and
+uninstall run `launchctl bootout` / `bootstrap system` (root required). Under pytest the plist is written into the runner home
 and launchctl is never called (pattern of `agent_cli.daemon.install_and_start_service`).
 """
 
