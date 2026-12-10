@@ -77,6 +77,13 @@ The hosted orchestrator's guest transcribes a voice message of a linked Telegram
   16 kHz WAV of two channels (`opusdec --force-stereo`: a family-1 stream, up to 8 channels, is mixed down to two; a
   family-255 stream is refused by the decoder, no transcript), checks the length again and prints the transcript.
 
+The guest runs the script in a transient unit whose root is an empty directory of its own
+(`/run/agent-transcribe/root`, made by the guest): of the image the unit sees, read-only, only `/usr/bin`, `/usr/lib`,
+`/bin`, `/lib` (and `/usr/lib64`, `/lib64` where they exist), the script, `/opt/agent-transcribe` and
+`/opt/agent-guest/agent_guest/ogg.py` - not `/etc`, `/var`, `/home`, `/usr/local`, `/usr/share` or the rest of
+`/opt/agent-guest`. A program the script needs lives in `/usr/bin` and its libraries in `/usr/lib`; anything elsewhere
+must be added to `transcribe.SYSTEM_PATHS` or `LinuxTranscriber.visible` (ADR-835 section 3).
+
 `install.sh` fails the build when `whisper-cli --help` does not run or `opusdec` is missing. Measured with this step in a
 clean `ubuntu:24.04` on aarch64: the image grows by 492.2 MB - the model 487.6 MB, the engine 2.8 MB, `opus-tools` and
 `libgomp1` with their libraries 1.8 MB -, and no compiler, `make` or `cmake` is left (a purge of only the two named

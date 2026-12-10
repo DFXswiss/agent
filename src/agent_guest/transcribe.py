@@ -11,18 +11,21 @@ reaches a network, a third party or a log.
 
 `LinuxTranscriber.transcribe(audio)` runs that script as a transient systemd unit with its own dynamic user (never
 root, never `agent-orch`, whose state directory holds the agent's keys), no network and no socket family at all, a
-private work directory in RAM of `TMP_SIZE_MAX` (`TMP_DIR`, `TemporaryFileSystem`), no devices and no shared IPC, a
-read-only system, the system call set of a service for the native architecture only, no capabilities, no other
-processes visible, no kernel tunables, modules, logs, clock, host name or control groups to change, no namespaces, no
-realtime scheduling, a locked personality, files only for its own user (`UMask=0077`), at most `TASKS_MAX` tasks and
-files of at most `FILE_SIZE_MAX`, no core dump and no swap (either would put the audio on a disk; with the work
-directory in RAM the audio and its WAV never reach one), `CPU_MAX_PERCENT` and `MEMORY_MAX` (a child the kernel
-ends for memory fails the script, `EXIT_KILLED`, not the unit: `OOMPolicy=continue`; in a VM short of memory the
-kernel ends the unit's processes before the guest's services and sessions, `OOM_SCORE_ADJUST`), ended after
-`TIMEOUT_SECONDS` (`RuntimeMaxSec`, killed `STOP_SECONDS` later at the latest; the whole call, with the stop of the
-leftovers before it and the stop of its own unit after a wait that ran out, takes at most `GRACE_SECONDS` more:
-`LinuxTranscriber.transcribe`). The audio goes in on stdin and the transcript comes back on stdout, of which at most
-`MAX_OUTPUT_BYTES` are kept (`run_capped`, the rest is read and dropped); neither is written to a log.
+private work directory in RAM of `TMP_SIZE_MAX` (`TMP_DIR`, `TemporaryFileSystem`), no devices and no shared IPC, an
+empty root of its own (`ROOT_DIR`) in which it sees, read-only, only the system's programs and libraries
+(`SYSTEM_PATHS`), the script, the engine and the Ogg reader (`LinuxTranscriber.visible`) - no other file of the guest,
+also none that every account may read -, a read-only system, the system call set of a service for the native
+architecture only, no capabilities, no other processes visible, no kernel tunables, modules, logs, clock, host name
+or control groups to change, no namespaces, no realtime scheduling, a locked personality, files only for its own
+user (`UMask=0077`), at most `TASKS_MAX` tasks and files of at most `FILE_SIZE_MAX`, no core dump and no swap
+(either would put the audio on a disk; with the work directory in RAM the audio and its WAV never reach one),
+`CPU_MAX_PERCENT` and `MEMORY_MAX` (a child the kernel ends for memory fails the script, `EXIT_KILLED`, not the unit:
+`OOMPolicy=continue`; in a VM short of memory the kernel ends the unit's processes before the guest's services and
+sessions, `OOM_SCORE_ADJUST`), ended after `TIMEOUT_SECONDS` (`RuntimeMaxSec`, killed `STOP_SECONDS` later at the
+latest; the whole call, with the stop of the leftovers before it and the stop of its own unit after a wait that ran
+out, takes at most `GRACE_SECONDS` more: `LinuxTranscriber.transcribe`). The audio goes in on stdin and the
+transcript comes back on stdout, of which at most `MAX_OUTPUT_BYTES` are kept (`run_capped`, the rest is read and
+dropped); neither is written to a log.
 
 Two kinds of failure are told apart. This audio has no transcript - the script's own `EXIT_NO_TRANSCRIPT` (the Ogg
 reader, the decoder, the WAV reader or the engine failed on it, or the engine printed nothing), output without a spoken
@@ -117,6 +120,19 @@ NO_SOCKETS = "RestrictAddressFamilies="
 """No socket family at all: over systemd-run's bus an empty value is an empty allow list, so every `socket()` fails with
 `EAFNOSUPPORT` (measured on systemd 255 of the golden's Ubuntu 24.04 for `AF_INET` and `AF_UNIX`). A unit file writes
 it `none`, which systemd-run 255 refuses as a transient property ("Invalid argument")."""
+ROOT_DIR = "/run/agent-transcribe/root"
+"""The unit's root directory (`RootDirectory`, `MountAPIVFS=yes`): an empty directory of root's (0755, made by
+`empty_root` before each unit), read-only to the unit (`ProtectSystem=strict`). Of the guest's files the unit sees only
+what `BindReadOnlyPaths` names (`LinuxTranscriber.visible`), so a crafted audio that takes over the decoder or the
+engine reads no file of the guest that every account may read - not `/etc`, `/opt/agent-guest`, `/var` or `/home`
+(ADR-835 section 3). Not `TemporaryFileSystem=/`, which systemd 255 ignores without a word (measured: the unit saw
+the whole root); systemd leaves the empty mount points of the bound paths in this directory."""
+SYSTEM_PATHS = ("/usr/bin", "/usr/lib", "-/usr/lib64", "/bin", "/lib", "-/lib64")
+"""The system's programs and libraries the script runs - `bash`, `python3` with its standard library, `opusdec`, the
+coreutils, `grep` and the shared libraries of these and of the engine, with the dynamic linker; `/bin`, `/lib` and
+`/lib64` are links into `/usr` on Ubuntu 24.04 and are bound as the directories they point to; `/usr/lib64` and `/lib64`
+are optional (`-`), the native aarch64 system has neither. Not `/usr/local`, `/usr/share`, `/usr/sbin` or `/etc` (the
+dynamic linker finds the libraries in its built-in directories without `/etc/ld.so.cache`)."""
 TASKS_MAX = 64
 """The unit's processes and threads: the script, the decoder and the engine's `THREADS` with its helpers."""
 FILE_SIZE_MAX = 40 * 1024 * 1024
@@ -321,15 +337,35 @@ def stop_unit(argv: list[str], timeout: float) -> None:
         )
 
 
+def empty_root(path: str) -> None:
+    """Make the unit's root directory `path` (`ROOT_DIR`) and its parents unless they exist, and give it the mode 0755
+    whatever the umask (the unit's user must enter its root). The guest runs as root; a failure (another account, as in
+    the unit tests) changes nothing for the caller: without the directory the unit does not start, which is a failed
+    call (`UNAVAILABLE`)."""
+    with contextlib.suppress(OSError):
+        os.makedirs(path, mode=0o755, exist_ok=True)
+        os.chmod(path, 0o755)
+
+
 @dataclass
 class LinuxTranscriber:
     """The engine in a transient systemd unit (module docstring); the tests replace `run_command`, `stop_command` and
-    `clock`."""
+    `clock`, and the Linux tests `engine_dir`, `ogg_reader` and `root_dir`."""
 
     script: str = SCRIPT
     run_command: Callable[..., subprocess.CompletedProcess[bytes]] = run_capped
     stop_command: Callable[[list[str], float], None] = stop_unit
     clock: Callable[[], float] = time.monotonic
+    engine_dir: str = ENGINE_DIR
+    ogg_reader: str = OGG_READER
+    root_dir: str = ROOT_DIR
+
+    def visible(self) -> tuple[str, ...]:
+        """What the unit sees of the guest's files (`BindReadOnlyPaths`, read-only, in its empty root `root_dir`; beside
+        them only its own API file systems, `/tmp` and work directory): `SYSTEM_PATHS`, the script, the engine and the
+        Ogg reader. The engine and the reader are optional (`-`): without them the script fails as for a broken image or
+        audio, not the unit's start."""
+        return (*SYSTEM_PATHS, self.script, f"-{self.engine_dir}", f"-{self.ogg_reader}")
 
     def argv(self, unit: str) -> list[str]:
         """The command line of the unit named `unit` (`UNIT_PREFIX` and a random part)."""
@@ -338,6 +374,9 @@ class LinuxTranscriber:
             "PrivateNetwork=yes",
             NO_SOCKETS,
             "PrivateTmp=yes",
+            f"RootDirectory={self.root_dir}",
+            "MountAPIVFS=yes",
+            f"BindReadOnlyPaths={' '.join(self.visible())}",
             f"TemporaryFileSystem={TMP_DIR}:size={TMP_SIZE_MAX},mode=1777",
             "PrivateDevices=yes",
             "PrivateIPC=yes",
@@ -372,8 +411,8 @@ class LinuxTranscriber:
         environment = (
             f"MAX_SECONDS={MAX_SECONDS}",
             f"THREADS={THREADS}",
-            f"ENGINE_DIR={ENGINE_DIR}",
-            f"OGG_READER={OGG_READER}",
+            f"ENGINE_DIR={self.engine_dir}",
+            f"OGG_READER={self.ogg_reader}",
             f"TMPDIR={TMP_DIR}",
         )
         return [
@@ -414,6 +453,7 @@ class LinuxTranscriber:
         if left <= 0:
             raise TranscribeFailed(UNAVAILABLE)
         unit = f"{UNIT_PREFIX}{uuid.uuid4().hex}"
+        empty_root(self.root_dir)
         started = self.clock()
         try:
             done = self.run_command(
