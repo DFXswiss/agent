@@ -1,12 +1,12 @@
 # No CI before Review 1 (ADR-902), "a newer commit cancels everything of the older one at once": a push to a branch
-# other than develop, staging and main, or the close of a pull request from such a branch of this repository, enters
-# the concurrency group of the light workflow platform-static.yml (dispatched by ci-after-review-1.yml) on that
-# branch and cancels its running or waiting run.
-# Its only job is skipped by its condition, so it takes no runner; its name is no required check. A closed
-# release pull request, fork pull request or other pull request whose head is develop, staging or main cancels only
-# its own runs (the group of its pull_request runs, refs/pull/<n>/merge), never that branch's push runs. develop,
-# staging and main keep their own runs (their pushes run the light checks themselves, and the deploy workflows keep
-# their serialization).
+# other than develop, staging and main, or the close of a pull request from such a branch of this repository, enters the
+# concurrency group of the light workflow platform-static.yml (dispatched by ci-after-review-1.yml) on that branch and
+# cancels its running or waiting run. Its only job is skipped by its condition, so it takes no runner; its name is no
+# required check. A closed release pull request, fork pull request or other pull request whose head is develop, staging
+# or main cancels only its own runs (the group of its pull_request runs, refs/pull/<n>/merge, keyed by its number also
+# when it was merged and github.ref is its base branch), never the push runs of its head or its base. develop, staging
+# and main keep their own runs (their pushes run the light checks themselves, and the deploy workflows keep their
+# serialization).
 name: ci cancel platform-static
 
 on:
@@ -18,7 +18,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: platform-static-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && format('refs/heads/{0}', github.head_ref) || github.ref) || github.ref }}
+  group: platform-static-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && format('refs/heads/{0}', github.head_ref) || format('refs/pull/{0}/merge', github.event.pull_request.number)) || github.ref }}
   cancel-in-progress: true
 
 jobs:

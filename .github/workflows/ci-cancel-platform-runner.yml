@@ -4,7 +4,8 @@
 # cancels its running or waiting run, so a suite a person started on develop, staging or main ends with the next commit
 # there as well. Its only job is skipped by its condition, so it takes no runner; its name is no required check. A
 # closed release pull request, fork pull request or other pull request whose head is develop, staging or main cancels
-# only its own runs (the group of its pull_request runs, refs/pull/<n>/merge), never that branch's push runs.
+# only its own runs (the group of its pull_request runs, refs/pull/<n>/merge, keyed by its number also when it was
+# merged and github.ref is its base branch), never the push runs of its head or its base.
 name: ci cancel platform-runner
 
 on:
@@ -16,7 +17,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: platform-runner-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && format('refs/heads/{0}', github.head_ref) || github.ref) || github.ref }}
+  group: platform-runner-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && format('refs/heads/{0}', github.head_ref) || format('refs/pull/{0}/merge', github.event.pull_request.number)) || github.ref }}
   cancel-in-progress: true
 
 jobs:

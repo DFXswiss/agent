@@ -26,20 +26,20 @@
 # for it (a standard runner, at most 4 minutes, the guard's timeout for a pull request's run), which reads the pull
 # request and builds or tests nothing; that job is part of the accepted cost of the race. Before each dispatch it reads
 # the light workflow's file at the head SHA and dispatches only a file that declares the input `head` (so its first step
-# checks the head and its group is the new one): a branch created before ADR-902 carries the old light workflows, whose
-# workflow_dispatch declares no inputs, and such a copy - like a file without workflow_dispatch or a missing one - is
-# skipped with the notice "take develop once, then Review 1 for the new head". There is no dispatch without inputs and
-# no second try: any dispatch or read error fails the gate. The order on a draft is binding:
-# set the label `ci` first, THEN post the Review 1 comment. A draft without `ci` gets nothing, and setting `ci` later
-# starts nothing (there is no `labeled` trigger and no sweep, which would take runners); then a person starts this gate
-# by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`; it looks for a Review 1 comment of the current head among
-# all comments of the pull request) or the Review 1 comment is posted again. A fork's pull request is refused: a
-# dispatch runs only branches of this repository, and a fork's head is never pushed to one and dispatched (that would
-# run the fork's workflow files with this repository's secrets); a person takes the change into a branch by a new commit
-# after a review confirmed that no change of `.github/`, a workflow or a script is taken over unreviewed (docs/a38.md,
-# "No CI before Review 1"). A newer commit cancels the dispatched runs at once (ci-cancel-*.yml). The parser is inline
-# because the gate checks out nothing; tests/platform/test_ci_start_rule.py holds it equal to the guard's parser on
-# every case it names.
+# checks the head and its run is in the group a newer commit's canceller joins): a branch created before ADR-902 carries
+# the old light workflows, whose workflow_dispatch declares no inputs, and such a copy - like a file without
+# workflow_dispatch or a missing one - is skipped with the notice "take develop once, then Review 1 for the new head".
+# There is no dispatch without inputs and no second try: any dispatch or read error fails the gate. The order on a draft
+# is binding: set the label `ci` first, THEN post the Review 1 comment. A draft without `ci` gets nothing, and setting
+# `ci` later starts nothing (there is no `labeled` trigger and no sweep, which would take runners); then a person starts
+# this gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`; it looks for a Review 1 comment of the current
+# head among all comments of the pull request) or the Review 1 comment is posted again. A fork's pull request is
+# refused: a dispatch runs only branches of this repository, and a fork's head is never pushed to one and dispatched
+# (that would run the fork's workflow files with this repository's secrets); a person takes the change into a branch by
+# a new commit after a review confirmed that no change of `.github/`, a workflow or a script is taken over unreviewed
+# (docs/a38.md, "No CI before Review 1"). A newer commit cancels the dispatched runs at once (ci-cancel-*.yml). The
+# parser is inline because the gate checks out nothing; tests/platform/test_ci_start_rule.py holds it equal to the
+# guard's parser on every case it names.
 name: ci after review 1
 
 on:

@@ -58,13 +58,13 @@ CONTROL_PINS = {
 runner or job fails until the owner's rule covers it and the pin is updated here."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "011a5bc09e15b7f06eb05a1a4a77dcb4f7d68bd67f8541b7d41c15c6bc83a477",
-    f"{WF}ci-cancel-platform-pr-check.yml": "b703759721ee17f03e49b6708926f7e459c77b2a0582a0c54c236bede39915ea",
-    f"{WF}ci-cancel-platform-runner.yml": "203c6d65136d3a98c9bf05221c204e768358e43eb0964e7b83130b192df3803b",
-    f"{WF}ci-cancel-platform-static.yml": "8d19cb7ca4cfd0b3553b610e421046afa283e29b78a3374890aa816df8049e53",
-    f"{WF}ci-cancel-platform-web.yml": "0d267634f970a358150248f0f81b58bc8b17ca6001a923997ebc820de2522c15",
-    f"{WF}ci-cancel-platform-web-e2e.yml": "4a64e63c8a6064f3299dc0cb8f81e5e68f6d545bc354faf9c5358f02bac2f750",
-    f"{WF}ci-cancel-test.yml": "bc8221495431f61385d17e8fdd95dece4cd8881a77a5a382937a469f1feb0935",
+    f"{WF}ci-after-review-1.yml": "d7e4b8dfd8359a76fd244781d96248dff88b52f56bd1cd553e69bbff5c616024",
+    f"{WF}ci-cancel-platform-pr-check.yml": "0f37d80b2c1f6987bc7132dd6622796f247f53dd62819171f64ce5864e5a0109",
+    f"{WF}ci-cancel-platform-runner.yml": "f90b46535509b8e9dc30da1ab5fd1d1e7fbdd4ea98204d6686809db7907abbb1",
+    f"{WF}ci-cancel-platform-static.yml": "2f3ad90b40698b846957bb1e7a330a80cceaaa054b7edfe75f45c754da420e45",
+    f"{WF}ci-cancel-platform-web.yml": "3ea44c1ca67cf78f6c5b1a5f287bcf9fab165be2925c3c383522ff6bd75c2ee1",
+    f"{WF}ci-cancel-platform-web-e2e.yml": "686e1ebc0e176c2e19684c5eccb9322b53c542bbc804b6981572561ed2563de7",
+    f"{WF}ci-cancel-test.yml": "d6d32b64777022e69e05e7eb7346ad4829e1adb16cf4f5d36e390f6a3f6d9c4d",
     f"{WF}a38-guard.yml": "2d818c4c0c59ead607dc34da5f250a532d5c98f6548e93f388ebf286cb41012f",
     f"{WF}a38-pr-event.yml": "93082c67ca73ba5a6a167d873556ade5692cefda814177c1f81bc65ba0a87e36",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
@@ -286,12 +286,14 @@ HEAVY_CANCEL_TRIGGER_SET = {"push": {"branches": ["**"]}, "pull_request": {"type
 CANCEL_KEY = (
     "${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && "
     "github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && "
-    "format('refs/heads/{0}', github.head_ref) || github.ref) || github.ref }}"
+    "format('refs/heads/{0}', github.head_ref) || format('refs/pull/{0}/merge', github.event.pull_request.number)) "
+    "|| github.ref }}"
 )
 """The key of a canceller's group: the pushed ref, or for a closed pull request the ref of its head branch in this
 repository (`refs/heads/<head_ref>`, what a dispatched run's `github.ref` is). A closed release pull request, fork pull
 request or other pull request whose head is develop, staging or main keys by its own `refs/pull/<n>/merge` (the group of
-its own `pull_request` runs), never by the long-lived branch, so it never cancels that branch's push runs."""
+its own `pull_request` runs), built from its number: `github.ref` of a pull request closed by its merge is its base
+branch, so it is never the key, and the close never cancels the push runs of its head or its base."""
 MANUAL_ONLY: dict[str, dict[str, Any]] = {"workflow_dispatch": {}}
 TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     "a38-guard.yml": {
@@ -1936,7 +1938,8 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: d["concurrency"].update(
             {
                 "group": d["concurrency"]["group"].replace(
-                    "github.head_ref) || github.ref) ||", "github.head_ref) || format('closed-{0}', github.run_id)) ||"
+                    "github.head_ref) || format('refs/pull/{0}/merge', github.event.pull_request.number)) ||",
+                    "github.head_ref) || format('closed-{0}', github.run_id)) ||",
                 )
             }
         ),
@@ -3988,7 +3991,7 @@ and no schedule sweep (it would run all day) start the light checks when the lab
 FALLBACK_RULE = (
     "Before each dispatch the gate reads the light workflow's file at the head SHA and dispatches only a file that "
     "declares the input `head`, with `head` and, where declared, `pr`: its first step then checks the head, and its "
-    "run lands in the new group a newer commit cancels. Any other file - one without inputs (a branch created "
+    "run is in the group a newer commit's canceller joins. Any other file - one without inputs (a branch created "
     "before this rule carries the old light workflows, which would run without head check, and no newer commit of "
     "that branch cancels them), one without `workflow_dispatch`, or a missing one - is skipped with the notice "
     '"take develop once, then Review 1 for the new head". There is no dispatch without inputs and no second try: any '
@@ -4954,8 +4957,26 @@ def test_the_adr_states_that_a_closed_pull_request_ends_its_runs() -> None:
 RELEASE_CLOSE_RULE = (
     "Closing a release pull request, a pull request from a fork or any other pull request whose head is "
     "`develop`, `staging` or `main` cancels only that pull request's own runs (the group of its "
-    "`pull_request` runs, keyed by `refs/pull/<n>/merge`), never the push runs of that branch."
+    "`pull_request` runs, keyed by `refs/pull/<n>/merge` built from its number, also when it was merged and "
+    "`github.ref` is its base branch), never the push runs of its head or its base."
 )
+CONTRIBUTING_CLOSE_RULE = (
+    "The canceller of a close keys a pull request whose head is `develop`, `staging` or `main` or a fork's branch by "
+    "its own `refs/pull/<n>/merge`, built from its number, also when it was merged and `github.ref` is its base "
+    "branch, so it never cancels the push runs of a long-lived branch."
+)
+"""Review 1 at c70fff37: `github.ref` of a pull request closed by its merge is its base branch (GitHub's docs), so a
+fallback to `github.ref` let a merged release, fork or back-merge pull request join the base's push group."""
+CANCELLER_NOTE = (
+    "(the group of its pull_request runs, refs/pull/<n>/merge, keyed by its number also when it was merged and "
+    "github.ref is its base branch), never the push runs of its head or its base."
+)
+
+
+def test_contributing_and_the_cancellers_state_the_number_key_of_a_close() -> None:
+    assert normal(CONTRIBUTING_CLOSE_RULE) in _doc("CONTRIBUTING.md")
+    for target in sorted(CANCEL_TARGETS):
+        assert normal(CANCELLER_NOTE) in _comments(f"{WF}{CANCEL_PREFIX}{target}")
 
 
 class _Context:
@@ -4987,17 +5008,52 @@ def evaluate(group: str, github: dict[str, Any]) -> str:
 REPO = "DFXswiss/agent"
 
 
-def _closed(number: int, head: str, base: str, head_repo: str = REPO) -> dict[str, Any]:
-    """`github` of a `pull_request` `closed` run: its ref is always the pull request's merge ref."""
+def _closed(number: int, head: str, base: str, head_repo: str = REPO, *, merged: bool = False) -> dict[str, Any]:
+    """`github` of a `pull_request` `closed` run. Its ref is the pull request's merge ref, but for a pull request closed
+    by its merge it is the base branch (GitHub's docs: "If a pull request was closed as a result of being merged, it
+    will be the fully qualified ref of the branch it was merged into")."""
     return {
         "event_name": "pull_request",
-        "ref": f"refs/pull/{number}/merge",
+        "ref": f"refs/heads/{base}" if merged else f"refs/pull/{number}/merge",
         "head_ref": head,
         "base_ref": base,
         "repository": REPO,
         "run_id": 99,
-        "event": {"pull_request": {"head": {"repo": {"full_name": head_repo}}}},
+        "event": {"pull_request": {"number": number, "merged": merged, "head": {"repo": {"full_name": head_repo}}}},
     }
+
+
+CLOSE_CASES = [
+    (5, "develop", "staging", REPO, "own"),  # release pull requests
+    (6, "staging", "main", REPO, "own"),
+    (9, "feature", "develop", "someone/agent", "own"),  # a fork's pull request
+    (8, "main", "develop", REPO, "own"),  # a back-merge
+    (11, "feature", "develop", REPO, "branch"),  # a feature branch of this repository
+]
+"""Closed pull requests: `own` keys by `refs/pull/<n>/merge` (the pull request's own runs), `branch` by its head branch
+(the runs the gate dispatched there)."""
+
+
+@pytest.mark.parametrize("merged", [False, True], ids=["closed", "merged"])
+@pytest.mark.parametrize("target", sorted(CANCEL_TARGETS))
+@pytest.mark.parametrize(("number", "head", "base", "head_repo", "key"), CLOSE_CASES)
+def test_a_closed_or_merged_pull_request_never_joins_a_push_group_of_its_base_or_its_head(
+    *, target: str, number: int, head: str, base: str, head_repo: str, key: str, merged: bool
+) -> None:
+    """Review 1 at c70fff37: a merged release, fork or back-merge pull request keyed by `github.ref` joined its base's
+    push group (`platform-static-refs/heads/staging`) and could cancel the push run of the new commit there."""
+    workflows = committed()
+    group = _resolved_group(workflows[target]) or ""
+    canceller = evaluate(
+        workflows[f"{CANCEL_PREFIX}{target}"]["concurrency"]["group"],
+        _closed(number, head, base, head_repo, merged=merged),
+    )
+    assert canceller != evaluate(group, _run_on(f"refs/heads/{base}", "push"))
+    if head in BRANCHES or head_repo != REPO:
+        assert canceller != evaluate(group, _run_on(f"refs/heads/{head}", "push"))
+    expected = f"refs/pull/{number}/merge" if key == "own" else f"refs/heads/{head}"
+    run = "pull_request" if key == "own" else "workflow_dispatch"
+    assert canceller == evaluate(group, _run_on(expected, run))
 
 
 def _run_on(ref: str, event: str) -> dict[str, Any]:
