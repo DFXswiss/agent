@@ -295,6 +295,32 @@ no live log. Who may read the task reads the page; nobody else.
   draws a new key of the audit targets: the `ci.job` rows the controller writes for a head after the restart carry
   other `ci:` targets than its rows before it; only the `ci.audit` and `ci.audit_failed` lines of `agent-ci.log` tie
   the targets of before and after the restart to the same pull request number.
+- **An outdated head keeps no CI capacity, also across a restart** (owner rule of 2026-12-10): the controller writes
+  its ledger `<spool>/open-heads.json` (mode 0600, the controller's account) after every poll and tick when it changed:
+  every head with an open check (repository, number, head SHA, digest of the definition, each check's name with the
+  runner's check ID once it started, the link of its statuses) and every cancel the runner has not taken yet. A
+  restarted controller logs `ci.ledger_loaded heads=<n> cancels=<n> dropped=<n>`, sends the cancels again and decides on
+  each head of the ledger with the next complete list of its repository's open pull requests: a newer head cancels its
+  checks in the runner and posts `error` "superseded by a newer head" on its statuses, a closed pull request or a head
+  refused now cancels its checks, and the same head takes its running checks back (`ci.orphan_resumed number=<n>`), so
+  they keep their VMs and do not run twice; the others log `ci.orphan_ended number=<n> reason=<reason>`. A cancel the
+  runner did not take (it was away or restarting) is sent again every tick until it is taken. Do not delete the ledger
+  while the controller is stopped: without it a restart forgets the heads of the earlier start, whose checks then keep
+  their VMs until they end and whose statuses stay `pending`.
+- **Heads an older controller forgot** (a version before the ledger, restarted while a head was queued or running): their
+  statuses stay `pending` ("queued") although a newer head exists. Stop the controller, write each such head into the
+  ledger as the controller's account, then start it; its first poll supersedes them:
+  ```sh
+  sudo launchctl bootout system/swiss.dfx.agent-ci
+  sudo -u agentci tee /var/agent-ci/spool/open-heads.json >/dev/null <<'EOF'
+  {"cancels": {}, "heads": [{"repo": "<owner>/<name>", "number": <n>, "sha": "<head sha>", "version": "<digest>",
+    "checks": {"<name>": null}, "link": null}]}
+  EOF
+  sudo launchctl bootstrap system /Library/LaunchDaemons/swiss.dfx.agent-ci.plist
+  ```
+  `<digest>` is the 12 hexadecimal characters in brackets in front of the head's status descriptions (`[<digest>]
+  queued`), the names those of the head's `agent/<name>` statuses; the spool is `spool` of the configuration. Verify:
+  `ci.orphan_ended number=<n> reason=superseded` in the log and `error` "superseded by a newer head" on the head.
 - **The link of the commit statuses:** every status of a check - the aggregate `agent/ci` (§9) and each `agent/<name>`,
   in every setting of `statuses` - links to the head's page; the controller computes the address with `CiConfig.page`
   (`page_of`, `target`). Two exceptions link to the task (`<task_url>` alone): the `error` of a definition that does
