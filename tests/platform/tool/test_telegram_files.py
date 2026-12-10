@@ -87,7 +87,7 @@ def saved(tool: Tool, task: str, ref: dict[str, Any], tmp_path: Path) -> bytes:
 
 
 def test_a_telegram_photo_becomes_a_prompt_with_the_photo_attached(
-    orch: Tool, tool: Tool, hub: HubFake, store: Store, placed: dict[str, str], tmp_path: Path
+    orch: Tool, tool: Tool, hub: HubFake, store: Store, placed: dict[str, str], *, tmp_path: Path
 ) -> None:
     """The file is sealed, uploaded and committed through the relay before the prompt names it; the user's computer
     opens the prompt - its text the fixed first line and the caption, the channel `telegram` - and the photo, byte for
@@ -111,7 +111,7 @@ def test_a_telegram_photo_becomes_a_prompt_with_the_photo_attached(
 
 
 def test_the_owners_flow_photos_with_a_text_become_one_new_task_with_every_file_attached(
-    orch: Tool, tool: Tool, hub: HubFake, store: Store, placed: dict[str, str], tmp_path: Path
+    orch: Tool, tool: Tool, hub: HubFake, store: Store, placed: dict[str, str], *, tmp_path: Path
 ) -> None:
     """The owner sends an album of two files with "mach dafür einen task": each item reaches the orchestrator as a
     prompt that names the album; the orchestrator creates one new task and attaches both by the paths its workspace
@@ -125,7 +125,8 @@ def test_the_owners_flow_photos_with_a_text_become_one_new_task_with_every_file_
         assert code == 0, document
     texts = [event["body"]["text"] for event in opened(tool, task)[-2:]]
     assert all("album 13579" in text for text in texts)
-    assert texts[0].endswith(CAPTION) and texts[1].endswith("(no text)")
+    assert texts[0].endswith(CAPTION)
+    assert texts[1].endswith("(no text)")
     wg = placed["wg"]  # the workgroup of the new task: here the orchestrator's own
     attach = [
         "--attach",
@@ -146,7 +147,7 @@ def test_the_owners_flow_photos_with_a_text_become_one_new_task_with_every_file_
 
 
 def test_task_prompt_passes_a_file_on_from_a_named_task(
-    orch: Tool, tool: Tool, hub: HubFake, store: Store, placed: dict[str, str], tmp_path: Path
+    orch: Tool, tool: Tool, hub: HubFake, store: Store, placed: dict[str, str], *, tmp_path: Path
 ) -> None:
     code, document = orch.run("telegram-prompt", "--session", stdin=given(placed["task"], REPORT, name="r.pdf"))
     assert code == 0, document

@@ -153,7 +153,7 @@ def test_an_album_reaches_the_orchestrator_as_one_prompt_per_file_that_names_it(
     ids=["named_size", "photo_sizes", "get_file_size", "download_length", "too_big", "not_found", "no_path"],
 )
 def test_an_oversize_or_unfetchable_file_gets_its_text_and_nothing_is_handed_over(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, update: Any, scripted: dict[str, Any], text: str, downloads: int
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, update: Any, scripted: dict[str, Any], *, text: str, downloads: int
 ) -> None:
     """A file over Telegram's download bound (20 MB) - by the size the message names (before anything is downloaded),
     by `getFile`'s size, by the download's length or by Telegram's own refusal - gets the "too large" text of a file;
@@ -316,7 +316,8 @@ def test_the_file_of_a_message() -> None:
     found = media.file_of({"photo": sizes})
     assert found == media.File(file_id="m", name="photo.jpg", type="image/jpeg", size=None, kind="photo")
     over = media.file_of({"photo": [{"file_id": "a", "file_size": OVER + 1}, {"file_id": "b", "file_size": OVER}]})
-    assert over is not None and (over.file_id, media.file_too_large(over)) == ("a", texts.ATTACHMENT_TOO_LARGE)
+    assert over is not None
+    assert (over.file_id, media.file_too_large(over)) == ("a", texts.ATTACHMENT_TOO_LARGE)
     assert media.file_of({"photo": "not a list"}) is None
     assert media.file_of({"photo": [{"file_id": ""}, {"file_id": 7}]}) is None
     assert media.file_of({"document": "not an object"}) is None

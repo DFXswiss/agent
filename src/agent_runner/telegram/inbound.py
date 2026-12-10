@@ -668,10 +668,17 @@ async def _prompt(item: _Item) -> bool:
     if row is None:
         return await _hold(item)
     if not await guest_features.current_guest(item.context.pool, current.vm_id, _change(item.verdict)):
-        if item.verdict.file is not None:  # an older golden takes no file: the fixed text of ADR-835, as before
-            return await (_uncertain(item) if item.unknown else _once_per_album(item, texts.FILES_NOT_YET))
-        return await _hold(item)
+        return await _older_guest(item)
     return await _hand_over(item, deliverer.env, row)
+
+
+async def _older_guest(item: _Item) -> bool:
+    """A running guest without the change the update needs (an older golden): a text or a voice message is kept, a file
+    gets the fixed text of ADR-835 once per album, as before ADR-908 ("may not have arrived" after an unknown outcome
+    of a hand-over to a guest that had it)."""
+    if item.verdict.file is None:
+        return await _hold(item)
+    return await (_uncertain(item) if item.unknown else _once_per_album(item, texts.FILES_NOT_YET))
 
 
 def _change(verdict: Verdict) -> guest_features.Change:
@@ -940,10 +947,16 @@ async def _refused(item: _Item, refused: GuestRefused, former: _VoiceWait | None
     if voice and refused.error == "unavailable" and refused.cause == TRANSCRIBER_UNAVAILABLE:  # nothing was sent
         return await _unavailable(item, former)
     if refused.error == "request_invalid":  # nothing was sent now, and this text never will be
-        if item.verdict.file is not None:  # the tool would not attach the file (ADR-908)
-            return await _final_handed(item, texts.ATTACHMENT_REFUSED)
-        return await _final_handed(item, REFUSED_VOICE.get(refused.cause or "", texts.NOT_DELIVERED))
+        return await _final_handed(item, _refused_text(item, refused))
     return await _hold_handed(item, unknown=True)
+
+
+def _refused_text(item: _Item, refused: GuestRefused) -> str:
+    """The fixed text of the guest's `request_invalid` (nothing was sent): a file the tool would not attach (ADR-908),
+    a voice message without a transcript by its cause (`REFUSED_VOICE`), else "not delivered"."""
+    if item.verdict.file is not None:
+        return texts.ATTACHMENT_REFUSED
+    return REFUSED_VOICE.get(refused.cause or "", texts.NOT_DELIVERED)
 
 
 async def _unavailable(item: _Item, former: _VoiceWait | None) -> bool:
@@ -1046,14 +1059,18 @@ async def _act(item: _Item, bot: Bot) -> bool:
         return await _once_per_album(item, texts.TEXT_ONLY)
     if action == IGNORE:  # a service message: nobody wrote it, so no answer and not counted `refused`
         return await _settle(item.context, item.owner, item.update_id, store.ANSWERED)
-    voice, found_file = item.verdict.voice, item.verdict.file
-    if voice is not None:
-        return await _voice_prompt(item, media.too_long_or_large(voice))
-    if found_file is not None:  # a picture or a file (ADR-908): handed over as a voice message is
-        return await _voice_prompt(item, media.file_too_large(found_file))
+    if item.verdict.download is not None:  # a voice message, or a picture or a file (ADR-908) handed over as one
+        return await _voice_prompt(item, _early(item.verdict))
     if action == FILES:  # a file of a form Telegram does not send: there is nothing to download
         return await _once_per_album(item, texts.ATTACHMENT_NOT_FETCHED)
     return await _prompt(item)
+
+
+def _early(verdict: Verdict) -> str | None:
+    """The fixed text of a voice message or a file by what Telegram names, before any download (None: download it)."""
+    if verdict.voice is not None:
+        return media.too_long_or_large(verdict.voice)
+    return media.file_too_large(cast(media.File, verdict.file))
 
 
 async def _voice_prompt(item: _Item, early: str | None) -> bool:
