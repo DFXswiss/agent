@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import errno
 import hashlib
+import json
 import os
 import secrets
 import struct
@@ -19,8 +20,9 @@ from typing import Any
 
 import pytest
 
-from agent_guest import contexts, files, fscrypt, sessions
+from agent_guest import contexts, files, fscrypt, journalseal, sessions
 from agent_guest.control import ControlContext
+from agent_guest.journal import JournalError
 from agent_guest.state import StateError
 from tests.platform.guest.conftest import ControlClient
 from tests.platform.guest.sessions.conftest import SESSION, request
@@ -103,6 +105,63 @@ def test_a_session_folder_is_encrypted_with_its_key_from_the_start_and_unlocked_
     manager.create(resumed)
     assert kernel.keys == {identifier: key}
     assert manager._meta(SESSION)["folder_key"] == identifier.hex()
+
+
+def test_the_journal_of_a_session_with_a_folder_key_is_sealed_with_the_key_in_its_folder(
+    manager: sessions.SessionManager, kernel: FakeKernel, context: ControlContext
+) -> None:
+    """ADR-776 section 4: the start puts the session's journal key into its encrypted base and installs the manager's
+    keys on the journal; every record of the session from then on is sealed; a restarted VM (key and file gone until
+    the resume) writes no content; the resume brings the key back; the purge takes it from the process."""
+    key = secrets.token_bytes(64)
+    manager.create(request(fs_key=key_text(key)))
+    assert context.journal.sealer is manager.sealer
+    base = Path(manager.paths.session_dir(SESSION))
+    journal_key = journalseal.journal_key(key)
+    assert (base / journalseal.KEY_FILE).read_bytes() == journal_key
+    records, _ = context.journal.read(after=0, limit=100)
+    mine = [record for record in records if record["session_id"] == SESSION]
+    assert mine
+    assert all(journalseal.sealed_text(record["body"]) for record in mine)
+    first = mine[0]
+    assert json.loads(journalseal.open_text(journal_key, SESSION, first["kind"], first["body"]["sealed"]))
+    manager.start(SESSION)
+    manager.stop(SESSION, "suspended")
+    (base / journalseal.KEY_FILE).unlink()  # a restart of the VM: the folder does not open
+    manager.sealer.forget(SESSION)
+    kernel.keys.clear()
+    with pytest.raises(JournalError, match="folder_locked"):
+        context.journal.append(
+            "session.output", {"message_id": "m1", "role": "assistant", "text": "x", "turn": 1}, SESSION
+        )
+    resumed = request(fs_key=key_text(key), resume_claude_session_id=RESUME)
+    resumed.pop("initial_prompt")
+    manager.create(resumed)
+    assert (base / journalseal.KEY_FILE).read_bytes() == journal_key  # written anew
+    manager.stop(SESSION)
+    context.journal.ack(context.journal.head)
+    assert manager.purge(SESSION) is None
+    assert manager.sealer.key(SESSION) is None
+
+
+def test_a_resume_whose_journal_key_cannot_be_written_fails(
+    manager: sessions.SessionManager, kernel: FakeKernel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = key_text(secrets.token_bytes(64))
+    manager.create(request(fs_key=key))
+    manager.start(SESSION)
+    manager.stop(SESSION, "suspended")
+
+    def full(base: str, key: bytes) -> None:
+        raise OSError(errno.ENOSPC, "no space")
+
+    monkeypatch.setattr(journalseal, "write_key", full)
+    manager.sealer.forget(SESSION)
+    (Path(manager.paths.session_dir(SESSION)) / journalseal.KEY_FILE).unlink()
+    resumed = request(fs_key=key, resume_claude_session_id=RESUME)
+    resumed.pop("initial_prompt")
+    with pytest.raises(sessions.SessionError, match="sandbox_failed"):
+        manager.create(resumed)
 
 
 def test_a_resume_without_a_key_keeps_the_identifier_and_a_start_without_one_encrypts_nothing(

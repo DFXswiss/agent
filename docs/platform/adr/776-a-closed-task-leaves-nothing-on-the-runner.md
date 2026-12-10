@@ -258,7 +258,8 @@ its directory went, and the cached chunk left in place, open with no key after t
   `conflicts` - the blob SHAs of both sides and the lines that look like conflict markers in the file versions of
   both sides) and the paths the branch keeper's merge found in conflict (`branch_keeper.conflicts`): paths, SHAs and
   lines of the repository's files as GitHub serves them, never a session's transcript or another operation's result
-  or answer. The guest journal (SQLite) zeroes them instead (`secure_delete`, the WAL emptied after a purge).
+  or answer. The guest journal (SQLite) zeroes them as well (`secure_delete`, the WAL emptied after a purge), and
+  holds a session's content only sealed under a key of its task (the bullet of the guest session folders below).
 - The 32 bytes of a destroyed task key on a copy-on-write file system (APFS): the overwrite may go to new blocks, so
   the old bytes can remain in the disk's free space until reused - random bytes, not the results. The disk's own
   encryption (FileVault) covers them.
@@ -293,9 +294,27 @@ its directory went, and the cached chunk left in place, open with no key after t
   directories and the platform helpers' files of the task (`/var/lib/workvm`: the jobs with their output and the
   screenshots of `workvm-browse`; `/var/lib/workvm-browser`: the platform browser's profile, uploads, downloads and
   screenshots) lie on it. So the destroyed task key ends both: the blocks of a purged folder in the VM disk's free
-  space and of a deleted VM's disk in the host's free space are ciphertext no key opens. What stays outside: the
-  guest's metadata of a session (IDs, digests, the fact lines of its harness, a pending notice) in its meta directory
-  and its journal rows, which the purge zeroes (§2 step 2); and on a work VM what the task installs or writes outside
+  space and of a deleted VM's disk in the host's free space are ciphertext no key opens. The guest journal of the VM
+  (one SQLite file of every session, outside the folders) holds what a session's records carry - output, tool calls,
+  hook events, requests, the answers of its operations - so its content is sealed too (`agent_guest.journalseal`): the
+  body of every record of a session with a folder key, `pending.request`, `pending.answer` and the sender line
+  `prompt_registry.speaker` under the session's journal key, HKDF-SHA256 of its folder key, and the prompt digest
+  `prompt_registry.sha256` keyed with it. The guest keeps that key in the session's encrypted base (`journal.key`,
+  root's, 0400): readable while the kernel holds the folder key, across restarts of the control process, gone with
+  the purge. The cipher uses the standard library only, as every guest module (the kernel's AEAD socket `algif_aead`
+  is disabled in the Ubuntu image): a SHAKE256 keystream under the key and a random nonce, the construction of KMAC
+  (NIST SP 800-185), with HMAC-SHA256 over the session, the record's kind or column, the nonce and the ciphertext,
+  checked before anything is decrypted. Only the runner opens a sealed record (`agent_runner.sessions.sealed`, from
+  the task's key, before the record's handler); one that does not open is skipped like an invalid record. A session
+  whose folder is encrypted but locked (a VM restarted before the session's resume) writes only its state and error
+  records, codes and times in clear - its agent cannot read its folder, so it has no content - and anything else is
+  refused (`folder_locked`). So the rows the purge zeroes, the pages SQLite freed before, the WAL frames before a
+  checkpoint and their blocks in the VM disk's free space hold of a session's content only ciphertext the destroyed
+  task key opened. What stays outside: the guest's metadata of a session (IDs, digests, the fact lines of its harness,
+  a pending notice) in its meta directory, and of its journal rows the sequence numbers, times, kinds, session and
+  prompt IDs, the state of a pending call, the draft pull-request state of its task (repository names, pull request
+  numbers) and the records written before this change or for a session without a folder key, which the purge zeroes
+  (§2 step 2); and on a work VM what the task installs or writes outside
   those directories (`/usr`, `/etc`, `/opt`, package caches, other services' data under `/var/lib`). A guest of an older
   golden gets no key and keeps its folders as before (its guest version names it); a VM of an older work image keeps
   its files as before and is logged once (`volume_unsupported`); the new golden (ext4 `encrypt` feature) and work image

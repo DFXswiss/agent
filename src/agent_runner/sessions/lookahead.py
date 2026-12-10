@@ -38,7 +38,7 @@ from typing import Any
 
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.guestlink.client import JOURNAL_WAIT_MAX_S, JournalRecord
-from agent_runner.sessions import records
+from agent_runner.sessions import records, sealed
 from agent_runner.sessions.readwatch import watch_for
 
 FAST_KINDS = frozenset({"operation.request", "platform.query", "workvm.call", "hub.relay"})
@@ -133,7 +133,7 @@ class Lookahead:
                 if session is None or session.vm_id != journal.vm.id:
                     return  # the loop logs it
                 watch_for(env).picked(env, session, kind=record.kind, ts=record.ts)
-                await handler(journal, conn, record)
+                await handler(journal, conn, await sealed.opened(conn, record, session))
         except (ValueError, CryptoError):
             self.taken.discard(record.seq)  # the loop skips it with its fact line
         except Exception as exc:

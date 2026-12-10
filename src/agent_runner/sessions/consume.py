@@ -11,8 +11,10 @@ before a commit re-reads from the cursor of the last committed part, and a crash
 once). Records of a kind without a handler only move the cursor. The outbox items of a part are written at the end
 of its transaction (`sync.outbox.deferred`, HOT-40): the part never holds the outbox lock while its handlers run.
 
-A handler that refuses a record (`JournalRecordInvalid`, a `ValueError`/`CryptoError` of the outbox checks) rolls
-back its savepoint and the outbox items it collected; the record is skipped with a fact line. Any other error (store)
+A record whose body the guest sealed (ADR-776 section 4) is opened first (`sessions.sealed.opened`); one that does not
+open is refused like an invalid one. A handler that refuses a record (`JournalRecordInvalid`, a
+`ValueError`/`CryptoError` of the outbox checks) rolls back its savepoint and the outbox items it collected; the
+record is skipped with a fact line. Any other error (store)
 rolls the part back and ends the run (the caller restarts it from the stored cursor). A guest whose journal head fell
 below the cursor (its journal was replaced) is read again from the start (`runner.journal rewound`); its records are
 new records of the new journal.
@@ -43,7 +45,7 @@ from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.guestlink.errors import GuestProtocolError
 from agent_runner.guestlink.reader import JournalReader, JournalRewound
-from agent_runner.sessions import records
+from agent_runner.sessions import records, sealed
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.extensions import StateObserver
 from agent_runner.sessions.lookahead import FAST_KINDS, Lookahead
@@ -139,7 +141,8 @@ class VmJournal:
                 kept = outbox.mark(conn)
                 try:
                     async with conn.transaction():
-                        await handler(self, conn, record)
+                        # a sealed body is opened first (ADR-776 section 4)
+                        await handler(self, conn, await sealed.opened(conn, record))
                     self.handled += 1
                 except (ValueError, CryptoError) as exc:
                     outbox.forget(conn, kept)  # the record's outbox items go with its savepoint

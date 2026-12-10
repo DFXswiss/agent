@@ -1,0 +1,14 @@
+{
+  "records": [
+    {
+      "seq": 7,
+      "ts": "2026-12-10T10:00:00.000Z",
+      "session_id": "01890a5d-ac96-7d39-9e0a-5f3c3c1b2a10",
+      "kind": "session.output",
+      "body": {
+        "sealed": "v1.aHpyQzc9fNtX7eR_SfDXDRfT7DlzjAK7XJgmHQ84qGQYTjFZ9EUph7R9gx3iD3Zhloswi7aK7MvKxX7rGMeqi50"
+      }
+    }
+  ],
+  "head": 7
+}

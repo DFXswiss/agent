@@ -132,7 +132,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
-from agent_guest import contexts, fscrypt, harness, profiles, registry, skills, tmux, toolsready
+from agent_guest import contexts, fscrypt, harness, journalseal, profiles, registry, skills, tmux, toolsready
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.driver import AgentDriver, ClaudeCodeDriver, DriverError, Launch
@@ -448,6 +448,10 @@ class SessionManager:
     tmux_check: float = TMUX_CHECK_SECONDS
     disk: Callable[[str], tuple[int, int]] = field(default=disk_space)
     """Free and total bytes of the file system holding a path (``disk_space``; tests replace it)."""
+    encrypted: Callable[[str], bool] = field(default=fscrypt.encrypted)
+    """Whether a session directory has an fscrypt policy (``fscrypt.encrypted``; tests replace it)."""
+    sealer: journalseal.Sealer = field(init=False)
+    """The sessions' journal keys (``journalseal``, ADR-776 section 4), installed on the journal by ``install``."""
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False)
     _saved: dict[str, float] = field(default_factory=dict, init=False)
     """When the host got the final state of an ended session (``saved``), also when the meta file could not take it."""
@@ -464,6 +468,9 @@ class SessionManager:
     _running: dict[str, _Running] = field(default_factory=dict, init=False)
     _stopping: set[str] = field(default_factory=set, init=False)
     _deferred: dict[str, tuple[str, str]] = field(default_factory=dict, init=False)
+
+    def __post_init__(self) -> None:
+        self.sealer = journalseal.Sealer(self.paths.session_dir, self.encrypted)
 
     # -- creation ---------------------------------------------------------------------------------------------
 
@@ -606,9 +613,9 @@ class SessionManager:
             os.makedirs(self.paths.sessions_root, mode=0o755, exist_ok=True)
             # The base stays root's (0711): a session cannot replace work/ or home/ by links that root code follows.
             os.mkdir(base, BASE_MODE)
-            undo.append(lambda: fscrypt.drop(self.paths.sessions_root, base))  # its folder key goes too
+            undo.append(partial(self._drop_folder, session_id, base))
             os.chmod(base, BASE_MODE)
-            folder_key = self._encrypt(base, data)
+            folder_key = self._encrypt(session_id, base, data)
             for sub in ("work", "home", "home/.claude"):
                 os.mkdir(f"{base}/{sub}", 0o700)
             seeded = f"{base}/home/.claude/.claude.json"
@@ -701,6 +708,12 @@ class SessionManager:
         staged: contexts.Staged | None,
     ) -> None:
         folder_key = self._unlock(data) or self._meta(existing.id).get("folder_key")
+        if data.get("fs_key") is not None:
+            try:
+                # the journal key again (its file opens again with the folder key; a lost one is written anew)
+                self.sealer.put(existing.id, fscrypt.decode_key(data["fs_key"]))
+            except OSError:
+                raise SessionError("sandbox_failed") from None
         resume = data.get("resume_claude_session_id") or existing.claude_session_id
         if staged is not None:
             resume = data["restore"]["claude_session_id"]
@@ -1459,23 +1472,31 @@ class SessionManager:
             self._stopped.pop(session.id, None)
         return True
 
-    def _encrypt(self, base: str, data: Mapping[str, Any]) -> str | None:
+    def _drop_folder(self, session_id: str, base: str) -> None:
+        """The undo of a new session's folder: the folder with its folder key, and the journal key it held."""
+        fscrypt.drop(self.paths.sessions_root, base)
+        self.sealer.forget(session_id)
+
+    def _encrypt(self, session_id: str, base: str, data: Mapping[str, Any]) -> str | None:
         """Encrypt the new, empty session directory with the folder key of the request (`fs_key`, ADR-776 section 4):
-        the key into the file system's keyring, the policy on the directory; the key's identifier (hex), None without
-        a key. A refusal of the kernel is `sandbox_failed` (the session's files are never written unencrypted when the
-        runner sent a key)."""
+        the key into the file system's keyring, the policy on the directory, then the session's journal key into it
+        (`journalseal`: its records are sealed from now on); the key's identifier (hex), None without a key. A refusal
+        of the kernel is `sandbox_failed` (the session's files are never written unencrypted when the runner sent a
+        key); a journal key that cannot be written is an `OSError` (the caller's undo removes the directory)."""
         text = data.get("fs_key")
         if text is None:
             return None
         identifier = None
         try:
-            identifier = fscrypt.add_key(self.paths.sessions_root, fscrypt.decode_key(text))
+            key = fscrypt.decode_key(text)
+            identifier = fscrypt.add_key(self.paths.sessions_root, key)
             fscrypt.set_policy(base, identifier)
         except (ValueError, fscrypt.FscryptError):
             if identifier is not None:  # the base has no policy yet: its undo cannot find the key
                 with contextlib.suppress(fscrypt.FscryptError):
                     fscrypt.remove_key(self.paths.sessions_root, identifier)
             raise SessionError("sandbox_failed") from None
+        self.sealer.put(session_id, key)
         return identifier.hex()
 
     def _unlock(self, data: Mapping[str, Any]) -> str | None:
@@ -1493,6 +1514,7 @@ class SessionManager:
         """Remove the folder key of the session from the file system's keyring (its plaintext leaves the caches); True
         when it is gone or the session has none, False when the kernel refused or removed it only in part (files still
         in use: the next run asks again)."""
+        self.sealer.forget(session_id)  # its journal key goes with the folder key (the file is unreadable after)
         found = self._meta(session_id).get("folder_key")
         if not isinstance(found, str):
             return True
@@ -1707,8 +1729,10 @@ _manager_lock = threading.Lock()
 
 
 def install(context: ControlContext, created: SessionManager) -> SessionManager:
-    """Attach ``created`` to ``context`` (tests and ``manager``); it closes with the control process."""
+    """Attach ``created`` to ``context`` (tests and ``manager``); it closes with the control process. The journal's
+    keys of the sessions (``journalseal``) follow its session paths."""
     vars(context)[_MANAGER] = created
+    context.journal.sealer = created.sealer
     context.on_close(created.close)
     return created
 

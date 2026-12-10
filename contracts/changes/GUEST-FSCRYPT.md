@@ -19,6 +19,11 @@ the task wipe of ADR-776, which destroys the task key, leaves only ciphertext of
 - `guest/session-control.request.json` (`purge`, ADR-776): `503 unavailable` has the new `detail.cause` `key_left`
   while the kernel keeps the folder key of the session's directory or staging (files still in use); the runner asks
   again as for `journal_unacked` and `user_left`.
+- `GET /v1/journal` (`guest/journal/record.json`): the `body` of a record of a session that got `fs_key` may be the
+  new `body_sealed` `{"sealed": "v1.<base64url>"}`: the guest keeps the session's journal content sealed under a key
+  derived from the folder key (`agent_guest.journalseal`; HKDF-SHA256, a keyed SHAKE256 stream with HMAC-SHA256),
+  and only the runner opens it (`agent_runner.sessions.sealed`). `seq`, `ts`, `session_id` and `kind` stay as they
+  are. Records of a session without a key and VM-level records are unchanged.
 - Guest change file: `src/agent_guest/contract_changes/GUEST-FSCRYPT.json`.
 - Fixtures: `guest/sessions-create.request/valid/folder-key.json`,
-  `guest/sessions-create.request/invalid/folder-key-short.json`.
+  `guest/sessions-create.request/invalid/folder-key-short.json`, `guest/journal.response/valid/sealed.json`.
