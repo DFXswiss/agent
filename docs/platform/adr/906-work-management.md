@@ -57,6 +57,13 @@ The rules every section keeps:
   scan over sealed values is the bounded scan with its count of searched tasks.
 - **Parity** ([E-04](../KONZEPT.md#e-04), [E-26](../KONZEPT.md#e-26)): every function has a command of `agent-platform`
   and so reaches the MCP `run`.
+- **What this design fixes and what a package settles** (work-management-work-packages.md, rule 16): fixed here
+  are the data model, the routes with their request and answer fields, the rights, the audit actions, the event
+  kinds, the error codes and the values of `detail.reason`, the bounds, the pages and their routes, the commands
+  and their options, the package boundaries and dependencies. Presentation detail that only one package builds –
+  the names of the history entries for its new audit details, the fields its commands lift a refusal's `detail`
+  into, the exact names of further audit detail properties, the wording of the catalogs – is settled by that
+  package in its own pull request, which writes the result into this ADR.
 
 Terms: a **topic** is what Jira calls a project (the user interface term is decision D-906-1). **"Dashboard" names
 one thing** (C10): the new page of gadgets (section 7). The page of all tasks, `/o/:org/tasks`, which ADR-108 calls
@@ -313,7 +320,9 @@ resolution.
    /v1/orgs/{org}/resolutions` (org member) and edited with `PUT …/resolutions/{resolution}` (`position`; a
    client-chosen UUIDv7) and `POST …/archive`, `…/unarchive` (org admin); at most 20 live. Every workflow offers
    all of them, and the built-in resolution "Done" always exists and is `resolution_id` NULL – in every workflow,
-   so NULL on a completed task has one meaning everywhere. Entering a `completed` status sets `resolution_id` to
+   so NULL on a completed task has one meaning everywhere; **NULL is "Done" only while the task is completed** –
+   on a task that is not completed NULL means that it has no resolution, and every reader (the row, the
+   history, a query, a report) shows it so. Entering a `completed` status sets `resolution_id` to
    the one the request names (a live resolution, else `400 request_invalid` `/resolution_id`), else NULL; leaving
    `completed` clears it (the route does, and the trigger of item 4 does for every other writer); a
    `resolution_id` for a task that is not completed is `400`. **A resolution is no property of a workflow, so no
@@ -335,8 +344,9 @@ resolution.
    (`src/agent_platform/hub.py`, `refused`; `PlatformError.to_json` of `errors.py`): `{"ok": false, "error":
    "hub_refused", "hub_error": <the hub's code>, "status": …, "next": …}`; the refusal's `detail` is kept on the
    error and never printed, and a command that needs a part of it lifts that part into a named field, as
-   `tickets.py:552` and `tasklinks.py:120` do – which command lifts what for the refusals of this design is the
-   table "Refusals a command opens" of agent-parity.md, "Work management (planned)". The three new codes are
+   `tickets.py:552` and `tasklinks.py:120` do – the refusals of this design whose `detail` a user needs are the
+   list "Refusals a command opens" of agent-parity.md, "Work management (planned)"; which command lifts a part
+   into which field is settled by the owning package (package rule 16). The three new codes are
    added to the tool's closed list `HUB_ERROR_CODES` (`src/agent_runner/sync/codes.py`) by the package of each
    (WM-02, WM-03). **An older agent tool** has none of this: a verified refusal with a code outside its closed
    list is to it an answer it cannot use (`src/agent_runner/sync/http.py`), printed as `hub_refused` with
@@ -641,11 +651,11 @@ key such as `SEC-012` exists only as a unique text field of a topic, checked by 
    as `task import` has one) and, when told to apply, calls
    the route and then writes the prefix (`topic.work`). **A partial read:** values in workgroups the caller does not read are
    invisible to the tool, so those tasks are not among the items and get the numbers after the adopted ones; the
-   dry run's object carries that as a named field, `unread_get_new_numbers: true` (the tool cannot count tasks
-   it does not read), beside `items` (the task IDs and numbers it would adopt), and a key list is
+   dry run's object **always** carries that notice – the tool cannot count tasks it does not read, so the notice
+   does not depend on whether there are any – beside what it would adopt, and a key list is
    therefore adopted by a person who reads every workgroup that uses the topic (the advice of ADR-455 §2). A value
-   that does not parse, or a number two tasks hold, ends the dry run with an error of the tool whose fields name
-   the rows (`unparsed`, `duplicates`). Afterwards the field can
+   that does not parse, or a number two tasks hold, ends the dry run with an error of the tool that names the
+   rows. (The names of these fields are WM-03's to settle, package rule 16.) Afterwards the field can
    be archived; nothing is removed. A topic whose keys were started but whose prefix is not written yet shows
    `#<number>` until it is.
 9. **What follows a task's topic holds for every writer.** A statement that changes `task.topic_id` may come from
@@ -912,7 +922,7 @@ refuse:* a second, hidden workflow rule per board.
    the code `subtask_sprint`, the run's other actions apply and the run is `done`, not `failed` (so it does not
    count towards the 20 failures of section 8 item 8). An epic is in no sprint: a `sprint_id` for an epic is `400
    request_invalid` (`/sprint_id`) with its own sentence in the web client, "An epic is in no sprint" – not the
-   sub-task's; the agent tool reports both as the hub's refusal with the lifted field `pointers`
+   sub-task's; the agent tool reports both as the hub's refusal with the refused field's pointer lifted
    (agent-parity.md, "Refusals a command opens") –, and the same action of a rule on an epic is `skipped` with `epic_sprint`. A task moved to another topic leaves its sprint (section 1 item 14); the trigger `task_sprint_topic` keeps that for every writer (section 2 item 9).
 3. **Start and complete.** `POST …/sprints/{sprint}/start` `{start_date, end_date}` (org member; `409 conflict` while
    the board has an active sprint, `400` for an `end_date` before `start_date`) changes no task. A sprint may be
@@ -1388,7 +1398,7 @@ a sealed profile needs no table.
    `subagent`), and a rule acts on behalf of its author exactly as they do –; to the `actor_kind` enums of
    `contracts/api/org-audit.response.json`, `contracts/api/me-audit.response.json` and of `list_audit` in
    `contracts/mcp/objects.json`; to the CHECK of `hub.audit.actor_kind`; and to the web client's word for an
-   actor ("rule {name}") and the agent tool's entry for one (below). `contracts/common.json` holds no actor kinds. The agent tool keeps two copies of the
+   actor and the agent tool's entry for one (below). `contracts/common.json` holds no actor kinds. The agent tool keeps two copies of the
    agent kinds, `AGENT_ACTORS` in `src/agent_platform/inbox.py` and in `src/agent_platform/taskhistory.py` (whose
    `person` of a row is `on_behalf_of` for those kinds), and the web client names an actor by the catalog key
    `audit.actor.<kind>` (`web/src/ui/screens/audit/AuditView.tsx`) and knows the agent kinds in two more places,
@@ -1396,65 +1406,32 @@ a sealed profile needs no table.
    `who` of `web/src/ui/task-tabs/history/HistoryTab.tsx` (line 149). **A rule is no agent in any of them:**
    - the agent tool (WM-14): the output of the tool and the entry of `task history` are what
      `src/agent_platform/guide.md` ("Output"), `src/agent_platform/taskhistory.py` and ADR-455 §1 define; this
-     design changes neither and adds to the entry only what follows. For an agent's row `audit_actor` of
-     `taskhistory.py` (lines 134–142) answers `actor_id` = the row's `actor_id`, `actor` = the name of the person
-     of `on_behalf_of`, and `by_agent` true. **A rule's row keeps exactly that shape for its author:** `actor_id`
-     is the row's `actor_id` (the rule's ID), `actor_kind` is `automation`, `actor` is the name of the person of
-     `on_behalf_of` – the rule's author, by the same `name_of` –, so "`actor` is the name of the person" of
-     ADR-455 §1 holds unchanged; `by_agent` is false, because the kind gets a branch of its own and is **not**
-     added to the tuple `AGENT_ACTORS`, which also sets `by_agent` (line 141). The entry of such a row, and of no
-     other, gains two keys: **`rule`** – a string, the rule's name from `automation.profile`, or null where the
-     caller cannot open it – and **`rule_run`** – a string, the run's ID from the row's detail `rule_run`. The
-     author's ID is not in the entry, as an agent's person's is not today. The status note of ADR-455 records
-     the two keys. `inbox.py` lists what agents did for a person and stays as it is. WM-14 tests these keys for
-     the `task.*` rows of a rule;
+     design changes neither. For an agent's row `audit_actor` of `taskhistory.py` (lines 134–142) answers
+     `actor` = the name of the person of `on_behalf_of`, and `by_agent` true. **Decided here:** a rule's row
+     keeps that shape for its author – `actor` is the name of the person of `on_behalf_of`, the rule's author,
+     so "`actor` is the name of the person" of ADR-455 §1 holds unchanged –; `by_agent` is false, because the
+     kind gets a branch of its own and is **not** added to the tuple `AGENT_ACTORS`, which also sets `by_agent`
+     (line 141); and the entry of such a row identifies the rule and the run. The names of the keys that do so
+     are WM-14's to settle in its pull request, which also amends the status note of ADR-455 (package rule 16).
+     `inbox.py` lists what agents did for a person and stays as it is;
    - the web client (WM-15): the catalog key `audit.actor.automation`, and a branch of its own for the kind in
-     `history.ts` and `HistoryTab.tsx` (the author named, the mark "by rule {name}", not "by agent"), without
-     adding the kind to `AGENT_KINDS`. WM-15 tests the History tab with the `task.*` rows of a rule
-     (`task.fields`, `task.close` with `by: "rule"`, `task.watch`, `task.offer`, `task.offer_answer`) and the
-     actor's word on the audit page;
-   - WM-25 builds and checks the history entries of the actions of its own dependencies only and needs neither
-     package.
+     `history.ts` and `HistoryTab.tsx` (the author named, the entry marked as a rule's and not as an agent's),
+     without adding the kind to `AGENT_KINDS`.
 
-   **What "in words" covers – the web client only, and there exactly what the base presents in words.** The
-   audit page names the *actor* in words (`audit.actor.<kind>`) and shows the *action* as its code
-   (`<code>{row.action}</code>` in `Row` of `web/src/ui/screens/audit/AuditView.tsx`, lines 379–380); this design
-   leaves that page as it is, so a new action shows there as its code like every existing one, and only the new
-   actor kind needs its word. The History tab reads the task's own actions only (`action=task`,
-   `web/src/core/tasks/history.ts`), so the configuration actions of this ADR (`workflow.*`, `resolution.*`,
-   `topic.*`, `issue_type.*`, `board.*`, `sprint.*`, `automation.*`) never appear there; what must be in words
-   there are the `task.*` actions and their fields. **The agent tool has no words to check;** its check is of the entries of `task history` (which also reads
-   `action=task`). **Each new field appears as an entry by the existing rules of `taskhistory.py`** (`PLAIN`,
-   `plain()`, `customfields.display`): the entry's `field` is a short name, an ID is answered by the name the
-   caller can open, as `topic_id` is today (the ID itself where no name is readable), a code stays a code, and
-   a date or a number is answered as it is:
-
-   | Detail key of the audit row | Entry `field` | `old` / `new` | The field's package |
-   |---|---|---|---|
-   | `status_id` | `workflow_status` | the status's name (`workflow.profile`) | WM-02 |
-   | `resolution_id` | `resolution` | the resolution's name (`resolution.profile`); null is the built-in "Done" | WM-02 |
-   | `issue_type` | `type` | the code | WM-03 |
-   | `type_id` | `own_type` | the type's name (`type.profile`) | WM-03 |
-   | `parent_id` | `parent` | the parent's key where it has one, else its title | WM-03 |
-   | `color` | `color` | the code | WM-03 |
-   | `sprint_id` | `sprint` | the sprint's name (`sprint.profile`, else its default name) | WM-07 |
-   | `points` | `points` | the number | WM-07 |
-   | `start_date`, `due_date` | `start`, `due` | the date | WM-09 |
-   | `estimate_seconds`, `remaining_seconds` | `estimate`, `remaining` | the seconds | WM-16b |
-   | the row `task.rank` | `rank` | the rank before and after | WM-05 |
-   | the row `task.key` | `key` | the key ended and the key given, composed as the tool composes a key | WM-03 |
-   | the rows `task.watch`, `task.unwatch` | `watcher` | the person's name, as `assignee_id` is answered | WM-16a |
-   | the row `task.mention` | `mention` | the person's name | WM-16a |
-   | the rows `task.worklog`, `task.worklog_void` | `worklog` | the logged seconds; with them `remaining` when the row changed it | WM-16b |
-   | the rows `task.offer`, `task.offer_answer` | `offer` | `offered`; the answer's code | WM-14 |
-
-   The existing entries stay as they are: `task`, `status` (the category code), `urgency`, `person`, `topic`,
-   `state`, `link` and the entries from the signed events. WM-25 builds the entries of every row but the last (in the web's History tab and in `task history`),
-   as the owner table of the package list says, and WM-14 the last. So the checks are: the actor in words on the audit page,
-   the new kind included, and the `task.*` actions of a rule and their fields in words in the History tab
-   (WM-15); the entries of `task history` for the rows of a rule (WM-14); the History tab's words and the
-   entries of `task history` for the `task.*` actions of the other packages (WM-25); and the acceptance (WM-26)
-   repeats them over every `task.*` action and every actor kind once all packages are merged.
+   **What the readers show, and who builds and tests it.** The audit page names the *actor* in words
+   (`audit.actor.<kind>`) and shows the *action* as its code (`<code>{row.action}</code>` in `Row` of
+   `web/src/ui/screens/audit/AuditView.tsx`, lines 379–380); this design leaves that page as it is, so only the
+   new actor kind needs its word there. The History tab and `task history` read the task's own actions only
+   (`action=task`: `web/src/core/tasks/history.ts`, `src/agent_platform/taskhistory.py`), and on the base they
+   show `task.create`, `task.fields`, `task.close`, `task.link` and `task.unlink`; the configuration actions of
+   this ADR never appear there. How a new audit detail or a new `task.*` action appears as an entry – in the
+   History tab in words, in `task history` by the existing rules of its module – is presentation that its
+   owning package settles (package rule 16). The boundaries fixed here: WM-14 (tool) and WM-15 (web) build and
+   test the rows of a rule for the kinds of row the readers show when each merges – `task.fields`, `task.close`,
+   and WM-14's own `task.offer` and `task.offer_answer` –; the entries of the other new `task.*` actions and
+   fields are WM-25's; a rule's row of a kind another package's entry shows (a rule's `task.watch`) is built and
+   tested by whichever of the two packages merges later; and the acceptance (WM-26) checks the whole once all
+   packages are merged.
 
    **Every audit row a rule can cause – the complete list.** A rule's action runs through the function of the
    fields route (`agent_hub.tasks.fields.update`) and the watch and offer functions, so it writes what those
@@ -1502,7 +1479,7 @@ a sealed profile needs no table.
    the caller reads, and the runs without a task; a run on a task the caller does not read is neither listed nor
    counted (Context, rule 3) – an admin who needs every run of a rule reads the workgroups concerned. `GET
    /v1/tasks/{task}/automation-runs` (`task:read`) pages the runs of one task; the task history shows a change of a
-   rule as "by rule <name>".
+   rule as a rule's, with the rule named (item 6).
 8. **Loop protection.** An event caused by a run carries that run and `depth + 1`; at depth 6 the run is
    `loop_stopped`. A rule does not run on a task again within one chain of causes. **The throttle counts
    triggering events, not runs:** at most 100 events per rule and 1 000 per organization in an hour start runs; an
@@ -1852,7 +1829,7 @@ no burndown by time.
     hub's refusal in the words of the error catalog); a task the person may not write is refused by the hub like
     every single edit, and so is a sprint for a sub-task or an epic (`400` at `/sprint_id`; the web client tells the two
     by the task's level: "A sub-task follows its parent's sprint" and "An epic is in no sprint"; `task bulk`
-    answers that task's entry of its `results` with the hub's code and the lifted `pointers`, agent-parity.md,
+    answers the hub's code and the refused field's pointer in that task's result, agent-parity.md,
     "Refusals a command opens"; section 4 item 2) – that task's result, while the other tasks are changed.
 11. **Calm pages** ([E-70](../KONZEPT.md#e-70), C1–C14). A board, a backlog and a timeline are work surfaces, and
     they are calm pages all the same; no route is added to `web/e2e/volume/calm-allow.ts`.
@@ -2026,8 +2003,16 @@ sub-directories, which that guard does not read: `contracts/vectors/environment/
   (WM-14, also in `task.close.json`, `task.watch.json` and `task.offer.json`) and the value `rule` of `by` in
   the existing `task.close.json` (WM-14). The details of the other actions are contracts of
   their own, each added whole by its package: `task.rank` (the rank before and after), `task.key`, `task.watch`
-  and `task.unwatch` (`source`), `task.mention`, `task.worklog` and `task.worklog_void` (`remaining_before`,
-  `remaining_after`), `task.offer` and `task.offer_answer`, `topic.keys_start` (`adopted`).
+  and `task.unwatch` (`source` and `user_id`, the watcher – the row's actor is whoever caused the row, so the
+  watcher must be in the detail; WM-16a), `task.mention` (the mentioned `user_id`, one row per person; WM-16a),
+  `task.worklog` and `task.worklog_void` (`log_id`, `seconds`, `remaining_before`, `remaining_after`; WM-16b),
+  `task.offer` and `task.offer_answer`, `topic.keys_start` (`adopted`), `automation.disable` (`reason` with the
+  values `status_gone` and `failing`; WM-14). **Every property of an audit detail is a scalar** – a string, a
+  number, a boolean or null –, never a list or an object: the readers of the base drop a row whose detail holds
+  anything else (`audit_row` of `src/agent_platform/inbox.py`, line 236, and the web's `isAuditRow`). So
+  `task.rank` has two scalar properties, `task.key` the topic and the number, `task.mention` one row per
+  mentioned person, and `task.offer` and `task.offer_answer` the offer's ID and the answer's code. Further
+  property names are the owning package's (package rule 16).
 - **Web:** a route of the feature carries the handle `WORK_ROUTE` and shows the not-found page while the switch
   is off; a navigation entry of the feature is a `NavEntry` with `hidden` computed from the switch.
 - **The agent tool reads the switch like the web client.** `GET /v1/config` is a route of the class `anon`, which
@@ -2096,7 +2081,7 @@ is named with its function or route, which is what a later reader looks for:
 | the audit chain's actor kinds | `src/agent_hub/audit/chain.py:54` (`ACTOR_KINDS`), `:56` (`AGENT_ACTORS`), `:193` (in `def validate_row`, line 185: the check that admits `on_behalf_of` only for the kinds of `AGENT_ACTORS`) | the actor kind `automation` of a rule's audit rows, acting on behalf of its author, is one more entry of the two sets; no second way to record an actor |
 | the closed audit detail contracts | `contracts/audit/` (`task.fields.json`, `task.create.json`, `task.close.json`) with their generated form `src/agent_hub/audit/detail_schemas.py` | every new detail property is added to these contracts (section 11) |
 | the audit page's word for an actor | `web/src/ui/screens/audit/AuditView.tsx:361` (in `function Row`, line 355: the catalog key `audit.actor.<kind>`) | the word for a rule is the new key `audit.actor.automation`; the row is not drawn a second way |
-| the agent tool's history of a task | `src/agent_platform/taskhistory.py:56` (the tuple `AGENT_ACTORS`, read in the method `audit_actor`, line 134: the person of a row is its `on_behalf_of` for these kinds) | the entry of a rule's row keeps the shape an agent's row has: `actor` is the name of the person of `on_behalf_of`, here the rule's author; a branch of its own keeps `by_agent` false and adds the keys `rule` and `rule_run` (section 8 item 6) |
+| the agent tool's history of a task | `src/agent_platform/taskhistory.py:56` (the tuple `AGENT_ACTORS`, read in the method `audit_actor`, line 134: the person of a row is its `on_behalf_of` for these kinds) | the entry of a rule's row keeps the shape an agent's row has: `actor` is the name of the person of `on_behalf_of`, here the rule's author; a branch of its own keeps `by_agent` false and identifies the rule and the run (section 8 item 6) |
 | the environment rule | `src/agent_runner/github/approval_policy.py:285` (`def environment_of`; its docstring ends at line 288) | its twin in the hub, one vector list |
 | the extension points of the first package (WM-01, pull request #914; not on `develop` at the commit named above, so named without lines) | the route declaration `feature=`, the `TaskField` registry (`<area>/task_fields.py`), `agent_hub/tasks/reader.py` (`task_reader`), the web route handle `WORK_ROUTE` and `NavEntry.hidden`, `agent_platform/work.py` (`work_management_off`) | every later package declares its routes, fields, reader parts, web routes and navigation entries through them and adds no second mechanism (section 11, "The extension points as built by WM-01") |
 | the task row of a list and the card of the situation board | `web/src/ui/screens/tasks/TaskItem.tsx:301` (`TaskItem`), `:323` (`BoardCard`), `:355` (`TaskBoardCard`) | the row of the backlog, the timeline and every full list is `TaskItem`, the card of the status board is `TaskBoardCard`, each extended by the parts a ticket shows (key, type icon, priority, avatar, labels, epic badge, points, lozenge, progress); no second row and no second card |

@@ -1921,7 +1921,7 @@ detail column:** WM-08 the column with the status button, assignee, reporter, ty
 epic or parent and the blocks "Model", "Details" and "Consumption"; WM-21 sprint and points; WM-22 start and due
 date; WM-17 time tracking and watchers with their two sub-pages. **No activity on this tab:** the tab
 "History" (§5.2d) stays the one place of the task's changes; WM-25 adds the entries of the new fields, WM-15 the
-runs of rules on the task and the mark "by rule {name}" on a change a rule made – also on the existing entry of a
+runs of rules on the task and the mark of the rule on a change a rule made – also on the existing entry of a
 close when a rule completed the task, which closes it and stops its agent as completing by hand does (the word of
 the actor kind is the catalog key `audit.actor.automation`, WM-15); the Details tab links to it.
 Changing the project of a task asks, where the target project uses another workflow, for

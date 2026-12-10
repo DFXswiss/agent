@@ -4,11 +4,11 @@ Status: Accepted (2026-12-02); extended by [ADR-906](906-work-management.md) (20
 per topic with a hub counter beside the unique text field of §2, which a topic can adopt once (ADR-906 §2 item 8); the
 `blocks` link of §4 becomes the dependency of the timeline; the board of §5 keeps its mode `board` and gets the label
 "Situations"; saved filters with a query stand beside the saved views of §6, whose kind `view.profile` is unchanged;
-`task import` of §7 gains columns; the history of §1 gains entries for the new fields, each by the rules of that
-section, and the entry of `task history` – `{at, actor_id, actor_kind, actor, by_agent, field, field_id, old, new,
-source}`, unchanged for every existing row – gains two keys that are present only on an entry of a row a rule
-wrote (`actor_kind` `automation`): `rule` (the rule's name, or null where the caller cannot open it) and `rule_run`
-(the run's ID); `actor` stays the name of the person, for such a row the rule's author (ADR-906 §8 item 6)
+`task import` of §7 gains columns; the history of §1 gains entries for the new fields and actions, each by the rules of that
+section; the entry of `task history` – `{at, actor_id, actor_kind, actor, by_agent, field, field_id, old, new,
+source}` – is unchanged for every existing row, and for a row a rule wrote (`actor_kind` `automation`) `actor`
+stays the name of the person, the rule's author, `by_agent` is false and the entry also identifies the rule and
+its run, by keys the package that builds them names here when it does (ADR-906 §8 item 6)
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [A22](../KONZEPT.md#a-22), [E-04](../KONZEPT.md#e-04), [E-26](../KONZEPT.md#e-26), [E-21](../KONZEPT.md#e-21), [E-25](../KONZEPT.md#e-25), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
