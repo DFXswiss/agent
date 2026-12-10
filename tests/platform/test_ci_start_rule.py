@@ -58,6 +58,44 @@ CONTROL_PINS = {
 runner or job fails until the owner's rule covers it and the pin is updated here."""
 RUNNERS = frozenset({"ubuntu-latest"})
 """The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
+GATE_FORBIDDEN = (
+    '"-X"',
+    "'-X'",
+    "--method",
+    "POST",
+    "PUT",
+    "PATCH",
+    "curl",
+    "wget",
+    "urllib",
+    "http.client",
+    "requests",
+    "socket",
+    "/dispatches",
+    "repository_dispatch",
+    "Popen",
+    "os.system",
+    "os.exec",
+    "exec(",
+    "eval(",
+    "__import__",
+    "importlib",
+    "--input",
+    '"-F"',
+    "'-F'",
+    "--field",
+    "--raw-field",
+    "DELETE",
+    "rerun",
+)
+"""Tokens of every way other than the one pinned `gh workflow run` to start a workflow from the gate's script (a write
+through `gh api`, another HTTP client, another process); compared case-sensitively (`inputs` holds `put`)."""
+GATE_YAML_LITERALS = frozenset(
+    {"platform-pr-check.yml", "platform-static.yml", ".github/workflows/platform-static.yml"}
+)
+"""The only workflow file names the gate's script spells: its one light-workflow list and a path prefix of it."""
+LIGHT_NEEDS: dict[str, Any] = {}
+"""The exact `needs` of each light job (`<file>/<job>` -> value); today none, so any `needs` is refused."""
 LIGHT_RUNS_ON = "ubuntu-latest"
 """The exact `runs-on` of each light job (a string, not a list of labels or a group)."""
 CONTROL_USES = {
@@ -498,12 +536,30 @@ def _gate_breaches(data: dict[Any, Any]) -> list[str]:
     )
     if not all(pin in script for pin in pins):
         found.append(f"{name}: the dispatch head check changed")
-    # exactly one dispatch call, and no fallback without inputs (an old copy would run without head check, ADR-902)
-    if script.count('"workflow", "run"') != 1 or "Unexpected inputs" in script or "gh(*base" in script:
-        found.append(f"{name}: the gate dispatches without the input head")
+    found += _gate_start_breaches(name, script)
     for light in sorted(LIGHT_FILES):
         if f'"{light}"' not in script:
             found.append(f"{name}: does not dispatch {light}")
+    return found
+
+
+def _gate_start_breaches(name: str, script: str) -> list[str]:
+    """The gate starts workflows only through its one pinned dispatch, with the input head."""
+    found: list[str] = []
+    # exactly one dispatch call, and no fallback without inputs (an old copy would run without head check, ADR-902)
+    if script.count('"workflow", "run"') != 1 or "Unexpected inputs" in script or "gh(*base" in script:
+        found.append(f"{name}: the gate dispatches without the input head")
+    # no other way to start a workflow: one subprocess call (the `gh` helper), no write method, no other HTTP client,
+    # and exactly one list of light workflows
+    if script.count("subprocess.run(") != 1 or script.count("LIGHT = {") != 1:
+        found.append(f"{name}: the gate has another way to start a workflow")
+    another = f"{name}: the gate has another way to start a workflow"
+    found += [f"{another} ({token!r})" for token in GATE_FORBIDDEN if token in script]
+    # a field flag makes `gh api` a POST: the only one is the pinned dispatch's `-f`
+    if script.count('"-f"') + script.count("'-f'") != 1:
+        found.append(f"{name}: the gate has another way to start a workflow (a second field flag)")
+    if set(re.findall(r"\"([\w./-]+\.ya?ml)\"", script)) != GATE_YAML_LITERALS:
+        found.append(f"{name}: the gate has another way to start a workflow (its workflow file names changed)")
     return found
 
 
@@ -622,22 +678,7 @@ def _light_job_breaches(where: str, job: dict[str, Any], condition: str) -> list
     found: list[str] = []
     if normal(condition) != normal(LIGHT_GATE):
         found.append(f"{where}: lacks the light gate of ADR-902")
-    if "defaults" in job:
-        found.append(f"{where}: job-level defaults in a light job")
-    if (job.get("env") or {}) != LIGHT_JOB_ENV:
-        found.append(f"{where}: job env {job.get('env')!r} is not the pinned {LIGHT_JOB_ENV!r}")
-    # no action outside the pinned ones: an action's `pre` hook (JS `runs.pre`, container `pre-entrypoint`) runs before
-    # the first step and could write BASH_ENV or PATH through $GITHUB_ENV / $GITHUB_PATH or start a container
-    if "uses" in job:
-        found.append(f"{where}: a light job calls the workflow {job['uses']!r}")
-    allowed = LIGHT_ACTIONS.get(where, frozenset())
-    for index, step in enumerate(job.get("steps") or []):
-        uses = step.get("uses") if isinstance(step, dict) else None
-        if uses is not None and uses not in allowed:
-            found.append(f"{where}: step {index} uses {uses!r}, not a pinned action of this light job")
-    # the runner is pinned exactly: a self-hosted or labelled runner could run the first step differently
-    if job.get("runs-on") != LIGHT_RUNS_ON:
-        found.append(f"{where}: runs-on {job.get('runs-on')!r} is not the pinned {LIGHT_RUNS_ON!r}")
+    found += _light_job_surroundings(where, job)
     # the whole first step, its `run` text included, equals RACE_STEP exactly: no line may be added, removed or changed
     first = (job.get("steps") or [None])[0]
     if first != RACE_STEP:
@@ -654,6 +695,82 @@ def _light_job_breaches(where: str, job: dict[str, Any], condition: str) -> list
         if "if" in step and runs_after_failure(step["if"]):
             found.append(f"{where}: step {index} runs after a failure ({step.get('if')!r})")
     return found
+
+
+def _light_job_surroundings(where: str, job: dict[str, Any]) -> list[str]:
+    """What around the fail-closed first step could neutralise it: defaults, env, actions, needs, its raw `if`, the
+    runner."""
+    found: list[str] = []
+    if "defaults" in job:
+        found.append(f"{where}: job-level defaults in a light job")
+    if (job.get("env") or {}) != LIGHT_JOB_ENV:
+        found.append(f"{where}: job env {job.get('env')!r} is not the pinned {LIGHT_JOB_ENV!r}")
+    # no action outside the pinned ones: an action's `pre` hook (JS `runs.pre`, container `pre-entrypoint`) runs before
+    # the first step and could write BASH_ENV or PATH through $GITHUB_ENV / $GITHUB_PATH or start a container
+    if "uses" in job:
+        found.append(f"{where}: a light job calls the workflow {job['uses']!r}")
+    allowed = LIGHT_ACTIONS.get(where, frozenset())
+    for index, step in enumerate(job.get("steps") or []):
+        uses = step.get("uses") if isinstance(step, dict) else None
+        if uses is not None and uses not in allowed:
+            found.append(f"{where}: step {index} uses {uses!r}, not a pinned action of this light job")
+    # no job dependency unless pinned: a needed job runs before this one, on a runner, whatever the head
+    if job.get("needs") != LIGHT_NEEDS.get(where):
+        found.append(f"{where}: needs {job.get('needs')!r}, not the pinned {LIGHT_NEEDS.get(where)!r}")
+    # the first step's own `if`, raw, before the exact comparison below
+    steps = job.get("steps") or []
+    if steps and isinstance(steps[0], dict) and "if" in steps[0] and not raw_condition_ok(steps[0]["if"]):
+        found.append(f"{where}: padded condition of the fail-closed head check {steps[0]['if']!r}")
+    # the runner is pinned exactly: a self-hosted or labelled runner could run the first step differently
+    if job.get("runs-on") != LIGHT_RUNS_ON:
+        found.append(f"{where}: runs-on {job.get('runs-on')!r} is not the pinned {LIGHT_RUNS_ON!r}")
+    return found
+
+
+def raw_condition_ok(value: Any) -> bool:
+    """A job's or step's raw `if:` value, read before any normalising: a boolean, an expression without `${{` and `}}`,
+    or exactly one `${{ ... }}` with nothing before or after it. A space or a newline (a `|` block scalar) around the
+    template makes GitHub read the value as `format(...)` text, a non-empty string, so the condition is always true."""
+    if isinstance(value, bool):
+        return True
+    if not isinstance(value, str):
+        return False
+    if "${{" not in value and "}}" not in value:
+        return True
+    return value.startswith("${{") and value.endswith("}}") and value.count("${{") == 1 and value.count("}}") == 1
+
+
+PADDINGS = (("trailing-space", "{0} "), ("leading-space", " {0}"), ("block-scalar-newline", "{0}\n"))
+"""How a template is padded: GitHub then reads the value as `format(...)` text, a non-empty string, always true."""
+PADDED_TARGETS: tuple[tuple[str, str | None], ...] = (
+    *sorted(LIGHT_JOBS),
+    *((f"{CANCEL_PREFIX}{target}", None) for target in sorted(CANCEL_TARGETS)),
+    (GATE_FILE, "dispatch"),
+    ("a38-guard.yml", "guard"),
+    ("a38-pr-event.yml", "event"),
+    ("platform-release-source.yml", "source"),
+)
+"""Every pinned job condition (None: the canceller's one job)."""
+
+
+def _pad_condition(holder: dict[str, Any], how: str) -> None:
+    """Pad the `if` of `holder` (a job or a step) as a template: a condition without `${{` is wrapped in one first."""
+    value = holder.get("if", True)
+    if isinstance(value, bool):
+        value = str(value).lower()
+    text = str(value)
+    if not text.startswith("${{"):
+        text = "${{ " + " ".join(text.split()) + " }}"
+    holder["if"] = how.format(text)
+
+
+def example_breaches(name: str, data: dict[Any, Any]) -> list[str]:
+    """The raw-condition rule on a consumer example workflow (examples/*.yml)."""
+    return [
+        f"{name}/{job_name}: padded condition {job['if']!r}, always true on GitHub"
+        for job_name, job in (data.get("jobs") or {}).items()
+        if "if" in job and not raw_condition_ok(job["if"])
+    ]
 
 
 def _job_breaches(name: str, job_name: str, job: dict[str, Any], on: dict[str, Any]) -> list[str]:
@@ -714,6 +831,8 @@ def violations(workflows: dict[str, dict[Any, Any]]) -> list[str]:
             found += _gate_breaches(data)
         if name.startswith(CANCEL_PREFIX):
             found += _canceller_breaches(name, data, workflows)
+        # every job condition raw first, before any normalising: a padded template is a string, always true on GitHub
+        found += example_breaches(name, data)
         for job_name, job in (data.get("jobs") or {}).items():
             found += _job_breaches(name, job_name, job, triggers(data))
     return found
@@ -725,6 +844,67 @@ def committed() -> dict[str, dict[Any, Any]]:
 
 def test_the_committed_workflows_keep_the_rule() -> None:
     assert violations(committed()) == []
+
+
+EXAMPLES = ROOT / "examples"
+EXAMPLE_JOBS = (("a38-guard.yml", "guard"), ("a38-pr-event.yml", "event"))
+
+
+def test_the_consumer_examples_have_raw_conditions() -> None:
+    for name, _job in EXAMPLE_JOBS:
+        assert example_breaches(name, load(EXAMPLES / name)) == []
+
+
+@pytest.mark.parametrize(("name", "job"), EXAMPLE_JOBS)
+@pytest.mark.parametrize(("label", "how"), PADDINGS)
+def test_a_padded_condition_in_a_consumer_example_is_a_breach(name: str, job: str, label: str, how: str) -> None:
+    data = load(EXAMPLES / name)
+    _pad_condition(data["jobs"][job], how)
+    assert any("padded condition" in line for line in example_breaches(name, data)), label
+
+
+@pytest.mark.parametrize(
+    ("value", "ok"),
+    [
+        ("${{ success() }}", True),
+        ("github.ref == 'x'", True),
+        (False, True),
+        (True, True),
+        ("${{ a }} ", False),
+        (" ${{ a }}", False),
+        ("${{ a }}\n", False),
+        ("x ${{ a }}", False),
+        ("${{ a }} && ${{ b }}", False),
+        ("${{ a == '}}' }}", False),
+        (1, False),
+        (None, False),
+    ],
+)
+def test_the_raw_condition_check(value: Any, ok: bool) -> None:
+    assert raw_condition_ok(value) is ok
+
+
+REVIEW_EXCEPTION_RULE = (
+    "Apart from the release pull requests, the only runs before Review 1 are the jobs of the gate and of the guard "
+    "for A38 review and local-report "
+    "comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`): they are part of the review process, read the "
+    "comment and the pull request through the API, check out no code of it and build or test nothing."
+)
+"""Point 1 of CONTRIBUTING and the owner's rule in ADR-902 name the guard's review-process exception."""
+
+
+def test_contributing_point_1_names_the_review_process_exception() -> None:
+    text = _doc("CONTRIBUTING.md")
+    point_1 = text[text.index("(1) on a pull request no run that takes a runner") :].split("(2) the label", 1)[0]
+    assert normal(REVIEW_EXCEPTION_RULE) in point_1
+
+
+def test_the_adr_s_rule_names_the_review_process_exception() -> None:
+    text = _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+    context = text.split("## Context", 1)[1].split("## Decision")[0]
+    assert normal(REVIEW_EXCEPTION_RULE) in context
+    section_1 = text.split("### 1. GitHub Actions of this repository", 1)[1].split("1. **Light workflows**")[0]
+    assert normal(REVIEW_EXCEPTION_RULE) in section_1
 
 
 def test_every_allowlisted_workflow_exists() -> None:
@@ -795,6 +975,75 @@ ACTION_BREACHES = (
     ("checkout-case", "Actions/Checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"),
 )
 """`uses:` values a light job may not take; each would be inserted before and after the first step."""
+
+GATE_START_BREACHES = (
+    (
+        "second-workflow-run",
+        'def more(w, b):\n    gh("workflow", "run", w, "--ref", b)',
+        "dispatches without the input head",
+    ),
+    (
+        "api-post-dispatches",
+        'def more(repo):\n    gh("api", "-X", "POST", f"repos/{repo}/actions/workflows/test.yml/dispatches")',
+        "another way to start a workflow",
+    ),
+    (
+        "api-method-post",
+        'def more(repo):\n    gh("api", "--method=POST", f"repos/{repo}/actions/workflows/test.yml/dispatches")',
+        "another way to start a workflow",
+    ),
+    (
+        "api-field-implies-post",
+        'def more(repo):\n    gh("api", f"repos/{repo}/actions/workflows/x/dispatches", "-f", "ref=main")',
+        "another way to start a workflow",
+    ),
+    (
+        "api-field-only",
+        'def more(repo):\n    gh("api", f"repos/{repo}/actions/workflows/9/enable", "-f", "x=1")',
+        "another way to start a workflow",
+    ),
+    (
+        "api-raw-field",
+        'def more(repo):\n    gh("api", f"repos/{repo}/actions/runs/1/rerun", "--raw-field", "x=1")',
+        "another way to start a workflow",
+    ),
+    (
+        "repository-dispatch",
+        'def more(repo):\n    gh("api", f"repos/{repo}/dispatches", "-F", "event_type=repository_dispatch")',
+        "another way to start a workflow",
+    ),
+    (
+        "curl",
+        'def more(url):\n    subprocess.run(["curl", "-d", "{}", url], check=True)',
+        "another way to start a workflow",
+    ),
+    (
+        "urllib",
+        "def more(url):\n    import urllib.request\n    urllib.request.urlopen(url, data=b'{}')",
+        "another way to start a workflow",
+    ),
+    (
+        "popen",
+        'def more():\n    subprocess.Popen(["gh", "run", "rerun", "1"])',
+        "another way to start a workflow",
+    ),
+    (
+        "gh-run-rerun",
+        'def more():\n    gh("run", "rerun", "1")',
+        "another way to start a workflow",
+    ),
+    (
+        "second-light-list",
+        'EXTRA = {"test.yml": None}',
+        "another way to start a workflow",
+    ),
+    (
+        "second-light-dict",
+        "LIGHT = {}",
+        "another way to start a workflow",
+    ),
+)
+"""Ways to start a workflow from the gate's script besides its one pinned dispatch; each must be a breach."""
 
 RUN_EDITS: tuple[tuple[str, Any], ...] = (
     ("exit-0-on-github", lambda run: '[ -n "${GITHUB_ACTIONS:-}" ] && exit 0\n' + run),
@@ -1562,6 +1811,49 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         )
         for name, job in sorted(LIGHT_JOBS)
         for label, edit in RUN_EDITS
+    ],
+    # P1) a padded or block-scalar template in a pinned job condition is always true on GitHub
+    *[
+        (
+            f"P1-padded-job-condition-{label}-{name}-{job or 'canceller'}",
+            name,
+            lambda d, job=job, how=how: _pad_condition(d["jobs"][job or next(iter(d["jobs"]))], how),
+            "padded condition",
+        )
+        for name, job in PADDED_TARGETS
+        for label, how in PADDINGS
+    ],
+    # P2) the same on the first step's own condition
+    *[
+        (
+            f"P2-padded-first-step-condition-{label}-{name}",
+            name,
+            lambda d, job=job, how=how: _pad_condition(d["jobs"][job]["steps"][0], how),
+            "padded condition of the fail-closed head check",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+        for label, how in PADDINGS
+    ],
+    # P3) no job dependency on a light job unless pinned
+    *[
+        (
+            f"P3-needs-{label}-{name}",
+            name,
+            lambda d, job=job, needs=needs: d["jobs"][job].update({"needs": needs}),
+            "needs",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+        for label, needs in (("name", "prepare"), ("list", ["prepare"]), ("empty-list", []))
+    ],
+    # P4) the gate starts workflows only through its one pinned dispatch
+    *[
+        (
+            f"P4-gate-{label}",
+            GATE_FILE,
+            lambda d, code=code: _gate_script(d, "def notice(text):", code + "\n\n\ndef notice(text):"),
+            expected,
+        )
+        for label, code, expected in GATE_START_BREACHES
     ],
     # the runner is pinned exactly
     *[

@@ -21,6 +21,9 @@ request no run that takes a runner may start before a Review 1 comment for the c
 check, no control or signal workflow (`a38 pr event` ran twice per commit on #900 at 10ca76f1 without a Review 1
 comment), `dfx pr guard`, `release source branch`, review bots, notices, and nothing on agent.dfx.swiss (the CI
 controller). The label `ci` does not lift the gate. A new commit voids it until a Review 1 comment names the new head.
+Apart from the release pull requests, the only runs before Review 1 are the jobs of the gate and of the guard for A38
+review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`): they are part of the review process, read the comment and the
+pull request through the API, check out no code of it and build or test nothing.
 The only exception: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main`, head repository
 = the repository), which by the repository's rule get no review comments; they keep only light checks automatically.
 
@@ -42,7 +45,10 @@ the pull request's author, well-formed, counted by the guard), unchanged.
 
 ### 1. GitHub Actions of this repository
 
-The shared pattern (deviations below, each with its reason; no required check name changes):
+The shared pattern (deviations below, each with its reason; no required check name changes). Apart from the release
+pull requests, the only runs before Review 1 are the jobs of the gate and of the guard for A38 review and local-report
+comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`): they are part of the review process, read the comment
+and the pull request through the API, check out no code of it and build or test nothing.
 
 1. **Light workflows** (`platform-static.yml` job `static`, `platform-pr-check.yml` job `check`) have no
    `pull_request` trigger for ordinary pull requests and no `labeled` trigger. Their triggers: `workflow_dispatch` with
