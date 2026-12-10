@@ -420,7 +420,8 @@ async def statuses_of(github: GitHubClient, repo: str, sha: str) -> tuple[Status
 
 
 def _newest_first(run: dict[str, Any]) -> int:
-    """The sort key of a check run, newest first: its ID negated (a run without a numeric ID keeps its place)."""
+    """The sort key of a check run, newest first: its ID negated (a run without a numeric ID, which GitHub never
+    sends, sorts after every run with one, as the oldest)."""
     ident = run.get("id")
     return -ident if isinstance(ident, int) and not isinstance(ident, bool) else 0
 

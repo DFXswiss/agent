@@ -1681,14 +1681,13 @@ class Controller:
 
     async def _grow_runs(self, head: Head) -> bool:
         """Queue what the head may run now (ADR-889): its light checks while its pull request is not a draft or carries
-        the label `ci` (`Head.light`), held until the head's Review 1 comment (ADR-902), and the checks a person's
-        manual command ordered (`Head.orders`; a heavy check
-        has no other way in). A check already in `runs` is not added again. The head's archive is fetched when a check
-        is added, or a check queued again after a restart (`_resume`) waits, and the head has none (its checks had
-        ended, or a restart); False when that failed (asked again on the next poll). The head's first run audits it
-        `accepted`. A command that names a check with an open run marks that run ordered (`Run.ordered`): a light check
-        paused on a draft without the label `ci` - queued, or stopped by `_pause` - is queued to start again; a check
-        that ended is not started twice."""
+        the label `ci` (`Head.light`), and the checks a person's manual command ordered (`Head.orders`; a heavy check
+        has no other way in); each of them held until the head's Review 1 comment (ADR-902, `Head.held`). A check
+        already in `runs` is not added again. The head's archive is fetched when a check is added, or a check queued
+        again after a restart (`_resume`) waits, and the head has none (its checks had ended, or a restart); False when
+        that failed (asked again on the next poll). The head's first run audits it `accepted`. A command that names a
+        check with an open run marks that run ordered (`Run.ordered`): a light check paused on a draft without the label
+        `ci` - queued, or stopped by `_pause` - is queued to start again; a check that ended is not started twice."""
         for run in head.runs:
             named = run.check.name in head.orders or (run.check.heavy and ALL_HEAVY in head.orders)
             if named and run.state not in FINAL:
