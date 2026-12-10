@@ -178,13 +178,16 @@ existing deletion points to the owner ([Offene Abweichungen](../KONZEPT.md#d-off
 
 1. **Retention of closed tasks: unchanged.** `AGENT_HUB_CONTEXT_CLOSED_DAYS` keeps its default of 30 days (section 1).
 2. **A refused checkpoint stays on its device.** `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` bounds one checkpoint (32 MiB
-   since the addendum of 2026-12-08 below; 500 MiB was proposed here first). The hub refuses the chunk that would
-   cross it (`413 quota_exceeded`, `detail.quota {scope: "object", limit, used}`) and writes the audit row
-   `session.context_refused`; what the upload stored before goes, as for every interrupted upload, after 6 hours
-   without a chunk (`contexts.expire`). The runner ends the object `refused` (log line `upload_refused`; the session's
+   since the addendum of 2026-12-08 below; 500 MiB was proposed here first). A chunk that declares the object's `size`
+   above it is refused at the first chunk, before anything of the object is stored (addendum "a refused checkpoint
+   stores nothing" below; a runner declares it to a hub whose device state names `contexts`). A chunk without `size`
+   (an older runner, or a hub without that section) is refused only when it would cross the limit
+   (`413 quota_exceeded`, `detail.quota {scope: "object", limit, used}`), and what that upload stored before goes, as
+   for every interrupted upload, after 6 hours without a chunk (`contexts.expire`). Either refusal writes the audit row
+   `session.context_refused`. The runner ends the object `refused` (log line `upload_refused`; the session's
    checkpoint is not saved at the hub, the device keeps its local copy) and keeps the limit for that session, so its
-   later checkpoint above it is not sent at all (`upload_skipped`, `ContextEnv.object_limits`; addendum 2026-12-08 below, point B). The hub
-   cannot refuse before the first chunk: it learns the size only at the commit.
+   later checkpoint above it is not sent at all (`upload_skipped`, `ContextEnv.object_limits`; addendum 2026-12-08
+   below, point B).
 3. **No Git bundles in a checkpoint.** The cause of the jump since 3 December matches in time the A38 flow in which
    sessions fetch `github.bundle` (HOT-58; ADR-552 and ADR-655 of 3 and 4 December): the bundle lies in
    `bundles/<owner>/<name>/git.bundle` of the workspace, outside every repository directory, so the reduction of
