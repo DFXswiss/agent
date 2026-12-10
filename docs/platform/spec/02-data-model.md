@@ -356,7 +356,10 @@ check of `audit` (§2.9) gains `automation` (WM-14: a rule as actor, `actor_id` 
 author; the same package adds the kind to `ACTOR_KINDS` and to `AGENT_ACTORS` of `src/agent_hub/audit/chain.py`,
 whose row check refuses `on_behalf_of` for every other kind, and to the `actor_kind` enums of
 `contracts/api/org-audit.response.json`, `contracts/api/me-audit.response.json` and `list_audit` in
-`contracts/mcp/objects.json`). All new tables are exported with their organization.
+`contracts/mcp/objects.json`; a rule that moves a task into a `completed` status closes it through the fields
+route's code path, so the existing `task.close` detail gains the value `rule` of `by` and `rule_run`, and the
+close-state columns `state`, `state_reason`, `state_at`, `closed_at`, `completed_by` and the rows of
+`task_transition` are written for a rule as for a person). All new tables are exported with their organization.
 
 ### 2.5 Operations
 

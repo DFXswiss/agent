@@ -1856,7 +1856,7 @@ parts in `ui/work/`, state in `core/work/`. Each route is the one place of its v
 | `/o/:org/dashboards`, `/o/:org/dashboards/all`, `/o/:org/dashboards/:dashboard` | dashboards and one dashboard with its gadgets | org:member | WM-24 |
 | `/o/:org/workflows`, `/o/:org/workflows/all` | the workflows of the organization (category "Organization") | org:member (edit: admin) | WM-19 |
 | `/o/:org/workflows/:workflow` | one workflow as a calm page: summary (statuses, transitions, projects that use it), its first ten statuses in the order to do, in progress, completed and its first ten transitions, each list with "Show all {n}"; rename, archive, "Assign to project" | org:member (edit: admin) | WM-19 |
-| `/o/:org/workflows/:workflow/statuses`, `…/:workflow/transitions` | the full lists and the editing: up to 30 statuses grouped by category (add, rename, order, archive with "move tasks to", restore; a default status only renamed); up to 200 transitions as a table with search and the filters from and to (add, name, conditions, archive, restore behind the filter "Archived") | org:member (edit: admin) | WM-19 |
+| `/o/:org/workflows/:workflow/statuses`, `…/:workflow/transitions` | the full lists and the editing: up to 30 statuses grouped by category (add, rename, order, archive with "move tasks to", restore; a default status only renamed); up to 200 transitions as a table with search and the filters from and to (add, name, conditions, archive, restore behind the filter "Archived"; a restore while a live transition exists for the same two statuses is refused by the hub, `transition_exists`: "A transition between these statuses exists already", with the link to it) | org:member (edit: admin) | WM-19 |
 | `/o/:org/workflows/resolutions` | the resolutions of the organization, offered by every workflow: add, rename, order, archive, restore (at most 20; the built-in "Done" is shown first and cannot be changed) | org:member (edit: admin) | WM-19 |
 | `/o/:org/t/:task/watchers` | the full list of the task's watchers (the task page shows the count and the first ten), with "Add watcher" | task:read (add: task:write) | WM-17 |
 | `/o/:org/t/:task/worklogs` | the work logs of the task: who, when, how long, the note; "Log work", "Edit" and "Remove" for one's own log and for an admin | task:read (write: task:write) | WM-17 |
@@ -1921,15 +1921,20 @@ detail column:** WM-08 the column with the status button, assignee, reporter, ty
 epic or parent and the blocks "Model", "Details" and "Consumption"; WM-21 sprint and points; WM-22 start and due
 date; WM-17 time tracking and watchers with their two sub-pages. **No activity on this tab:** the tab
 "History" (§5.2d) stays the one place of the task's changes; WM-25 adds the entries of the new fields, WM-15 the
-runs of rules on the task and the mark "by rule {name}" on a change a rule made; the Details tab links to it.
+runs of rules on the task and the mark "by rule {name}" on a change a rule made – also on the existing entry of a
+close when a rule completed the task, which closes it and stops its agent as completing by hand does (the word of
+the actor kind is the catalog key `audit.actor.automation`, WM-15); the Details tab links to it.
 Changing the project of a task asks, where the target project uses another workflow, for
 the status there (the statuses of the same category; between two projects of one workflow the status simply
 stays) and says that the sprint is left and a new key is given, and that the resolution stays; its
 sub-tasks move with it, and when the hub refuses because one of them cannot be written by the person
 (`subtasks_not_writable`) the dialog says "A sub-task of this task cannot be moved by you" and changes nothing.
 Giving a sub-task a parent of another project is the same move of that sub-task and asks the same. A sub-task
-has no sprint control of its own: it shows its parent's sprint, takes it when it is created and when it gets another
-parent, and the dialogs say so ("This sub-task joins {sprint} of its parent"). **A tree lives
+has no sprint control of its own (ADR-906 §4 item 2): the hub gives it its parent's sprint while that sprint is
+future or active and none otherwise – when the parent is planned, when the sub-task is created and when it gets
+another parent –, a completed sub-task of a closed sprint keeps that sprint, and the page shows the hub's value
+with the line "Follows its parent's sprint"; the create and the parent dialogs say what will happen ("This sub-task
+joins {sprint} of its parent" or "Its parent is in no open sprint"). An epic shows no sprint. **A tree lives
 in one workgroup:** the parent picker offers tasks of the task's own workgroup, so a person always reads the parent,
 the epic and the children of a task they read; a change of
 type that the hub refuses with `hierarchy_invalid` says "This type does not fit the task's parent or sub-tasks".
@@ -1995,8 +2000,8 @@ list of the rows with their dates and a bar scaled to the window.
 (for example "Burndown: 12 of 30 points left"), each the link to `…/reports/:report` and no second presentation of
 it, where the chart (the shared chart of `ui/charts/`), its data table behind a disclosure (ten rows and "Show
 all {n}" in place) and the choice of sprint or range stand. **Sprint health is no report:** its one place is the
-summary of the board (`summary.sprint`); the backlog's line of the active sprint and a dashboard gadget link
-there. All series are the hub's. With several boards the page takes the
+summary of the board (`summary.sprint`); the backlog's line of the active sprint links there, and a dashboard
+gadget is a figure that links there or the panel that shows its overview level (open decision D-906-3). All series are the hub's. With several boards the page takes the
 board of `?board=`, else the project's first board by position; the sprint figures are of that board's active
 sprint, else its last closed one, else the figure reads "No sprint yet". In the unit time the burndown is the
 remaining estimate, which logged work lowers.
@@ -2015,8 +2020,8 @@ health; the link leads to the sprint's board, the place of sprint health), creat
 to that report). Below stand its **panel gadgets**, at most ten rows (C3),
 each one line with its title and a `Disclosure` that is closed when the page opens (C6; `?open=<gadget>` opens it):
 filter results (ten rows and "Show all {n}" into the task overview with that filter), a pie by a field with its
-legend, sprint health (the overview level of the board's summary, with "Open board"), created against resolved
-and the chart of one of the five reports (each with the link to its report). **Every panel shows something whose
+legend, sprint health (the overview level of the board's summary, with "Open board") and the chart of one of the five
+reports, created against resolved among them (with the link to its report) – four kinds of panel. **Every panel shows something whose
 one place is elsewhere** – the task overview with that filter for filter results and the pie, the report's page for
 a chart, the board's summary for sprint health – and is designed as the overview level of that place with the link
 to it, never as a second full presentation. Whether a panel may be that, or a gadget may only be a figure with a
@@ -2048,7 +2053,7 @@ rules. A column of a board is the one thing that is archived for good. The setti
 (`…/settings/boards/:board`) list the columns – at most ten, each row with its statuses and limit and a dialog that maps statuses to it; the column of a default status keeps it through every workflow change – and the quick filters, and set swimlane, estimate and mode – a scrum board with an active or a future sprint cannot become a kanban board: the hub refuses (`sprints_exist`) and the page says "Complete or archive this board's sprints first" (WM-19) –; "Archive board" is
 refused while the board has an active sprint ("Complete the active sprint first"), archives its future sprints with
 it and leaves every task on the project's other boards or its default board. A rule is edited in
-three steps – when (trigger), if (conditions), then (actions) – with the three templates of ADR-906 §8; the runs
+three steps – when (trigger), if (conditions), then (actions) – with the three templates of ADR-906 §8; an action that moves a task to a completed status carries the line "Completing a task closes it and stops its agent", because that is what the hub does for a rule as for a person; the runs
 list shows time, task, result and what each action did, for the runs on tasks the person reads; other runs are
 neither listed nor counted.
 
@@ -2058,7 +2063,8 @@ inactive while a text input, the terminal or a dialog's text field has the focus
 The table of §5.1a and `…/backlog/all` get row checkboxes and a bar for up to 100 chosen tasks. What a bulk edit
 changes is one list, the same as `task bulk` of the agent tool (ADR-906 §10 item 10): status, assignee, sprint,
 urgency, parent, points, labels (add and remove), a custom field of the tasks' topic, and watch – with a
-confirmation that names the changes and a result per task.
+confirmation that names the changes and a result per task. A sprint for a sub-task or an epic among the chosen
+tasks is refused by the hub for that task ("A sub-task follows its parent's sprint"); the others are changed.
 There is no bulk route: the client sends the existing request of each change once per task, one at a time, waits out
 the hub's rate limit and can be stopped between two tasks.
 

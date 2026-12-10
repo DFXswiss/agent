@@ -178,7 +178,7 @@ its audit row on the task it changes – one row per task, also where one act ch
 
 | Change | Audit row, per task |
 |---|---|
-| a field set by the fields route, by a person or a rule | `task.fields` with the new values (the old ones are in `row_history`); a rule's row names the rule and the run |
+| a field set by the fields route, by a person or a rule | `task.fields` with the new values (the old ones are in `row_history`); a rule's row names the rule and the run. A change into a `completed` status also writes what the fields route writes for it today: `task.close` (`by: "user"`; for a rule `by: "rule"` and the run) and the `session.stopping` / `session.stopped` rows of the sessions it stops. A change out of `completed` writes `task.fields` alone, as today |
 | a status change of the hub itself; the job of a workflow change; a status archived with `move_to` | `task.fields` with `system: true`, `reason: workflow_change` or `reason: status_archived` |
 | a move to another topic, for the task and for each sub-task that moves with it | `task.fields` with the topic and every field the move changed; `task.key` for the ended and the new key |
 | a sprint completed or a future sprint archived: each open task moved to the backlog or to another sprint | `task.fields` with `sprint_id` and `reason: sprint_complete` or `reason: sprint_archived` |
@@ -195,13 +195,13 @@ changes a task column that is not in it):
 
 | Cause | Task columns it can change | Whose tasks | Recorded as |
 |---|---|---|---|
-| the fields route, a rule's action, a bulk edit | the fields named; with a status change also `status`, `status_id`, `resolution_id` and `status_at`; with a type change away from the level epic also `color` (set to NULL) | tasks the person (the rule's author) may write | `task.fields` per task, naming every changed field |
+| the fields route, a rule's action, a bulk edit | the fields named; with a status change also `status`, `status_id`, `resolution_id` and `status_at`; with a type change away from the level epic also `color` (set to NULL). **A change into a `completed` status closes the task, as the fields route does today** (`src/agent_hub/tasks/fields.py`, `update`: `close_task`, `stop_sessions`, then the audit rows): the close state `state`, `state_reason`, `state_at`, `closed_at`, `completed_by`, a row of `task_transition`, and every live session of the task is stopped. **A change out of `completed`** reopens it without an agent: the same close-state columns (`state` idle, `closed_at` and `completed_by` NULL) and a row of `task_transition`; no session is touched | tasks the person (the rule's author) may write | `task.fields` per task, naming every changed field. On completing also `task.close` (`by: "user"` for a person, `by: "rule"` with `rule_run` for a rule, section 8 item 6) and one `session.stopping` or `session.stopped` per live session, with the same actor – all three as the base writes them. A reopening has no audit action of its own on the base and gets none: its row is the `task.fields` row with the new status |
 | the hub's own status changes (section 1 item 10): the first prompt of a captured task, a close, a reopening – by this release or by the code of a previous one | `status`; `status_id` (NULL); `resolution_id` (NULL); `status_at` (through the trigger); the close state as today | the task of the prompt, close or reopening | `task.fields` with `system: true`, `task.close` (as today) |
 | a migration of this design | `rank` and `status_at` of the tasks that exist (backfill); the defaults of the new columns | every task | the migration itself (schema change; no audit row, no person acted) |
 | a status archived with `move_to`; a topic given another workflow (the job) | `status_id` (and `status_at` with it) | every task that holds the status, in every workgroup – rule 2, exception (a) | `task.fields` with `reason` per task |
 | a sprint completed, a sprint archived, a board archived with its future sprints | `sprint_id` | tasks the caller may write; the others keep their value | `task.fields` with `reason` per task |
-| a parent's sprint set | `sprint_id` of its sub-tasks | as far as the caller may write them | `task.fields` with `reason: parent_sprint` |
-| a sub-task created, or given another parent | `sprint_id` of that sub-task (its parent's sprint) | the sub-task of the request | the `task.create` or `task.fields` row of the request, naming `sprint_id` |
+| a parent's sprint set | `sprint_id` of its sub-tasks, by the one rule of section 4 item 2 (the parent's sprint while that is `future` or `active`, else NULL; a sub-task in a closed sprint is not touched) | as far as the caller may write them | `task.fields` with `reason: parent_sprint` |
+| a sub-task created, or given another parent | `sprint_id` of that sub-task, by the same rule (a sub-task in a closed sprint keeps it) | the sub-task of the request | the `task.create` or `task.fields` row of the request, naming `sprint_id` |
 | an automatic watcher (creator, assignee, mention, a rule's `add_watcher`); an offer ended by a start | none (rows of `task_watcher`, `task_offer`) | – | `task.watch` with its `source`; `task.offer_answer` |
 | a task moved to another topic by the route | `topic_id`, `status_id`, `sprint_id` of the task and its sub-tasks; their keys (rows of `task_key`) | all or none, the caller writes all | `task.fields`, `task.key` per task |
 | the start of a topic's keys | none (rows of `task_key`) – rule 2, exception (b) | every task of the topic | `task.key` |
@@ -368,7 +368,10 @@ resolution.
     archives a status of A and `POST …/archive` of A itself are `409 conflict` with the same reason, until the job
     is done. `POST …/archive` and `…/unarchive` archive a workflow no topic uses
     (`409 conflict` otherwise) and take the archive back; an archived status or transition comes back with
-    `archived: false` in a `PUT`.
+    `archived: false` in a `PUT`. **One live transition per pair holds for a restore too:** `archived: false` for
+    a transition while a live one exists for the same `from_status_id` and `to_status_id` is `409 conflict`
+    (`detail.reason` `transition_exists`) and nothing changes; the page says "A transition between these statuses
+    exists already" and offers to edit that one.
 13. **Assigning a workflow to a topic.** `PUT /v1/orgs/{org}/topics/{topic}/workflow` `{workflow_id | null, mapping}`
     (org admin): `mapping` names, for **every live status of the old workflow that is not a default status** –
     whether a task of the topic holds it or not –, a live status of the same category of the new one; a missing or
@@ -455,8 +458,9 @@ resolution.
     - **Transitions** to or from an archived status are archived with it. A category is never left without a live
       status, because its default status cannot be archived (item 2).
 16. **Reading the configuration of a topic.** What the hub holds about a topic is read with one route: `GET
-    /v1/orgs/{org}/topics/work` (org member) answers `{topics: [topic_work]}` for every topic that has a row – paged with `cursor` and `limit` (at most
-    `LIST_MAX`) like every list –, and
+    /v1/orgs/{org}/topics/work` (org member) answers `{topics: [topic_work]}` for every topic that has a row – paged as the other lists of 03-api.md §4.18: an opaque `cursor`
+    and `limit` (default 50, at most 200), the answer names `next_cursor`, null on the last page; `topic work`
+    without a topic reads every page and prints one list –, and
     `GET /v1/orgs/{org}/topics/{topic}/work` one of them (a topic without any row: the defaults), with `topic_work`
     `{topic_id, workflow_id | null, change_pending, keys {started} }` – the workflow in use (null: the default
     workflow), whether a change of it is still being worked off, and whether the topic's keys were started (section
@@ -864,11 +868,26 @@ refuse:* a second, hidden workflow rule per board.
 2. **A task is in at most one sprint**: `task.sprint_id` NULL → `sprint`, set with `PUT /v1/tasks/{task}/fields`
    `{sprint_id, rank?}` (`task:write`); several tasks are planned by one such request each, and there is no second
    route that writes the field. Only a `future` or `active` sprint of a board of the task's topic takes tasks.
-   Sub-tasks follow their parent (the hub sets their `sprint_id` with the parent's, as far as the caller may write
-   them; one the caller may not write keeps its value, and the answer's `left` counts those of them the caller
-   reads) and are never planned on their own: a sub-task that is created, or that gets another parent, takes the
-   sprint of its parent in the same request (the audit row names `sprint_id`), and a `sprint_id` in a request for
-   a sub-task that differs from its parent's is `400 request_invalid` (`/sprint_id`); an epic is in no sprint. A task moved to another topic leaves its sprint (section 1 item 14); the trigger `task_sprint_topic` keeps that for every writer (section 2 item 9).
+   **The sprint of a sub-task – one rule.** A sub-task is never planned on its own; the hub sets its `sprint_id`,
+   and always to the same value, the **followed sprint**: the sprint of its parent while that sprint is `future`
+   or `active`, and none (NULL) otherwise – when the parent has no sprint, or holds the ID of a closed or an
+   archived sprint (a completed parent in a closed sprint; an open one the caller of a completion could not
+   write, item 3). So the rule can never put a task into a sprint that takes none. The hub applies it at three
+   moments: when the parent's `sprint_id` changes (by a person, a rule, a completion or an archive – as far as
+   the caller may write the sub-tasks; one the caller may not write keeps its value, and the answer's `left`
+   counts those of them the caller reads; audit `reason: parent_sprint`), when a sub-task is created, and when it
+   gets another parent (the audit row of the request names `sprint_id`). **What a closed sprint holds stays:** a sub-task in a `completed`
+   status whose `sprint_id` names a closed sprint keeps it at all three moments – it was completed in that sprint
+   and is part of what the sprint was (item 3: "the completed tasks stay in the closed sprint for good") –, and
+   no task ever enters a closed or an archived sprint. (An open sub-task that still holds the ID of a closed or
+   archived sprint is not part of it – it counts as backlog, item 3 – and follows the rule like any other.) A
+   `sprint_id` in a request for a sub-task is `400 request_invalid` (`/sprint_id`) unless it is the value the
+   sub-task has or the value the rule gives it. **Several tasks at once:** in a bulk edit the hub's `400` is that
+   task's result ("A sub-task follows its parent's sprint") and the other tasks are changed; a rule's `set_field`
+   of the sprint does not apply to a task of level sub-task – the action is recorded in the run as `skipped` with
+   the code `subtask_sprint`, the run's other actions apply and the run is `done`, not `failed` (so it does not
+   count towards the 20 failures of section 8 item 8). An epic is in no sprint; the same action on an epic is
+   `skipped` with `epic_sprint`. A task moved to another topic leaves its sprint (section 1 item 14); the trigger `task_sprint_topic` keeps that for every writer (section 2 item 9).
 3. **Start and complete.** `POST …/sprints/{sprint}/start` `{start_date, end_date}` (org member; `409 conflict` while
    the board has an active sprint, `400` for an `end_date` before `start_date`) changes no task. A sprint may be
    started empty: refusing an empty one would tell a caller who sees no task in it whether it holds tasks that
@@ -878,7 +897,10 @@ refuse:* a second, hidden workflow rule per board.
    sprint, in the same transaction – **those the caller may write**. An open task the caller may not write is not
    changed: it keeps the ID of the now closed sprint and counts as backlog (item 5) until a person who may write it
    plans it again; the answer's `left` is the number of such tasks the caller reads, and one the caller cannot read
-   is counted nowhere (Context, rule 2 and 3); the completed tasks stay in the closed sprint for good. **The bound of the target sprint:** the tasks move by rank while the named sprint
+   is counted nowhere (Context, rule 2 and 3); the completed tasks stay in the closed sprint for good. Sub-tasks are moved by the rule of item 2 and by nothing else: an open sub-task follows its parent
+   where the parent moves (`reason: parent_sprint`), and an open sub-task whose parent stays in the closed sprint
+   (a completed parent) gets none (`sprint_id` NULL, `reason: sprint_complete`), since the sprint it would follow
+   takes no tasks any more; a completed sub-task stays. **The bound of the target sprint:** the tasks move by rank while the named sprint
    holds fewer than its 1 000 tasks; those that no longer fit go to the backlog instead (which tasks fit is decided by the bound over all tasks of the
    target sprint, readable or not – the recorded exception of a bound; the numbers of the answer count only the
    moved tasks the caller reads), and the answer counts them
@@ -1217,8 +1239,9 @@ and show wrong rows without notice.
      filter and "Show all {n}" into the task overview with that filter), `pie` (the count route's `group_by`
      as a chart with its legend; grouped by a sealed field the client counts the opened values with the bounded
      scan), `sprint_health` (the figures of the object `sprint_health` of item 2 – the overview level of the board's
-     summary, with the link "Open board"), `created_resolved` (the chart of that report, with the link to it) and
-     `report` (the chart of one of the five reports with the link to it). **Every panel shows something whose
+     summary, with the link "Open board") and `report` (the chart of one of the five reports – created against
+     resolved among them – with the link to it). These are the four kinds of panel; there is no fifth for one
+     report. **Every panel shows something whose
      one place is elsewhere** – the rows of a filter and a pie over them (the task overview with that filter), a
      report's chart (the report's page), sprint health (the board's summary). The design takes each panel as the
      overview level of that place, with the link to it and never a second full presentation; whether that is
@@ -1288,7 +1311,8 @@ a sealed profile needs no table.
    offset from the day of the run – not the parent, which would name a task; a sprint is named as none, or as `active` or `next` **of one board the action
    names by its ID** – a topic may have several boards, so the board is required, `next` is that board's first
    `future` sprint by position, and a board without such a sprint, or a task of another topic, makes the action
-   fail with `sprint_missing`, recorded in the run), `add_watcher`, `notify` (assignee, owner, watchers or
+   fail with `sprint_missing`, recorded in the run; on a sub-task or an epic the sprint is not set and the action is
+   `skipped`, section 4 item 2), `add_watcher`, `notify` (assignee, owner, watchers or
    named users; a content-free notification `automation.notice` whose reference is the rule; a named recipient who
    does not read the task at the time of the run gets nothing and is recorded in the run as `skipped`, rule 3 of the
    Context) and **`offer_agent`**. No action writes a text: a title, a comment or a prompt is a signed, sealed event
@@ -1299,9 +1323,13 @@ a sealed profile needs no table.
    (`task.agent_offer`; otherwise the offer only shows on the task page). The task page and the
    notification show "No agent is working on this task. Start one?" with "Start agent" – the existing start, the
    person's own first prompt (ADR-107 §5) – and "Not now"; `POST /v1/tasks/{task}/offers/{offer}/answer` records the
-   answer. An open offer ends when an agent starts on the task by any way: the hub sets the answer `started` with
-   the person whose prompt started the agent and writes the audit row `task.offer_answer` for it, as for an
-   answer by the route.
+   answer. An open offer ends when an agent starts on the task by any way: the hub sets the answer `started` and
+   writes the audit row `task.offer_answer` for it, as for an answer by the route, in the transaction of the
+   start and with its actor. `answered_by` is the person of the starting prompt: the user who wrote it, or – when
+   an agent wrote it for a person – the person it acts on behalf of (the `on_behalf_of` of its audit rows; the
+   audit row's actor is then that agent). **With the switch off** this still happens: an offer that stays open
+   on a task whose agent runs would be a false statement the moment the switch turns on again, so ending it is
+   integrity of data that exists (section 11 item 2), while no new offer is written.
 6. **Where and as whom a rule runs.** The change that triggers a rule writes an `automation_event` row in its own
    transaction; the hub job `work.automation` takes the events in order per organization, outside any request, and
    runs each matching enabled rule in one transaction per rule and task. The actions of a rule name exactly the task of
@@ -1325,10 +1353,43 @@ a sealed profile needs no table.
    `subagent`), and a rule acts on behalf of its author exactly as they do –; to the `actor_kind` enums of
    `contracts/api/org-audit.response.json`, `contracts/api/me-audit.response.json` and of `list_audit` in
    `contracts/mcp/objects.json`; to the CHECK of `hub.audit.actor_kind`; and to the two clients' words for an
-   actor ("rule {name}"). `contracts/common.json` holds no actor kinds. **Where `rule_run` stands:** it is a
-   property of the audit detail, not a column: WM-14 adds the optional `rule_run` (a UUID) to the closed detail
-   contracts of the rows a rule can write – `contracts/audit/task.fields.json`, `task.watch.json` (the action
-   `add_watcher`) and `task.offer.json` – by the rule of the closed contract (section 11).
+   actor ("rule {name}"). `contracts/common.json` holds no actor kinds. The agent tool keeps two copies of the
+   agent kinds, `AGENT_ACTORS` in `src/agent_platform/inbox.py` and in `src/agent_platform/taskhistory.py` (whose
+   `person` of a row is `on_behalf_of` for those kinds), and the web client names an actor by the catalog key
+   `audit.actor.<kind>` (`web/src/ui/screens/audit/AuditView.tsx`): `taskhistory.py` and the catalog key
+   `audit.actor.automation` are changed by WM-14 (tool) and WM-15 (web), and WM-25 checks the history and the
+   audit page with such a row; `inbox.py` lists what agents did for a person and stays as it is – a rule is no
+   agent.
+
+   **Every audit row a rule can cause – the complete list.** A rule's action runs through the function of the
+   fields route (`agent_hub.tasks.fields.update`) and the watch and offer functions, so it writes what those
+   write, with the rule as actor:
+   - `task.fields` – every action that sets a field or a status;
+   - `task.close` – **a `transition` into a `completed` status closes the task exactly as the fields route does
+     today** (`fields.py`: `close_task`, `stop_sessions`, `audit(… "task.close" … {"by": "user"})`): the task's
+     close state is set, its live sessions are stopped, and the row `task.close` is written. Both completing
+     templates of item 10 do this. For a rule the detail is `by: "rule"`; the code path takes `by` from the
+     actor instead of the literal. The column `task.completed_by` keeps its three values: `completed_by()` of
+     `src/agent_hub/sessions/taskstate.py` answers `system` for every actor kind it does not list, and that is
+     what a rule's close stores – no person and no agent closed the task; which rule did is on the audit row;
+   - `session.stopping` or `session.stopped`, one per live session of a task the rule completes (written by
+     `hub_transition` with the actor it is given). This is the one way a rule stops an agent, and it is the
+     existing close (section 1 item 11);
+   - `task.watch` (the action `add_watcher`, and the automatic watcher of an `assign`) and `task.offer`
+     (`offer_agent`);
+   - nothing else: no action sets the topic, so a rule causes no topic move and no `task.key`; a rule sets no
+     link (it names no task), so `task.link` and `task.unlink` never carry a rule. An `assign` and a
+     change of urgency write `task.fields` alone, as the fields route does (the attention record it refreshes is
+     no audit row). A transition out of `completed` reopens the task without an agent and writes `task.fields`
+     alone: the base has no audit action for a reopening, and this design adds none.
+
+   **Where `rule_run` stands:** it is a property of the audit detail, not a column. WM-14 adds the optional
+   `rule_run` (a UUID) to the closed detail contracts of the rows above that are about the task –
+   `contracts/audit/task.fields.json`, `task.close.json`, `task.watch.json` and `task.offer.json` – and the value
+   `rule` to the `by` enum of `task.close.json` (today `user`, `hub`, `system`, `agent`), by the rule of the
+   closed contract (section 11). The two session rows keep their contracts (`reason`, `model_access`,
+   `model_id`): they name the rule as their actor and no run; the run is on the `task.close` row of the same
+   transaction.
 7. **Every run is recorded.** `automation_run` [AO] (`id`, `rule_id`, `rule_version`, `org_id`, `task_id`, `trigger`,
    `event_id`, `at`, `result` `done` | `no_match` | `not_permitted` | `failed` | `loop_stopped` | `throttled`,
    `error_code`, `actions` – per action its code, its outcome and the IDs it set: a status, a user, a sprint, never
@@ -1371,7 +1432,8 @@ archive, unarchive), `api/automation-runs.*`, `api/task-automation-runs.*`, `api
 `task.offer`, `task.offer_answer`; the actor kind `automation` of an audit row in
 `api/org-audit.response.json`, `api/me-audit.response.json` and `mcp/objects.json` (`list_audit`), with
 `src/agent_hub/audit/chain.py` (`ACTOR_KINDS`, `AGENT_ACTORS`) and the CHECK of `hub.audit`; the detail property
-`rule_run` in `audit/task.fields.json`, `audit/task.watch.json` and `audit/task.offer.json`; notification
+`rule_run` in `audit/task.fields.json`, `audit/task.close.json`, `audit/task.watch.json` and
+`audit/task.offer.json`, and the value `rule` of `by` in `audit/task.close.json`; notification
 kinds `automation.notice`, `task.agent_offer`; `changes/WM-14.md`.
 
 **Bounds.** 200 live rules per organization and 50 per topic; 5 conditions and 10 actions per rule; the limits of
@@ -1678,7 +1740,8 @@ no burndown by time.
     import do (ADR-455 §2, §7), waits out the hub's rate limit as the import does, and can be stopped between two
     tasks. A dialog names the changes before they are sent and shows the result per task afterwards (changed, or the
     hub's refusal in the words of the error catalog); a task the person may not write is refused by the hub like
-    every single edit.
+    every single edit, and so is a sprint for a sub-task or an epic (`400` at `/sprint_id`: "A sub-task follows
+    its parent's sprint"; section 4 item 2) – that task's result, while the other tasks are changed.
 11. **Calm pages** ([E-70](../KONZEPT.md#e-70), C1–C14). A board, a backlog and a timeline are work surfaces, and
     they are calm pages all the same; no route is added to `web/e2e/volume/calm-allow.ts`.
 
@@ -1775,7 +1838,9 @@ calm. *A second header row for the project:* navigation in the header, which ADR
      switch is off – `resolution_required`, because the field that satisfies it (`resolution_id`) is refused then:
      a task completed through `PUT …/fields {status}` gets the built-in resolution "Done", as under the built-in
      workflow –; the triggers of section 2 item 9 (a valid
-     status, a key, the topic of sub-tasks, the sprint, parent and child in one workgroup); closed ⇔ `completed`.
+     status, a key, the topic of sub-tasks, the sprint, parent and child in one workgroup); closed ⇔ `completed`;
+     an open offer of a rule ends when an agent starts on its task (section 8 item 5), so no offer outlives the
+     state it asked about.
    - **Maintained whatever the switch says**, because the migrations run in every environment and a task must be
      complete the moment the switch turns: every task has a `rank` (the migration ranks the existing tasks, the
      trigger `task_rank_assign` every new one); `status_at` is set by the migration for existing tasks – the time of the newest audit row of a status change of the task (`task.fields` with a status, `task.close`) where one exists, else `closed_at` of a closed task, else `created_at` – and by the
@@ -1834,12 +1899,16 @@ sub-directories, which that guard does not read: `contracts/vectors/environment/
 - **The audit detail of `task.fields`** is a closed contract (`contracts/audit/task.fields.json`, today `status`,
   `urgency`, `assignee_id`, `topic_id` and `additionalProperties: false`): every package
   that adds a field adds its property there (and to `task.create.json` where the field can be set at creation),
-  in its contract commit; an audit row with a property the contract does not name fails the hub's own check.
+  in its contract commit; an audit row with a property the contract does not name fails the hub's own check. The hub checks against
+  `src/agent_hub/audit/detail_schemas.py`, the resolved form generated from `contracts/audit/`
+  (`tests/platform/contracts/audit_details.py` compares the two): a package that adds or changes a detail
+  contract regenerates that module in the same commit.
   **Every detail property this ADR names has its package:** `status_id`, `from_status_id`, `transition_id`,
   `resolution_id`, `system` and `reason` with the values `workflow_change` and `status_archived` (WM-02); the
   type, parent and colour properties (WM-03); `sprint_id`, `points` and the `reason` values `sprint_complete`,
   `sprint_archived` and `parent_sprint` (WM-07); the two dates (WM-09); the two estimates (WM-16b); `rule_run`
-  (WM-14, also in `task.watch.json` and `task.offer.json`). The details of the other actions are contracts of
+  (WM-14, also in `task.close.json`, `task.watch.json` and `task.offer.json`) and the value `rule` of `by` in
+  the existing `task.close.json` (WM-14). The details of the other actions are contracts of
   their own, each added whole by its package: `task.rank` (the rank before and after), `task.key`, `task.watch`
   and `task.unwatch` (`source`), `task.mention`, `task.worklog` and `task.worklog_void` (`remaining_before`,
   `remaining_after`), `task.offer` and `task.offer_answer`, `topic.keys_start` (`adopted`).
@@ -1853,8 +1922,11 @@ sub-directories, which that guard does not read: `contracts/vectors/environment/
   has no `features`, ends the command with the refusal "work management is switched off on this hub"
   (`work_management_off`) before any request to a route of the feature; on, a `404` of such a route means what it
   means everywhere – not found or not readable –, never "switched off". The tool guesses nothing from a `404` and
-  reads no object first. (That the hub answers an API path no route serves with `404` whatever its query is a
-  rule of 03-api.md §1 on its own merits.) Every command on an organization's route names its organization, as the
+  reads no object first. (That the hub answers an API path no route serves with `404` whatever its query is **added by
+  WM-01, pull request #914**: on `develop` before it, 03-api.md §1 has no such rule, and the behaviour exists
+  only in code and only for a path without a query – step 1 of `src/agent_hub/http/pipeline.py` treats a request
+  without a route like an anonymous route, `404 not_found` from the router. #914 changes `check_query` so that
+  the query of such a path is not judged, and adds the row to 03-api.md §1.) Every command on an organization's route names its organization, as the
   tool's commands do today (`src/agent_platform/customfields.py:1039`).
 - **Either order of the two pull requests.** This text describes the first package as pull request #914 builds
   it. Whichever of #914 and this design reaches `develop` first, the other follows it: the "planned" marks of the
@@ -1869,7 +1941,11 @@ of each is `contracts/audit/<action>.json`, added by the package of the route): 
 `issue_type.archive`, `issue_type.unarchive`, `topic.types`, `topic.keys_start`, `board.put`, `board.archive`,
 `board.unarchive`, `sprint.create`, `sprint.edit`, `sprint.start`, `sprint.complete`, `sprint.archive`,
 `sprint.unarchive`, `automation.put`, `automation.enable`, `automation.disable`, `automation.archive`,
-`automation.unarchive` (configuration and planning). The settings of a person (`theme`, `shortcuts`,
+`automation.unarchive` (configuration and planning). **Existing actions a new function writes through an
+existing code path** – no new action, each named where it arises: `task.close` and `session.stopping` /
+`session.stopped` when a change into a `completed` status closes a task (by a person as today; by a rule with
+`by: "rule"` and `rule_run`, section 8 item 6); `task.fields` for a topic move, an assignment and a reopening, as
+today. The settings of a person (`theme`, `shortcuts`,
 `work_notifications`) are audited by the existing action of `PUT /v1/me/settings`, `settings.put`. A sealed profile
 (`workflow.profile` and the others) is an event and audited as every event is.
 
