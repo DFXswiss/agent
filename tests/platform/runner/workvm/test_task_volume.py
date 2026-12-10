@@ -1,0 +1,163 @@
+"""U-RUN-volume (ADR-776 section 4): before a work VM takes anything of its task, the runner opens the task volume in
+it (`WorkVms.open_volume`, `workvm-job crypt`) with a key derived from the task's key and the VM; a VM of an older
+image is used as before and logged, a refused opening writes nothing."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_runner import taskkeys
+from agent_runner.github import snapshot
+from agent_runner.operations.extensions import OperationFailed
+from agent_runner.store.migrate import migrate
+from agent_runner.taskwipe import folders
+from agent_runner.workvm import jobs, records
+from agent_runner.workvm.jobs import ShellResult, WorkVmError
+from agent_runner.workvm.manager import NO_ID, VOLUME_FAILED, CallFailed, WorkVms
+
+from .kit import TASK, World, pack_tar, session
+
+
+@pytest.fixture
+def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    assert migrate(runner_dsn).status == "applied"
+    created = World(dsn=runner_dsn, tmp=tmp_path)
+
+    async def guest_for(env: Any, local: Any) -> Any:
+        return created.guest()
+
+    monkeypatch.setattr(snapshot, "guest_for", guest_for)
+    return created
+
+
+def test_the_task_volume_opens_with_a_key_of_the_task_and_the_vm_before_every_writing_call(world: World) -> None:
+    world.workspace = {"a.txt": b"one"}
+    world.scripts["make test"] = (b"done\n", "exited", 0)
+
+    async def body(vms: WorkVms) -> str:
+        made = await vms.request(session(), {})
+        assert len(world.volumes) == 1  # opened when the VM was obtained, before the first mirror
+        await vms.call(None, session(), "workvm_exec", {"command": "make test"})
+        assert len(world.volumes) == 2  # again before the call that writes (idempotent in the VM)
+        await vms.call(None, session(), "workvm_status", {})
+        assert len(world.volumes) == 2  # a call that writes nothing opens nothing
+        return str(made["workvm_id"])
+
+    vm_id = world.run(body)
+    task_key = taskkeys.current().key(TASK, create=False)
+    assert task_key is not None
+    assert {opened for opened, _size, _key in world.volumes} == {vm_id}
+    assert {size for _vm, size, _key in world.volumes} == {50}  # the VM's disk
+    assert {key for _vm, _size, key in world.volumes} == {folders.volume_key(task_key, vm_id)}
+    assert folders.volume_key(task_key, vm_id) != folders.volume_key(task_key, vm_id + "x")
+
+
+def test_a_vm_of_an_older_image_is_used_as_before_and_logged_once(world: World) -> None:
+    world.helper_fail["crypt"] = ShellResult(jobs.UNKNOWN_COMMAND, b"", False)
+    world.scripts["make test"] = (b"done\n", "exited", 0)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await vms.request(session(), {})
+        return await vms.call(None, session(), "workvm_exec", {"command": "make test"})
+
+    assert world.run(body)["exit_code"] == 0
+    assert sum("volume_unsupported" in line for line in world.logs) == 1
+    assert [call for call in world.shell_calls if call[1] == "crypt"][1:] == []  # never asked again
+
+
+def test_a_refused_opening_writes_nothing(world: World) -> None:
+    world.workspace = {"a.txt": b"one"}
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(session(), {})
+        world.helper_fail["crypt"] = ShellResult(jobs.CRYPT_FAILED, b"", False)
+        with pytest.raises(CallFailed) as refused:
+            await vms.call(None, session(), "workvm_exec", {"command": "make test"})
+        assert (refused.value.error, refused.value.message) == ("unavailable", VOLUME_FAILED)
+
+    world.run(body)
+    assert world.started == []  # no job, no mirror after the refusal
+    assert any("volume_failed" in line for line in world.logs)
+
+
+def test_a_volume_that_does_not_open_when_the_vm_is_obtained_tears_the_vm_down(world: World) -> None:
+    world.helper_fail["crypt"] = ShellResult(jobs.CRYPT_FAILED, b"", False)
+
+    async def body(vms: WorkVms) -> list[str]:
+        with pytest.raises(OperationFailed) as refused:
+            await vms.request(session(), {})
+        assert (refused.value.code, refused.value.message) == ("workvm_unavailable", VOLUME_FAILED)
+        async with vms.deps.db.connection() as conn:
+            rows = await (await conn.execute("SELECT state, delete_reason FROM runner.workvm")).fetchall()
+        return [f"{state} {reason}" for state, reason in rows]
+
+    assert world.run(body) == ["deleted failed"]  # never left assigned to its scope
+    assert world.started == []
+    assert any("volume_failed" in line for line in world.logs)
+
+
+def test_a_resumed_vm_opens_its_volume_again_before_any_tool_reads_it(world: World, tmp_path: Path) -> None:
+    """After a stop the bind mounts are gone: the first call of any tool, the status and a pack open the volume again
+    (`volume_ready`), once per start; a refusal there is the closed answer of each."""
+    world.scripts["make test"] = (b"done\n", "exited", 0)
+
+    async def body(vms: WorkVms) -> None:
+        started = await vms.call(None, session(), "workvm_exec", {"command": "make test"})
+        [row] = await records.live(vms.deps.db)
+        assert await vms.stop(row, reason="session_paused")
+        opened = len(world.volumes)
+        await vms.call(None, session(), "workvm_output", {"job_id": started["job_id"]})  # starts it again
+        assert len(world.volumes) == opened + 1
+        await vms.call(None, session(), "workvm_output", {"job_id": started["job_id"]})
+        assert len(world.volumes) == opened + 1  # once per start
+        vms.volumes.opened.clear()  # a restarted runner does not know whether the VM restarted meanwhile
+        await vms.call(None, session(), "workvm_status", {})
+        assert len(world.volumes) == opened + 2
+        vms.volumes.opened.clear()
+        world.helper.pack = pack_tar({"index.html": b"<html>"})
+        await vms.pack_into(session(), "deploy/build", tmp_path / "dir.tar")
+        assert len(world.volumes) == opened + 3
+        vms.volumes.opened.clear()
+        world.helper_fail["crypt"] = ShellResult(jobs.CRYPT_FAILED, b"", False)
+        with pytest.raises(CallFailed) as refused:
+            await vms.call(None, session(), "workvm_output", {"job_id": started["job_id"]})
+        assert refused.value.message == VOLUME_FAILED
+        with pytest.raises(WorkVmError) as closed:
+            await vms.pack_into(session(), "deploy/build", tmp_path / "dir.tar")
+        assert closed.value.code == "workvm_volume_failed"
+        status = await vms.call(None, session(), "workvm_status", {})
+        assert status["jobs"] == []  # nothing read from the image's directories
+
+    world.run(body)
+
+
+def test_a_deleted_vm_leaves_what_the_process_knew_of_its_volume(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        await vms.request(session(), {})
+        [opened] = await records.live(vms.deps.db)
+        assert opened.id in vms.volumes.opened
+        assert await vms.delete(opened, reason="released")
+        assert opened.id not in vms.volumes.opened
+        world.helper_fail["crypt"] = ShellResult(jobs.UNKNOWN_COMMAND, b"", False)  # an older image
+        await vms.request(session(), {})
+        [plain] = await records.live(vms.deps.db)
+        assert plain.id in vms.volumes.plain
+        assert await vms.delete(plain, reason="released")
+        assert plain.id not in vms.volumes.plain
+
+    world.run(body)
+
+
+def test_a_vm_of_no_task_opens_no_volume(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        made = await vms.request(session(), {})
+        vm = await records.get(vms.deps.db, str(made["workvm_id"]))
+        assert vm is not None
+        world.volumes.clear()
+        await vms.open_volume(vm, NO_ID)
+
+    world.run(body)
+    assert world.volumes == []

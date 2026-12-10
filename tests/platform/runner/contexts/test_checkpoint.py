@@ -107,6 +107,27 @@ def test_an_idle_main_session_is_checkpointed_uploaded_and_committed(rig: Rig) -
     run(rig, body)
 
 
+def test_the_export_names_the_session_folder_s_key_to_a_guest_that_encrypts_it(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-776 section 4: an ended session's folder is locked after a restart of its VM; the export brings the key."""
+
+    async def fscrypt_guest(_db: Any, _vm_id: Any, feature: Any) -> bool:
+        return bool(feature == guest_features.FSCRYPT)
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "taken"
+        assert ck.guest.export_keys[sid] is None  # a guest of an older golden: no key
+        monkeypatch.setattr(guest_features, "current_guest", fscrypt_guest)
+        assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "identical"
+        key = ck.guest.export_keys[sid]
+        assert key is not None
+        assert len(key) == 86
+
+    run(rig, body)
+
+
 def test_only_main_sessions_in_ending_states_become_due(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck = await ckit(env)

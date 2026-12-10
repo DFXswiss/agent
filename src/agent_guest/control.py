@@ -46,13 +46,14 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from agent_guest import __version__, memory, registry
+from agent_guest import __version__, journalseal, memory, registry
 from agent_guest.apisock import ApiSockServer, PromptShutdown
 from agent_guest.authguard import AuthGuard
 from agent_guest.clock import Clock, SystemClock
 from agent_guest.config import ConfigError, GuestConfig, load_config
 from agent_guest.journal import Journal, JournalError
 from agent_guest.routing import Handler, Router
+from agent_guest.sandbox import unit
 from agent_guest.schema import SchemaError, SchemaSet
 from agent_guest.state import INACTIVE_STATES, Pending, State, StateError
 
@@ -327,6 +328,9 @@ class ControlService:
                 raise registry.RegistryError("registry_duplicate", name)
             ops[name] = op
         journal = Journal.open(self.config.journal, self.clock, schemas)
+        # the sessions' journal keys from the start (ADR-776 section 4): records of a running session are sealed also
+        # before the session machinery is first used after a restart of this process (`sessions.install` replaces it)
+        journal.sealer = journalseal.Sealer(unit.session_dir)
         try:
             state = State(journal)
             context = ControlContext(self.config, schemas, journal, state, Pending(journal, state), info)

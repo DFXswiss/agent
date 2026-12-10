@@ -21,13 +21,18 @@ from typing import Any, Protocol
 from agent_runner.errors import RunnerError
 
 HELPER = "/usr/local/sbin/workvm-job"
-HELPER_VERSION = 3
+HELPER_VERSION = 4
 """The helper this runner was written for (`HELPER_VERSION` of `images/workvm/files/usr/local/sbin/workvm-job`); the
 work image's smoke step checks it (HOT-60). Whether the image in use is the one of the runner's sources decides its
 source tag (`image.source_tag`)."""
 PACK_TOO_LARGE = 3
 """The exit code of `workvm-job pack` for a directory beyond its entries or bytes (`TOO_LARGE_EXIT` of the helper,
 ADR-524); a helper of an older image answers it with 2, like any other refusal."""
+CRYPT_FAILED = 3
+"""The exit code of a `workvm-job crypt` that could not open the task volume (`CRYPT_FAILED` of the helper, ADR-776
+section 4)."""
+UNKNOWN_COMMAND = 2
+"""The exit code of a helper for a command it does not know (`die`): an older work image has no `crypt`."""
 HEADER_LIMIT = 4096
 OUTPUT_LIMIT = 32768
 JOB_ID_RE = re.compile(r"^j-[0-9a-f]{12}$")
@@ -173,6 +178,11 @@ def parse_piece(result: ShellResult, *, limit: int) -> Piece:
     if body_bytes != len(body) or body_bytes > limit or start + body_bytes > output_bytes:
         raise WorkVmError("workvm_answer_invalid")
     return Piece(str(state), _exit_code(header["exit_code"]), output_bytes, start, body, duration)
+
+
+def crypt_argv(size_gib: int) -> list[str]:
+    """`workvm-job crypt`: open the task volume of `size_gib` GiB; the key goes on stdin (ADR-776 section 4)."""
+    return ["sudo", "-n", HELPER, "crypt", str(int(size_gib))]
 
 
 def start_argv(job_id: str, cwd: str, timeout: int | None) -> list[str]:
