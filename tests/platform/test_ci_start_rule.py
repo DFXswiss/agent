@@ -599,8 +599,15 @@ def _light_job_breaches(where: str, job: dict[str, Any], condition: str) -> list
     found: list[str] = []
     if normal(condition) != normal(LIGHT_GATE):
         found.append(f"{where}: lacks the light gate of ADR-902")
-    if (job.get("steps") or [None])[0] != RACE_STEP:
+    first = (job.get("steps") or [None])[0]
+    if first != RACE_STEP:
         found.append(f"{where}: its first step is not the fail-closed head check")
+    # nothing may turn the failure into a pass: no continue-on-error (also as an expression), shell, timeout or
+    # working directory on the first step, and no continue-on-error on the job
+    if isinstance(first, dict) and set(first) != RACE_STEP_KEYS:
+        found.append(f"{where}: the fail-closed head check has the keys {sorted(first)}, not {sorted(RACE_STEP_KEYS)}")
+    if "continue-on-error" in job:
+        found.append(f"{where}: continue-on-error on a light job")
     return found
 
 
@@ -1180,6 +1187,33 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         ),
         "lacks the light gate",
     ),
+    # the fail-closed step cannot be bypassed: its key set is exact, and the light job has no continue-on-error
+    *[
+        (
+            f"R3-first-step-{key}-{name}",
+            name,
+            lambda d, job=job, key=key, value=value: d["jobs"][job]["steps"][0].update({key: value}),
+            "the fail-closed head check has the keys",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+        for key, value in (
+            ("continue-on-error", True),
+            ("continue-on-error", "${{ true }}"),
+            ("shell", "true {0}"),
+            ("timeout-minutes", 0),
+            ("working-directory", "/tmp"),
+        )
+    ],
+    *[
+        (
+            f"R3-job-continue-on-error-{label}-{name}",
+            name,
+            lambda d, job=job, value=value: d["jobs"][job].update({"continue-on-error": value}),
+            "continue-on-error on a light job",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+        for label, value in (("true", True), ("expression", "${{ inputs.head != github.sha }}"))
+    ],
     # D2) private members (CONTRIBUTOR) pass the conditions; the gate checks write access itself
     (
         "D2-gate-without-contributor",
@@ -1936,6 +1970,9 @@ RACE_STEP = {
     '${BRANCH_TIP}); post Review 1 for the new head"\nexit 1\n',
 }
 """D3: the first step of every light job, before the checkout - a dispatch whose head moved fails closed."""
+RACE_STEP_KEYS = frozenset({"name", "if", "env", "run"})
+"""The exact keys of that step: `continue-on-error`, `shell`, `timeout-minutes` and `working-directory` could each turn
+its failure into a pass or a skip."""
 
 
 @pytest.mark.parametrize("name", sorted(LIGHT_FILES))
