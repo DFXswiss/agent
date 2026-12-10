@@ -64,6 +64,12 @@ def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
         "--property=PrivateNetwork=yes",
         "--property=RestrictAddressFamilies=",  # over the bus: the empty allow list, no socket family at all
         "--property=PrivateTmp=yes",
+        # an empty root: of the guest's files only the system's programs and libraries, the script, the engine and the
+        # Ogg reader, read-only - no `/etc`, `/opt/agent-guest`, `/var` or `/home`
+        "--property=RootDirectory=/run/agent-transcribe/root",
+        "--property=MountAPIVFS=yes",
+        "--property=BindReadOnlyPaths=/usr/bin /usr/lib -/usr/lib64 /bin /lib -/lib64"
+        f" {transcribe.SCRIPT} -{transcribe.ENGINE_DIR} -{transcribe.OGG_READER}",
         # the work directory in RAM (`TMPDIR`): the WAV of 40 MiB, the audio of 20 MiB and 4 MiB more; not `/tmp`,
         # which `DynamicUser` keeps on the disk
         "--property=TemporaryFileSystem=/dev/shm:size=67108864,mode=1777",
@@ -128,6 +134,10 @@ PINNED_PROPERTIES = (
     "PrivateNetwork=yes",
     "RestrictAddressFamilies=",
     "PrivateTmp=yes",
+    "RootDirectory=/run/agent-transcribe/root",
+    "MountAPIVFS=yes",
+    "BindReadOnlyPaths=/usr/bin /usr/lib -/usr/lib64 /bin /lib -/lib64 /usr/local/lib/agent-transcribe/transcribe.sh"
+    " -/opt/agent-transcribe -/opt/agent-guest/agent_guest/ogg.py",
     "TemporaryFileSystem=/dev/shm:size=67108864,mode=1777",
     "PrivateDevices=yes",
     "PrivateIPC=yes",
@@ -180,6 +190,44 @@ def test_the_unit_s_settings_are_exactly_the_pinned_ones() -> None:
     )
     assert [word.removeprefix("--setenv=") for word in argv if word.startswith("--setenv=")] == list(PINNED_ENVIRONMENT)
     assert len(argv) == 6 + len(PINNED_PROPERTIES) + len(PINNED_ENVIRONMENT) + 2
+
+
+def test_the_unit_sees_only_what_it_runs() -> None:
+    """The bound paths follow the script, the engine, the Ogg reader and the root the transcriber names (the Linux
+    tests point them at copies), and the variables of the script name the same engine and reader."""
+    transcriber = LinuxTranscriber(
+        script="/srv/t/transcribe.sh", engine_dir="/srv/t/engine", ogg_reader="/srv/t/ogg.py", root_dir="/srv/t/root"
+    )
+    assert transcriber.visible() == (
+        *transcribe.SYSTEM_PATHS, "/srv/t/transcribe.sh", "-/srv/t/engine", "-/srv/t/ogg.py"
+    )  # fmt: skip
+    argv = transcriber.argv("agent-transcribe-x")
+    assert "--property=RootDirectory=/srv/t/root" in argv
+    assert f"--property=BindReadOnlyPaths={' '.join(transcriber.visible())}" in argv
+    assert "--setenv=ENGINE_DIR=/srv/t/engine" in argv
+    assert "--setenv=OGG_READER=/srv/t/ogg.py" in argv
+    # no path of the guest's state, configuration or keys
+    assert not any(path.lstrip("-").startswith(("/etc", "/var", "/home", "/root", "/opt/agent-guest/")) for path in (
+        transcribe.SYSTEM_PATHS
+    ))  # fmt: skip
+
+
+def test_the_empty_root_is_made_with_its_mode_whatever_the_umask(tmp_path: Path) -> None:
+    """`empty_root` makes the root and its parents, 0755 under any umask (the unit's user must enter it), keeps one that
+    exists, and a failure (here a file in the way) changes nothing for the caller: the unit's start fails instead."""
+    root = tmp_path / "run" / "root"
+    old = os.umask(0o077)
+    try:
+        transcribe.empty_root(str(root))
+        transcribe.empty_root(str(root))
+    finally:
+        os.umask(old)
+    assert root.is_dir()
+    assert root.stat().st_mode & 0o777 == 0o755
+    blocked = tmp_path / "file"
+    blocked.write_text("")
+    transcribe.empty_root(str(blocked / "root"))
+    assert not (blocked / "root").exists()
 
 
 @pytest.mark.parametrize(

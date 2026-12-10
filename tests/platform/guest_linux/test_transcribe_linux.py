@@ -3,13 +3,15 @@
 The real ``systemd-run`` takes every pinned setting of ``LinuxTranscriber.argv`` (pinned in
 ``tests/platform/guest/test_transcribe``) and runs a command in that sandbox in place of the transcription script; the
 engine itself is not run. The image's script runs with the real decoder of the image (``opusdec``, and ``opusenc`` of
-the same package for its input).
+the same package for its input), also inside the real unit, whose view of the file system is checked from inside:
+none of the guest's files that every account may read.
 """
 
 from __future__ import annotations
 
 import resource
 import shlex
+import shutil
 import signal
 import subprocess
 import textwrap
@@ -60,6 +62,7 @@ def test_the_real_unit_starts_with_every_setting() -> None:
     `CPU_MAX_PERCENT`, a file to `FILE_SIZE_MAX`, the only network interface is the unit's own loopback
     (`PrivateNetwork=yes`), and no socket at all can be opened (`RestrictAddressFamilies=` with the empty list): not
     even `AF_UNIX`."""
+    transcribe.empty_root(transcribe.ROOT_DIR)
     argv = LinuxTranscriber(script="/bin/sh").argv(f"{transcribe.UNIT_PREFIX}probe")
     done = subprocess.run([*argv, "-c", PROBE], capture_output=True, timeout=60, check=False)
     assert done.returncode == 0, done.stderr
@@ -76,6 +79,51 @@ def test_the_real_unit_starts_with_every_setting() -> None:
     assert int(found["fsize"]) * 512 == transcribe.FILE_SIZE_MAX
     assert found["net"] == "lo"
     assert lines[10:] == ["AF_UNIX refused", "AF_INET refused", "AF_INET6 refused"]
+
+
+GUEST_FILES = ("/etc/passwd", "/etc/hostname", "/var/lib/dpkg/status", "/usr/share/common-licenses/GPL-3")
+"""Files of every Ubuntu 24.04 system that every account may read, outside the unit's bound paths."""
+VIEW = (
+    'echo "root $(ls -A / | tr "\\n" " ")"; echo "usr $(ls -A /usr | tr "\\n" " ")";'
+    f' for path in {" ".join(GUEST_FILES)} "$SECRET"; do'
+    '   if cat "$path" >/dev/null 2>&1; then echo "$path readable"; else echo "$path hidden"; fi; done;'
+    ' touch /usr/bin/written 2>/dev/null && echo "usr writable" || echo "usr read-only";'
+    ' touch /written 2>/dev/null && echo "root writable" || echo "root read-only"'
+)
+"""Reports from inside the unit what it sees of the file system: the entries of its root and of `/usr`, whether it can
+read the guest's files that every account may read (`GUEST_FILES` and `SECRET`, a world-readable file of the test) and
+whether it can write the bound system or its root."""
+
+
+def test_the_real_unit_sees_none_of_the_guest_s_files() -> None:
+    """The unit's root is empty but for its API file systems, `/tmp` and the bound paths (`RootDirectory`,
+    `BindReadOnlyPaths`; systemd leaves the empty mount points of the bound paths in it, names without content): a
+    file of the guest that every account may read - `/etc/passwd`, the package list under `/var`, a file of
+    `/usr/share`, a world-readable file of the test - cannot be read, and nothing can be written; the same files outside
+    the unit can be read."""
+    TEST_ROOT.mkdir(mode=0o755, parents=True, exist_ok=True)
+    TEST_ROOT.chmod(0o755)
+    secret = TEST_ROOT / "world-readable.txt"
+    secret.write_text("not for the transcription\n")
+    secret.chmod(0o644)
+    transcribe.empty_root(transcribe.ROOT_DIR)
+    argv = LinuxTranscriber(script="/bin/sh").argv(f"{transcribe.UNIT_PREFIX}view")
+    done = subprocess.run(
+        [*argv[:6], f"--setenv=SECRET={secret}", *argv[6:], "-c", VIEW], capture_output=True, timeout=60, check=False
+    )
+    assert done.returncode == 0, done.stderr
+    lines = done.stdout.decode().splitlines()
+    assert set(lines[0].split()[1:]) <= {"root", "bin", "lib", "lib64", "usr", "dev", "proc", "sys", "run", "tmp",
+                                         "var", "etc", "opt", "home"}  # fmt: skip
+    assert set(lines[1].split()[1:]) <= {"bin", "lib", "lib64", "local"}
+    assert lines[2:] == [
+        *(f"{path} hidden" for path in GUEST_FILES),
+        f"{secret} hidden",
+        "usr read-only",
+        "root read-only",
+    ]
+    outside = subprocess.run(["cat", *GUEST_FILES, str(secret)], capture_output=True, timeout=60, check=False)
+    assert outside.returncode == 0, outside.stderr
 
 
 ENGINE = (
@@ -132,6 +180,39 @@ def test_the_real_decoder_mixes_a_multichannel_voice_message_of_ten_minutes_down
     )  # fmt: skip
     assert unmixed.returncode == -signal.SIGXFSZ
     assert (work / "unmixed.wav").stat().st_size == transcribe.FILE_SIZE_MAX
+
+
+def test_the_image_s_script_transcribes_in_the_real_unit_with_the_real_decoder(tmp_path: Path) -> None:
+    """The whole path in the restricted unit: copies of the image's script, the Ogg reader and the engine's double
+    (outside `/root`, which `ProtectHome` hides) are the only files of the guest the unit sees besides the system; the
+    script reads the length with `python3`, decodes with the real `opusdec` into its work directory in RAM and hands
+    the WAV of two channels at 16 kHz to the engine, whose answer is the transcript. A file the engine reads besides its
+    own is not there."""
+    TEST_ROOT.mkdir(mode=0o755, parents=True, exist_ok=True)
+    TEST_ROOT.chmod(0o755)
+    image = TEST_ROOT / "transcribe-image"
+    shutil.rmtree(image, ignore_errors=True)
+    (image / "engine").mkdir(parents=True)
+    for directory in (image, image / "engine"):
+        directory.chmod(0o755)
+    script = image / "transcribe.sh"
+    shutil.copy(SRC.parent / "images/files/usr/local/lib/agent-transcribe/transcribe.sh", script)
+    script.chmod(0o755)
+    reader = image / "ogg.py"
+    shutil.copy(ogg_module.__file__, reader)
+    reader.chmod(0o644)
+    engine = image / "engine" / "whisper-cli"
+    engine.write_text(ENGINE.replace("#!/bin/sh\n", "#!/bin/sh\ncat /etc/passwd >/dev/null 2>&1 && exit 1\n", 1))
+    engine.chmod(0o755)
+    source, audio = tmp_path / "voice.wav", tmp_path / "voice.opus"
+    with wave.open(str(source), "wb") as found:
+        found.setnchannels(1)
+        found.setsampwidth(2)
+        found.setframerate(48000)
+        found.writeframes(b"\0\0" * 48000 * 3)
+    subprocess.run(["opusenc", "--quiet", str(source), str(audio)], check=True, timeout=120)
+    transcriber = LinuxTranscriber(script=str(script), engine_dir=str(image / "engine"), ogg_reader=str(reader))
+    assert transcriber.transcribe(audio.read_bytes()) == "spoken 2 16000"
 
 
 def _family_255(family_1: bytes) -> bytes:
