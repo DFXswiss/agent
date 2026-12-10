@@ -1,14 +1,18 @@
 """The CI start rule (CONTRIBUTING.md "CI start rule", ADR-889) in this repository's GitHub workflows and
 `.agent/ci.json`.
 
-A draft without the label `ci` starts no CI job; the label `ci` or a pull request that is not a draft starts only the
-light checks; a heavy suite starts only by hand (`workflow_dispatch`, or `workflow_call` from a manual run); a newer
-commit cancels the run of the older one. The allowlists below are explicit: a new workflow or job has to be named in
-one of them before it may start on an automatic trigger, and what a light, control or deploy job may run is pinned.
+A draft without the label `ci` starts no CI job - only the pure control workflows of `CONTROL` (the A38 signal, the
+guard, the release steps) run there too, by the owner's exemption, and they build and test nothing; the label `ci` or a
+pull request that is not a draft starts only the light checks; leaving draft starts nothing; a heavy suite starts only
+by hand (`workflow_dispatch`, or `workflow_call` from a manual run); a newer commit cancels the run of the older one.
+The allowlists below are explicit: a new workflow or job has to be named in one of them before it may start on an
+automatic trigger, and what a light, control or deploy job may run is pinned (a control workflow's triggers and jobs
+exactly, `CONTROL_PINS`).
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -26,7 +30,18 @@ LIGHT_JOBS = frozenset({("platform-static.yml", "static"), ("platform-pr-check.y
 """Light jobs: format, lint, types, build, unit tests without services; under about five minutes on the runner."""
 LIGHT_FILES = frozenset(name for name, _job in LIGHT_JOBS)
 CONTROL = frozenset({"a38-guard.yml", "a38-pr-event.yml", "platform-release-source.yml", "auto-release-pr.yaml"})
-"""Control workflows: no build and no test; they may keep their own triggers."""
+"""Control workflows (ADR-889, "Control workflows are exempt from rule 1"): no build and no test; they run also on a
+draft without `ci`, so their triggers and jobs are pinned exactly (`CONTROL_PINS`)."""
+CONTROL_PINS = {
+    "a38-guard.yml": "0e70049fd26731c49afb4933be4efad2db2bd80d660cf80ae42912a019f52896",
+    "a38-pr-event.yml": "5015cb550abaa4f384179188f17fd26224ce9ad285fb783117e4c4d5a4016413",
+    "auto-release-pr.yaml": "13bc03d7de1ec3e827c324588ae5da6dd31eede6a76f787bd19ac3efbb95d72b",
+    "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
+}
+"""SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger (the guard's included), a new
+step, command, action, runner or job fails until the owner's exemption covers it and the pin is updated here."""
+RUNNERS = frozenset({"ubuntu-latest"})
+"""The only runner of an automatically started light or control job: a standard GitHub runner, no larger size."""
 CONTROL_USES = {
     "a38-guard.yml": ("DFXswiss/agent/.github/actions/a38-guard@",),
     "auto-release-pr.yaml": ("actions/checkout@",),
@@ -144,7 +159,8 @@ def _concurrency_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) -
             found.append(f"{name}: serialized workflow's group changed")
         elif pinned is not None and cancel is not False:
             found.append(f"{name}: serialized workflow must keep cancel-in-progress: false")
-    elif "workflow_call" not in on:  # a called workflow runs in its caller's group
+    elif not ("workflow_call" in on and not set(on) - MANUAL):  # only a workflow run by hand or called by one runs
+        # in its caller's group; one with an automatic trigger next to `workflow_call` needs its own
         want = GROUP if ("pull_request" in on or "pull_request_target" in on) else REF_GROUP
         if group != want:
             found.append(f"{name}: concurrency group is not {want}")
@@ -156,6 +172,18 @@ def _concurrency_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) -
 def _workflow_file(uses: str) -> str:
     """The file name a `uses` names (`./.github/workflows/x.yml` or `owner/repo/.../x.yml@ref` -> `x.yml`)."""
     return uses.rsplit("/", maxsplit=1)[-1].split("@", maxsplit=1)[0]
+
+
+def _light_workflow(uses: str) -> bool:
+    """A `uses` that names a light workflow of this repository: a local path only - a remote reusable workflow of the
+    same file name (`owner/repo/.github/workflows/platform-static.yml@ref`) is another workflow."""
+    return uses.startswith("./.github/workflows/") and _workflow_file(uses) in LIGHT_FILES
+
+
+def pin(data: dict[Any, Any]) -> str:
+    """The digest of a workflow's triggers and jobs (`CONTROL_PINS`)."""
+    text = json.dumps({"on": triggers(data), "jobs": data.get("jobs")}, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def _workflow_breaches(name: str, data: dict[Any, Any]) -> list[str]:
@@ -173,6 +201,9 @@ def _workflow_breaches(name: str, data: dict[Any, Any]) -> list[str]:
         found.append(f"{name}: pull_request types {types} are not {TYPES}")
     if name in LIGHT_FILES:
         found += _light_trigger_breaches(name, on)
+    # the exemption of the control workflows from rule 1 is closed: their triggers and jobs are pinned exactly
+    if name in CONTROL and pin(data) != CONTROL_PINS.get(name):
+        found.append(f"{name}: control workflow changed its triggers or jobs (pin {pin(data)})")
     found += _concurrency_breaches(name, data, on)
     return found
 
@@ -187,7 +218,7 @@ def _step_breaches(where: str, step: dict[str, Any], *, kind: str, name: str, au
     )
     if STARTS.search(run) and not manual_only:
         found.append(f"{where}: a step starts another workflow run")
-    if uses.startswith("./.github/workflows/") and _workflow_file(uses) not in LIGHT_FILES:
+    if "/.github/workflows/" in uses and not _light_workflow(uses):
         found.append(f"{where}: a step uses the workflow {uses}")
     if HEAVY_COMMAND.search(run):
         found.append(f"{where}: a step runs a heavy suite's command")
@@ -222,13 +253,21 @@ def _job_breaches(name: str, job_name: str, job: dict[str, Any], on: dict[str, A
         if "services" in job or "container" in job:
             found.append(f"{where}: automatic job with services or a container")
         uses = str(job.get("uses") or "")
-        if uses and _workflow_file(uses) not in LIGHT_FILES:
+        if uses and not _light_workflow(uses):
             found.append(f"{where}: an automatic job calls the workflow {uses}")
         kind = "light" if light else "control" if name in CONTROL else "deploy"
         if kind == "deploy" and "pull_request" in on:
             kind = "control"  # a deploy job on a pull request is held to the control rules
+        # one standard runner per job: no matrix of parallel runners and no larger runner size
+        if kind != "deploy" and "strategy" in job:
+            found.append(f"{where}: automatic {kind} job with a strategy (matrix)")
+        if kind != "deploy" and not uses and job.get("runs-on") not in RUNNERS:
+            found.append(f"{where}: automatic {kind} job runs on {job.get('runs-on')!r}, not {sorted(RUNNERS)}")
         for step in job.get("steps") or []:
             found += _step_breaches(where, step, kind=kind, name=name, automatic=automatic)
+    # K) the workflow's group decides what a newer commit cancels: a job's own group would keep the older run
+    if "concurrency" in job:
+        found.append(f"{where}: job-level concurrency")
     # c) the exact gate on every job of a pull-request workflow outside CONTROL
     if "pull_request" in on and name not in CONTROL and normal(condition) != normal(GATE):
         found.append(f"{where}: lacks the CI start rule gate")
@@ -514,6 +553,80 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "concurrency group is not",
     ),
     ("K-no-cancel", "platform-static.yml", lambda d: d["concurrency"].update({"cancel-in-progress": False}), "cancel"),
+    # Review 2 of #889, finding 2.8: the gaps of these rules
+    # - the control exemption is closed: triggers (the guard's too) and jobs are pinned, not checked by a tool list
+    (
+        "P-guard-new-trigger",
+        "a38-guard.yml",
+        lambda d: d[True].update({"pull_request": {"types": ["ready_for_review"]}}),
+        "control workflow changed",
+    ),
+    (
+        "P-guard-follows-a-light-workflow",
+        "a38-guard.yml",
+        lambda d: d[True]["workflow_run"].update({"workflows": ["a38 pr event", "platform static"]}),
+        "control workflow changed",
+    ),
+    (
+        "P-tool-outside-the-list",
+        "a38-pr-event.yml",
+        lambda d: _step(d["jobs"]["event"], {"run": "cargo test --workspace"}),
+        "control workflow changed",
+    ),
+    (
+        "P-script-in-release-source",
+        "platform-release-source.yml",
+        lambda d: _step(d["jobs"]["source"], {"run": "bash scripts/ci.sh"}),
+        "control workflow changed",
+    ),
+    # - a light workflow that may also be called keeps the group of rule K
+    (
+        "K-light-with-workflow-call",
+        "platform-static.yml",
+        lambda d: (d[True].update({"workflow_call": None}), d["concurrency"].update({"group": "static"})),
+        "concurrency group is not",
+    ),
+    # - no group of a job's own
+    (
+        "K-job-concurrency",
+        "platform-static.yml",
+        lambda d: d["jobs"]["static"].update({"concurrency": {"group": "static", "cancel-in-progress": False}}),
+        "job-level concurrency",
+    ),
+    # - a remote reusable workflow is no light workflow, whatever its file name
+    (
+        "J-remote-reusable-job",
+        "platform-pr-check.yml",
+        lambda d: d["jobs"].update(
+            {"remote": {"if": GATE, "uses": "example-org/other/.github/workflows/platform-static.yml@main"}}
+        ),
+        "calls the workflow",
+    ),
+    (
+        "J-remote-reusable-step",
+        "platform-static.yml",
+        lambda d: _step(d["jobs"]["static"], {"uses": "example-org/other/.github/workflows/platform-static.yml@v1"}),
+        "a step uses the workflow",
+    ),
+    # - one standard runner: no matrix, no larger runner
+    (
+        "M-matrix",
+        "platform-static.yml",
+        lambda d: d["jobs"]["static"].update({"strategy": {"matrix": {"python": ["3.12", "3.13"]}}}),
+        "strategy (matrix)",
+    ),
+    (
+        "M-larger-runner",
+        "platform-pr-check.yml",
+        lambda d: d["jobs"]["check"].update({"runs-on": "ubuntu-latest-16-cores"}),
+        "runs on",
+    ),
+    (
+        "M-larger-runner-control",
+        "a38-pr-event.yml",
+        lambda d: d["jobs"]["event"].update({"runs-on": "ubuntu-latest-16-cores"}),
+        "runs on",
+    ),
     # e) schedule outside control; another label in a job condition
     ("e-schedule", "platform-static.yml", lambda d: d[True].update({"schedule": [{"cron": "0 * * * *"}]}), "schedule"),
     (

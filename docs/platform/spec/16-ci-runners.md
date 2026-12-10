@@ -1453,14 +1453,15 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    (`AppGitHub.orders`, Metadata read for the permission); the command queues the named checks (without names: every
    heavy check) for exactly that head of an open pull request; a command for another head starts nothing; a check
    already run on the head is not started twice. A heavy check that has a run on a head always gets its own status
-   `agent/<name>`, also with `statuses` `aggregate` (step 6, `controller.posts_check`). A restarted controller applies
-   the commands among the newest 100 comments that name current heads again, so such a heavy check comes back into the
-   head's runs and `agent/ci` (the runner joins it under the same key). A command beyond those 100 comments is not read
-   again: a heavy check still running then comes back from the controller's ledger (`open-heads.json`,
-   `Controller._resume`); for one that had ended, the restarted controller's `agent/ci` counts the light checks alone and may turn `success` under the
-   same digest, and what keeps a failed heavy check blocking the merge is its own `agent/<name>` from before the
-   restart, which the merge gate counts (step 7). A newer head of the pull
-   request ends every check of the older head in the same poll (`superseded`, step 6).
+   `agent/<name>`, also with `statuses` `aggregate` (step 6, `controller.posts_check`). A replay never starts a check
+   again; only a new comment does: the controller's ledger (`open-heads.json`) keeps every handled command that names a
+   current head (comment ID, head and names) and every command not applied yet, and a restarted controller skips the
+   comments it names. A heavy check queued or running at the restart comes back from the ledger's heads
+   (`Controller._resume`), also on an unlabelled draft, which is followed again for exactly that; for one that had
+   ended, the restarted controller's `agent/ci` counts the light checks alone and may turn `success` under the same
+   digest, and what keeps a failed heavy check blocking the merge is its own `agent/<name>` from before the restart,
+   which the merge gate counts (step 7). A newer head of the pull request ends every check of the older head in the
+   same poll (`superseded`, step 6).
 5. **Run** (`area.py`, op `check`). A heavy check starts only once the defect-free Review 1 comment of its head exists
    (a light check needs none, ADR-889)
    ([E-59](../KONZEPT.md#e-59), [ADR-655](../adr/655-full-suite-after-review-1.md); target of
