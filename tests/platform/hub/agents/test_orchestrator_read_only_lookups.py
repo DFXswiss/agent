@@ -94,10 +94,14 @@ def test_the_migration_gives_the_old_orchestrator_snapshots_the_read_only_lookup
         browser_task = _task(writer, browsing)
         acting = _task(writer, with_input)
         looking = _task(writer, AFTER)  # an orchestrator that already looks up pages never gets the right
-        tasks = {hosted: AFTER, narrow: {**AFTER, "reads": "workgroup"}, partial: other_types}
+        tasks: dict[UUID, dict[str, Any] | None] = {
+            hosted: AFTER,
+            narrow: {**AFTER, "reads": "workgroup"},
+            partial: other_types,
+        }
         tasks.update({renamed: assigned, review: REVIEW, plain: None})
         tasks.update({browser_task: browsing_after, acting: with_input, looking: AFTER})
-        sessions = {
+        sessions: dict[UUID, dict[str, Any] | None] = {
             _session(writer, hosted, BEFORE): AFTER,
             _session(writer, partial, other_types): other_types,
             _session(writer, review, REVIEW): REVIEW,
