@@ -366,26 +366,122 @@ def test_a_heavy_check_running_on_an_unlabelled_draft_comes_back_after_a_restart
     assert _started(link) == [(7, SHA, "suite")]
 
 
-def test_a_held_heavy_check_on_an_unlabelled_draft_queues_again_after_a_restart(tmp_path: Path) -> None:
-    """A heavy check that waited for Review 1 at the restart queues again (with the head's archive) and starts once the
-    Review 1 comment exists - once."""
+@pytest.mark.parametrize("draft", [True, False], ids=["unlabelled-draft", "no-draft"])
+def test_a_held_heavy_check_queues_again_after_a_restart(tmp_path: Path, draft: bool) -> None:
+    """Review 2 of #889, finding 2.4: a heavy check that waited for Review 1 at the restart queues again (with the
+    head's archive) instead of staying `pending` for ever, and starts once the Review 1 comment exists - once."""
     control, link, github, _clock, _logs, orders = _mixed(tmp_path)
     link.first = {SHA: False}
-    github.open = [Pull(7, SHA, "develop", draft=True)]
+    link.fits = {"standard": False}  # the light check of the pull request that is no draft stays queued as well
+    github.open = [Pull(7, SHA, "develop", draft=draft)]
     orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
     _tick(control)
     _tick(control)
-    assert [entry["checks"] for entry in _ledger(control)["heads"]] == [{"suite": None}]
+    assert [entry["checks"]["suite"] for entry in _ledger(control)["heads"]] == [None]
     restarted = _restart(control)
     _tick(restarted)
     head = restarted.heads[(REPO, 7)]
-    assert [(run.check.name, run.state) for run in head.runs] == [("suite", "queued")]
+    assert ("suite", "queued") in [(run.check.name, run.state) for run in head.runs]
     assert head.archive is not None
     assert _statuses(github, "agent/suite")[-1] == ("pending", HELD)
     link.first = {SHA: True}
     _tick(restarted)
     _tick(restarted)
-    assert _started(link) == [(7, SHA, "suite")]
+    assert [name for _number, _sha, name in _started(link)].count("suite") == 1
+
+
+def test_a_command_for_a_head_newer_than_the_poll_applies_once_the_head_is_listed(tmp_path: Path) -> None:
+    """Review 2 of #889, finding 2.2: a push and its command between the poll's two reads - the list of pull requests
+    still names the older head - is not lost: it starts nothing on the older head and applies once the new head is
+    listed."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    _tick(control)
+    orders.append(Order(1, 7, NEW, ("suite",), WALL + 1))  # names the head the next list will show
+    _tick(control)
+    _tick(control)
+    assert logs.count("ci.order_dropped number=7 reason=not_the_head") == 1  # logged once, read again every poll
+    assert 1 not in control.seen
+    github.open = [Pull(7, NEW, "develop")]
+    _tick(control)
+    _tick(control)
+    assert (7, NEW, "suite") in _started(link)
+    assert (7, SHA, "suite") not in _started(link)
+
+
+def test_an_orphan_ended_with_the_setting_aggregate_ends_the_heavy_checks_own_status(tmp_path: Path) -> None:
+    """Review 2 of #889, finding 2.5: with `statuses` = `aggregate` a heavy check posts its own `agent/<name>`; when a
+    restart finds its head superseded, that status ends `error` as well instead of staying `pending`."""
+    control, _link, github, _clock, _logs, orders = _mixed(tmp_path, repositories=[_repository("aggregate")])
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    assert _statuses(github, "agent/suite")[-1] == ("pending", "running")
+    assert [entry["own"] for entry in _ledger(control)["heads"]] == [["suite"]]  # not the light check: no own status
+    restarted = _restart(control)
+    github.open = [Pull(7, NEW, "develop")]
+    _tick(restarted)
+    old = [(context, state) for sha, context, state, _description, _url in github.statuses if sha == SHA]
+    assert old[-2:] == [("agent/suite", "error"), ("agent/ci", "error")]
+    assert ("agent/lint", "error") not in old
+
+
+def test_a_running_light_check_keeps_no_vm_when_its_pull_request_becomes_an_unlabelled_draft(tmp_path: Path) -> None:
+    """Review 2 of #889, finding 2.6: the light check of a labelled draft runs; the label is removed - it is stopped in
+    the runner and waits; the label set again starts it under a new key, so the runner does not join the stopped
+    check."""
+    control, link, github, _clock, logs, _orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    _tick(control)
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _tick(control)
+    assert link.ops("cancel") == [{"check_id": "ck-000000000001", "reason": "stopped"}]
+    assert "ci.check_paused number=7 check=lint check_id=ck-000000000001" in logs
+    assert _statuses(github, "agent/lint")[-1] == ("pending", PAUSED)
+    assert [(run.state, run.check_id, run.attempt) for run in control.heads[(REPO, 7)].runs] == [("queued", None, 1)]
+    _tick(control)
+    assert len(link.ops("cancel")) == 1
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint"), (7, SHA, "lint")]
+    assert link.ops("check")[-1]["key"].endswith("/lint#1")
+
+
+def test_a_light_check_a_command_names_runs_on_an_unlabelled_draft(tmp_path: Path) -> None:
+    """Review 2 of #889, finding 2.7: a command naming a light check on a draft without the label `ci` starts it - it
+    is not paused for ever - and it is not stopped while the pull request stays such a draft."""
+    control, link, github, _clock, _logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    orders.append(Order(1, 7, SHA, ("lint",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]
+    assert PAUSED not in [text for _state, text in _statuses(github, "agent/lint")]
+    _tick(control)
+    assert link.ops("cancel") == []
+
+
+def test_a_restart_keeps_what_a_command_ordered_and_how_often_a_check_was_stopped(tmp_path: Path) -> None:
+    """The ledger keeps `ordered` and `attempts`: a light check a command ordered on an unlabelled draft stays ordered
+    after a restart, and a stopped light check starts after a restart under its new key."""
+    control, link, github, _clock, _logs, orders = _mixed(tmp_path)
+    link.fits = {"standard": False}
+    github.open = [Pull(7, SHA, "develop", draft=True), Pull(8, SHA, "develop", draft=True, labels=("ci",))]
+    orders.append(Order(1, 7, SHA, ("lint",), WALL + 1))
+    _tick(control)
+    control.heads[(REPO, 8)].runs[0].attempt = 2  # stopped twice before
+    _tick(control)
+    entries = {entry["number"]: entry for entry in _ledger(control)["heads"]}
+    assert (entries[7]["ordered"], entries[8]["attempts"]) == (["lint"], {"lint": 2})
+    restarted = _restart(control)
+    _tick(restarted)
+    link.fits = {}
+    _tick(restarted)
+    keys = sorted((body["head"]["number"], body["key"].rsplit("/", 1)[1]) for body in link.ops("check"))
+    assert keys == [(7, "lint"), (8, "lint#2")]
 
 
 def test_a_handled_command_is_forgotten_once_its_head_is_no_longer_the_head(tmp_path: Path) -> None:
@@ -629,7 +725,8 @@ def test_a_failed_read_of_the_commands_and_the_bound_of_the_handled_ones(
     monkeypatch.setattr(module, "ORDERS_SEEN_MAX", 2)
     orders.extend(Order(ident, 9, SHA, (), WALL + 1) for ident in range(1, 5))
     _tick(control)
-    assert list(control.seen) == [3, 4]  # the oldest handled commands are forgotten first
+    assert list(control.dropped) == [3, 4]  # the oldest commands for no current head are forgotten first
+    assert control.seen == {}  # none of them was applied
     assert link.ops("check")[-1]["check"]["name"] == "lint"
     orders.extend(Order(ident, 7, SHA, ("suite",), WALL + 2) for ident in range(5, 8))
     _tick(control)

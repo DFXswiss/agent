@@ -1234,6 +1234,9 @@ def test_a_restart_supersedes_the_running_checks_of_a_head_that_is_no_longer_the
             "version": VERSION,
             "checks": {"unit": "ck-000000000001", "lint": "ck-000000000002"},
             "link": page,
+            "own": ["unit", "lint"],
+            "ordered": [],
+            "attempts": {},
         }
     ]
     assert os.stat(before.ledger).st_mode & 0o777 == 0o600
@@ -1264,7 +1267,9 @@ def test_a_restart_supersedes_a_queued_head_it_forgot_without_a_cancel(tmp_path:
     _tick(control)
     assert link.ops("cancel") == []
     old = [(context, state, description) for sha, context, state, description, _url in github.statuses if sha == SHA]
-    assert old == [("agent/ci", "error", SUPERSEDED)]  # the setting `aggregate`: no status per check
+    # the earlier start (setting `both`) posted `agent/unit` and `agent/lint` (`Orphan.own`): they end as well, also
+    # under the setting `aggregate` of this start, instead of staying `pending`
+    assert sorted(old) == [(context, "error", SUPERSEDED) for context in ("agent/ci", "agent/lint", "agent/unit")]
 
 
 def test_a_restart_cancels_the_checks_of_a_closed_pull_request_without_a_status(tmp_path: Path) -> None:
@@ -1449,6 +1454,14 @@ def test_the_ledger_leaves_out_what_does_not_fit_and_sends_its_cancels_again(tmp
         {**good, "checks": {"Bad Name": None}},
         {**good, "checks": {"unit": "ck-1"}},
         {**good, "checks": {"unit": 3}},
+        {**good, "own": "unit"},
+        {**good, "own": ["Bad Name"]},
+        {**good, "ordered": [3]},
+        {**good, "attempts": []},
+        {**good, "attempts": {"unit": 0}},
+        {**good, "attempts": {"unit": True}},
+        {**good, "attempts": {"unit": "1"}},
+        {**good, "attempts": {"Bad Name": 1}},
     ]
     cancels = {
         "ck-00000000000a": "superseded",

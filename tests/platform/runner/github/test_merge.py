@@ -461,6 +461,57 @@ def test_a_green_aggregate_does_not_hide_a_failed_heavy_check(
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_a_changed_definition_does_not_hide_a_failed_heavy_check(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Review 2 of #889, finding 2.1: a heavy check that failed on the head keeps blocking after the base changed its
+    `.agent/ci.json` - the red status of the earlier digest counts until the check passes under the current one; a
+    cancel of the earlier definition (`error`) does not block, and a success of the earlier digest is no green."""
+    github = start_github(world=with_base_checks(MIXED_CHECKS))
+    head = feature(github)
+    version = version_of(MIXED_CHECKS.encode())
+    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x"}]}')
+    statuses = repo(github).statuses
+
+    def post(context: str, state: str, digest: str) -> None:
+        statuses.append(CommitStatus(900 + len(statuses), head, context, state, BOT, stamped(digest, "x")))
+
+    post("agent/suite", "failure", before)
+    post("agent/lint", "success", version)
+    post("agent/ci", "success", version)
+
+    async def body(r: R10) -> None:
+        sid = await gated_on(r, tmp_path)
+        red = await r.run(sid, "github.merge", merge(head))
+        assert refused(red) == "rights_denied"
+        assert "they are failure" in message(red)
+        post("agent/suite", "error", before)  # the earlier definition's run was cancelled: no result
+        cancelled = await r.run(sid, "github.merge", merge(head), key="cancelled")
+        assert cancelled.state == "succeeded", cancelled.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_failed_heavy_check_of_an_earlier_definition_passes_once_it_runs_again(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    github = start_github(world=with_base_checks(MIXED_CHECKS))
+    head = feature(github)
+    version = version_of(MIXED_CHECKS.encode())
+    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x"}]}')
+    statuses = repo(github).statuses
+    for state, digest in (("failure", before), ("success", version)):
+        statuses.append(CommitStatus(900 + len(statuses), head, "agent/suite", state, BOT, stamped(digest, "x")))
+    statuses.append(CommitStatus(990, head, "agent/lint", "success", BOT, stamped(version, "x")))
+
+    async def body(r: R10) -> None:
+        sid = await gated_on(r, tmp_path)
+        op = await r.run(sid, "github.merge", merge(head))
+        assert op.state == "succeeded", op.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 def test_the_merge_gate_without_a_light_check_and_without_a_run_merges(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
