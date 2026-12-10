@@ -1,7 +1,7 @@
 # ADR-433: Organization skill sets – an admin-named GitHub source, pinned at every session start, delivered read-only
 
 Status: Accepted (2026-12-02); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05,
-[E-70](../KONZEPT.md#e-70) point 1B): the start's read uses the task owner's own GitHub connection only while the owner
+[E-71](../KONZEPT.md#e-71) point 1B): the start's read uses the task owner's own GitHub connection only while the owner
 writes in the session's workgroup and released the connection to it (`opened_for_start` refuses `owner_left` and
 `not_released`, the start fails `github_not_connected`); a copy of the operator's account needs no release.
 

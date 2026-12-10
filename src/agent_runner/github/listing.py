@@ -2,7 +2,7 @@
 `result_github_list_identities`): which GitHub identities the task may use, which one applies now and which humans may
 be named as co-authors.
 
-The human is the task owner (`credentials.acting.identity_user`, KONZEPT E-70, ADR-636), whoever started the turn; a
+The human is the task owner (`credentials.acting.identity_user`, KONZEPT E-71, ADR-636), whoever started the turn; a
 session whose owner is not known is refused `identity_forbidden` (`acting.OWNER_UNKNOWN`).
 
 Pre-check (`check`, no connection needed, refuses only a session without a known owner): the task owner

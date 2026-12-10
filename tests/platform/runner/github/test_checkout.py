@@ -40,7 +40,7 @@ SCHEMAS = SchemaSet(CONTRACTS)
 def test_a_typed_turn_checks_out_with_the_task_owners_released_account(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    """KONZEPT E-70, ADR-636: bob types into the pane of the owner's session (his window paired with `write`); the
+    """KONZEPT E-71, ADR-636: bob types into the pane of the owner's session (his window paired with `write`); the
     turn's `github.checkout` runs like a prompt of the task - with the owner's released account, never refused for want
     of a confirmed sender - and the registration names bob."""
     github = start_github(world=world())
@@ -323,8 +323,8 @@ def test_sweep_removes_only_old_scratch_directories(tmp_path: Path) -> None:
             tmp_dir = tmp_path / "tmp"
 
     assert snapshot.sweep(Context) == 0
-    old = snapshot.fresh(Context, "old")
-    young = snapshot.fresh(Context, "young")
+    old = snapshot.fresh(Context, "old", None)
+    young = snapshot.fresh(Context, "young", None)
     (tmp_path / "tmp" / "other").mkdir()
     os.utime(old, (0, 0))
     assert snapshot.sweep(Context, now=lambda: snapshot.SCRATCH_MAX_AGE_S + 10) == 1
@@ -337,7 +337,7 @@ def test_sweep_tolerates_a_directory_removed_meanwhile(tmp_path: Path, monkeypat
         class config:
             tmp_dir = tmp_path / "tmp"
 
-    snapshot.fresh(Context, "racing")
+    snapshot.fresh(Context, "racing", None)
 
     def gone(self: Path) -> os.stat_result:
         raise FileNotFoundError(str(self))

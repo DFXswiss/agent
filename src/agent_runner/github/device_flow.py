@@ -6,7 +6,7 @@ the named app: `oauth_app` or `github_app`, KOR-65; not together with `token`),
 `identity_id` (the record of the requesting user to fill), `org_id` (the operator's account as the company account of
 that organization, ADR-078 section 7; a team organization's company account is its GitHub App, ADR-681),
 `signing_key` (also an own signing key) and `release_wg` (store the connection released to this workgroup as well:
-the workgroup of the task whose operation waits for it, KONZEPT E-70 point 1B, ADR-636; ignored for a company
+the workgroup of the task whose operation waits for it, KONZEPT E-71 point 1B, ADR-636; ignored for a company
 account); IDs are UUIDv7 text. Any other key or form is `upstream_error`, a token that
 is not printable ASCII up to 4096 characters `token_invalid`.
 

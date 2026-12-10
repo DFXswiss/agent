@@ -1,0 +1,29 @@
+{
+  "schema": "approval-policy/v1",
+  "check_name": "agent/approval",
+  "environments": {
+    "dev": true,
+    "stg": false,
+    "prd": false
+  },
+  "repositories": ["DFXswiss/*"],
+  "a38": {
+    "inline": [],
+    "guard_removed": [],
+    "accounts": ["github-actions[bot]", "dfxswiss-pr-guard[bot]"]
+  },
+  "bases": {
+    "develop": {"heads": "feature", "reviews": "a38", "merge": "agent"},
+    "staging": {"heads": ["develop"], "reviews": "none", "merge": "agent"},
+    "main": {"heads": ["staging"], "reviews": "none", "merge": "human"}
+  },
+  "required_checks": ["A38 / report ({base})"],
+  "release_held_runs": {
+    "enabled": false,
+    "never": []
+  },
+  "review2_waiver": {
+    "prefix": "ohne review 2:",
+    "accounts": []
+  }
+}

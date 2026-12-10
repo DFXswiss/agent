@@ -451,7 +451,7 @@ def test_the_owner_connection_gives_a_client_of_the_owner(monkeypatch: pytest.Mo
 def test_the_start_opens_the_owner_connection_only_where_released_and_never_a_foreign_copy(
     monkeypatch: pytest.MonkeyPatch, body: dict[str, Any], foreign: bool, writes: bool, expected: str | None
 ) -> None:
-    """ADR-433 section 2 as amended by ADR-636 (KONZEPT E-70 point 1B): the start's read uses the owner's own connection
+    """ADR-433 section 2 as amended by ADR-636 (KONZEPT E-71 point 1B): the start's read uses the owner's own connection
     through the one place of personal connections, only while the owner writes in the session's workgroup and released
     the connection to it."""
     opened: list[tuple[str, str]] = []

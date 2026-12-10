@@ -1,4 +1,4 @@
-"""U-RUN-github: the agent of a session acts as the agent of its task (KONZEPT E-70, ADR-636; before HOT-14, ADR-070;
+"""U-RUN-github: the agent of a session acts as the agent of its task (KONZEPT E-71, ADR-636; before HOT-14, ADR-070;
 05-runner.md section 12 step 3). A personal connection is the task owner's, used only where the owner released it, and
 never the connection of the person who started the turn.
 
@@ -270,7 +270,7 @@ async def turn(kit: OKit, sid: str, actor: str | None) -> None:
 def test_a_shared_task_acts_with_the_github_of_its_owner_whoever_gave_the_instruction(
     store_dsn: str, start_github: Callable[..., GitHub]
 ) -> None:
-    """KONZEPT E-70: bob (connected, his account reaches the repository) instructs alice's task while alice is not
+    """KONZEPT E-71: bob (connected, his account reaches the repository) instructs alice's task while alice is not
     connected: the step waits for alice - the card names her - and GitHub never sees bob's token; once alice connects
     (released to the workgroup) it runs with hers; the audit keeps bob as the person of the turn."""
     world = seed()
@@ -336,7 +336,7 @@ def test_a_continuation_of_the_platform_acts_with_the_github_of_the_task_owner(
 
 def test_a_turn_of_nobody_known_acts_with_the_github_of_the_task_owner(store_dsn: str, github: GitHub) -> None:
     """A typed turn with no single writer attached, or prompts of two people in one turn: no person is named, and the
-    step acts with the task owner's released connection like any other (KONZEPT E-70: never "for nobody")."""
+    step acts with the task owner's released connection like any other (KONZEPT E-71: never "for nobody")."""
 
     async def body(kit: OKit, served: dict[str, Any]) -> None:
         await connect(kit, served, ALICE)
@@ -352,7 +352,7 @@ def test_a_turn_of_nobody_known_acts_with_the_github_of_the_task_owner(store_dsn
 
 
 def test_the_owners_own_connection_acts_only_where_it_is_released(store_dsn: str, github: GitHub) -> None:
-    """KONZEPT E-70 point 1B: alice's connection released to another workgroup acts for no task here - the step is
+    """KONZEPT E-71 point 1B: alice's connection released to another workgroup acts for no task here - the step is
     refused with the remedy, is not held and sends nothing to GitHub; released to this workgroup it acts."""
 
     async def body(kit: OKit, served: dict[str, Any]) -> None:

@@ -1968,6 +1968,40 @@
       "owner": "HOT-53"
     },
     {
+      "method": "POST",
+      "path": "/v1/device/loki/query",
+      "name": "device-loki-query",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-loki-query.request.json",
+      "response": "api/device-loki-query.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "LOKI-01"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/loki/claim",
+      "name": "device-loki-claim",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-loki-claim.request.json",
+      "response": "api/device-loki-claim.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "LOKI-02"
+    },
+    {
       "method": "GET",
       "path": "/v1/device/pr-watch",
       "name": "device-pr-watch",
@@ -2872,6 +2906,44 @@
       "read_resource": null,
       "streaming": false,
       "owner": "KOR-41"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/logs",
+      "name": "workgroup-logs",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/workgroup-logs.request.json",
+      "response": "api/workgroup-logs.response.json",
+      "read_resource": "workgroup.logs",
+      "streaming": false,
+      "owner": "LOKI-01"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/workgroups/{wg}/logs",
+      "name": "workgroup-logs-put",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-logs-put.request.json",
+      "response": "api/workgroup-logs-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "LOKI-01"
     },
     {
       "method": "POST",
@@ -4241,6 +4313,40 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-470"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/central",
+      "name": "platform-central-get",
+      "section": "4.16a",
+      "auth": "root",
+      "rights": [
+        "root"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-central-get.request.json",
+      "response": "api/platform-central-get.response.json",
+      "read_resource": "platform.central",
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/central",
+      "name": "platform-central-post",
+      "section": "4.16a",
+      "auth": "root",
+      "rights": [
+        "root"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/platform-central-post.request.json",
+      "response": "api/platform-central-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
     },
     {
       "method": "GET",

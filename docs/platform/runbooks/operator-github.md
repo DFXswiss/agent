@@ -22,7 +22,7 @@ one user; with more the runner does not start and `agent-runner doctor` reports
 sealed for the user, and operations use it only in that user's own tasks, whoever writes in them; it needs no
 release, because it is the operator's account and no personal connection of the user (ADR-053, ADR-636). A task of
 another owner never acts with it, and a writer's own connection never acts in the operator's tasks: a task acts with
-its owner's records (KONZEPT E-70). Revoking the token at GitHub is the only way to take back a token that was stored
+its owner's records (KONZEPT E-71). Revoking the token at GitHub is the only way to take back a token that was stored
 for someone else before.
 
 The token reaches as far as the account. Use a dedicated account for AI work with access to the needed repositories

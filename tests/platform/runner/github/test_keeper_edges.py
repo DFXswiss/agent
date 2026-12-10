@@ -358,7 +358,9 @@ class Stage:
         self.computed.append(found)
         return found
 
-    async def fill(self, _context: Any, _client: Any, _repo: str, _tips: Any, *, wanted: set[str], store: Any) -> str:
+    async def fill(
+        self, _context: Any, _client: Any, _repo: str, _tips: Any, *, wanted: set[str], store: Any, task_id: Any = None
+    ) -> str:
         self.asked.append(set(wanted))
         if self.refusals and self.refusals.pop(0):
             raise merge_base.TooManyBlobs

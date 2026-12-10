@@ -4,7 +4,7 @@ H2a).
 `github_identity` and `triggered_by` are stored on the operation, written into every `operation.*` audit detail and
 returned in the operation row. A registration names only an identity the task owner may use (another person's
 personal identity is denied, also when that person triggered the turn: the forged-identity attack); the person of the
-turn (`triggered_by`) decides nothing (KONZEPT E-70) and is named in the audit as the person the agent acted for while
+turn (`triggered_by`) decides nothing (KONZEPT E-71) and is named in the audit as the person the agent acted for while
 an active member of the task's org. The backstop for older runners denies a `github.*` registration without
 `github_identity` while a choice or default applies. A `subagent.request` passes its identity (or its parent's) to the
 child session."""

@@ -20,6 +20,8 @@ export const LIST_IDS = [
   'workgroups',
   'platform-invites',
   'platform.fleet',
+  // the VMs of one group of a device on its page (ADR-796)
+  'platform.fleet.vms',
   'settings.agents.activity',
   'monitoring.tree',
   'task.charges',
@@ -38,6 +40,15 @@ export const LIST_IDS = [
   // the support area (ADR-096): the releases of a support person, the tasks of a released workgroup
   'support.releases',
   'support.tasks',
+  // "Who used how much" (ADR-103, calm pages ADR-796): its full list of subscriptions, the people of one subscription
+  // and the sessions of one person on it
+  'subscriptions.usage',
+  'subscriptions.usage.people',
+  'subscriptions.usage.sessions',
+  // the full list of "Manage subscriptions" (KOR-69, ADR-796)
+  'subscriptions.manage',
+  // the record of the production log queries of a workgroup (ADR-775 section 3)
+  'wg-settings.logs',
   // who started whom (ADR-715): the start tree of the sessions of an organization
   'starts.tree',
   // the subscriptions of other owners the sessions of the user may use, one list per group of "My subscriptions":

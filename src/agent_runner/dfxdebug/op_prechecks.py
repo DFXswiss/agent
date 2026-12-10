@@ -3,7 +3,7 @@
 A query is rejected before it is registered as accepted - nothing reaches the DFX API - when
 
 - its task owner is not known or did not release a debug sign-in to the session's workgroup (`access.signin_for`:
-  `rights_denied`, `not_found`, `hub_unreachable`; who started the turn plays no part, KONZEPT E-70 point 3A); the
+  `rights_denied`, `not_found`, `hub_unreachable`; who started the turn plays no part, KONZEPT E-71 point 3A); the
   executor checks again (the release may end in between);
 - the owner's earlier queries already reach the bound of queries at once or per minute (`limits.check`:
   `limit_exceeded`). The pre-check runs for every request of the type, so the bound holds for the tool `dfx_debug`

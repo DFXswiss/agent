@@ -1,6 +1,6 @@
 # ADR-110: Sessions query the DFX production database through the debug endpoint with the platform's operation `dfx.debug` – the owner's sealed debug sign-in, released to workgroups, used by the device itself, read only
 
-Status: Proposed (2026-11-27); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-70](../KONZEPT.md#e-70) point 3A): the release
+Status: Proposed (2026-11-27); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-71](../KONZEPT.md#e-71) point 3A): the release
 to a workgroup suffices, every turn of the owner's task uses it, not only the owner's own instructions.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): `dfx.debug` is executed by the central executor, not by the runner on a platform device (§4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
@@ -53,7 +53,7 @@ signature nor the address nor the token reaches a session, a VM, an event, a log
 ### 3. Who may use it (E-31, A15)
 A query uses the sign-in only when, at the pre-check and again at the execution:
 - the session belongs to a task of the sign-in's owner (`session.owner_id`; `rights_denied` when the owner is not
-  known). Who started the turn plays no part ([E-70](../KONZEPT.md#e-70) point 3A, ADR-636, which replaces the
+  known). Who started the turn plays no part ([E-71](../KONZEPT.md#e-71) point 3A, ADR-636, which replaces the
   earlier rule that only the owner's own instruction used the sign-in): a prompt of any writer of the task, a typed turn and a
   continuation of the platform use the owner's released sign-in alike, and the release below is the owner's consent;
   the person of the turn is named in the audit (`operation.actor_id`) only;

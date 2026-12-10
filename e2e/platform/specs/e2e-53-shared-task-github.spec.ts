@@ -1,4 +1,4 @@
-// E2E-53 (KONZEPT E-70, ADR-636; 05-runner.md section 12 step 3; 03-api.md sections 9, 10): a session's agent acts as
+// E2E-53 (KONZEPT E-71, ADR-636; 05-runner.md section 12 step 3; 03-api.md sections 9, 10): a session's agent acts as
 // the agent of its task, whoever instructs it. Ada owns a task and has connected her own GitHub account; Wendy (member,
 // write access to the default workgroup, no GitHub) writes in Ada's task. While Ada's connection is released to no
 // workgroup, Wendy's comment is refused `identity_unavailable` and the GitHub double receives no request - nobody's

@@ -2,7 +2,7 @@
 `list_workgroup_operations` and `get_metrics` through the real read path (journal record -> handler -> tool ->
 `platform.read` event, audit, answer) in the fixture org of `kit.py`, with the hub's device routes of
 `analysis_kit.AnalysisHub`. Each tool reads one workgroup under the read scope of ADR-089 as amended by ADR-636 (the
-own workgroup for every session, whoever instructs it, a process analysis too (KONZEPT E-70 point 2C); the profile's
+own workgroup for every session, whoever instructs it, a process analysis too (KONZEPT E-71 point 2C); the profile's
 reach), passes paging and grouping through,
 drops every hub row that does not have the contract's form (audit details only as flat tokens) and maps the hub's
 refusals. Every result is checked against `contracts/mcp/tools/<tool>.output.json` by the kit."""
@@ -281,7 +281,7 @@ def test_get_metrics_reads_a_series_of_an_entity_of_the_workgroup(rig: Rig) -> N
 def test_the_read_scope_of_adr_636_holds_for_every_tool(rig: Rig) -> None:
     async def body(k: RKit, hub: AnalysisHub) -> None:
         sid = await k.session(1)
-        # an ordinary session reads only its own workgroup, whoever instructs it (KONZEPT E-70 point 2C)
+        # an ordinary session reads only its own workgroup, whoever instructs it (KONZEPT E-71 point 2C)
         for person in (None, ALICE, BOB):
             await k.instruct(sid, person)
             for tool in TOOLS:
@@ -407,7 +407,7 @@ def test_a_hub_without_the_routes_needs_an_update(rig: Rig) -> None:
 
 
 def test_a_process_analysis_reads_only_its_own_workgroup(rig: Rig) -> None:
-    """KONZEPT E-70 point 2C: a session reads only its own workgroup and the organization level, a process analysis
+    """KONZEPT E-71 point 2C: a session reads only its own workgroup and the organization level, a process analysis
     too - neither figures nor content of another workgroup its task owner may read."""
 
     async def body(k: RKit, hub: AnalysisHub) -> None:

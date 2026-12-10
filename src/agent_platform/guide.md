@@ -1067,6 +1067,43 @@ before you request it again.
 }
 ```
 
+**Production logs**
+
+```sh
+agent-platform wg logs --wg <wg_id>                # the release and the newest log queries of the workgroup's sessions
+agent-platform wg logs --wg <wg_id> --before <next_before>  # the next older page (--limit: rows per page, at most 200)
+agent-platform wg logs --wg <wg_id> --on           # release the workgroup (admins of its organization); --off withdraws it
+```
+
+The platform reads the production logs (Loki) with its own read login, which only the hub holds (ADR-775): no person
+stores a login for it, and no session, VM or device ever sees one. A workgroup's sessions may query only after an
+admin of its organization released the workgroup (off by default; in the web: the workgroup's settings, "Production
+logs"). Every query is recorded with task, session, person, time range and query text, never a log line; the same
+list shows `wg logs` and the settings section.
+
+**Query the production logs** (sessions): the operation `loki.query`, never a login of your own, never `logcli` or a
+work VM. `query` is LogQL (printable, up to 2048 characters); the time range is either `since_minutes` (1-1440, default
+60) or `start` and `end` (UTC times: at most 24 h apart, `end` at most 60 s ahead, `start` at most 30 days ago); `limit`
+(1-1000, default 100), `direction` (`backward`, newest first, the default, or `forward`) and `step` (seconds, for metric
+queries). The hub sends one `GET` of the store's `query_range` and answers `{result_type, entries: [{ts, labels, line}],
+series, rows_total, truncated}`: the lines of every stream merged and ordered by time (each cut to 2000 characters), or
+the series of a metric query; `truncated` when the answer would exceed 200 KiB. Only a session that runs on an Anthropic
+model reads logs, and only while every running session of its task does; once a task read logs, its sessions stay on
+Anthropic models. A LogQL error is `params_invalid` with the store's message; a workgroup that is not released is
+`rights_denied`; at most 2 queries of a task owner run at once, 20 per minute per task owner and per task, 4 on the
+whole platform (`limit_exceeded`).
+
+```json
+{
+  "type": "loki.query",
+  "params": {
+    "query": "{app=\"api\"} |= \"error\"",
+    "since_minutes": 30,
+    "limit": 50
+  }
+}
+```
+
 **Account**
 
 ```sh

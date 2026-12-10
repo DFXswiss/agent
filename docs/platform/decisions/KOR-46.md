@@ -54,7 +54,7 @@ visible. Architecture in [ADR-083](../adr/083-who-speaks-in-a-shared-session.md)
     task owner's rights alone.
 
     Later change to decisions 9 and 10 ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md),
-    [KONZEPT E-70](../KONZEPT.md#e-70)): an operation no longer runs with the instructing person's connection; it
+    [KONZEPT E-71](../KONZEPT.md#e-71)): an operation no longer runs with the instructing person's connection; it
     uses the task owner's own connection where the owner released it to the workgroup, a company account enabled for
     the workgroup or the operator's account, and a held operation's card asks the task owner. `triggered_by` names
     the person of the turn for the audit only; rights are the task owner's and the workgroup's, never intersected

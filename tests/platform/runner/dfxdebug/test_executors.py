@@ -164,7 +164,7 @@ def test_a_task_without_a_release_is_refused(store_dsn: str, monkeypatch: pytest
         assert (nowhere.code, nowhere.message) == ("rights_denied", access.NOT_RELEASED)
         store(env, sign_in_body(wgs=[WG]), version=3)
         await forget(env)
-        # KONZEPT E-70 point 3A: the release suffices, whoever started the turn; only an unknown owner is refused
+        # KONZEPT E-71 point 3A: the release suffices, whoever started the turn; only an unknown owner is refused
         for actor in (BOB, None):
             await PRECHECKS["dfx.debug"](
                 PrecheckRequest(env.context, operation(actor, WG), session(WG, ALICE), DEFAULTS, QUERY)

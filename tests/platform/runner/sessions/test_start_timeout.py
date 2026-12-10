@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from agent_runner.errors import RunnerError
+from agent_runner.model import access
 from agent_runner.orgs.book import book_for
 from agent_runner.reconcile.engine import Run
 from agent_runner.sessions import records
@@ -290,6 +291,47 @@ def test_a_start_set_up_again_that_fails_its_skills_ends_with_that_reason(rig: R
         await asyncio.gather(*getattr(env.context, reconcile.STOPS, set()))
         assert (await found.transitions())[-1] == ("failed", "skills_unavailable")
         assert f"runner.session start_restart_failed session_id={sid} code=skills_unavailable" in found.lines
+
+    run(rig, body)
+
+
+def test_a_start_set_up_again_stores_the_access_it_resolved_before_its_guest_session(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-775 section 3: a start set up again resolves - and claims - its access anew; the record names that access
+    before the guest session on the new VM exists, so the next transition from the journal (which may close a claim at
+    the hub) names the access the session runs on. A claim the hub did not answer ends the session
+    `model_access_unavailable`, as at a first start - not the hub's next attempt on a guess."""
+
+    async def body(env: Any) -> None:
+        found, service, _now = await started(env)
+        sid = session_id()
+        real = Starter._model
+
+        async def other_model(self: Starter, wanted: Any) -> Any:
+            choice, credential = await real(self, wanted)
+            return replace(choice, model_id="other/model-2"), credential
+
+        monkeypatch.setattr(Starter, "_model", other_model)
+        seen: list[str | None] = []
+        original = found.guest.create_session
+
+        async def create(request: Any) -> Any:
+            seen.append((await found.stored(sid)).model_id)
+            return await original(request)
+
+        found.guest.create_session = create  # type: ignore[method-assign]
+        assert await Starter(found.session_env).restart(await found.stored(sid), desired())
+        assert seen == ["other/model-2"]
+
+        async def unanswered(self: Starter, wanted: Any) -> Any:
+            raise StartFailed(access.CLAIM_UNANSWERED)
+
+        monkeypatch.setattr(Starter, "_model", unanswered)
+        await reconcile._start_again(env.context, service, await found.stored(sid))
+        await asyncio.gather(*getattr(env.context, reconcile.STOPS, set()))
+        assert (await found.transitions())[-1] == ("failed", "model_access_unavailable")
+        assert f"runner.session start_restart_failed session_id={sid} code=claim_unanswered" in found.lines
 
     run(rig, body)
 

@@ -141,7 +141,7 @@ said "ja". Now:
   rights (03-api.md section 3); a hub that lied could only grant what a prompt of that person could do as well.
 - **What a connection can do:** type into one pane of Claude Code, which runs inside the session's sandbox under the
   platform harness and hooks ([§10](../KONZEPT.md#k-10) unchanged); a typed turn acts as the agent of its task like
-  every turn and names the attached writer in the audit (changed 2026-12-05 by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md), [E-70](../KONZEPT.md#e-70)). It gets no shell in the VM, no port or agent forwarding and no other session: `ForceCommand` and the key
+  every turn and names the attached writer in the audit (changed 2026-12-05 by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md), [E-71](../KONZEPT.md#e-71)). It gets no shell in the VM, no port or agent forwarding and no other session: `ForceCommand` and the key
   option `command=` fix the program, `restrict` removes every forwarding, the reduced key tables remove tmux's command
   prompt, menus and windows. A reader's client is read-only in tmux itself.
 - **What the platform sees:** the hub and the runner pass on SSH's ciphertext inside the tunnel's AES-GCM records
@@ -259,7 +259,7 @@ warum? Ein Unteragent wird ja auch ganz normal als Claude Code gestartet." Pull 
    does not hold back the parent's `subagent.finished` either: the end of a `working` child's newest instruction that
    was not handled yet is handled at once (`Turns.ended_unhandled`). Which operations
    the agent may use in it follows the same rule as a typed turn in the main session: the agent acts as the agent of
-   its task ([E-70](../KONZEPT.md#e-70), [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)), so the access
+   its task ([E-71](../KONZEPT.md#e-71), [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)), so the access
    does not depend on the depth. Only the audit differs: a typed turn of a subagent names no person (a child's
    accepted prompt that is no instruction of its parent has no acting user, `credentials.acting.instruction_accepted`),
    while one of the main session names the one writer attached to its pane (ADR-636 point 5).

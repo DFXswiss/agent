@@ -1,0 +1,77 @@
+// U-WEB-subscriptions (KOR-69, calm pages ADR-796): how "Manage subscriptions" presents the user's subscriptions –
+// which ones need a login, the order "needs attention first", the use in one word and the counts the page opens with.
+import { describe, expect, it } from 'vitest';
+import type { Subscription, SubscriptionStatus } from '../../../src/core/credentials/subscriptions';
+import {
+  attention,
+  MANAGE_STATUSES,
+  manageCounts,
+  needsLogin,
+  USE_KINDS,
+  kindOfUse,
+} from '../../../src/core/subscriptions/manage-view';
+
+const sub = (id: string, status: SubscriptionStatus, extra: Partial<Subscription> = {}): Subscription => ({
+  id,
+  primary: false,
+  status,
+  code: null,
+  name: id,
+  note: null,
+  email: null,
+  use: { pool: false, orgs: [] },
+  reading: null,
+  mailbox: null,
+  ...extra,
+});
+
+describe('the subscriptions that need attention', () => {
+  it('asks for a login where there is no token or the provider no longer reads it', () => {
+    expect(MANAGE_STATUSES.filter(needsLogin)).toEqual(['login_needed', 'not_logged_in']);
+  });
+
+  it('orders them first: a login, then the unverified ones, then the logged-in ones in the order given', () => {
+    const items = [
+      sub('a', 'logged_in'),
+      sub('b', 'unchecked'),
+      sub('c', 'not_logged_in'),
+      sub('d', 'logged_in'),
+      sub('e', 'unverifiable'),
+      sub('f', 'login_needed'),
+    ];
+    expect([...items].sort(attention).map((item) => item.id)).toEqual(['f', 'c', 'e', 'b', 'a', 'd']);
+    expect(MANAGE_STATUSES).toEqual(['login_needed', 'not_logged_in', 'unverifiable', 'unchecked', 'logged_in']);
+  });
+});
+
+describe('the use of a subscription', () => {
+  it('is the own sessions, shared with sessions, only measured, or unknown for a record that does not open', () => {
+    expect(kindOfUse(sub('a', 'logged_in', { primary: true, use: null }))).toBe('own');
+    expect(kindOfUse(sub('a', 'logged_in', { use: { pool: true, orgs: [] } }))).toBe('shared');
+    expect(kindOfUse(sub('a', 'logged_in', { use: { pool: false, orgs: ['org'] } }))).toBe('shared');
+    expect(kindOfUse(sub('a', 'logged_in'))).toBe('measure');
+    expect(kindOfUse(sub('a', 'unverifiable', { use: null }))).toBeNull();
+    expect(USE_KINDS).toEqual(['own', 'shared', 'measure']);
+  });
+});
+
+describe('the counts of the page', () => {
+  it('counts all and, per status, the rows that carry exactly that status (rule E-58: no rule of the page)', () => {
+    const items = [
+      sub('a', 'logged_in', { primary: true, use: null }),
+      sub('b', 'login_needed', { use: { pool: true, orgs: [] } }),
+      sub('c', 'not_logged_in'),
+      sub('d', 'unverifiable', { use: null }),
+      sub('e', 'unchecked', { use: null }),
+      sub('f', 'logged_in'),
+    ];
+    expect(manageCounts(items)).toEqual({
+      all: 6,
+      status: { login_needed: 1, not_logged_in: 1, unverifiable: 1, unchecked: 1, logged_in: 2 },
+    });
+    expect(manageCounts([])).toEqual({
+      all: 0,
+      status: { login_needed: 0, not_logged_in: 0, unverifiable: 0, unchecked: 0, logged_in: 0 },
+    });
+  });
+});

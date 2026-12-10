@@ -7,7 +7,7 @@
 
 1. **Checks** (`_check`): workgroup settings of the latest verified `settings.workgroup` event (defaults otherwise),
    whether a GitHub identity may be available for the task (`github.identity.available`, KOR-47; the task owner's
-   records, `credentials.acting.identity_user`, KONZEPT E-70: the agent acts as the agent of its task, whoever started
+   records, `credentials.acting.identity_user`, KONZEPT E-71: the agent acts as the agent of its task, whoever started
    the turn), the task's commits, then the formal checks (`checks.check`), the type enabled on this device (an
    executor, and a pre-check for `extensions.NEEDS_PRECHECK`, else `unknown_type`), the type's pre-check
    (`extensions.PRECHECKS`; any error other than `CheckFailed` is `upstream_error`, except `github.app.NotInstalled` -
@@ -1021,6 +1021,7 @@ class Pipeline:
             fields["answered_at"] = self.now()
         at, event_id = self.env.at(), uuid7()
         error = answer.get("error")
+        key = await records.task_key(op.task_id)  # the answer is sealed with it; no file work in the transaction
 
         async def write(conn: Any) -> None:
             if event:
@@ -1031,7 +1032,7 @@ class Pipeline:
                 # a transition is only written for an operation the hub knows, always after its result event
                 item = {**transition, "result_event_id": event_id, "at": at}
                 await self.env.outbox.enqueue(conn, "operation_transition", item)
-            await records.update(conn, op.id, **fields)
+            await records.update(conn, op.id, key, **fields)
 
         await self._store(write)
         self.line(f"final operation_id={op.id} state={state} error_code={error_code}")
@@ -1091,8 +1092,9 @@ class Pipeline:
         failed = {"code": error["code"], "retryable": False}
         result = {**answer, "status": "failed", "error": failed}
         op = await self._final(op, "failed", result, error_code=error["code"], retryable=False, transition=transition)
+        key = await records.task_key(op.task_id)
         async with self.env.transaction() as conn:
-            await records.update(conn, op.id, answer=answer)
+            await records.update(conn, op.id, key, answer=answer)
         return await self._reload(op.id)
 
     async def _expire(self, op: Operation, code: str = "hub_unreachable") -> Operation:
@@ -1264,11 +1266,14 @@ class Pipeline:
             }
             fields = {"state": "failed", "error_code": code, "retryable": failure.retryable}
         transition["at"] = at
+        key = await records.task_key(
+            op.task_id
+        )  # result and answer are sealed with it; no file work in the transaction
 
         async def write(conn: Any) -> None:
             await self.env.outbox.enqueue(conn, "event", draft)
             await self.env.outbox.enqueue(conn, "operation_transition", transition)
-            await records.update(conn, op.id, result_event_id=event_id, answer=answer, **fields)
+            await records.update(conn, op.id, key, result_event_id=event_id, answer=answer, **fields)
 
         await self._store(write)
         self.line(f"final operation_id={op.id} state={fields['state']} error_code={fields.get('error_code')}")
@@ -1378,8 +1383,9 @@ class Pipeline:
                     self.line(f"refresh_failed operation_id={op.id} error={type(exc).__name__}")
             await self.sleep(min(DUPLICATE_POLL_S, remaining))
         answer = self.duplicate_answer(op, outcome)
+        key = await records.task_key(op.task_id)
         async with self.env.transaction() as conn:
-            await records.update(conn, op.id, answer=answer)
+            await records.update(conn, op.id, key, answer=answer)
         return await self._reload(op.id)
 
     @staticmethod

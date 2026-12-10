@@ -3,7 +3,7 @@
 Package: sessions of agent.dfx.swiss deploy web apps to Cloudflare Pages through the platform
 ([ADR-524](../adr/524-cloudflare-pages-deployments-by-the-platform.md)).
 
-Later change ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md), [KONZEPT E-70](../KONZEPT.md#e-70)
+Later change ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md), [KONZEPT E-71](../KONZEPT.md#e-71)
 ): decision 3 drops its third condition, "in a turn the owner instructed". The agent acts as the agent of its task,
 so every turn of the owner's task in a released workgroup uses the Pages token, as it uses the debug sign-in (DBG-01
 decision 2). The order's own words name a task and a workgroup, not a person; the release and the project list stay

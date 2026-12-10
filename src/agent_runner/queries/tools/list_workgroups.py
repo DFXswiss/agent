@@ -1,7 +1,7 @@
 """`list_workgroups {}` (03-api.md section 8.1, ADR-089): the names of all workgroups of the organization - also of
 workgroups the session cannot read (names are organization metadata every member sees) - with `my_access`, the
 **session's** access: the task owner's explicit `read`/`write` for the session's own workgroup, null for every other
-one (`ReadScope.readable`: a session reads only its own workgroup, ADR-636, KONZEPT E-70 point 2C; no new field, so
+one (`ReadScope.readable`: a session reads only its own workgroup, ADR-636, KONZEPT E-71 point 2C; no new field, so
 older guests keep validating the result).
 
 Organization level (`ReadScope.require_org`): the owner must be an active member, and the session's workgroup must not

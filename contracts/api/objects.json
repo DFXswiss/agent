@@ -53,6 +53,40 @@
       ],
       "additionalProperties": false
     },
+    "central_certificate": {
+      "type": "object",
+      "description": "the root-signed central certificate of a central executor (04-crypto.md section 4.15a, ADR-538 section 1): the platform device and the platform-log head seq at which the root saw it certified",
+      "properties": {
+        "cert": {
+          "type": "object",
+          "properties": {
+            "device": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "seq": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "v": {
+              "const": 1
+            }
+          },
+          "required": [
+            "device",
+            "seq",
+            "v"
+          ],
+          "additionalProperties": false
+        },
+        "sig": {
+          "$ref": "../common.json#/$defs/b64u_64"
+        }
+      },
+      "required": [
+        "cert",
+        "sig"
+      ],
+      "additionalProperties": false
+    },
     "platform_key_wrap_in": {
       "type": "object",
       "description": "an epoch of the platform key sealed to one platform device, signed by its wrapper (04-crypto.md section 4.15)",
@@ -1637,6 +1671,17 @@
             }
           ],
           "description": "the human whose instruction the operation followed (ADR-078 section 2); null for operations registered by older runners"
+        },
+        "executor_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the central executor the hub routed the operation to (ADR-538 section 4, step P1, rule E-62); it reports the steps and writes the operation.result event, so a client accepts that event's author when this is set; null: the session's device (device_id) executes it"
         }
       },
       "required": [
@@ -1658,7 +1703,8 @@
         "created_at",
         "decided_at",
         "started_at",
-        "finished_at"
+        "finished_at",
+        "executor_id"
       ],
       "additionalProperties": false
     },
@@ -4555,7 +4601,7 @@
         "tasks"
       ],
       "additionalProperties": false,
-      "description": "ADR-703: a subscription of another owner the caller's sessions may use (its use names an organization of the caller, or the operator's pool for a granted organization): via - the pool and the caller's organizations its use names; its newest reading and the hub's states (null without a reading); mine - the caller's own use per running window; tasks - the caller's tasks (with their organization) whose workgroup the caller reads, with their sessions on it in the running week, the newest use first (tasks_truncated when the bound cut them). The owner only as owner_id of an organization share (ADR-754); no name, no address, no device, no other person's use."
+      "description": "ADR-703: a subscription of another owner the caller's sessions may use (its use names an organization the caller and its owner are both active members of, or the operator's pool for a granted organization): via - the pool and the organizations its use names that the caller and the owner are both active members of; its newest reading and the hub's states (null without a reading); mine - the caller's own use per running window; tasks - the caller's tasks (with their organization) whose workgroup the caller reads, with their sessions on it in the running week, the newest use first (tasks_truncated when the bound cut them). The owner only as owner_id of an organization share (ADR-754); no name, no address, no device, no other person's use."
     },
     "subscription_need": {
       "type": "object",

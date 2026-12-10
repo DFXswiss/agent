@@ -4,7 +4,7 @@ Status: Accepted (2026-12-01); amended by [ADR-681](681-github-app-company-ident
 account of a team organization is a GitHub App owned by its GitHub organization, acting as `<slug>[bot]`; a person's
 user token is no longer a company account (those records were removed on 2026-12-05), GitHub signs the App's commits
 instead of a key of the record (sections 2 and 3), and the guard's `company_accounts` accepts bot logins (section 5);
-amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-70](../KONZEPT.md#e-70) point
+amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-71](../KONZEPT.md#e-71) point
 1B): "the person who gave the instruction" whose own account acts (sections 1 and 3) is the task owner, whose own
 account acts only where released to the workgroup; the person of the turn is named as `Co-authored-by` and in the
 audit only, and a typed turn or a turn without one known person names the task owner as co-author.
@@ -51,7 +51,7 @@ default and the operator's account are never chosen there and never a fallback:
   a task of a private organization (H2a, `rights_denied`), so an older runner cannot act with one there either.
 An organization whose verified log the runner has not loaded counts as private (fail closed).
 
-> **Amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-70](../KONZEPT.md#e-70)
+> **Amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-71](../KONZEPT.md#e-71)
 > point 1B):** the own connection that acts is the task owner's, and only while the owner released it to the
 > workgroup (`use.wgs`); without it every GitHub step of a private organization is refused with that remedy, whoever
 > instructs. The person of the turn is named in the audit only.
@@ -114,7 +114,7 @@ When the author or the committer of `github.commit` is a company record:
 The rule "exactly one person per instruction" (ADR-070) is unchanged: the acting user is the verified author of the
 turn's prompt, the co-author is that person.
 
-> **Amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-70](../KONZEPT.md#e-70)):**
+> **Amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-71](../KONZEPT.md#e-71)):**
 > the acting user decides no account any more; it is named as the first co-author and in the audit only. A turn
 > typed into the window (whose writer is only a guess) and a turn without one known person name the task owner as the
 > first co-author instead, so such a commit still carries the human trailer that section 5 lets a repository require.

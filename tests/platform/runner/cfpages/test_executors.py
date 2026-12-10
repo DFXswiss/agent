@@ -546,7 +546,7 @@ def test_a_task_without_a_release_is_refused(store_dsn: str, monkeypatch: pytest
         assert api.requests == []  # nothing reached Cloudflare
         assert workvms.packed == []  # and nothing left the VM
         assert op_env.audits() == []
-        # who started the turn plays no part (KONZEPT E-70, ADR-636): another writer's prompt and a typed turn
+        # who started the turn plays no part (KONZEPT E-71, ADR-636): another writer's prompt and a typed turn
         # (no instructing person) use the owner's released token like the owner's own instruction
         for actor in (BOB, None):
             request = PrecheckRequest(env.context, operation(actor), session(), DEFAULTS, PARAMS)

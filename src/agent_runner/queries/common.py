@@ -11,7 +11,7 @@
 - `scope_of(call)`: the read scope of the call (`rights.read_scope`; the person of the turn captured on arrival is
   kept for the audit only).
 - `workgroup(call, scope, found)`: the workgroup a read selects with its optional `workgroup_id` argument (default:
-  the session's workgroup) after `ReadScope.readable`: only the session's own (ADR-636, KONZEPT E-70 point 2C).
+  the session's workgroup) after `ReadScope.readable`: only the session's own (ADR-636, KONZEPT E-71 point 2C).
 - `known_task(context, scope, task_id)`: the task with its readable workgroup, as the hub says (`device_api.task`;
   `not_found` otherwise), within the reach of the session's rights profile (`ReadScope.outside_reach`, ADR-094); a
   task ID named only by events is not enough (the hub projects task whiteboards of existing tasks only).

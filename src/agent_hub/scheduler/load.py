@@ -15,7 +15,9 @@ explicit assignment batch delivered its keys) needs the wraps of the workgroup's
 (`key_wrap`) and, for a task, of its owner's current credential key (`with_owner`), else it counts with `keys`
 False. No fixed number bounds the workgroup's VMs (ADR-075 addendum 2): the devices' free resources decide. A platform
 device that joined the org by itself (ADR-471, `agent_hub.platformjoin.sql.self_joined`) is no candidate while the
-org has no platform access: every verifier excludes it then (`PlatformState.excluded`).
+org has no platform access: every verifier excludes it then (`PlatformState.excluded`). A device a central certificate
+names (`hub.central_certificate`, rule E-62, ADR-538 section 1) is never a candidate: a central executor runs no session
+VM.
 
 Refusals for lack of capacity (KOR-14, ADR-049; a session the device ended `failed` with `capacity_exhausted`):
 
@@ -231,6 +233,8 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         # verifier excludes it then, `PlatformState.excluded`)
         " AND NOT (NOT (SELECT g.platform_access FROM hub.org g WHERE g.id = w.org_id)"
         f" AND {self_joined('w.org_id', 'd.id')})"
+        # ADR-538 section 1: a device a central certificate names runs no session VM, so no session is placed on it
+        " AND NOT EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = d.id)"
         " ORDER BY d.id",
         (online_after(now, online_seconds), online_seconds, list(OCCUPYING), wg_id),
     ).fetchall()

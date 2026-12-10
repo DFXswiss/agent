@@ -1,10 +1,23 @@
-// The sub-page "Who used how much" of "My subscriptions" (`/subscriptions/usage`, ADR-103, 2026-12-02): the overview
-// `UsageOverview` – the people who used the user's subscriptions and the user's own use of other people's – moved off
-// the page `/subscriptions`, which links here; a link leads back. The same rule as the page: only the unlocked user,
-// and the overview only once the user's subscriptions are read (it names each table by its subscription); the heading
-// and the explanation stand at once. Its usage is read only here, when this page is open; the page is loaded lazily
-// like the other screens.
-import { Link, Navigate, useLocation } from 'react-router-dom';
+// The pages of "Who used how much" of the category "AI subscriptions" (ADR-103, 2026-12-02; calm pages ADR-796):
+//
+// - `/subscriptions/usage` (`SubscriptionUsageScreen`), the landing page: the overview `UsageOverview` – the figures,
+//   the ten fullest subscriptions that were used, the unused ones as one line; a link leads back to "My
+//   subscriptions";
+// - `/subscriptions/usage/all` (`SubscriptionUsageAllScreen`), its full list: every subscription of the answer with
+//   search, order and filters (used or unused, own or another owner's);
+// - `/subscriptions/usage/:subscription` (`SubscriptionUsageDetailScreen`), one subscription: its span, its measured
+//   use, its total and the people who used it, each with the tokens by kind and the sessions on request.
+//
+// The same rule on all three: only the unlocked user, and the usage only once the user's subscriptions are read (it
+// names each subscription by them); heading and explanation stand at once. The usage is read only while one of these
+// pages is open, for the period of its address (`useUsagePeriod`), which the links between them keep. The pages are
+// loaded lazily like the other screens.
+import { useMemo } from 'react';
+import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
+import type { SubscriptionRow } from '../../../core/subscriptions/subscriptions';
+import { byFullest, byShare, byTokens, isUsed } from '../../../core/subscriptions/usage-view';
+import type { FilterDef } from '../../calm/FilterBar';
+import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
@@ -12,28 +25,229 @@ import { loginTarget } from '../../shell/guard';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { TICK_MS, useTexts } from '../../subscriptions/texts';
 import { UsageHeader, UsageOverview } from '../../subscriptions/UsageOverview';
-import { useSubscriptions } from '../../subscriptions/useSubscriptions';
+import {
+  PeriodSwitch,
+  UsageExplain,
+  type UsageItem,
+  usageAttributes,
+  usageItems,
+  usageKey,
+  UsageRow,
+  UsageStatus,
+  usageText,
+} from '../../subscriptions/UsageParts';
+import {
+  personAttributes,
+  type PersonItem,
+  personKey,
+  PersonRow,
+  personText,
+  UsageFacts,
+} from '../../subscriptions/UsagePeople';
+import { type SubscriptionsState, useSubscriptions } from '../../subscriptions/useSubscriptions';
+import { useUsage, useUsageNames, useUsagePeriod } from '../../subscriptions/useUsage';
 
-export function SubscriptionUsageScreen() {
+const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4';
+const BACK = 'inline-flex min-h-11 items-center gap-1 self-start text-sm text-blue-800 underline';
+
+/** The unlocked user's subscriptions and the clock of the page, or where a locked user is sent. */
+function useUsagePage(): { readonly locked: string | null; readonly subs: SubscriptionsState; readonly now: number } {
   const { app } = useAppEnv();
-  const { t } = useTexts();
   const location = useLocation();
   const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
-  const { rows, error, reload } = useSubscriptions();
+  const subs = useSubscriptions();
   const now = useNow(true, TICK_MS);
-  if (!unlocked) return <Navigate to={loginTarget(location.pathname, location.search)} replace />;
+  return { locked: unlocked ? null : loginTarget(location.pathname, location.search, location.hash), subs, now };
+}
+
+export function SubscriptionUsageScreen() {
+  const { t } = useTexts();
+  const { locked, subs, now } = useUsagePage();
+  if (locked !== null) return <Navigate to={locked} replace />;
   return (
-    <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4" data-testid="subscriptions.usage.page">
-      <Link
-        className="inline-flex min-h-11 items-center self-start text-sm text-gray-700 underline"
-        to="/subscriptions"
-        data-testid="subscriptions.usage.back"
-      >
+    <main className={MAIN} data-testid="subscriptions.usage.page">
+      <Link className={BACK} to="/subscriptions" data-testid="subscriptions.usage.back">
+        <span aria-hidden="true">←</span>
         {t('subscriptions.usage.back')}
       </Link>
       <UsageHeader />
-      <SubscriptionsLoadState rows={rows} error={error} reload={reload} />
-      {rows !== null && <UsageOverview rows={rows} now={now} />}
+      <SubscriptionsLoadState rows={subs.rows} error={subs.error} reload={subs.reload} />
+      {subs.rows !== null && <UsageOverview rows={subs.rows} now={now} />}
     </main>
   );
+}
+
+/** A sub-page while the user's subscriptions are read (or could not be): the way back, its heading and that state. */
+function Waiting({ title, subs }: { readonly title: string; readonly subs: SubscriptionsState }) {
+  const { t } = useTexts();
+  return (
+    <main className={MAIN} data-testid="subscriptions.usage.waiting">
+      <Link className={BACK} to="/subscriptions/usage" data-testid="subscriptions.usage.up">
+        <span aria-hidden="true">←</span>
+        {t('subusage.title')}
+      </Link>
+      <h1 className="text-2xl font-semibold">{title}</h1>
+      <SubscriptionsLoadState rows={subs.rows} error={subs.error} reload={subs.reload} />
+    </main>
+  );
+}
+
+const matchesUsage = (item: UsageItem, values: Readonly<Record<string, string>>): boolean =>
+  (values.use === '' || (values.use === 'used') === isUsed(item.usage)) &&
+  (values.owner === '' || (values.owner === 'own') === item.usage.own);
+
+function UsageAll({ rows, now }: { readonly rows: readonly SubscriptionRow[]; readonly now: number }) {
+  const { t, locale } = useTexts();
+  const state = useUsagePeriod();
+  const usage = useUsage(state.period, state.range);
+  const names = useUsageNames(rows);
+  const list = usage.invalid ? null : (usage.answer?.subscriptions ?? null);
+  const items = useMemo(
+    () => (list === null ? [] : usageItems(list, names, state.query, now)),
+    [list, names, state.query, now],
+  );
+  const sorts = useMemo<readonly SortDef<UsageItem>[]>(
+    () => [
+      { id: 'fullest', label: t('subusage.sort.fullest'), compare: (a, b) => byFullest(a.usage, b.usage) },
+      { id: 'tokens', label: t('subusage.sort.tokens'), compare: (a, b) => byTokens(a.usage, b.usage) },
+      {
+        id: 'name',
+        label: t('subusage.sort.name'),
+        compare: (a, b) => a.name.localeCompare(b.name, locale) || byFullest(a.usage, b.usage),
+      },
+    ],
+    [t, locale],
+  );
+  const filters = useMemo<readonly FilterDef[]>(
+    () => [
+      {
+        key: 'use',
+        label: t('subusage.filter.use'),
+        options: ['used', 'unused'].map((value) => ({ value, label: t(`subusage.filter.use.${value}`) })),
+      },
+      {
+        key: 'owner',
+        label: t('subusage.filter.owner'),
+        options: ['own', 'foreign'].map((value) => ({ value, label: t(`subusage.filter.owner.${value}`) })),
+      },
+    ],
+    [t],
+  );
+  return (
+    <FullListPage<UsageItem>
+      title={t('subusage.all.title')}
+      back={{ to: `/subscriptions/usage${state.query}`, label: t('subusage.title') }}
+      listId="subscriptions.usage"
+      items={items}
+      getKey={usageKey}
+      Row={UsageRow}
+      rowAttributes={usageAttributes}
+      text={usageText}
+      searchLabel={t('subusage.all.search')}
+      sorts={sorts}
+      filters={filters}
+      matches={matchesUsage}
+      ready={list !== null}
+      intro={
+        <>
+          <PeriodSwitch state={state} invalid={usage.invalid} />
+          <UsageExplain range={state.period === 'range'} />
+        </>
+      }
+      empty={
+        list === null ? (
+          <UsageStatus usage={usage} />
+        ) : (
+          <p className="text-gray-700" data-testid="subusage.empty">
+            {t('subusage.empty')}
+          </p>
+        )
+      }
+      testId="subusage.all"
+    />
+  );
+}
+
+export function SubscriptionUsageAllScreen() {
+  const { t } = useTexts();
+  const { locked, subs, now } = useUsagePage();
+  if (locked !== null) return <Navigate to={locked} replace />;
+  if (subs.rows === null) return <Waiting title={t('subusage.all.title')} subs={subs} />;
+  return <UsageAll rows={subs.rows} now={now} />;
+}
+
+function UsageDetail({
+  rows,
+  now,
+  id,
+}: {
+  readonly rows: readonly SubscriptionRow[];
+  readonly now: number;
+  readonly id: string;
+}) {
+  const { t, locale } = useTexts();
+  const state = useUsagePeriod();
+  const usage = useUsage(state.period, state.range);
+  const names = useUsageNames(rows);
+  const list = usage.invalid ? null : (usage.answer?.subscriptions ?? null);
+  const found = list?.find((item) => item.subscriptionId === id) ?? null;
+  const items = useMemo(
+    () => (found?.people ?? []).map((person): PersonItem => ({ person, name: names.person(person.userId) })),
+    [found, names],
+  );
+  const sorts = useMemo<readonly SortDef<PersonItem>[]>(
+    () => [
+      { id: 'share', label: t('subusage.sort.share'), compare: (a, b) => byShare(a.person, b.person) },
+      {
+        id: 'name',
+        label: t('subusage.sort.name'),
+        compare: (a, b) => a.name.localeCompare(b.name, locale) || byShare(a.person, b.person),
+      },
+    ],
+    [t, locale],
+  );
+  return (
+    <FullListPage<PersonItem>
+      title={found === null ? t('subusage.detail.title') : names.title(found)}
+      back={{ to: `/subscriptions/usage${state.query}`, label: t('subusage.title') }}
+      listId="subscriptions.usage.people"
+      items={items}
+      getKey={personKey}
+      Row={PersonRow}
+      rowAttributes={personAttributes}
+      text={personText}
+      searchLabel={t('subusage.detail.search')}
+      sorts={sorts}
+      ready={list !== null}
+      intro={
+        <>
+          <PeriodSwitch state={state} invalid={usage.invalid} />
+          {found !== null && (
+            <UsageFacts usage={found} name={names.title(found)} shared={names.shared(found)} now={now} />
+          )}
+          <UsageExplain range={state.period === 'range'} />
+        </>
+      }
+      empty={
+        list === null ? (
+          <UsageStatus usage={usage} />
+        ) : found === null ? (
+          <p className="text-gray-700" data-testid="subusage.detail.gone">
+            {t('subusage.detail.gone')}
+          </p>
+        ) : null
+      }
+      testId="subusage.detail"
+    />
+  );
+}
+
+export function SubscriptionUsageDetailScreen() {
+  const { t } = useTexts();
+  // the route names the subscription
+  const { subscription } = useParams() as { subscription: string };
+  const { locked, subs, now } = useUsagePage();
+  if (locked !== null) return <Navigate to={locked} replace />;
+  if (subs.rows === null) return <Waiting title={t('subusage.detail.title')} subs={subs} />;
+  return <UsageDetail rows={subs.rows} now={now} id={subscription} />;
 }

@@ -412,6 +412,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("release_outcome", T),
         ("release_need_mib", INT),
         ("moved_from", U),
+        ("outside_claimed_at", TS),  # ADR-775 section 3, migration 0108_outside_claims (LOKI-02)
+        ("outside_claim_position", BI),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -579,6 +581,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("handed_to", U),  # ADR-631 section 8, migration 0105_handed_runs: a test run handed to another device
         ("handed_object", U),
         ("handed_mib", INT),
+        ("executor_id", U),  # ADR-538 step P1, migration 0106_central_executor
     ],
     # ADR-631 section 8, migration 0105_handed_runs: CI checks handed to a device with room
     "ci_handover": [
@@ -661,6 +664,29 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "github_default": [("scope", T), ("scope_id", U), ("identity_id", U), ("set_by", U), ("set_at", TS)],
     # the workgroups a company GitHub record is enabled for (ADR-113, migration 0060)
     "github_enablement": [("identity_id", U), ("wg_id", U), ("set_by", U), ("set_at", TS)],
+    # production logs (ADR-775, migration 0106_production_logs): the released workgroups and the record of every query
+    # the hub ran for a session (the LogQL text and metadata, never a log line)
+    "logs_release": [("wg_id", U), ("org_id", U), ("enabled", BOOL), ("set_by", U), ("set_at", TS)],
+    "log_query": [
+        ("operation_id", U),
+        ("attempt", INT),
+        ("org_id", U),
+        ("wg_id", U),
+        ("task_id", U),
+        ("session_id", U),
+        ("owner_id", U),
+        ("triggered_by", U),
+        ("device_id", U),
+        ("logql", T),
+        ("range_start", TS),
+        ("range_end", TS),
+        ("row_limit", INT),
+        ("direction", T),
+        ("outcome", T),
+        ("entries", INT),
+        ("started_at", TS),
+        ("finished_at", TS),
+    ],
     # the public part of a company record that holds a GitHub App (ADR-681, migration 0080_github_app)
     "github_app": [("identity_id", U), ("app_id", BI), ("slug", T), ("set_by", U), ("set_at", TS)],
     # GitHub's webhooks (ADR-798 addendum 1, migrations 0100_github_webhooks and 0102_github_delivery_sealed): the
@@ -1106,6 +1132,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "community_wrap": [("epoch", INT), ("user_id", U), ("wrap", B), ("sig", B), ("created_at", TS)],
     # the platform key (ADR-470, migration 0071_platform_key)
     "platform_key": [("epoch", INT), ("kem", B), ("seq", BI), ("sig", B), ("created_at", TS)],
+    # the central certificates (ADR-538 section 1, migration 0106_central_executor)
+    "central_certificate": [("device_id", U), ("seq", BI), ("sig", B), ("created_at", TS)],
     "platform_key_wrap": [
         ("epoch", INT),
         ("device_id", U),
@@ -1213,6 +1241,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "credential_notice": ("device_id", "owner_id", "kind"),
     "github_default": ("scope", "scope_id"),
     "github_enablement": ("identity_id", "wg_id"),
+    "log_query": ("operation_id", "attempt"),  # ADR-775
     "github_delivery_count": ("day", "outcome", "reason"),  # ADR-798 addendum 1
     "agent_profile": ("scope", "scope_id", "name"),
     "task_mode": ("task_id", "mode"),
@@ -1242,6 +1271,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "community_wrap": ("epoch", "user_id"),
     "community_reject": ("wrapper_id", "user_id"),
     "platform_key_wrap": ("epoch", "device_id"),
+    "central_certificate": ("device_id", "seq"),  # every certificate kept (E-66; 0106_central_executor)
     "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
     "browser_watch": ("session_id", "instance"),
 }
@@ -1448,6 +1478,13 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("event", "(task_id, scope_seq DESC) WHERE (kind = 'task.agent_name'::text)"),
         ("session", "(wg_id, created_at DESC, id DESC)"),  # KOR-53, migration 0039 (ADR-097)
         ("operation", "(wg_id, created_at DESC, id DESC)"),
+        # ADR-538 step P1, migration 0106_central_executor: the routed operations the desired state reads
+        ("operation", "(device_id, decided_at) WHERE (executor_id IS NOT NULL)"),
+        (
+            "operation",
+            "(executor_id, decided_at) WHERE ((executor_id IS NOT NULL)"
+            " AND (state = ANY (ARRAY['accepted'::text, 'executing'::text])))",
+        ),
         # 0105_handed_runs (ADR-631 section 8): the runs and checks booked on a device
         ("operation", "(handed_to) WHERE (handed_to IS NOT NULL)"),
         ("ci_handover", "(target_id) WHERE (state = ANY (ARRAY['booked'::text, 'running'::text]))"),
@@ -1467,6 +1504,12 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
         ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
         ("audit", "(agent_id, at) WHERE (agent_id IS NOT NULL)"),
+        # production logs, migration 0106_production_logs (ADR-775)
+        ("logs_release", "(org_id)"),
+        ("log_query", "(wg_id, started_at DESC, operation_id DESC)"),
+        ("log_query", "(owner_id, started_at DESC)"),
+        ("log_query", "(task_id, started_at DESC)"),
+        ("log_query", "(started_at) WHERE (finished_at IS NULL)"),
         # 0103_task_move_marks (ADR-631): the open release marks per target, read for the bookings
         ("session", "(release_target) WHERE ((release_requested_at IS NOT NULL) AND (release_closed_at IS NULL))"),
     ],
@@ -1701,11 +1744,14 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "telegram_bot_use",
             "child_prompt",
             "child_jobs",
+            "log_query",
+            "logs_release",
         ):
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
             # pruned terminal output (HOT-37), the mirror of a Telegram bot, marked `removed_at` (E-66,
-            # 0099_telegram_bot), and the instructions and runs of jobs of a child on another device (ADR-631
-            # section 7, E-66: the hub does not delete): never removed
+            # 0099_telegram_bot), the instructions and runs of jobs of a child on another device (ADR-631 section 7,
+            # E-66: the hub does not delete), the record of the log queries and the releases for production logs,
+            # switched off by `enabled` (ADR-775, rule E-66): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in APPEND_ONLY or table == "market_price":
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
@@ -1720,6 +1766,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "task_pin":
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
+        elif table == "central_certificate":
+            # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,
+            # migration 0106_central_executor)
+            assert granted == {"SELECT", "INSERT"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
             assert granted == {"SELECT", "INSERT", "DELETE"}, table

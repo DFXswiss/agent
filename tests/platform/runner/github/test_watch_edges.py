@@ -144,7 +144,7 @@ def test_the_person_acted_for_is_checked_again(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Defect 2 of review 1 (and conformity 3/5), as ADR-636 changed it: the read acts for the task owner while the
-    owner writes in the workgroup, whoever started the last turn (KONZEPT E-70); a person who no longer writes there is
+    owner writes in the workgroup, whoever started the last turn (KONZEPT E-71); a person who no longer writes there is
     named by nobody - the notice still arrives -; once the owner no longer writes (`owner_gone`) or is not known
     (`no_owner`), nothing is read."""
     github = start_github(world=world())
@@ -783,6 +783,42 @@ def test_a_merge_too_large_to_compute_is_told_without_its_files(
         monkeypatch.setattr(keeper, "compute", compute)
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_the_watch_merges_for_the_task_of_its_link(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-776: the conflict watch's merge takes the base's kept archive for the task of its link, so the wipe of that
+    task removes an archive only this merge used (`archives.record_use`); a candidate built without a task passes
+    none, and the task is no part of a candidate's identity."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    advance(github, "main", {APP: "x = 3\n"})
+    compute = keeper.compute
+    tasks: list[str | None] = []
+
+    async def spy(*args: Any, **kwargs: Any) -> Any:
+        tasks.append(kwargs.get("task_id"))
+        return await compute(*args, **kwargs)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "working")
+        await assign(r, hub, sid, state_name="working")
+        monkeypatch.setattr(keeper, "compute", spy)
+        await watch.run_once(deliverer)
+        await watch.run_once(deliverer)
+        monkeypatch.setattr(keeper, "compute", compute)
+        assert tasks
+        assert set(tasks) == {TASK}
+        assert hub.reports[-1]["state"] == "conflict"
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+    plain = keeper.Candidate("s", REPO, 1)
+    assert plain.task_id == ""
+    assert plain == keeper.Candidate("s", REPO, 1, "", TASK)
 
 
 def test_a_tree_too_large_to_list_is_told_without_its_files(

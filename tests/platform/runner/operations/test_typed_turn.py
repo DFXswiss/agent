@@ -1,5 +1,5 @@
 """U-RUN-operations: a turn typed into a session's pane uses the platform's operations like a prompt of the task
-(KONZEPT E-70, ADR-636).
+(KONZEPT E-71, ADR-636).
 
 The typed turn goes through the real journal: the guest's `session.state prompt_accepted` with a fresh prompt ID (no
 delivery, no continuation) while bob's terminal connection is paired with `write` (`terminal.attached.writing`), then

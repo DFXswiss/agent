@@ -1,5 +1,5 @@
 // E2E-68 (KOR-45, ADR-089 as amended by ADR-636, ADR-088; 03-api.md sections 8, 8.1, 9; 07-testing.md section 2.1):
-// a session reads only its own workgroup and the organization level, whoever instructs it (KONZEPT E-70 point 2C), and
+// a session reads only its own workgroup and the organization level, whoever instructs it (KONZEPT E-71 point 2C), and
 // subagents are full sessions within limits that are settings.
 // - Reads across workgroups: Ada (owner, explicit write access to the workgroups A and B) has a task and a whiteboard
 //   entry in B; the platform device serves both workgroups (assigned to each when the first task there is sent). Her
@@ -80,7 +80,7 @@ const CANARIES = [
 ];
 /** The turns of the child: the request (instruction 0) and three follow-ups. */
 const TURNS = 4;
-/** The reads of workgroup B on Ada's instruction, all refused (KONZEPT E-70 point 2C). */
+/** The reads of workgroup B on Ada's instruction, all refused (KONZEPT E-71 point 2C). */
 const B_READS = ['list_tasks', 'get_whiteboard', 'get_task', 'get_task_messages'];
 
 interface JournalRecord {

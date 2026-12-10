@@ -270,7 +270,7 @@ def test_own_records_are_checked_like_the_primary_one(tool: Tool, hub: HubFake, 
 
 
 def _test_the_release_follows_the_primary_mark(tool: Tool, octo: str, work: str) -> None:
-    """KONZEPT E-70 point 1B (Review 2 at 7096cef): the release of the own connection moves with the primary mark, so
+    """KONZEPT E-71 point 1B (Review 2 at 7096cef): the release of the own connection moves with the primary mark, so
     a demoted record keeps none - made primary again, it does not release every own account once more. `work` is the
     primary record when it starts and when it ends."""
     wg = "01930001-0000-7000-8000-0000000000aa"

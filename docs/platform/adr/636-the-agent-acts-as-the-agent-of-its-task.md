@@ -2,11 +2,11 @@
 
 Status: Accepted (2026-12-05)
 
-- [KONZEPT](../KONZEPT.md): [E-70](../KONZEPT.md#e-70), [E-52](../KONZEPT.md#e-52), [E-56](../KONZEPT.md#e-56), [A11](../KONZEPT.md#a-11), [A15](../KONZEPT.md#a-15), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50)
+- [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-52](../KONZEPT.md#e-52), [E-56](../KONZEPT.md#e-56), [A11](../KONZEPT.md#a-11), [A15](../KONZEPT.md#a-15), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
 - Summary: what an operation of a session may do, and with which connection, follows from its task (the task owner's records, the workgroup's and organization's settings), never from the person whose prompt, typed text or continuation started the turn. A typed turn, a prompt of any writer and a continuation of the platform get the same access. The owner's own GitHub connection acts only where the owner released it to the workgroup; a session reads only its own workgroup; the owner's released DFX debug sign-in serves every turn of the owner's tasks. The person of the turn is kept for the audit, for a typed turn the writer whose verified SSH connection carried the keys.
 
-Decision for [E-70](../KONZEPT.md#e-70). (Numbered after its pull request, `adr/README.md`.)
+Decision for [E-71](../KONZEPT.md#e-71). (Numbered after its pull request, `adr/README.md`.)
 
 ## Context
 - Since ADR-070 (HOT-14) an operation used the personal connection of the **acting user**, the verified author of the
@@ -83,14 +83,14 @@ Decision for [E-70](../KONZEPT.md#e-70). (Numbered after its pull request, `adr/
    writer left, while another person is attached to write, names that other person. The name is attribution in the
    audit only and grants nothing (points 1-4), so the limit is accepted and stated here; for the same reason a commit
    never publishes that guess: the operation is stamped as coming from a typed turn at its receipt
-   (`runner.operation.actor_typed`, runner migration `0082_operation_actor_typed`), and `github.commit` names its
+   (`runner.operation.actor_typed`, runner migration `0086_operation_actor_typed`), and `github.commit` names its
    writer neither as the automatic first `Co-authored-by` nor accepts them in `co_authors` without a delivered prompt
    (`github.commit._turn_person`). A company or App commit of such a turn (and of a turn without one known person)
    names the task owner first instead, whose agent the session is - the same person the keeper's App merge commit names
    - so it still carries a human trailer where a repository's guard requires one (ADR-113 section 5). A continuation
    of a typed turn keeps its writer for the audit like every continuation keeps its acting user, and is a typed turn
    again: the pause and the continuation prompt record the person with the typed flag (`acting.TURN_TYPED`,
-   `acting.continue_turn`, runner migration `0083_continuation_actor_typed`). The guess is not passed on to a child:
+   `acting.continue_turn`, runner migration `0087_continuation_actor_typed`). The guess is not passed on to a child:
    a child's instruction from a typed turn and its sender line carry nobody (`subagents.turns.passed_on`), and a
    child takes no person from a typed `subagent.request` (`acting.stamp`); the runner reports no `triggered_by` to the
    hub for a typed `subagent.request` or `subagent.instruct` (`operations.register.CHILD_TYPES`), so neither the hub's
@@ -101,7 +101,7 @@ Decision for [E-70](../KONZEPT.md#e-70). (Numbered after its pull request, `adr/
    attribution only: what the turn may do follows from the task (points 1-4). One thing needs a person's verified
    words and so stays closed to a typed turn: switching a working mode on (`task.mode`, ADR-098 section 3) quotes the
    instruction of the turn, and typed text is stored nowhere (E-46). `prompt_accepted` marks such a turn
-   (`runner.session.turn_typed`, runner migration `0081_session_turn_typed`; set for the open turn until `idle`), its
+   (`runner.session.turn_typed`, runner migration `0085_session_turn_typed`; set for the open turn until `idle`), its
    operations carry the mark from their receipt (`runner.operation.actor_typed`, below), and `modes.quote.instructed`
    refuses a `task.mode` whose own stamp is typed `mode_not_instructed` - the stamp, never the session's current flag,
    which a later turn may have changed before the pre-check runs.
@@ -161,7 +161,7 @@ Decision for [E-70](../KONZEPT.md#e-70). (Numbered after its pull request, `adr/
 - **ADR-484 / ADR-544 / [E-52](../KONZEPT.md#e-52), [E-56](../KONZEPT.md#e-56)**: "a typed turn acts for nobody (no personal credential)" is replaced by
   point 5.
 - **ADR-524 section 3**: the owner's instruction is no longer required for the Cloudflare Pages token either; the
-  release to the workgroup and the project list suffice, as for the debug sign-in. This follows the rule of E-70
+  release to the workgroup and the project list suffice, as for the debug sign-in. This follows the rule of E-71
   itself ("jede andere Operation", "nie aus der Person"); it is no exception like 1B, 2C or 3A, because the token is
   used only in the owner's own tasks. `credentials.released.open_released` asks no person of the turn for either kind
   (`tests/platform/runner/cfpages/test_executors.py`).
@@ -184,7 +184,7 @@ Decision for [E-70](../KONZEPT.md#e-70). (Numbered after its pull request, `adr/
   without a release. This change builds on it: one `credentials.acting.identity_user` (the task owner, with or without
   an acting user), ADR-628's refusal, counter and alarm (`github.identity.foreign`) and its hub checks stay, and the
   release (1B) is added.
-- #680 ("typed text acts as the attached person") attributes a typed turn's **rights** to the attached person; E-70
+- #680 ("typed text acts as the attached person") attributes a typed turn's **rights** to the attached person; E-71
   decided against that: the person is named only in the audit (point 5 here).
 - #608 (merged first) gave the conflict watch reads that act for the person of the session's last turn and skipped
   the read without one (`actor_gone`), like the keeper of before. This change makes the watch read as its keeper
@@ -196,7 +196,7 @@ Decision for [E-70](../KONZEPT.md#e-70). (Numbered after its pull request, `adr/
   and released it to it (`skills.fetch` passes the session's organization and workgroup; ADR-433 carries the
   amendment).
 - #566 (merged first) kept the organization level from a support person who instructs a session of a released
-  workgroup, by the person of the turn (a known non-member, or an unknown one while released). With E-70 the person
+  workgroup, by the person of the turn (a known non-member, or an unknown one while released). With E-71 the person
   decides nothing, so this change keeps its protection by the workgroup alone: while the release is active, no turn
   of the workgroup's sessions reads the organization level, a member's turn included (point 3).
 
@@ -209,14 +209,14 @@ Decision for [E-70](../KONZEPT.md#e-70). (Numbered after its pull request, `adr/
 | only a person with `task:write` types (pairing `write` vs `read`) | `tests/platform/hub/stream/test_terminal_tunnel.py` (unchanged) |
 | the hub's audit row names the writer as `on_behalf_of` | `tests/platform/hub/operations/test_github_identity.py` |
 | reads: own workgroup only, an analysis too | `tests/platform/runner/queries/test_cross_workgroup.py`, `test_analysis.py`; end to end E2E-68 and E2E-73 (`e2e/platform/specs/e2e-73-process-analysis.spec.ts`: another workgroup of the organization and one of another organization are refused alike) |
-| a continuation of a typed turn keeps its writer for the audit and stays typed (`actor_typed`, migration `0083_continuation_actor_typed`) | `tests/platform/runner/credentials/test_continuations.py`, `tests/platform/runner/billing/test_pause.py`, `tests/platform/runner/model/test_fallback.py` |
+| a continuation of a typed turn keeps its writer for the audit and stays typed (`actor_typed`, migration `0087_continuation_actor_typed`) | `tests/platform/runner/credentials/test_continuations.py`, `tests/platform/runner/billing/test_pause.py`, `tests/platform/runner/model/test_fallback.py` |
 | DFX debug with the release, whoever instructs | `tests/platform/runner/dfxdebug/test_executors.py` |
 | the Cloudflare Pages token with the release, whoever instructs; refused only without a known owner | `tests/platform/runner/cfpages/test_executors.py` |
 | no turn reads the organization level while the workgroup is released to support, a member's included | `tests/platform/runner/queries/test_cross_workgroup.py` |
 | `release-github`, the release kept on reconnect, the body forms | `tests/platform/tool/test_github_release.py`, `tests/platform/runner/github/test_connect_identities.py`, `web/tests/core/requests/bodies.test.ts` |
 | the web release, `release_wg` of a connect from a waiting card | `web/tests/core/github/release.test.ts`, `web/tests/ui/github.test.tsx`, `tests/platform/runner/github/test_connect_identities.py` |
-| a commit of a typed turn never names its writer as a co-author but the task owner, also when checked in a later turn (`actor_typed`, migration `0082_operation_actor_typed`) | `tests/platform/runner/github/test_commit_identity.py` |
-| a typed turn cannot switch a mode on (`turn_typed`, migration `0081_session_turn_typed`; the operation's `actor_typed` decides, also when the pre-check runs in a later turn) | `tests/platform/runner/modes/test_sentence.py`, `tests/platform/runner/operations/test_acting.py` |
+| a commit of a typed turn never names its writer as a co-author but the task owner, also when checked in a later turn (`actor_typed`, migration `0086_operation_actor_typed`) | `tests/platform/runner/github/test_commit_identity.py` |
+| a typed turn cannot switch a mode on (`turn_typed`, migration `0085_session_turn_typed`; the operation's `actor_typed` decides, also when the pre-check runs in a later turn) | `tests/platform/runner/modes/test_sentence.py`, `tests/platform/runner/operations/test_acting.py` |
 
 ## Rollout
 Hub and runner together, in one release. The hub's H2a already checks `github_identity` against the task owner on

@@ -732,7 +732,7 @@ async def _check(request: PrecheckRequest, progress: merge_base.Progress) -> Pre
         # event loop's thread (HOT-52 point 6, `shutil.py rmtree <- github/snapshot.py`)
         progress.phase("github")
         await bulkio.run(snapshot.sweep, context)
-        scratch = await bulkio.run(snapshot.fresh, context, op_id)
+        scratch = await bulkio.run(snapshot.fresh, context, op_id, request.session.task_id)
         try:
             snap = await _snapshot(request, repo, scratch, fmt)
             progress.phase("export")

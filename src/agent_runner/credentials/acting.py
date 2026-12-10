@@ -1,7 +1,7 @@
-"""Whose personal connection an operation uses, and who a turn is attributed to (KONZEPT E-70, ADR-636; A15 and E-19,
+"""Whose personal connection an operation uses, and who a turn is attributed to (KONZEPT E-71, ADR-636; A15 and E-19,
 ADR-070 as amended; 05-runner.md section 12 step 3).
 
-A session's agent acts as the agent of its task (KONZEPT E-70): which operations it may use and with which
+A session's agent acts as the agent of its task (KONZEPT E-71): which operations it may use and with which
 connections follows from the task, its workgroup and organization - never from the person whose prompt or typed text
 started the turn. A typed turn, a prompt of any writer of the task and a continuation of the platform get the same
 access. A personal connection is still one person's own: an operation opens only the **task owner's** records, and the
@@ -15,7 +15,7 @@ only for the audit (`triggered_by` of the registration, `stamp`), so every opera
 - **Whose GitHub records** (`identity_user`, `task_owner`): the task owner (`operation.owner_id`, the session's
   `credential_owner`), with or without an acting user. Company records are no personal connection; whether the task
   may use one is decided by `github.identity.usable` with the owner as the human of ADR-078 section 2.
-- **Release** (`released`, `opened`, `opened_identity`; KONZEPT E-70 point 1B): the owner's own `github` record opens
+- **Release** (`released`, `opened`, `opened_identity`; KONZEPT E-71 point 1B): the owner's own `github` record opens
   for an operation only while its sealed body names the operation's workgroup in `use.wgs` (the owner sets it with
   `agent-platform credentials release-github`, like the release of a mailbox or a debug sign-in), else
   `CredentialUnavailable("not_released")` (`NOT_RELEASED` names the remedy). The release lives on the owner's primary
@@ -25,7 +25,7 @@ only for the audit (`triggered_by` of the registration, `stamp`), so every opera
   release decides whether the task's agent may act with it at all. A person's own read on their own device
   (`own_read`, `github.pull_status`) needs no release: no task acts there; neither does a copy of the operator's
   account stored as the owner's record (`source:"operator"`, ADR-053), which is no personal connection of the owner.
-- **Typed turn** (`prompt_accepted` with `typed_by`; KONZEPT E-70, ADR-636): text typed into a main session's pane is
+- **Typed turn** (`prompt_accepted` with `typed_by`; KONZEPT E-71, ADR-636): text typed into a main session's pane is
   attributed to the one person attached to write (`terminal.attached.writer`: the verified requester of a terminal
   connection the hub paired with `write`, `terminal.connect`); nobody when no or several writers are attached. The
   turn is marked typed (`runner.session.turn_typed`, `typed_turn`): it has no verified instruction text, so the switch
@@ -55,7 +55,7 @@ only for the audit (`triggered_by` of the registration, `stamp`), so every opera
   wait; both survive a restart of the daemon in their pause rows) is no new instruction of a person, but it continues
   the turn of one. The pause records the acting user of the interrupted turn (`TURN_ACTOR`: the session's
   `turn_actor` when the pause is recorded, NULL when that turn had none) and whether that turn was typed
-  (`TURN_TYPED`, runner migration `0083_continuation_actor_typed`); before the prompt is handed to the guest,
+  (`TURN_TYPED`, runner migration `0087_continuation_actor_typed`); before the prompt is handed to the guest,
   `continuation` stores both with the prompt (`runner.platform_prompt`). Its `prompt_accepted` then makes that person
   the acting user, exactly like the prompt of the turn it continues - once (`accepted_at`), only for the session it
   was written for - and the continuation of a typed turn a typed turn again, so the audit keeps its writer while a
@@ -116,7 +116,7 @@ an instruction of the turn is accepted, so there is no acting user and no operat
 owner_id, org_id, wg_id)` opens the session owner's own `github` body for that read: the session is the owner's, the
 read is a GET of exactly the source the organization's admins named for every session of the organization, and its
 result is that skill set, the same for every person who writes in the task. As every use of the owner's own
-connection for a task (KONZEPT E-70 point 1B, ADR-636), it opens only while the owner still writes in the session's
+connection for a task (KONZEPT E-71 point 1B, ADR-636), it opens only while the owner still writes in the session's
 workgroup (`owner_left`; `not_acting` without a verified log of the organization) and only where the owner released
 it to that workgroup (`not_released`); a copy of the operator's account needs neither (`_exempt`). No operation,
 `github.*` type or instruction of another person ever reaches this function; a foreign copy of the operator's token
@@ -229,7 +229,7 @@ async def prompt_accepted(
     the pane - a prompt ID that names neither a delivery nor a continuation of this session, the `typed_prompt` of
     `sessions.journal.turn_reason` - is attributed to `typed_by`, the one person attached to write
     (`terminal.attached.writer`; module docstring, "Typed turn"), and marks the turn typed (`turn_typed`, migration
-    `0081_session_turn_typed`) until the next turn: such a turn has no verified text of an instruction."""
+    `0085_session_turn_typed`) until the next turn: such a turn has no verified text of an instruction."""
     known = prompt_id if _UUID_RE.fullmatch(prompt_id) else None
     await conn.execute(
         "UPDATE runner.session s SET turn_actor = CASE WHEN s.turn_open AND s.turn_actor IS DISTINCT FROM a.author"
@@ -437,7 +437,7 @@ def task_owner(session: Owned) -> str | None:
 
 def identity_user(operation: Acting) -> str | None:
     """The person whose GitHub records the operation may open: the task owner (module docstring); None while unknown.
-    The acting user of the turn plays no part (KONZEPT E-70)."""
+    The acting user of the turn plays no part (KONZEPT E-71)."""
     return operation.owner_id
 
 

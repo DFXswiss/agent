@@ -115,7 +115,7 @@ def prepared(
     ) -> SkillSet:
         assert note == env.line
         assert (owner, source) == (local().owner_id, SOURCE)
-        assert scope == (local().org_id, local().wg_id)  # the release of the session's workgroup (KONZEPT E-70 1B)
+        assert scope == (local().org_id, local().wg_id)  # the release of the session's workgroup (KONZEPT E-71 1B)
         if isinstance(loaded, fetch.Failed):
             raise loaded
         return loaded

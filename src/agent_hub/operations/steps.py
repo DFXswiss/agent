@@ -56,7 +56,7 @@ def identity_detail(github_identity: UUID | None, triggered_by: UUID | None) -> 
 def on_behalf_of(connection: Connection, org_id: UUID, triggered_by: UUID | None) -> UUID | None:
     """The person an agent's operation step acts on behalf of: the operation's `triggered_by` while it names an active
     member of the org, else nobody (ADR-095 section 4). Since ADR-636 the person of the turn decides nothing and a
-    foreign one is no refusal (KONZEPT E-70), so every place that names it - the registration's audit row, the steps
+    foreign one is no refusal (KONZEPT E-71), so every place that names it - the registration's audit row, the steps
     the device reports and a child session's person - filters the stored value alike; the audit detail keeps the
     reported one (`identity_detail`)."""
     if triggered_by is None or not identities.is_member(connection, org_id, triggered_by):

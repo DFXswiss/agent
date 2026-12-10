@@ -1,7 +1,7 @@
 """The GitHub identity an operation acts with (KOR-47, ADR-078 sections 2 and 3; 03-api.md section 9; 05-runner.md
 section 12 step 3).
 
-The human H of ADR-078 is the **task owner** (KONZEPT E-70, ADR-636; `credentials.acting.identity_user`): the agent acts
+The human H of ADR-078 is the **task owner** (KONZEPT E-71, ADR-636; `credentials.acting.identity_user`): the agent acts
 as the agent of its task, so the identity follows from the task, its workgroup and organization, never from the person
 whose prompt or typed text started the turn. H's own records act only while H released them to the session's workgroup
 (`acting.released`); an unreleased own record is skipped like a missing one, and when nothing else acts the operation is

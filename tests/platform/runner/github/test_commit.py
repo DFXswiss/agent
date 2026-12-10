@@ -535,7 +535,7 @@ def test_executor_without_or_with_an_altered_snapshot(store_dsn: str, start_gith
             await commit.execute(executor_ctx(r, found, data))
         assert failed.value.code == "not_found"
         op_id = uuid7()
-        scratch = snapshot.fresh(r.ok.env.context, op_id)
+        scratch = snapshot.fresh(r.ok.env.context, op_id, None)
         (scratch / "blobs").mkdir()
         (scratch / "blobs" / blob).write_bytes(b"altered\n")
         with pytest.raises(OperationFailed) as failed:
@@ -557,7 +557,7 @@ def test_executor_refuses_a_blob_stored_under_another_sha(store_dsn: str, tmp_pa
             found = await session_records.get(conn, sid)
         blob = gitobj.blob_sha(b"content\n")
         op_id = uuid7()
-        scratch = snapshot.fresh(r.ok.env.context, op_id)
+        scratch = snapshot.fresh(r.ok.env.context, op_id, None)
         (scratch / "blobs").mkdir()
         (scratch / "blobs" / blob).write_bytes(b"content\n")
         data = {

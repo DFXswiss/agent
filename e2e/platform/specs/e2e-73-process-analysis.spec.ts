@@ -1,6 +1,6 @@
 // E2E-73 (07-testing.md section 2.1; KOR-53, ADR-097; concept idea 33, section 8 points 5 and 6, rules E-05, E-19):
 // "Optimize processes" starts a read-only analysis task over the usage, audit, operations and metrics of its own
-// workgroup and the organization level (ADR-636, KONZEPT E-70 point 2C); a person adopts the report.
+// workgroup and the organization level (ADR-636, KONZEPT E-71 point 2C); a person adopts the report.
 // 1. Ada (admin of her organization) has the default workgroup and workgroup B with a task that renamed itself (one
 //    operation), so B has usage, operations and audit rows; workgroup C belongs to another person's organization (an
 //    admin reads every workgroup of her own organization, ADR-058, so the workgroup she has no right to lies outside

@@ -2,7 +2,7 @@
 
 A personal connection must never be used on behalf of another person (KONZEPT A15, Idee 36, E-19; ADR-070).
 
-Later change ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md), [KONZEPT E-70](../KONZEPT.md#e-70)):
+Later change ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md), [KONZEPT E-71](../KONZEPT.md#e-71)):
 access follows the task, not the person of the turn. A session uses the task owner's own GitHub connection only in a
 workgroup the owner released it to, company accounts enabled for the workgroup and the operator's account; the
 person of the turn (decisions 1-6) is kept for the audit only (`triggered_by`, `connection_of`), a missing one no

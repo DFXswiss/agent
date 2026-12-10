@@ -11,7 +11,7 @@ and keeps the event as received with the author's signing key from the verified 
 into memory when it is delivered. Its acting author (`author_id`, HOT-14) is the author's user when a user's agent wrote
 it (ADR-082: `OrgState.acting`), so the audit names that user for the agent's prompt; a support person's prompt
 (ADR-096) is kept with the key of its root certification and names that person. Either way the turn's connections
-follow the task, not the author (KONZEPT E-70, ADR-636). A new prompt wakes the delivery.
+follow the task, not the author (KONZEPT E-71, ADR-636). A new prompt wakes the delivery.
 """
 
 from __future__ import annotations

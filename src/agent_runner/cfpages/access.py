@@ -4,7 +4,7 @@ The token is a person's access to the production of the web apps, so it is used 
 The shared check of a released credential (`credentials.released.open_released`, the check of `dfx.debug` too) holds
 first: a task of the owner (`rights_denied` while the owner is not known), a record that verifies and opens on this
 device (`not_found`, `hub_unreachable`), a sealed release naming the session's workgroup with the owner's explicit
-access there (`rights_denied`). Who started the turn plays no part (KONZEPT E-70, ADR-636): a prompt of any writer of
+access there (`rights_denied`). Who started the turn plays no part (KONZEPT E-71, ADR-636): a prompt of any writer of
 the task, a typed turn and a continuation of the platform use the owner's released token alike. Then:
 
 - the project is on the owner's sealed list `projects` - `rights_denied` otherwise, naming the list's command;

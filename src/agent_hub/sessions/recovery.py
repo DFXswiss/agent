@@ -50,7 +50,7 @@ decides; `start(...)` creates the attempt after the failure is stored:
   started the session again, attempt n of `MAX_ATTEMPTS`), and the audit row `session.recovered {from_session, cause,
   attempt, attempts, not_before}` by the hub. The attempt is attributed to the author of the first prompt it
   takes (its `triggered_by`; the runner makes the author of each delivered prompt the acting user of its turn), so the
-  audit names that person after the restart too (HOT-51 point 7); its access follows the task (KONZEPT E-70).
+  audit names that person after the restart too (HOT-51 point 7); its access follows the task (KONZEPT E-71).
 """
 
 from __future__ import annotations

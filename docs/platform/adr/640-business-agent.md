@@ -73,7 +73,7 @@ Three existing forms were considered and are **not** the business agent:
   `task.complete`; `browser.open`, `browser.close`, `workvm.request`, `workvm.release` (only so that its research
   children can have them, below); and, from the step that ships each of them (§9), `business.figures` and
   `report.mail` – in that step the owner changes the profile and assigns it to the task again. Read reach `all`, which
-  since [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) ([E-70](../KONZEPT.md#e-70) point 2C) is only the
+  since [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) ([E-71](../KONZEPT.md#e-71) point 2C) is only the
   session's own workgroup and the organization level ([ADR-089](089-sessions-read-like-their-human.md) as amended):
   the figures of other DFX workgroups come from the hub's `business.figures` (§5), not from the read tools. Everything else is
   refused, in particular every type of the classes `write`, `review`, `merge`, `scan` (so also `task.mode`),

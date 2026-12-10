@@ -19,6 +19,7 @@ import {
   revokePlatformInvite,
   USER_EXPIRY_HOURS,
 } from '../../../core/platform/invites';
+import { CopyButton } from '../../calm/CopyButton';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
@@ -28,7 +29,7 @@ import { WindowedList } from '../../lists/WindowedList';
 import { BUTTON, PRIMARY } from '../members/ActionDialog';
 import { MAX_ROWS, PAGE, sameValue } from '../members/lists';
 import { usePagedList } from '../members/usePagedList';
-import { CopyButton, ExpirySelect } from '../devices/parts';
+import { ExpirySelect } from '../devices/parts';
 import { useInviter } from './useInviter';
 
 function CreateForm(props: {

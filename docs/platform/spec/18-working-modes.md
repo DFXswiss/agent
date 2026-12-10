@@ -48,7 +48,7 @@ Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32);
   the quote must be a part of it with white space collapsed and case folded. Otherwise `rejected`
   `mode_not_instructed` ("Only a person's instruction can switch on a mode; ask with human.question."). A child
   session, a turn of several persons, an unreadable prompt and a turn of text typed into the session's window
-  (`runner.session.turn_typed`, migration `0081_session_turn_typed`, stamped on the operation at its receipt as
+  (`runner.session.turn_typed`, migration `0085_session_turn_typed`, stamped on the operation at its receipt as
   `actor_typed`, which decides: typed text is stored nowhere, E-46, so there is no verified instruction to quote;
   ADR-636) never pass. Target of
   [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the

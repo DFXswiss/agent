@@ -223,7 +223,7 @@ def test_a_typed_turn_names_the_task_owner_never_its_writer_as_co_author(
 def test_an_operation_of_a_typed_turn_keeps_that_turn_when_it_is_checked_in_a_later_one(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    """ADR-636 point 5, migration `0082_operation_actor_typed`: whether the turn was typed is stamped with the operation
+    """ADR-636 point 5, migration `0086_operation_actor_typed`: whether the turn was typed is stamped with the operation
     at its receipt; a commit of a typed turn checked only after the next delivered prompt's turn began (a held one is
     checked again later) still names the task owner, not the writer."""
     github = start_github(world=seeded())

@@ -1,5 +1,5 @@
 // The release of an own credential to workgroups, shared by the mailbox (KOR-74, ADR-099 section 3; rule E-31) and the
-// own GitHub connection (KONZEPT E-70 point 1B, ADR-636): checkboxes of the active workgroups of the user's
+// own GitHub connection (KONZEPT E-71 point 1B, ADR-636): checkboxes of the active workgroups of the user's
 // organizations where the user has explicit access (`useReleasable`), plus the workgroups it is released to already (so
 // a release the user can no longer give can still be switched off); `save` stores the chosen ones, nothing checked =
 // released nowhere. Each caller brings its own texts (the mailbox texts load lazily with the mailbox screens, the

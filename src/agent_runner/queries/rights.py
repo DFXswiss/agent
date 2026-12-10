@@ -1,7 +1,7 @@
 """Read scope of a session at call time (ADR-089 as amended by ADR-636, 03-api.md section 8.1 "Read scope",
 04-crypto.md section 4.3).
 
-A session's agent acts as the agent of its task (KONZEPT E-70): what it reads follows from the task, never from the
+A session's agent acts as the agent of its task (KONZEPT E-71): what it reads follows from the task, never from the
 person whose prompt or typed text started the turn, evaluated against the verified membership log at the moment of
 the call (`OrgBook`, never a cached answer of the hub). The person of the turn is still captured for the audit
 (`QueryCall.actor_id`), and decides nothing.
@@ -14,7 +14,7 @@ the call (`OrgBook`, never a cached answer of the hub). The person of the turn i
 - the session's own workgroup (tasks, chat messages, workgroup and task whiteboards, operations):
   additionally the owner has explicit `read` or `write` access to it (`OrgState.explicit_access`; a session is never
   started for an owner who cannot write there);
-- another workgroup W (`decide`): never (KONZEPT E-70 point 2C) - `forbidden` (`OWN_ONLY`) for every other W alike,
+- another workgroup W (`decide`): never (KONZEPT E-71 point 2C) - `forbidden` (`OWN_ONLY`) for every other W alike,
   so nothing is revealed. Reading another workgroup would hand every writer of the task what the owner may read; this
   holds for a process analysis as well (ADR-097: it analyses its own workgroup and the organization level).
 

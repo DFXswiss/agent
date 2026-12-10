@@ -347,7 +347,7 @@ export async function loadIdentities(context: RequestsContext): Promise<readonly
 // --- changes ---
 
 /** `PUT /v1/github-identities/{id}/primary`: an own record becomes the primary one, and the release of the own
- *  connection goes with it (`moveGithubRelease`, KONZEPT E-70 point 1B). */
+ *  connection goes with it (`moveGithubRelease`, KONZEPT E-71 point 1B). */
 export async function makePrimary(context: RequestsContext, id: string): Promise<void> {
   await moveGithubRelease(context, id, async () => {
     await context.client.request('PUT', `/v1/github-identities/${encodeURIComponent(id)}/primary`, { body: {} });

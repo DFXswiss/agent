@@ -3,7 +3,7 @@
 - `client_of(context, body, label)`: the client of an opened body; its rate gate is the GitHub account's
   (`quota_owner`, HOT-52), so every record of one account shares one quota.
 - `actor_client(context, operation)`: a client with the token of the **task owner**'s own primary record while it is
-  released to the workgroup (`credentials.acting`, KONZEPT E-70, ADR-636; the only place that decides it and opens the
+  released to the workgroup (`credentials.acting`, KONZEPT E-71, ADR-636; the only place that decides it and opens the
   credential; HOT-14, ADR-070) - decrypted from the credential cache only for the duration of the block.
 - `identity_body(context, operation, data)` / `identity_client(context, operation, data)`: the body of, and a client
   with the token of, the GitHub identity a pre-check resolved for the task (`identity.Resolved.data()` in the pre-check

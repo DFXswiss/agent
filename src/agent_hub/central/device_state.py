@@ -1,0 +1,108 @@
+"""The section `central` of `GET /v1/device/state` (rule E-62, ADR-538 section 7 step P1; 03-api.md section 6.1).
+
+`{"api": 1, "functions", "executor", "certificates", "operations", "routed"}`, sent to every active device:
+
+- `functions` - the flag of the desired state: the functions that run centrally now (`agent_hub.central.store`:
+  `requests`, `operations`, `pull_outcomes`, each while a valid central executor announced its feature), sorted. A
+  runner of a later step stops doing what is named here (ADR-538 steps P2 to P4); this release only names it. Empty for
+  a device of an organization (the recorded exception of ADR-538 section 6 until D-538-1) and while no valid central
+  executor announced anything, so nothing changes for a running device without a central executor. The flag is the
+  same for every platform device and says only that a function runs centrally; what goes where is decided per item -
+  an operation by the `executor_id` of its registration, a device request by the hub's `preferred` device;
+- `executor` - the device itself is named in a valid central certificate;
+- `certificates` - the valid central certificates (by device), so a verifier checks the root signature itself and
+  never trusts the hub's word; empty for a device of an organization;
+- `operations` - for a central executor: the accepted operations routed to it (`accepted` or `executing`), oldest
+  decision first, at most `PAGE`; it reads each `operation.params` event, executes the operation with the acting
+  person's credential and reports the result event and the steps in its own outbox (`operation_transition`);
+- `routed` - for the device of the sessions: its operations routed to a central executor that are open or ended within
+  the last `ROUTED_WINDOW`, with their state and result event, at most `PAGE`: the open ones first, each group oldest
+  decision first, so the bound cuts only ended operations while fewer than `PAGE` are open.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import timedelta
+from typing import Any
+
+from agent_hub.central import store
+from agent_hub.crypto.encoding import format_time
+from agent_hub.device.state import Section, StateRequest
+
+API = 1
+PAGE = 500
+ROUTED_WINDOW = timedelta(hours=1)
+OPEN = ["accepted", "executing"]
+
+
+def _text(value: object) -> str | None:
+    return None if value is None else str(value)
+
+
+def _operations(request: StateRequest) -> list[dict[str, Any]]:
+    rows = request.connection.execute(
+        "SELECT id, org_id, wg_id, task_id, session_id, device_id, type, state, params_event_id, github_identity,"
+        " triggered_by, decided_at FROM hub.operation WHERE executor_id = %s AND state = ANY(%s)"
+        " ORDER BY decided_at, id LIMIT %s",
+        (request.device_id, OPEN, PAGE),
+    ).fetchall()
+    names = (
+        "operation_id",
+        "org_id",
+        "wg_id",
+        "task_id",
+        "session_id",
+        "device_id",
+        "type",
+        "state",
+        "params_event_id",
+        "github_identity",
+        "triggered_by",
+    )
+    return [
+        {
+            **{name: _text(value) for name, value in zip(names, row[:-1], strict=True)},
+            "decided_at": format_time(row[-1]),
+        }
+        for row in rows
+    ]
+
+
+def _routed(request: StateRequest) -> list[dict[str, Any]]:
+    rows = request.connection.execute(
+        "SELECT id, executor_id, state, error_code, result_event_id FROM hub.operation"
+        " WHERE device_id = %s AND executor_id IS NOT NULL AND (state = ANY(%s) OR finished_at > %s)"
+        " ORDER BY (state = ANY(%s)) DESC, decided_at, id LIMIT %s",
+        (request.device_id, OPEN, request.now - ROUTED_WINDOW, OPEN, PAGE),
+    ).fetchall()
+    return [
+        {
+            "operation_id": str(row[0]),
+            "executor_id": str(row[1]),
+            "state": str(row[2]),
+            "error_code": row[3],
+            "result_event_id": _text(row[4]),
+        }
+        for row in rows
+    ]
+
+
+def provide(request: StateRequest) -> Mapping[str, Any]:
+    """The field `central` for the device of `request` (module docstring)."""
+    root = request.config.platform_root_key
+    platform = store.is_platform_device(request.connection, request.device_id)
+    executor = platform and store.is_executor(request.connection, request.device_id, root)
+    return {
+        "central": {
+            "api": API,
+            "functions": store.functions(request.connection, request.device_id, root),
+            "executor": executor,
+            "certificates": store.valid_certificates(request.connection, root) if platform else [],
+            "operations": _operations(request) if executor else [],
+            "routed": _routed(request) if platform else [],
+        }
+    }
+
+
+SECTION = Section(fields=("central",), provide=provide)

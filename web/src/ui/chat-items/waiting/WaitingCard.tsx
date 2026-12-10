@@ -1,6 +1,6 @@
 // The waiting card in a task's chat (06-web.md section 5.2, KOR-25, ADR-066): a `session.status` event of the state
 // `waiting` (folded per reason and addressee by `core/github/waiting.ts`) asks the addressee (`for_user`: since
-// KONZEPT E-70 / ADR-636 the task owner, whose access the task's agent acts with; the task owner for a body without
+// KONZEPT E-71 / ADR-636 the task owner, whose access the task's agent acts with; the task owner for a body without
 // it) to connect GitHub so that a held operation goes on. The owner connects right in the card (device flow or an
 // existing token, the same `GithubConnect` as the settings section; it stacks on a phone); the connection is stored
 // released to the task's workgroup (`release_wg`), so the held operation goes on with it. A stored connection older

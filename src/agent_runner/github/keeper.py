@@ -25,7 +25,7 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
 
 1. the identity: the ADR-078 resolution of an operation of the task (`github.identity.resolve`), with the task owner's
    records as every operation of the task while the owner still writes in the session's workgroup
-   (`credentials.acting.writing_owner`, KONZEPT E-70, ADR-636; the person of the last turn plays no part); an unknown
+   (`credentials.acting.writing_owner`, KONZEPT E-71, ADR-636; the person of the last turn plays no part); an unknown
    owner, one who no longer writes there, or no usable identity, is a round without action; the workgroup's
    repository list and protected branches apply (`operations.settings`);
 2. a base tip seen before for the pull request (`Seen`, in memory) is checked with one `GET /git/ref` only (after a
@@ -91,10 +91,10 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
    once per tick (`watch._paths`), so a stale answer read by both in one tick is never taken for
    GitHub's second report; and a base tip whose row is told already, or that the watch wrote a row for, costs no merge
    (review 1 of c92f3ca0). A confirmed conflict gets the row `conflict` for the base tip with its files and the notice
-   (`FORKED`), which names the way the rules allow: the pull request moved into the repository with a new branch
-   name, then a signed merge commit - never a rebase or a forced push. Once the task moved it so (`moved`: a branch
-   of the task in the repository at the head commit), the old pull request's conflict is told no more, by the keeper or
-   the watch. The keeper's own round tells it once per base tip, again
+   (`FORKED`), which names the way the rules allow: a signed merge commit on the fork's branch (`github.merge_base`
+   merges into the task's own fork branch) - never a rebase or a forced push. A pull request a task moved into the
+   repository before that (`moved`: a branch of the task in the repository at the head commit) is told no more, by the
+   keeper or the watch. The keeper's own round tells it once per base tip, again
    for a new tip that conflicts again, and retries in the next round while it could not be handed over; a suspended
    session is resumed for it, and a session a credit or model pause holds is told in the first round after the pause.
    Since ADR-608 the central watch (`github.watch`) also tells a fork's conflict to a session in a turn and for a
@@ -167,7 +167,7 @@ from urllib.parse import quote
 
 from psycopg import AsyncConnection
 
-from agent_runner import bulkio
+from agent_runner import bulkio, sealfile
 from agent_runner.billing import pause as credit
 from agent_runner.credentials import acting
 from agent_runner.crypto.encoding import b64u_decode
@@ -276,19 +276,11 @@ TEXTS = {
     ),
     FORKED: (
         "Pull request #{number} ({repo}) from the fork {fork} no longer merges into the current head of {base} without"
-        " conflicts. Conflicting files ({count}): {paths}. If this task moved it into {repo} already, nothing is to do"
-        " for #{number}. If this task still works on the pull request, fix it now, as"
-        " part of your work, with a signed merge commit of {base} into the branch, never with a rebase or a forced"
-        " push. The platform writes no merge commit into a fork, so first move the pull request into {repo}:"
-        " github.create_branch in {repo} with a new branch name (not {branch}, which the fork's pull request holds)"
-        " from the head commit of pull request #{number} (github.get_pull_request names it),"
-        " github.create_pull_request from that new branch as a draft whose text names #{number}, and a github.comment"
-        " on #{number} that it moved (a person closes it). If the result of github.create_branch names a fork, the"
-        " GitHub account of this task may not write to {repo}: ask the person with human.question to give it write"
-        " access, then create the branch again with another new name. Then"
-        " github.merge_base on the new pull request, resolve, github.commit with merge: true, github.push. Then run the"
-        " checks your repository's rules require for the new head, and go on with your work; never wait for {base} to"
-        " stop moving."
+        " conflicts. Conflicting files ({count}): {paths}. If this task still works on the pull request, fix them now,"
+        " as part of your work, with a signed merge commit of {base} into its branch {branch} in the fork, never with a"
+        " rebase or a forced push: github.merge_base, resolve, github.commit with merge: true, github.push. Then run"
+        " the checks your repository's rules require for the new head, and go on with your work; never wait for {base}"
+        " to stop moving."
     ),
     BEHIND: (
         "The migrations of the branch {branch} of pull request #{number} ({repo}) have to be renamed against {base}"
@@ -337,6 +329,9 @@ class Candidate:
     number: int
     fork: str = ""
     """The fork the pull request comes from (step 7); empty for a branch of the repository itself."""
+    task_id: str = field(default="", compare=False)
+    """The task of the link the conflict watch builds this for (`watch._paths`): the archives its merge takes are
+    recorded for that task (`archives.record_use`, ADR-776); empty where the caller passes the task itself."""
 
     def key(self) -> tuple[str, str, int]:
         return (self.session_id, self.repo.lower(), self.number)
@@ -492,9 +487,12 @@ async def read(client: GitHubClient, repo: str, number: int, *, forks: bool = Fa
     return Pull(ref["ref"], ref["sha"], str(base_ref), tip, common)
 
 
-async def compute(context: Any, client: GitHubClient, repo: str, pull: Pull, head: Files, *, scratch: Path) -> Computed:
+async def compute(
+    context: Any, client: GitHubClient, repo: str, pull: Pull, head: Files, *, scratch: Path, task_id: str | None = None
+) -> Computed:
     """The merge of the base into the head (module docstring, step 3); contents already in `scratch/blobs` (the
-    export of the workspace) are not read again, many missing ones come from the base's kept archive (HOT-52)."""
+    export of the workspace) are not read again, many missing ones come from the base's kept archive (HOT-52), taken
+    for `task_id` (`archives.record_use`)."""
     fmt = gitobj.object_format(pull.head_sha)
     o = await merge_base.tree_files(client, repo, pull.merge_base_sha, fmt)
     b = await merge_base.tree_files(client, repo, pull.base_sha, fmt)
@@ -504,7 +502,7 @@ async def compute(context: Any, client: GitHubClient, repo: str, pull: Pull, hea
     for path in plan.content:
         wanted |= {head[path][1], b[path][1]} | ({o[path][1]} if path in o else set())
     try:
-        await merge_base.fill(context, client, repo, (pull.base_sha,), wanted=wanted, store=store)
+        await merge_base.fill(context, client, repo, (pull.base_sha,), wanted=wanted, store=store, task_id=task_id)
     except merge_base.TooManyBlobs:
         raise Skip("too_many_blobs") from None
     labels = merge3.Labels(pull.branch, pull.base_ref)
@@ -682,7 +680,7 @@ async def refresh(
     """The merged files into the workspace and the clean state remembered (module docstring, step 5); False when the
     import failed. `packed`: the tar `packed_import` wrote already."""
     packed = packed if packed is not None else await packed_import(found)
-    size = (await bulkio.run(packed.stat)).st_size
+    size = await bulkio.run(sealfile.plain_size, packed)  # the content of a sealed scratch file
     try:
         guest = await snapshot.guest_for(env, session)
         async with guest, contextlib.aclosing(checkout.chunks(packed)) as stream:
@@ -780,7 +778,7 @@ async def act(
     env: SessionEnv = deliverer.env
     marker = await _marker(env, session.id)
     head = await merge_base.tree_files(client, item.repo, pull.head_sha)
-    found = await compute(env.context, client, item.repo, pull, head, scratch=scratch)
+    found = await compute(env.context, client, item.repo, pull, head, scratch=scratch, task_id=session.task_id)
     series = await keeper_migrations.declared(client, item.repo, found.b)
     try:
         rivals = await keeper_migrations.rivals(
@@ -804,13 +802,27 @@ async def act(
     extra = keeper_migrations.base_versions(plan, found.result, found.b)
     try:
         await merge_base.fill(
-            env.context, client, item.repo, (pull.base_sha,), wanted=wanted | extra, store=found.store
+            env.context,
+            client,
+            item.repo,
+            (pull.base_sha,),
+            wanted=wanted | extra,
+            store=found.store,
+            task_id=session.task_id,
         )
     except merge_base.TooManyBlobs:
         if not extra:
             return BEHIND, None, [], told
         try:  # without the base versions: a file whose base version is missing keeps its text and is named
-            await merge_base.fill(env.context, client, item.repo, (pull.base_sha,), wanted=wanted, store=found.store)
+            await merge_base.fill(
+                env.context,
+                client,
+                item.repo,
+                (pull.base_sha,),
+                wanted=wanted,
+                store=found.store,
+                task_id=session.task_id,
+            )
         except merge_base.TooManyBlobs:
             return BEHIND, None, [], told
     # a merge happens only with renames (`told_only`, step 4b)
@@ -1231,7 +1243,8 @@ MOVED = (
 
 
 async def moved(env: SessionEnv, item: Candidate, head_sha: str) -> bool:
-    """Whether the session's task moved the pull request from a fork into the repository as `FORKED` says: a succeeded
+    """Whether the session's task moved the pull request from a fork into the repository, as `FORKED` said before the
+    fork's own branch took the merge commit: a succeeded
     `github.create_branch` of the task on this device in the repository itself (its result names no fork) at the pull
     request's head commit. The old pull request stays open until a person closes it; its conflict is the new pull
     request's then and is never told for it again, which would ask for the move once more on every new base tip
@@ -1455,7 +1468,7 @@ async def _keep(
     if done:
         return outcome
     name = f"keeper-{item.session_id}-{item.number}"
-    scratch = await bulkio.run(snapshot.fresh, env.context, name)
+    scratch = await bulkio.run(snapshot.fresh, env.context, name, session.task_id)
     try:
         outcome, sha, paths, migrations = await act(
             deliverer, session, item, client=client, pull=pull, scratch=scratch, signer=about.signer, widen=about.widen

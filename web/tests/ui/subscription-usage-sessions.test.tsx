@@ -1,16 +1,18 @@
-// U-WEB-subscriptions (ADR-103 section 5, the owner's bug of 2026-12-04): the sub-page "Who used how much" lists below
-// every person the person's sessions on the subscription - session, first and last use, the task's title where the
-// user reads its workgroup (else what the user may know of it), tokens and requests - and says when the hub cut the
-// list; an older hub's answer without sessions and a malformed session row show nothing of them.
-import { screen, waitFor, within } from '@testing-library/react';
+// U-WEB-subscriptions (ADR-103 section 5, the owner's bug of 2026-12-04; calm pages ADR-796): the page of one
+// subscription of "Who used how much" lists, on request, below every person the person's sessions on the subscription
+// - the task's title where the user reads its workgroup (else what the user may know of it), the last and the first
+// use, tokens and requests, the session's ID behind the copy control - in the shared windowed list, which shows the
+// rest by a control, and says when the hub cut the list; an older hub's answer without sessions and a malformed
+// session row show nothing of them.
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EventEntry } from '../../src/core/store/slices/events';
 import { putEvents } from '../../src/core/store/slices/events';
 import { setPhase } from '../../src/core/store/slices/session';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { parseUsage } from '../../src/core/subscriptions/usage';
-import { SubscriptionUsageScreen } from '../../src/ui/screens/subscriptions/SubscriptionUsageScreen';
-import { SESSIONS_SHOWN } from '../../src/ui/subscriptions/UsageOverview';
+import { SubscriptionUsageDetailScreen } from '../../src/ui/screens/subscriptions/SubscriptionUsageScreen';
+import { SESSIONS_PAGE, titlesOf } from '../../src/ui/subscriptions/UsagePeople';
 import { credWorld, type CredWorld } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
 import { taskRow } from '../core/tasks/world';
@@ -110,18 +112,31 @@ async function world(people: (t: CredWorld) => unknown[]): Promise<CredWorld> {
       },
     ],
   }));
-  mount(t, [{ path: '/subscriptions/usage', element: <SubscriptionUsageScreen /> }], '/subscriptions/usage');
+  mount(
+    t,
+    [{ path: '/subscriptions/usage/:subscription', element: <SubscriptionUsageDetailScreen /> }],
+    `/subscriptions/usage/${SUB}`,
+  );
   return t;
 }
 
 const row = (session: string) =>
   screen.getAllByTestId('subusage.session').find((node) => node.dataset.session === session)!;
 
+/** The people of the page, once it is read. */
+const people = async () => {
+  await waitFor(() => expect(screen.queryAllByTestId('subusage.person').length).toBeGreaterThan(0));
+  return screen.getAllByTestId('subusage.person');
+};
+
+/** Opens the sessions of a person. */
+const sessionsOf = (node: HTMLElement) => fireEvent.click(within(node).getByTestId('subusage.person.sessions.toggle'));
+
 beforeEach(() => vi.useFakeTimers({ now: NOW, toFake: ['Date'] }));
 afterEach(() => vi.useRealTimers());
 
 describe('the sessions of every person', () => {
-  it('lists the latest sessions with their task where the user reads it, and names how many more there are', async () => {
+  it('lists the sessions only on request, the latest first, with their task where the user reads it', async () => {
     const t = await world((w) => [
       person(
         w.me.id,
@@ -131,54 +146,107 @@ describe('the sessions of every person', () => {
           use(S3, null, null, 500),
           use(S4, UNVERIFIED, w.wg, 500, w.org),
           use(S5, LOADING, w.wg, 500, w.org),
-          // more than are shown: the latest ten
+          // more than the list shows at first
           ...Array.from({ length: 7 }, (_, index) => use(`${S5.slice(0, -2)}b${index}`, null, null, 1)),
         ],
         true,
       ),
     ]);
-    await waitFor(() => expect(screen.getAllByTestId('subusage.session')).toHaveLength(SESSIONS_SHOWN));
-    expect(row(S1)).toHaveAttribute('data-user');
-    expect(row(S1)).toHaveTextContent(`Session ${S1.slice(0, 8)},`);
-    expect(within(row(S1)).getByTestId('subusage.session.task')).toHaveTextContent('Quota study');
-    expect(row(S1)).toHaveTextContent('6K');
-    expect(row(S1)).toHaveTextContent('requests: 4');
-    expect(within(row(S2)).getByTestId('subusage.session.task')).toHaveTextContent('a task you do not read');
-    expect(within(row(S3)).getByTestId('subusage.session.task')).toHaveTextContent('task no longer known');
-    expect(within(row(S4)).getByTestId('subusage.session.task')).toHaveTextContent(
+    const [me] = await people();
+    // closed until asked for: no session row, no title read
+    expect(screen.queryByTestId('subusage.session')).toBeNull();
+    expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(0);
+    expect(within(me!).getByTestId('subusage.person.sessions.toggle')).toHaveTextContent('Sessions12');
+    sessionsOf(me!);
+    expect(screen.getAllByTestId('subusage.session')).toHaveLength(SESSIONS_PAGE);
+    const list = screen.getByTestId('subusage.sessions.rows');
+    expect(list.closest('[data-list]')).toHaveAttribute('data-list', 'subscriptions.usage.sessions');
+    expect(list).toHaveAttribute('data-total', '12');
+    expect(row(S1)).toHaveAttribute('data-user', t.me.id);
+    expect(within(row(S1)).getByTestId('subusage.session.task.text')).toHaveTextContent(/^Quota study$/);
+    // the session's ID is behind the copy control, never on the page
+    expect(within(row(S1)).getByRole('button', { name: 'Copy the ID of Quota study' })).toBeInTheDocument();
+    expect(screen.getByRole('main').textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
+    expect(row(S1)).not.toHaveTextContent(S1.slice(0, 8));
+    expect(within(row(S1)).getByTestId('subusage.session.tokens')).toHaveTextContent(
+      'Input 6K · Output 0 · Cache read 0 · Cache write 0 · Tokens in total 6K · requests 4',
+    );
+    expect(row(S1)).toHaveTextContent('last used 10 min. ago');
+    expect(within(row(S1)).getByTestId('subusage.session.first')).toHaveAttribute('data-variant', 'exact');
+    expect(within(row(S2)).getByTestId('subusage.session.task.text')).toHaveTextContent('a task you do not read');
+    expect(within(row(S3)).getByTestId('subusage.session.task.text')).toHaveTextContent('task no longer known');
+    expect(within(row(S4)).getByTestId('subusage.session.task.text')).toHaveTextContent(
       'Title cannot be verified (signature_invalid)',
     );
-    // a readable task the browser holds no title of yet: the titles are loaded once for the whole list
-    expect(within(row(S5)).getByTestId('subusage.session.task')).toHaveTextContent('Loading the task…');
-    const more = screen.getByTestId('subusage.session.more');
-    expect(more).toHaveTextContent('2 more sessions of this person in this period');
-    expect(more).toHaveTextContent('The hub lists the latest 500');
-    expect(more).toHaveAttribute('data-cut', 'yes');
+    // a readable task the browser holds no title of yet: the titles are loaded once for the opened list
+    expect(within(row(S5)).getByTestId('subusage.session.task.text')).toHaveTextContent('Loading the task…');
     await waitFor(() => expect(t.client.of(`GET /v1/scopes/${t.wg}/events`).length).toBeGreaterThan(0));
+    // the rest is shown by a control, not by a command
+    fireEvent.click(screen.getByTestId('subusage.sessions.rows.older'));
+    expect(screen.getAllByTestId('subusage.session')).toHaveLength(12);
+    expect(screen.getByTestId('subusage.session.cut')).toHaveTextContent('The hub lists the latest 500 sessions');
+    expect(screen.getByRole('main')).not.toHaveTextContent('agent-platform');
   });
 
-  it('says how many more without a cut, shows no session rows for an older hub and leaves a malformed row out', async () => {
-    await world((t) => [
+  it('shows no sessions for an older hub, leaves a malformed row out and says nothing of a cut without one', async () => {
+    const w = await world((t) => [
       person(t.me.id, undefined),
       person('0190f000-0000-7000-8000-0000000000a2', [
         { session_id: S5 },
         // readable, but from a hub that names no workgroup: no title can be loaded for it
         use(S5, LOADING, t.wg, 10, null),
-        ...Array.from({ length: SESSIONS_SHOWN }, (_, index) => use(`${S5.slice(0, -2)}c${index}`, null, null, 1)),
+        use(S2, HIDDEN, null, 1),
       ]),
     ]);
-    await waitFor(() => expect(screen.getAllByTestId('subusage.person')).toHaveLength(2));
-    expect(screen.getAllByTestId('subusage.session')).toHaveLength(SESSIONS_SHOWN);
-    expect(within(row(S5)).getByTestId('subusage.session.task')).toHaveTextContent('Loading the task…');
-    expect(screen.getByTestId('subusage.session.more')).toHaveAttribute('data-cut', 'no');
-    expect(screen.getByTestId('subusage.session.more')).not.toHaveTextContent('500');
+    const found = await people();
+    expect(found).toHaveLength(2);
+    // equal shares: the order is by the person's ID, so each is found by it
+    const me = found.find((node) => node.dataset.user === w.me.id);
+    const other = found.find((node) => node.dataset.user !== w.me.id);
+    expect(within(me!).queryByTestId('subusage.person.sessions')).toBeNull();
+    sessionsOf(other!);
+    expect(screen.getAllByTestId('subusage.session')).toHaveLength(2);
+    expect(within(row(S5)).getByTestId('subusage.session.task.text')).toHaveTextContent('Loading the task…');
+    expect(screen.queryByTestId('subusage.session.cut')).toBeNull();
+    expect(screen.queryByTestId('subusage.sessions.rows.older')).toBeNull();
   });
 
-  it('reads no title when no shown session has a readable task', async () => {
+  it('reads no title when no session has a readable task', async () => {
     const t = await world((w) => [person(w.me.id, [use(S2, HIDDEN, null, 1)])]);
-    await waitFor(() => expect(screen.getAllByTestId('subusage.session')).toHaveLength(1));
-    expect(screen.queryByTestId('subusage.session.more')).toBeNull();
+    const [me] = await people();
+    sessionsOf(me!);
+    expect(screen.getAllByTestId('subusage.session')).toHaveLength(1);
     expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(0);
+  });
+});
+
+describe('the tasks whose titles a list of sessions reads', () => {
+  it('names each readable task once, with its workgroup and organization', () => {
+    const rows = [
+      use(S1, TASK, 'wg', 1, 'org'),
+      use(S2, TASK, 'wg', 1, 'org'),
+      use(S3, null, 'wg', 1, 'org'),
+      use(S4, HIDDEN, null, 1),
+      use(S5, LOADING, 'wg', 1, null),
+    ];
+    const sessions = parseUsage({
+      period: 'week',
+      subscriptions: [
+        {
+          subscription_id: SUB,
+          owner_id: SUB,
+          own: false,
+          since: iso(NOW),
+          until: iso(NOW),
+          measured: null,
+          total: null,
+          people: [person(SUB, rows)],
+        },
+      ],
+    }).subscriptions[0]!.people[0]!.bySession;
+    expect(sessions).toHaveLength(5);
+    expect(titlesOf(sessions)).toEqual([{ org_id: 'org', wg_id: 'wg', task_id: TASK, title_event_id: null }]);
+    expect(titlesOf([])).toEqual([]);
   });
 });
 

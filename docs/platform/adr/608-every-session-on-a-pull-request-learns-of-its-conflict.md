@@ -6,7 +6,7 @@ is kept at the hub, "no ... state"), [ADR-352](352-base-into-task-branches-in-se
 [ADR-497](497-a-moved-target-branch-is-never-a-reason-to-wait.md) (the keeper's notices), and in their texts on what
 `pr show` reads [ADR-107](107-captured-tasks.md) (point 9) and [ADR-386](386-migration-numbers-of-parallel-pull-requests.md)
 (the migration finding). Amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) ([KONZEPT
-E-70](../KONZEPT.md#e-70)): the read of section 2 acts for the task owner while the owner still writes in the
+E-71](../KONZEPT.md#e-71)): the read of section 2 acts for the task owner while the owner still writes in the
 workgroup (`acting.writing_owner`, as the keeper's round), whoever started the last turn (`owner_gone`/`no_owner`
 otherwise); the keeper therefore skips no session for lacking a person of its last turn, and the watch tells an idle
 or suspended session itself only for a pull request the task only continues or a protected head branch; the person

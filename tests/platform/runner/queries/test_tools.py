@@ -44,7 +44,7 @@ def test_list_workgroups_names_every_workgroup_with_the_session_access(rig: Rig)
         alice = await k.session(1)
         bob = await k.session(2, wg=WG_ONE, owner=BOB, task=TASK_ONE)
         await k.instruct(alice, ALICE)
-        # alice writes everywhere, but a session reads only its own workgroup (ADR-636, KONZEPT E-70 point 2C)
+        # alice writes everywhere, but a session reads only its own workgroup (ADR-636, KONZEPT E-71 point 2C)
         assert await k.ok(alice, "list_workgroups") == {
             "workgroups": [
                 {"id": WG, "name": "General", "is_default": True, "my_access": "write"},

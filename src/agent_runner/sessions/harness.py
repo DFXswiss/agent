@@ -38,7 +38,7 @@ LOGIN_RE = re.compile(r"^[A-Za-z0-9-]{1,39}$")
 GITHUB_CONNECTED = (
     "- GitHub of the task owner: connected as {login}; it acts only in the workgroups the owner released it to"
 )
-"""The owner's connection acts only where released and while the owner writes there (KONZEPT E-70 point 1B): the
+"""The owner's connection acts only where released and while the owner writes there (KONZEPT E-71 point 1B): the
 line names the login of the cached record, not whether it may act in this session's workgroup (Review 2 at 4856950)."""
 GITHUB_NOT_CONNECTED = (
     "- GitHub of the task owner: not connected. If the task needs GitHub, request the GitHub operation anyway; the"

@@ -15,7 +15,7 @@ this device, also of tasks that ended long ago - the one-time catch-up the owner
    unread one at most every `RECHECK`, never while a session of its task works on this device, and at most
    `READS_PER_ROUND` per round (oldest check first). One `GET /repos/{repo}/pulls/{number}` with the identity the task's
    operations use (ADR-078 resolution with a stand-in read of the task, whose owner's released records it may open while
-   the owner still writes in the session's workgroup - KONZEPT E-70, ADR-636, `credentials.acting.writing_owner`; else
+   the owner still writes in the session's workgroup - KONZEPT E-71, ADR-636, `credentials.acting.writing_owner`; else
    the read is `owner_gone` and nobody's connection is used -, within the workgroup's repository list). The reads are
    background work of type `outcomes` (ADR-798: they never use the last 30 % of the account's budget; below it the read
    fails `rate_limited` and is retried). `merged` with `merged_at`, `closed` with `closed_at`, else `open`; a refused or

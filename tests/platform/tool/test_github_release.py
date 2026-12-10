@@ -1,4 +1,4 @@
-"""`credentials release-github` against the hub double (KONZEPT E-70 point 1B, ADR-636): the owner releases the own
+"""`credentials release-github` against the hub double (KONZEPT E-71 point 1B, ADR-636): the owner releases the own
 GitHub connection - the primary `github` record the device wrote when it made the connection - to exactly these
 workgroups, or to none; only the release changes, the token is never asked for or printed, a version a device wrote
 meanwhile is never overwritten, and `github status` shows the released workgroups."""
@@ -73,7 +73,7 @@ def test_a_record_that_does_not_open_is_not_released(tool: Tool, hub: HubFake, a
 def test_make_primary_moves_nothing_from_a_missing_or_unopenable_primary_record(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
-    """`creds.github_release` (`github primary`, KONZEPT E-70 point 1B): no primary record, or one that does not open,
+    """`creds.github_release` (`github primary`, KONZEPT E-71 point 1B): no primary record, or one that does not open,
     has no release to move; the promotion is still asked for (here of an unknown record, which the hub refuses)."""
     _org, _wg, device = assign_device(tool, hub, account)
     unknown = "01930001-0000-7000-8000-0000000000cc"

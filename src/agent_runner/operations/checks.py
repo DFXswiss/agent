@@ -16,7 +16,8 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    `state` (`reopened` with `open`, `completed`/`not_planned` with `closed`; `params_invalid`; the contract leaves
    this to the runner, KOR-25); `github.update_pull_request` names at least one of `title`, `body`, `draft`,
    `labels` (`params_invalid`, HOT-30; it has no field that merges, closes or approves); `github.get_job_logs` names
-   exactly one of `run_id`, `ref` and `number` (`params_invalid`, ADR-552);
+   exactly one of `run_id`, `ref` and `number` (`params_invalid`, ADR-552); `loki.query`: the rules between the
+   fields of its time range (`loki.window.check`, `params_invalid` with pointers, ADR-775 section 4);
 2. commit paths (`path_invalid`, with pointers): relative, no empty, `.`, `..` or `.git` segment;
 3. repository allow-list of the workgroup settings when it is set (`repo_not_allowed`; every repository a request
    names: `repo` of every type with it, so not `github.list_repositories` and `github.request_connection`, and the
@@ -46,9 +47,11 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from agent_runner.dfxdebug import dto
+from agent_runner.loki import window
 from agent_runner.model.catalog import ACCESS_KINDS
 from agent_runner.model.selection import Catalog
 from agent_runner.operations import rules
@@ -207,6 +210,7 @@ _TIME_RE = re.compile(
 _MAILBOX_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _MAIL_TEXT_RE = re.compile(r"[ !#-\[\]-~]{1,200}")
 _MAIL_ID_RE = re.compile(r"(inbox|spam):[1-9][0-9]{0,9}")
+_LOGQL_RE = re.compile(r"[ -~]{1,2048}")
 
 
 def _matches(pattern: re.Pattern[str]) -> Rule:
@@ -553,6 +557,19 @@ TYPES: Mapping[str, TypeRules] = {
         {"project": _matches(_PAGES_PROJECT_RE), "deployment_id": _matches(_DEPLOYMENT_ID_RE)},
         ("project", "deployment_id"),
     ),
+    # ADR-775 section 4 (the rules between the fields of the time range: `loki.window.check`, step 1)
+    "loki.query": TypeRules(
+        {
+            "query": _matches(_LOGQL_RE),
+            "since_minutes": _range(1, 1440),
+            "start": _matches(_TIME_RE),
+            "end": _matches(_TIME_RE),
+            "limit": _range(1, 1000),
+            "direction": _one_of("backward", "forward"),
+            "step": _range(1, 3600),
+        },
+        ("query",),
+    ),
 }
 """Parameter rules per type (`contracts/ops/<type>.params.json`; a test compares the key sets with the contracts)."""
 
@@ -709,6 +726,8 @@ def check(request: CheckRequest) -> dict[str, Any]:
         _pull_update_check(params)
     if op_type == "github.get_job_logs":
         _job_logs_check(params)
+    if op_type == "loki.query":
+        window.check(params, datetime.now(UTC))
     out = effective(op_type, params, settings)
     github = op_type.startswith("github.")
     if any(name in out and not settings.allows(out[name]) for name in REPO_FIELDS):

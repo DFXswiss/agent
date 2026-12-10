@@ -1,7 +1,7 @@
 # ADR-628: A task acts on GitHub only with an identity of the task or of its owner
 
 Status: Accepted (2026-12-04); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05,
-[E-70](../KONZEPT.md#e-70)): decision 2 no longer holds - a turn without an acting user (typed text, prompts of several
+[E-71](../KONZEPT.md#e-71)): decision 2 no longer holds - a turn without an acting user (typed text, prompts of several
 people) acts with the task owner's identities like every turn of the task (`NO_ACTOR` and `not_actor` are gone, the
 reasons are `no_owner` and `not_owner`) -, and the owner's own records act only where the owner released them to the
 workgroup and while the owner still writes in it (checked at every operation, not only when the session starts, so the

@@ -46,8 +46,9 @@ def test_complete_configuration() -> None:
     assert config.context_max_object_bytes == 32 * 1024**2  # ADR-111 addendum 2026-12-08
     assert config.context_keep == 1  # only the newest checkpoint (HOT-37, ADR-111 section 1)
     assert config.context_org_bytes == 200 * 1024**3
-    # the storage bounds (HOT-37, ADR-111)
+    # the storage bounds (HOT-37, ADR-111; addendum 2026-12-07)
     assert config.context_closed_days == 30
+    assert config.data_volume_dir is None
     assert config.log_keep == 500
     assert config.log_org_bytes == 100 * 1024**3
     assert config.log_max_object_bytes == 8 * 1024**3  # a log keeps the object limit it had before the 32 MiB
@@ -90,6 +91,15 @@ def test_storage_settings() -> None:
     """HOT-37, ADR-111: the retention of closed tasks is a setting of 1 to 3650 days."""
     assert load_config(hub_environ(AGENT_HUB_CONTEXT_CLOSED_DAYS="3650")).context_closed_days == 3650
     assert load_config(hub_environ(AGENT_HUB_CONTEXT_CLOSED_DAYS="1")).context_closed_days == 1
+
+
+def test_the_data_volume_directory(tmp_path: Path) -> None:
+    """ADR-111 addendum 2026-12-07: an existing absolute directory on the database's file system, else refused."""
+    assert load_config(hub_environ(AGENT_HUB_DATA_VOLUME_DIR=str(tmp_path))).data_volume_dir == tmp_path.resolve()
+    assert load_config(hub_environ(AGENT_HUB_DATA_VOLUME_DIR="")).data_volume_dir is None
+    message = "AGENT_HUB_DATA_VOLUME_DIR must be the absolute path of an existing directory"
+    assert refused(hub_environ(AGENT_HUB_DATA_VOLUME_DIR="relative/dir")) == message
+    assert refused(hub_environ(AGENT_HUB_DATA_VOLUME_DIR=str(tmp_path / "missing"))) == message
 
 
 def test_scheduler_settings(tmp_path: Path) -> None:

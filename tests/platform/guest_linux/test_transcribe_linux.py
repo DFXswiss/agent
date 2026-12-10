@@ -1,0 +1,230 @@
+"""The transcription unit of a Telegram voice message under systemd (ADR-835 section 3, ``agent_guest.transcribe``).
+
+The real ``systemd-run`` takes every pinned setting of ``LinuxTranscriber.argv`` (pinned in
+``tests/platform/guest/test_transcribe``) and runs a command in that sandbox in place of the transcription script; the
+engine itself is not run. The image's script runs with the real decoder of the image (``opusdec``, and ``opusenc`` of
+the same package for its input).
+"""
+
+from __future__ import annotations
+
+import resource
+import shlex
+import signal
+import subprocess
+import textwrap
+import wave
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_guest import ogg as ogg_module
+from agent_guest import transcribe
+from agent_guest.transcribe import TMP_SIZE_MAX, LinuxTranscriber, TranscribeFailed
+
+from .conftest import SRC, TEST_ROOT
+
+pytestmark = pytest.mark.linux
+
+SOCKETS = textwrap.dedent(
+    """
+    import socket
+    for name in ("AF_UNIX", "AF_INET", "AF_INET6"):
+        try:
+            socket.socket(getattr(socket, name)).close()
+        except OSError:
+            print(name, "refused")
+        else:
+            print(name, "allowed")
+    """
+)
+"""Whether the unit may open a socket of each address family."""
+PROBE = (
+    'd=$(mktemp -d); echo "fs $(findmnt -no FSTYPE,SIZE -T "$d")"; echo "umask $(umask)"; echo "uid $(id -u)";'
+    ' echo "oom $(cat /proc/self/oom_score_adj)"; cg=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup);'
+    ' for file in memory.max memory.swap.max pids.max cpu.max; do echo "$file $(cat "$cg/$file")"; done;'
+    ' echo "fsize $(ulimit -f)"; echo "net $(ls /sys/class/net)";'
+    f" /usr/bin/python3 -I -c {shlex.quote(SOCKETS)}"
+)
+"""Reports from inside the unit, one line each with its name first: the file system of its work directory with its
+size, its umask, its user ID, its `oom_score_adj`, the bounds of its own control group (memory, swap, tasks, CPU), the
+file size bound of its shell (`ulimit -f`, in blocks of 512 bytes in `/bin/sh`), its network interfaces and the sockets
+(`SOCKETS`)."""
+
+
+def test_the_real_unit_starts_with_every_setting() -> None:
+    """The work directory is a file system in RAM of `TMP_SIZE_MAX`, the umask 0077, the user a dynamic one (not
+    root), the out-of-memory killer's score raised by `OOM_SCORE_ADJUST` (ended before the guest's processes), the
+    control group bounds memory to `MEMORY_MAX` without swap, the tasks to `TASKS_MAX` and the CPU to
+    `CPU_MAX_PERCENT`, a file to `FILE_SIZE_MAX`, the only network interface is the unit's own loopback
+    (`PrivateNetwork=yes`), and no socket at all can be opened (`RestrictAddressFamilies=` with the empty list): not
+    even `AF_UNIX`."""
+    argv = LinuxTranscriber(script="/bin/sh").argv(f"{transcribe.UNIT_PREFIX}probe")
+    done = subprocess.run([*argv, "-c", PROBE], capture_output=True, timeout=60, check=False)
+    assert done.returncode == 0, done.stderr
+    lines = done.stdout.decode().splitlines()
+    found = dict(line.split(" ", 1) for line in lines[:10])
+    assert found["fs"].split() == ["tmpfs", f"{TMP_SIZE_MAX // 2**20}M"]
+    assert found["umask"] == "0077"
+    assert found["uid"] != "0"
+    assert int(found["oom"]) == transcribe.OOM_SCORE_ADJUST > 0
+    assert int(found["memory.max"]) == transcribe.MEMORY_MAX
+    assert found["memory.swap.max"] == "0"
+    assert int(found["pids.max"]) == transcribe.TASKS_MAX
+    assert found["cpu.max"] == f"{transcribe.CPU_MAX_PERCENT * 1000} 100000"
+    assert int(found["fsize"]) * 512 == transcribe.FILE_SIZE_MAX
+    assert found["net"] == "lo"
+    assert lines[10:] == ["AF_UNIX refused", "AF_INET refused", "AF_INET6 refused"]
+
+
+ENGINE = (
+    "#!/bin/sh\nfor last; do :; done\n"
+    "exec python3 -I -c \"import sys, wave; w = wave.open(sys.argv[1]); print('spoken', w.getnchannels(),"
+    ' w.getframerate())" "$last"\n'
+)
+"""The engine's double: reports the channels and the rate of the WAV the script hands it (its last argument)."""
+
+
+def _file_size_bound() -> None:
+    resource.setrlimit(resource.RLIMIT_FSIZE, (transcribe.FILE_SIZE_MAX, transcribe.FILE_SIZE_MAX))
+
+
+def test_the_real_decoder_mixes_a_multichannel_voice_message_of_ten_minutes_down_to_two_channels(
+    tmp_path: Path,
+) -> None:
+    """A 6-channel Opus stream of `MAX_SECONDS` (channel mapping family 1, encoded by the real `opusenc`): the image's
+    script decodes it with the real `opusdec --force-stereo` to a WAV of two channels at 16 kHz within the unit's
+    `LimitFSIZE` (`FILE_SIZE_MAX`, set here as the unit sets it) and hands it to the engine. Without `--force-stereo`
+    the same stream decodes to six channels, 115.2 MB, and the decoder is ended by `SIGXFSZ` at the bound."""
+    seconds, channels = transcribe.MAX_SECONDS, 6
+    source, audio = tmp_path / "six.wav", tmp_path / "six.opus"
+    with wave.open(str(source), "wb") as found:
+        found.setnchannels(channels)
+        found.setsampwidth(2)
+        found.setframerate(16000)
+        found.writeframes(b"\0\0" * channels * 16000 * seconds)
+    subprocess.run(["opusenc", "--quiet", str(source), str(audio)], check=True, timeout=600)
+    source.unlink()
+    engine = tmp_path / "engine"
+    engine.mkdir()
+    (engine / "whisper-cli").write_text(ENGINE)
+    (engine / "whisper-cli").chmod(0o755)
+    work = tmp_path / "work"
+    work.mkdir()
+    env = {
+        **transcribe.SYSTEM_ENV,
+        "MAX_SECONDS": str(seconds),
+        "THREADS": "2",
+        "ENGINE_DIR": str(engine),
+        "OGG_READER": str(ogg_module.__file__),
+        "TMPDIR": str(work),
+    }
+    script = SRC.parent / "images/files/usr/local/lib/agent-transcribe/transcribe.sh"
+    done = subprocess.run(
+        ["bash", str(script)], input=audio.read_bytes(), capture_output=True, env=env, timeout=600,
+        preexec_fn=_file_size_bound, check=False,
+    )  # fmt: skip
+    assert (done.returncode, done.stdout.decode().split()) == (0, ["spoken", "2", "16000"]), done.stderr
+    unmixed = subprocess.run(
+        ["opusdec", "--quiet", "--rate", "16000", str(audio), str(work / "unmixed.wav")],
+        capture_output=True, timeout=600, preexec_fn=_file_size_bound, check=False,
+    )  # fmt: skip
+    assert unmixed.returncode == -signal.SIGXFSZ
+    assert (work / "unmixed.wav").stat().st_size == transcribe.FILE_SIZE_MAX
+
+
+def _family_255(family_1: bytes) -> bytes:
+    """The stream `family_1` with its channel mapping family set to 255 (discrete channels; the mapping table has the
+    same layout) and the first page's CRC computed again: the encoder of the image's package writes no such stream."""
+    data = bytearray(family_1)
+    segments = data[26]
+    head = 27 + segments
+    assert data[head : head + 8] == b"OpusHead"
+    assert data[head + 18] == 1
+    data[head + 18] = 255
+    end = head + sum(data[27:head])
+    data[22:26] = bytes(4)
+    data[22:26] = ogg_module.crc(bytes(data[:end])).to_bytes(4, "little")
+    return bytes(data)
+
+
+def test_the_real_decoder_refuses_a_stream_of_discrete_channels(tmp_path: Path) -> None:
+    """A stream of channel mapping family 255 is refused by the real `opusdec`, with `--force-stereo` as without: the
+    image's script answers `EXIT_NO_TRANSCRIPT` (the audio has no transcript), the engine never runs."""
+    source, audio = tmp_path / "six.wav", tmp_path / "six.opus"
+    with wave.open(str(source), "wb") as found:
+        found.setnchannels(6)
+        found.setsampwidth(2)
+        found.setframerate(16000)
+        found.writeframes(b"\0\0" * 6 * 16000 * 3)
+    subprocess.run(["opusenc", "--quiet", str(source), str(audio)], check=True, timeout=120)
+    discrete = _family_255(audio.read_bytes())
+    engine = tmp_path / "engine"
+    engine.mkdir()
+    (engine / "whisper-cli").write_text('#!/bin/sh\ntouch "$0.ran"\necho spoken\n')
+    (engine / "whisper-cli").chmod(0o755)
+    env = {
+        **transcribe.SYSTEM_ENV,
+        "MAX_SECONDS": str(transcribe.MAX_SECONDS),
+        "THREADS": "2",
+        "ENGINE_DIR": str(engine),
+        "OGG_READER": str(ogg_module.__file__),
+        "TMPDIR": str(tmp_path),
+    }
+    script = SRC.parent / "images/files/usr/local/lib/agent-transcribe/transcribe.sh"
+    done = subprocess.run(["bash", str(script)], input=discrete, capture_output=True, env=env, timeout=120, check=False)
+    assert (done.returncode, done.stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
+    assert not (engine / "whisper-cli.ran").exists()
+
+
+def _state(unit: str) -> str:
+    found = subprocess.run(["systemctl", "is-active", unit], capture_output=True, text=True, check=False)
+    return found.stdout.strip()
+
+
+def test_a_leftover_unit_is_stopped_before_the_next_transcription() -> None:
+    """A unit of a former transcription that still runs - as one that a hung `systemd-run` or bus started only after
+    its call's stop, here a unit of that name that sleeps - is stopped before the next transcription's unit starts
+    (`stop_leftovers`), and that transcription runs; a unit of another name stays."""
+    TEST_ROOT.mkdir(mode=0o755, parents=True, exist_ok=True)
+    TEST_ROOT.chmod(0o755)
+    speaker = TEST_ROOT / "transcribe-speaks.sh"
+    speaker.write_text("#!/bin/sh\ncat >/dev/null\necho ' spoken words'\n")
+    speaker.chmod(0o755)
+    leftover, other = f"{transcribe.UNIT_PREFIX}leftover.service", "agent-test-not-a-transcription.service"
+    try:
+        for unit in (leftover, other):
+            started = subprocess.run(
+                ["systemd-run", "--quiet", "--collect", f"--unit={unit}", "sleep", "300"], timeout=60, check=False
+            )
+            assert started.returncode == 0
+            assert _state(unit) == "active"
+        assert LinuxTranscriber(script=str(speaker)).transcribe(b"OggS") == "spoken words"
+        assert _state(leftover) in ("inactive", "failed", "unknown")
+        assert _state(other) == "active"
+    finally:
+        subprocess.run(["systemctl", "stop", leftover, other], timeout=60, check=False)
+
+
+def test_a_call_whose_wait_runs_out_stops_its_unit() -> None:
+    """The call's own wait runs out while the unit still runs (here a script that sleeps, with a wait of 2 s): the
+    call is `UNAVAILABLE`, and its unit, which already runs, is stopped by its name (`systemctl stop`)."""
+    TEST_ROOT.mkdir(mode=0o755, parents=True, exist_ok=True)
+    TEST_ROOT.chmod(0o755)
+    sleeper = TEST_ROOT / "transcribe-sleeps.sh"
+    sleeper.write_text("#!/bin/sh\nexec sleep 300\n")
+    sleeper.chmod(0o755)
+    units: list[str] = []
+
+    def short(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        units.append(argv[5].removeprefix("--unit="))
+        return transcribe.run_capped(argv, **{**kwargs, "timeout": 2.0})
+
+    with pytest.raises(TranscribeFailed) as failed:
+        LinuxTranscriber(script=str(sleeper), run_command=short).transcribe(b"OggS")
+    assert failed.value.code == transcribe.UNAVAILABLE
+    (unit,) = units
+    state = subprocess.run(["systemctl", "is-active", f"{unit}.service"], capture_output=True, text=True, check=False)
+    assert state.stdout.strip() in ("inactive", "failed", "unknown"), state.stdout
+    assert not Path(f"/run/systemd/transient/{unit}.service").exists()

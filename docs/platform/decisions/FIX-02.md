@@ -103,9 +103,9 @@ Later change (#613, ADR-070 addendum): the person of the interrupted turn that s
 again when the continuation is stored (`credentials.acting.still_acting`); a person whom the verified log no longer
 gives `wg:write` on the session's workgroup is not taken over, and the continuation acts for nobody.
 
-Later change ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md), [KONZEPT E-70](../KONZEPT.md#e-70)):
+Later change ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md), [KONZEPT E-71](../KONZEPT.md#e-71)):
 no person acts in a turn any more. A continuation keeps the person of the interrupted turn (and whether that turn was
-typed) for the audit only (`credentials.acting.continue_turn`, migration `0083_continuation_actor_typed`); its access
+typed) for the audit only (`credentials.acting.continue_turn`, migration `0087_continuation_actor_typed`); its access
 comes from the task, so a continuation without a person keeps the same access. The same holds for section 7: the
 signing key is one of a record of the same account that the task owner may use (`commit.account_signer`), not one
 the acting user may use.
@@ -158,10 +158,10 @@ Guest version 0.18.0: the bundled `ops/objects.json` gains `github.rebase` (an o
 
 ## 8. A task could not rebase its pull-request branch
 
-`github.push` only fast-forwards, and `github.merge_base` needs the pull request's head in the base repository (a fork's
-head is `merge_unsupported`), so on a fork - the usual case without write access to the base repository - a task
-could not bring its branch up to date. New type `github.rebase` (`github/rebase.py`): only a fork, only a branch whose
-head this task created (`github.commit` or an earlier rebase), replayed commit by commit onto a branch of the fork's
+`github.push` only fast-forwards, and `github.merge_base` needed the pull request's head in the base repository (a
+fork's head was `merge_unsupported` until it merged into the task's own fork branch, 2026-12-09), so on a fork - the
+usual case without write access to the base repository - a task could not bring its branch up to date. New type
+`github.rebase` (`github/rebase.py`): only a fork, only a branch whose head this task created (`github.commit` or an earlier rebase), replayed commit by commit onto a branch of the fork's
 upstream with the three-way merge of `merge3` (no `git` binary, ADR-015); any conflict stops it and moves nothing; every
 new commit keeps its author and message and is signed by the committer identity; the branch is moved with
 `force: true` only while it is still at the head the pre-check read (a lease, optionally pinned by `expected_sha`).

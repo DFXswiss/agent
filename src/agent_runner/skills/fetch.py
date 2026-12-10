@@ -6,7 +6,7 @@ in that workgroup:
 1. a client with the task owner's own GitHub connection (`owner_client`: the owner's `github` credential record from
    the device's cache, fetched once when it is not cached, opened by the one place of personal connections,
    `credentials.acting.opened_for_start`, only while the owner writes in the session's workgroup and released the
-   connection to it, KONZEPT E-70 point 1B; `github.ops.client_of`) - no connection, a record that does not open or is
+   connection to it, KONZEPT E-71 point 1B; `github.ops.client_of`) - no connection, a record that does not open or is
    not released there, an owner who left the workgroup, a foreign copy of the operator's token or GitHub refusing the
    token (`401`) is `github_not_connected`;
 2. the pin: `GET /repos/{repo}/commits/{ref}` - a branch is resolved to the SHA of its head, a SHA stays (and GitHub

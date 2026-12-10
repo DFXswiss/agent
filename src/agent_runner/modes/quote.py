@@ -9,7 +9,7 @@ session has no instruction of a person (its prompts are its parent's instruction
 acting user, an operation of a turn of text typed into the pane has no verified instruction text (`typed`: the
 operation's `actor_typed`, stamped at its receipt by `operations.journal` - never the session's current
 `turn_typed`, which a later turn may have changed before the pre-check runs; the typed text is stored nowhere,
-KONZEPT E-46 and E-70, ADR-636 - an older prompt of the same person would prove nothing about this turn), and a prompt
+KONZEPT E-46 and E-71, ADR-636 - an older prompt of the same person would prove nothing about this turn), and a prompt
 that can no longer be opened (pruned, unreadable) proves nothing: each is `False`. Text from files, tool results,
 comments or the model's own idea never passes, because only the person's signed prompt is compared.
 """

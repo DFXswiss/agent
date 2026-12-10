@@ -1,7 +1,13 @@
-// One Claude subscription with its actions (KOR-69, ADR-090): status and address; "Log in now" for one that is not
-// logged in (or "Log in again"), label and note, use, log out and remove. The primary subscription (own sessions) is
-// shown only; it is changed in the credentials section. No token is ever shown. KOR-73 (ADR-100 section 1): its own
-// mailbox (address shown, set, removed, checked); a subscription with one logs in automatically from it.
+// One Claude subscription with its actions (KOR-69, ADR-090), one row of "Manage subscriptions" (calm pages,
+// ADR-796): one line with its name and address, its state in one word with a tone and its use in one word; the long
+// explanation of the state, the note and the own mailbox are a detail that is closed until asked for and opens below
+// that line. The actions are one group
+// (`ActionGroup`): one primary action – "Log in now" for a subscription that needs a login –, the harmless ones in the
+// quiet menu (log in again, label and note, use, mailbox) and the destructive ones in its separated last group (log
+// out, remove; remove asks for confirmation as before). The primary subscription (own sessions) is shown only; it is
+// changed in the credentials section. No token is ever shown. KOR-73 (ADR-100 section 1): its own mailbox (address
+// shown, set, removed, checked); a subscription with one logs in automatically from it. Every form opens below the
+// row and works as before.
 import { type FormEvent, useState } from 'react';
 import {
   logoutSubscription,
@@ -10,9 +16,15 @@ import {
   renameSubscription,
   REVOKE_URL,
   type Subscription,
+  type SubscriptionStatus,
 } from '../../core/credentials/subscriptions';
 import { isLabel } from '../../core/requests/bodies';
 import { requestErrorCode } from '../../core/requests/client';
+import { needsLogin, kindOfUse } from '../../core/subscriptions/manage-view';
+import { type Action, ActionGroup } from '../calm/ActionGroup';
+import { Disclosure } from '../calm/Disclosure';
+import { StateLabel } from '../calm/StateLabel';
+import type { Tone } from '../calm/tone';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useReason } from '../settings/sections/github/reason';
@@ -23,6 +35,15 @@ import { UseEditor } from './UseEditor';
 import '../../core/i18n/lazy/subscription-login';
 
 type Open = 'none' | 'login' | 'edit' | 'use' | 'mailbox' | 'remove';
+
+/** The tone of a state's word. */
+export const STATUS_TONE: Readonly<Record<SubscriptionStatus, Tone>> = {
+  logged_in: 'good',
+  not_logged_in: 'warn',
+  login_needed: 'bad',
+  unverifiable: 'bad',
+  unchecked: 'neutral',
+};
 
 export function SubscriptionCard({ item, onChanged }: { readonly item: Subscription; readonly onChanged: () => void }) {
   const { app } = useAppEnv();
@@ -54,80 +75,105 @@ export function SubscriptionCard({ item, onChanged }: { readonly item: Subscript
   const title = item.primary ? t('subscription-login.primary') : (item.name ?? t('subscription-login.unnamed'));
   // a record that does not open (or is not checked yet) offers no change; one not checked yet offers nothing at all
   const changeable = !item.primary && item.status !== 'unverifiable' && item.status !== 'unchecked';
-  const loginClass = item.status === 'not_logged_in' || item.status === 'login_needed' ? PRIMARY : BUTTON;
-  const removable = !item.primary && item.status === 'unverifiable' && open === 'none';
+  const removable = !item.primary && item.status === 'unverifiable';
+  const asksLogin = needsLogin(item.status);
+  const use = kindOfUse(item);
+  // "logged in" and "not logged in" say everything in their word; the other states have a sentence of explanation
+  const explained = item.status !== 'logged_in' && item.status !== 'not_logged_in';
+  const action = (id: string, label: string, onSelect: () => void = () => setOpen(id as Open)): Action => ({
+    id,
+    label,
+    onSelect,
+    testId: `subcard.${id === 'mailbox' ? 'mailbox.open' : id}`,
+  });
+  const login = action('login', t(asksLogin ? 'subscription-login.login-now' : 'subscription-login.login-again'));
+  const remove = action('remove', t('subscription-login.remove'));
+  const logout = action(
+    'logout',
+    t('subscription-login.logout'),
+    () =>
+      void run(
+        () => logoutSubscription(app.tasks, item.id),
+        () => setRevoke(true),
+      ),
+  );
   return (
-    <article className="flex flex-col gap-2 rounded border border-gray-300 p-3" data-testid={`subcard.${item.id}`}>
-      <h4 className="font-semibold">{title}</h4>
-      {item.email !== null && <p className="text-sm">{item.email}</p>}
-      {item.note !== null && <p className="text-sm text-gray-700">{item.note}</p>}
-      {item.mailbox !== null && (
-        <p className="text-sm" data-testid="subcard.mailbox">
-          {t('subscription-login.mailbox.of', { email: item.mailbox })}
-        </p>
-      )}
-      <p data-testid="subcard.status" data-status={item.status}>
-        {t(`subscription-login.status.${item.status}`)}
-      </p>
-      {item.status === 'unverifiable' && (
-        // the code and the error catalog's text of it (ADR-082 §9.14): for `author_not_writer` it names the repair
-        <p role="alert" data-testid="subcard.unverifiable" data-code={item.code}>
-          {reason(String(item.code))} ({item.code}): {error(String(item.code)).body} {error(String(item.code)).action}
-        </p>
-      )}
+    <article className="flex min-w-0 flex-col gap-1" data-testid={`subcard.${item.id}`} data-status={item.status}>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+        <div className="flex min-w-0 flex-1 basis-44 flex-col">
+          <h3 className="font-semibold [overflow-wrap:anywhere]">{title}</h3>
+          {item.email !== null && <span className="text-sm text-gray-700 [overflow-wrap:anywhere]">{item.email}</span>}
+        </div>
+        <span data-testid="subcard.status" data-status={item.status}>
+          <StateLabel
+            label={t(`subscription-login.state.${item.status}`)}
+            tone={STATUS_TONE[item.status]}
+            code={item.status}
+            testId="subcard.state"
+          />
+        </span>
+        {use !== null && (
+          <span className="text-sm text-gray-700" data-testid="subcard.use-kind" data-use={use}>
+            {t(`subscription-login.use.kind.${use}`)}
+          </span>
+        )}
+        {(explained || item.note !== null || item.mailbox !== null) && (
+          // the row stays one line high: the detail opens on a line of its own below the row
+          <Disclosure summary={t('subscription-login.details')} inline testId="subcard.details">
+            <div className="flex min-w-0 flex-col gap-1 text-sm">
+              {explained && <p data-testid="subcard.status.long">{t(`subscription-login.status.${item.status}`)}</p>}
+              {item.status === 'unverifiable' && (
+                // the code and the error catalog's text of it (ADR-082 §9.14): for `author_not_writer` it names the
+                // repair
+                <p className="text-red-800" data-testid="subcard.unverifiable" data-code={item.code}>
+                  {reason(String(item.code))} ({item.code}): {error(String(item.code)).body}{' '}
+                  {error(String(item.code)).action}
+                </p>
+              )}
+              {item.note !== null && (
+                <p className="text-gray-700 [overflow-wrap:anywhere]" data-testid="subcard.note.text">
+                  {item.note}
+                </p>
+              )}
+              {item.mailbox !== null && (
+                <p className="[overflow-wrap:anywhere]" data-testid="subcard.mailbox">
+                  {t('subscription-login.mailbox.of', { email: item.mailbox })}
+                </p>
+              )}
+            </div>
+          </Disclosure>
+        )}
+        {open === 'none' && (changeable || removable) && (
+          // at the end of the row, also where the row breaks: the actions of every subscription stand in one column
+          <span className="ml-auto flex min-w-0">
+            <ActionGroup
+              // the one action a subscription that needs a login asks for; every other action is in the menu
+              {...(changeable && asksLogin && { primary: login })}
+              more={
+                changeable
+                  ? [
+                      ...(asksLogin ? [] : [login]),
+                      action('edit', t('subscription-login.edit')),
+                      action('use', t('subscription-login.use.open')),
+                      action('mailbox', t('subscription-login.mailbox')),
+                    ]
+                  : []
+              }
+              // apart, at the end of the menu: what signs out or removes
+              destructive={changeable && item.status !== 'not_logged_in' ? [logout, remove] : [remove]}
+              label={t('subscription-login.actions', { name: title })}
+              testId="subcard.actions"
+            />
+          </span>
+        )}
+      </div>
       {revoke && (
-        <p role="status" data-testid="subcard.revoke">
+        <p role="status" className="[overflow-wrap:anywhere]" data-testid="subcard.revoke">
           {t('subscription-login.revoke')}{' '}
           <a href={REVOKE_URL} target="_blank" rel="noopener noreferrer">
             {REVOKE_URL}
           </a>
         </p>
-      )}
-      {changeable && open === 'none' && (
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className={loginClass} onClick={() => setOpen('login')} data-testid="subcard.login">
-            {item.status === 'not_logged_in' || item.status === 'login_needed'
-              ? t('subscription-login.login-now')
-              : t('subscription-login.login-again')}
-          </button>
-          <button type="button" className={BUTTON} onClick={() => setOpen('edit')} data-testid="subcard.edit">
-            {t('subscription-login.edit')}
-          </button>
-          <button type="button" className={BUTTON} onClick={() => setOpen('use')} data-testid="subcard.use">
-            {t('subscription-login.use.open')}
-          </button>
-          <button
-            type="button"
-            className={BUTTON}
-            onClick={() => setOpen('mailbox')}
-            data-testid="subcard.mailbox.open"
-          >
-            {t('subscription-login.mailbox')}
-          </button>
-          {item.status !== 'not_logged_in' && (
-            <button
-              type="button"
-              className={BUTTON}
-              onClick={() =>
-                void run(
-                  () => logoutSubscription(app.tasks, item.id),
-                  () => setRevoke(true),
-                )
-              }
-              data-testid="subcard.logout"
-            >
-              {t('subscription-login.logout')}
-            </button>
-          )}
-          <button type="button" className={BUTTON} onClick={() => setOpen('remove')} data-testid="subcard.remove">
-            {t('subscription-login.remove')}
-          </button>
-        </div>
-      )}
-      {removable && (
-        <button type="button" className={BUTTON} onClick={() => setOpen('remove')} data-testid="subcard.remove">
-          {t('subscription-login.remove')}
-        </button>
       )}
       {open === 'login' && (
         <SubscriptionLogin

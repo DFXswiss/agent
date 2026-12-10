@@ -1,6 +1,6 @@
 // Held operations in the task's chat (KOR-25, ADR-066, `contracts/events/objects.json` `body_session_status`, third
 // variant): the runner holds a `github.*` operation of a session instead of refusing it when the task owner (whose
-// access the task's agent acts with, KONZEPT E-70, ADR-636) has no usable GitHub connection (`github_connection`) or when that
+// access the task's agent acts with, KONZEPT E-71, ADR-636) has no usable GitHub connection (`github_connection`) or when that
 // connection does not reach the repository (`github_access`, KOR-65, rule E-29: with the one next step `next` –
 // `{action, owner, url?}` of `contracts/events/objects.json` `github_next_step`) and writes one `session.status` event
 // `{state:"waiting", waiting_for, operation_id, operation_type, repo?, for_user?, next?, until}`. `for_user` is the task owner: only the owner can connect or release the

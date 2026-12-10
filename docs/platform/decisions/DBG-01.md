@@ -3,7 +3,7 @@
 Package: sessions of agent.dfx.swiss query the DFX production data through the debug endpoint
 ([ADR-110](../adr/110-dfx-debug-queries-by-the-platform.md)).
 
-Later change ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md), [KONZEPT E-70](../KONZEPT.md#e-70)
+Later change ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md), [KONZEPT E-71](../KONZEPT.md#e-71)
 point 3A): access follows the task, not the person of the turn. Decision 2's third condition, "in a turn the owner
 instructed", no longer holds: every turn of a task of the owner uses the sign-in the owner released to the workgroup,
 and the person of the turn is named in the audit only.

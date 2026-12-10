@@ -3,7 +3,7 @@
 Status: Accepted (2026-12-02); amends [ADR-352](352-base-into-task-branches-in-seconds.md) sections 3 and 5; amended by
 [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (2026-12-04): a conflict notice also reaches a
 session in a turn, a session on another device and a failed task, once per conflict state; amended by
-[ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-70](../KONZEPT.md#e-70)): the GitHub read of the
+[ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-71](../KONZEPT.md#e-71)): the GitHub read of the
 moved-target check uses the task owner's identities while the owner writes in the workgroup, and the person of the
 last turn is the answer's attribution in the audit only.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the keeper's GitHub reads with the person's identity, its merge commit and the moved-target check run in the central executor, never on a runner device of the platform (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
@@ -87,7 +87,10 @@ is removed (`tests/platform/images/test_harness_rules.py`), and no sentence of t
   `github.rebase` - the owner's rule allows only a signed merge commit, no rebase and no forced push - but moving the
   pull request into the repository with a new branch name and merging its base there, since `github.merge_base` does
   not take a fork. Once the task moved it so (a branch of the task in the repository at its head commit,
-  `keeper.moved`), its conflict is told no more, on no base tip. A task is told of a conflict this way whether
+  `keeper.moved`), its conflict is told no more, on no base tip. Amended on 2026-12-09: `github.merge_base` takes
+  the task's own fork branch, so the notice names a signed merge commit there (`github.merge_base`, `github.commit`
+  with `merge: true`, `github.push`), never a move; `keeper.moved` only stops telling a pull request that was moved
+  before. A task is told of a conflict this way whether
   it is idle, waiting for a person or suspended; a turn in progress gets it in the first round after the turn.
 - The sender line `PLATFORM_BRANCH` names a conflict or a migration renumbering, not a movement.
 - ADR-352 section 5 is amended: after a merge the tests the repository requires for the new head run at once; the

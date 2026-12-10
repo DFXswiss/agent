@@ -6,7 +6,7 @@
 //   primary identity - also for `GET /v1/me/credentials/github`; a second own account is added as a further identity.
 // - The owner's private organization offers no company account (ADR-113 section 1: every GitHub write there uses the
 //   task owner's own account); the owner creates a team organization (org switcher), the operator grants it platform
-//   access, the owner assigns the platform device to its workgroup and releases the own connection to it (KONZEPT E-70
+//   access, the owner assigns the platform device to its workgroup and releases the own connection to it (KONZEPT E-71
 //   point 1B, ADR-636: the agents of the owner's tasks act with it only where it is released).
 // - The company account of the team organization is its GitHub App (ADR-681): the web offers no connection of a
 //   token but the registration through the agent tool; the admin's paired agent tool registers the App with its key
@@ -18,7 +18,7 @@
 //   account, and two forged commits - a free-text author object and a `Co-authored-by` line in the message - are
 //   refused `params_invalid` before any call to GitHub.
 // - The member's prompt in the owner's task (another human instructs): the session acts as the agent of its task
-//   (KONZEPT E-70, ADR-636), so the issue is filed at once with the owner's released primary account - nothing waits
+//   (KONZEPT E-71, ADR-636), so the issue is filed at once with the owner's released primary account - nothing waits
 //   for the member, who has no account; the member is named in the audit (`triggered_by`) only. Then the workgroup's
 //   default names the App.
 // - The owner's next prompt, with the workgroup's App (ADR-681 section 4): the commit is created with an installation
