@@ -207,6 +207,9 @@ export interface AttentionAcross {
   readonly total: AttentionSummary;
   /** Newest org first, as `GET /v1/me`. */
   readonly orgs: readonly AcrossEntry[];
+  /** How many of the user's subscriptions ask their owner to act, counted by the hub (owner rule 2026-12-10); absent
+   *  from an older hub. */
+  readonly subscription_requests?: number;
 }
 
 export type GroupStatus = 'idle' | 'loading' | 'ready' | 'error';
@@ -333,7 +336,13 @@ const isAcrossEntry = (value: unknown): value is AcrossEntry =>
   isRecord(value) && isText(value.org_id) && isSummary(value.summary);
 
 export function isAcross(value: unknown): value is AttentionAcross {
-  return isRecord(value) && isSummary(value.total) && Array.isArray(value.orgs) && value.orgs.every(isAcrossEntry);
+  return (
+    isRecord(value) &&
+    isSummary(value.total) &&
+    Array.isArray(value.orgs) &&
+    value.orgs.every(isAcrossEntry) &&
+    (value.subscription_requests === undefined || isCount(value.subscription_requests))
+  );
 }
 
 // --- order ---

@@ -411,7 +411,8 @@ no live log. Who may read the task reads the page; nobody else.
   session opened (on any pool device) that is no draft or carries the label `ci`, `/var/agent-ci/log/agent-ci.log`
   shows, in this order: `ci.head_accepted number=<n> checks=<k> task_id=<task of the pull request>` (`k` its light
   checks) and the line of its audit row (`ci.audit number=<n> target=<target> stage=accepted`, or `ci.audit_failed`
-  when the call failed), `ci.check_started number=<n> check=<name> check_id=<id>` and
+  when the call failed), then - while its Review 1 comment is missing - nothing more (ADR-902, §11), then
+  `ci.review_found number=<n> source=runner|github`, `ci.check_started number=<n> check=<name> check_id=<id>` and
   `ci.check_ended number=<n> check=<name> state=passed` with the line of its audit row
   (`ci.audit number=<n> target=<target> stage=ended`). A head whose checks are all heavy shows
   `ci.head_without_started_checks number=<n> heavy=<k> light=1` instead. After a manual command (§11):
@@ -525,7 +526,7 @@ section 6). After that decision:
 
 To switch off, remove the repository's entry (no new `agent/ci`; a head that already shows `pending` needs a new push).
 
-## 11. The CI start rule and the manual start of heavy checks (ADR-889)
+## 11. The CI start rule and the manual start of heavy checks (ADR-889, ADR-902)
 
 The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.md "CI start rule"):
 
@@ -533,11 +534,19 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   tests without a service, database, browser or Docker build, normally under about five minutes) or `"kind": "heavy"`
   (everything else; a check without `kind` is heavy). A controller older than this rule refuses `kind` (the status
   `agent/ci` reads "invalid at /checks/0"): deploy the controller before a repository's file names kinds.
+- **No CI before Review 1** (ADR-902): no check of a pull request head, light or heavy,
+  starts before the defect-free Review 1 comment of exactly that head exists (the same detection as for the heavy
+  checks: the runner's record of this device, `ci.review_found source=runner`, else the A38 guard's count at GitHub,
+  `source=github`). Until then its status reads "waiting for the defect-free Review 1 comment of this head" and the head's
+  page shows `held`; no VM is asked for. The label `ci` does not lift that hold, and a new head needs its own Review 1
+  comment. Only a release rule's pull request is not held (`rule=release_rule`).
 - A draft without the label `ci` starts nothing: no attribution, no audit row, no status, no VM.
-- The label `ci` (any case) or a pull request that is no draft starts the light checks of the current head, on the next
-  poll; a release rule's pull request too. They run once per head: leaving draft never restarts a light check the head
-  already ran under `ci`. On GitHub, leaving draft starts no workflow run (the light workflows have no
-  `ready_for_review` type).
+- A pull request that is no draft, or a draft with the label `ci` (any case), queues the light checks of the current
+  head on the next poll; they start once the head's Review 1 comment exists (a release rule's pull request: at once).
+  They run once per head: leaving draft never restarts a light check the head already ran. The controller polls, so
+  the label `ci` and the Review 1 comment may come in either order here; on GitHub the order is binding (label first,
+  then the comment; ADR-902). On GitHub, leaving draft
+  starts no workflow run.
 - A heavy check that no command ordered has no run, so it posts no status at all: neither its `agent/<name>` nor a
   `pending` in `agent/ci` (the aggregate counts only the checks with a run), and the guard's "every status `success`"
   rule for Ready is not held by it.

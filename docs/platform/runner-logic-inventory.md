@@ -41,7 +41,8 @@ added what the first reading missed (the `additions-*` files):
   AS-03), each a small rule inside a module whose line named only its mechanics.
 - **Names the guard flags** ([additions-runner.md](runner-logic-inventory/additions-runner.md),
   [additions-guest.md](runner-logic-inventory/additions-guest.md)): every flagged name that no item named was judged
-  on its definition and every use; eight carried a decision no item covered (AR-01 to AR-04, AG-01 to AG-04).
+  on its definition and every use; nine carried a decision no item covered (AR-01 to AR-05, AG-01 to AG-04; AR-05,
+  the writer window of a typed turn of #636, was added after it, with line numbers of e5d951d).
 - **Settings** ([additions-settings.md](runner-logic-inventory/additions-settings.md)): the eight runner settings no
   item named (provider endpoints, login programs, the platform model key) are AM-01.
 
@@ -59,10 +60,10 @@ added what the first reading missed (the `additions-*` files):
 |---|---|---|---|---|
 | high | 138 | 10 | 4 | 152 |
 | medium | 197 | 22 | 13 | 232 |
-| low | 90 | 22 | 78 | 190 |
-| total | 425 | 54 | 95 | 574 |
+| low | 91 | 22 | 78 | 191 |
+| total | 426 | 54 | 95 | 575 |
 
-574 items in 794 modules; 330 modules decide nothing (their line in the module table names why).
+575 items in 794 modules; 330 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -96,7 +97,7 @@ are their own tasks already and only referenced here.
 | [WP-12](runner-logic-inventory/work-packages.md) | Working-mode drivers and pings run at the hub | 6 | WP-00, WP-07, ADR-538 P4 (MI-26), ADR-538 P7 (MI-28) | planned |
 | [WP-13](runner-logic-inventory/work-packages.md) | Hosted orchestrator: the hub judges every relayed request and owns the pairing's exemptions | 7 | WP-00, ADR-538 P4 (MI-22, MI-24) | planned |
 | [WP-14](runner-logic-inventory/work-packages.md) | Billing: the hub attributes runtime and orders every credit stop | 5 | WP-00 | planned |
-| [WP-15](runner-logic-inventory/work-packages.md) | The acting person of a turn is stamped by the party that verifies the prompt | 4 | WP-00, ADR-538 P4 (CR-03, CR-04), ADR-538 P7 (the prompt is verified centrally) | planned |
+| [WP-15](runner-logic-inventory/work-packages.md) | The acting person of a turn is stamped by the party that verifies the prompt | 5 | WP-00, WP-07 (AR-05), ADR-538 P4 (CR-03, CR-04), ADR-538 P7 (the prompt is verified centrally) | planned |
 | [WP-16](runner-logic-inventory/work-packages.md) | Telemetry: the device reports raw measurements, the hub judges them | 6 | WP-00, ADR-538 P6 (CT-37) | planned |
 | [WP-17](runner-logic-inventory/work-packages.md) | Outbox and sync: the hub orders every repair; sealing remnants leave the device | 9 | WP-00, WP-11, ADR-538 P4 and P6 (CT-32), ADR-538 P7 (CT-10, CT-29, CT-30) | planned |
 | [WP-18](runner-logic-inventory/work-packages.md) | Platform read tools: scope, projection and limits are decided centrally | 7 | WP-00, ADR-538 P7 | planned |
@@ -134,7 +135,7 @@ lowers that file's `ceiling` in the same pull request.
   derived from other names (`3 * POLL_S`) or holding a schedule of them (a tuple, list, set or dict, or the `len` or
   `sum` of a name); a `min`/`max` with
   `key=`; a call of `random`) and every runner setting is listed in one file of `tests/platform/runner_decisions/` -
-  758 names and every setting today: `not-decisions.json` with the reason why it decides nothing (`transport`,
+  759 names and every setting today: `not-decisions.json` with the reason why it decides nothing (`transport`,
   `bound`, `physics`, `format`, `crypto`, `test`), `stays.json` with an item of the verdict "stays", or the file of
   the work package of its item (`WP-00.json` ... `WP-SUB.json`) for the verdicts "moves" and "removed"; a runner
   setting of a moved or removed item is listed in `WP-00.json`, which removes it from `config.py`, or in `WP-32.json`
@@ -544,6 +545,7 @@ covers that.
 | AR-02 | low | moves | schedule | `src/agent_runner/sync/ws.py` `WsClient._next_beat` (286), `HEARTBEAT_S` (136) | that the heartbeat frame with the capacity, the sessions and the VMs is sent every 15 s, and earlier only when a VM changed its state. | WP-17 |
 | AR-03 | low | moves | schedule | `src/agent_runner/metrics/tasks.py` `run` (51), `INTERVAL_S` (30) | that one round of measurements is taken every 15 s, whatever the hub connection does, and with it how many samples reach the outbox and the hub. | WP-16 |
 | AR-04 | low | moves | threshold, local-state | `src/agent_runner/subagents/store.py` `children` (24), `RECENT_S` (20); `src/agent_runner/subagents/turns.py` `Turns.ping_earlier` (462); `src/agent_runner/subagents/controller.py` `Subagents._prune` (506) | that a subagent is watched for 3600 s after it ended (the finished ping, the settling of its final text, the pings of earlier turns) and that after this time the device forgets it and tells the parent nothing more about it. | WP-07 |
+| AR-05 | low | moves | threshold, local-state | `src/agent_runner/terminal/attached.py` `writer` (88), `GRACE_SECONDS` (50); `src/agent_runner/credentials/session_state.py` `observe` (22) | that the one person attached to write into a session's pane is still named as the writer of a typed turn for 120 s after their last write connection ended, so a turn the guest journals a moment after the keys is attributed to them (KONZEPT E-72, ADR-636 point 5). | WP-15 |
 | AS-02 | low | moves | fallback, local-state | `src/agent_runner/sessions/stop.py` `_control_stop` (23), `stop_session` (65), `_stopped` (53) | that a session whose VM row is not `running`, or whose guest answers `not_found`, becomes `stopped` at once; that a guest which refuses or cannot be reached leaves it `stopping` until a later round tries again, with no limit of rounds. | WP-06 |
 | AS-03 | low | moves | policy-check | `src/agent_runner/session_api/journal.py` `parse_refused` (79), `platform_refused` (120), `_audit` (97) | that a refused call of a read tool is audited as `read.session.<tool>` with result `rejected` and count 0, while every other refusal (a refused `request_operation`, a protocol error, an unknown tool or method, a body over the limit) gets only a line in the device log and no audit row and no event. | WP-18 |
 | CR-10 | low | moves | local-state, measure-decide | `src/agent_runner/credentials/identities.py` `generation` (371), `GENERATION_SQL` (359) | when a held operation's refused check is repeated (whenever a hash over the device's local GitHub tables changes). | WP-26 |
@@ -751,7 +753,7 @@ covers that.
 | additions for device code develop brought after the inventory | [additions-develop.md](runner-logic-inventory/additions-develop.md) | 4 |
 | additions for the names the guard flags (guest) | [additions-guest.md](runner-logic-inventory/additions-guest.md) | 4 |
 | additions of Review 2 | [additions-review.md](runner-logic-inventory/additions-review.md) | 12 |
-| additions for the names the guard flags (runner) | [additions-runner.md](runner-logic-inventory/additions-runner.md) | 4 |
+| additions for the names the guard flags (runner) | [additions-runner.md](runner-logic-inventory/additions-runner.md) | 5 |
 | additions of the sample check | [additions-sample.md](runner-logic-inventory/additions-sample.md) | 3 |
 | additions for the runner settings | [additions-settings.md](runner-logic-inventory/additions-settings.md) | 1 |
 | additions for the Telegram bridge | [additions-telegram.md](runner-logic-inventory/additions-telegram.md) | 14 |
@@ -1496,7 +1498,7 @@ covers that.
 | `src/agent_runner/telegram/tasks.py` | TG-02 |
 | `src/agent_runner/telegram/texts.py` | TG-09 |
 | `src/agent_runner/terminal/__init__.py` | none - docstring only |
-| `src/agent_runner/terminal/attached.py` | SE-27, SE-33 |
+| `src/agent_runner/terminal/attached.py` | AR-05, SE-27, SE-33 |
 | `src/agent_runner/terminal/requests.py` | SE-14, SE-39 |
 | `src/agent_runner/threads.py` | VM-57 |
 | `src/agent_runner/vm/__init__.py` | none - empty file |

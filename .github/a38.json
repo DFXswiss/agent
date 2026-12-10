@@ -143,7 +143,7 @@
     {
       "workflow": ".github/workflows/platform-pr-check.yml",
       "job": "check",
-      "reason": "The required check of every pull request (.github/pr-guard.json, ADR-863): runs in seconds for every pull request that is not a draft or carries the label ci and for every push to develop, staging and main (ADR-889), checks that the repository's JSON configuration files parse and lets the lifecycle mark a pull request ready on light CI alone; not a test of the change, not part of the author report."
+      "reason": "The required check of every pull request (.github/pr-guard.json): a light check of seconds that the gate dispatches once a Review 1 comment names the head (a draft also needs the label ci) and that every push to develop, staging and main and every release pull request runs (ADR-902); checks that the JSON configuration files parse and lets the lifecycle mark a pull request ready on light CI alone; not part of the author report."
     },
     {
       "workflow": ".github/workflows/agent-core-dev.yaml",
@@ -163,7 +163,7 @@
     {
       "workflow": ".github/workflows/platform-release-source.yml",
       "job": "source",
-      "reason": "Source branch of a release (ADR-758): fails a pull request into staging that does not come from develop of this repository and one into main that does not come from staging, and every one the release automation did not open, and one whose head has more than one merge base with the base or, into main, whose main has a commit outside staging that is no release merge of staging (scripts/release-ancestry.sh); runs only for these two base branches, checks out only a head that passed the event check and tests nothing of the change."
+      "reason": "Source branch of a release (ADR-758): fails a pull request into staging not from develop of this repository or into main not from staging, one the release automation did not open, and one whose head has more than one merge base with the base or, into main, whose main has a commit outside staging that is no release merge of staging (scripts/release-ancestry.sh); tests nothing of the change."
     },
     {
       "workflow": ".github/workflows/platform-web.yml",
@@ -184,6 +184,41 @@
       "workflow": ".github/workflows/test.yml",
       "job": "timing",
       "reason": "The tests marked timing of the legacy suite without coverage tracing, a step of the A38 job pytest; on GitHub a job of its own beside the shards, only in a manual run (ADR-552, ADR-863)."
+    },
+    {
+      "workflow": ".github/workflows/ci-after-review-1.yml",
+      "job": "dispatch",
+      "reason": "Gate of No CI before Review 1 (ADR-902): runs on a Review 1 comment of a trusted poster, reads the comment and the pull request through the API, checks out no code and dispatches the light workflows for the verified head; part of the review process, builds and tests nothing, not part of the author report."
+    },
+    {
+      "workflow": ".github/workflows/ci-cancel-platform-pr-check.yml",
+      "job": "cancel",
+      "reason": "Canceller of platform-pr-check.yml (ADR-902): on a push or a closed pull request it joins the target's concurrency group so a newer commit cancels the older run; its only job is skipped by if: false and takes no runner; tests nothing."
+    },
+    {
+      "workflow": ".github/workflows/ci-cancel-platform-runner.yml",
+      "job": "cancel",
+      "reason": "Canceller of platform-runner.yml (ADR-902): on a push or a closed pull request it joins the target's concurrency group so a newer commit cancels the older run; its only job is skipped by if: false and takes no runner; tests nothing."
+    },
+    {
+      "workflow": ".github/workflows/ci-cancel-platform-static.yml",
+      "job": "cancel",
+      "reason": "Canceller of platform-static.yml (ADR-902): on a push or a closed pull request it joins the target's concurrency group so a newer commit cancels the older run; its only job is skipped by if: false and takes no runner; tests nothing."
+    },
+    {
+      "workflow": ".github/workflows/ci-cancel-platform-web-e2e.yml",
+      "job": "cancel",
+      "reason": "Canceller of platform-web-e2e.yml (ADR-902): on a push or a closed pull request it joins the target's concurrency group so a newer commit cancels the older run; its only job is skipped by if: false and takes no runner; tests nothing."
+    },
+    {
+      "workflow": ".github/workflows/ci-cancel-platform-web.yml",
+      "job": "cancel",
+      "reason": "Canceller of platform-web.yml (ADR-902): on a push or a closed pull request it joins the target's concurrency group so a newer commit cancels the older run; its only job is skipped by if: false and takes no runner; tests nothing."
+    },
+    {
+      "workflow": ".github/workflows/ci-cancel-test.yml",
+      "job": "cancel",
+      "reason": "Canceller of test.yml (ADR-902): on a push or a closed pull request it joins the target's concurrency group so a newer commit cancels the older run; its only job is skipped by if: false and takes no runner; tests nothing."
     }
   ]
 }

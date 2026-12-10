@@ -12,7 +12,9 @@ and the tasks a person pinned to its top.
   the listed tasks oldest first (`created_at, id`) with what the tree needs and nothing else: ID, task, parent, model
   and start time (`start_session`), at most `SESSIONS_MAX`, taken task by task in the order of the list, so a cut
   (`sessions_cut`) leaves out the sessions of the last tasks, never of the pinned or most active ones.
-  `generated_at` is the time of the data.
+  `generated_at` is the time of the data. `totals` are the figures of the page's head, counted by the database over
+  every session of the listed tasks, the cut ones included (owner rule 2026-12-10: the client counts nothing): the
+  number of sessions and per model (`model` null: none known) its number, most used first, then by model.
 - The creator of a task: a task a session captured with `person.request` (`task.request_operation_id`,
   `agent_hub.tasks.requests`) was created by that session for the person it acts for, the task's owner - `kind`
   `user`, the owner's ID, and the asking session (`hub.operation.session_id`) as `session`. Every other task's
@@ -153,8 +155,19 @@ def starts(connection: Connection, org: UUID, user: UUID, *, task: UUID | None, 
         tuple[int], connection.execute(f"SELECT count(*) FROM hub.task t {_PIN} WHERE {where}", values).fetchone()
     )[0]
     creators = _creators(connection, user, {(row[1], row[2], row[3]) for row in found if row[1] is not None})
-    taken = connection.execute(_SESSIONS, ([row[4] for row in found], SESSIONS_MAX + 1)).fetchall()
+    listed = [row[4] for row in found]
+    taken = connection.execute(_SESSIONS, (listed, SESSIONS_MAX + 1)).fetchall()
     sessions = sorted(taken[:SESSIONS_MAX], key=lambda row: (row[4], row[0]))
+    # the figures of the page's head, counted by the database over every session of the listed tasks (also those the
+    # cut left out of `sessions`): the client counts nothing (owner rule 2026-12-10)
+    by_model = connection.execute(
+        "SELECT s.model_id, count(*) FROM hub.session s WHERE s.task_id = ANY(%s::uuid[]) GROUP BY s.model_id",
+        (listed,),
+    ).fetchall()
+    models = sorted(
+        ({"model": model, "count": int(count)} for model, count in by_model),
+        key=lambda item: (-item["count"], item["model"] or ""),
+    )
     return {
         "generated_at": format_time(now),
         "tasks": [
@@ -168,6 +181,7 @@ def starts(connection: Connection, org: UUID, user: UUID, *, task: UUID | None, 
         "more": total - len(found),
         "sessions": [start_session(row) for row in sessions],
         "sessions_cut": len(taken) > SESSIONS_MAX,
+        "totals": {"sessions": sum(item["count"] for item in models), "models": models},
     }
 
 

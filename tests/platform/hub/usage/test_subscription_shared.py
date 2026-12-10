@@ -16,6 +16,7 @@ import pytest
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.orgs import rights
 from agent_hub.subscriptions import history, store, usage
+from tests.platform.hub.models.test_subscription_summary import _record as sealed_record
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_subscription_usage import COUNTS, _prompts, _push, _reading, _record, _use
@@ -31,6 +32,13 @@ def _platform(meter: Meter, *, operator: Actor | None = None, granted: bool = Tr
         log.add("role_grant", subject=operator.id, role="operator")
     log.add("org_operator_subscriptions", org=meter.desk.org, granted=granted)
     insert_platform_entries(meter.hub.pool, log.entries, meter.hub.clock())
+
+
+def _signed(meter: Meter, owner: Actor, *, forged: bool = False) -> str:
+    """A further subscription record of `owner` that verifies by the hub's verdict (`forged`: one that does not)."""
+    record = new_id()
+    sealed_record(meter, owner, record, forged=forged)
+    return record
 
 
 def _shared(actor: Actor) -> list[dict[str, Any]]:
@@ -287,7 +295,7 @@ def test_the_summary_counts_the_shared_subscriptions(meter: Meter) -> None:
     total, the orders and the course - figures only, nothing of its owner or the measuring device."""
     writer, reader = meter.scene.writer, meter.scene.reader
     meter.subscribe(reader)
-    shared = _record(meter, reader, primary=False)
+    shared = _signed(meter, reader)
     _use(meter, shared, reader, orgs=[meter.desk.org])
     hidden = _record(meter, reader, primary=False)  # measure only: not the caller's to use
     assert _reading(meter, reader, shared, window("five_hour", 30, meter.time(3600))) == ("ok", None)
@@ -324,9 +332,18 @@ def test_the_summary_counts_the_shared_subscriptions(meter: Meter) -> None:
     owned = reader.browser.get("/v1/me/subscriptions/summary").json()["general"]["subscriptions"]
     assert [row["source"] for row in owned if row["key"] == shared] == ["record"]
     # without a reading it is listed without a figure and counts as not measured
-    unread = _record(meter, reader, primary=False)
+    unread = _signed(meter, reader)
     _use(meter, unread, reader, orgs=[meter.desk.org])
     listed = writer.browser.get("/v1/me/subscriptions/summary").json()["general"]
     [bare] = [row for row in listed["subscriptions"] if row["key"] == unread]
     assert (bare["source"], bare["figure"], bare["state"], bare["measured_at"]) == ("shared", None, None, None)
     assert listed["sections"][0]["counted"] == 2
+    # a record the hub does not verify: the verdict its owner reads, and no figure, however its reading stands
+    forged = _signed(meter, reader, forged=True)
+    _use(meter, forged, reader, orgs=[meter.desk.org])
+    assert _reading(meter, reader, forged, window("five_hour", 10, meter.time(3600))) == ("ok", None)
+    listed = writer.browser.get("/v1/me/subscriptions/summary").json()["general"]
+    [found] = [row for row in listed["subscriptions"] if row["key"] == forged]
+    assert (found["source"], found["verdict"], found["figure"]) == ("shared", "unverifiable", None)
+    owned = reader.browser.get("/v1/me/subscriptions/summary").json()["general"]["subscriptions"]
+    assert [row["verdict"] for row in owned if row["key"] == forged] == ["unverifiable"]

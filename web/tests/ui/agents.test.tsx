@@ -7,11 +7,12 @@
 import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { sealLabel } from '../../src/core/crypto/agent';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { I18nProvider } from '../../src/ui/i18n';
+import { PRESENCE_REFRESH_MS } from '../../src/ui/screens/devices/presence';
 import { AgentsSection, section } from '../../src/ui/settings/sections/agents';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { ensureOrg } from '../../src/core/store/slices/orgs';
@@ -68,6 +69,26 @@ async function world(routes: Record<string, Handler>) {
 describe('AgentsSection', () => {
   it('is registered in the settings', () => {
     expect(section).toMatchObject({ id: 'agents', titleKey: 'agents.title' });
+  });
+
+  it('reads the agents again while the section is open (owner rule 2026-12-10)', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      let reads = 0;
+      const w = await world({
+        'GET /v1/me/agents': () => {
+          reads += 1;
+          return { agents: [] };
+        },
+        'GET /v1/me/audit': () => ({ rows: [], next_before: null }),
+      });
+      mount(w, <AgentsSection />);
+      await waitFor(() => expect(reads).toBe(1));
+      act(() => vi.advanceTimersByTime(PRESENCE_REFRESH_MS));
+      await waitFor(() => expect(reads).toBe(2));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('lists the agents, disconnects one and all, and shows the account audit', async () => {

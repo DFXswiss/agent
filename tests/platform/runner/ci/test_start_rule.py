@@ -1,5 +1,6 @@
-"""The CI start rule in the CI controller (ADR-889): a draft without the label `ci` starts nothing; the label `ci` or a
-pull request that is no draft starts only the light checks; a heavy check never starts by itself - not after a Review 1
+"""The CI start rule in the CI controller (ADR-889, ADR-902): a draft without the label `ci` starts nothing; the label
+`ci` or a pull request that is no draft queues only the light checks, which start once the head's Review 1 comment
+exists; a heavy check never starts by itself - not after a Review 1
 comment, not on a release rule's head, not when the draft becomes ready - only on a person's manual command
 `/agent-ci run <head sha> [<check> ...]`, for exactly that head; a newer head cancels the checks of the older one at
 once."""
@@ -224,8 +225,9 @@ def test_a_heavy_check_ordered_by_hand_still_waits_for_review_1(tmp_path: Path) 
     orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
     _tick(control)
     _tick(control)
-    assert _started(link) == [(7, SHA, "lint")]  # the light check is never held for Review 1
+    assert _started(link) == []  # ADR-902: the light check waits for Review 1 as well
     assert ("pending", "waiting for the defect-free Review 1 comment of this head") in _statuses(github, "agent/suite")
+    assert ("pending", HELD) in _statuses(github, "agent/lint")
     link.first = {SHA: True}
     _tick(control)
     assert _started(link) == [(7, SHA, "lint"), (7, SHA, "suite")]

@@ -1322,7 +1322,8 @@ class HubFake:
             if org.log.state.member(cast(str, request.user)) is not None
         ]
         total = {name: sum(entry["summary"][name] for entry in each) for name in SUMMARY_FIELDS}
-        return 200, {"total": total, "orgs": each}
+        # the caller's subscriptions that ask their owner to act, counted by the hub (none in this double)
+        return 200, {"total": total, "orgs": each, "subscription_requests": 0}
 
 
 def head_of(log: VerifiedLog) -> Head:
