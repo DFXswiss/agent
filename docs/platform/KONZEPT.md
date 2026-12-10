@@ -2169,7 +2169,6 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ihrem Zielbild und ihrem Arbeitspaket (WP-1 … WP-8) in
   [calm-pages-work-packages.md](calm-pages-work-packages.md) und unter [Offene Abweichungen](#d-offen); die offenen
   Entscheide des Auftraggebers (Anrede, Begriffe, Grenzwerte und weitere) nennt ADR-796.
-  offen.
 
 <a id="e-71"></a>
 
