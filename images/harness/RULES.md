@@ -472,8 +472,10 @@ of the changed files, named by file or test ID. A new head needs a new Review 1 
   on a pull request no run that takes a runner starts before a Review 1 comment names its current head - no light
   check, no signal or guard job, no platform check; the label `ci` does not lift that, and a new commit voids it until a
   Review 1 comment names the new head. Then only the light checks (format, lint, types, build, unit tests without
-  services) start automatically, a draft only with the label `ci`: set `ci` on your draft before you post its Review 1
-  comment. Heavy suites never start automatically - only by hand (`workflow_dispatch`, or the platform command
+  services) start automatically, a draft only with the label `ci`. On a draft, set the label `ci` first, then post the
+  Review 1 comment. If the label comes after the comment, nothing starts on GitHub: a person starts the gate by hand
+  (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment again. The CI controller polls, so
+  for the checks of `.agent/ci.json` either order works. Heavy suites never start automatically - only by hand (`workflow_dispatch`, or the platform command
   `/agent-ci run <head sha> [<check> ...]` as a pull request comment). A newer commit cancels the CI of the older one.
   Only the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from the repository's own
   branch) keep their light checks without a Review 1 comment. A pull request becomes ready on its light checks alone;

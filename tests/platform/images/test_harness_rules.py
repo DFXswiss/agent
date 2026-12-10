@@ -331,7 +331,10 @@ MANDATORY = [
     " agent.dfx.swiss)",
     "on a pull request no run that takes a runner starts before a Review 1 comment names its current head",
     "the label `ci` does not lift that, and a new commit voids it until a Review 1 comment names the new head.",
-    "set `ci` on your draft before you post its Review 1 comment.",
+    "On a draft, set the label `ci` first, then post the Review 1 comment.",
+    "a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment"
+    " again.",
+    "The CI controller polls, so for the checks of `.agent/ci.json` either order works.",
     "Heavy suites never start automatically",
     "the platform command `/agent-ci run <head sha> [<check> ...]`",
     "A newer commit cancels the CI of the older one.",
@@ -344,6 +347,8 @@ MANDATORY = [
     "In DFXswiss/agent nothing is held, and no re-run or label starts a heavy suite there;",
 ]
 FORBIDDEN = [
+    # ADR-902, decision D1: the label `ci` comes before the Review 1 comment, never after it
+    "Set the label `ci` on your draft after its",
     # ADR-902: the light checks wait for Review 1 as well; the label `ci` no longer starts them by itself
     "its light checks wait for no Review 1 comment",
     "draft without the label `ci` starts no CI job; the label `ci` (draft or not)",

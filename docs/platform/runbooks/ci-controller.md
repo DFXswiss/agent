@@ -481,7 +481,9 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
 - A draft without the label `ci` starts nothing: no attribution, no audit row, no status, no VM.
 - A pull request that is no draft, or a draft with the label `ci` (any case), queues the light checks of the current
   head on the next poll; they start once the head's Review 1 comment exists (a release rule's pull request: at once).
-  They run once per head: leaving draft never restarts a light check the head already ran. On GitHub, leaving draft
+  They run once per head: leaving draft never restarts a light check the head already ran. The controller polls, so
+  the label `ci` and the Review 1 comment may come in either order here; on GitHub the order is binding (label first,
+  then the comment; ADR-902). On GitHub, leaving draft
   starts no workflow run.
 - A heavy check that no command ordered has no run, so it posts no status at all: neither its `agent/<name>` nor a
   `pending` in `agent/ci` (the aggregate counts only the checks with a run), and the guard's "every status `success`"

@@ -71,8 +71,8 @@ The shared pattern (deviations below, each with its reason; no required check na
    carries the label `ci` (without case). Then it runs `gh workflow run <file> --ref <head branch> -f pr=<n> -f
    head=<sha>` for every light workflow (`platform-static.yml` only when the change touches its former paths). A light
    job runs only while that head is still the branch's tip (`inputs.head == github.sha`), so a push in between starts
-   nothing. A draft without `ci` gets nothing: set `ci` before posting Review 1, or a person starts the gate by hand
-   after setting it (the manual run looks for a Review 1 comment of the current head among all comments). The gate has
+   nothing. A branch created before this rule carries the old light workflows, whose `workflow_dispatch` declares no inputs: GitHub refuses the gate's dispatch with HTTP 422 "Unexpected inputs", and the gate dispatches once more without inputs and logs a notice; any other error fails the gate. **Order on a draft (binding):** a draft without `ci` gets nothing, and the label alone starts nothing later - no `labeled` trigger (it would take a runner when the label comes before Review 1) and no schedule sweep (it would run all day). On a draft, set the label `ci` first, then post the Review 1 comment. If the label comes after the comment, nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment again. The CI controller polls, so for the checks of `.agent/ci.json` either order works.
+   The gate has
    no concurrency group, so a skipped run of an ordinary comment never replaces a waiting gate run; two gate runs for one
    head dispatch twice, and the light group keeps the newer run.
 3. **Cancel on a new commit without a runner.** `ci-cancel-<file>.yml`, one per light workflow and per heavy suite
@@ -151,7 +151,7 @@ open pull request by head repository, branch and SHA) and change only their two 
 
 - No pull request takes a runner or a platform VM before its Review 1 comment, apart from skipped jobs and the
   release pull requests.
-- A session sets the label `ci` on its draft before it posts the Review 1 comment; posting it starts the light checks.
+- On a draft, set the label `ci` first, then post the Review 1 comment. If the label comes after the comment, nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment again. The CI controller polls, so for the checks of `.agent/ci.json` either order works. Posting the comment starts the light checks.
   A head pushed after Review 1 needs a new Review 1 comment before anything runs again.
 - The guard learns of an ordinary pull request's pushes, edits and Ready only from review comments, its completed light
   runs and its schedule (twice an hour), no longer from every pull request event.

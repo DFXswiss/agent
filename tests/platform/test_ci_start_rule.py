@@ -456,7 +456,8 @@ def _step_breaches(where: str, step: dict[str, Any], *, kind: str, name: str, au
         "github.event_name == 'workflow_dispatch'",
         "github.event_name != 'push'" if automatic == {"push"} else "-",
     )
-    if STARTS.search(run) and not manual_only:
+    # the gate's dispatch is its purpose, pinned by `_gate_breaches`; every other automatic job starts no run
+    if STARTS.search(run) and not manual_only and kind != "gate":
         found.append(f"{where}: a step starts another workflow run")
     if "/.github/workflows/" in uses and not _light_workflow(uses):
         found.append(f"{where}: a step uses the workflow {uses}")
@@ -1216,6 +1217,10 @@ import json, os, sys
 state = json.load(open(os.environ["FAKE_STATE"]))
 args = sys.argv[1:]
 if args[:2] == ["workflow", "run"]:
+    refusal = state.get("refuse")
+    if refusal and (refusal.get("inputs_only") is False or "-f" in args):
+        sys.stderr.write(refusal["message"] + "\n")
+        sys.exit(1)
     with open(os.environ["FAKE_LOG"], "a") as log:
         log.write(json.dumps(args) + "\n")
     sys.exit(0)
@@ -1284,9 +1289,14 @@ def run_gate(
     pull: dict[str, Any] | None = None,
     files: list[str] | None = None,
     comment_id: str = "0",
+    refuse: dict[str, Any] | None = None,
+    ok: bool = True,
+    output: list[str] | None = None,
 ) -> list[list[str]]:
     """The gate's step as GitHub runs it (`python3 -I <file>`), its `gh` a fake that serves the pull request, the
-    comments and the files and records each `gh workflow run`."""
+    comments and the files and records each `gh workflow run` it accepts; `refuse` makes it refuse a dispatch (with
+    inputs only, unless `inputs_only` is False) with `message`; `ok` is whether the gate must succeed, `output`
+    collects its stdout and stderr."""
     script = load(WORKFLOWS / GATE_FILE)["jobs"][GATE_JOB]["steps"][0]
     assert script["shell"] == "python3 -I {0}"
     (tmp_path / "gate.py").write_text(script["run"], encoding="utf-8")
@@ -1295,7 +1305,12 @@ def run_gate(
     gh = bin_dir / "gh"
     gh.write_text(f"#!{sys.executable}\n{FAKE_GH}", encoding="utf-8")
     gh.chmod(0o755)
-    state = {"pull": pull or _pull(), "comments": comments, "files": files or ["src/agent_runner/ci/controller.py"]}
+    state = {
+        "pull": pull or _pull(),
+        "comments": comments,
+        "files": files or ["src/agent_runner/ci/controller.py"],
+        "refuse": refuse,
+    }
     (tmp_path / "state.json").write_text(json.dumps(state), encoding="utf-8")
     log = tmp_path / "log"
     env = {
@@ -1309,12 +1324,43 @@ def run_gate(
     done = subprocess.run(
         [sys.executable, "-I", str(tmp_path / "gate.py")], env=env, capture_output=True, text=True, check=False
     )
-    assert done.returncode == 0, done.stderr
+    assert (done.returncode == 0) is ok, done.stderr
+    if output is not None:
+        output.append(done.stdout + done.stderr)
     return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
 
 def _dispatched(calls: list[list[str]]) -> list[str]:
     return sorted(call[2] for call in calls)
+
+
+OLD_BRANCH = 'HTTP 422: Unexpected inputs provided: ["head", "pr"] (https://api.github.com/repos/x/y/dispatches)'
+"""GitHub's answer to a dispatch with inputs that the branch's copy of the workflow does not declare."""
+
+
+def test_a_branch_from_before_the_rule_is_dispatched_again_without_inputs(tmp_path: Path) -> None:
+    """D2: the old light workflow of an older branch declares no inputs; the gate dispatches it once more without
+    `pr` and `head` and logs a notice."""
+    output: list[str] = []
+    calls = run_gate(tmp_path, comments=[review_comment()], refuse={"message": OLD_BRANCH}, output=output)
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
+    for call in calls:
+        assert call[3:] == ["--repo", "DFXswiss/agent", "--ref", "feature"]
+    assert output[0].count("::notice title=ci after review 1::") == len(LIGHT_FILES)
+
+
+@pytest.mark.parametrize(
+    "refuse",
+    [
+        {"message": "HTTP 422: Workflow does not have 'workflow_dispatch' trigger"},
+        {"message": "HTTP 500: Unexpected inputs provided"},
+        {"message": "HTTP 403: Resource not accessible by integration"},
+        {"message": OLD_BRANCH, "inputs_only": False},
+    ],
+    ids=["other-422", "unexpected-without-422", "forbidden", "refused-without-inputs-too"],
+)
+def test_any_other_dispatch_error_fails_the_gate_without_a_second_try(tmp_path: Path, refuse: dict[str, Any]) -> None:
+    assert run_gate(tmp_path, comments=[review_comment()], refuse=refuse, ok=False) == []
 
 
 def test_the_gate_dispatches_every_light_workflow_with_the_verified_head(tmp_path: Path) -> None:
@@ -1446,6 +1492,70 @@ def test_the_comment_of_the_event_must_itself_be_the_review_1_of_the_head(tmp_pa
     """A comment event checks the event's comment only: an older valid comment does not make any comment dispatch."""
     comments = [review_comment(), {"body": "<!-- A38-REVIEW:v1 --> First review", "author_association": "OWNER"}]
     assert run_gate(tmp_path, comments=comments, comment_id="1") == []
+
+
+# --- the documented rules (decisions D1 and D2 of 2026-12-10) ------------------------------------------------------
+
+ORDER_RULE = (
+    "On a draft, set the label `ci` first, then post the Review 1 comment. If the label comes after the comment, "
+    "nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) "
+    "or posts the Review 1 comment again. The CI controller polls, so for the checks of `.agent/ci.json` either "
+    "order works."
+)
+"""D1: the binding order on a draft. No `labeled` trigger (it would take a runner when the label comes before Review 1)
+and no schedule sweep (it would run all day) start the light checks when the label comes later."""
+FALLBACK_RULE = (
+    "A branch created before this rule carries the old light workflows, whose `workflow_dispatch` declares no "
+    'inputs: GitHub refuses the gate\'s dispatch with HTTP 422 "Unexpected inputs", and the gate dispatches once '
+    "more without inputs and logs a notice; any other error fails the gate."
+)
+"""D2: the gate's dispatch on a branch whose light workflows predate their inputs."""
+ORDER_DOCS = (
+    "docs/platform/adr/902-no-ci-before-review-1.md",
+    "CONTRIBUTING.md",
+    "docs/a38.md",
+    "docs/pull-request-lifecycle.md",
+    "images/harness/RULES.md",
+)
+FALLBACK_DOCS = ("docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md", "docs/a38.md")
+OLD_ORDER = ("Review 1 -> label `ci`", "set `ci` before posting Review 1", "by hand after setting it")
+"""The former order (the label after the comment, or a manual start as the plan) is gone outside ADR-889's history."""
+
+
+def _doc(relative: str) -> str:
+    return normal((ROOT / relative).read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("relative", ORDER_DOCS)
+def test_the_docs_state_the_order_of_the_label_and_the_review_1_comment(relative: str) -> None:
+    text = _doc(relative)
+    assert normal(ORDER_RULE) in text
+    assert not any(old in text for old in OLD_ORDER)
+
+
+@pytest.mark.parametrize("relative", FALLBACK_DOCS)
+def test_the_docs_state_the_dispatch_fallback_of_an_older_branch(relative: str) -> None:
+    assert normal(FALLBACK_RULE) in _doc(relative)
+
+
+def test_adr_889_marks_its_old_order_reversed() -> None:
+    text = _doc("docs/platform/adr/889-one-ci-start-rule.md")
+    assert "reversed by ADR-902: the label `ci` comes first, then the Review 1 comment" in text
+    assert "The flow was (ADR-902 reverses the order of the label and the comment)" in text
+
+
+def test_the_controller_runbook_takes_either_order() -> None:
+    text = _doc("docs/platform/runbooks/ci-controller.md")
+    assert "the label `ci` and the Review 1 comment may come in either order here" in text
+
+
+def test_the_gate_documents_the_order_and_has_no_label_trigger() -> None:
+    gate = load(WORKFLOWS / GATE_FILE)
+    assert "pull_request" not in triggers(gate)
+    assert "schedule" not in triggers(gate)
+    text = normal((WORKFLOWS / GATE_FILE).read_text(encoding="utf-8"))
+    assert "set the label `ci` first, THEN post the Review 1 comment" in text
+    assert "`gh workflow run ci-after-review-1.yml -f pr=<n>`" in text
 
 
 # --- .agent/ci.json ------------------------------------------------------------------------------------------------
