@@ -772,6 +772,8 @@ class Controller:
             try:
                 with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                     handle.write(text)
+                    handle.flush()
+                    os.fsync(handle.fileno())  # a power cut leaves the old ledger or the new one, never an empty one
                 os.replace(temporary, self.ledger)
             except OSError:
                 with contextlib.suppress(OSError):
