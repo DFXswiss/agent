@@ -493,9 +493,14 @@ def _gate_breaches(data: dict[Any, Any]) -> list[str]:
         'return answer.get("permission") in WRITERS',
         'return user.get("type") == "Bot" and user.get("login") in PLATFORM_APPS',
         "inputs = declared(repo, workflow, head)",
+        'if inputs is None or "head" not in inputs:',
+        'REMEDY = "take develop once, then Review 1 for the new head"',
     )
     if not all(pin in script for pin in pins):
         found.append(f"{name}: the dispatch head check changed")
+    # exactly one dispatch call, and no fallback without inputs (an old copy would run without head check, ADR-902)
+    if script.count('"workflow", "run"') != 1 or "Unexpected inputs" in script or "gh(*base" in script:
+        found.append(f"{name}: the gate dispatches without the input head")
     for light in sorted(LIGHT_FILES):
         if f'"{light}"' not in script:
             found.append(f"{name}: does not dispatch {light}")
@@ -1132,6 +1137,42 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         GATE_FILE,
         lambda d: _gate_script(d, '("head", head))', '("head", ""))'),
         "dispatch head check",
+    ),
+    # only a file that declares the input head is dispatched; no dispatch without inputs, no 422 fallback
+    (
+        "G2-dispatches-a-file-without-head",
+        GATE_FILE,
+        lambda d: _gate_script(d, 'if inputs is None or "head" not in inputs:', "if inputs is None:"),
+        "dispatch head check",
+    ),
+    (
+        "G2-remedy-dropped",
+        GATE_FILE,
+        lambda d: _gate_script(d, 'REMEDY = "take develop once, then Review 1 for the new head"', 'REMEDY = ""'),
+        "dispatch head check",
+    ),
+    (
+        "G2-second-dispatch-without-inputs",
+        GATE_FILE,
+        lambda d: _gate_script(
+            d,
+            "def notice(text):",
+            'def again(repo, workflow, branch):\n    gh("workflow", "run", workflow, "--repo", repo, "--ref", branch)'
+            "\n\n\ndef notice(text):",
+        ),
+        "dispatches without the input head",
+    ),
+    (
+        "G2-422-fallback",
+        GATE_FILE,
+        lambda d: _gate_script(d, "def notice(text):", '# "Unexpected inputs": try once more\ndef notice(text):'),
+        "dispatches without the input head",
+    ),
+    (
+        "G2-base-call-without-fields",
+        GATE_FILE,
+        lambda d: _gate_script(d, "def notice(text):", "def plain(base):\n    gh(*base)\n\n\ndef notice(text):"),
+        "dispatches without the input head",
     ),
     (
         "G1-no-review-check",
@@ -2232,22 +2273,23 @@ def test_the_committed_light_workflows_declare_pr_and_head(name: str) -> None:
     assert _gate_module()["dispatch_inputs"](text) == {"pr", "head"}
 
 
-def test_an_old_branch_is_dispatched_without_inputs_after_reading_its_file(tmp_path: Path) -> None:
-    """The head's copy declares no inputs: the gate dispatches it without `pr` and `head` with a notice, and never tries
-    the inputs there (a refusal of inputs would fail this run)."""
+SKIPPED = (
+    "declares no input head (a branch from before ADR-902, no workflow_dispatch or no file); skipped: "
+    "take develop once, then Review 1 for the new head"
+)
+"""The notice of a light workflow file the gate does not dispatch (ADR-902), with its remedy."""
+PR_ONLY = "on:\n  workflow_dispatch:\n    inputs:\n      pr:\n        required: true\n"
+
+
+def test_an_old_branch_is_skipped_with_the_remedy_after_reading_its_file(tmp_path: Path) -> None:
+    """The head's copy declares no inputs (a branch from before ADR-902): dispatched, it would run without head check
+    and in an old group no new commit cancels, so the gate dispatches nothing and names the remedy."""
     output: list[str] = []
     old = {name: OLD_PR_CHECK.replace("platform-pr-check", name.removesuffix(".yml")) for name in LIGHT_FILES}
-    calls = run_gate(
-        tmp_path,
-        comments=[review_comment()],
-        workflow_files=dict(old),
-        refuse={"message": "HTTP 500: inputs were sent"},
-        output=output,
-    )
-    assert _dispatched(calls) == sorted(LIGHT_FILES)
-    assert all(call[3:] == ["--repo", "DFXswiss/agent", "--ref", "feature"] for call in calls)
+    calls = run_gate(tmp_path, comments=[review_comment()], workflow_files=dict(old), output=output)
+    assert calls == []
     for name in LIGHT_FILES:
-        assert f"::notice title=ci after review 1::{name} at {HEAD} declares no inputs" in output[0]
+        assert f"::notice title=ci after review 1::{name} at {HEAD} {SKIPPED}" in output[0]
 
 
 def test_only_the_declared_inputs_are_sent(tmp_path: Path) -> None:
@@ -2259,41 +2301,34 @@ def test_only_the_declared_inputs_are_sent(tmp_path: Path) -> None:
     assert by_name["platform-static.yml"][-4:] == ["-f", "pr=7", "-f", f"head={HEAD}"]
 
 
-@pytest.mark.parametrize("text", [NO_DISPATCH, None], ids=["no-workflow-dispatch", "missing-file"])
-def test_a_workflow_without_dispatch_is_skipped_with_a_notice(tmp_path: Path, text: str | None) -> None:
+@pytest.mark.parametrize(
+    "text",
+    [NO_DISPATCH, None, PR_ONLY, OLD_PR_CHECK],
+    ids=["no-workflow-dispatch", "missing-file", "pr-only", "no-inputs"],
+)
+def test_a_workflow_without_the_input_head_is_skipped_with_the_remedy(tmp_path: Path, text: str | None) -> None:
     output: list[str] = []
     calls = run_gate(tmp_path, comments=[review_comment()], workflow_files={"platform-static.yml": text}, output=output)
     assert _dispatched(calls) == ["platform-pr-check.yml"]
-    assert "platform-static.yml at " in output[0]
-    assert "has no workflow_dispatch (or no file); skipped" in output[0]
+    assert f"::notice title=ci after review 1::platform-static.yml at {HEAD} {SKIPPED}" in output[0]
 
 
 def test_a_failed_read_of_a_workflow_file_fails_the_gate(tmp_path: Path) -> None:
     run_gate(tmp_path, comments=[review_comment()], workflow_files={"platform-pr-check.yml": "HTTP 500"}, ok=False)
 
 
-def test_a_branch_from_before_the_rule_is_dispatched_again_without_inputs(tmp_path: Path) -> None:
-    """D2: the old light workflow of an older branch declares no inputs; the gate dispatches it once more without
-    `pr` and `head` and logs a notice."""
-    output: list[str] = []
-    calls = run_gate(tmp_path, comments=[review_comment()], refuse={"message": OLD_BRANCH}, output=output)
-    assert _dispatched(calls) == sorted(LIGHT_FILES)
-    for call in calls:
-        assert call[3:] == ["--repo", "DFXswiss/agent", "--ref", "feature"]
-    assert output[0].count("::notice title=ci after review 1::") == len(LIGHT_FILES)
-
-
 @pytest.mark.parametrize(
     "refuse",
     [
+        {"message": OLD_BRANCH},
+        {"message": OLD_BRANCH, "inputs_only": False},
         {"message": "HTTP 422: Workflow does not have 'workflow_dispatch' trigger"},
         {"message": "HTTP 500: Unexpected inputs provided"},
         {"message": "HTTP 403: Resource not accessible by integration"},
-        {"message": OLD_BRANCH, "inputs_only": False},
     ],
-    ids=["other-422", "unexpected-without-422", "forbidden", "refused-without-inputs-too"],
+    ids=["unexpected-inputs-422", "refused-without-inputs-too", "other-422", "unexpected-without-422", "forbidden"],
 )
-def test_any_other_dispatch_error_fails_the_gate_without_a_second_try(tmp_path: Path, refuse: dict[str, Any]) -> None:
+def test_any_dispatch_error_fails_the_gate_without_a_second_try(tmp_path: Path, refuse: dict[str, Any]) -> None:
     assert run_gate(tmp_path, comments=[review_comment()], refuse=refuse, ok=False) == []
 
 
@@ -2815,13 +2850,16 @@ ORDER_RULE = (
 """D1: the binding order on a draft. No `labeled` trigger (it would take a runner when the label comes before Review 1)
 and no schedule sweep (it would run all day) start the light checks when the label comes later."""
 FALLBACK_RULE = (
-    "Before each dispatch the gate reads the light workflow's file at the head SHA: it dispatches with the inputs "
-    "`pr` and `head` only where that file declares them, else without inputs and with a notice (a branch created "
-    "before this rule carries the old light workflows), and it skips a file without `workflow_dispatch`, or a "
-    'missing one, with a notice instead of failing; should GitHub still answer HTTP 422 "Unexpected inputs", it '
-    "dispatches once more without inputs; any other error fails the gate."
+    "Before each dispatch the gate reads the light workflow's file at the head SHA and dispatches only a file that "
+    "declares the input `head`, with `head` and, where declared, `pr`: its first step then checks the head, and its "
+    "run lands in the new group a newer commit cancels. Any other file - one without inputs (a branch created "
+    "before this rule carries the old light workflows, which would run without head check in an old group no new "
+    'commit cancels), one without `workflow_dispatch`, or a missing one - is skipped with the notice "take develop '
+    'once, then Review 1 for the new head". There is no dispatch without inputs and no second try: any dispatch or '
+    "read error fails the gate."
 )
-"""D2: the gate's dispatch on a branch whose light workflows predate their inputs."""
+"""ADR-902: the gate dispatches only light workflow files that declare `head`; a branch whose light workflows predate
+their inputs gets nothing until it takes `develop`."""
 ORDER_DOCS = (
     "docs/platform/adr/902-no-ci-before-review-1.md",
     "CONTRIBUTING.md",
@@ -2829,7 +2867,12 @@ ORDER_DOCS = (
     "docs/pull-request-lifecycle.md",
     "images/harness/RULES.md",
 )
-FALLBACK_DOCS = ("docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md", "docs/a38.md")
+FALLBACK_DOCS = (
+    "docs/platform/adr/902-no-ci-before-review-1.md",
+    "CONTRIBUTING.md",
+    "docs/a38.md",
+    "docs/a38-guard.md",
+)
 OLD_ORDER = ("Review 1 -> label `ci`", "set `ci` before posting Review 1", "by hand after setting it")
 """The former order (the label after the comment, or a manual start as the plan) is gone outside ADR-889's history."""
 
@@ -2871,8 +2914,9 @@ OLD_BRANCH_RULE = (
     "runners, and no canceller runs on its pushes; on a draft without `ci` the required check `check` of "
     "`platform-pr-check` ends skipped there, which branch protection counts as passed though nothing ran. Remedy: "
     "merge `develop` into the branch, so its next head follows this rule; before any merge of such a branch, a green "
-    "`check` must have run on its head (the gate's dispatch, or `gh workflow run platform-pr-check.yml --ref "
-    "<branch>`), and a pull request whose required check on its head is only skipped is not merged."
+    "`check` must have run on its head (the gate's dispatch once the branch has taken `develop`, or `gh workflow "
+    "run platform-pr-check.yml --ref <branch>` by a person), and a pull request whose required check on its head "
+    "is only skipped is not merged."
 )
 COMMENT_RULE = (
     "The gate's job runs only for a Review 1 comment of an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`, whose "
@@ -3172,6 +3216,9 @@ OLD_TEXTS = (
     "a light check needs none",
     "(with write access)",
     "dfx-agent-ci[bot]",  # the platform App's former login: no account holds it, anyone could register it
+    "Unexpected inputs",  # the former 422 fallback: no second dispatch without inputs (ADR-902)
+    "dispatched without inputs",
+    "dispatches once more without inputs",
 )
 """Stale texts of the old behaviour: the three-value association list, a skip on a moved head, light checks that start
 without Review 1."""
