@@ -1,0 +1,13 @@
+{
+  "ceiling": 3,
+  "names": {
+    "agent_guest.orchestrator": {
+      "TRANSCRIPT_KEEP_MAX_S": "EC-04"
+    },
+    "agent_guest.transcribe": {
+      "CPU_MAX_PERCENT": "EC-02",
+      "TIMEOUT_SECONDS": "EC-02"
+    }
+  },
+  "settings": {}
+}

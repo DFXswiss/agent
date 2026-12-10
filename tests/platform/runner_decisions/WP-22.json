@@ -1,0 +1,17 @@
+{
+  "ceiling": 7,
+  "names": {
+    "agent_runner.model.retry": {
+      "BACKOFF_S": "MQ-37",
+      "LIMIT_ATTEMPTS": "AD-01",
+      "LIMIT_WAIT_S": "AD-01",
+      "MAX_ATTEMPTS": "MQ-37",
+      "backoff": "AD-01"
+    },
+    "agent_runner.model.revocation": {
+      "FRESH_S": "MQ-36",
+      "WAIT_S": "MQ-36"
+    }
+  },
+  "settings": {}
+}

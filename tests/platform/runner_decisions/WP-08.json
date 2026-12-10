@@ -1,0 +1,42 @@
+{
+  "ceiling": 24,
+  "names": {
+    "agent_runner.handover.runs": {
+      "REMOTE_SLACK_S": "EA-02"
+    },
+    "agent_runner.loki.window": {
+      "FUTURE_SECONDS": "EB-05",
+      "MAX_AGE_DAYS": "EB-05",
+      "MAX_SPAN_SECONDS": "EB-05"
+    },
+    "agent_runner.operations.cli": {
+      "MAX_WAIT_S": "SE-51",
+      "POLL_S": "SE-51",
+      "WAIT_S": "SE-51"
+    },
+    "agent_runner.operations.dedupe": {
+      "WINDOWS": "SE-50"
+    },
+    "agent_runner.operations.drain": {
+      "MAX_DRAIN_S": "SE-51"
+    },
+    "agent_runner.operations.pipeline": {
+      "ACCEPTED_EXPIRY_S": "SE-45",
+      "ACCESS_RECHECK_S": "SE-43",
+      "EXPIRY_S": "SE-45",
+      "HOLD_MAX": "SE-43",
+      "HOLD_S": "SE-43",
+      "KEY_WAIT_S": "SE-45",
+      "Pipeline._quota_wait": "SE-44",
+      "QUOTA_HOLD_S": "SE-44",
+      "QUOTA_MARGIN_S": "SE-44",
+      "QUOTA_MIN_WAIT_S": "SE-44",
+      "REMOTE_PULL_S": "EA-02",
+      "RETRY_AFTER_MAX_S": "SE-46",
+      "RETRY_DELAYS": "SE-46",
+      "UNAVAILABLE_RECHECK_S": "SE-44",
+      "WAITING_EVERY_S": "SE-43"
+    }
+  },
+  "settings": {}
+}
