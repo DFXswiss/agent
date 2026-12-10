@@ -56,6 +56,26 @@ CONTROL_PINS = {
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
+WF = ".github/workflows/"
+CONTROL_FILE_PINS = {
+    f"{WF}ci-after-review-1.yml": "4531c65fdc6b87328feabc39de2aca6ce85ec96daced51d04192d8aeb9af550b",
+    f"{WF}ci-cancel-platform-pr-check.yml": "b703759721ee17f03e49b6708926f7e459c77b2a0582a0c54c236bede39915ea",
+    f"{WF}ci-cancel-platform-runner.yml": "203c6d65136d3a98c9bf05221c204e768358e43eb0964e7b83130b192df3803b",
+    f"{WF}ci-cancel-platform-static.yml": "8d19cb7ca4cfd0b3553b610e421046afa283e29b78a3374890aa816df8049e53",
+    f"{WF}ci-cancel-platform-web.yml": "0d267634f970a358150248f0f81b58bc8b17ca6001a923997ebc820de2522c15",
+    f"{WF}ci-cancel-platform-web-e2e.yml": "4a64e63c8a6064f3299dc0cb8f81e5e68f6d545bc354faf9c5358f02bac2f750",
+    f"{WF}ci-cancel-test.yml": "bc8221495431f61385d17e8fdd95dece4cd8881a77a5a382937a469f1feb0935",
+    f"{WF}a38-guard.yml": "7173835ab894d628efd9b422dffb810063d87f8018acdbd236ac77ecc87fa7e1",
+    f"{WF}a38-pr-event.yml": "55d4450976d989b66decf3407d710b1de4a6bf17533218909cf106eb2e97927e",
+    f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
+    "examples/a38-guard.yml": "ae687b0e268e119e363eb9fcf75730f92949f09e6328ecaa76bd55112dae1d40",
+    "examples/a38-pr-event.yml": "77e32bca9d3204acd8b918aa88cbb0a89f51066a9beda3f4043e890b77269e82",
+}
+"""Extends `CONTROL_PINS`: the stable control workflow files of this rule, each pinned whole by the SHA-256 of its
+normalised text (`normalised_file`: line endings LF, exactly one final newline; nothing else, since indentation and
+whitespace inside a block scalar change what runs). Any change of such a file - a comment included - fails until the
+pin here is updated, so every change shows as a visible pin update in the pull request. The light workflows
+`platform-static` and `platform-pr-check` are not pinned whole; their structural checks stay."""
 RUNNERS = frozenset({"ubuntu-latest"})
 """The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
 GATE_SCRIPT_SHA256 = "0c1df33dc68c6038319e5cb2299fa4b2ddfb0269608e4975c84355720cd16291"
@@ -803,6 +823,89 @@ def committed() -> dict[str, dict[Any, Any]]:
 
 def test_the_committed_workflows_keep_the_rule() -> None:
     assert violations(committed()) == []
+
+
+def normalised_file(text: str) -> str:
+    """A pinned file's text as it is hashed: line endings LF and exactly one final newline."""
+    return text.replace("\r\n", "\n").rstrip("\n") + "\n"
+
+
+def file_pin_breaches(texts: dict[str, str | None]) -> list[str]:
+    """Every pinned control file (`CONTROL_FILE_PINS`) that is missing or whose normalised text changed."""
+    found: list[str] = []
+    for path, want in sorted(CONTROL_FILE_PINS.items()):
+        text = texts.get(path)
+        if text is None:
+            found.append(f"{path}: the pinned control file is missing")
+            continue
+        got = hashlib.sha256(normalised_file(text).encode("utf-8")).hexdigest()
+        if got != want:
+            found.append(f"{path}: the pinned control file changed (its pin is now {got}); update CONTROL_FILE_PINS")
+    return found
+
+
+def committed_texts() -> dict[str, str | None]:
+    return {path: (ROOT / path).read_text(encoding="utf-8") for path in CONTROL_FILE_PINS}
+
+
+def test_the_stable_control_files_are_pinned_whole() -> None:
+    assert file_pin_breaches(committed_texts()) == []
+
+
+def test_the_light_workflows_are_not_pinned_whole() -> None:
+    assert not {f".github/workflows/{name}" for name in LIGHT_FILES} & set(CONTROL_FILE_PINS)
+
+
+FILE_PIN_RULE = (
+    "The stable control workflow files - the gate, the six cancellers, the guard, `a38 pr event`, `release source "
+    "branch` and the two consumer examples - are pinned whole by the SHA-256 of their normalised text "
+    "(`CONTROL_FILE_PINS`), so every change of them shows as a visible pin update; the light workflows keep their "
+    "structural checks."
+)
+
+
+def test_the_adr_states_the_file_pins() -> None:
+    assert normal(FILE_PIN_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+
+
+def test_exactly_the_stable_control_files_are_pinned_whole() -> None:
+    """The gate, the six cancellers, the guard, `a38 pr event`, `release source branch` and the two consumer
+    examples: none may drop out of the pins."""
+    required = (
+        {f"{WF}{GATE_FILE}"}
+        | {f"{WF}{CANCEL_PREFIX}{target}" for target in CANCEL_TARGETS}
+        | {f"{WF}a38-guard.yml", f"{WF}a38-pr-event.yml", f"{WF}platform-release-source.yml"}
+        | {"examples/a38-guard.yml", "examples/a38-pr-event.yml"}
+    )
+    assert set(CONTROL_FILE_PINS) == required
+
+
+FILE_EDITS = (
+    ("comment-appended", lambda text: text + "# changed\n"),
+    ("last-line-dropped", lambda text: text.rstrip("\n").rsplit("\n", 1)[0] + "\n"),
+    ("one-space-added", lambda text: text.replace(": ", ":  ", 1)),
+    ("crlf-only", lambda text: text.replace("\n", "\r\n")),
+)
+"""Edits of a pinned file; all but the line-ending change are breaches (`normalised_file` keeps LF and CRLF equal)."""
+
+
+@pytest.mark.parametrize("path", sorted(CONTROL_FILE_PINS))
+@pytest.mark.parametrize(("label", "edit"), FILE_EDITS)
+def test_a_change_of_a_pinned_control_file_is_a_breach(path: str, label: str, edit: Any) -> None:
+    texts = committed_texts()
+    texts[path] = edit(texts[path])
+    found = file_pin_breaches(texts)
+    if label == "crlf-only":
+        assert found == []
+    else:
+        assert found, label
+        assert all(line.startswith(f"{path}: the pinned control file changed") for line in found), found
+
+
+def test_a_missing_pinned_control_file_is_a_breach() -> None:
+    texts = committed_texts()
+    texts[".github/workflows/a38-pr-event.yml"] = None
+    assert file_pin_breaches(texts) == [".github/workflows/a38-pr-event.yml: the pinned control file is missing"]
 
 
 EXAMPLES = ROOT / "examples"

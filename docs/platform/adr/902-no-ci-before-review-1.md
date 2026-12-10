@@ -149,7 +149,7 @@ it pins the gate's condition, triggers and permissions and its whole step (the s
 inputs, the cancellers' groups (equal to their targets'), their skipped jobs and names, the guard's condition and the
 control workflows' triggers and jobs, and runs the gate's script with a fake `gh` (valid comment, older head, defects,
 author association, second review, draft with and without `ci`, fork, closed, paths, manual run). Every rule has a
-mutation of the committed workflows that it catches (`BREACHES`).
+mutation of the committed workflows that it catches (`BREACHES`). The stable control workflow files - the gate, the six cancellers, the guard, `a38 pr event`, `release source branch` and the two consumer examples - are pinned whole by the SHA-256 of their normalised text (`CONTROL_FILE_PINS`), so every change of them shows as a visible pin update; the light workflows keep their structural checks.
 
 ### 2. The platform CI controller
 
