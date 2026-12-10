@@ -93,15 +93,17 @@ def test_the_migration_gives_the_old_orchestrator_snapshots_the_read_only_lookup
         plain = _task(writer, None)
         browser_task = _task(writer, browsing)
         acting = _task(writer, with_input)
+        looking = _task(writer, AFTER)  # an orchestrator that already looks up pages never gets the right
         tasks = {hosted: AFTER, narrow: {**AFTER, "reads": "workgroup"}, partial: other_types}
         tasks.update({renamed: assigned, review: REVIEW, plain: None})
-        tasks.update({browser_task: browsing_after, acting: with_input})
+        tasks.update({browser_task: browsing_after, acting: with_input, looking: AFTER})
         sessions = {
             _session(writer, hosted, BEFORE): AFTER,
             _session(writer, partial, other_types): other_types,
             _session(writer, review, REVIEW): REVIEW,
             _session(writer, plain, None): None,
             _session(writer, browser_task, browsing): browsing_after,
+            _session(writer, looking, AFTER): AFTER,
         }
     assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
