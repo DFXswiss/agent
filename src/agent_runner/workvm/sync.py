@@ -76,6 +76,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any, BinaryIO
 
+from agent_runner import sealfile
 from agent_runner.errors import RunnerError
 from agent_runner.github import gitobj, tarsafe
 
@@ -332,7 +333,7 @@ def _scan_export(path: Path | str) -> tuple[Export, dict[str, int]]:
     skipped: list[dict[str, str]] = []
     omitted: frozenset[str] = frozenset()
     offsets: dict[str, int] = {}
-    with open(path, "rb") as source:
+    with sealfile.open_read(path) as source:
         for member in _members(source, MAX_ENTRIES + 1):
             if member.kind != "file" or member.reader is None:
                 raise _invalid("archive_invalid")
@@ -361,7 +362,7 @@ def read_files(tar_path: Path | str, paths: Sequence[str], limit: int) -> dict[s
     `workvm.resources`, ADR-390); a path the export does not hold (missing, omitted, a directory) is left out."""
     export, offsets = _scan_export(tar_path)
     found: dict[str, bytes] = {}
-    with open(tar_path, "rb") as source:
+    with sealfile.open_read(tar_path) as source:
         for path in paths:
             if path in offsets:
                 source.seek(offsets[path])
@@ -503,8 +504,9 @@ def write_push_tar(
         directories.add(prefix)
     size = 0
     with (
-        open(export_tar_path, "rb") as source,
-        tarfile.open(out_path, mode="w", format=tarfile.PAX_FORMAT) as archive,
+        sealfile.open_read(export_tar_path) as source,
+        sealfile.open_write(out_path) as out,
+        tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as archive,
     ):
         archive.addfile(
             _info(DELETIONS, file=True, size=len(deletions), mode=PUSH_FILE_MODE, mtime=mtime), io.BytesIO(deletions)
@@ -579,7 +581,7 @@ def _scan_pack(path: Path | str) -> _Pack:
     pack = _Pack()
     listed: set[str] | None = None
     listed_excluded: set[str] = set()
-    with open(path, "rb") as source:
+    with sealfile.open_read(path) as source:
         for member in _members(source, MAX_ENTRIES + 1):
             if listed is None:
                 data = _json_member(member, PACK_MANIFEST)
@@ -709,9 +711,10 @@ def merge_from_vm(
     mtime = int(now())
     order = sorted([*directories, *kept, *pack.files], key=_segments)
     with (
-        open(workspace_tar_path, "rb") as workspace_source,
-        open(vm_tar_path, "rb") as vm_source,
-        tarfile.open(out_path, mode="w", format=tarfile.PAX_FORMAT) as archive,
+        sealfile.open_read(workspace_tar_path) as workspace_source,
+        sealfile.open_read(vm_tar_path) as vm_source,
+        sealfile.open_write(out_path) as out,
+        tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as archive,
     ):
         for item in order:
             if item in pack.files:

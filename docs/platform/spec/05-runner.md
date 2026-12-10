@@ -173,7 +173,7 @@ CPU and disk.
 | `MAC_MDM_COMMAND` / `MAC_OPERATORS` | empty / empty | ADR-325 §6a/§6b: the operator's MDM connector (absolute path of a file; verbs and answers in 17-dedicated-mac.md §6), without one every MDM erase fails and a box cabled for DFU is restored instead; the user IDs (comma-separated UUIDs) that may ask this device for a DFU restore (`mac.restore`) |
 | `LOG_MAX_MIB` | 256 | KOR-43: the kept output of one test run or long work VM job, its last part (1–1000000; 13-work-vm.md §12.3) |
 | `WORKVM_IDLE_SECONDS` / `WORKVM_KEEP_STOPPED_SECONDS` | 600 / 86400 | work VMs (ADR-059 addendum 4, §3.7): an idle work VM is stopped and gives its slot back (60–604800); a stopped one keeps its disk that long (600–2592000); the other `WORKVM_*` settings: 13-work-vm.md |
-| `CONTEXT_INTERVAL_SECONDS` / `CONTEXT_CACHE_MIB` / `CONTEXT_WORKSPACE_MIB` / `CONTEXT_TRANSCRIPT_MIB` | 600 / 20480 / 4096 / 4096 | context checkpoints (§6.6, KOR-33): interval while working (30–86400), local encrypted cache cap (every object; the newest of each task is always kept), workspace above the limit is left out, transcript above the limit cannot be checkpointed |
+| `CONTEXT_INTERVAL_SECONDS` / `CONTEXT_CACHE_MIB` / `CONTEXT_WORKSPACE_MIB` / `CONTEXT_TRANSCRIPT_MIB` | 600 / 20480 / 4096 / 4096 | context checkpoints (§6.6, KOR-33): interval while working (30–86400), local encrypted cache cap (every object; the newest of each open task is always kept, a closed task's go with its wipe, §6.8, ADR-776), workspace above the limit is left out, transcript above the limit cannot be checkpointed |
 | `CONTEXT_WAIT_SECONDS` | 180 | how long a restore waits for the final checkpoint of the session it continues and retries transient hub failures (0–3600, §6.6) |
 | `OPERATOR_GITHUB_TOKEN_FILE` / `OPERATOR_GITHUB_USERS` / `OPERATOR_GITHUB_ORG` | empty / empty / empty | the operator's GitHub token (absolute path), the approved user IDs (comma-separated UUIDs) and the organization that owns the operator's account (an org UUID, KOR-47, ADR-078 §7); the file needs the users or the organization, each of them needs the file; platform devices only, refused on org devices (`config_invalid`); the file is checked at each read (§11.4, KOR-27, ADR-053) |
 | `GITHUB_CLIENT_ID` | required for the device flow | public client ID of the GitHub App; users approved for the operator's GitHub account (§11.4) connect without it |
@@ -188,6 +188,7 @@ CPU and disk.
 | `CLAUDE_OAUTH_CLIENT_ID` | `9d1c250a-e61b-44d9-88ed-5944d1962f5e` | client ID of that renewal (the pinned Claude Code's) |
 | `LOGIN_AUTOMATION` | `on` for platform devices (platform install profile), `off` for org devices | `on` enables §11.3 (needs the `login` extra; the platform install profile includes it) |
 | `GUEST_OPERATOR_ROOT` | `on` for platform devices (platform install profile), `off` for org devices and before enrollment | ADR-465 section 6 and its addendum: `on` gives the Lima default user - the runner account - root in every guest VM of the device; `off` keeps the restricted rule of §3.1. Handed to every start of a guest VM as the Lima parameter `AGENT_GUEST_OPERATOR_ROOT` (§3.2); the guest writes the root rule only for exactly `on` (anything else, or no parameter, is restricted). `service install --profile platform|org` writes `on`/`off`; an explicit value wins, which is how an organisation's device admin switches it on (`runbooks/runner-installation.md` §3a). Not `TEST_MODE`; session users get no sudo either way |
+| `APPROVAL_GATE` | `off` | `on` runs the approval gate of ADR-871 (daemon task `github_approval_gate`) on this device; set it only on the one central executor of an environment; refused (`config_invalid`) on an organization's device |
 | `LOGIN_SANDBOX` | `vm` | where §11.3 drives its browser (ADR-100 §3): `vm` – a login VM per login (the work VMs, scope `login`); `process` – a Chromium process of the device per login (devices without work VMs, the hermetic end-to-end topology) |
 | `GOLDEN_TEMPLATE` | `images/golden.yaml` of the checkout | the build also reads `images/`, `src/agent_guest/` and `contracts/` next to the template; missing → `golden_source_missing` (KOR-03) |
 | `TEST_MODE` | `0` | allows loopback HTTP and double upstreams; MUST be `0` in production (doctor warns) |
@@ -1741,7 +1742,8 @@ null only for such a session resolved before the label was stored. Deltas of dif
   `suspended`); one in `agent_starting` or `prompt_delivering` fails `device_shutdown` like an interrupted start –
   after the VM reconciliation at the start and in every reconcile. The next prompt of a suspended one, or one that
   already waits, resumes it like any suspended session (its VM is started again, `--resume`).
-- Task closed → all sessions `stopping` → `stopped`.
+- Task closed → all sessions `stopping` → `stopped`; then the device removes what the task left on it (§6.8,
+  ADR-776).
 - What of an ended session stays on the guest (ADR-539, since the full disks of 2026-12-03): the directories, harness
   file and user of a `stopped` or `failed` session are removed by control (`agent_guest.sessions.cleanup`, every
   minute) once the host holds its final state - for a main session a context export that began after its end and was
@@ -1755,7 +1757,8 @@ null only for such a session resolved before the label was stored. Deltas of dif
   oldest end first, measured again after each removal and only until 30 % are free again. A session whose final state
   the host does not hold - the runner's final checkpoint is still due, or the main orchestrator's session, which has
   none (§17.6) - is never removed for disk pressure, nor is one that runs or is `suspended` (its resume on the same VM
-  uses its directories). 7 days after its end every ended session goes, as before. An end the meta file cannot take
+  uses its directories). 7 days after its end every ended session goes, as before; the session of a closed task goes
+  at once when the runner wipes the task (control action `purge`, §6.8). An end the meta file cannot take
   (a full disk) is kept in memory, and an ended session without a known end counts as ended when the cleanup first
   sees it (written to the meta file once the disk takes it), so no ended session is left forever. Nothing else reads an ended session's directories: a later
   session of the task continues from the checkpoint (§6.6), never from the old sandbox, and a new request for an ended
@@ -2029,6 +2032,84 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   with the child's `session_transition` (03-api.md §6.1) whenever a job starts or ends in one of its work VMs.
 - **Test runs and CI checks of a short device** run on a device with room (13-work-vm.md §12.2a, 16-ci-runners.md
   §18.1 step 5).
+
+### 6.8 Wipe of a closed task (ADR-776)
+
+- The reconcile step `task_wipe` (order 90, `agent_runner.taskwipe`) records every task the desired state names closed
+  (`task_closed: true`) in `runner.task_wipe` and drops the record of a task listed open again. As the desired state
+  lists only sessions that have not ended, in workgroups the device serves, the step also asks the hub at most every
+  10 minutes about up to 20 tasks it holds rows of without a listed session (`taskwipe.wipe.HELD`: sessions,
+  checkpoints and logs, and the kept chat, task whiteboard, title and agent name - `read_event`, `profile_event` kinds
+  `task.meta`, `task.agent_name` - of a task that never ran on the device, and every task it holds a key of,
+  `taskkeys.TaskKeys.tasks`; `GET /v1/device/tasks/{task}`,
+  `taskwipe.hubstate`), in turn by task ID, so an open task is asked again only after every other candidate: `closed`
+  and `404` (the device no longer serves the task's workgroup, or the task does not exist) record the task; `open` and
+  an unreachable hub change nothing.
+- It waits (`state` `waiting`, `reason` the precondition) while the desired state lists a session of the task
+  (`listed`) and while a session of it has not ended, one of its work, browser or test VMs or a workgroup VM made for
+  it is live, a dedicated Mac of it is not released or not followed by an erase its source confirmed
+  (`mac_erase.confirmed_at`), one of its operations runs, a checkpoint of it is due or not uploaded, the hub does not
+  hold its newest checkpoint (a checkpoint or log the hub refused is the only copy and holds the wipe), usage of its
+  sessions is not in the outbox, the outbox still holds an item of the task (`outbox`: by its `task_tag`, also an
+  acknowledged one until the retention prunes it and one held for a newer key epoch), or a pull-request link or
+  involvement of it is not registered (`taskwipe.wipe.GATES`).
+  The existing paths end each of them (the step `workvm` deletes the task's VMs at once, §6.3, the Macs are released,
+  the final checkpoint is taken and uploaded, §6.6).
+- Then, in this order: the guest of each workgroup VM a session of the task ran on removes the ended session at once,
+  with its rows in the guest's journal database (control action `purge`, 03-api.md §7.1); a session on a stopped VM,
+  on an older guest, whose guest answers `503` (journal records not acknowledged yet) or whose guest does not answer
+  within the control timeout is `guest_left`, and the wipe
+  waits (`guest`) until it is purged or its VM deleted; every entry directly below `<home>/tmp/` and
+  `<home>/contexts/` whose name holds an ID of the task (its operations' scratch, its checkpoints and logs) is removed,
+  never through a link, in the bulk-file pool, and so are the kept GitHub archives (`<home>/github-archives`) and the
+  blobs of the blob store (`<contexts>/blobs`) only this task used (`runner.github_archive_use`,
+  `runner.context_blob_use`; the blobs under the store's exclusive lock, a checkpoint or restore holding it holds the
+  wipe: `blobs`); in one transaction every row of every table of the schema `runner` but
+  `outbox_held` (held items still have to reach the hub) whose owner column (`taskwipe.wipe.OWNER_COLUMNS`: its own
+  `id`, its task, session, operation, checkpoint or event) holds one of the task's IDs is deleted - a mere reference
+  such as a notice's `ref` never makes a row the task's -, after a mark of each workgroup scope the task's kept read
+  events (prompts, outputs, task whiteboard) and its `task.meta`/`task.agent_name` lay in (`runner.read_refetch`, by
+  a digest of the task ID: a later read of the task by any session asks the hub for that range again, verifies it
+  like the inbox and keeps it only in memory, `queries.refetch`; the title and agent name are asked for by the
+  position the mark keeps, one request each, also for the title of a session start's harness context, and only
+  while the device keeps no such event of the task since (`sessions.profiles.kept`); a range the hub still has more of after 1000 pages refuses the read
+  `unavailable`; only the events up to the mark are deleted, a later one stays for a later round; a digest of each prompt of the task the device withdrew,
+  `runner.read_refetch_withdrawn`, keeps it out of the refetched chat) and after what the workgroup's merge gate reads
+  of the task is kept (`runner.merge_gate_fact`, `reviews.gate_facts.keep`: per succeeded `review.verdict` the
+  repository, number, head, outcome and profile, per commit its SHA, each with the session as a tag - SHA-256 of a
+  fixed prefix and the session ID -, no content and no ID of the task; only `github.merge` reads them, ADR-094 §5), the
+  record of `task_wipe` with it, and the outbox item
+  `audit` `runner.task_wiped` with result `ok` and the counts (`rows`, `entries`, `bytes`, `guest`, `guest_left`,
+  `attempts`) is written.
+- The record keeps how the task was learned (`learned`): the audits of a `gone` task name it only as their target, the
+  hub would refuse its ID. A task learned `closed` that the desired state no longer names (the device may have left its
+  workgroup meanwhile) is asked about once more (`GET /v1/device/tasks/{task}`) where an attempt writes an audit -
+  before its deleting transaction, once every precondition and the guests let it through, and before a failure with a
+  new reason - and recorded `gone` on that answer; an attempt that waits asks nothing, so these questions follow the
+  retry back-off below, at most one per attempt.
+- A failed attempt is recorded `failed` with a closed code and retried after 30 s, doubling, at most hourly, until one
+  succeeds; a precondition still holding a day after the close is a failure `held_<precondition>`. Each failure logs
+  `runner.alert task_wipe_failed task_id=… attempts=… reason=…` and counts in
+  `agent_runner_device_task_wipe_failures_total` (rule `agent-runner-task-wipe-failed`, 08-monitoring.md §5); the
+  first failure and each new reason are also the audit `runner.task_wiped` with result `failed`.
+- What stays: the encrypted history on the hub, the outbox and held items of other tasks and of none until the
+  retention prunes them once pushed, the GitHub archives and blobs another task also used, the daemon log (IDs and codes), the rows of open tasks
+  that refer to the closed one, the merge gate's references with session tags (`runner.merge_gate_fact`: a rejection
+  by a closed reviewing task still blocks its head, a session that wrote the pull request is still kept apart from its
+  verdicts), and the deleted rows as dead row versions in PostgreSQL's data files and WAL until the
+  space is reused (normal autovacuum; ADR-776 §4).
+- Operation results never reach the store in plaintext (ADR-776 §2a): `operations.records` seals each result and
+  answer with the key of its task (`agent_runner.taskkeys`, `<home>/keys/tasks/<task>.key`, outside the store) into
+  `result_ct`/`answer_ct`, keeps in `result` only the reference keys of its type and in `answer` `{operation_id,
+  status}`; a test run's row keeps no output. The local event copies of a task are sealed with that key as well
+  (`agent_runner.taskseal`): the outbox keeps an event draft's body and the push's sealed event only under it (the
+  header stays in the clear, `task_tag` names the task by a digest), and the kept `operation.result` events
+  (`operation_result`) and chat (`read_event`) keep only their header next to the sealed event. The wipe waits until
+  no outbox item of the task is left - acknowledged by the hub and pruned by the retention, at most an hour later, or
+  held for a newer key epoch (gate `outbox`; a restored hub may ask for an acknowledged item again) - and, under the
+  task's advisory lock the inbox also takes to keep an event of the task (`taskseal.lock`), destroys the key in its deleting transaction, so
+  every copy PostgreSQL keeps - dead row versions, WAL, the clone of an update - opens no more, neither with the
+  storage key nor with a workgroup key.
 
 ## 7. Terminal recording (ADR-016)
 
@@ -2906,9 +2987,9 @@ counts once the keeper's merge of the current base tip into the head confirms it
 fork, whose head commit the repository holds (`refs/pull/<n>/head`); until then, and for `mergeable` null with the
 `mergeable_state` `dirty` of an earlier computation, the link is `checking` and nothing is told (c92f3ca0). The keeper's
 watch of a pull request from a fork decides the same way, and the notice of a fork's conflict names the files and the
-steps the rules allow - the pull request moved into the repository under a new branch name, then a signed merge
-commit -, never a rebase. Once the task moved it (a succeeded `github.create_branch` of the task in the repository at
-the fork's head commit, `keeper.moved`), the old pull request's conflict is `checking` and told no more. A new conflict - a base tip without a keeper
+steps the rules allow - a signed merge commit on the fork's branch -, never a rebase. A pull request a task moved
+into the repository before (a succeeded `github.create_branch` of the task in the repository at the fork's head
+commit, `keeper.moved`) is `checking` and told no more. A new conflict - a base tip without a keeper
 row, a new head whose conflicting files differ or are not named (not computed here), or a conflict that
 comes back after the pull request was read `clean` - gets a `conflict` row with the files of the keeper's merge. An idle
 or suspended session is told by the keeper in the same tick (the assigned links are its candidates too); a session in a
@@ -3164,7 +3245,7 @@ Pipeline for every `request_operation`:
 | `github.create_branch` | `GET /repos/{r}/git/ref/heads/{from}` (or commit sha) → `POST /repos/{r}/git/refs`; through the fork (HOT-33, below): `POST /repos/{r}/forks` when there is none yet → `POST /repos/{fork}/merge-upstream {branch: from}` (a `from` that names a branch) → `POST /repos/{fork}/git/refs`; with a company account's GitHub App the token asks for `workflows: write` only when the new ref brings a change below `.github/workflows/` against the default branch (`push.app_widens_new_ref`, ADR-681 §2) |
 | `github.commit` | uses the snapshot taken in step 3 (no second export) → parent = head of `branch` at GitHub at check time, or the checkout commit if the branch does not exist → compare with the parent tree (`GET /repos/{r}/git/trees/{parent_tree}?recursive=1`; blob and tree IDs computed locally in git object format, SHA-1 or - for a SHA-256 repository, the format of the parent's 64-digit ID - SHA-256) → each file's mode from the snapshot (HOT-62: the workspace's `100644`/`100755` for new files, and for existing ones while the directory holds git's modes, `checkout.modes_kept`; a mode-only change is a change) → dedupe fields include the local tree SHA → after acceptance UTF-8 texts without NUL inline as `content` (up to 2 MiB, ADR-798), `POST /git/blobs` for every other changed file → `POST /git/trees` with `base_tree` (+ deletions) → verify returned tree SHA = local (with inline texts: on a difference or a non-retryable refusal the texts as blobs, each content once, and the tree again; then `tree_mismatch`) → `POST /git/commits` (parent as determined); a company account's GitHub App (ADR-681 §4) sends only `message` (with the `Co-authored-by` trailers), `tree` and `parents` - no `author`, `committer`, `signature` - so GitHub makes `<slug>[bot]` author and committer and signs it; a commit only writes git objects (`contents: write`), also one that changes `.github/workflows/`: `workflows: write` is asked by the push that moves the branch (ADR-681 §2) |
 | `github.push` | check fast-forward (`GET /repos/{r}/compare/{head}...{sha}` status `ahead`/`identical`) → `PATCH /repos/{r}/git/refs/heads/{branch}` `force:false` or `POST /git/refs` if missing; the push of a merge commit marks its preparation `pushed` (KOR-48); with a company account's GitHub App the pre-check compares the branch's head (or the default branch) with the commit and asks for `workflows: write` only when the push brings a change below `.github/workflows/` (ADR-681 §2) |
-| `github.merge_base` (KOR-48, ADR-084 §4) | pre-check: `GET /repos/{r}/pulls/{n}` (open, head in the same repository) → base tip `GET /git/ref/heads/{base}` → merge base `GET /compare/{tip}...{head}` (`up_to_date` when equal) → workspace protection (one export, compared with the head's tree and the stored digest; `workspace_dirty`) · executor: the trees of merge base, head and tip (`GET /git/commits`, `GET /git/trees?recursive=1`) → `merge3.merge_entries` → contents from the head's, then the base's tarball, each member checked against its blob SHA (`GET /git/blobs/{sha}` for the rest, ≤ 1000) → line merges (diff3 style) → only what differs from the pre-check's export (`files/import?…&replace=true&changes=true`, HOT-52 stage 4; the whole tree when the guest refuses it or there was no export) → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention` |
+| `github.merge_base` (KOR-48, ADR-084 §4) | pre-check: `GET /repos/{r}/pulls/{n}` (open, head in the same repository or on the task's own branch of its identity's fork, whose writes go to that fork) → base tip `GET /git/ref/heads/{base}` → merge base `GET /compare/{tip}...{head}` (`up_to_date` when equal) → workspace protection (one export, compared with the head's tree and the stored digest; `workspace_dirty`) · executor: the trees of merge base, head and tip (`GET /git/commits`, `GET /git/trees?recursive=1`) → `merge3.merge_entries` → contents from the head's, then the base's tarball, each member checked against its blob SHA (`GET /git/blobs/{sha}` for the rest, ≤ 1000) → line merges (diff3 style) → only what differs from the pre-check's export (`files/import?…&replace=true&changes=true`, HOT-52 stage 4; the whole tree when the guest refuses it or there was no export) → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention` |
 | name rule (ADR-657; `github.vendor_names`) | pre-check of every type that sends a text (`text_gate.TEXT_FIELDS`: `github.comment`, `github.create_pull_request`, `github.update_pull_request`, `github.create_issue` and `github.update_issue` through `text_gate.issue_checked`, `github.commit`), after the identity resolution, before the repository check and before anything is written: a title, text, label or message that names a vendor or model of AI, carries a generated-with footer or a co-author trailer of AI is `params_invalid` with the pointer of the parameter and the message `vendor_names=<codes>: <field> line <n> column <m>: …` and the fix, registered as a local rejection. Backstop: `GitHubClient.request` refuses every `POST`/`PATCH`/`PUT`/`DELETE` whose body carries such a text (`vendor_names.OUTGOING`: pull requests, reviews, review comment replies, issues, labels, milestones, comments, git commits, tags, releases, statuses, check runs, commit comments, file commits and deletions through the contents endpoint, branch merges, the replacement of an issue's labels, the change, dismissal and submission of a review, the repository's description, and the query and the variables of a GraphQL request except its node IDs (`clientMutationId` is a free text and is judged), judged by the path of GraphQL's absolute URL; a path that is not in the list is not judged; tests compare the list with every write request to GitHub whose path is written in the call (below `/repos/` from all of `agent_runner`, any path from `agent_runner/github` and `agent_runner/ci`) and with every write request of `agent_runner/github` and `agent_runner/ci` whose path is held in a name) before it is sent - `client.TextRefused` (`unprocessable`, not retryable), which `ops.failure` makes `params_invalid` with the same message; blobs, trees and refs are not judged. The keeper names a pull request by number in its merge message and skips a round whose message the rule refuses (`reason=vendor_names`) before anything is uploaded |
 | comment gate (ADR-382; pre-check of `github.comment`, `github.create_pull_request`, `github.update_pull_request` after the repository check and the name rule, `github.text_gate`) | a comment's text (`body`) against the team rule (one English sentence visible, the rest in `<details>`), without a request; a pull request text against its repository's rule of the pull request text (labels also for one sentence): `GET /repos/{r}/pulls/{n}` (base branch; `404`: the default branch; a new pull request: `base`) → `GET /repos/{r}/contents/{.github/,,docs/}CONTRIBUTING.md?ref=<base>` until one exists → its `Visible summary:` rule, else the team rule; a comment first by its kind (`text_rules.shape`): report and review in one comment `review_mixed`, A38 review shape or review results (a result that belongs to the run named right before it, also in `<details>`) without machine block `review_unmarked`, local CI report block that `agent_cli.local_ci.parse_comment` refuses `local_ci_report_invalid`; an A38 review comment skips the visible rule, a valid report keeps the visible shape `agent a38 run` writes (`EN:`/`DE:`, a title and one sentence each) and review results in it are refused; a pull request text with a review block or review results is refused with `review_unmarked` (`text_rules.pull_shape`) before its visible rule; after its summary a pull request text may show the sections `Production impact` and `Depends on` (also `Depends on / conflicts with`), in either order, each once and at most six sentences or lines, ending where a closed `<details>` outside any other starts, with no other heading (`#`, setext or HTML) after them (`text_rules.sections`, ADR-702: `section_unknown`, `section_repeated`, `section_too_long`). Refusal: `params_invalid`, pointer `/params/body`, message `comment_rules=<codes>: <rule and fix per code>`; a read failure `upstream_error` |
 | `github.comment` | `POST /repos/{r}/issues/{n}/comments` (issues and pull requests alike); with `a38_review: true` (FIX-02), and for every body with the A38 review marker (ADR-382), first `GET /user` (a company account's GitHub App: the bot's account ID of its record, no request, ADR-681 §5) and the A38 guard's verdict on the comment (`agent_cli.a38_review.check_comment`: the pull request, `REVIEW.md` at the base, the head commit time, the changed files, a declared ancestor's history): posted only when the guard would count it, else `params_invalid` with the guard's reasons and nothing posted; the result's `a38` names the run, the head, a second run's signal and `timings_ms` (`queued`, `account`, `check`, `post`, `total` from the operation reaching the runner) |
@@ -3291,6 +3372,35 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   owner_id, table, filter, rows, result}` after every attempt that reached the API; `filter` names the WHERE tree's
   columns and operators, never a value; `rows` is `rows_total`, the number of rows the endpoint answered (also when
   the answer is truncated), 0 after a failure.
+
+### 12.3a `loki.query`: the production logs through the hub (LOKI-01, ADR-775)
+
+`loki.query` (`agent_runner.loki`), read only; the hub runs the query, this device holds no login of the log store
+(rule E-62):
+- **Checks** (`loki.window`, formal step 1): `query` printable ASCII 1–2048; either `since_minutes` (1–1440, default
+  60) or `start` and `end` (`end` ≤ now + 60 s, `end` > `start`, at most 24 h apart, `start` ≥ now − 30 days, a valid
+  calendar time; the valid times, the order and the span are `queries.analysis_api.period` with these bounds);
+  `limit` 1–1000 (default 100), `direction` `backward` (default) or `forward`, `step` 1–3600; `params_invalid` with a
+  pointer to every field concerned.
+- **Which model** (`loki.access`, pre-check and again at the execution): only a session whose recorded model access
+  (`runner.session.model_access`) is one of the owner's Anthropic accesses (`api_key`, `subscription`;
+  `model.provision.CREDENTIAL_KINDS`); the platform access or an unknown one is `rights_denied` ("Production logs may
+  only be read by sessions that run on an Anthropic model ..."); and only while every session of the task that has not
+  ended (`stopped`, `failed`) is on such an access too, else `rights_denied` (`loki.reads.task_outside`); a session in
+  state `resuming` counts as outside whatever its `model_access`.
+- **Logs kept** (`loki.reads.task_read`, `model.access.walk`): once a `loki.query` of a task is executing or succeeded
+  (its row in `runner.operation`; no runner migration), no session of the task is started, resumed or moved by a
+  fallback onto the platform access; a query that ended `failed` stops counting. That row is the device's own mark
+  until the next desired state: the lasting mark is the hub's `logs_read` on the task's session entries (derived
+  from `hub.log_query`, `model.policy.logs_read`), which outlives the task's close, the wipe of a closed task and a
+  move to another device.
+- **Execution** (`loki.executors`): `POST /v1/device/loki/query` `{operation_id, session_id, attempt, params}`; the
+  hub's `{outcome: "ok", result}` is the result, its `{outcome: "failed", code, message, retryable}` the failure; an
+  answer outside the contract is `upstream_error`; a hub that cannot be reached or answers `429`/`5xx` is
+  `hub_unreachable`, retryable; any other refusal of the hub (`404` for an operation it does not know of this
+  device's session, `400`, `403`) is `upstream_error` naming the hub's code, not retried. The release of the workgroup,
+  the bounds, the record and the audit `loki.read` are the hub's (03-api.md section 6.1). Nothing of the result is
+  logged on the device.
 
 ### 12.4 `cloudflare.pages_deploy` and `cloudflare.pages_rollback`: Cloudflare Pages (CFP-01, ADR-524)
 

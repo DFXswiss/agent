@@ -5,7 +5,9 @@ Scratch: every operation that needs files works in `<runner home>/tmp/op-<operat
 every daemon start). The executor removes its directory when it ends, except after a retryable failure (the next
 attempt uses it). A commit pre-check deletes the export once it is read and keeps only the blobs it will upload
 (`trim`, at most 50 MiB), because operations the hub refuses or finds duplicate never execute; `sweep` removes
-directories older than `SCRATCH_MAX_AGE_S` (2 h) and runs before every new snapshot or checkout.
+directories older than `SCRATCH_MAX_AGE_S` (2 h) and runs before every new snapshot or checkout. The files of the
+directory are sealed with the key of the operation's task (`fresh`, `ensure`, `agent_runner.sealfile`, ADR-776 section
+2b), but the links of kept GitHub archives in its subdirectory `repository/` (plain repository content).
 
 Guest access: the VM of the operation's session (`runner.vm`) through the session area's client factory; a pre-check
 reaches it through the pipeline of the daemon (`operations.pipeline.existing`).
@@ -35,7 +37,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
 
-from agent_runner import bulkio
+from agent_runner import bulkio, sealfile
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.github import gitobj, tarsafe
 from agent_runner.guestlink.client import GuestClient
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
@@ -90,16 +93,44 @@ def scratch_dir(context: Any, operation_id: str) -> Path:
     return scratch_root(context) / f"op-{operation_id}"
 
 
-def fresh(context: Any, operation_id: str) -> Path:
-    """An empty scratch directory of the operation (a previous attempt's content is removed)."""
+REPOSITORY = "repository"
+"""The subdirectory of an operation's scratch for the links of kept GitHub archives (`repository`)."""
+
+
+def fresh(context: Any, operation_id: str, task_id: str | None) -> Path:
+    """An empty scratch directory of the operation (a previous attempt's content is removed); its files are sealed
+    with the key of the task `task_id` (`sealfile`, ADR-776 section 2b; None: an operation of no task, plain files).
+    File work: in the pool."""
     path = scratch_dir(context, operation_id)
     shutil.rmtree(path, ignore_errors=True)
-    path.mkdir(mode=0o700, parents=True)
+    sealfile.unbind(path)
+    return ensure(context, operation_id, task_id)
+
+
+def ensure(context: Any, operation_id: str, task_id: str | None) -> Path:
+    """The scratch directory of the operation as the pre-check left it, made when it is missing (a restart emptied
+    `tmp`), bound to the task's seal as `fresh` binds it. File work: in the pool."""
+    path = scratch_dir(context, operation_id)
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if task_id is not None:
+        sealfile.bind(path, sealfile.task_seal(task_id))
+    (path / REPOSITORY).mkdir(mode=0o700, exist_ok=True)
+    sealfile.bind(path / REPOSITORY, None)
     return path
 
 
+def repository(scratch: Path) -> Path:
+    """Where an operation links the kept GitHub archive of a commit (`archives.plain`): a hard link of the shared kept
+    file, so it stays plain - repository content as GitHub serves it, never a result of the task (ADR-776 section 4)."""
+    return scratch / REPOSITORY
+
+
 def remove(context: Any, operation_id: str) -> None:
-    shutil.rmtree(scratch_dir(context, operation_id), ignore_errors=True)
+    path = scratch_dir(context, operation_id)
+    try:
+        shutil.rmtree(path, ignore_errors=True)
+    finally:
+        sealfile.unbind(path)
 
 
 def sweep(context: Any, *, now: Callable[[], float] = time.time) -> int:
@@ -115,6 +146,7 @@ def sweep(context: Any, *, now: Callable[[], float] = time.time) -> int:
             continue
         if old:
             shutil.rmtree(path, ignore_errors=True)
+            sealfile.unbind(path)
             removed += 1
     return removed
 
@@ -238,7 +270,7 @@ def _store(reader: IO[bytes], size: int, blobs: Path, fmt: str = gitobj.SHA1) ->
     git = gitobj.hasher(fmt)
     git.update(f"blob {size}\0".encode("ascii"))
 
-    with temp.open("wb") as out:
+    with sealfile.open_write(temp) as out:
 
         def write(data: bytes) -> None:
             sha256.update(data)
@@ -259,7 +291,7 @@ def read_export(path: Path, digest: str, blobs: Path, fmt: str = gitobj.SHA1) ->
     skipped: list[dict[str, str]] = []
     files: dict[str, SnapFile] = {}
     try:
-        with path.open("rb") as source:
+        with sealfile.open_read(path) as source:
             for entry in tarsafe.entries(source, limits=limits, links="refuse"):
                 if entry.reader is None:
                     raise SnapshotInvalid("directory member")
@@ -291,8 +323,8 @@ def read_blob(scratch: Path, blob: str) -> bytes:
     one is `SnapshotInvalid`."""
     try:
         fmt = gitobj.object_format(blob)
-        data = blob_path(scratch, blob).read_bytes()
-    except (ValueError, FileNotFoundError):
+        data = sealfile.read_bytes(blob_path(scratch, blob))
+    except (ValueError, FileNotFoundError, CryptoError):  # CryptoError: a blob not sealed with the task's key
         raise SnapshotInvalid("blob missing") from None
     if gitobj.blob_sha(data, fmt) != blob:
         raise SnapshotInvalid("blob altered")

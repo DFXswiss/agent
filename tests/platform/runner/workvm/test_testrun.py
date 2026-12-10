@@ -17,11 +17,13 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
+from agent_runner import sealfile
 from agent_runner.github import snapshot
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.workvm import jobs, records, testrun
+from agent_runner.workvm import testrun as testrun_module
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WORKSPACE, WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -149,7 +151,9 @@ def test_a_failing_run_gets_a_fresh_vm_keeps_its_log_and_the_vm_goes(world: Worl
     assert vm["t"] == ACTOR  # the run VM keeps the person whose instruction requested the run (ADR-083 section 2)
     assert world.instances == {}
     (row,) = run_rows(world)
-    assert (row["state"], row["result"], row["workvm_id"]) == ("failed", result, vm["id"])
+    # the row keeps no output: the tail is the operation's result, sealed with the task's key (ADR-776 section 2a)
+    kept = {key: value for key, value in result.items() if key != "tail"}
+    assert (row["state"], row["result"], row["workvm_id"]) == ("failed", kept, vm["id"])
     started = world.started[0]
     assert (started["command"], started["cwd"], started["timeout"]) == ("pytest -q", "/workspace/repos/o/r", "3600")
     assert world.helper.applied[0][0] == "."
@@ -467,9 +471,49 @@ def test_the_host_mirror_keeps_the_last_part(tmp_path: Path) -> None:
     spool.add(4, b"4567")
     assert (spool.start, spool.end, spool.last(2)) == (0, 8, b"67")
     spool.add(8, b"8")  # more than twice `keep`: the front goes
-    assert (spool.start, spool.end, (tmp_path / "output").read_bytes()) == (5, 9, b"5678")
+    assert (spool.start, spool.end) == (5, 9)
     assert asyncio.run(_pieces(spool)) == [b"5678"]
     assert spool.last(100) == b"5678"
+    assert list(tmp_path.iterdir()) == []  # under `SPOOL_PIECE` bytes: in memory only
+
+
+def test_the_host_mirror_writes_sealed_pieces_and_drops_whole_ones_from_the_front(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-776 section 2b: the output on the host is written only as pieces sealed with the task's key."""
+    monkeypatch.setattr(testrun_module, "SPOOL_PIECE", 4)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    sealfile.bind(scratch, sealfile.task_seal(TASK))
+    try:
+        spool = Spool(scratch / "output", keep=6)
+        text = b"secret-output-of-a-test-run"
+        for at in range(0, len(text), 3):
+            spool.add(at, text[at : at + 3])
+        assert spool.end == len(text)
+        assert spool.start <= len(text) - 6
+        assert b"".join(asyncio.run(_pieces(spool))) == text[-6:]
+        assert spool.last(4) == text[-4:]
+        files = sorted(scratch.iterdir())
+        assert files  # pieces on disk, and only the ones the last `keep` bytes need
+        assert all(int(path.name.rsplit(".", 1)[1]) + 6 >= spool.start for path in files)
+        for path in files:
+            assert b"secret" not in path.read_bytes()
+            assert b"output" not in path.read_bytes()
+    finally:
+        sealfile.unbind(scratch)
+
+
+def test_the_host_mirror_reads_from_a_later_piece_and_without_a_tail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(testrun_module, "SPOOL_PIECE", 4)
+    spool = Spool(tmp_path / "output", keep=100)
+    for at in range(0, 12, 4):
+        spool.add(at, b"abcdefghijkl"[at : at + 4])
+    assert (len(spool.stored), bytes(spool.tail)) == (3, b"")  # every byte in a piece file, none in memory
+    assert spool.last(3) == b"jkl"  # the first two pieces lie wholly before the bytes asked for
+    assert b"".join(asyncio.run(_pieces(spool))) == b"abcdefghijkl"
 
 
 async def _pieces(spool: Spool) -> list[bytes]:
@@ -736,7 +780,7 @@ def test_after_a_restart_the_log_of_a_run_whose_vm_still_runs_is_kept_before_the
     assert (row["state"], row["result"]["reason"]) == ("error", "restart")
     assert row["result"]["log"]["bytes"] == len(PYTEST_FAIL)
     assert row["result"]["summary"] == {"passed": 12, "failed": 3, "skipped": 1, "errors": None}
-    assert row["result"]["tail"].endswith("in 1.20s ====\n")
+    assert "tail" not in row["result"]
     (final,) = events(world)
     assert (final["state"], final["reason"], final["log"]) == ("error", "restart", row["result"]["log"])
     assert any("reason=restart logged=1" in line for line in world.logs)

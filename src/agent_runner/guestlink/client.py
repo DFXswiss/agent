@@ -96,7 +96,7 @@ PROFILE_MARGIN_S = profiler.GRACE_SECONDS + 30.0
 sending up to 64 MiB compressed."""
 BASE_URL = "http://agent-guest"
 HEALTH_STATES = frozenset({"unassigned", "assigned", "broken"})
-CONTROL_ACTIONS = frozenset({"interrupt", "stop", "suspend", "end_turn"})
+CONTROL_ACTIONS = frozenset({"interrupt", "stop", "suspend", "end_turn", "purge"})
 _SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
 
@@ -287,11 +287,13 @@ class GuestClient:
             body["speaker"] = speaker
         return await self._json("prompts", "POST", path, json=body)
 
-    async def control(self, session_id: str, action: str) -> None:
-        if action not in CONTROL_ACTIONS:
+    async def control(self, session_id: str, action: str, *, task_id: str | None = None) -> None:
+        """`task_id` only with `purge` (ADR-776: the task whose draft pull-request state goes with the session)."""
+        if action not in CONTROL_ACTIONS or (task_id is not None and action != "purge"):
             raise GuestProtocolError("control")
         path = f"/v1/sessions/{_segment(session_id, 'control')}/control"
-        await self._json("control", "POST", path, json={"action": action})
+        body = {"action": action} if task_id is None else {"action": action, "task_id": task_id}
+        await self._json("control", "POST", path, json=body)
 
     async def ping(self, session_id: str, ping: Mapping[str, Any]) -> None:
         await self._json("pings", "POST", f"/v1/sessions/{_segment(session_id, 'pings')}/pings", json=dict(ping))

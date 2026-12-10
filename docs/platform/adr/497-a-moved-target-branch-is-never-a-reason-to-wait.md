@@ -84,7 +84,10 @@ is removed (`tests/platform/images/test_harness_rules.py`), and no sentence of t
   `github.rebase` - the owner's rule allows only a signed merge commit, no rebase and no forced push - but moving the
   pull request into the repository with a new branch name and merging its base there, since `github.merge_base` does
   not take a fork. Once the task moved it so (a branch of the task in the repository at its head commit,
-  `keeper.moved`), its conflict is told no more, on no base tip. A task is told of a conflict this way whether
+  `keeper.moved`), its conflict is told no more, on no base tip. Amended on 2026-12-09: `github.merge_base` takes
+  the task's own fork branch, so the notice names a signed merge commit there (`github.merge_base`, `github.commit`
+  with `merge: true`, `github.push`), never a move; `keeper.moved` only stops telling a pull request that was moved
+  before. A task is told of a conflict this way whether
   it is idle, waiting for a person or suspended; a turn in progress gets it in the first round after the turn.
 - The sender line `PLATFORM_BRANCH` names a conflict or a migration renumbering, not a movement.
 - ADR-352 section 5 is amended: after a merge the tests the repository requires for the new head run at once; the

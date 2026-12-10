@@ -154,15 +154,19 @@ async def checks_of(github: GitHubClient, repo: str, ref: str) -> dict[str, Any]
     check runs and one for the statuses; also the gate of `github.merge` and the `checks` of a brief
     `github.get_pull_request`). A commit can carry far more than a hundred check runs (every run of a workflow on
     `issue_comment` or `schedule` adds one to the default branch's tip, the head of its release pull request), so every
-    page is read: a failed run on a later page must not leave the state `success`."""
+    page is read: a failed run on a later page must not leave the state `success`. The combined status is read with
+    `per_page` 100; a commit with more status contexts than it lists (`total_count`) is `truncated` (ADR-871)."""
     found_runs = await github.items(
         f"/repos/{repo}/commits/{ref}/check-runs", key="check_runs", max_pages=CHECKS_SHOWN // PER_PAGE
     )
-    status_answer = await github.request("GET", f"/repos/{repo}/commits/{ref}/status")
+    # the combined status lists 30 contexts unless asked for more (at most 100); `total_count` names them all
+    status_answer = await github.request("GET", f"/repos/{repo}/commits/{ref}/status", params={"per_page": PER_PAGE})
     combined = ops.obj(status_answer.data)
     found_statuses = combined.get("statuses")
     if not isinstance(found_statuses, list):
         raise ops.invalid()
+    total = combined.get("total_count")
+    unseen = isinstance(total, int) and not isinstance(total, bool) and total > len(found_statuses)
     runs = [
         {
             "name": str(ops.obj(run).get("name"))[:NAME_LENGTH] or "check",
@@ -180,7 +184,7 @@ async def checks_of(github: GitHubClient, repo: str, ref: str) -> dict[str, Any]
         }
         for item in found_statuses
     ]
-    truncated = len(runs) > CHECKS_SHOWN or len(statuses) > CHECKS_SHOWN
+    truncated = len(runs) > CHECKS_SHOWN or len(statuses) > CHECKS_SHOWN or unseen
     return {
         "sha": ops.text(combined.get("sha"), ops.SHA_RE),
         "state": checks_state(runs, statuses),
@@ -298,7 +302,7 @@ async def _decide(
         }
         async with store_session(pool) as conn:
             committers = frozenset(await store.committers(conn, session.wg_id, shas))
-            verdicts = tuple(await store.verdicts(conn, session.wg_id, repo, number))
+            verdicts = tuple(await store.verdicts(conn, session.wg_id, repo, number, kept=True))
     checks = await checks_of(github, repo, head) if wanted.checks_green or gate is not None else None
     state = None if checks is None else checks["state"]
     required: frozenset[str] = frozenset()
@@ -306,9 +310,12 @@ async def _decide(
     found: tuple[Status, ...] = ()
     if checks is not None and gate is not None and gate.login is not None:
         required, version = await required_checks(github, repo, pull["base_ref"])
-        found = await statuses_of(github, repo, head)
+        found = await statuses_of(github, repo, head) + await app_runs_of(github, repo, head)
         earlier = earlier_of(found, gate.login, version)
-        state = checks_state(checks["check_runs"], [s for s in checks["statuses"] if s["context"] not in earlier])
+        state = checks_state(
+            [r for r in checks["check_runs"] if r["name"] not in earlier],
+            [s for s in checks["statuses"] if s["context"] not in earlier],
+        )
     approvals: frozenset[str] = frozenset()
     if wanted.github_approvals > 0:
         approvals = criteria.approvals_of((key for _entry, key in await _reviews(github, repo, number)), head)
@@ -378,6 +385,32 @@ async def statuses_of(github: GitHubClient, repo: str, sha: str) -> tuple[Status
                 str(data.get("state")),
                 str(data.get("description") or ""),
                 login if isinstance(login, str) else None,
+            )
+        )
+    return tuple(found)
+
+
+async def app_runs_of(github: GitHubClient, repo: str, sha: str) -> tuple[Status, ...]:
+    """The newest check run of every name on `sha` as a `Status` (ADR-871 section 10: agent CI reports as check runs):
+    `success` only for a completed run that succeeded, `pending` while it runs, `failure` otherwise; the definition's
+    digest from the run's `external_id` in front of the description (`definition.stamped`), the creator the App's bot
+    (`<slug>[bot]`). GitHub lists the latest run per name (`filter=latest`, its default)."""
+    found: list[Status] = []
+    for item in await github.items(
+        f"/repos/{repo}/commits/{sha}/check-runs", key="check_runs", max_pages=CHECKS_SHOWN // PER_PAGE
+    ):
+        data = ops.obj(item)
+        app_data = data.get("app")
+        slug = app_data.get("slug") if isinstance(app_data, dict) else None
+        external = data.get("external_id")
+        conclusion = data.get("conclusion")
+        state = "pending" if data.get("status") != "completed" else "success" if conclusion == "success" else "failure"
+        found.append(
+            Status(
+                str(data.get("name")),
+                state,
+                f"[{external}] " if isinstance(external, str) and external else "",
+                f"{slug}[bot]" if isinstance(slug, str) else None,
             )
         )
     return tuple(found)

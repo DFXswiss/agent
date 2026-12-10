@@ -77,7 +77,7 @@ SPEC_GUEST = {
         "",
     ),
     ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker", "state"),  # speaker: ADR-083
-    ("POST", "/v1/sessions/{id}/control"): ("action", ""),
+    ("POST", "/v1/sessions/{id}/control"): ("action task_id", ""),  # task_id: only with purge (ADR-776)
     ("POST", "/v1/sessions/{id}/files/import"): ("dir replace changes", "files bytes"),
     # known and omitted: contracts/changes/FIX-02.md
     ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known head", "files skipped omitted"),
@@ -899,6 +899,13 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "cloudflare.pages_rollback": (
         "project deployment_id",
         "project deployment_id previous_deployment_id url address smoke",
+        "",
+        None,
+    ),
+    # ADR-775 section 4 (LOKI-01): one read-only query of the production logs through the hub, no dedupe
+    "loki.query": (
+        "query since_minutes start end limit direction step",
+        "result_type entries series rows_total truncated",
         "",
         None,
     ),

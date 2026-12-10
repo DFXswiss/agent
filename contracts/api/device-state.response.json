@@ -219,6 +219,10 @@
                 ],
                 "description": "the task's GitHub identity (ADR-078 section 3)"
               },
+              "logs_read": {
+                "type": "boolean",
+                "description": "the hub ran a production log query for a session of the task that answered or has not finished (hub.log_query, ADR-775 section 3): no session of the task is started, resumed or moved to a model access outside Anthropic; kept after the task's close, the runner's wipe and a move to another device; absent means false"
+              },
               "task_closed": {
                 "type": "boolean",
                 "description": "the session's task is closed: its work VMs go at once (ADR-080 section 5); absent means false"
@@ -1039,6 +1043,21 @@
           },
           "minItems": 1,
           "maxItems": 50
+        },
+        "outside_claims": {
+          "type": "object",
+          "description": "ADR-775 section 3 (LOKI-02): sent while the hub may place sessions of one task on several devices (AGENT_HUB_CAPACITY_MOVE) and holds a login at the log store; the device then claims every start or resume of a session on a model access outside the permitted one at POST /v1/device/loki/claim before it makes it. Absent otherwise and from older hubs: the device claims nothing",
+          "properties": {
+            "api": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "claim interface version"
+            }
+          },
+          "required": [
+            "api"
+          ],
+          "additionalProperties": false
         },
         "capacity_move": {
           "type": "object",

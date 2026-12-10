@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from agent_runner import spawner
+from agent_runner import sealfile, spawner
 from agent_runner.errors import RunnerError
 from agent_runner.mac.records import Box
 from agent_runner.workvm.jobs import ShellResult
@@ -140,7 +140,8 @@ async def _talk(process: Any, stdin: bytes | Path | None, limit: int, out: Path 
     feeder = asyncio.ensure_future(_feed(process, stdin))
     kept = bytearray()
     size, truncated = 0, False
-    sink = open(out, "wb") if out is not None else None  # noqa: SIM115 - closed below
+    # sealed below a task's scratch directory (`sealfile`, ADR-776 section 2b)
+    sink = sealfile.open_write(out) if out is not None else None
     try:
         while chunk := await process.stdout.read(CHUNK):
             size += len(chunk)
@@ -164,7 +165,7 @@ async def _talk(process: Any, stdin: bytes | Path | None, limit: int, out: Path 
 async def _feed(process: Any, stdin: bytes | Path | None) -> None:
     try:
         if isinstance(stdin, Path):
-            with open(stdin, "rb") as source:
+            with sealfile.open_read(stdin) as source:
                 while chunk := source.read(CHUNK):
                     process.stdin.write(chunk)
                     await process.stdin.drain()

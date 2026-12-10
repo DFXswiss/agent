@@ -36,6 +36,7 @@ from typing import Any
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
+from agent_runner import taskseal
 from agent_runner.crypto.encoding import is_b64u
 from agent_runner.operations import records
 from agent_runner.operations.stored import open_stored
@@ -101,7 +102,8 @@ async def keep(
     cur = await conn.execute(
         "INSERT INTO runner.operation_result (operation_id, event_id, org_id, wg_id, author_sig, sealed)"
         " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
-        (operation_id, event_id, org_id, wg_id, author_sig, Jsonb(dict(sealed))),
+        # sealed once more with the task's key: the workgroup's key alone opens no local copy (`taskseal`, ADR-776)
+        (operation_id, event_id, org_id, wg_id, author_sig, Jsonb(taskseal.wrap_event(dict(sealed)))),
     )
     return cur.rowcount == 1
 
