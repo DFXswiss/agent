@@ -219,7 +219,18 @@ LIGHT_TRIGGER_SET = {
     "pull_request": {"branches": ["staging", "main"], "types": ["opened", "synchronize", "reopened"]},
 }
 SIGNAL_TYPES = ["opened", "reopened", "synchronize", "edited", "ready_for_review"]
-CANCEL_TRIGGER_SET = {"push": {"branches-ignore": ["develop", "staging", "main"]}}
+CANCEL_TRIGGER_SET = {
+    "push": {"branches-ignore": ["develop", "staging", "main"]},
+    "pull_request": {"types": ["closed"]},
+}
+CANCEL_KEY = (
+    "${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && "
+    "github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && "
+    "format('refs/heads/{0}', github.head_ref) || format('closed-{0}', github.run_id)) || github.ref }}"
+)
+"""The key of a canceller's group: the pushed ref, or for a closed pull request the ref of its head branch in this
+repository (`refs/heads/<head_ref>`, what a dispatched run's `github.ref` is). A closed pull request from a fork or from
+develop, staging or main gets a group of its own and cancels nothing."""
 MANUAL_ONLY: dict[str, dict[str, Any]] = {"workflow_dispatch": {}}
 TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     "a38-guard.yml": {
@@ -389,7 +400,10 @@ def _pull_request_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) 
         for event in sorted(set(on) & FORBIDDEN_EVENTS)
     ]
     jobs = data.get("jobs") or {}
-    if "pull_request" in on:
+    closed_only = on.get("pull_request") == {"types": ["closed"]} and all(
+        job.get("if") is False for job in jobs.values()
+    )
+    if "pull_request" in on and not (name.startswith(CANCEL_PREFIX) and closed_only):
         found += _release_breaches(name, jobs, on.get("pull_request"))
     found += _comment_and_run_breaches(name, jobs, on)
     if "push" in on:
@@ -483,19 +497,26 @@ def _canceller_breaches(name: str, data: dict[Any, Any], workflows: dict[str, di
     push = on.get("push")
     ignored = push.get("branches-ignore") if isinstance(push, dict) else None
     if (
-        set(on) != {"push"}
+        set(on) != {"push", "pull_request"}
         or not isinstance(push, dict)
         or not isinstance(ignored, list)
         or set(push) != {"branches-ignore"}
         or set(ignored) != BRANCHES
+        or on.get("pull_request") != {"types": ["closed"]}
     ):
-        found.append(f"{name}: canceller trigger is not a push of every branch but {sorted(BRANCHES)}")
+        found.append(
+            f"{name}: canceller trigger is not a push of every branch but {sorted(BRANCHES)} and a closed pull request"
+        )
     if data.get("permissions") != {}:
         found.append(f"{name}: canceller with permissions")
     concurrency = data.get("concurrency") or {}
     target_data = workflows.get(target)
-    if target_data is not None and _group(data) != _resolved_group(target_data):
-        found.append(f"{name}: canceller group {_group(data)} is not {_resolved_group(target_data)}")
+    target_group = _resolved_group(target_data) if target_data is not None else None
+    ref = "-${{ github.ref }}"
+    if target_group is not None and not target_group.endswith(ref):
+        found.append(f"{name}: the target's group {target_group} is not keyed by the ref")
+    elif target_group is not None and _group(data) != normal(target_group[: -len(ref)] + "-" + CANCEL_KEY):
+        found.append(f"{name}: canceller group {_group(data)} is not the target's group with the canceller key")
     if not isinstance(concurrency, dict) or concurrency.get("cancel-in-progress") is not True:
         found.append(f"{name}: canceller without cancel-in-progress: true")
     for job_name, job in (data.get("jobs") or {}).items():
@@ -1078,6 +1099,58 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: d[True].update({"pull_request": None}),
         "canceller trigger",
     ),
+    # X) a closed pull request ends its runs the same way
+    (
+        "X-no-closed-trigger",
+        "ci-cancel-platform-pr-check.yml",
+        lambda d: d[True].pop("pull_request"),
+        "canceller trigger",
+    ),
+    (
+        "X-closed-and-opened",
+        "ci-cancel-test.yml",
+        lambda d: d[True]["pull_request"].update({"types": ["closed", "opened"]}),
+        "canceller trigger",
+    ),
+    (
+        "X-closed-key-is-the-merge-ref",
+        "ci-cancel-platform-static.yml",
+        lambda d: d["concurrency"].update({"group": "platform-static-${{ github.ref }}"}),
+        "canceller group",
+    ),
+    (
+        "X-closed-fork-joins-a-branch",
+        "ci-cancel-platform-runner.yml",
+        lambda d: d["concurrency"].update(
+            {
+                "group": d["concurrency"]["group"].replace(
+                    "github.event.pull_request.head.repo.full_name == github.repository && ", ""
+                )
+            }
+        ),
+        "canceller group",
+    ),
+    (
+        "X-closed-release-pr-cancels-develop",
+        "ci-cancel-platform-pr-check.yml",
+        lambda d: d["concurrency"].update(
+            {"group": d["concurrency"]["group"].replace("github.head_ref != 'develop' && ", "")}
+        ),
+        "canceller group",
+    ),
+    (
+        "X-closed-job-runs",
+        "ci-cancel-platform-web-e2e.yml",
+        lambda d: d["jobs"]["cancel"].update({"if": "github.event_name == 'pull_request'"}),
+        "takes a runner on pull_request",
+    ),
+    # the gate has no concurrency group, at the workflow or the job level
+    (
+        "G1-job-concurrency",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update({"concurrency": {"group": "gate", "cancel-in-progress": False}}),
+        "job-level concurrency",
+    ),
     # E) serialized workflows keep their group and never cancel
     (
         "E-release-cancels",
@@ -1465,9 +1538,11 @@ def review_comment(
     fences: int = 1,
 ) -> dict[str, Any]:
     """A first-run review comment as the platform (`Review session <ID>`) or a local run (`<reviewer>`) titles it."""
-    block = json.dumps({"schema": "a38-review/v2", "head": head, "passes": 2, "defects": defects})
+    block = json.dumps(
+        {"schema": "a38-review/v2", "head": head, "passes": 2, "defects": defects}, separators=(",", ":")
+    )
     if duplicate:
-        block = block[:-1] + ', "defects": 0}'
+        block = block[:-1] + ',"defects":0}'
     inside = "\n".join([f"```json\n{block}\n```"] * fences)
     hidden = "First review with Review session 01a2\n" if block_title else ""
     body = (
@@ -1962,6 +2037,49 @@ def test_the_new_workflows_and_the_adr_body_carry_no_decision_date() -> None:
 def test_the_release_source_workflow_documents_its_exception() -> None:
     text = normal((WORKFLOWS / "platform-release-source.yml").read_text(encoding="utf-8").replace("\n# ", " "))
     assert "narrow fail-closed exception for the owner to confirm" in text
+
+
+COMPACT_RULE = (
+    'The JSON of a Review 1 comment must be compact, as the review tools write it (`"defects":0`, no space): a '
+    'spaced form (`"defects": 0`) does not start the gate, whose job condition looks for the compact text, while '
+    "the CI controller, which uses the guard's parser, accepts it; post the comment again in the compact form."
+)
+CLOSE_RULE = (
+    "Closing a pull request from a branch of this repository ends its light and heavy runs the same way: the "
+    "cancellers also run on `pull_request` `closed`, keyed by the pull request's head branch, with their job skipped."
+)
+
+
+@pytest.mark.parametrize(
+    "relative",
+    ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md", "docs/a38.md", "docs/a38-guard.md"],
+)
+def test_the_docs_state_that_the_review_json_must_be_compact(relative: str) -> None:
+    assert normal(COMPACT_RULE) in _doc(relative)
+
+
+def test_the_adr_states_that_a_closed_pull_request_ends_its_runs() -> None:
+    assert normal(CLOSE_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+
+
+def test_a_spaced_review_json_does_not_start_the_gate_but_counts_for_the_guard_parser() -> None:
+    """The gate's job condition looks for the compact `"defects":0`; a spaced comment fails it, while the guard's parser
+    (and with it the CI controller) reads both forms alike."""
+    from agent_cli.a38_review import parse_review_block  # noqa: PLC0415
+
+    compact = review_comment()["body"]
+    spaced = compact.replace('"defects":0', '"defects": 0')
+    assert "contains(github.event.comment.body, '\"defects\":0')" in normal(GATE_CONDITION)
+    assert '"defects":0' in compact
+    assert '"defects":0' not in spaced
+    assert parse_review_block(spaced)["defects"] == parse_review_block(compact)["defects"] == 0
+
+
+def test_the_gate_has_no_concurrency_group() -> None:
+    gate = load(WORKFLOWS / GATE_FILE)
+    assert "concurrency" not in gate
+    assert all("concurrency" not in job for job in gate["jobs"].values())
+    assert SERIALIZED_GROUPS[GATE_FILE] is None
 
 
 def test_adr_889_marks_its_old_order_reversed() -> None:

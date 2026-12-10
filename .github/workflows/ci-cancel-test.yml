@@ -1,18 +1,22 @@
 # No CI before Review 1 (ADR-902), "a newer commit cancels everything of the older one at once": a push to a branch
-# other than develop, staging and main enters the concurrency group of the heavy suite test.yml (started by hand) on that branch
-# and cancels its running or waiting run of the older commit. Its only job is skipped by its condition, so it takes no
-# runner; its name is no required check. develop, staging and main keep their own runs (their pushes run the light
-# checks themselves, and the deploy workflows keep their serialization).
+# other than develop, staging and main, or the close of a pull request from such a branch of this repository, enters
+# the concurrency group of the heavy suite test.yml (started by hand) on that branch and cancels its running or
+# waiting run. Its only job is skipped by its condition, so it takes no runner; its name is no required check. A closed
+# pull request from a fork or from develop, staging or main gets a group of its own and cancels nothing. develop,
+# staging and main keep their own runs (their pushes run the light checks themselves, and the deploy workflows keep
+# their serialization).
 name: ci cancel test
 
 on:
   push:
     branches-ignore: [develop, staging, main]
+  pull_request:
+    types: [closed]
 
 permissions: {}
 
 concurrency:
-  group: test-${{ github.ref }}
+  group: test-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && format('refs/heads/{0}', github.head_ref) || format('closed-{0}', github.run_id)) || github.ref }}
   cancel-in-progress: true
 
 jobs:

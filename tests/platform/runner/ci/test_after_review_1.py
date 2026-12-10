@@ -58,6 +58,22 @@ def test_a_review_1_comment_posted_on_another_device_releases_the_light_check(tm
     assert "ci.review_found number=7 source=github" in logs
 
 
+def test_the_controller_reads_a_compact_and_a_spaced_review_block_alike() -> None:
+    """The controller uses the guard's parser (`github._block_ok`): unlike the gate's job condition, which looks for the
+    compact `"defects":0`, it accepts the spaced form as well (ADR-902)."""
+    from agent_runner.ci.github import _block_ok  # noqa: PLC0415
+
+    block = json.dumps({"schema": "a38-review/v2", "head": SHA, "passes": 2, "defects": 0}, separators=(",", ":"))
+    body = (
+        f"EN:\nFirst review with Local Reviewer 7\n\n<!-- A38-REVIEW:v1 -->\n```json\n{block}\n```\n"
+        "<!-- /A38-REVIEW:v1 -->"
+    )
+    assert _block_ok(body, SHA)
+    assert _block_ok(body.replace('"defects":0', '"defects": 0'), SHA)
+    assert not _block_ok(body.replace('"defects":0', '"defects":1'), SHA)
+    assert not _block_ok(body, NEW)
+
+
 def test_the_label_ci_does_not_lift_the_hold(tmp_path: Path) -> None:
     control, link, github, _logs = _light(tmp_path)
     for labels in [("ci",), ("CI",), ("ci", "unblocks-develop")]:

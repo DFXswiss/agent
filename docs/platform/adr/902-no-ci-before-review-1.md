@@ -77,8 +77,9 @@ The shared pattern (deviations below, each with its reason; no required check na
    head dispatch twice, and the light group keeps the newer run.
 3. **Cancel on a new commit without a runner.** `ci-cancel-<file>.yml`, one per light workflow and per heavy suite
    (`test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml`, which a person may start on a
-   branch), runs on every push but to develop, staging and main, with exactly the target's group on that branch and
-   `cancel-in-progress: true`; its one job is skipped by `if: false` and is named `cancel older runs (<target>)`, never a
+   branch), runs on every push but to develop, staging and main, and on the close of a pull request from such a branch of this
+   repository (keyed by its head branch; a fork's or a release branch's close gets a group of its own), with exactly the
+   target's group on that branch and `cancel-in-progress: true`; its one job is skipped by `if: false` and is named `cancel older runs (<target>)`, never a
    required check name. A workflow run enters its concurrency group when it is queued, before its jobs are decided, so
    it cancels the older commit's running or waiting run at once and takes no runner itself.
 4. **Control workflows.** `a38 pr event` runs only for the release pull requests (trigger into `staging` and `main`,
@@ -105,9 +106,11 @@ The shared pattern (deviations below, each with its reason; no required check na
 | `platform-guest-linux.yml` | `workflow_call` of `platform-runner`, by hand | unchanged | deviation 2 |
 | `agent-core-dev.yaml`, `agent-core-prd.yaml` | push to develop / main | unchanged | deploy, own serialization; no pull request event |
 
+**Closed pull requests.** Closing a pull request from a branch of this repository ends its light and heavy runs the same way: the cancellers also run on `pull_request` `closed`, keyed by the pull request's head branch, with their job skipped.
+
 **Old branches.** A branch created before this rule keeps the old workflow files until it merges `develop`: its pull request events still start the old copies of `platform-pr-check`, `platform-static` and `a38 pr event`, which take runners, and no canceller runs on its pushes; on a draft without `ci` the required check `check` of `platform-pr-check` ends skipped there, which branch protection counts as passed though nothing ran. Remedy: merge `develop` into the branch, so its next head follows this rule; before any merge of such a branch, a green `check` must have run on its head (the gate's dispatch, or `gh workflow run platform-pr-check.yml --ref <branch>`), and a pull request whose required check on its head is only skipped is not merged.
 
-**Comments that start a job.** The gate's job runs only for a trusted Review 1 comment, and the guard's job for trusted A38 review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`); both are part of the review process - they read the comment and the pull request through the API, check out no code of it and build or test nothing - and are no CI of the change.
+**Comments that start a job.** The gate's job runs only for a trusted Review 1 comment, and the guard's job for trusted A38 review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`); both are part of the review process - they read the comment and the pull request through the API, check out no code of it and build or test nothing - and are no CI of the change. The JSON of a Review 1 comment must be compact, as the review tools write it (`"defects":0`, no space): a spaced form (`"defects": 0`) does not start the gate, whose job condition looks for the compact text, while the CI controller, which uses the guard's parser, accepts it; post the comment again in the compact form.
 
 **Deviations.**
 

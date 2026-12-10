@@ -6,7 +6,9 @@
 # `<!-- A38-REVIEW:v1 -->` and a first-review title - `First review with ` or `Erster Review mit ` followed by any
 # reviewer: `Review session <ID>` on the platform, the reviewer's name in a local review run, as the A38 guard counts
 # it - with `"defects":0` in its JSON (written without spaces, as the review comments are) and whose author is
-# OWNER, MEMBER or COLLABORATOR; every other comment gives a skipped job, which takes no runner. This run is part of
+# OWNER, MEMBER or COLLABORATOR; every other comment gives a skipped job, which takes no runner. A spaced
+# `"defects": 0` does not match, so it starts nothing here (the CI controller, which uses the guard's parser, accepts
+# it); post the comment again in the compact form. This run is part of
 # the review process: it reads the comment and builds or tests nothing. It checks out nothing and runs no code of the pull request: with the workflow token it reads the pull request
 # and the comment through the API, parses the comment's review block as the guard's `a38_review.parse_review_block`
 # does (each marker once and in order, exactly one JSON fence, strict JSON) and checks that it names the current head
