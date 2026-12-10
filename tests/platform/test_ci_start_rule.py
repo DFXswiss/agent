@@ -271,17 +271,6 @@ ALLOWED_EVENTS = frozenset(
 )
 """The only events a workflow of this repository may name; `status`, `check_suite`, `check_run`, `merge_group`,
 `repository_dispatch`, `pull_request_target`, the review events and every other event are refused."""
-STATIC_PATHS = [
-    "src/**",
-    "scripts/**",
-    "deploy/monitoring/**",
-    "tests/platform/**",
-    "native/**",
-    "pyproject.toml",
-    "Makefile",
-    ".agent/migrations.json",
-    ".github/workflows/platform-static.yml",
-]
 LIGHT_TRIGGER_SET = {
     "workflow_dispatch": {"inputs": ["head", "pr"]},
     "push": {"branches": ["develop", "staging", "main"]},
@@ -322,10 +311,8 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     "platform-pr-check.yml": LIGHT_TRIGGER_SET,
     "platform-release-source.yml": {"pull_request": {"branches": ["staging", "main"], "types": SIGNAL_TYPES}},
     "platform-runner.yml": MANUAL_ONLY,
-    "platform-static.yml": {
-        **LIGHT_TRIGGER_SET,
-        "pull_request": {**LIGHT_TRIGGER_SET["pull_request"], "paths": STATIC_PATHS},
-    },
+    # no paths filter on a release pull request's trigger (`_release_trigger_breaches`)
+    "platform-static.yml": LIGHT_TRIGGER_SET,
     "platform-web-e2e.yml": MANUAL_ONLY,
     "platform-web.yml": MANUAL_ONLY,
     "test.yml": MANUAL_ONLY,
@@ -478,6 +465,7 @@ def _pull_request_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) 
     )
     if "pull_request" in on and not (name.startswith(CANCEL_PREFIX) and closed_only):
         found += _release_breaches(name, jobs, on.get("pull_request"))
+        found += _release_trigger_breaches(name, on.get("pull_request"))
     found += _comment_and_run_breaches(name, jobs, on)
     if "push" in on:
         push = on.get("push")
@@ -503,6 +491,73 @@ def _release_breaches(name: str, jobs: dict[str, Any], filters: Any) -> list[str
         if want is None or normal(str(job.get("if") or "")) != normal(want):
             found.append(f"{name}/{job_name}: takes a runner on pull_request of an ordinary pull request")
     return found
+
+
+RELEASE_NEWER_COMMIT = "a newer commit of a release pull request may start no run and cancel nothing"
+"""A newer commit cancels everything of the older one: on a release pull request only the workflow's own newer run, in
+the same group, does that (no canceller fires for a commit of develop or staging as the head of a pull request)."""
+
+
+def _release_trigger_breaches(name: str, filters: Any) -> list[str]:
+    """A release pull request's newer commit must start a newer run of every workflow that ran for the older one: no
+    `paths` or `paths-ignore` filter (a newer commit that drops every matching change would start none) and the type
+    `synchronize` (GitHub's default types include it)."""
+    filters = filters if isinstance(filters, dict) else {}
+    found = [
+        f"{name}: pull_request with {key}: {RELEASE_NEWER_COMMIT}"
+        for key in ("paths", "paths-ignore")
+        if key in filters
+    ]
+    types = filters.get("types")
+    if types is not None and "synchronize" not in (types if isinstance(types, list) else [types]):
+        found.append(f"{name}: pull_request without synchronize: {RELEASE_NEWER_COMMIT}")
+    return found
+
+
+RELEASE_WORKFLOWS = (
+    "a38-pr-event.yml",
+    "platform-pr-check.yml",
+    "platform-release-source.yml",
+    "platform-static.yml",
+)
+"""Every workflow with a `pull_request` trigger for the release pull requests (the cancellers' `closed` aside)."""
+RELEASE_COMMIT_RULE = (
+    "On a release pull request no canceller fires for a newer commit, so every workflow that runs for it has no "
+    "`paths` or `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`: each newer commit "
+    "starts a newer run in the same group, which cancels the older run at once, also when the newer commit drops "
+    "every change such a filter would match."
+)
+
+
+def test_exactly_these_workflows_run_on_a_release_pull_request() -> None:
+    workflows = committed()
+    with_trigger = {
+        name
+        for name, data in workflows.items()
+        if "pull_request" in triggers(data) and not name.startswith(CANCEL_PREFIX)
+    }
+    assert with_trigger == set(RELEASE_WORKFLOWS)
+
+
+@pytest.mark.parametrize("name", RELEASE_WORKFLOWS)
+def test_a_release_pull_request_s_newer_commit_starts_a_newer_run_in_the_same_group(name: str) -> None:
+    """Evidence per workflow: no paths filter, `synchronize` among the types, and a group that is the same for every
+    commit of one pull request (its number, or `github.ref`, which is `refs/pull/<n>/merge` on `pull_request`) with
+    `cancel-in-progress: true`, so the newer run cancels the older one."""
+    data = load(WORKFLOWS / name)
+    trigger = triggers(data)["pull_request"]
+    assert not {"paths", "paths-ignore"} & set(trigger)
+    assert "synchronize" in trigger["types"]
+    group = _group(data) or ""
+    assert "github.event.pull_request.number" in group or group == normal(light_group(data))
+    assert "github.sha" not in group
+    assert "head.sha" not in group
+    assert data["concurrency"]["cancel-in-progress"] is True
+
+
+@pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
+def test_the_docs_state_that_a_release_pull_request_s_newer_commit_cancels_the_older_run(relative: str) -> None:
+    assert normal(RELEASE_COMMIT_RULE) in _doc(relative)
 
 
 def _comment_and_run_breaches(name: str, jobs: dict[str, Any], on: dict[str, Any]) -> list[str]:
@@ -1286,12 +1341,22 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: d[True]["push"].update({"branches-ignore": ["develop", "staging"]}),
         "trigger set changed",
     ),
-    (
-        "D-static-paths-dropped",
-        "platform-static.yml",
-        lambda d: d[True]["pull_request"].pop("paths"),
-        "trigger set changed",
-    ),
+    # a release pull request's newer commit starts a newer run of every workflow that ran for the older one, which
+    # cancels it in the same group: no paths filter, and the type synchronize (backend Review 2)
+    *[
+        (
+            f"R-release-{how}-{name}",
+            name,
+            lambda d, change=change: change(d[True]["pull_request"]),
+            RELEASE_NEWER_COMMIT,
+        )
+        for name in ("platform-static.yml", "platform-pr-check.yml", "a38-pr-event.yml", "platform-release-source.yml")
+        for how, change in (
+            ("paths", lambda trigger: trigger.update({"paths": ["src/**"]})),
+            ("paths-ignore", lambda trigger: trigger.update({"paths-ignore": ["docs/**"]})),
+            ("no-synchronize", lambda trigger: trigger.update({"types": ["opened", "reopened"]})),
+        )
+    ],
     (
         "D-gate-new-input",
         GATE_FILE,

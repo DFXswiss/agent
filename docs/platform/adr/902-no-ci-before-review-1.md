@@ -100,7 +100,11 @@ and the pull request through the API, check out no code of it and build or test 
    starts no `push` workflow, so the cancellers do not fire and the runs of the older commit go on; such markers must
    not be used on a branch of this repository. A heavy suite's canceller also runs on a push to develop, staging or
    main, so a suite a person started by hand there ends with the next commit of that branch; a light workflow's
-   canceller leaves these three branches alone, because their push runs are the light checks themselves. Closing a
+   canceller leaves these three branches alone, because their push runs are the light checks themselves. On a release
+   pull request no canceller fires for a newer commit, so every workflow that runs for it has no `paths` or
+   `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`: each newer commit starts a newer run
+   in the same group, which cancels the older run at once, also when the newer commit drops every change such a filter
+   would match. Closing a
    pull request that GitHub reports as conflicting cancels nothing: GitHub starts no `pull_request` run for a pull
    request with a merge conflict, the close included, so no canceller runs and the runs of its last head go on until
    they end or a person cancels them (`gh run cancel <run id>`).
