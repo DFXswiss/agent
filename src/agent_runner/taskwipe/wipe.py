@@ -21,7 +21,12 @@ longer read, it no longer keeps. `open` and an unreachable hub change nothing. T
 ended before the close, a task that never ran on this device but whose chat, whiteboard or title it received, a device
 unassigned from the workgroup, and the tasks closed before this change. The row keeps
 how the task was learned (`learned`): the hub refuses an audit item naming a task the device may not read, so the
-audits of a `gone` task name it only as their target (`audit_body`) and the hub stores them as rows of the device.
+audits of a `gone` task name it only as their target (`audit_body`) and the hub stores them as rows of the device. The
+device may leave the workgroup while the wipe waits, so a task learned `closed` that the desired state no longer names
+is asked about once more (`naming`), and recorded `gone` on that answer - only where an attempt writes an audit: before
+its deleting transaction, once every precondition and the guests let it through, and before a failure with a new
+reason. An attempt that waits asks nothing, so these questions follow the retry back-off (`retry_delay`), at most one
+per attempt.
 
 **Preconditions** (`GATES`, checked before every attempt and again inside the deleting transaction). The wipe waits
 (`state` `waiting`, `reason` the first one that holds) while the desired state still lists a session of the task
@@ -66,7 +71,10 @@ other.
    `task.agent_name` go, each workgroup scope they lay in is marked (`queries.refetch.mark`, table `read_refetch`, by a
    digest of the task ID): a session that reads the task later - another task's, or the task's own once reopened -
    gets them from the hub again, only into memory; a digest of each prompt of the task this device withdrew is kept
-   with the mark (`refetch.withdrawn_tags`), so that read leaves it out as before. Then, before the commit, the task's
+   with the mark (`refetch.withdrawn_tags`), so that read leaves it out as before. What the workgroup's merge gate reads
+   of the task is kept before its rows go (`reviews.gate_facts.keep`, table `merge_gate_fact`): per succeeded
+   `review.verdict` the repository, number, head, outcome and profile, per commit its SHA, each with the session as a
+   tag - references, no content, no ID of the task. Then, before the commit, the task's
    key (`agent_runner.taskkeys`, `keys.destroy`): the operation results and answers were sealed with it
    (`operations.records`), so what PostgreSQL keeps of the deleted rows - dead row versions, WAL records, a clone of
    the store - is ciphertext no key opens any more. Then the row of `task_wipe` and the outbox item `audit`
@@ -85,7 +93,9 @@ hour after the hub acknowledged it; the wipe waits until no item of the task is 
 held for a newer key epoch (`outbox_held`: never touched, they still have to reach the hub), the GitHub archives and
 blobs another task of the device also used (step 3; an archive taken by a caller without a task is not recorded and
 goes with the first wipe of a task that used it, a later use downloads or stores it again), the daemon log (IDs and
-codes only, rotated) and the rows of open tasks that refer to the closed one (step 4). The runner's PostgreSQL keeps
+codes only, rotated), the rows of open tasks that refer to the closed one and the merge gate's references with
+session tags (`merge_gate_fact`, step 4: a rejection by a closed reviewing task still blocks its head, and a session
+that wrote the pull request is still kept apart from its verdicts). The runner's PostgreSQL keeps
 deleted rows as dead row versions in its data files and WAL until the space is reused (normal autovacuum; no `VACUUM
 FULL`, which would not reach the WAL or a clone either); of an operation's result and answer, and of the task's event
 copies, they hold only the ciphertext under the destroyed key next to the reference keys of its type
@@ -796,9 +806,14 @@ class Wiper:
         self, row: Row, listed: frozenset[str], *, named: frozenset[str] | None = None, ask: Ask | None = None
     ) -> str:
         """One attempt: `done`, `waiting`, `failed` or `reopened` (the row went meanwhile). With `named` and `ask` the
-        task's naming in its audits is checked first (`naming`)."""
-        if named is not None:
-            row = await self.naming(row, named, ask)
+        task's naming in its audits is checked (`naming`) only where the attempt writes an audit: right before the
+        deleting transaction, once every gate and the guests let it through, and before a failure with a new reason. An
+        attempt that waits asks nothing, so the hub is asked at most once per attempt that wipes or fails anew - as
+        often as the retry back-off allows (`retry_delay`), never per `WAIT_S`."""
+
+        async def audited(current: Row) -> Row:
+            return current if named is None else await self.naming(current, named, ask)
+
         try:
             if row.task_id in listed:
                 raise _Held("listed")
@@ -806,21 +821,21 @@ class Wiper:
                 held = await self.gate(conn, row.task_id)
             if held is not None:
                 raise _Held(held)
-            await self._wipe(row)
+            await self._wipe(row, audited)
         except _Held as wait:
             if (self.now() - row.closed_at).total_seconds() < HOLD_MAX_S:
                 await self._wait(row, wait.gate)
                 return "waiting"
-            await self._fail(row, f"held_{wait.gate}")
+            await self._fail(row, f"held_{wait.gate}", audited)
             return "failed"
         except _Forgotten:
             return "reopened"
         except Exception as exc:
-            await self._fail(row, code_of(exc))
+            await self._fail(row, code_of(exc), audited)
             return "failed"
         return "done"
 
-    async def _wipe(self, row: Row) -> None:
+    async def _wipe(self, row: Row, audited: Callable[[Row], Awaitable[Row]]) -> None:
         task_id = row.task_id
         async with self.pool.connection() as conn:
             ids = await collect(conn, task_id)
@@ -832,6 +847,7 @@ class Wiper:
             raise WipeFailed("files_left")
         cached, cached_size = await self._drop_cached(task_id)
         paths, size = paths + cached, size + cached_size
+        row = await audited(row)  # the audit of this attempt is near: how it names the task, outside the transaction
         async with self.pool.connection() as conn, conn.transaction():
             cursor = await conn.execute("SELECT 1 FROM runner.task_wipe WHERE task_id = %s FOR UPDATE", (task_id,))
             if await cursor.fetchone() is None:
@@ -893,15 +909,21 @@ class Wiper:
         if (row.state, row.reason) != ("waiting", gate):
             self.line(f"runner.task_wipe waiting task_id={row.task_id} reason={gate}")
 
-    async def _fail(self, row: Row, reason: str) -> None:
+    async def _fail(self, row: Row, reason: str, audited: Callable[[Row], Awaitable[Row]]) -> None:
         attempts = row.attempts + 1
+        audits = (row.state, row.reason) != ("failed", reason)
+        if audits:
+            row = await audited(row)  # only a failure with a new reason writes an audit: only then is the hub asked
         async with self.pool.connection() as conn, conn.transaction():
             cursor = await conn.execute(
                 "UPDATE runner.task_wipe SET state = 'failed', reason = %s, attempts = %s, next_at = %s"
-                " WHERE task_id = %s",
+                " WHERE task_id = %s RETURNING learned",
                 (reason, attempts, self.now() + timedelta(seconds=retry_delay(attempts)), row.task_id),
             )
-            if cursor.rowcount and (row.state, row.reason) != ("failed", reason):
+            stored = await cursor.fetchone()
+            if stored is not None and audits:
+                # as recorded: an earlier step of this attempt may have learned the task `gone`
+                row = replace(row, learned=str(stored[0]))
                 detail = {
                     "rows": 0,
                     "entries": 0,
