@@ -377,6 +377,7 @@ def test_item_kinds_match_the_table_check() -> None:
         "child_prompt",
         "access_observation",
         "access_refused",
+        "job_memory",
     }
     for kind in ITEM_KINDS:
         assert f"'{kind}'" in widened

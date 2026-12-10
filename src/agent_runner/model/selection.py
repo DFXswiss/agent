@@ -1,5 +1,5 @@
 """The model of a session on its ordered access kind (docs/platform/spec/05-runner.md sections 10.1, 10.3 and 10.5;
-ADR-010; KONZEPT E-71, ADR-818).
+ADR-010; KONZEPT E-73, ADR-818).
 
 The hub decides the access kind of every session (its access order, `model.orders`); this module chooses none and
 knows no order between the kinds. `select(request, catalog=..., strategies=...)` answers the model and the model

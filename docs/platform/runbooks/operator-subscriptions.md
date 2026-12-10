@@ -98,7 +98,7 @@ access `claude_subscription`; the runner log shows `runner.model operator_subscr
 
 ## 4. Operation
 
-- **Who chooses the file** (KONZEPT E-71, ADR-818): the hub. It decides which subscription a session runs on - among
+- **Who chooses the file** (KONZEPT E-73, ADR-818): the hub. It decides which subscription a session runs on - among
   the organization's subscriptions the one with the most free quota - and sends it as the session's access order; the
   runner provisions the ordered file after its own check and chooses none. Why a session runs on its subscription is
   in the hub's log line `access.chosen` and its table `hub.access_decision`, not in the runner log.

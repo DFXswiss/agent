@@ -534,7 +534,7 @@ def test_a_deferred_prompt_survives_a_restart_until_it_is_handed_out(
     text = "y" * LONG_PROMPT
     manager.create(request(initial_prompt={"prompt_id": PROMPT_ID, "text": text}))
     manager.start(SESSION)
-    prompt_file = Path(session_paths.meta_dir, f"{SESSION}.prompt")
+    prompt_file = Path(session_paths.session_dir(SESSION), sessions.DEFERRED_FILE)
     assert stat.S_IMODE(prompt_file.stat().st_mode) == 0o600
     found = delivery.manager(context)
     again = restarted(manager)
@@ -556,7 +556,7 @@ def test_a_damaged_or_foreign_prompt_file_is_not_restored(
     text = "y" * LONG_PROMPT
     manager.create(request(initial_prompt={"prompt_id": PROMPT_ID, "text": text}))
     manager.start(SESSION)
-    prompt_file = Path(session_paths.meta_dir, f"{SESSION}.prompt")
+    prompt_file = Path(session_paths.session_dir(SESSION), sessions.DEFERRED_FILE)
     for content in ("[]", "{broken", json.dumps({"prompt_id": "other", "text": "x"}), json.dumps({"prompt_id": 1})):
         prompt_file.write_text(content)
         again = restarted(manager)
@@ -571,7 +571,7 @@ def test_stop_and_cleanup_remove_the_prompt_file(
     text = "y" * LONG_PROMPT
     manager.create(request(initial_prompt={"prompt_id": PROMPT_ID, "text": text}))
     manager.start(SESSION)
-    prompt_file = Path(session_paths.meta_dir, f"{SESSION}.prompt")
+    prompt_file = Path(session_paths.session_dir(SESSION), sessions.DEFERRED_FILE)
     manager.stop(SESSION)
     assert not prompt_file.exists()
     prompt_file.write_text("{}")

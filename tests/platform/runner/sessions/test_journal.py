@@ -14,11 +14,13 @@ from typing import Any
 
 import pytest
 
+from agent_guest import journalseal
 from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.model import merge
 from agent_runner.model import usage as usage_module
 from agent_runner.model.journal import HANDLERS as MODEL_HANDLERS
+from agent_runner.operations import records as operation_records
 from agent_runner.sessions import journal as journal_module
 from agent_runner.sessions import records as records_module
 from agent_runner.sessions.consume import VmJournal
@@ -26,6 +28,7 @@ from agent_runner.sessions.extensions import StateObserver
 from agent_runner.sessions.journal import HANDLERS as SESSION_HANDLERS
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sessions.start import Starter
+from agent_runner.taskwipe import folders
 from agent_runner.vm import records as vm_records
 
 from ..reconcile.rig import Rig, standard_world
@@ -346,6 +349,33 @@ def test_invalid_records_are_skipped_and_the_next_one_is_handled(rig: Rig, kind:
         await consume(found, reader)
         assert reader.skipped == 1
         assert any(f"record_skipped vm_id=vm-00000001 kind={kind} seq=1" in line for line in found.lines)
+        assert (await found.transitions(sid))[-1] == ("prompt_delivering", None)
+        assert found.guest.acked == 2
+
+    run(rig, scenario)
+
+
+def test_a_sealed_record_is_handled_opened_and_one_that_does_not_open_is_skipped(rig: Rig) -> None:
+    """ADR-776 section 4: a guest seals a session's records under the journal key the runner derives from the task's
+    key; the loop opens them before their handler, and skips one that does not open (sealed for another kind)."""
+
+    async def scenario(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        session = await found.stored(sid)
+        task = await operation_records.task_key(session.task_id)
+        assert task is not None
+        key = journalseal.journal_key(folders.session_key(task, sid))
+        wrong = journalseal.seal(key, sid, "session.output", json.dumps(state("agent_starting")).encode())
+        right = journalseal.seal(key, sid, "session.state", json.dumps(state("prompt_delivering")).encode())
+        found.guest.emit(sid, "session.state", journalseal.envelope(wrong))
+        found.guest.emit(sid, "session.state", journalseal.envelope(right))
+        await consume(found, reader)
+        assert reader.skipped == 1
+        assert any(
+            "record_skipped vm_id=vm-00000001 kind=session.state seq=1 error=SealedRecordInvalid" in line
+            for line in found.lines
+        )
         assert (await found.transitions(sid))[-1] == ("prompt_delivering", None)
         assert found.guest.acked == 2
 

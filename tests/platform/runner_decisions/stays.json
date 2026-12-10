@@ -1,0 +1,275 @@
+{
+  "names": {
+    "agent_guest.authguard": {
+      "WINDOW_SECONDS": "GU-08"
+    },
+    "agent_guest.config": {
+      "MAX_RECONCILE_SECONDS": "GU-26",
+      "MIN_RECONCILE_SECONDS": "GU-26"
+    },
+    "agent_guest.contexts": {
+      "SETTLE_MAX_SECONDS": "GU-27",
+      "SETTLE_POLL_SECONDS": "GU-27",
+      "SETTLE_SECONDS": "GU-27",
+      "STAGE_TTL_SECONDS": "GU-21"
+    },
+    "agent_guest.control": {
+      "PRUNE_SECONDS": "GU-21"
+    },
+    "agent_guest.control_routes.capture": {
+      "SCAN_SHARE": "GU-26"
+    },
+    "agent_guest.control_routes.control": {
+      "END_TURN_QUIET_SECONDS": "GU-27",
+      "INTERRUPT_GAP_SECONDS": "GU-27"
+    },
+    "agent_guest.control_routes.hook_summary": {
+      "TICK_SECONDS": "GU-26"
+    },
+    "agent_guest.control_routes.journal_checkpoint": {
+      "CHECKPOINT_SECONDS": "AG-03"
+    },
+    "agent_guest.delivery": {
+      "CHECK_SECONDS": "GU-17",
+      "INTERRUPT_SETTLE_SECONDS": "GU-17",
+      "WITHDRAWN_SECONDS": "GU-17"
+    },
+    "agent_guest.gateway": {
+      "Gateway._admit": "GU-09"
+    },
+    "agent_guest.hooks": {
+      "ANSWER_MARGIN_SECONDS": "GU-19",
+      "DECISION_SECONDS": "GU-19",
+      "LATE_MARGIN_SECONDS": "GU-19",
+      "ROUTER_SECONDS": "GU-19",
+      "TURN_RETRY_BUDGET_SECONDS": "GU-19",
+      "TURN_RETRY_SECONDS": "GU-19",
+      "_decide": "GU-19"
+    },
+    "agent_guest.journal": {
+      "PENDING_SECONDS": "GU-21",
+      "RETENTION_SECONDS": "GU-21"
+    },
+    "agent_guest.orchestrator": {
+      "RELAY_WAIT_SECONDS": "GU-28",
+      "RELOAD_MAX_SECONDS": "GU-28",
+      "RELOAD_POLL_SECONDS": "GU-28"
+    },
+    "agent_guest.prompts": {
+      "PromptRegistry.decide": "GU-18"
+    },
+    "agent_guest.sandbox.settings": {
+      "HOOK_TIMEOUT_SECONDS": "GU-19"
+    },
+    "agent_guest.scanner": {
+      "RECONCILE_SECONDS": "GU-26",
+      "SCAN_SECONDS": "GU-26"
+    },
+    "agent_guest.server": {
+      "HANDLER_TIMEOUT": "GU-14"
+    },
+    "agent_guest.transcript": {
+      "HOOK_GRACE_SECONDS": "GU-26",
+      "QUIET_SECONDS": "GU-26",
+      "TranscriptFollower._candidates": "AG-04",
+      "TranscriptFollower._choose": "AG-04"
+    },
+    "agent_guest.waiting": {
+      "REPEAT_SECONDS": "GU-23"
+    },
+    "agent_runner.assignments.tasks": {
+      "CONFIRM_S": "SE-60",
+      "POLL_S": "SE-60"
+    },
+    "agent_runner.billing.meter": {
+      "TICK_S": "CR-35"
+    },
+    "agent_runner.ci.area": {
+      "CAPTURE_TIMEOUT": "MQ-10",
+      "POLL_S": "MQ-10"
+    },
+    "agent_runner.ci.install": {
+      "BUILD_TIMEOUT": "MQ-19"
+    },
+    "agent_runner.contexts.restore": {
+      "FETCH_BACKOFF_CAP_S": "CT-19",
+      "FETCH_BACKOFF_S": "CT-19",
+      "Restorer.restore_with_retry": "CT-19"
+    },
+    "agent_runner.contexts.tasks": {
+      "POLL_S": "CT-02"
+    },
+    "agent_runner.credentials.cache": {
+      "eligible": "CR-05"
+    },
+    "agent_runner.crypto.log.events": {
+      "GRACE": "CR-56"
+    },
+    "agent_runner.crypto.log.platform": {
+      "PlatformState.policy": "CR-55",
+      "_policy": "CR-55"
+    },
+    "agent_runner.crypto.log.verify": {
+      "_admit": "CR-55"
+    },
+    "agent_runner.doctor.checks": {
+      "LOGIN_VERSION_TIMEOUT_S": "MI-40",
+      "check_service_throttle": "MI-40"
+    },
+    "agent_runner.files": {
+      "ALERT_SHARE": "MI-15",
+      "CHECK_S": "MI-15",
+      "REARM_SHARE": "MI-15",
+      "RESERVE_FACTOR": "MI-15"
+    },
+    "agent_runner.inbox.pull": {
+      "PERIOD_S": "AR-01"
+    },
+    "agent_runner.mac.restore": {
+      "DFU_POLL": "VM-51",
+      "RESTORE_TIMEOUT": "VM-51"
+    },
+    "agent_runner.metrics.outbox": {
+      "MAX_AGE_S": "CT-36"
+    },
+    "agent_runner.model.merge": {
+      "TICK_S": "MQ-45",
+      "WINDOW_S": "MQ-45"
+    },
+    "agent_runner.operations.pipeline": {
+      "ANSWER_ATTEMPTS": "SE-49",
+      "ANSWER_BACKOFF_S": "SE-49",
+      "ANSWER_GIVE_UP_S": "SE-49",
+      "ANSWER_WINDOW_S": "SE-49",
+      "DUPLICATE_POLL_S": "SE-49",
+      "MCP_WAIT_S": "SE-49",
+      "PENDING_AFTER_S": "SE-49",
+      "Pipeline._decide": "SE-48"
+    },
+    "agent_runner.orchestrator.journal": {
+      "ANSWER_ATTEMPTS": "MI-23"
+    },
+    "agent_runner.prompts.deliver": {
+      "BACKOFF_MAX_S": "SE-29",
+      "BACKOFF_MIN_S": "SE-29",
+      "Deliverer.backoff": "SE-29",
+      "PERIOD_S": "SE-29",
+      "REFRESH_TIMEOUT_S": "SE-29",
+      "TYPED_RETRY_S": "SE-29"
+    },
+    "agent_runner.prompts.release": {
+      "JOBS_S": "SE-33",
+      "WITHDRAW_S": "SE-33"
+    },
+    "agent_runner.prompts.retention": {
+      "RETAIN_S": "MI-19"
+    },
+    "agent_runner.reconcile.engine": {
+      "PERIOD_S": "SE-63"
+    },
+    "agent_runner.requests.service": {
+      "EXPIRY_S": "SE-62",
+      "FUTURE_SKEW_S": "SE-62",
+      "REFRESH_INTERVAL_S": "SE-62"
+    },
+    "agent_runner.retention.tasks": {
+      "INTERVAL_S": "MI-19"
+    },
+    "agent_runner.selfcheck.check": {
+      "HOUR_S": "MI-42",
+      "OWN_SHARE": "MI-42",
+      "PROBE_S": "MI-42",
+      "RESTART_AFTER_S": "MI-42",
+      "SelfCheck._decide": "MI-42"
+    },
+    "agent_runner.selfcheck.tasks": {
+      "SAVE_TIMEOUT_S": "MI-42"
+    },
+    "agent_runner.sessions.lookahead": {
+      "DISPATCH_MAX_S": "SE-24"
+    },
+    "agent_runner.sessions.start": {
+      "STORE_ATTEMPTS": "SE-24"
+    },
+    "agent_runner.store.pool": {
+      "OUTSIDE_RESERVE": "CT-33",
+      "READ_SHARE": "CT-33",
+      "READ_WAIT_S": "CT-33",
+      "WRITE_WAIT_S": "CT-33"
+    },
+    "agent_runner.subagents.controller": {
+      "TICK_S": "SE-55"
+    },
+    "agent_runner.subagents.remote": {
+      "KEEP_PARAMS": "MI-19"
+    },
+    "agent_runner.subagents.turns": {
+      "WAIT_S": "SE-57"
+    },
+    "agent_runner.supervisor": {
+      "BACKOFF_BASE_S": "SE-07",
+      "BACKOFF_CAP_S": "SE-07",
+      "LONG_WINDOW_S": "SE-07",
+      "RESTART_WINDOW_S": "SE-07",
+      "SupervisorPolicy.backoff": "SE-07"
+    },
+    "agent_runner.sync.lease": {
+      "MAX_FAILOVER_SECONDS": "CT-31"
+    },
+    "agent_runner.sync.outbox": {
+      "RETAIN_S": "CT-28"
+    },
+    "agent_runner.sync.push": {
+      "HEDGE_FACTOR": "CT-25",
+      "HEDGE_MIN_S": "CT-25",
+      "HEDGE_SPACING_S": "CT-25",
+      "HEDGE_WINDOW": "CT-25",
+      "IDLE_POLL_S": "CT-25",
+      "MIN_INTERVAL_S": "CT-25"
+    },
+    "agent_runner.vm.lifecycle": {
+      "AGENT_PROBE_TIMEOUT_S": "VM-35",
+      "RECONCILE_WAIT_S": "VM-28"
+    },
+    "agent_runner.vm.lima": {
+      "START_ATTEMPTS": "VM-20",
+      "START_PAUSE_S": "VM-20"
+    },
+    "agent_runner.vm.pool": {
+      "ASSIGN_TIMEOUT_S": "VM-22",
+      "SELFTEST_TIMEOUT_S": "VM-23"
+    },
+    "agent_runner.workvm.browser_live": {
+      "GIVE_UP_SECONDS": "WV-35",
+      "KEEPALIVE_SECONDS": "WV-35"
+    },
+    "agent_runner.workvm.firewall": {
+      "STATE_FRESH_SECONDS": "WV-20",
+      "WATCH_SECONDS": "WV-21"
+    },
+    "agent_runner.workvm.manager": {
+      "VOLUME_POLL": "WV-19",
+      "WorkVms._free_slot": "WV-11"
+    },
+    "agent_runner.workvm.service": {
+      "BOUNDARY_TTL": "WV-20",
+      "VOLUME_TTL": "WV-22",
+      "WATCHER_GRACE": "WV-20"
+    },
+    "agent_runner.workvm.tasks": {
+      "HEALTH_INTERVAL": "WV-45",
+      "INTERVAL": "WV-45"
+    }
+  },
+  "settings": {
+    "HOME": "MI-13",
+    "HUB_URL": "MI-13",
+    "PLATFORM_ROOT_KEY": "MI-13",
+    "STORE_CONNECTIONS": "MI-13",
+    "TEST_MODE": "MI-13",
+    "TEXTFILE_DIR": "MI-13",
+    "VM_PREFIX": "MI-13",
+    "WORKVM_SLOTS_SELF": "MI-13",
+    "WORKVM_SSH_PORT_BASE": "MI-13"
+  }
+}

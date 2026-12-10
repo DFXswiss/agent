@@ -22,7 +22,7 @@
         },
         "workgroup_id": {
           "$ref": "../common.json#/$defs/uuid",
-          "description": "another workgroup the session may read (ADR-089); only for scope workgroup, default: the session's workgroup"
+          "description": "the session's own workgroup; another one is refused (ADR-089 as amended by ADR-636); only for scope workgroup, default: the session's workgroup"
         }
       },
       "required": [
@@ -49,7 +49,7 @@
         },
         "workgroup_id": {
           "$ref": "../common.json#/$defs/uuid",
-          "description": "another workgroup the session may read (ADR-089); default: the session's workgroup"
+          "description": "the session's own workgroup; another one is refused (ADR-089 as amended by ADR-636); default: the session's workgroup"
         }
       },
       "required": [],
@@ -104,7 +104,7 @@
         },
         "workgroup_id": {
           "$ref": "../common.json#/$defs/uuid",
-          "description": "another workgroup the session may read (ADR-089); only for level workgroup, default: the session's workgroup"
+          "description": "the session's own workgroup; another one is refused (ADR-089 as amended by ADR-636); only for level workgroup, default: the session's workgroup"
         }
       },
       "required": [
@@ -516,7 +516,7 @@
     },
     "output_list_workgroups": {
       "type": "object",
-      "description": "my_access null: the task owner has no access to that workgroup",
+      "description": "my_access null: the session does not read that workgroup (a session reads only its own, ADR-636)",
       "properties": {
         "workgroups": {
           "type": "array",
@@ -1087,6 +1087,9 @@
             },
             "instruction_id": {
               "$ref": "../common.json#/$defs/uuid"
+            },
+            "wake": {
+              "$ref": "#/$defs/wake_note"
             }
           },
           "required": [
@@ -1136,6 +1139,12 @@
       "description": "optional client key that marks a repetition as the same request; it never lifts the duplicate rule of an operation type with dedupe fields, and reusing it there for other content is params_invalid",
       "minLength": 1,
       "maxLength": 128
+    },
+    "wake_note": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "description": "WAKE-NOTE: the platform's own sentence to a main session that waits for an operation or a subagent's turn: the session gets a prompt once it is done, so with nothing else to do it ends its turn instead of asking again (05-runner.md section 9 \"Wake\"); never text of a session"
     },
     "operation_waiting": {
       "type": "object",
@@ -1453,6 +1462,9 @@
             },
             "waiting": {
               "$ref": "#/$defs/operation_waiting"
+            },
+            "wake": {
+              "$ref": "#/$defs/wake_note"
             }
           },
           "required": [
@@ -3640,7 +3652,20 @@
             "uptime_seconds",
             "reachable",
             "free_vm_slots",
-            "free_mem_bytes"
+            "free_mem_bytes",
+            "cpu_busy_ratio",
+            "cpu_job_busy_ratio",
+            "cpu_psi_some_avg10",
+            "cpu_psi_some_total_usec",
+            "load1",
+            "guest_mem_total_bytes",
+            "guest_mem_available_bytes",
+            "swap_total_bytes",
+            "mem_psi_some_avg10",
+            "mem_psi_full_avg10",
+            "mem_psi_some_avg60",
+            "mem_psi_full_avg60",
+            "oom_kills"
           ]
         },
         "since": {
@@ -3701,7 +3726,20 @@
             "uptime_seconds",
             "reachable",
             "free_vm_slots",
-            "free_mem_bytes"
+            "free_mem_bytes",
+            "cpu_busy_ratio",
+            "cpu_job_busy_ratio",
+            "cpu_psi_some_avg10",
+            "cpu_psi_some_total_usec",
+            "load1",
+            "guest_mem_total_bytes",
+            "guest_mem_available_bytes",
+            "swap_total_bytes",
+            "mem_psi_some_avg10",
+            "mem_psi_full_avg10",
+            "mem_psi_some_avg60",
+            "mem_psi_full_avg60",
+            "oom_kills"
           ]
         },
         "points": {

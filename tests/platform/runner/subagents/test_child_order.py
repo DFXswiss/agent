@@ -1,4 +1,4 @@
-"""U-RUN-subagents (KONZEPT E-71, ADR-818 section 5): a child session starts on the access the hub ordered for it in
+"""U-RUN-subagents (KONZEPT E-73, ADR-818 section 5): a child session starts on the access the hub ordered for it in
 the registration answer of its `subagent.request` (`child_access`), end to end through the pipeline, the executor
 `Subagents.start_child` and the session start - and on no access when the hub named no order."""
 

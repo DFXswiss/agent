@@ -44,7 +44,10 @@ confirmation; written only before ADR-432). Revocation clears `bundle_ct`. Any n
 index `agent_user_gen` on `(user_id, gen)` unique (ADR-432).
 `hub.ceremony.pairing_id uuid null` and `hub.browser_session.pairing_id uuid null` (the login ceremony that confirms
 a pairing, §5). `hub.audit.agent_id uuid null` (§7). Unclaimed rows (`open`, `confirmed`) are deleted one hour after
-`expires_at` (job `agents.unclaimed_purge`); a user deleted as an orphan registration loses its agent rows. Limits:
+`expires_at` (job `agents.unclaimed_purge`); a user deleted as an orphan registration loses its agent rows. Since rule
+[E-66](../KONZEPT.md#e-66) (2026-12-08) every deleted or changed agent row is kept in `hub.row_history` without its
+sealed bundles (`02-data-model.md` §2.10); no API reads it, so a removed agent stays unusable; the reset of an expired
+handover (`handover_ct`) is a recorded exception as secret material. Limits:
 at most 3 unexpired `open` pairings per source and 10 000 in all (`429 rate_limited`), on top of the anonymous limit.
 Org exports carry the agent rows of the org's users.
 Migration `0017_agent_remote_pairing.sql` (ADR-067, additive): `remote boolean NOT NULL DEFAULT false`, `nonce bytea

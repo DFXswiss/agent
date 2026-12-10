@@ -8,12 +8,16 @@ import asyncio
 import dataclasses
 from typing import Any
 
+import pytest
+
 from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.errors import GuestUnreachable
+from agent_runner.pings import note
 from agent_runner.subagents import controller as controller_module
 from agent_runner.subagents.controller import GRACE_S, SETTLE_MAX_S, SETTLE_S, Subagents, ping_id
 
 from ..reconcile.rig import Rig
+from ..sync.fakehub import SCHEMAS
 from .kit import SKit, older_guest, run
 from .kit import setup as kit_setup
 
@@ -214,6 +218,67 @@ def test_a_restarted_daemon_pings_recently_ended_children_again_with_the_same_pi
         )
         await restarted.tick()
         assert [(p.parent_session_id, p.ping_id) for p in found.pinged] == [(parent, ping_id(child))] * 2
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(
+    ("state", "reason"),
+    [
+        ("failed", "agent_exited"),  # the child's model gave up
+        ("failed", "runtime_exceeded"),  # timed out: the runtime limit
+        ("failed", "timeout"),  # timed out: its start
+        ("failed", "oom"),
+        ("stopped", None),  # cancelled: stopped by `subagent.stop` or the platform
+    ],
+)
+def test_every_end_of_a_child_pings_its_parent_with_a_ping_that_may_wake_it(
+    rig: Rig, state: str, reason: str | None
+) -> None:
+    """A main session that ended its turn to wait for its subagent is woken by this ping (`pings.wake`): a child that
+    fails, is cancelled or times out pings like one whose turn ended, so the parent is never left waiting."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child = await working_child(found)
+        await found.tick()
+        await found.state(child, state, **({} if reason is None else {"reason": reason}))
+        await found.tick()
+        found.env.clock.now += SETTLE_S  # a stopped child's end settles first (its last outputs), a failed one not
+        await found.tick()
+        assert [(p.parent_session_id, p.child_session_id, p.wake) for p in found.pinged] == [(parent, child, True)]
+
+    run(rig, body)
+
+
+def test_a_running_child_tells_its_main_session_that_it_is_woken(rig: Rig) -> None:
+    """`pings.note`: while the child's turn runs, a main session that asks learns that it gets a prompt when the turn
+    ends; not a parent that is a subagent itself (never woken), not a guest without WAKE-NOTE, never once it ended."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child = await working_child(found)
+        async with found.env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.golden SET guest_version = '0.33.0', guest_changes = %s", (["WAKE-NOTE"],)
+            )
+        running = (await found.read(parent, {"session_id": child}))["result"]
+        assert running["wake"] == note.NOTES[note.SUBAGENT]
+        assert not SCHEMAS.errors("mcp/tools/get_subagent_result.output.json", running)
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.golden SET guest_changes = %s", ([],))
+        assert "wake" not in (await found.read(parent, {"session_id": child}))["result"]
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.golden SET guest_changes = %s", (["WAKE-NOTE"],))
+            await conn.execute("UPDATE runner.session SET depth = 1 WHERE id = %s", (parent,))
+        assert "wake" not in (await found.read(parent, {"session_id": child}))["result"]
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET depth = 0 WHERE id = %s", (parent,))
+        await found.state(child, "failed", reason="oom")
+        await found.tick()
+        ended = (await found.read(parent, {"session_id": child}))["result"]
+        assert ended["state"] == "failed"
+        assert "wake" not in ended
 
     run(rig, body)
 

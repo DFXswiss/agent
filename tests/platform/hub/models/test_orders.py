@@ -1,4 +1,4 @@
-"""U-HUB-models (KONZEPT E-71, ADR-818 sections 5 to 7): the access order on the wire. The hub tells the runner its
+"""U-HUB-models (KONZEPT E-73, ADR-818 sections 5 to 7): the access order on the wire. The hub tells the runner its
 choice as `sessions[].access` of `GET /v1/device/state` (`subscriptions.api` 6) and, for a child that starts before
 the next device state lists it, as `child_access` of the registration answer of `subagent.request` - only to a runner
 that announced `model.access_order`. An order for such a runner is a placement that counts, an order for any other

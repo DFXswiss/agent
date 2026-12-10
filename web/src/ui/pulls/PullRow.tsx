@@ -1,13 +1,12 @@
 // One linked pull request (KOR-48, ADR-084; the workgroup's "Pull requests" view and the task's panel): the pull
 // request (`owner/name#n` and its title, or "details unavailable" for a link whose body is missing or does not open),
-// which GitHub account opened it ("Opened by <login>": the person's own account or a company account, ADR-113),
-// its state (open, draft, merged, closed - for a link the hub knows as merged or closed its outcome, without a device
-// read, contracts/changes/PR-LINKS.md) and for an open one the conflict state ("Conflict", "Being checked" – never
-// "No conflict" before GitHub computed it – or "No conflict"), the link to GitHub (https only), the task it is linked
-// to, "Conflicts fixed, branch updated" with the merge commit, the migration check (HOT-54, ADR-504: "Not mergeable"
-// with what to rename, the new migrations, late IDs, other pull requests taking the same number or ID), the task's
-// newest review verdict with
-// its head (marked when the head has moved on since), and the controls:
+// which GitHub account opened it ("Opened by <login>": the task owner's own account or a company account, ADR-113,
+// ADR-636), its state (open, draft, merged, closed - for a link the hub knows as merged or closed its outcome, without
+// a device read, contracts/changes/PR-LINKS.md) and for an open one the conflict state ("Conflict", "Being
+// checked" – never "No conflict" before GitHub computed it – or "No conflict"), the link to GitHub (https only), the
+// task it is linked to, "Conflicts fixed, branch updated" with the merge commit, the migration check (HOT-54, ADR-504:
+// "Not mergeable" with what to rename, the new migrations, late IDs, other pull requests taking the same number or ID),
+// the task's newest review verdict with its head (marked when the head has moved on since), and the controls:
 //
 // - "Fix conflicts" only for a conflict of a pull request in the same repository and only for users who may write
 //   prompts to the task; a fork's pull request says that the button is not available there;

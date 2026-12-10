@@ -6,7 +6,8 @@ session this device runs that has not ended (not `stopping`, `stopped` or `faile
 as is an entry of the wrong shape (with a fact line; the rest of the list still counts). Taken pings are stored
 (idempotent by `ping_id`, `send.Pinger.store`); then every unsent ping of a session that can take it is sent
 (`send.Pinger.flush`), which also retries the runner's own pings that found no running guest before. A listed ping
-stays listed until the guest journaled its delivery and the outbox audit `ping.delivered` reached the hub.
+stays listed until the guest journaled its delivery and the outbox audit `ping.delivered` reached the hub. Last, the
+wakes of idle main sessions that could not be handed over when their ping went out are tried again (`wake.run_once`).
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from agent_runner.pings import wake
 from agent_runner.pings.send import Pinger, PingInvalid, pinger_for
 from agent_runner.reconcile import wire
 from agent_runner.reconcile.engine import Run
@@ -55,6 +57,7 @@ async def pings_step(run: Run) -> None:
     pinger = pinger_for(run.context)
     if pinger is not None:
         await apply_desired(pinger, run.desired)
+    await wake.run_once(run.context)
 
 
 STEPS = [ReconcileStep(70, "pings", pings_step)]

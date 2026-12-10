@@ -2,7 +2,10 @@
 
 Status: Accepted (2026-11-25) – supersedes [ADR-024](024-session-read-scope.md) (its default-workgroup addendum was
 already superseded by interpretation [A13](../KONZEPT.md#a-13)); amends [ADR-058](058-admins-read-every-workgroup.md)
-§1 ("platform sessions do not inherit") for reads.
+§1 ("platform sessions do not inherit") for reads; amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)
+(2026-12-05, [E-72](../KONZEPT.md#e-72) point 2C): a session reads only its own workgroup and the organization level,
+whoever instructs it, a process analysis too; the organization level of section 1 (#566) follows the workgroup, not
+the person: while the session's workgroup is released to support (ADR-096), no turn reads it.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §2, §5 and the consequences - with the last steps of P7 the central executor, which holds the workgroup keys, evaluates and answers the reads of a session on a platform device and seals the answer under the session key; the runner device no longer reads a workgroup with a key it holds, so the content a session read is plaintext in its guest and not on the runner device, and a runner device of the platform holds no workgroup key (§4a). The read scope itself stays as decided, including the condition of §2 that the session's device is assigned to the workgroup and the answer `unavailable` otherwise, which the central executor applies. Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [§8 Punkt 5](../KONZEPT.md#k-8-b5), [§8 Punkt 6](../KONZEPT.md#k-8-b6), [Idee 43](../KONZEPT.md#k-idee-43), [E-11](../KONZEPT.md#e-11), [A11](../KONZEPT.md#a-11)

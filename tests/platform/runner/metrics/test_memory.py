@@ -54,6 +54,11 @@ def test_the_proc_files_of_a_vm() -> None:
     assert flood is not None
     assert (flood.total_bytes, flood.available_bytes, flood.oom_kills) == (memory.MAX_COUNT,) * 3
     assert flood.psi_some_avg10 == 100.0
+    # a forged tiny pressure (the hub's `real` column refuses 1e-50) is rounded to 4 decimals: 0.0
+    tiny = "0." + "0" * 49 + "1"
+    small = parse_proc(f"MemTotal: 100 kB\nMemAvailable: 1 kB\nfull avg10={tiny} avg60=0.123456 avg300=0 total=1\n")
+    assert small is not None
+    assert (small.psi_full_avg10, small.psi_full_avg60) == (0.0, 0.1235)
     assert parse_proc("MemTotal: 100 kB\nMemAvailable: ²² kB\noom_kill ²\n") is None
     assert parse_proc("MemTotal: 100 kB\n") is None
     assert parse_proc("MemAvailable: 100 kB\n") is None

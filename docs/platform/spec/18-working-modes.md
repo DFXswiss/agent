@@ -47,7 +47,10 @@ Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32);
   session whose verified author is the operation's acting user (the person of the turn) is opened into memory, and
   the quote must be a part of it with white space collapsed and case folded. Otherwise `rejected`
   `mode_not_instructed` ("Only a person's instruction can switch on a mode; ask with human.question."). A child
-  session, a turn of several persons and an unreadable prompt never pass. Target of
+  session, a turn of several persons, an unreadable prompt and a turn of text typed into the session's window
+  (`runner.session.turn_typed`, migration `20261210131326_session_turn_typed`, stamped on the operation at its receipt as
+  `actor_typed`, which decides: typed text is stored nowhere, E-46, so there is no verified instruction to quote;
+  ADR-636) never pass. Target of
   [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the
   party open decision D-538-3 names for verifying a prompt makes this check, and the runner gets only the outcome;
   until then it is the runner's pre-check.
@@ -80,11 +83,12 @@ Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32);
 - `agent_runner.modes.drivers`: a driver per mode (`DRIVERS`); `run_once` (reconcile step `mode_drivers`) works each
   due mode once: state in `runner.mode_driver` (take-over from the hub's last reported state on a new device), rate
   budget per GitHub identity (`runner.mode_rate`, 600 per hour for all drivers of the device), the step, its
-  operations recorded as operations of the task's main session with the chooser as acting user (the ordinary
-  pipeline: checks, registration, audit, execution), the wake-up (a paused session is resumed and gets a content-free
-  platform sentence naming the operation, the continuation path of ADR-081) and the report `PUT
-  /v1/device/tasks/{task}/modes/{mode}/driver` (metadata only; `{on: false}` stops the driver). The chooser acts only
-  while the device's verified log still gives that person `wg:write` on the session's workgroup
+  operations recorded as operations of the task's main session through the ordinary pipeline (checks, registration,
+  audit, execution) with the chooser as acting user for the audit only - they act with the task's access (ADR-636) -,
+  the wake-up (a paused session is resumed and gets a content-free platform sentence naming the operation, the
+  continuation path of ADR-081) and the report `PUT
+  /v1/device/tasks/{task}/modes/{mode}/driver` (metadata only; `{on: false}` stops the driver). A driver steps only
+  while the device's verified log still gives the chooser `wg:write` on the session's workgroup
   (`credentials.acting.still_acting`); otherwise the driver holds the mode - no step, no operation, no wake, its state
   unchanged - until the hub's switch-off (`chooser_left`, section 2) reaches the device.
 - Drivers run no repository code and start no process (a structural test); repository code runs only as `test.run` in

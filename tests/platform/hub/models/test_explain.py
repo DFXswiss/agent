@@ -1,4 +1,4 @@
-"""U-HUB-models (KONZEPT E-71, ADR-818 section 8): why a session runs on its subscription. `GET /v1/sessions/{session}`
+"""U-HUB-models (KONZEPT E-73, ADR-818 section 8): why a session runs on its subscription. `GET /v1/sessions/{session}`
 carries the hub's newest decision in `subscriptions.decision` - the ordered access, the chosen subscription with the
 figure the decision was made with (the figure "net free" of "My subscriptions"), the placements counted and its rank,
 the trigger and the time, and every other candidate with its figure or the reason it was excluded. A reader sees a

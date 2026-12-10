@@ -423,6 +423,7 @@ def test_vm_samples_carry_vcpus_and_the_broken_state() -> None:
         "free_vm_slots": None,
         "free_mem_bytes": None,
         "cpus": 4,
+        **outbox.NO_CPU,  # a stopped work VM is not probed: its CPU health fields are null (CPU-HEALTH)
     }
     assert 'agent_runner_vm_state{vm="vm-0000dead",wg="' in textfile.render(textfile.metrics_of(found))
 

@@ -254,6 +254,32 @@ def test_a_follow_up_is_handed_over_with_the_childs_sender_line_and_answered_in_
     run(rig, body)
 
 
+def test_an_instruction_from_a_typed_turn_hands_the_guessed_writer_to_no_child(rig: Rig) -> None:
+    """ADR-636 point 5: the parent's turn was typed into its pane, its writer (`OTHER`) only a guess for the audit. The
+    instruction's operation names the writer and is stamped typed, but the child's sender line names no person, and
+    the child's turn that accepts it - and every operation of that turn - acts for nobody (`turns.passed_on`)."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _first = await full_child(found)
+        await found.output(child, "First answer.", "msg_a")
+        await turn_ends(found, child)
+        await settle_turn(found)
+        await instructed_by(found, parent, OTHER)
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET turn_typed = true WHERE id = %s", (parent,))
+        op = await instruct(found, parent, child)
+        assert (op.state, op.actor_id, op.actor_typed) == ("succeeded", OTHER, True)
+        ((_sid, _prompt_id, _text, line),) = guest(found).registered()
+        assert line is not None
+        assert line.startswith(f"agent.dfx.swiss instruction from: your parent session (session {parent})")
+        assert OTHER not in line
+        await found.state(child, "prompt_accepted", prompt_id=op.id)
+        assert await stamp(found, child) is None
+
+    run(rig, body)
+
+
 def test_instructions_are_handed_over_one_per_turn_and_a_queued_one_never_changes_the_running_turns_actor(
     rig: Rig,
 ) -> None:

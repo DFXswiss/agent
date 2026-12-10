@@ -1,6 +1,7 @@
 # ADR-107: Captured tasks – a task is captured like a ticket, assigned and prioritised, and an agent starts only when someone starts it
 
-Status: Accepted (2026-11-26)
+Status: Accepted (2026-11-26); decision 1 amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)
+(2026-12-05, [E-72](../KONZEPT.md#e-72)): a session counts as its task owner
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [A22](../KONZEPT.md#a-22), [E-04](../KONZEPT.md#e-04), [E-21](../KONZEPT.md#e-21), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26)
 - Deviates from DESIGN.md: no
@@ -177,10 +178,10 @@ accepted this reading with the addendum; one setting turns it (point 3).
 ### Decision
 1. **The acting person.** A request is the person's own (browser session), or comes from an agent of that person
    (ADR-056/ADR-082: the principal is already the user, `agents.store.acting_user`). An account of an agent alone
-   (ADR-071) has no person behind it and counts as itself. A session acts for the person of its current instruction
-   (`triggered_by`, ADR-070 addendum HOT-28), and for the task owner when there is none (a continuation of the
-   platform) or when the turn has several instructing people, the case the runner already treats as "no actor"
-   (`agent_runner/queries/rights.py`).
+   (ADR-071) has no person behind it and counts as itself. A session acts as the agent of its task
+   ([E-72](../KONZEPT.md#e-72), ADR-636, which replaces the earlier rule that a session acted for the person of its
+   current instruction): it counts as the task owner, and the person of its instruction (`triggered_by`) is named in
+   the audit only.
 2. **Created means responsible.** `POST /v1/tasks` without `assignee_id` stores the acting person as `assignee_id`,
    for a captured task and for a task with an agent alike, so the web, the CLI's `task create` and `task capture`, the
    hosted orchestrator (ADR-320) and every later client get it from the hub, not from each client. A named

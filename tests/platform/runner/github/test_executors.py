@@ -30,7 +30,7 @@ from agent_runner.operations.settings import DEFAULTS
 from agent_runner.orgs.db import session
 
 from ..credentials.identity_kit import session_of
-from ..credentials.kit import ALICE, Env, github_body, kit_env, make_record
+from ..credentials.kit import ALICE, RELEASED_WG, Env, github_body, kit_env, make_record
 from ..sync.fakehub import CONTRACTS
 from .conftest import OTHER_TOKEN, REPO, TOKEN, GitHub
 
@@ -42,9 +42,13 @@ Executor = Callable[[OperationContext], Awaitable[dict[str, Any]]]
 def context_for(env: Env, params: dict[str, Any], **kw: Any) -> OperationContext:
     return OperationContext(
         context=env.context,
-        operation=SimpleNamespace(  # type: ignore[arg-type]
-            id=uuid7(), type="github.test", actor_id=kw.get("owner", ALICE), owner_id=kw.get("owner", ALICE)
-        ),
+        operation=SimpleNamespace(
+            id=uuid7(),
+            type="github.test",
+            actor_id=kw.get("owner", ALICE),
+            owner_id=kw.get("owner", ALICE),
+            wg_id=RELEASED_WG,
+        ),  # type: ignore[arg-type]
         session=SimpleNamespace(owner_id=kw.get("owner", ALICE)),  # type: ignore[arg-type]
         params=params,
         data=kw.get("data", {}),
@@ -604,7 +608,7 @@ def precheck_request(env: Env, op_type: str, params: dict[str, Any], owner: str 
     )
     return PrecheckRequest(
         context=env.context,
-        operation=SimpleNamespace(id=uuid7(), type=op_type, actor_id=owner, owner_id=owner),  # type: ignore[arg-type]
+        operation=SimpleNamespace(id=uuid7(), type=op_type, actor_id=owner, owner_id=owner, wg_id=RELEASED_WG),  # type: ignore[arg-type]
         session=session_of(owner),  # type: ignore[arg-type]
         settings=settings,
         params=params,
@@ -651,8 +655,8 @@ def test_prechecks_check_connection_and_repository_access(store_dsn: str, github
         # the repository's answer is fresh for `quota.FRESH_REPO_S` (ADR-798): asked once, then given again
         assert github.paths() == ["GET /user", f"GET /repos/{REPO}", *rule]
         assert await refused(env, "github.comment", {"repo": "octo-org/hidden"}) == "repo_not_accessible"
-        assert await refused(env, "github.comment", {"repo": REPO}, owner=None) == "github_not_connected"
-        assert await refused(env, "github.list_repositories", {}, owner=None) == "github_not_connected"
+        assert await refused(env, "github.comment", {"repo": REPO}, owner=None) == "identity_forbidden"
+        assert await refused(env, "github.list_repositories", {}, owner=None) == "identity_forbidden"
         github.clock.now += quota.FRESH_REPO_S  # the fresh answer ended: the repository is asked again
         github.faults({"route": "GET /repos/{owner}/{repo}", "kind": "error", "status": 503, "times": 1})
         assert await refused(env, "github.comment", {"repo": REPO}) == "upstream_error"

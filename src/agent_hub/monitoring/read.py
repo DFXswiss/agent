@@ -29,7 +29,8 @@ stored, so a sample stored before them gets them as well. Sessions carry the sha
 request used (`context_share`, null without a usage row or a window; the one rule of it,
 `agent_hub.consumption.totals.context_share`, KONZEPT E-58). Devices carry presence and the capacity fields of
 the device list (`agent_hub.scheduler.core.Capacity.fields`: `capacity_low` - the host is really short, ADR-364 - with
-what is short, `capacity_reasons`, `memory_use`, `cpu_use`, `session_limit`) and, once their runner proposed one,
+what is short, `capacity_reasons`, `memory_use`, the load score `load` of ADR-819, `session_limit`) and, once their
+runner proposed one,
 `name_hint` (`agent_hub.device.name_hint`), sessions the VM their row names (`vm_id`, null without one) and their
 `usage_counter` row (null before the first `usage` item). `summary` counts what the screen warns about, over every
 entity the member sees and before the session cap: the devices with `capacity_low`, the VMs and work VMs whose fresh
@@ -42,17 +43,35 @@ that range that ends with the bucket holding its clock, `[to - length, to)` with
 starting at `from`; each point is `[bucket start, value]` with null for a bucket without data. A range that starts
 within the raw retention (`RAW_RETENTION`, 7 h) is read from the raw samples (`step` >= 15 s), an older one from the
 5-minute rollups (`step` >= 300 s). Gauges are averaged over a bucket (rollups weighted by their sample count);
-counters (`net_rx_bytes`, `net_tx_bytes`), `uptime_seconds` and `reachable` (1/0) take the newest value in the bucket.
+counters (`net_rx_bytes`, `net_tx_bytes`, `cpu_psi_some_total_usec`, `oom_kills`), `uptime_seconds` and `reachable`
+(1/0) take the newest value in the bucket. The memory inside a VM or work VM is a series too (`MEMORY_SERIES`: total,
+available, swap, the memory pressure and the OOM kills; 08-monitoring.md section 1.1), with the same retention.
 The derived metrics `net_rx_rate`/`net_tx_rate` (`RATE_METRICS`, only on `GET /v1/monitoring/series`) are the bytes
 per second of the counter between a bucket's newest value and the one of the bucket with a value before it (null for
 the first such bucket and after a counter reset). The answer of `GET /v1/monitoring/series` names its window (`from`,
 `to`, `step`) and whether it was read from the rollups (`rollup`). The rights are those of the overview for the
 entity: a device of an org the caller is a member of, a VM or session of a workgroup the caller reads, a work VM whose
 session (of its newest sample) is of a workgroup the caller reads; anything else is `404 not_found`.
+
+**CPU state** (CPU-HEALTH, `cpu_state`): every VM and work VM of the overview carries `ok`, `tight` or `full` from its
+newest fresh sample when that measured the CPU (`cpu_state`, thresholds as constants), null without one; a work VM is
+judged on the busy share of its job limit (`cpu_job_busy_ratio`, vCPUs - 1, which its runner sends). The samples carry
+the CPU health itself (`cpu_busy_ratio`, `cpu_job_busy_ratio`, `cpu_psi_*`, `load1`, `cpu_probe`).
+
+**Job timeline** (JOB-TIMELINE, `GET /v1/monitoring/job?id=`): the memory and CPU timeline of one ended job of a work
+VM (`hub.job_memory`) by its job ID (`j-...`) or the test run it belongs to (`tr-...`): times, `interval_ms`,
+`step_ms`, `peak_bytes`, `oom_kills` with `oom_killed` (true when the kernel killed a process of the job for memory,
+null when the VM could not say), the session's task and workgroup, and `samples` (`[offset_ms, job_bytes,
+available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]`, PSI in percent 0..100, null values for a missed
+point). The hub orders the points by offset and computes from them what the clients show (E-58, `job_view`): `cores`
+per point (the cores the job used since the point before it) and the `summary` (points, missed points, the largest job
+bytes, the smallest available bytes, the largest pressure, the most cores, the peak and the OOM kill). The rights are
+those of the session's workgroup (`wg:read`), like a session's series; anything else is `404 not_found`.
 """
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
@@ -67,7 +86,7 @@ from agent_hub.consumption.totals import context_share
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
-from agent_hub.monitoring.rollup import BUCKET_SECONDS, GAUGES, RAW_RETENTION
+from agent_hub.monitoring.rollup import BUCKET_SECONDS, GAUGES, MEMORY_GAUGES, RAW_RETENTION
 from agent_hub.orgs.rights import wg_access
 from agent_hub.scheduler.core import CAPACITY_FIELDS
 from agent_hub.stream.sse import readable_scopes
@@ -93,7 +112,17 @@ SAMPLE_COLUMNS = (
     "state",
     "free_vm_slots",
     "free_mem_bytes",
+    "cpu_busy_ratio",
+    "cpu_job_busy_ratio",
+    "cpu_psi_some_avg10",
+    "cpu_psi_some_total_usec",
+    "load1",
+    "cpu_probe",
 )
+RATIOS = frozenset({"cpu_ratio", "cpu_busy_ratio", "cpu_job_busy_ratio", "cpu_psi_some_avg10", "load1"})
+"""Sample columns of type `real`, answered as JSON numbers with a fraction."""
+CPU_KINDS = ("vm", "workvm")
+"""The entities that carry a `cpu_state` (CPU-HEALTH)."""
 USAGE_COLUMNS = (
     "requests",
     "input_tokens",
@@ -127,7 +156,12 @@ answer has none)."""
 LATEST_COLUMNS = (*SAMPLE_COLUMNS, "cpus", *MEMORY_COLUMNS)
 """What a stored sample returns: `cpus` (a VM's or work VM's configured vCPUs) only when set, the memory columns only
 with `mem_state`."""
-METRICS = frozenset(name for name in SAMPLE_COLUMNS if name != "state")
+RAW_ONLY = ("state", "cpu_probe")
+"""Sample columns that are no series: states."""
+MEMORY_SERIES = (*MEMORY_GAUGES, "oom_kills")
+"""The memory inside a VM or work VM that is also a series (raw and rollups): the reserve, the light and the alarms are
+judgements of one sample, no series."""
+METRICS = frozenset((*(name for name in SAMPLE_COLUMNS if name not in RAW_ONLY), *MEMORY_SERIES))
 RATE_METRICS = {"net_rx_rate": "net_rx_bytes", "net_tx_rate": "net_tx_bytes"}
 """The derived series of `GET /v1/monitoring/series`: rate metric -> the counter it is the rate of."""
 RANGES = {
@@ -147,13 +181,34 @@ PREVIOUS = (
     " WHERE p.entity_kind = {kind} AND p.entity_id = {id} AND p.ts < {ts} ORDER BY p.ts DESC LIMIT 1) prev ON true"
 )
 """The sample before the newest one of an entity (`net_rates`), joined as `prev`."""
-_FLOATS = frozenset(
-    {"cpu_ratio", "mem_psi_some_avg10", "mem_psi_some_avg60", "mem_psi_full_avg10", "mem_psi_full_avg60"}
-)
+_FLOATS = RATIOS | {"mem_psi_some_avg10", "mem_psi_some_avg60", "mem_psi_full_avg10", "mem_psi_full_avg60"}
+CPU_FULL_BUSY = 0.90
+"""CPU state `full` (CPU-HEALTH): the guest's vCPUs (a work VM: its job limit) were busy more than 90 % since the
+previous sample."""
+CPU_FULL_PRESSURE = 20.0
+"""CPU state `full`: PSI cpu `some` avg10 above 20 % - runnable tasks waited for a CPU a fifth of the time."""
+CPU_TIGHT_BUSY = 0.70
+"""CPU state `tight`: busy more than 70 % - little room for the next parallel job."""
+CPU_TIGHT_PRESSURE = 5.0
+"""CPU state `tight`: PSI cpu `some` avg10 above 5 % - tasks start to queue for a CPU."""
 ENTITY_KINDS = ("device", "vm", "session", "workvm")
 _VM_ID_RE = re.compile(r"vm-[0-9a-f]{8}")
 _WORKVM_ID_RE = re.compile(r"wvm-[0-9a-f]{8}")
 _STEP_RE = re.compile(r"[1-9][0-9]{1,6}")
+_JOB_RE = re.compile(r"(?:j|tr)-[0-9a-f]{12}")
+JOB_COLUMNS = (
+    "job_id",
+    "run_id",
+    "workvm_id",
+    "session_id",
+    "started_at",
+    "ended_at",
+    "interval_ms",
+    "step_ms",
+    "peak_bytes",
+    "oom_kills",
+    "samples",
+)
 
 
 # --- samples ---
@@ -216,6 +271,27 @@ def sample_json(ts: datetime, values: Sequence[Any], previous: Sequence[Any] | N
     found["guest_mem_available_share"] = share(named["guest_mem_available_bytes"], named["guest_mem_total_bytes"])
     found["stale_at"] = stale_at(ts)
     return found
+
+
+def cpu_state(sample: Mapping[str, Any] | None, now: datetime, kind: str = "vm") -> str | None:
+    """The CPU state of a VM or work VM (CPU-HEALTH): `ok`, `tight` or `full` from its newest sample (thresholds in the
+    constants above; a work VM is judged on the busy share of its job limit, `cpu_job_busy_ratio`, when its runner
+    sent it), null when that sample is stale or did not measure the CPU (`cpu_probe` not `ok`). `ok` needs a measured
+    busy share; without one only what the pressure shows alone counts (`full`, `tight`) - never a guess."""
+    if sample is None or is_stale(sample, now) or sample.get("cpu_probe") != "ok":
+        return None
+    busy, some = sample.get("cpu_busy_ratio"), sample.get("cpu_psi_some_avg10")
+    if kind == "workvm" and sample.get("cpu_job_busy_ratio") is not None:
+        busy = sample["cpu_job_busy_ratio"]
+
+    def over(busy_limit: float, pressure_limit: float) -> bool:
+        return (busy is not None and busy > busy_limit) or (some is not None and some > pressure_limit)
+
+    if over(CPU_FULL_BUSY, CPU_FULL_PRESSURE):
+        return "full"
+    if over(CPU_TIGHT_BUSY, CPU_TIGHT_PRESSURE):
+        return "tight"
+    return "ok" if busy is not None else None
 
 
 def latest_samples(connection: Connection, kind: str, ids: Iterable[str]) -> dict[str, dict[str, Any]]:
@@ -390,6 +466,7 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
                 "state": state,
                 "latest": latest,
                 "stale": is_stale(latest, now),
+                "cpu_state": cpu_state(latest, now),
             }
         )
     sessions = []
@@ -428,6 +505,7 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
                 "state": latest["state"],
                 "latest": latest,
                 "stale": is_stale(latest, now),
+                "cpu_state": cpu_state(latest, now, "workvm"),
             }
         )
     listed = {device["device_id"] for device in devices}
@@ -561,6 +639,94 @@ def entity_wg(connection: Connection, kind: str, entity_id: str) -> UUID | None:
         table = "hub.vm" if kind == "vm" else "hub.session"
         found = connection.execute(f"SELECT wg_id FROM {table} WHERE id = %s", (entity_id,)).fetchone()
     return None if found is None or found[0] is None else UUID(str(found[0]))
+
+
+def parse_job(params: Mapping[str, str | None]) -> str:
+    """The job of `GET /v1/monitoring/job`: a job ID (`j-...`) or a test run ID (`tr-...`)."""
+    found = params.get("id")
+    if found is None or _JOB_RE.fullmatch(found) is None:
+        raise _invalid("/id")
+    return found
+
+
+def job_memory(connection: Connection, user: UUID, ident: str) -> dict[str, Any]:
+    """`GET /v1/monitoring/job` (module docstring): the memory timeline of a job or test run whose session is of a
+    workgroup the user reads (the newest readable one when a job ID came from several devices: a row another device
+    sent under the same ID never hides it); anything else is `404 not_found`."""
+    column = "run_id" if ident.startswith("tr-") else "job_id"
+    rows = connection.execute(
+        f"SELECT {', '.join(f'm.{name}' for name in JOB_COLUMNS)}, s.task_id, s.wg_id FROM hub.job_memory m"
+        f" JOIN hub.session s ON s.id = m.session_id WHERE m.{column} = %s ORDER BY m.ended_at DESC",
+        (ident,),
+    ).fetchall()
+    row = next((found for found in rows if wg_access(connection, UUID(str(found[-1])), user) is not None), None)
+    if row is None:
+        raise HubError("not_found")
+    found = dict(zip(JOB_COLUMNS, row, strict=False))
+    kills = found["oom_kills"]
+    return {
+        "job_id": found["job_id"],
+        "run_id": found["run_id"],
+        "workvm_id": found["workvm_id"],
+        "session_id": str(found["session_id"]),
+        "task_id": str(row[-2]),
+        "wg_id": str(row[-1]),
+        "started_at": format_time(found["started_at"]),
+        "ended_at": format_time(found["ended_at"]),
+        "interval_ms": found["interval_ms"],
+        "step_ms": found["step_ms"],
+        "peak_bytes": found["peak_bytes"],
+        "oom_kills": kills,
+        "oom_killed": None if kills is None else kills > 0,
+        **job_view(found["samples"], found["peak_bytes"], None if kills is None else kills > 0),
+    }
+
+
+Point = list[Any]
+"""`[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]` of a job timeline."""
+
+
+def job_view(samples: list[Point], peak_bytes: int | None, oom_killed: bool | None) -> dict[str, Any]:
+    """What `GET /v1/monitoring/job` shows of a stored timeline (E-58: computed once, here; the web and
+    `agent-platform test show` only show it): `samples` ordered by offset, `cores` per point (`job_cores`) and the
+    `summary` - points, missed points (every value but the offset null; a measured point may still lack one value),
+    the largest job bytes, the smallest available bytes, the largest pressure (PSI `some` avg10, percent), the most
+    cores, the peak (the cgroup's, else the largest measured job bytes) and whether the OOM killer hit the job."""
+    ordered = sorted(samples, key=lambda point: point[0])
+    cores = job_cores(ordered)
+    job, available, pressure = (_measured(ordered, index) for index in (1, 2, 3))
+    return {
+        "samples": ordered,
+        "cores": cores,
+        "summary": {
+            "points": len(ordered),
+            "missing": sum(1 for point in ordered if all(value is None for value in point[1:])),
+            "max_job_bytes": max(job, default=None),
+            "min_available_bytes": min(available, default=None),
+            "max_psi_some_avg10": max(pressure, default=None),
+            "max_job_cores": max((value for value in cores if value is not None), default=None),
+            "peak_bytes": peak_bytes if peak_bytes is not None else max(job, default=None),
+            "oom_killed": oom_killed,
+        },
+    }
+
+
+def _measured(points: list[Point], index: int) -> list[Any]:
+    return [point[index] for point in points if point[index] is not None]
+
+
+def job_cores(points: list[Point]) -> list[float | None]:
+    """The cores the job used between each point and the one before it: the CPU time between them (microseconds) over
+    the time between them, rounded to 3 decimals; null for the first point, for a pair with a missed point (no CPU
+    time), for a CPU time that fell and for two points at the same offset - never 0 for a value that is not known."""
+    found: list[float | None] = [None] if points else []
+    for before, after in itertools.pairwise(points):
+        known = before[5] is not None and after[5] is not None
+        if not known or after[0] <= before[0] or after[5] < before[5]:
+            found.append(None)
+        else:
+            found.append(round((after[5] - before[5]) / ((after[0] - before[0]) * 1000), 3))
+    return found
 
 
 def _aggregate(metric: str, rollup: bool) -> str:

@@ -1358,7 +1358,7 @@
     },
     "session_access_decision": {
       "type": "object",
-      "description": "why a session runs on its model access: the newest decision of the hub for it (KONZEPT E-71, ADR-818 section 8; agent_hub.models.explain, from hub.access_decision). seq is the seq of the access order, trigger why the decision was made and decided_at when; applied false: the session's runner does not obey access orders, so the order is recorded and no placement (ADR-818 section 7). kind and source name the ordered access (kind null: none; source own: the owner's own record, shared: a further subscription, file: a token file, null for platform and for an order without an access), wait the wait of the order and reason why the session got no access or waits. chosen is the subscription of the organization the session was placed on (source shared or file), else null; most_free whether the session runs on the chosen one (it was eligible and the order has no wait), it had a figure and no eligible candidate ranked before it (false for a session that keeps its subscription while another one became freer, for a session that waits on a used-up subscription, for a chosen one without a figure and without a chosen one): the hub says it, no client compares figures; in_flight whether the starts in flight decided (ADR-818 section 4): most_free holds by the rank and another eligible candidate had a higher free figure, which the sessions placed on it since its reading put behind the chosen one; candidates every other subscription the decision looked at, the eligible ones first in the order of the choice (the rank descending, ties by key, then those without a figure by the fewest placements), then the excluded ones. Every figure is the one the decision was made with: no client computes one",
+      "description": "why a session runs on its model access: the newest decision of the hub for it (KONZEPT E-73, ADR-818 section 8; agent_hub.models.explain, from hub.access_decision). seq is the seq of the access order, trigger why the decision was made and decided_at when; applied false: the session's runner does not obey access orders, so the order is recorded and no placement (ADR-818 section 7). kind and source name the ordered access (kind null: none; source own: the owner's own record, shared: a further subscription, file: a token file, null for platform and for an order without an access), wait the wait of the order and reason why the session got no access or waits. chosen is the subscription of the organization the session was placed on (source shared or file), else null; most_free whether the session runs on the chosen one (it was eligible and the order has no wait), it had a figure and no eligible candidate ranked before it (false for a session that keeps its subscription while another one became freer, for a session that waits on a used-up subscription, for a chosen one without a figure and without a chosen one): the hub says it, no client compares figures; in_flight whether the starts in flight decided (ADR-818 section 4): most_free holds by the rank and another eligible candidate had a higher free figure, which the sessions placed on it since its reading put behind the chosen one; candidates every other subscription the decision looked at, the eligible ones first in the order of the choice (the rank descending, ties by key, then those without a figure by the fewest placements), then the excluded ones. Every figure is the one the decision was made with: no client computes one",
       "properties": {
         "seq": {
           "type": "integer",
@@ -2032,6 +2032,22 @@
       ],
       "additionalProperties": false
     },
+    "cpu_state": {
+      "description": "CPU-HEALTH (optional, an older hub omits it): the CPU state of a VM or work VM from its newest fresh sample that measured the CPU - full above 90 % busy or 20 % CPU pressure (PSI some avg10), tight above 70 % / 5 %, ok below; a work VM is judged on the busy share of its job limit (cpu_job_busy_ratio, vCPUs - 1); ok only when the busy share was measured; null without such a sample (08-monitoring.md section 6)",
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "ok",
+            "tight",
+            "full"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "notification_kind": {
       "type": "string",
       "enum": [
@@ -2616,6 +2632,84 @@
             }
           ]
         },
+        "cpu_busy_ratio": {
+          "description": "CPU-HEALTH: busy share of the guest's vCPUs since the previous sample (0..1)",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_job_busy_ratio": {
+          "description": "CPU-HEALTH (work VM samples): busy share of the vCPUs its jobs may use (vCPUs - 1, #374) since the previous sample (0..1), null when the busy share or the vCPUs are unknown",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_psi_some_avg10": {
+          "description": "CPU-HEALTH: avg10 of the some line of /proc/pressure/cpu in percent (0..100)",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_psi_some_total_usec": {
+          "description": "CPU-HEALTH (counter): stall time of the some line of /proc/pressure/cpu in microseconds",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "load1": {
+          "description": "CPU-HEALTH: 1-minute load of the guest",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_probe": {
+          "description": "CPU-HEALTH: ok = measured inside the guest, unavailable = the guest did not answer in time (no CPU value), null = not a VM or a sample without CPU health",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ok",
+                "unavailable"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "cpus": {
           "type": "integer",
           "minimum": 1,
@@ -2793,77 +2887,6 @@
       ],
       "additionalProperties": false
     },
-    "cpu_use": {
-      "anyOf": [
-        {
-          "type": "object",
-          "description": "the CPU load of a device (agent_hub.scheduler.core.Capacity.cpu_use, contracts/changes/DEVICE-CPU.md): the reported load per core and the admission's bound in percent, whether the load is over the bound, the busy share of the cores (at most 1) and, with the reported cores, load and bound in cores",
-          "properties": {
-            "load_pct": {
-              "$ref": "../common.json#/$defs/count"
-            },
-            "bound_pct": {
-              "$ref": "../common.json#/$defs/count"
-            },
-            "short": {
-              "type": "boolean"
-            },
-            "share": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 1
-            },
-            "cores": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 1
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "load_cores": {
-              "anyOf": [
-                {
-                  "type": "number",
-                  "minimum": 0
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "bound_cores": {
-              "anyOf": [
-                {
-                  "type": "number",
-                  "minimum": 0
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": [
-            "load_pct",
-            "bound_pct",
-            "short",
-            "share",
-            "cores",
-            "load_cores",
-            "bound_cores"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "null while the runner does not report both cpu_load_pct and cpu_load_max_pct"
-    },
     "session_limit": {
       "anyOf": [
         {
@@ -2901,8 +2924,8 @@
         "memory_use": {
           "$ref": "#/$defs/memory_use"
         },
-        "cpu_use": {
-          "$ref": "#/$defs/cpu_use"
+        "load": {
+          "$ref": "../common.json#/$defs/device_load"
         },
         "session_limit": {
           "$ref": "#/$defs/session_limit"
@@ -2934,7 +2957,7 @@
         "capacity_low",
         "capacity_reasons",
         "memory_use",
-        "cpu_use",
+        "load",
         "session_limit"
       ],
       "additionalProperties": false
@@ -3865,7 +3888,7 @@
     },
     "github_choice": {
       "type": "object",
-      "description": "the GitHub accounts a task of one workgroup may choose, computed by the hub (ADR-078 section 3, ADR-113, E-58): usable - what a task the caller owns may choose: the caller's own records, then the company records of the workgroup's organization enabled for it (none in a private organization), in list order; usable_others - what a task of another owner may choose: those company records alone (ADR-628: PUT /v1/tasks/{task}/github-identity refuses another person's own record; absent from an older hub); automatic - the record \"Automatic\" acts with (the workgroup's default, else the organization's, each only while enabled for the workgroup), null in a private organization or without such a default (the task owner's own account acts, ADR-628)",
+      "description": "the GitHub accounts a task of one workgroup may choose, computed by the hub (ADR-078 section 3, ADR-113, E-58): usable - what a task the caller owns may choose: the caller's own records, then the company records of the workgroup's organization enabled for it (none in a private organization), in list order; usable_others - what a task of another owner may choose: those company records alone (ADR-628: PUT /v1/tasks/{task}/github-identity refuses another person's own record; absent from an older hub); automatic - the record \"Automatic\" acts with (the workgroup's default, else the organization's, each only while enabled for the workgroup), null in a private organization or without such a default (the task owner's own account acts, where the owner released it to the workgroup, ADR-636)",
       "properties": {
         "wg_id": {
           "$ref": "../common.json#/$defs/uuid"

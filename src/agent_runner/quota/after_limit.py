@@ -1,5 +1,5 @@
 """The quota of a subscription access is read at once after the provider limited it (KOR-50, ADR-081 section 2;
-KONZEPT E-71, ADR-818 sections 6 and 10).
+KONZEPT E-73, ADR-818 sections 6 and 10).
 
 **Measurement only.** The hub keeps the limits and decides where a session runs; this device measures until the
 measuring moves to the hub (ADR-538 P2). After a `429` the hub wants the windows of that subscription now, not at

@@ -23,13 +23,11 @@ ref update, the workspace import and the notice - and only when nobody waits for
 safe point to a prompt that arrived (`Deliverer.wanted`, an open delivery, any prompt since the export: `_marker`);
 then the round does nothing for the candidate (`skipped reason=prompt_waiting`) and the next round tries again:
 
-1. the identity: the ADR-078 resolution of an operation of the task (`github.identity.resolve`) for the task owner
-   (`Stand.owner_id`, ADR-628), whose acting user is the person of the session's last turn
-   (`credentials.acting.turn_actor`, as for the continuations of HOT-28) while that person still writes in the
-   session's workgroup (`credentials.acting.still_acting`; else `actor_gone`) and the task owner does too (else
-   `owner_gone`); none, or no usable identity, is a round without action; the workgroup's repository list and
-   protected branches
-   apply (`operations.settings`);
+1. the identity: the ADR-078 resolution of an operation of the task (`github.identity.resolve`), with the task owner's
+   records as every operation of the task while the owner still writes in the session's workgroup
+   (`credentials.acting.writing_owner`, KONZEPT E-72, ADR-636; the person of the last turn plays no part); an unknown
+   owner, one who no longer writes there, or no usable identity, is a round without action; the workgroup's
+   repository list and protected branches apply (`operations.settings`);
 2. a base tip seen before for the pull request (`Seen`, in memory) is checked with one `GET /git/ref` only (after a
    quiet round, step 4a, also the branch head: two): unchanged means nothing to do. Otherwise `GET /pulls/{n}`:
    open, not merged, head in the same repository; the base tip from its ref and the merge base (`merge_base._tip`,
@@ -127,13 +125,14 @@ when its text holds a look-alike of a sender line, `speaker.register`); each of 
 the branch names and conflicting paths, and every migration note (`keeper_migrations.note`, `merge_note`) - is one line
 escaped as `speaker.inline` says (`notice_text`; ADR-083 section 1), whatever the paths hold; the
 rows and merge commit messages keep the notes as they are. It is stored with the person of
-the session's last turn (`credentials.acting.continuation`, cause `branch`), so a turn that resolves conflicts acts for
-that person. A suspended session is resumed for it, as for the continuations of `model.retry` - but never while a
-prompt of a person waits for the session (`_interrupted`, also a prompt stored for the task whose routing is still on
-its way): the delivery resumes the session for that prompt and hands it over first, the notice follows in a later
-round. The turn the notice starts is reported as the platform's (`working` with the reason `platform_prompt`,
-`sessions.journal`), so the hub never takes it for the delivery of an instruction. While a credit or model pause holds
-the session it waits for a later round. Its prompt ID is stable per row (`prompt_id`).
+the session's last turn (`credentials.acting.continuation`, cause `branch`), so the audit of a turn that resolves
+conflicts names that person (its access follows the task, ADR-636). A suspended session is resumed for it, as for the
+continuations of `model.retry` - but never while a prompt of a person waits for the session (`_interrupted`, also a
+prompt stored for the task whose routing is still on its way): the delivery resumes the session for that prompt and
+hands it over first, the notice follows in a later round. The turn the notice starts is reported as the platform's
+(`working` with the reason `platform_prompt`, `sessions.journal`), so the hub never takes it for the delivery of an
+instruction. While a credit or model pause holds the session it waits for a later round. Its prompt ID is stable per
+row (`prompt_id`).
 
 **The account's quota** (HOT-52): the keeper is background work. While the GitHub account's `core` budget is below
 its reserve (`quota.Budget.low`, 30 % since ADR-798) a round does nothing for the candidate (`skipped reason=quota_low`;
@@ -371,16 +370,16 @@ class Row:
 
 @dataclass(frozen=True)
 class Stand:
-    """The stand-in operation of the identity resolution (module docstring, step 1)."""
+    """The stand-in operation of the identity resolution (module docstring, step 1): an operation of the task in its
+    workgroup (`credentials.acting.Acting`)."""
 
-    actor_id: str
+    owner_id: str
+    wg_id: str
     type: str = STAND_IN_TYPE
     id: str = pull_status.NIL
     params: Mapping[str, Any] = field(default_factory=dict)
     """`repo` of the candidate a round's client is opened for: the scope of a company account's App token (ADR-681,
     `app.scope_of`; the merge's permissions on that repository, `MERGE_TYPE`)."""
-    owner_id: str | None = None
-    """The task owner, whose identities alone the round may use (ADR-628)."""
     task_id: str | None = None
     session_id: str | None = None
     """The session the round reads for (named by the alarm line, `identity.foreign`)."""
@@ -576,14 +575,15 @@ class Signer:
     email: str
     seed: bytes | None
     co_authors: tuple[dict[str, str], ...] = ()
-    """The `Co-authored-by` trailers of an App's merge commit: the acting person, as `github.commit` names them."""
+    """The `Co-authored-by` trailers of an App's merge commit: the task owner the keeper acts for."""
 
 
 async def _person(env: SessionEnv, operation: Any, account: int) -> tuple[dict[str, str], ...]:
-    """The acting person (the stand-in's `actor_id`) as the trailer of an App's merge commit, by that person's own
+    """The task owner the keeper acts for (`acting.identity_user` of the stand-in, ADR-636: the keeper acts with the
+    task owner's access and asks no person of a turn) as the trailer of an App's merge commit, by the owner's own
     primary identity (`people.account`, ADR-113 section 3 as ADR-681 section 4 takes it over); none without one, or
     when it is the committing account."""
-    found = await people.account(env.context, str(operation.actor_id))
+    found = await people.account(env.context, str(acting.identity_user(operation)))
     if found is None or found[0] == account:
         return ()
     return ({"name": found[1], "email": signing.noreply(*found)},)
@@ -591,7 +591,7 @@ async def _person(env: SessionEnv, operation: Any, account: int) -> tuple[dict[s
 
 async def signer_of(env: SessionEnv, operation: Any, data: Mapping[str, Any]) -> Signer | None:
     """The resolved identity's login, noreply address and signing seed (no seed for a company record's App: GitHub
-    signs, and the acting person is its co-author, `_person`); None when it holds no usable key (the keeper then never
+    signs, and the task owner is its co-author, `_person`); None when it holds no usable key (the keeper then never
     merges itself: `behind`)."""
     try:
         async with ops.identity_body(env.context, operation, data) as body:
@@ -625,7 +625,7 @@ async def merge_commit(
     before it is signed. A message the rule of ADR-657 refuses (a base or migration name that holds such a word) is
     `Skip("vendor_names")` before anything is uploaded; the log line names it for the operator."""
     message = MESSAGE.format(base=pull.base_ref, number=number) + (f"\n\n{migrations}" if migrations else "")
-    # an App's commit carries the acting person as co-author: judged as written, before anything is uploaded
+    # an App's commit carries the task owner as co-author: judged as written, before anything is uploaded
     written = message if signer.seed is not None else commit.full_message(message, signer.co_authors)
     if vendor_names.findings(written):
         raise Skip("vendor_names")
@@ -649,7 +649,7 @@ async def merge_commit(
         raise Skip("tree_mismatch")
     parents = [pull.head_sha, pull.base_sha]
     created: dict[str, Any] = {"message": written, "tree": expected, "parents": parents}
-    if signer.seed is not None:  # else a company account's App: the acting person as co-author (`written`)
+    if signer.seed is not None:  # else a company account's App: the task owner as co-author (`written`)
         person = signing.Person(signer.name, signer.email, int(client.wall()))
         text = signing.commit_text(expected, parents, person, person, message)
         created |= {"author": person.api(), "committer": person.api(), "signature": signing.sign(signer.seed, text)}
@@ -991,10 +991,7 @@ async def notify(deliverer: Any, session_id: str, notice_id: str, text: str) -> 
     try:
         async with _switch(deliverer, session_id, None):
             async with env.transaction() as conn:
-                actor = await acting.still_acting(
-                    env.context, conn, session_id, await acting.turn_actor(conn, session_id)
-                )
-                await acting.continuation(conn, session_id=session_id, prompt_id=notice_id, actor_id=actor, cause=CAUSE)
+                await acting.continue_turn(env.context, conn, session_id=session_id, prompt_id=notice_id, cause=CAUSE)
             async with await env.client(row) as guest:
                 await speaker.register(
                     env, guest, vm_id=row.id, session_id=session_id, prompt_id=notice_id, text=text, line=LINE
@@ -1151,11 +1148,11 @@ async def _hand_over(
 
 
 async def _client_data(
-    env: SessionEnv, session: LocalSession, actor: str
+    env: SessionEnv, session: LocalSession, owner: str
 ) -> tuple[Any, dict[str, Any], WorkgroupSettings]:
     async with env.transaction() as conn:
         settings = await workgroup_settings.load(conn, env.storage_key, session.wg_id)
-    operation = cast(Any, Stand(actor, owner_id=session.owner_id, task_id=session.task_id, session_id=session.id))
+    operation = cast(Any, Stand(owner, session.wg_id, task_id=session.task_id, session_id=session.id))
     try:
         found = await identity.resolve(PrecheckRequest(env.context, operation, session, settings, {}))
     except (CheckFailed, HubTransportError):
@@ -1163,14 +1160,6 @@ async def _client_data(
     if found is None:
         raise Skip("identity")
     return operation, found.data(), settings
-
-
-async def owner_writes(context: Any, conn: Any, session: LocalSession) -> bool:
-    """The task owner, whose identities the keeper's rounds and the moved-target check use (ADR-628), still writes in
-    the session's workgroup (`acting.still_acting`); a session without a known owner counts as writing here, because
-    the identity resolution refuses it anyway (`identity.OWNER_UNKNOWN`)."""
-    owner = session.owner_id
-    return owner is None or await acting.still_acting(context, conn, session.id, owner) is not None
 
 
 async def keep(deliverer: Any, item: Candidate) -> str | None:
@@ -1181,18 +1170,12 @@ async def keep(deliverer: Any, item: Candidate) -> str | None:
         raise Skip("github_waiting")  # held steps of persons ask GitHub first after the reset (HOT-52)
     async with env.transaction() as conn:
         session = await records.get(conn, item.session_id)
-        actor = None if session is None else await acting.turn_actor(conn, item.session_id)
-        acts = None if session is None else await acting.still_acting(env.context, conn, item.session_id, actor)
-        owner_acts = session is not None and await owner_writes(env.context, conn, session)
+        owner = None if session is None else await acting.writing_owner(env.context, conn, session)
     if session is None or session.state not in ACTIVE:
         return None
-    if actor is None:
-        raise Skip("no_actor")
-    if acts is None:
-        raise Skip("actor_gone")  # that person no longer writes in the session's workgroup
-    if not owner_acts:
-        raise Skip("owner_gone")  # the task owner, whose identities the round uses, no longer writes there (ADR-628)
-    operation, data, settings = await _client_data(env, session, actor)
+    if owner is None:  # nobody's records act: the owner no longer writes in the workgroup, or is not known
+        raise Skip("owner_gone" if acting.task_owner(session) is not None else "no_owner")
+    operation, data, settings = await _client_data(env, session, owner)
     if not settings.allows(item.repo):
         raise Skip("repo_not_allowed")
     caller = quota.CALLER.set(("keeper", item.session_id))

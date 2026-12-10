@@ -1,5 +1,5 @@
 """The occasions on which the hub decides the model access of live sessions again, besides what their runners report
-(KONZEPT E-71, ADR-818 section 6, step 4).
+(KONZEPT E-73, ADR-818 section 6, step 4).
 
 An observation, a reading and a refusal reach the hub as outbox items (`agent_hub.models.outbox`); their handlers
 keep the fact in the push and leave the decision to `reported(...)`, which runs after the commit of the push in a

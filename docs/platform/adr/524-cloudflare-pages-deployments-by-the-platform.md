@@ -1,10 +1,13 @@
 # ADR-524: Sessions deploy to Cloudflare Pages through the platform's operations `cloudflare.pages_deploy` and `cloudflare.pages_rollback` – the owner's sealed Pages token, released to workgroups and listed projects, used by the device itself
 
-Status: Proposed (2026-12-03)
+Status: Proposed (2026-12-03); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05,
+[E-72](../KONZEPT.md#e-72)): section 3 no longer asks who started the turn; every turn of the owner's task uses the
+owner's released Pages token, as it uses the debug sign-in (ADR-110 section 3), and the release to the workgroup and
+the list of projects stay the owner's consent.
 
 - [KONZEPT](../KONZEPT.md): [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-19](../KONZEPT.md#e-19), [E-31](../KONZEPT.md#e-31), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
-- Summary: Web apps on Cloudflare Pages are deployed by the platform, never from a local computer: the owner's Cloudflare API token ("Cloudflare Pages: Edit") as the credential `cloudflare_pages` (token on stdin only, sealed under the owner's `CK`, with the account ID, the owner's list of projects and the release to workgroups); the device takes the build output (and the Functions compiled in the VM) from the session's work VM, checks it, uploads it with Cloudflare's Direct Upload, remembers the previous production deployment and smoke-tests the real address; `cloudflare.pages_rollback` is the way back; both only for the owner's own instructions, class `merge`, audited as `cloudflare.pages` without the token
+- Summary: Web apps on Cloudflare Pages are deployed by the platform, never from a local computer: the owner's Cloudflare API token ("Cloudflare Pages: Edit") as the credential `cloudflare_pages` (token on stdin only, sealed under the owner's `CK`, with the account ID, the owner's list of projects and the release to workgroups); the device takes the build output (and the Functions compiled in the VM) from the session's work VM, checks it, uploads it with Cloudflare's Direct Upload, remembers the previous production deployment and smoke-tests the real address; `cloudflare.pages_rollback` is the way back; both for every turn of the owner's tasks in a released workgroup (until ADR-636 only for the owner's own instructions), class `merge`, audited as `cloudflare.pages` without the token
 
 ## Context
 - The owner (2026-12-03, CFP-01), on the release of the DFX app: "wir deployen immer von develop aktuell, wir machen
@@ -44,9 +47,10 @@ deploy move to the central executor of ADR-538 in task 01a2518c-af98-7b51-808d-c
   does not need more: every request it makes is one of section 4.
 
 ### 3. Who may use it, and for which project (E-31, A15)
-As ADR-110 §3, at the pre-check and again at the execution: the session belongs to a task of the token's owner and the
-person whose instruction started the turn is that owner (a continuation the platform writes for the owner's own turn
-counts as the owner's); the record verifies and opens on the device; its **sealed** release names the session's
+As ADR-110 §3, at the pre-check and again at the execution: the session belongs to a task of the token's owner
+(`rights_denied` while the owner is not known); who started the turn plays no part ([E-72](../KONZEPT.md#e-72),
+ADR-636, which replaces the earlier rule that only the owner's own instruction used the token), so a prompt of any
+writer of the task, a typed turn and a continuation of the platform use it alike; the record verifies and opens on the device; its **sealed** release names the session's
 workgroup and the owner has explicit `read` or `write` access to it now. In addition the project must be on the owner's
 sealed list `projects` ("Projekte nur aus einer Liste, die der Owner pflegt"; for DFX the owner lists `dfx-app-prd`,
 `dfx-app-stg`, `dfx-app-dev`). Refusals name their remedy (E-05): `rights_denied`, `not_found`, `hub_unreachable`.

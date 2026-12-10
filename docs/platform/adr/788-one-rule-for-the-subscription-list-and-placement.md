@@ -1,7 +1,7 @@
 # ADR-788: One rule for the subscription list and the placement
 
 Status: Accepted (2026-12-08); amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md)
-(2026-12-08, rule E-71): §1, §3, §4 and §5 - the hub places a session on a released subscription and orders the move
+(2026-12-08, rule E-73): §1, §3, §4 and §5 - the hub places a session on a released subscription and orders the move
 when a release ends; the runner's own check of the sealed use and "never keeps the token" stay
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31)

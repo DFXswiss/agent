@@ -4,9 +4,10 @@
 // - Migration of an existing connection and a further account: the owner's first account is stored through the
 //   endpoints of before (settings "Use an existing token", `PUT /v1/device/credentials/{user}/github`) and is the
 //   primary identity - also for `GET /v1/me/credentials/github`; a second own account is added as a further identity.
-// - The owner's private organization offers no company account (ADR-113 section 1 as amended by ADR-628: every GitHub
-//   write there uses the task owner's own account); the owner creates a team organization (org switcher), the
-//   operator grants it platform access and the owner assigns the platform device to its workgroup.
+// - The owner's private organization offers no company account (ADR-113 section 1: every GitHub write there uses the
+//   task owner's own account); the owner creates a team organization (org switcher), the operator grants it platform
+//   access, the owner assigns the platform device to its workgroup and releases the own connection to it (KONZEPT E-72
+//   point 1B, ADR-636: the agents of the owner's tasks act with it only where it is released).
 // - The company account of the team organization is its GitHub App (ADR-681): the web offers no connection of a
 //   token but the registration through the agent tool; the admin's paired agent tool registers the App with its key
 //   file (`github connect --org --app-id --private-key`: the App, its bot and installations read from GitHub with the
@@ -16,9 +17,10 @@
 // - The owner's task lists its identities (`github.list_identities`), checks out and branches with the primary
 //   account, and two forged commits - a free-text author object and a `Co-authored-by` line in the message - are
 //   refused `params_invalid` before any call to GitHub.
-// - The member's prompt in the owner's task (another human instructs, ADR-628): the member has connected an own
-//   account, but the task acts with the owner's primary account (no default yet) and nothing is held; the member's
-//   own account is never used for the owner's task. Then the workgroup's default names the App.
+// - The member's prompt in the owner's task (another human instructs): the session acts as the agent of its task
+//   (KONZEPT E-72, ADR-636), so the issue is filed at once with the owner's released primary account - nothing waits
+//   for the member, who has no account; the member is named in the audit (`triggered_by`) only. Then the workgroup's
+//   default names the App.
 // - The owner's next prompt, with the workgroup's App (ADR-681 section 4): the commit is created with an installation
 //   token and without author, committer or signature, so GitHub makes the bot author and committer and signs it
 //   (`verification` `valid`); the message names the owner - the person who gave the instruction - first and the
@@ -47,6 +49,7 @@ import {
   githubRepo,
   githubRoutes,
   openGitHubSettings,
+  releaseGitHub,
   repository,
   seedGitHub,
 } from '../fixtures/github.ts';
@@ -400,6 +403,12 @@ test('@E2E-60 @R-9.1 @R-9.4 @needs-vm several GitHub identities, the GitHub App 
       expect(row!.private).toBe(false);
       return { org: team, wg: row!.default_wg };
     });
+  await test.step("the owner releases the own connection to the team organization's workgroup", async () => {
+    await openGitHubSettings(page);
+    await expect(page.getByTestId(`github.release.wg.${wg}`)).toBeVisible({ timeout: 30_000 });
+    await releaseGitHub(page);
+    await expect(page.getByTestId(`github.release.wg.${wg}`)).toBeChecked();
+  });
 
   // -- The member and the company account: the organization's GitHub App -------------------------------------------
   const bob = await joinAsNewUser(browser, e2e, await inviteMember(page, org), BOB);
@@ -556,17 +565,18 @@ test('@E2E-60 @R-9.1 @R-9.4 @needs-vm several GitHub identities, the GitHub App 
     expect(refused[1]!.error.pointers).toEqual(['/params/message']);
   });
 
-  // -- Another human instructs: the task acts with the owner's identity, never the member's own account (ADR-628) ---
-  await test.step("the member's instruction acts with the owner's account, never with the member's own", async () => {
-    // the member has an own account (also named as a co-author below); it is never the identity of the owner's task
-    await connectGitHubToken(bob.page, tokenOf('bob'), ACCOUNTS.bob.login);
+  // -- Another human instructs: the task's access acts at once, the member is named in the audit only --------------
+  await test.step("the member's instruction acts with the task's access, then the workgroup default", async () => {
     await navigate(bob.page, taskPath);
     await bob.page.getByTestId('chat.composer.prompt').fill(BOB_PROMPT);
     await bob.page.getByTestId('chat.composer.send').click();
-    await navigate(page, taskPath);
-    await expectAnswerInChat(page, 'Issue #1 is filed kz53-answer-bob-m6x2.');
-    // nothing was held: the owner is connected, so nobody is asked to connect
-    await expect(page.getByTestId('waiting.card')).toHaveCount(0);
+    await expectAnswerInChat(bob.page, 'Issue #1 is filed kz53-answer-bob-m6x2.');
+    // nothing waits for the member, who has no account: the owner's released primary account files it
+    await expect(bob.page.getByTestId('waiting.card')).toHaveCount(0);
+    const waiting = (await taskBodies(page, orchestrator, ada.onboarded, task, 'session.status')).filter(
+      (body) => body.state === 'waiting',
+    );
+    expect(waiting).toEqual([]);
     const issues = (await githubRepo(orchestrator, REPO)).issues;
     expect(issues.map((issue) => [issue.number, issue.title, issue.user])).toEqual([
       [1, 'Review the notes kz53-issue-bob-t5n1', ACCOUNTS.adaMain.login],
@@ -578,11 +588,11 @@ test('@E2E-60 @R-9.1 @R-9.4 @needs-vm several GitHub identities, the GitHub App 
       bob.user.userId,
     ]);
 
-    // the workgroup's default names the company account for the owner's next steps
     await setWorkgroupDefault(page, org, wg, company);
     expect((await identities(ada.user)).defaults).toEqual([
       expect.objectContaining({ scope: 'wg', scope_id: wg, identity_id: company }),
     ]);
+    await navigate(page, taskPath);
   });
 
   // -- The owner's commit (the member's own account named as co-author), pull request and subagent -------------------
@@ -673,9 +683,7 @@ test('@E2E-60 @R-9.1 @R-9.4 @needs-vm several GitHub identities, the GitHub App 
     const issue = page.locator(
       `[data-testid="operations.item"][data-operation="${(await operations(orchestrator, task))[5]!.id}"]`,
     );
-    // the member's issue: the owner's own account (ADR-628), triggered by the member
     await expect(issue.getByTestId('identities.name')).toHaveAttribute('data-kind', 'login');
-    await expect(issue.getByTestId('identities.name')).toHaveText(ACCOUNTS.adaMain.login);
     await expect(issue.getByTestId('operations.triggered-by')).toHaveText(`triggered by ${BOB}`);
   });
 
@@ -703,7 +711,7 @@ test('@E2E-60 @R-9.1 @R-9.4 @needs-vm several GitHub identities, the GitHub App 
       await expectAnswerInChat(bob.page, 'Issue #3 is filed kz53-answer-op-g1r5.');
       const issues = (await githubRepo(orchestrator, REPO)).issues;
       expect(issues.map((issue) => [issue.number, issue.user])).toEqual([
-        [1, ACCOUNTS.adaMain.login], // the member's issue in the owner's task: the owner's account (ADR-628)
+        [1, ACCOUNTS.adaMain.login],
         [3, ACCOUNTS.operator.login],
       ]);
       const rows = await operations(orchestrator, own);

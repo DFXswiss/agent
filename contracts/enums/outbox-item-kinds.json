@@ -19,6 +19,7 @@
     "session_release",
     "child_prompt",
     "access_observation",
-    "access_refused"
+    "access_refused",
+    "job_memory"
   ]
 }

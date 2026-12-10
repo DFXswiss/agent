@@ -8,11 +8,10 @@
   writers) and the storage key for opening kept events.
 - `display(name, fallback)`: a plaintext name as the contract allows it (1-256 characters); an object whose profile
   event the device does not hold (yet) is shown by its ID.
-- `scope_of(call)`: the read scope of the call (`rights.read_scope` with the instructing human captured on arrival).
+- `scope_of(call)`: the read scope of the call (`rights.read_scope`; the person of the turn captured on arrival is
+  kept for the audit only).
 - `workgroup(call, scope, found)`: the workgroup a read selects with its optional `workgroup_id` argument (default:
-  the session's workgroup) after `ReadScope.readable`; a workgroup this device does not serve is refused with its
-  name (`NotServed`). `figures=True` for the reads of figures (ADR-097), which a session of the profile `analysis`
-  may make in another workgroup (`rights.FiguresOnly`).
+  the session's workgroup) after `ReadScope.readable`: only the session's own (ADR-636, KONZEPT E-72 point 2C).
 - `known_task(context, scope, task_id)`: the task with its readable workgroup, as the hub says (`device_api.task`;
   `not_found` otherwise), within the reach of the session's rights profile (`ReadScope.outside_reach`, ADR-094); a
   task ID named only by events is not enough (the hub projects task whiteboards of existing tasks only).
@@ -30,8 +29,7 @@ from psycopg import AsyncConnection
 
 from agent_runner.orgs.db import session as store_session
 from agent_runner.queries import device_api
-from agent_runner.queries.rights import NotServed, ReadRefused, ReadScope, read_scope
-from agent_runner.sessions import profiles
+from agent_runner.queries.rights import ReadRefused, ReadScope, read_scope
 from agent_runner.store.pool import reader
 from agent_runner.subagents.extensions import QueryCall, QueryOutcome, failure
 from agent_runner.sync.runtime import runtime
@@ -51,17 +49,12 @@ async def answered(read: Callable[[], Awaitable[QueryOutcome]]) -> QueryOutcome:
 
 
 def scope_of(call: QueryCall) -> ReadScope:
-    return read_scope(call.context, call.session, call.actor_id, call.reach, call.profile)
+    return read_scope(call.context, call.session, call.actor_id, call.reach)
 
 
-async def workgroup(call: QueryCall, scope: ReadScope, found: Mapping[str, Any], *, figures: bool = False) -> str:
+async def workgroup(call: QueryCall, scope: ReadScope, found: Mapping[str, Any]) -> str:
     wg_id = uuid_argument(found, WORKGROUP_ID) if WORKGROUP_ID in found else scope.wg_id
-    try:
-        scope.readable(wg_id, figures=figures)
-    except NotServed:
-        async with store(call.context) as (conn, key):
-            name = await profiles.name(conn, key, "wg.profile", scope.org_id, wg_id)
-        raise NotServed(wg_id, display(name, wg_id)) from None
+    scope.readable(wg_id)
     return wg_id
 
 

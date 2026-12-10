@@ -45,8 +45,10 @@ and Mac runtime per session from their sealed state events. Nothing summed a tas
   integrals with their seconds, the peaks, the first and the last bucket, the session and the task, the newest egress
   counter), and moves `metric_rollup_cursor.folded_through`; the same fold records the egress of those buckets
   (section 7). Each bucket is folded exactly once. The raw samples are pruned - by the pass
-  and by `storage-cleanup` alike (`rollup.prune_bound`) - only up to that same bucket start and never beyond what was
-  folded, so every bucket not yet folded keeps the samples that name a work VM's session. The first pass
+  (`rollup.prune_bound`; `storage-cleanup` did so too until its phase `samples` was removed) - only up to that same
+  bucket start and never beyond what was folded, so every bucket not yet folded keeps the samples that name a work VM's
+  session. Since rule [E-66](../KONZEPT.md#e-66) (2026-12-08) pruning moves the samples into
+  `hub.metric_sample_removed` instead of deleting them ([ADR-111](111-bounded-hub-storage.md) §7). The first pass
   after the update folds every rollup still kept (up to 90 days back); older history is gone and stays not measured.
 - **Live.** A read adds the rollups after the cursor (the last hours) to the folded totals - cursor, totals and
   rollups in one statement, so one snapshot: a pass that commits meanwhile is wholly in one part - and the figures

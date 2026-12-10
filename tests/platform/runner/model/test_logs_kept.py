@@ -1,4 +1,4 @@
-"""U-RUN-model (ADR-775 section 3, KONZEPT E-71, ADR-818): production logs stay with Anthropic.
+"""U-RUN-model (ADR-775 section 3, KONZEPT E-73, ADR-818): production logs stay with Anthropic.
 
 The hub decides the model access of every session and orders no access outside Anthropic for a task that has read
 production logs (`agent_hub.models.access`, `walk` with `logs`). The runner chooses nothing, but its own check of an

@@ -92,6 +92,7 @@ describe('loadGithub', () => {
       version: 2,
       // an OAuth App token of the device flow (KOR-65): the devices revoke it on disconnect
       revocable: true,
+      wgs: [],
     });
     expect(t.store.getState().github).toEqual(connection);
     expect(JSON.stringify(t.store.getState().github)).not.toContain('gho_');
@@ -490,6 +491,11 @@ describe('startConnect and connectProgress', () => {
       JSON.parse(fromUtf8(await openRequest(t.device.identity.kem, plain.envelope, t.me.identity.sigPublic()))),
     ).toEqual({});
     expect(t.client.calls.at(-1)!.body).toEqual({ envelope: plain.envelope });
+    // a connection made for a waiting operation is stored released to the task's workgroup (ADR-636)
+    const released = await startConnect(t.context, t.device.id, 'ghp_not_a_real_token', { releaseWg: t.wg });
+    expect(
+      JSON.parse(fromUtf8(await openRequest(t.device.identity.kem, released.envelope, t.me.identity.sigPublic()))),
+    ).toEqual({ token: 'ghp_not_a_real_token', release_wg: t.wg });
   });
 
   it('trims a pasted token and refuses what cannot be one', () => {

@@ -1,6 +1,8 @@
 # ADR-823: Heavy pull request CI starts only with the label `CI` or ready for review; a held run starts no heavy job
 
-Status: Accepted (2026-12-08); amends [ADR-692](692-pull-request-ci-of-this-repository-after-review-1.md); amended by
+Status: Superseded by [ADR-889](889-one-ci-start-rule.md) (2026-12-10): no label and no ready for review starts a heavy
+suite; the label `ci` starts only the light checks, a draft without it starts nothing, and heavy suites start only by
+hand. Accepted (2026-12-08); amends [ADR-692](692-pull-request-ci-of-this-repository-after-review-1.md); amended by
 [ADR-854](854-only-lean-checks-run-automatically.md) (2026-12-09): `platform-web` is a light check and is not held, a
 push to `develop`, `staging` or `main` starts no heavy suite, and the release pull requests wait for the label `CI`
 (ready for review is no request for them); amended by [ADR-863](863-heavy-suites-only-by-manual-start.md)

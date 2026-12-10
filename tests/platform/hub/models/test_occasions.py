@@ -1,4 +1,4 @@
-"""U-HUB-models (KONZEPT E-71, ADR-818 section 6, step 4): the hub decides the moves, waits and pauses of a session
+"""U-HUB-models (KONZEPT E-73, ADR-818 section 6, step 4): the hub decides the moves, waits and pauses of a session
 centrally. With a new order it writes the audit row `session.model_switched`, the notification of the task's owner
 and the wait of the session (`hub.session.wait_until`, `dfx_choice`, `wait_at`); the order's `cause.former` names
 what the session ran on and why it leaves it, for the runner's continuation sentence. A running session keeps the

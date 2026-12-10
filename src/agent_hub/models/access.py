@@ -1,4 +1,4 @@
-"""The hub decides the model access of a session (KONZEPT E-71, ADR-818 sections 1 to 4 and 8).
+"""The hub decides the model access of a session (KONZEPT E-73, ADR-818 sections 1 to 4 and 8).
 
 `decide(connection, session_id, now, trigger=..., catalog=..., root_key=...)` answers, in the caller's transaction,
 which model access a session placed on a device runs on - the **kind** and, within the organization's subscriptions,

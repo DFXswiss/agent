@@ -3,7 +3,8 @@
 Status: Accepted (2026-11-25); amended by ADR-703 (2026-12-03): §3 - the hub's mirror of the use also decides which
 other users see a subscription their sessions may use
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §2 and §4: login, renewal and measurement run in the central executor, not on a runner device of the platform; devices of an organization keep this decision until D-538-1 (§6).
-Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-71): §3 - the hub chooses which subscription a session uses; the runner opens the ordered records and, only to check their sealed use while a gateway holds their token, the records its live sessions are bound to - no other listed record -, and uses a record only after its check of the sealed use.
+Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): §3 - the hub chooses which subscription a session uses; the runner opens the ordered records and, only to check their sealed use while a gateway holds their token, the records its live sessions are bound to - no other listed record -, and uses a record only after its check of the sealed use.
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-71): §4 - the hub names the measuring device; the devices no longer elect one among themselves.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-07](../KONZEPT.md#e-07), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -78,7 +79,8 @@ Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026
   new version of the record (author the owner or the owner's own-identity agent): it opens the record in memory,
   keeps the token (or drops it for "log out") and seals it again; nothing of it is stored or shown on the user's
   computer, as for every credential today. The provider offers no revocation of a setup token that the platform could
-  call; the result names where the owner revokes it at the provider. **Remove** deletes the record (hard delete).
+  call; the result names where the owner revokes it at the provider. **Remove** deletes the record's live row (since rule [E-66](../KONZEPT.md#e-66) its metadata stays in
+  `hub.row_history`, never the sealed token).
 
 ### 3. Use per subscription, default "measure only" (stage b)
 - `use {pool: bool, orgs: [org_id]}` in the sealed body says which sessions besides the own ones (primary mark) may

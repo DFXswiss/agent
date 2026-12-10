@@ -174,26 +174,25 @@ def test_without_slot_or_golden_the_replacement_waits(harness: Harness) -> None:
 
 
 def test_a_refused_slot_for_the_replacement_waits(harness: Harness) -> None:
-    """The restart times out twice, then the slot check refuses the new VM (no CPU left): `capacity_exhausted` - the
-    hub places the next attempt -, not `vm_set_aside`; the VM stays set aside."""
+    """The restart times out twice, then the slot check refuses the new VM (the disk is full by then):
+    `capacity_exhausted` - the hub places the next attempt -, not `vm_set_aside`; the VM stays set aside. The CPU
+    refuses no slot of a session's VM any more (ADR-819 section 8), so the disk is the refusal here."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     old = stopped_vm(harness)
     time_out_starts_of(harness, old.lima_name)
 
     async def body(manager: VmManager) -> Any:
-        admission = manager.env.admission
-        allowed = iter([True])  # the restart gets its slot, the replacement does not
-
-        async def cpu_ok(kind: str = "session") -> bool:
-            return next(allowed, False)
-
-        admission.cpu_ok = cpu_ok  # type: ignore[method-assign]
+        free = iter([None])  # the restart gets its slot, the replacement does not
+        manager.env.disk_free_mib = lambda: next(free, 0)
         with pytest.raises(RunnerError) as caught:
             await manager.ensure_vm(ORG, WG_A)
         return caught.value.code, caught.value.name
 
-    assert harness.run(body) == ("capacity_exhausted", "cpu")
+    assert harness.run(body) == ("capacity_exhausted", "disk")
+    refused = {fields["reason"] for name, fields in harness.logs if name == "vm.slot_refused"}
+    assert refused == {"disk"}
+    assert starts_of(harness, old.lima_name) == 3  # its first boot and both attempts of the one restart
     assert harness.sql("SELECT vm_id FROM runner.vm_broken") == [{"vm_id": old.id}]
     assert [(r["id"], r["state"]) for r in harness.live()] == [(old.id, "stopped")]
     assert ("vm.broken_replace_failed", {"wg_id": WG_A}) not in harness.logs

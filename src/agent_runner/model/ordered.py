@@ -1,4 +1,4 @@
-"""The access order carried out: this device provisions exactly what the hub ordered (KONZEPT E-71, ADR-818 sections
+"""The access order carried out: this device provisions exactly what the hub ordered (KONZEPT E-73, ADR-818 sections
 5 to 7; 05-runner.md section 10.1). It checks, and never chooses.
 
 This is the only way a session of this device gets a model access:
@@ -93,7 +93,7 @@ def _base(env: Any, desired: Desired) -> selection.Request:
     )
 
 
-def _choice(env: Any, desired: Desired, order: Order) -> selection.Choice:
+def _served(env: Any, desired: Desired, order: Order) -> selection.Choice:
     """The model of the session on the ordered access; `Refused` when its catalog does not serve the model."""
     step = "subscription" if order.label == orders.OPERATOR else str(order.kind)
     base = _base(env, desired)
@@ -108,10 +108,10 @@ def _choice(env: Any, desired: Desired, order: Order) -> selection.Choice:
 
 
 def model_of(env: Any, desired: Desired, order: Order) -> selection.Choice:
-    """The access kind and model `provide` gives the session on the ordered access (`_choice`), without opening,
+    """The access kind and model `provide` gives the session on the ordered access (`_served`), without opening,
     binding or provisioning anything: for a caller that must know the model before it provisions
     (`model.gateways._other_kind`). `Refused` when the catalog of the ordered access does not serve the model."""
-    return _choice(env, desired, order)
+    return _served(env, desired, order)
 
 
 async def _own(env: Any, desired: Desired, order: Order, choice: selection.Choice) -> Resolved:
@@ -204,7 +204,7 @@ async def provide(env: Any, desired: Desired, order: Order, *, start: bool = Tru
     renewal of a running session, whose gateway refuses requests over the budget itself."""
     if order.kind is None or (order.label == orders.OPERATOR and env.context is None):
         raise Refused(orders.ORDER_INVALID)
-    choice = _choice(env, desired, order)
+    choice = _served(env, desired, order)
     if order.kind == "platform":
         return await _platform(env, desired, choice, start=start)
     if order.source == orders.OWN:
@@ -386,7 +386,7 @@ def outcome(env: Any, desired: Desired) -> Resolved | Wait | Unserved | None:
     if order.kind is None:
         return None
     try:
-        choice = _choice(env, desired, order)
+        choice = _served(env, desired, order)
     except Refused as refused:
         return Unserved(refused.reason)
     stamp = Stamp(access=order.kind, owner_id=desired.owner_id)

@@ -82,6 +82,35 @@ def test_a_granted_claim_holds_the_log_queries_of_the_task_until_a_later_report_
     assert len(store.requests) == 1
 
 
+def test_a_replaced_or_answered_claim_is_kept(logs: Logs, store: LogStore) -> None:
+    """KONZEPT E-66 (20261210092540_row_history): a new claim replaces the session's claim and a later report clears
+    its position; `hub.row_history` keeps every value replaced or cleared, selected by the session, while the readers
+    see only the newest claim."""
+    logs.released()
+    _task, session = logs.session()
+    other = logs.scene.other_device
+    remote = child(logs, session, other, state="working")
+    assert claim(logs, remote, other, position=0).json() == {"granted": True}
+    first_at = claimed(logs, remote)[0]
+    report(logs, other, 1, remote, "idle", model_access="subscription")  # answers the first claim
+    assert claim(logs, remote, other, position=1).json() == {"granted": True}
+    report(logs, other, 2, remote, "working", model_access="subscription")  # answers the second
+    at, position = claimed(logs, remote)
+    assert (position, at > first_at) == (None, True)
+    kept = logs.desk.rows(
+        "SELECT old_values ->> 'outside_claim_position', old_values ->> 'outside_claimed_at', sel_kind, sel_id::text"
+        " FROM hub.row_history WHERE table_name = 'session' AND op = 'update' AND row_key ->> 'id' = %s"
+        " AND old_values ? 'outside_claim_position' ORDER BY changed_at, id",
+        remote,
+    )
+    assert [(row[0], row[1] is None, row[2], row[3]) for row in kept] == [
+        (None, True, "session", remote),  # the first claim replaced nothing
+        ("0", True, "session", remote),  # the first report cleared its position, its time stays on the row
+        (None, False, "session", remote),  # the second claim replaced the time of the first
+        ("1", True, "session", remote),  # the second report cleared its position
+    ]
+
+
 def test_a_resuming_report_does_not_answer_a_claim(logs: Logs, store: LogStore) -> None:
     logs.released()
     _task, session = logs.session()

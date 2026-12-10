@@ -1,4 +1,4 @@
-"""U-HUB-models (KONZEPT E-71, ADR-818 sections 3 and 6): a deferral - the `429` of a subscription of the
+"""U-HUB-models (KONZEPT E-73, ADR-818 sections 3 and 6): a deferral - the `429` of a subscription of the
 organization, for 300 s - holds for new placements only and moves nobody. A session keeps the subscription it runs on
 while that is only deferred, whatever decides again for it (the periodic job looks at every session on a subscription
 of the organization, each minute), with and without another subscription it could run on; a new start takes another

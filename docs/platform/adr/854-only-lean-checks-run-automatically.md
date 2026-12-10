@@ -7,7 +7,9 @@ Status: Accepted (2026-12-09); amends [ADR-823](823-heavy-ci-only-with-the-label
 by [ADR-863](863-heavy-suites-only-by-manual-start.md) (2026-12-09): the heavy suites run only on an explicit manual
 start - no pull request event, label, ready for review or Review 1 comment starts them, the label `CI` only starts the
 fast checks again, and nothing is held or released any more (decision 2 below describes the state before) - and the
-guard no longer starts on the completion of CI workflows
+guard no longer starts on the completion of CI workflows; amended by [ADR-889](889-one-ci-start-rule.md) (2026-12-10):
+`platform-web` (4 to 7 minutes) is heavy and runs only by hand, and the light checks run on a pull request only while
+it is not a draft or carries the label `ci`
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

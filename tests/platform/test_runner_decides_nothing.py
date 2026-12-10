@@ -1,4 +1,4 @@
-"""E-71: a runner device decides nothing about the model access of a session (KONZEPT E-71, ADR-818 sections 1 and
+"""E-73: a runner device decides nothing about the model access of a session (KONZEPT E-73, ADR-818 sections 1 and
 10).
 
 The hub decides which model access a session runs on - the kind and, within the organization's subscriptions, which

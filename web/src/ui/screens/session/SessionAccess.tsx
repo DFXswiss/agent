@@ -1,4 +1,4 @@
-// Why the session runs on its model access (KONZEPT E-71, ADR-818 section 8; 06-web.md section 5.5): one line below
+// Why the session runs on its model access (KONZEPT E-73, ADR-818 section 8; 06-web.md section 5.5): one line below
 // the subscriptions that served it, from the hub's newest decision (`subscriptions.decision` of
 // `GET /v1/sessions/{id}`): "Runs on <name> – 72.5% free, the most of the subscriptions it may use." The figure is the
 // figure "net free" of "My subscriptions" the decision was made with, written as that page writes it (`freeText`);

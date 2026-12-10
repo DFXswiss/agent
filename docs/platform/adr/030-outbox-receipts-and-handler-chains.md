@@ -25,10 +25,13 @@ the registry refuses a key defined by two areas, so it cannot express "a second 
    is `replayed` when the digest matches and `409 origin_seq_conflict` otherwise. An item answered with `reseal` gets no
    receipt (it was never stored, 04-crypto.md §5.12). The table holds no content: event bodies are ciphertext anyway,
    and the metadata of the other kinds is stored in plaintext in its own table.
-2. **Retention.** Receipts older than 7 days are deleted by the job `outbox.prune_receipts` (hourly), except the newest
-   one of each device. A resend of an `origin_seq` whose receipt is gone is answered `replayed` (runners reuse the
-   sealed bytes of an item for every retry, 05-runner.md §2.3; a week-old unacknowledged item is not checkable any more,
-   and refusing it would stop the device for good).
+2. **Retention.** Receipts older than 7 days leave the live table by the job `outbox.prune_receipts` (hourly), except
+   the newest one of each device. A resend of an `origin_seq` whose receipt is gone is answered `replayed` (runners
+   reuse the sealed bytes of an item for every retry, 05-runner.md §2.3; a week-old unacknowledged item is not
+   checkable any more, and refusing it would stop the device for good). Since ADR-111 §3 the bound is an hour below
+   the device's acknowledged position, every 10 minutes; since [E-66](../KONZEPT.md#e-66) (ADR-111 §7) the job moves
+   the receipts into the archive `hub.outbox_receipt_removed` (migration `20261210092541_removed_archives`) instead of deleting
+   them. The check of a resend reads only the live table, so its answer does not change.
 3. **`quota_snapshot.resets_at` becomes nullable** in the same migration: the outbox contract allows `resets_at: null`
    for windows without a known reset time (contract `outbox/objects.json` `body_quota`), the column was `NOT NULL`.
 4. **Handler chains.** `<area>/outbox.py:HANDLERS` maps an item kind to one handler per area. The outbox area

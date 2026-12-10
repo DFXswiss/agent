@@ -558,7 +558,8 @@ agent-platform window open <task_id> --session <session_id>   # one session of t
 agent-platform window url 'dfx-agent://open?task=<task_id>&session=<session_id>'   # what the web's button opens
 agent-platform window log <task_id>              # the text log of a task, live and from its beginning
 agent-platform test list --session <session_id>               # its test runs (or --task <task_id>), newest first
-agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log
+agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log, memory
+agent-platform test show <job_id> --task <task_id>            # a work VM command or CI check job (j-…) and its memory
 agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65536]   # the full output, decrypted
 agent-platform test log <run_id> --session <session_id> --output run.log                  # the whole log into a file
 agent-platform browser list --session <session_id>            # its browser sessions (or --task <task_id>), newest first
@@ -604,21 +605,30 @@ agent-platform task mode off --task <task_id> --mode <mode>       # off at once 
 `task.mode` with a quote of the person's instruction switches a mode on. Modes have no settings yet. In a chat program
 the tool `set_task_mode` (`task_id`, `mode`, `on`) does the same as `task mode on|off`.
 
-When an operation of a session needs GitHub and your user has no usable GitHub connection, or the connection does not
-reach the repository, the platform holds it and the chat of `task show` and `task follow` carries one event with a
+A session's agent acts as the agent of its task, whoever instructs it (a prompt of any writer, text typed into its
+window, a continuation of the platform): its GitHub steps act with the task's identities - a company account enabled for
+the workgroup, the operator's account, and the task owner's own GitHub connection only in the workgroups the owner
+released it to (`agent-platform credentials release-github --wg <wg_id>`, or the checkboxes in the web's GitHub
+settings; `--none` takes the release back; a connection made in a task's waiting card is released to that workgroup).
+The person who instructs is named in the audit only. A session reads only its own workgroup and the organization level,
+a process analysis too; while its workgroup is released to support, the organization level is refused as well.
+
+When an operation of a session needs GitHub and the task owner has no usable GitHub connection, or the connection does
+not reach the repository, the platform holds it and the chat of `task show` and `task follow` carries one event with a
 `waiting` card (`reason` `github_connection` or `github_access`, `operation_type`, `repo`, `operations`, `until_ms`,
 `status`: `open`, `done` or `expired`, `owner_id`: the person asked). If that person is your user and the card is
-`open`, its `next` is the one step: `github connect` (connect GitHub, below: `--from-gh` works without a browser), or
-for `github_access` the `action` and its link `url` (`install_app`, `approve_app`: an organisation's approval,
-`authorize_sso`, `new_token`: create a token there and store it with `--token -`, `check_access`: the account has no
-access). Tell your user the link when it needs their account at GitHub; the task goes on by itself once GitHub allows
-it. `reconnect: true` means the stored connection could not be used (expired or revoked). `task show` also gives the
-task's `runtime_s`, `session show` the session's `runtime_s` (both the runtime the hub serves: `runtime_ms`, or the
-clock from `runtime_since` while it runs; null when the hub shows none) and whether the hub reaches its device
-(`device_reachable`, the hub's `device_online`), and `undelivered_control`
-(null, or `{action, at, since, reason}`: a `session stop` or `session interrupt` that has not taken effect two online
-windows of the device after the hub accepted it - `reason` `device_offline`, or `not_carried_out` while the device is
-online and the interrupted turn still runs or the stopped session has not ended). `task show` names the state of
+`open`, its `next` is the one step: `github connect --release-wg <wg_id>` (connect GitHub released to the task's
+workgroup, so the held operation goes on with it; below: `--from-gh` works without a browser), or for `github_access`
+the `action` and its link `url` (`install_app`, `approve_app`: an organisation's approval, `authorize_sso`, `new_token`:
+create a token there and store it with `--token -`, `check_access`: the account has no access). Tell your user the link
+when it needs their account at GitHub; the task goes on by itself once GitHub allows it. `reconnect: true` means the
+stored connection could not be used (expired or revoked). `task show` also gives the task's `runtime_s`, `session show`
+the session's `runtime_s` (both the runtime the hub serves: `runtime_ms`, or the clock from `runtime_since` while it
+runs; null when the hub shows none) and whether the hub reaches its device (`device_reachable`, the hub's
+`device_online`), and `undelivered_control` (null, or `{action, at, since, reason}`: a `session stop` or `session
+interrupt` that has not taken effect two online windows of the device after the hub accepted it - `reason`
+`device_offline`, or `not_carried_out` while the device is online and the interrupted turn still runs or the stopped
+session has not ended). `task show` names the state of
 the task's agent exactly as the web shows it - the hub derives it (`agent_state`: `working`, `result` ready, a
 `question` for a person, waiting for the `merge`, waiting for the `assigned` person, `starting`, `failed`, `paused`,
 `closed`, `none` started; null while the hub has sent no attention record) -, the record's next step (`next_action`:
@@ -637,7 +647,12 @@ session runs only targeted tests of the changed files (ADR-655). The one excepti
 pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own
 branch, spec 16 section 18.2): they run under the repository's fixed task without that hold. `test list` gives the
 runs (`run_id` `tr-…`, `state` `running|passed|failed|error|timed_out|cancelled`, `summary` counts, `duration_ms`,
-`log` with its size); `test show` adds the last 8 KiB of the output (`tail`). `test log` decrypts the complete output:
+`log` with its size); `test show` adds the last 8 KiB of the output (`tail`) and, once the run ended, its memory
+timeline (`memory`: every 5 s the job's bytes and CPU time, the VM's available bytes and memory pressure, with a
+`summary` of points, missed points, the largest job bytes, the smallest available bytes, the largest pressure, the most
+cores, the peak and whether the OOM killer ended it; null while the hub has none). `test show j-…` shows a work VM
+command (`job`, from `session workvm`) or the job of a CI check (named by its audit row `ci.job`) with its timeline the
+same way. `test log` decrypts the complete output:
 a window of `--limit` bytes from `--offset` (`next_offset` goes on; `truncated` means only the last `stored_bytes` of
 `bytes` were kept), or with `--output FILE` the whole kept log. It also reads the full output of a long work VM command
 (its `j-…` job id from `session workvm`). A log that does not match its run is refused (`hub_refused`).
@@ -650,8 +665,8 @@ task's Macs. Commands on the Mac appear in `session workvm` and `test log` like 
 `mac_id`).
 
 **Process analysis** (the button "Prozesse optimieren" of the web client, ADR-097): a task that only reads the
-usage, audit, operations and metrics of the workgroups your user may read and answers with proposals; it changes
-nothing.
+usage, audit, operations and metrics of its own workgroup and the organization level (ADR-636) and answers with
+proposals; it changes nothing.
 
 ```sh
 agent-platform optimize --org <org_id> [--in <wg_id>] [--days 7] [--language en|de]   # the organization
@@ -663,9 +678,9 @@ agent-platform optimize adopt --task <task_id> [--level workgroup|org] [--notify
 and the period: `--days` (1-92, default 7) before `--until` (default now), or `--since`/`--until` as ISO-8601 times
 with a time zone, at most 92 days. `--org` analyses the organization from its default workgroup (or `--in`), `--wg`
 one workgroup from that workgroup. The answer is the one of `task create` plus `analysis` (`scope`, `since`,
-`until`) and, for `--org`, a `notice`: the report is visible to all members of the task's workgroup and may contain
-totals of all workgroups your user can read – tell your user before you start it, and choose a smaller workgroup
-with `--in` when they want fewer readers. Follow it with `task wait`. `optimize adopt` writes the newest output of an
+`until`) and, for `--org`, a `notice`: the report is visible to all members of the task's workgroup – tell your user
+before you start it, and choose a smaller workgroup with `--in` when they want fewer readers. The analysis reads only
+the task's workgroup and the organization level (ADR-636). Follow it with `task wait`. `optimize adopt` writes the newest output of an
 analysis task as a whiteboard entry of the task's workgroup (default) or of the organization (`--level org`, admins;
 its `notice` says that every member of the organization reads it), signed as your user; any other task is refused
 (`not_analysis`), a task without an answer yet with `no_output`. `peer_outdated` names the devices that must update
@@ -813,11 +828,14 @@ agent-platform device unassign --wg <wg_id> --device <device_id> # changes the k
 ```
 
 Each device's `hub` part carries the hub's figures of its capacity, the same the web shows: `capacity_low` with
-`capacity_reasons` (`cpu`, `memory`, `promised`, `queued`, or `slots` for an older runner judged by its VM slots),
-`memory_use` (used of the RAM above the reserve, its share, `short` - the really free memory or the slots short -, and `low_below_mib`, the free RAM under which it is short), `cpu_use`
-(load and bound per core in percent and, with the cores, in cores; null while the runner does not report them) and
+`capacity_reasons` (`memory`, `promised`, `queued`, or `slots` for an older runner judged by its VM slots),
+`memory_use` (used of the RAM above the reserve, its share, `short` - the really free memory or the slots short -, and `low_below_mib`, the free RAM under which it is short), `load`
+(the device's load score: `score_pct`, the larger of `cpu_pct` and `memory_pct` - the CPU use and the RAM use of the
+whole device in percent -, `measured_at` and `fresh`; null for a device that never reported a measurement; a score
+that is not `fresh` is older than 30 seconds, and the hub places no new session on such a device) and
 `session_limit` (sessions per VM of an older runner, null without a limit). Read them; do not work them out from
-`capacity`.
+`capacity`. A new session goes to the eligible device with the lowest `score_pct`, the smallest device ID among equal
+scores.
 
 **Credentials and connections**
 
@@ -839,8 +857,10 @@ agent-platform github connect              # opens GitHub's device page for your
 agent-platform github connect --request <request_id> --wait 120  # until done
 printf '%s' "$GITHUB_TOKEN" | agent-platform github connect --token -  # an existing token instead (see below)
 agent-platform github disconnect
+agent-platform credentials release-github --wg <wg_id>   # the agents of your tasks there act with your own account
 agent-platform github accounts             # every GitHub account: own ones, company ones, the defaults, choices (no token)
 agent-platform github connect --identity <identity_id> --signing-key   # reconnect that account, with a signing key
+agent-platform github connect --from-gh --release-wg <wg_id>          # and release it to that workgroup at once
 agent-platform github primary --identity <identity_id>                 # the account used when nothing is chosen
 agent-platform github remove --identity <identity_id>
 agent-platform github rewrap               # further own accounts under the newest credential key (also after rotate)
@@ -869,10 +889,11 @@ there (`revoke_at` names the page).
 **Several GitHub accounts.** Your user may connect several GitHub accounts; each is an identity with its own ID
 (`github accounts`). The primary one is used when nothing else is chosen. A task, a workgroup default or an
 organization default can name another one: the platform takes the task's choice, then the workgroup's default, then
-the organization's default, then the primary account of the task's owner. Defaults can only be
-company accounts. `choices` of `github accounts` names per workgroup the accounts a task there may choose (`usable`
-for a task your user owns, `usable_others` for a task of another owner, which holds none of your user's own accounts)
-and the one "Automatic" acts with (`automatic`, null: the task owner's own account), as the platform computes them. A
+the organization's default, then the task owner's primary account, where the owner released it to the task's
+workgroup (ADR-636). Defaults can only be company accounts. `choices` of `github accounts` names per workgroup the
+accounts a task there may choose (`usable` for a task your user owns, `usable_others` for a task of another owner,
+which holds none of your user's own accounts) and the one "Automatic" acts with (`automatic`, null: the task owner's
+own account, where released), as the platform computes them. A
 company account belongs to an organization: only its admins connect one. The company account of a
 team organization is a GitHub App owned by its GitHub organization (ADR-681): `github connect --org <org_id> --app-id
 <app_id> --private-key <file>` reads the App's private key file (never printed), asks GitHub with the App's JWT for
@@ -989,7 +1010,7 @@ the signature of the API's sign-in message comes from stdin only, never from the
 API's base URL with its version (`https` only). The record is sealed under your user's credential key like every credential: the hub, the
 sessions and the VMs never see address, signature or token. `--release` (repeatable, workgroup IDs) releases it; a new
 signature without `--release` keeps the release. Only sessions of your user's own tasks in a released workgroup use it,
-and only for a turn your user instructed; `credentials list` shows the API URL and the released workgroups.
+for every turn of such a task, whoever instructs it (ADR-636); `credentials list` shows the API URL and the released workgroups.
 
 **Query the DFX production database** (sessions): the operation `dfx.debug` (or the tool `dfx_debug` with the same
 arguments), never a sign-in of your own and never a work VM. The parameters are the DTO of the dfx-debug CLI: `table`,
@@ -1024,8 +1045,8 @@ Pages: Edit" of the account, from stdin only, never from the command line; `--ac
 `--project` (repeatable) every project the platform may deploy to, `--release` (repeatable, workgroup IDs) the
 workgroups. A new token without `--project` or `--release` keeps the stored list or release. The record is sealed
 under your user's credential key: the hub, the sessions and the VMs never see the token or the account. Only sessions
-of your user's own tasks in a released workgroup deploy with it, only to a listed project and only in a turn your user
-instructed; `credentials list` shows the projects and the released workgroups.
+of your user's own tasks in a released workgroup deploy with it (every turn of such a task, whoever started it), and
+only to a listed project; `credentials list` shows the projects and the released workgroups.
 
 **Deploy to Cloudflare Pages** (sessions): the operation `cloudflare.pages_deploy`, never `wrangler pages deploy`
 with a token of your own and never from a local computer. Build in the work VM and copy the output to a plain

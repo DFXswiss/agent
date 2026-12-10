@@ -60,9 +60,11 @@ async def legacy(env: Env, owner: str, author: str, **body: Any) -> str:
     return str(record["header"]["id"])
 
 
-def request(env: Env, actor: str | None = ALICE) -> PrecheckRequest:
+def request(env: Env, actor: str | None = ALICE, owner: str | None = None) -> PrecheckRequest:
     session: Any = session_of()
-    return PrecheckRequest(env.context, operation_of(actor, "github.list_identities"), session, DEFAULTS, {})
+    return PrecheckRequest(
+        env.context, operation_of(actor, "github.list_identities", owner=owner), session, DEFAULTS, {}
+    )
 
 
 async def listed(env: Env, data: dict[str, Any], actor: str | None = ALICE) -> dict[str, Any]:
@@ -152,12 +154,16 @@ def test_without_any_identity_the_list_is_empty_and_current_is_null(store_dsn: s
             "identities": [],
             "co_authors": [],
         }
-        with pytest.raises(CheckFailed) as no_actor:
+        # a turn without a known person lists the task's identities all the same (ADR-636)
+        assert (await PRECHECKS["github.list_identities"](request(env, None, owner=ALICE))).data == {
+            "acting_user": ALICE
+        }
+        with pytest.raises(CheckFailed) as no_owner:
             await PRECHECKS["github.list_identities"](request(env, None))
-        assert (no_actor.value.code, no_actor.value.message) == ("github_not_connected", acting.NO_ACTOR)
+        assert (no_owner.value.code, no_owner.value.message) == ("identity_forbidden", acting.OWNER_UNKNOWN)
         with pytest.raises(OperationFailed) as failed:
             await listed(env, {}, None)
-        assert failed.value.code == "github_not_connected"
+        assert (failed.value.code, failed.value.message) == ("identity_forbidden", acting.OWNER_UNKNOWN)
         env.hub.tamper.append("bad_signature")  # the hub cannot be asked for the own record
         assert (await PRECHECKS["github.list_identities"](request(env))).data == {"acting_user": ALICE}
         # a forbidden task choice: nothing applies now
@@ -246,7 +252,12 @@ def test_own_and_company_records_never_cached_are_listed_at_the_hub(store_dsn: s
         own = hub.add(identity_body(login="alice-two", user_id=201), owner=ALICE)
         company = hub.add(identity_body(login="octo-org", user_id=401, source="operator"), owner=ORG_A, kind="org")
         result = await listed(env, {"acting_user": ALICE})
-        assert [item["id"] for item in result["identities"]] == sorted([own, company])
-        assert sorted(hub.listed) == sorted([ALICE, ORG_A])
+        # a further own record is usable only through the owner's released primary record (ADR-636): none yet
+        assert [item["id"] for item in result["identities"]] == [company]
+        primary = make_record(identity_body(), owner=ALICE)
+        env.hub.records[(ALICE, "github")] = primary
+        result = await listed(env, {"acting_user": ALICE})
+        assert sorted(item["id"] for item in result["identities"]) == sorted([primary["header"]["id"], own, company])
+        assert sorted(hub.listed) == sorted([ALICE, ORG_A] * 2)  # both owners listed at the hub on every call
 
     run(store_dsn, body)

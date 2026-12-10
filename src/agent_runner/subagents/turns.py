@@ -133,6 +133,15 @@ def own_child(child: LocalSession | None, parent: LocalSession) -> LocalSession:
     return child
 
 
+def passed_on(operation: Any) -> str | None:
+    """The person a child's instruction carries (the acting user of its turns and the person its sender line names):
+    the person of the parent's turn, but nobody when that turn was typed into the pane - its writer is a guess for the
+    audit (ADR-636 point 5) and is not passed on, so a child never names that person, e.g. as the first co-author of a
+    commit. Used for every instruction a child gets: the request (`record_request`, `controller` for the first
+    prompt's sender line) and every later one (`instruct`, `_hand_over`)."""
+    return None if getattr(operation, "actor_typed", False) else operation.actor_id
+
+
 class Turns:
     def __init__(self, controller: Any) -> None:
         self.c = controller
@@ -180,7 +189,7 @@ class Turns:
                 operation_id=operation.id,
                 child_id=child_id,
                 parent_id=parent_id,
-                actor_id=operation.actor_id,
+                actor_id=passed_on(operation),
                 created_at=operation.created_at,
                 delivered_at=operation.created_at,
             )
@@ -197,7 +206,7 @@ class Turns:
                     operation_id=op.id,
                     child_id=child_id,
                     parent_id=parent.id,
-                    actor_id=op.actor_id,
+                    actor_id=passed_on(op),
                     created_at=op.created_at,
                 )
         if placed is not None:
@@ -257,7 +266,12 @@ class Turns:
             raise OperationFailed("upstream_error", retryable=True, message=UNREACHABLE)
         async with store_session(self.env.db) as conn:
             line = await speaker.for_child(
-                conn, self.env.storage_key, org_id=child.org_id, parent_id=parent_id, actor_id=op.actor_id, text=prompt
+                conn,
+                self.env.storage_key,
+                org_id=child.org_id,
+                parent_id=parent_id,
+                actor_id=passed_on(op),
+                text=prompt,
             )
         # write-ahead: the child may accept the prompt (journal) before this coroutine sees the guest's answer
         at = datetime.fromtimestamp(self.env.wall(), UTC)
@@ -375,7 +389,8 @@ class Turns:
         """Like the end by the parent's end (`parent_ended`), only for a child that rests (`_rests`) and whose parent
         is `suspended`, or ending or ended (its end ends the child anyway; a grandchild whose parent this release ended
         just before). The parent gets a `subagent.finished` ping of its own for this end (`released_ping_id`): its
-        last turn's ping, which the end's ping repeats, told it of that turn, not of the end."""
+        last turn's ping, which the end's ping repeats, told it of that turn, not of the end. This ping never wakes the
+        suspended parent (`FinishedPing.wake`): the child's turn had ended before."""
         async with store_session(self.env.db) as conn:
             found = await self._rests(conn, vm_id, child_id, kept)
         if found is None:
@@ -388,7 +403,7 @@ class Turns:
                     f" stopped={int(stopped)}")  # fmt: skip
         if stopped:
             ref = child_id if newest is None else newest.operation_id
-            await self.c.notify_parent(child, released_ping_id(child_id, ref))
+            await self.c.notify_parent(child, released_ping_id(child_id, ref), wake=False)
         return stopped
 
     async def final_ping_id(self, child: LocalSession) -> str | None:

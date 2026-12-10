@@ -1,16 +1,19 @@
 """U-RUN-queries process analysis reads (KOR-53, ADR-097 section 3; 03-api.md section 8.1): `get_usage`, `list_audit`,
 `list_workgroup_operations` and `get_metrics` through the real read path (journal record -> handler -> tool ->
 `platform.read` event, audit, answer) in the fixture org of `kit.py`, with the hub's device routes of
-`analysis_kit.AnalysisHub`. Each tool reads one workgroup under the read scope of ADR-089 (own, another readable,
-unreadable absent, unknown instructing human, not served, the profile's reach), passes paging and grouping through,
+`analysis_kit.AnalysisHub`. Each tool reads one workgroup under the read scope of ADR-089 as amended by ADR-636 (the
+own workgroup for every session, whoever instructs it, a process analysis too (KONZEPT E-72 point 2C); the profile's
+reach), passes paging and grouping through,
 drops every hub row that does not have the contract's form (audit details only as flat tokens) and maps the hub's
 refusals. Every result is checked against `contracts/mcp/tools/<tool>.output.json` by the kit."""
 
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -54,13 +57,9 @@ MINIMAL: dict[str, Json] = {
     "list_workgroup_operations": {},
     "get_metrics": METRICS_ARGS,
 }
-UNKNOWN_TEXT = (
-    "This turn has instructions of several people (or none), so only this workgroup can be read. Ask one person to"
-    " give the instruction."
-)
-NOT_SERVED_TEXT = (
-    "This execution device does not serve workgroup Secret Lab; an admin of the organization can assign the device to"
-    " that workgroup or to the whole organization."
+OWN_ONLY_TEXT = (
+    "A session reads only its own workgroup and the organization level (workgroup names, members, the organization's"
+    " whiteboard); another workgroup's content is read by a task in that workgroup."
 )
 REACH_TEXT = "This session's rights profile reads only its own {reach}; ask the session that started you or a person."
 HIDDEN = ("org_id", "wg_id", "device_id", "event_id")
@@ -93,10 +92,11 @@ def recent() -> str:
 # -- answers ---------------------------------------------------------------------------------------------------------
 
 
-def test_get_usage_reads_the_own_and_another_readable_workgroup(rig: Rig) -> None:
+def test_get_usage_reads_the_own_workgroup_named_or_by_default(rig: Rig) -> None:
     async def body(k: RKit, hub: AnalysisHub) -> None:
         sid = await k.session(1)
         await k.instruct(sid, BOB)
+        await _profile(k, sid, "all", name="analysis")
         found = await k.ok(sid, "get_usage", {"since": SINCE, "until": UNTIL})
         assert found == {
             "workgroup_id": WG,
@@ -108,10 +108,10 @@ def test_get_usage_reads_the_own_and_another_readable_workgroup(rig: Rig) -> Non
             "next_before": CURSOR,
         }
         assert hub.last() == (WG, "usage", {"since": SINCE, "until": UNTIL, "by": "task", "limit": "50"})
-        arguments = {"workgroup_id": WG_ONE, "since": SINCE, "until": UNTIL, "by": "session", "before": CURSOR}
+        arguments = {"workgroup_id": WG, "since": SINCE, "until": UNTIL, "by": "session", "before": CURSOR}
         page = await k.ok(sid, "get_usage", {**arguments, "limit": 2})
         assert page == {
-            "workgroup_id": WG_ONE,
+            "workgroup_id": WG,
             "since": SINCE,
             "until": UNTIL,
             "by": "session",
@@ -120,21 +120,21 @@ def test_get_usage_reads_the_own_and_another_readable_workgroup(rig: Rig) -> Non
             "next_before": CURSOR,
         }
         query = {"since": SINCE, "until": UNTIL, "by": "session", "before": CURSOR, "limit": "2"}
-        assert hub.last() == (WG_ONE, "usage", query)
+        assert hub.last() == (WG, "usage", query)
         # without `until` the period ends at the hub's now
         since = recent()
         found = await k.ok(sid, "get_usage", {"since": since})
         assert (found["since"], hub.last()[2]) == (since, {"since": since, "by": "task", "limit": "50"})
         assert await audits_of(k) == [
             ("read.session.get_usage", "ok", {"result_count": 2, "read_wg_id": wg, "triggered_by": BOB})
-            for wg in (WG, WG_ONE, WG)
+            for wg in (WG, WG, WG)
         ]
         audits = await k.read_audits()
-        assert {(a["target_kind"], a["target_id"]) for a in audits} == {("workgroup", WG), ("workgroup", WG_ONE)}
+        assert {(a["target_kind"], a["target_id"]) for a in audits} == {("workgroup", WG)}
         events = await k.reads()
         assert [(b["tool"], b["result_count"], h["ref"], h["scope_id"]) for h, b in events] == [
             ("get_usage", 2, WG, WG),
-            ("get_usage", 2, WG_ONE, WG),
+            ("get_usage", 2, WG, WG),
             ("get_usage", 2, WG, WG),
         ]
         for _header, read in events:
@@ -147,6 +147,7 @@ def test_list_audit_pages_filters_and_groups(rig: Rig) -> None:
     async def body(k: RKit, hub: AnalysisHub) -> None:
         sid = await k.session(1)
         await k.instruct(sid, ALICE)
+        await _profile(k, sid, "all", name="analysis")
         arguments = {
             "since": SINCE,
             "until": UNTIL,
@@ -168,12 +169,12 @@ def test_list_audit_pages_filters_and_groups(rig: Rig) -> None:
             "limit": "5",
         }
         assert hub.last() == (WG, "audit", query)
-        grouped = await k.ok(sid, "list_audit", {"workgroup_id": WG_ONE, "group_by": "action"})
+        grouped = await k.ok(sid, "list_audit", {"workgroup_id": WG, "group_by": "action"})
         assert grouped == {"groups": [{"action": "operation.received", "result": "ok", "count": 7}], "truncated": False}
-        assert hub.last() == (WG_ONE, "audit", {"group_by": "action", "limit": "50"})
+        assert hub.last() == (WG, "audit", {"group_by": "action", "limit": "50"})
         assert await audits_of(k) == [
             ("read.session.list_audit", "ok", {"result_count": 2, "read_wg_id": WG, "triggered_by": ALICE}),
-            ("read.session.list_audit", "ok", {"result_count": 1, "read_wg_id": WG_ONE, "triggered_by": ALICE}),
+            ("read.session.list_audit", "ok", {"result_count": 1, "read_wg_id": WG, "triggered_by": ALICE}),
         ]
 
     analysis(rig, body)
@@ -183,6 +184,7 @@ def test_list_workgroup_operations_pages_filters_and_groups(rig: Rig) -> None:
     async def body(k: RKit, hub: AnalysisHub) -> None:
         sid = await k.session(1)
         await k.instruct(sid, ALICE)
+        await _profile(k, sid, "all", name="analysis")
         since = recent()
         arguments = {"since": since, "type": "github.push", "state": "failed", "limit": 3}
         found = await k.ok(sid, "list_workgroup_operations", arguments)
@@ -195,13 +197,13 @@ def test_list_workgroup_operations_pages_filters_and_groups(rig: Rig) -> None:
             "operations",
             {"since": since, "type": "github.push", "state": "failed", "limit": "3"},
         )
-        grouped = await k.ok(sid, "list_workgroup_operations", {"workgroup_id": WG_ONE, "group_by": "type"})
+        grouped = await k.ok(sid, "list_workgroup_operations", {"workgroup_id": WG, "group_by": "type"})
         assert grouped["truncated"] is False
         assert [(g["state"], g["error_code"], g["count"]) for g in grouped["groups"]] == [
             ("failed", "non_fast_forward", 3),
             ("succeeded", None, 1),
         ]
-        assert hub.last() == (WG_ONE, "operations", {"group_by": "type", "limit": "50"})
+        assert hub.last() == (WG, "operations", {"group_by": "type", "limit": "50"})
         assert [d["result_count"] for _a, _r, d in await audits_of(k)] == [2, 2]
 
     analysis(rig, body)
@@ -220,6 +222,17 @@ def test_a_guest_before_hot_33_sees_repo_read_only_as_repo_not_accessible(rig: R
         assert found["groups"] == [{**group, "error_code": "repo_not_accessible"}]
 
     analysis(rig, body)
+
+
+def test_get_metrics_takes_every_series_of_its_contract() -> None:
+    """The metrics `get_metrics` accepts are those of its contract and of the device route it reads, the memory inside a
+    VM or work VM (08-monitoring.md section 1.1) included."""
+    contracts = Path(__file__).parents[4] / "contracts"
+    tool = json.loads((contracts / "mcp" / "objects.json").read_text(encoding="utf-8"))
+    route = json.loads((contracts / "api" / "device-workgroup-metrics.request.json").read_text(encoding="utf-8"))
+    assert set(tool["$defs"]["input_get_metrics"]["properties"]["metric"]["enum"]) == analysis_api.METRICS
+    assert set(route["properties"]["metric"]["enum"]) == analysis_api.METRICS
+    assert {"guest_mem_available_bytes", "mem_psi_full_avg60", "oom_kills"} <= analysis_api.METRICS
 
 
 def test_a_guest_without_adr_631_sees_device_short_as_upstream_error(rig: Rig) -> None:
@@ -248,6 +261,7 @@ def test_get_metrics_reads_a_series_of_an_entity_of_the_workgroup(rig: Rig) -> N
     async def body(k: RKit, hub: AnalysisHub) -> None:
         sid = await k.session(1)
         await k.instruct(sid, ALICE)
+        await _profile(k, sid, "all", name="analysis")
         found = await k.ok(sid, "get_metrics", METRICS_ARGS)
         assert found == {
             "entity_kind": "session",
@@ -259,7 +273,7 @@ def test_get_metrics_reads_a_series_of_an_entity_of_the_workgroup(rig: Rig) -> N
         assert hub.last() == (WG, "metrics", query)
         for kind, entity in (("vm", "vm-0000abcd"), ("workvm", "wvm-0000abcd")):
             arguments = {
-                "workgroup_id": WG_ONE,
+                "workgroup_id": WG,
                 "entity_kind": kind,
                 "entity_id": entity,
                 "metric": "mem_used_bytes",
@@ -269,7 +283,7 @@ def test_get_metrics_reads_a_series_of_an_entity_of_the_workgroup(rig: Rig) -> N
             found = await k.ok(sid, "get_metrics", arguments)
             assert (found["entity_kind"], found["entity_id"], len(found["points"])) == (kind, entity, 2)
             assert "until" not in hub.last()[2]
-        assert [d["read_wg_id"] for _a, _r, d in await audits_of(k)] == [WG, WG_ONE, WG_ONE]
+        assert [d["read_wg_id"] for _a, _r, d in await audits_of(k)] == [WG, WG, WG]
 
     analysis(rig, body)
 
@@ -277,29 +291,26 @@ def test_get_metrics_reads_a_series_of_an_entity_of_the_workgroup(rig: Rig) -> N
 # -- read scope ------------------------------------------------------------------------------------------------------
 
 
-def test_the_read_scope_of_adr_089_holds_for_every_tool(rig: Rig) -> None:
+def test_the_read_scope_of_adr_636_holds_for_every_tool(rig: Rig) -> None:
     async def body(k: RKit, hub: AnalysisHub) -> None:
         sid = await k.session(1)
-        # an unknown instructing human: only the own workgroup
-        for tool in TOOLS:
-            answer = await k.read(sid, tool, {**MINIMAL[tool], "workgroup_id": WG_ONE})
-            assert answer["error"] == {"error": "forbidden", "message": UNKNOWN_TEXT}, tool
-            assert (await k.read(sid, tool, MINIMAL[tool]))["status"] == "ok", tool
-        assert [wg for wg, _r, _q in hub.queries] == [WG] * 4
-        # a workgroup the device does not serve: named with the remedy
-        await k.instruct(sid, ALICE)
-        for tool in TOOLS:
-            answer = await k.read(sid, tool, {**MINIMAL[tool], "workgroup_id": WG_TWO})
-            assert answer["error"] == {"error": "unavailable", "message": NOT_SERVED_TEXT}, tool
-        # bob lost workgroup one: through alice's session it is absent, exactly as an unknown workgroup
-        await k.extend(lambda log: log.add("ungrant", "alice", subject=BOB, wg=WG_ONE))
-        await k.instruct(sid, BOB)
-        for tool in TOOLS:
-            answer = await k.read(sid, tool, {**MINIMAL[tool], "workgroup_id": WG_ONE})
-            assert answer["error"] == {"error": "not_found", "message": "There is no such workgroup you can read."}
-        assert len(hub.queries) == 4
+        # an ordinary session reads only its own workgroup, whoever instructs it (KONZEPT E-72 point 2C)
+        for person in (None, ALICE, BOB):
+            await k.instruct(sid, person)
+            for tool in TOOLS:
+                answer = await k.read(sid, tool, {**MINIMAL[tool], "workgroup_id": WG_ONE})
+                assert answer["error"] == {"error": "forbidden", "message": OWN_ONLY_TEXT}, tool
+                assert (await k.read(sid, tool, MINIMAL[tool]))["status"] == "ok", tool
+        assert [wg for wg, _r, _q in hub.queries] == [WG] * 12
+        # a process analysis reads only its own workgroup as well: one the owner reads, one the device does not serve
+        await _profile(k, sid, "all", name="analysis")
+        for wg in (WG_ONE, WG_TWO):
+            for tool in TOOLS:
+                answer = await k.read(sid, tool, {**MINIMAL[tool], "workgroup_id": wg})
+                assert answer["error"] == {"error": "forbidden", "message": OWN_ONLY_TEXT}, tool
+        assert len(hub.queries) == 12
         found = await audits_of(k)
-        assert [(r, d["read_wg_id"]) for _a, r, d in found[8:]] == [("failed", WG_TWO)] * 4 + [("denied", WG_ONE)] * 4
+        assert [(r, d["read_wg_id"]) for _a, r, d in found[24:]] == [("denied", WG_ONE)] * 4 + [("denied", WG_TWO)] * 4
 
     analysis(rig, body)
 
@@ -405,55 +416,37 @@ def test_a_hub_without_the_routes_needs_an_update(rig: Rig) -> None:
     analysis(rig, body)
 
 
-# -- a process analysis reads other workgroups only as figures -------------------------------------------------------
-
-FIGURES_TEXT = (
-    "A process analysis reads other workgroups only as figures; use get_usage, list_workgroup_operations,"
-    " get_metrics or list_audit with group_by there, or start an ordinary task to read its content."
-)
+# -- a process analysis reads only its own workgroup -----------------------------------------------------------------
 
 
-def test_a_process_analysis_reads_other_workgroups_only_as_figures(rig: Rig) -> None:
+def test_a_process_analysis_reads_only_its_own_workgroup(rig: Rig) -> None:
+    """KONZEPT E-72 point 2C: a session reads only its own workgroup and the organization level, a process analysis
+    too - neither figures nor content of another workgroup its task owner may read."""
+
     async def body(k: RKit, hub: AnalysisHub) -> None:
         k.hub.tasks = [task_row(TASK_ONE, WG_ONE, owner=CAROL, n=2), task_row(TASK, n=1)]
         sid = await k.session(1)
-        await k.instruct(sid, ALICE)
         await _profile(k, sid, "all", name="analysis")
-        figures: tuple[tuple[str, Json], ...] = (
-            ("get_usage", {"since": SINCE, "until": UNTIL}),
-            ("list_workgroup_operations", {}),
-            ("get_metrics", METRICS_ARGS),
-            ("list_audit", {"group_by": "action"}),
-        )
-        for tool, arguments in figures:
-            assert (await k.read(sid, tool, {**arguments, "workgroup_id": WG_ONE}))["status"] == "ok", tool
-            assert (await k.read(sid, tool, arguments))["status"] == "ok", tool
+        for person in (ALICE, None):
+            await k.instruct(sid, person)
+            for tool in TOOLS:
+                answer = await k.read(sid, tool, {**MINIMAL[tool], "workgroup_id": WG_ONE})
+                assert answer["error"] == {"error": "forbidden", "message": OWN_ONLY_TEXT}, tool
+                assert (await k.read(sid, tool, MINIMAL[tool]))["status"] == "ok", tool
+            content: tuple[tuple[str, Json, Json], ...] = (
+                ("list_tasks", {"workgroup_id": WG_ONE}, {}),
+                ("get_task", {"task_id": TASK_ONE}, {"task_id": TASK}),
+                ("get_whiteboard", {"level": "workgroup", "workgroup_id": WG_ONE}, {"level": "workgroup"}),
+                ("list_members", {"scope": "workgroup", "workgroup_id": WG_ONE}, {"scope": "workgroup"}),
+            )
+            for tool, other, own in content:
+                assert (await k.read(sid, tool, other))["status"] == "error", (tool, other)
+                audit = (await k.read_audits())[-1]
+                assert (audit["result"], audit["detail"]["read_wg_id"]) == ("denied", WG_ONE), tool
+                assert (await k.read(sid, tool, own))["status"] == "ok", (tool, own)
         listed = (await k.ok(sid, "list_workgroups"))["workgroups"]
-        assert {w["id"]: w["my_access"] for w in listed} == {WG: "write", WG_ONE: "read", WG_TWO: None}
-        content: tuple[tuple[str, Json, Json], ...] = (
-            ("list_audit", {"workgroup_id": WG_ONE}, {}),
-            ("list_tasks", {"workgroup_id": WG_ONE}, {}),
-            ("get_task", {"task_id": TASK_ONE}, {"task_id": TASK}),
-            ("get_task_messages", {"task_id": TASK_ONE}, {"task_id": TASK}),
-            ("get_whiteboard", {"level": "workgroup", "workgroup_id": WG_ONE}, {"level": "workgroup"}),
-            ("get_whiteboard", {"level": "task", "task_id": TASK_ONE}, {"level": "task", "task_id": TASK}),
-            ("list_members", {"scope": "workgroup", "workgroup_id": WG_ONE}, {"scope": "workgroup"}),
-        )
-        for tool, other, own in content:
-            answer = await k.read(sid, tool, other)
-            assert answer["error"] == {"error": "forbidden", "message": FIGURES_TEXT}, (tool, other)
-            audit = (await k.read_audits())[-1]
-            assert (audit["result"], audit["detail"]["read_wg_id"]) == ("denied", WG_ONE), tool
-            assert (await k.read(sid, tool, own))["status"] == "ok", (tool, own)
-        # an unreadable workgroup stays absent and one the device does not serve unavailable, not "figures only"
-        assert await k.error(sid, "list_tasks", {"workgroup_id": WG_TWO}) == "unavailable"
-        await k.instruct(sid, None)
-        assert await k.error(sid, "list_tasks", {"workgroup_id": WG_ONE}) == "forbidden"
-        assert (await k.read(sid, "list_tasks", {"workgroup_id": WG_ONE}))["error"]["message"] == UNKNOWN_TEXT
-        # another profile name: the whole read scope of ADR-089
-        await k.instruct(sid, ALICE)
-        await _profile(k, sid, "all", name="reader")
-        assert (await k.read(sid, "list_tasks", {"workgroup_id": WG_ONE}))["status"] == "ok"
+        assert {w["id"]: w["my_access"] for w in listed} == {WG: "write", WG_ONE: None, WG_TWO: None}
+        assert {wg for wg, _r, _q in hub.queries} == {WG}
 
     analysis(rig, body)
 

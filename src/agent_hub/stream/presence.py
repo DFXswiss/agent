@@ -17,7 +17,16 @@ WebSocket (`agent_hub.stream.ws`) writes the rows:
   time gets access orders that count for its live sessions (`agent_hub.models.access.adopt`, ADR-818 section 7);
 - `heartbeat`: the heartbeat time and `device.capacity` are updated - only while the row still belongs to this
   connection, the connection has not ended and the device is still usable (otherwise the connection was superseded by
-  a newer one, expired, or the device was decertified or removed, and the socket closes);
+  a newer one, expired, or the device was decertified or removed, and the socket closes). A heartbeat that carries a
+  load measurement (`cpu_use_pct` and `memory_use_pct`, ADR-819) adds one row to the append-only history
+  `hub.device_load` in the same transaction, stamped with the hub's clock, with the score the hub computes
+  (`agent_hub.scheduler.core.score`), and copies the score and its time to `device.load_score` and
+  `device.load_measured_at` (`record_load`). The two figures are not part of the stored `device.capacity`: the
+  history and the two columns hold them. A heartbeat without a measurement - an early heartbeat between two regular
+  ones, a later frame of a split heartbeat, a failed measurement - is valid, adds no row and leaves the two columns
+  and the stored capacity's comparison as they are: the score counts from its last measurement and stops being fresh
+  when none follows. A device measures with its regular heartbeat every 15 s, so one row per device and 15 s is
+  stored. No row of the history is ever changed or removed (E-66);
 - `disconnect`: the row of this connection gets `disconnected_at` and `device.disconnect` is audited (not again when
   the row was taken over or had ended already by `expire`);
 - `expire` (job of this area, every few seconds in every hub process): rows of connections that have not ended and
@@ -31,7 +40,9 @@ Audit rows carry the device as actor and target and, for org devices, the owning
 
 Every change of the online state or of the capacity is announced after the commit as the internal signal
 `device.presence` (`device_id`, `online` 1/0) or `device.capacity` (`device_id`) through `agent_hub.signals`; the
-scheduler (HUB-09) subscribes in `scheduler/signals.py` to re-run placement. The hub never queues hints for offline
+scheduler (HUB-09) subscribes in `scheduler/signals.py` to re-run placement. A heartbeat whose measurement gives the
+device a fresh load score again (it had none, or one older than `LOAD_FRESH_SECONDS`) announces `device.capacity` as
+well, also when the capacity did not change: the device became eligible by it. The hub never queues hints for offline
 devices (they reconcile on connect).
 """
 
@@ -50,6 +61,7 @@ from agent_hub import signals
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.device.features import MODEL_ACCESS_ORDER, announced, record_features
 from agent_hub.device.name_hint import record_name
+from agent_hub.scheduler.core import LOAD_FRESH_SECONDS, LOAD_KEYS, measurement, score
 from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
@@ -61,24 +73,26 @@ CHANNEL_DETAIL = {"channel": "ws"}
 
 @dataclass(frozen=True)
 class Heartbeat:
-    """Outcome of a heartbeat: `current` False ends the connection; `capacity_changed` announces the new capacity."""
+    """Outcome of a heartbeat: `current` False ends the connection; `capacity_changed` announces the new capacity (or
+    a load score that is fresh again)."""
 
     current: bool
     capacity_changed: bool = False
 
 
 # The device rule of the signature gate (agent_hub.device.keys): active, principal enabled, an org device still an
-# active member of its org. Gives (usable, capacity).
+# active member of its org. Gives (usable, capacity, load_measured_at).
 _DEVICE = (
     "SELECT d.state = 'active' AND p.disabled_at IS NULL AND (d.kind <> 'org' OR EXISTS (SELECT 1 FROM hub.org_member m"
-    " WHERE m.org_id = d.owner_org AND m.principal_id = d.id AND m.removed_seq IS NULL)), d.capacity"
+    " WHERE m.org_id = d.owner_org AND m.principal_id = d.id AND m.removed_seq IS NULL)), d.capacity,"
+    " d.load_measured_at"
     " FROM hub.device d JOIN hub.principal p ON p.id = d.id WHERE d.id = %s"
 )
 
 
-def _device(connection: Connection, device_id: UUID, lock: str) -> tuple[bool, Any] | None:
+def _device(connection: Connection, device_id: UUID, lock: str) -> tuple[bool, Any, datetime | None] | None:
     row = connection.execute(f"{_DEVICE} FOR {lock} OF d", (device_id,)).fetchone()
-    return None if row is None else (bool(row[0]), row[1])
+    return None if row is None else (bool(row[0]), row[1], row[2])
 
 
 def _audit(connection: Connection, action: str, device_id: UUID, now: datetime) -> None:
@@ -144,6 +158,27 @@ def connect(
     return previous is not None and previous[1] is None and _fresh(previous[0], now, window)
 
 
+def record_load(connection: Connection, device_id: UUID, now: datetime, cpu_use_pct: int, memory_use_pct: int) -> bool:
+    """Store one load measurement of a device, received at the hub's time `now` (ADR-819 section 3): a new row of the
+    append-only history `hub.device_load` with the score computed here, and the copy of the newest row on the device
+    (`load_score`, `load_measured_at`; never moved back to an older time). False when the history already holds a
+    measurement of the device at exactly `now` - that one stays, nothing is replaced."""
+    value = score(cpu_use_pct, memory_use_pct)
+    stored = connection.execute(
+        "INSERT INTO hub.device_load (device_id, measured_at, cpu_use_pct, memory_use_pct, score)"
+        " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (device_id, measured_at) DO NOTHING RETURNING 1",
+        (device_id, now, cpu_use_pct, memory_use_pct, value),
+    ).fetchone()
+    if stored is None:
+        return False
+    connection.execute(
+        "UPDATE hub.device SET load_score = %s, load_measured_at = %s"
+        " WHERE id = %s AND (load_measured_at IS NULL OR load_measured_at < %s)",
+        (value, now, device_id, now),
+    )
+    return True
+
+
 def heartbeat(
     connection: Connection,
     device_id: UUID,
@@ -153,8 +188,8 @@ def heartbeat(
     now: datetime,
     capacity: Mapping[str, Any],
 ) -> Heartbeat:
-    """Record a heartbeat of this connection and the reported capacity (lock order: device row, presence row - the
-    same as `connect`)."""
+    """Record a heartbeat of this connection, the reported capacity and its load measurement, if it carries one
+    (`record_load`; lock order: device row, presence row - the same as `connect`)."""
     device = _device(connection, device_id, "UPDATE")
     owned = connection.execute(
         "UPDATE hub.device_presence SET last_heartbeat_at = %s"
@@ -167,10 +202,20 @@ def heartbeat(
     connection.execute(
         "UPDATE hub.device SET offline_since = NULL WHERE id = %s AND offline_since IS NOT NULL", (device_id,)
     )
-    if device[1] == dict(capacity):
-        return Heartbeat(current=True)
+    found = measurement(capacity)
+    # the device had no fresh score and has one now: it became eligible, so the placement runs again
+    revived = (
+        found is not None
+        and record_load(connection, device_id, now, *found)
+        and (device[2] is None or device[2] < now - timedelta(seconds=LOAD_FRESH_SECONDS))
+    )
+    # the measurement is stored in its history and on the device's two columns, never in `device.capacity`: a
+    # heartbeat without one (an early one, a later frame of a split one) therefore leaves the capacity as it is
+    kept = {key: value for key, value in capacity.items() if key not in LOAD_KEYS}
+    if device[1] == kept:
+        return Heartbeat(current=True, capacity_changed=revived)
     connection.execute(
-        "UPDATE hub.device SET capacity = %s, updated_at = %s WHERE id = %s", (Jsonb(dict(capacity)), now, device_id)
+        "UPDATE hub.device SET capacity = %s, updated_at = %s WHERE id = %s", (Jsonb(kept), now, device_id)
     )
     return Heartbeat(current=True, capacity_changed=True)
 

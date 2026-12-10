@@ -5,11 +5,12 @@ loopback WebSocket server."""
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from websockets.exceptions import ConnectionClosedOK
@@ -17,6 +18,7 @@ from websockets.frames import Close
 
 from agent_runner.sync import outbox
 from agent_runner.sync import ws as ws_module
+from agent_runner.sync.extensions import HeartbeatSection
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.push import SyncFatal
 from agent_runner.sync.ws import EARLY_BEAT_S, HEARTBEAT_S, NAME_HEADER, WsClient, name_headers
@@ -252,6 +254,79 @@ def test_beat_soon_sends_the_next_heartbeat_at_once(harness: Harness) -> None:
             assert env.clock.sleeps.count(EARLY_BEAT_S) == 1  # an early frame waits the minimum spacing first
             env.context.stopping.set()
             await asyncio.wait_for(task, 10)
+
+    run(body)
+
+
+def test_only_the_regular_heartbeat_measures_and_an_early_one_never_moves_it(harness: Harness) -> None:
+    """ADR-819 section 2 (the owner: measured every 15 seconds): a section marked `timed` - the capacity - is told
+    whether the heartbeat is the regular one. An early heartbeat (`beat_soon`) carries no measurement and leaves the
+    regular one where it was due, 15 s after the previous regular one; an early one whose wait reaches that time is
+    the regular one; and a new connection within the period starts with an early one."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            ws = env.sync.ws
+            now = [100.0]
+            sleeps: list[float] = []
+            asked: list[tuple[bool, float]] = []
+            sent: list[dict[str, Any]] = []
+            period = asyncio.Event()
+
+            async def sleep(seconds: float) -> None:
+                sleeps.append(seconds)
+                if seconds != EARLY_BEAT_S:
+                    await period.wait()  # the period ends when the test says so
+                    period.clear()
+                now[0] += seconds
+
+            async def capacity(_context: Any, regular: bool) -> dict[str, int]:
+                asked.append((regular, now[0]))
+                measured = {"cpu_use_pct": 63, "memory_use_pct": 47} if regular else {}
+                return {**ws_module.EMPTY_CAPACITY, **measured}
+
+            async def vms(_context: Any) -> list[dict[str, str]]:
+                return []
+
+            class Sink:
+                async def send(self, message: str) -> None:
+                    sent.append(json.loads(message))
+
+            ws.clock, ws.sleep = (lambda: now[0]), sleep
+            ws.sections = {
+                "capacity": HeartbeatSection("capacity", capacity, timed=True),
+                "vms": HeartbeatSection("vms", vms),
+            }
+            ws.announced = await ws.announcement()
+            task = asyncio.ensure_future(ws._heartbeats(cast(Any, Sink())))
+            await until(lambda: len(sent) == 1)  # the first heartbeat of the daemon is a regular one
+            now[0] = 105.0
+            ws.beat_soon()
+            await until(lambda: len(sent) == 2)  # early: no measurement, the regular one stays due at 115
+            now[0] = 114.9
+            ws.beat_soon()
+            await until(lambda: len(sent) == 3)  # its wait of 0.25 s reaches 115: this is the regular one
+            period.set()
+            await until(lambda: len(sent) == 4)  # the period of 15 s is over: regular
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            # a new connection 5 s later: the regular heartbeat is not due yet, so it starts with an early one
+            now[0] += 5.0
+            task = asyncio.ensure_future(ws._heartbeats(cast(Any, Sink())))
+            await until(lambda: len(sent) == 5 and len(sleeps) == 7)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            assert [regular for regular, _at in asked] == [True, False, True, True, False]
+            assert [at for _regular, at in asked] == pytest.approx([100.0, 105.25, 115.15, 130.15, 135.15])
+            measured = [set(ws_module.LOAD_KEYS) <= set(frame["capacity"]) for frame in sent]
+            assert measured == [True, False, True, True, False]
+            assert not any(set(ws_module.LOAD_KEYS) & set(frame["capacity"]) for frame in (sent[1], sent[4]))
+            # after a regular heartbeat the whole period, after an early one only what is left of it
+            assert sleeps == pytest.approx(
+                [HEARTBEAT_S, EARLY_BEAT_S, 9.75, EARLY_BEAT_S, HEARTBEAT_S, HEARTBEAT_S, 10.0]
+            )
+            for frame in sent:
+                env.hub.check("ws/device/heartbeat.json", frame)
 
     run(body)
 

@@ -1,5 +1,6 @@
 -- 20261210100510_access_limits: what the runners observed of the model accesses and the limits the hub keeps from it (KONZEPT
--- E-71, ADR-818 section 6; 02-data-model.md section 2.4, contracts/changes/ADR-818.md).
+-- E-73, ADR-818 section 6; 02-data-model.md section 2.4, contracts/changes/ADR-818.md).
+-- requires: 20261210090918_cpu_health
 --
 -- `hub.access_observation` is the append-only record of the facts: one row per `access_observation` item a device
 -- pushed (the provider's answer `401`, `403`, `429`, `402` or `model_not_in_plan` to a request of a session on the
@@ -67,4 +68,4 @@ ALTER TABLE hub.outbox_receipt DROP CONSTRAINT outbox_receipt_item_kind_check;
 ALTER TABLE hub.outbox_receipt ADD CONSTRAINT outbox_receipt_item_kind_check CHECK (item_kind IN (
   'event', 'session_transition', 'vm_state', 'operation_transition', 'usage', 'quota', 'metrics', 'audit', 'wrap',
   'runtime', 'operator_quota', 'dfx_key_state', 'dfx_key_issued', 'dfx_key_usage', 'session_wait',
-  'session_release', 'child_prompt', 'access_observation'));
+  'session_release', 'child_prompt', 'job_memory', 'access_observation'));

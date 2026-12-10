@@ -49,7 +49,7 @@
   task (ADR-078 section 3, null without a choice); `fallback`, the owner's crossing rules of model access
   (`{own_to_dfx, operator_to_platform}`, defaults false/true without settings), and `model_consent`, the task's
   consent to DFX access (ADR-081 sections 1 and 5, KOR-50);
-- per session, only when the hub decided it: `access`, the access order of the session (KONZEPT E-71, ADR-818 section
+- per session, only when the hub decided it: `access`, the access order of the session (KONZEPT E-73, ADR-818 section
   5; `agent_hub.models.access.orders`): the model access the hub chose for it - `{seq, kind, source, subscription_id |
   file, wait, cause}` -, which a runner that announced `model.access_order` carries out; an older runner reads past it.
 - per session, only when set: `interrupt_at`, the hub time of the newest interrupt accepted during the current turn of

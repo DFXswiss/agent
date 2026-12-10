@@ -1,4 +1,4 @@
-"""U-RUN-model (KONZEPT E-71, ADR-818 section 6; ADR-081 sections 4 and 5): the step `model_fallback` carries the
+"""U-RUN-model (KONZEPT E-73, ADR-818 section 6; ADR-081 sections 4 and 5): the step `model_fallback` carries the
 access order of a running session out - it pauses, suspends, resumes and continues - and decides nothing. This suite
 holds the edges of that execution: a wait the hub moves, a hub that takes no wait fields, a credit pause, a guest
 that cannot be reached, a session that changed meanwhile, a resume that must wait or fails, a VM that stopped; and
@@ -33,7 +33,10 @@ from agent_runner.model import (
 from agent_runner.prompts.resume import desired_of
 from agent_runner.reconcile.engine import Run
 from agent_runner.sessions.records import time_text
+from agent_runner.vm import records as vm_records
 
+from ..credentials.continued import continued_request, set_turn
+from ..credentials.kit import BOB
 from ..sessions.kit import ORG, desired, session_id
 from .fallback_kit import AT, HOUR, FKit, listed, on_file, on_platform, order, state
 from .kit import ALICE, FLASH, api_key_body, store_record
@@ -694,5 +697,41 @@ def test_the_first_prompt_of_a_start_that_waits_is_kept_back(store_dsn: str, tmp
         await session_request.amend(context, session, bare)  # type: ignore[arg-type]
         assert bare == {"session_id": sid}
         assert found.log().count("first_prompt_held") == 1
+
+    case(store_dsn, tmp_path, body)
+
+
+async def typed(found: FKit, sid: str, value: bool) -> None:
+    """Mark the session's current turn as typed into its pane or not (`runner.session.turn_typed`)."""
+    async with found.env.pool.connection() as conn:
+        await conn.execute("UPDATE runner.session SET turn_typed = %s WHERE id = %s", (value, sid))
+
+
+def test_a_wait_of_a_typed_turn_continues_it_as_a_typed_turn_of_its_writer(store_dsn: str, tmp_path: Path) -> None:
+    """ADR-636 point 5 under the hub's orders (ADR-818): the waiting turn was typed into the pane, bob its attached
+    writer. The model pause records bob with the typed flag, keeps both while the turn state changes, and the
+    continuation names bob for the audit and is a typed turn again: its operations are stamped typed."""
+
+    async def body(found: FKit) -> None:
+        store_record(found.env, "anthropic_api_key", api_key_body())
+        sid = await started(found, 1, on_file("a"))
+        await set_turn(found.env.pool, sid, BOB)
+        await typed(found, sid, True)
+        found.set_desired(obeying(listed(1, {**order(2, "api_key"), "wait": waiting(AT + HOUR)})))
+        await fallback.run_once(found.deliverer)
+        pause = await found.pause_row(sid)
+        assert pause is not None
+        assert (pause.kind, pause.interrupted, pause.actor_id, pause.actor_typed) == ("wait", True, BOB, True)
+        await set_turn(found.env.pool, sid, ALICE)
+        await typed(found, sid, False)
+        found.set_desired(obeying(listed(1, order(3, "api_key"))))
+        await fallback.run_once(found.deliverer)
+        (prompt_id,) = found.guest.sent()
+        prompts = await found.env.rows("SELECT actor_id::text, actor_typed FROM runner.platform_prompt")
+        assert prompts == [(BOB, True)]
+        row = await vm_records.get(found.env.pool, VM)
+        assert row is not None
+        op = await continued_request(found.kit.session_env, row, sid, prompt_id)
+        assert (op.actor_id, op.actor_typed) == (BOB, True)
 
     case(store_dsn, tmp_path, body)

@@ -3,7 +3,7 @@
 Status: Accepted (2026-12-08, the owner's decision: "no mixing of DeepSeek with Claude, every session gets a clear
 assignment"; the task: "a different model means a new session"). Amends ADR-081 §3 and §4 (moves only inside the
 session's provider family) and ADR-010 (selection); supersedes ADR-641 §3 (no switch of a running session's model).
-Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §11 (2026-12-09, rule E-71): §2 to §4 - the
+Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §11 (2026-12-09, rule E-73): §2 to §4 - the
 hub, not the runner, sets the binding, with its decision of the session's model access, and decides inside the bound
 family (also for a child session that takes its parent's binding); the runner's walk and its
 `subagents.controller.inherited` are gone. The runner reads a bound session with its bound model, keeps the hub's

@@ -334,6 +334,11 @@
     "body": "Ein Plattform-Limit wurde erreicht.",
     "action": "Warte, bis laufende Arbeiten beendet sind, und versuche es dann noch einmal."
   },
+  "load_unknown": {
+    "title": "Kein Gerät meldet seine Auslastung",
+    "body": "Die Geräte sind online, aber keines hat eine aktuelle Messung seiner Auslastung gesendet – die Aufgabe startet, sobald eines das tut.",
+    "action": "Keine Aktion nötig. Ein Gerät, das seine Auslastung nie meldet, braucht eine neuere Runner-Version."
+  },
   "local_session_removed": {
     "title": "Lokale Session entfernt",
     "body": "Lokale Sessions auf dem eigenen Rechner (das Icon „DFX Agent“) wurden entfernt; diese lief noch und wurde beendet. Ihr Textprotokoll bleibt hier.",

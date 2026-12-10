@@ -1,10 +1,10 @@
 # ADR-818: The hub chooses the subscription of a session – a runner device only carries the choice out
 
-Status: Accepted (2026-12-08; rule E-71 of the owner). Amends ADR-052 §4 and §6, ADR-081 §2 to §5, ADR-090 §3,
+Status: Accepted (2026-12-08; rule E-73 of the owner). Amends ADR-052 §4 and §6, ADR-081 §2 to §5, ADR-090 §3,
 ADR-091 §3b, ADR-092 §5, ADR-538 §3, ADR-641 §2 and §6, ADR-703 §1, ADR-775 §3 and ADR-788 §1, §3, §4 and §5;
 section 12 lists each part. Built in the six steps of section 14, all of them built.
 
-- [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§5](../KONZEPT.md#k-5)
+- [KONZEPT](../KONZEPT.md): [E-73](../KONZEPT.md#e-73), [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
 - Summary: The hub decides for every session which model access it runs on - the kind and, within the organization's subscriptions, which one - at its start and whenever the access of a live session must change, also while it is suspended, so a resume and a continuation carry out the order that is current then; a runner device contains no choice, ranking, estimate or fallback order and only carries the hub's order out. Among the subscriptions a session may use, the one with the most free quota wins: the figure "net free" of the page "My subscriptions", less 10 points for each session the hub placed on it since its reading. The order between the kinds (own subscription, own API key, the organization's subscriptions, DFX access) does not change. The hub decides on metadata only and opens no credential; the runner opens the ordered records and, only to check their sealed use while a gateway holds their token, the records its live sessions are bound to - no other listed record - and uses an ordered record only after its own check of the sealed use. Every decision is logged centrally with all candidates and shown on the session.
 
@@ -568,7 +568,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
    11-agent-access.md and the contract change note describe the new field; the forms only a runner before this
    decision sends (the model-quota `session_wait`, the runner's audit item `session.model_switched`, `limited` of
    `quota`, the limit states of `operator_quota`) are described as accepted for compatibility, not as current
-   (section 7). The rule [E-71](../KONZEPT.md#e-71) is built; its open deviation in
+   (section 7). The rule [E-73](../KONZEPT.md#e-73) is built; its open deviation in
    [KONZEPT part D](../KONZEPT.md#d-offen) is closed. **What stays open, and
    where:** the rows of `runner.access_limit` go with the strip of ADR-538 section 6 (rule E-62); a resume
    provisions the current order without asking the hub for a new decision (section 1; open decision (i) of

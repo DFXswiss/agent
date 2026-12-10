@@ -22,7 +22,8 @@ LogQL parse error); `401` and `403` -> `upstream_error` naming the operator's re
 `upstream_error`, retryable; no answer in time -> `timeout`, retryable; an answer larger than `client.MAX_BODY_BYTES`
 -> `upstream_error` asking for a narrower query; anything else (a redirect, a body that is no query result or does
 not decode) -> `upstream_error`. A message passes only as printable ASCII, bounded (`client.MAX_MESSAGE_BYTES` before
-scrubbing, `MAX_MESSAGE` after), with the hub's user and password replaced by `[hidden]`.
+scrubbing, `MAX_MESSAGE` after), with the hub's user and password and the Access service token replaced by
+`[hidden]`.
 """
 
 from __future__ import annotations
@@ -86,11 +87,14 @@ class ReleaseRequest(BaseModel):
 
 
 def _hidden(login: LokiLogin) -> list[str]:
-    """What a message must not show (ADR-775 section 1): the store's address (base URL and host), the Basic token of
-    the login and its password and user, longest first."""
+    """What a message must not show (ADR-775 sections 1 and 2): the store's address (base URL and host), the Basic
+    token of the login and its password and user, and the Access service token's id and secret when the login has
+    one, longest first."""
     token = base64.b64encode(f"{login.user}:{login.password}".encode()).decode()
     host = urlsplit(login.url).hostname or ""
     found = {login.url.rstrip("/"), host, token, login.password, login.user} - {""}
+    if login.access is not None:
+        found |= {login.access.client_id, login.access.client_secret}
     return sorted(found, key=len, reverse=True)
 
 

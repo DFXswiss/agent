@@ -12,10 +12,13 @@
   blocks / disk size, hostagent bytes, VZ elapsed time, configured vCPUs (`cpus`); `reachable` = the guest answered;
   `state` = the VM state, `broken` for a VM set aside after a failed restart (`runner.vm_broken`, HOT-34); memory
   inside the VM (`guest_mem_*`, the reserve, PSI, `oom_kills`, swap) with its light `mem_state` and `mem_alarms`
-  (`agent_runner.metrics.memory`) once the guest answered.
+  (`agent_runner.metrics.memory`) once the guest answered. CPU health measured inside the guest (CPU-HEALTH:
+  `cpu_busy_ratio`, `cpu_psi_some_avg10` in percent, `cpu_psi_some_total_usec`, `load1`, `cpu_probe`;
+  `agent_runner.metrics.cpu`).
 - workvm (KOR-29): like a VM, plus `session_id` (the session the work VM belongs to); `uptime_seconds` is the runtime
   since the work VM was created (null while it does not run); `reachable` true, `state` the work VM state (a stopped
-  work VM is reported too, with its sizes only).
+  work VM is reported too, with its sizes only); the CPU health measured inside the work VM over its control channel,
+  with `cpu_job_busy_ratio` (the busy share of its job limit, vCPUs - 1).
 - session: cgroup CPU delta, `memory.current` / `memory.max`, workspace bytes (no limit), model response / request
   bytes as received / sent, seconds since created; `reachable` = the guest reported it; `state` = the session state.
 
@@ -37,6 +40,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from agent_runner.metrics.cpu import Cpu
 from agent_runner.metrics.memory import Judged
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.snapshot import Snapshot
@@ -70,9 +74,19 @@ def _sample(kind: str, entity_id: str, ts: str, **values: Any) -> Sample:
         "state": "active",
         "free_vm_slots": None,
         "free_mem_bytes": None,
+        **NO_CPU,
     }
     base.update(values)
     return base
+
+
+NO_CPU: Sample = dict.fromkeys(Cpu("").fields())
+"""The CPU health fields of an entity without them (CPU-HEALTH: device, session, a VM that is not expected to run)."""
+
+
+def _cpu(found: Cpu | None) -> Sample:
+    """The CPU health fields of a VM or work VM sample (CPU-HEALTH), else null."""
+    return dict(NO_CPU) if found is None else found.fields()
 
 
 def _cpus(cpus: int | None) -> dict[str, int]:
@@ -150,6 +164,7 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
                 ts,
                 cpu_ratio=vm.cpu_ratio,
                 mem_used_bytes=vm.memory_bytes,
+                **_cpu(vm.cpu),
                 mem_limit_bytes=vm.memory_limit_bytes,
                 disk_used_bytes=vm.disk_used_bytes,
                 disk_limit_bytes=vm.disk_limit_bytes,
@@ -171,6 +186,7 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
                 session_id=entry.session_id,
                 cpu_ratio=entry.cpu_ratio,
                 mem_used_bytes=entry.memory_bytes,
+                **_cpu(entry.cpu),
                 mem_limit_bytes=entry.memory_limit_bytes,
                 disk_used_bytes=entry.disk_used_bytes,
                 disk_limit_bytes=entry.disk_limit_bytes,

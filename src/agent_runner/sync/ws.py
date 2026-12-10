@@ -15,9 +15,16 @@ through a signed HTTP fetch by the hint handlers.
   providers, with every open session and every VM (ADR-088 section 3): when they do not fit into one frame of
   `MAX_FRAME_BYTES` (or a list would have more than `MAX_LIST_ITEMS`), several complete heartbeat frames follow each
   other, each with the same capacity and its share of `sessions` and `vms` (`split_heartbeat`; the hub uses every
-  frame on its own). `beat_soon()` sends the next one at once (the VM area calls it on every VM state change, so the
-  hub's start estimate, which depends on `pool_ready`, is not up to 15 s old). An early frame waits `EARLY_BEAT_S` (the
-  outbox push spacing) first, so a burst of VM changes (pool refill) coalesces into one frame.
+  frame on its own). Only the first of them carries the load measurement (`LOAD_KEYS`), so the hub stores one
+  measurement per heartbeat, not one per frame. `beat_soon()` sends the next one at once (the VM area calls it on
+  every VM state change, so the hub's start estimate, which depends on `pool_ready`, is not up to 15 s old). An early
+  frame waits `EARLY_BEAT_S` (the outbox push spacing) first, so a burst of VM changes (pool refill) coalesces into
+  one frame.
+- The load of the device is measured with the **regular** heartbeat only, every 15 s (ADR-819 section 2): a section
+  marked `timed` is told whether the heartbeat is the regular one (`WsClient.heartbeat_frame`), and the capacity of an
+  early heartbeat carries no measurement. An early heartbeat never moves the regular one: the regular heartbeat stays
+  due `HEARTBEAT_S` after the previous regular one (`WsClient._due`, kept over reconnects), so the device measures
+  every 15 s over a window of 15 s whatever the VM area sends in between.
 - A normal close by the hub (also when a heartbeat send meets it first) is `ws_closed`, everything else `ws_failed`.
 - The upgrade request announces the runner's capabilities in the header `Agent-Features` (`features`; ADR-060: the
   hub admits accounts into an org only while every device of it announced `log.admit`; ADR-075: `log.org_assign`
@@ -208,12 +215,21 @@ own overflow."""
 MAX_LIST_ITEMS = 1000
 """Items per list of one heartbeat frame (`contracts/ws/device/heartbeat.json`, the hub's `stream.ws`)."""
 SPLIT_LISTS = ("sessions", "vms")
+LOAD_KEYS = ("cpu_use_pct", "memory_use_pct")
+"""The load measurement in a heartbeat's capacity (`vm.hostload`, ADR-819 section 2; the hub's
+`agent_hub.scheduler.core.LOAD_KEYS`): one measurement per heartbeat, so only its first frame carries it."""
 
 
 def split_heartbeat(frame: Mapping[str, object]) -> list[str]:
     """The heartbeat as one or more complete frames (module docstring): each carries the same capacity and its share of
-    `sessions` and `vms`, in order, at most `MAX_FRAME_BYTES` bytes and `MAX_LIST_ITEMS` items per list."""
+    `sessions` and `vms`, in order, at most `MAX_FRAME_BYTES` bytes and `MAX_LIST_ITEMS` items per list. The load
+    measurement of the capacity (`LOAD_KEYS`) is in the first frame only: the hub stores a measurement for every frame
+    that carries one."""
     base = {**frame, **{name: [] for name in SPLIT_LISTS}}
+    capacity = base.get("capacity")
+    later = dict(base)
+    if isinstance(capacity, Mapping):
+        later["capacity"] = {key: value for key, value in capacity.items() if key not in LOAD_KEYS}
     base_size = len(_dumps(base))
     frames: list[dict[str, list[object]]] = []
     current: dict[str, list[object]] = {name: [] for name in SPLIT_LISTS}
@@ -229,7 +245,7 @@ def split_heartbeat(frame: Mapping[str, object]) -> list[str]:
             current[name].append(item)
             size += added
     frames.append(current)
-    return [_dumps({**base, **share}) for share in frames]
+    return [_dumps({**(later if index else base), **share}) for index, share in enumerate(frames)]
 
 
 def _dumps(value: object) -> str:
@@ -302,9 +318,13 @@ class WsClient:
         self.announced: tuple[str, ...] = ()
         """The features the current connection announced (`run`, `_heartbeats`)."""
         self._beat = asyncio.Event()
+        self._due: float | None = None
+        """The `clock` time the next regular heartbeat is due at (`_heartbeats`); None before the first one. Kept over
+        reconnects, so a new connection does not measure the load again before its 15 s are over."""
 
     def beat_soon(self) -> None:
-        """Send the next heartbeat now instead of at the end of the period (module docstring)."""
+        """Send the next heartbeat now instead of at the end of the period (module docstring). It is an early
+        heartbeat: it carries no load measurement and does not move the regular one."""
         self._beat.set()
 
     async def name_headers(self) -> dict[str, str]:
@@ -327,29 +347,46 @@ class WsClient:
         self.log.write(f"runner.sync {text}\n")
         self.log.flush()
 
-    async def heartbeat_frame(self) -> dict[str, object]:
+    async def heartbeat_frame(self, regular: bool = True) -> dict[str, object]:
+        """The heartbeat from the registered sections. `regular`: it is the heartbeat of the 15 s period, not an early
+        one (`beat_soon`); a section marked `timed` is told, the others are asked as always."""
         frame: dict[str, object] = {"type": "heartbeat", "capacity": dict(EMPTY_CAPACITY), "sessions": [], "vms": []}
         for name, section in sorted(self.sections.items()):
             try:
-                frame[name] = await section.provide(self.context)
+                if section.timed:
+                    frame[name] = await section.provide(self.context, regular)
+                else:
+                    frame[name] = await section.provide(self.context)
             except Exception as exc:
                 self.line(f"heartbeat_section_failed field={name} error={type(exc).__name__}")
         return frame
 
     async def _heartbeats(self, socket: Socket) -> None:
         """Heartbeats until the announcement of this connection no longer holds (`features`, for example the login
-        program was installed or removed): then the session ends, and the next connection announces the new set."""
+        program was installed or removed): then the session ends, and the next connection announces the new set.
+
+        A heartbeat is the regular one when the period since the previous regular one is over (`_due`; the first one
+        of the daemon is regular); every other one is early (`beat_soon`) and leaves `_due` where it is, so the
+        regular heartbeat - the one that measures the load - comes every `HEARTBEAT_S` whatever is sent in between."""
+        elapsed = False
         while True:
             self._beat.clear()
-            for frame in split_heartbeat(await self.heartbeat_frame()):
+            now, due = self.clock(), self._due
+            regular = elapsed or due is None or now >= due
+            if due is None or regular:
+                due = self._due = now + HEARTBEAT_S
+            for frame in split_heartbeat(await self.heartbeat_frame(regular)):
                 await socket.send(frame)
-            await self._next_beat()
+            elapsed = await self._next_beat(HEARTBEAT_S if regular else max(due - self.clock(), 0.0))
             if await self.announcement() != self.announced:
                 self.line("features_changed")
                 return
 
-    async def _next_beat(self) -> None:
-        period = asyncio.ensure_future(self.sleep(HEARTBEAT_S))
+    async def _next_beat(self, period_s: float = HEARTBEAT_S) -> bool:
+        """Wait for the next heartbeat: the rest of the period (`period_s`) or `beat_soon`, whichever comes first.
+        True when the period is over - the next heartbeat is the regular one -, False for an early one, which waits
+        `EARLY_BEAT_S` first."""
+        period = asyncio.ensure_future(self.sleep(period_s))
         early = asyncio.ensure_future(self._beat.wait())
         try:
             await asyncio.wait((period, early), return_when=asyncio.FIRST_COMPLETED)
@@ -357,8 +394,10 @@ class WsClient:
             for waiter in (period, early):
                 waiter.cancel()
             await asyncio.gather(period, early, return_exceptions=True)
-        if not early.cancelled():
-            await self.sleep(EARLY_BEAT_S)
+        if not period.cancelled():
+            return True
+        await self.sleep(EARLY_BEAT_S)
+        return False
 
     async def _hooks(self, phase: str) -> None:
         for hook in self.hooks.get(phase, []):

@@ -1,4 +1,4 @@
-"""The limits of the model accesses, kept centrally (KONZEPT E-71, ADR-818 section 6; `hub.access_limit`,
+"""The limits of the model accesses, kept centrally (KONZEPT E-73, ADR-818 section 6; `hub.access_limit`,
 `hub.access_observation`).
 
 A runner reports what the gateway of a session observed (`access_observation`, `agent_hub.models.outbox`); it marks

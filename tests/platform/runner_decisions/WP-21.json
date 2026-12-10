@@ -1,0 +1,49 @@
+{
+  "ceiling": 19,
+  "names": {
+    "agent_guest.catalog": {
+      "ModelPolicy.within_budget": "GU-10"
+    },
+    "agent_guest.gateway": {
+      "CREDENTIAL_POLL_SECONDS": "GU-13",
+      "CREDENTIAL_REPORT_SECONDS": "GU-13",
+      "CREDENTIAL_WAIT_SECONDS": "GU-13"
+    },
+    "agent_runner.model.access": {
+      "budget_stamp": "MQ-38"
+    },
+    "agent_runner.model.catalog": {
+      "Catalog.policy": "MQ-30"
+    },
+    "agent_runner.model.gateways": {
+      "COOLDOWN_S": "MQ-39",
+      "platform_budget_spent": "MQ-40"
+    },
+    "agent_runner.model.limits": {
+      "PROBE_S": "MQ-28"
+    },
+    "agent_runner.model.operator": {
+      "EXPIRY_MARGIN_S": "MQ-27",
+      "FETCH_RETRY_S": "MQ-27"
+    },
+    "agent_runner.model.provision": {
+      "budget_exhausted": "MQ-40",
+      "platform_budget": "MQ-40"
+    },
+    "agent_runner.model.selection": {
+      "choose_model": "MQ-30"
+    },
+    "agent_runner.model.tasks": {
+      "TICK_S": "MQ-38"
+    },
+    "agent_runner.model.uncounted": {
+      "budget": "MQ-40"
+    },
+    "agent_runner.quota.after_limit": {
+      "CHECK_S": "MQ-28",
+      "REPEAT_S": "MQ-28",
+      "schedule": "MQ-28"
+    }
+  },
+  "settings": {}
+}

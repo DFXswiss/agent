@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/monitoring-job.request.json",
+  "title": "GET /v1/monitoring/job request",
+  "description": "query parameters: id = a job of a work VM (j-<12 hex>) or a test run (tr-<12 hex>); JOB-TIMELINE",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^(j|tr)-[0-9a-f]{12}$"
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "additionalProperties": false
+}

@@ -66,6 +66,7 @@ from agent_runner.store.migrate import (
     load_migrations,
     migrate,
 )
+from agent_runner.store.migration_files import NUMBER_DIGITS, version_text
 from agent_runner.store.pool import open_pool
 
 TABLES = {
@@ -143,6 +144,8 @@ TABLES = {
         "bound_family",
         "bound_model_id",
         "model_crossed",
+        # 20261210131326_session_turn_typed (ADR-636): the current turn holds text typed into the pane
+        "turn_typed",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
     # 0026 (KOR-46, ADR-083) adds via_agent
@@ -202,6 +205,8 @@ TABLES = {
         # 0083_sealed_results (ADR-776 section 2a): result and answer sealed with the task's key
         "result_ct",
         "answer_ct",
+        # 20261210131327_operation_actor_typed (ADR-636): the operation came from a typed turn
+        "actor_typed",
     ],
     "guest_cursor": ["vm_id", "journal_seq"],
     "credential_cache": ["owner_id", "kind", "version", "record"],
@@ -278,7 +283,8 @@ TABLES = {
     # 0005 (RUN-15): metric samples waiting for the hub
     "metric_pending": ["id", "taken_at", "samples"],
     # 0008 (RUN-14): content-free session pings handed to guests
-    "ping": ["id", "session_id", "kind", "level", "ref", "created_at", "sent_at", "delivered_at"],
+    # 20261210102738_wait_wake: `wake` false for a ping that never wakes an idle session
+    "ping": ["id", "session_id", "kind", "level", "ref", "created_at", "sent_at", "delivered_at", "wake"],
     # 0010 (KOR-08, ADR-047): scope queues of the outbox
     "outbox_held": [
         "id",
@@ -297,7 +303,8 @@ TABLES = {
     "operator_binding": ["session_id", "file_name", "bound_at"],
     "billing_meter": ["vm_id", "measured_through"],
     "operator_origin": ["session_id", "bound_at"],
-    "credit_pause": ["session_id", "org_id", "interrupted", "paused_at", "resumed_at", "actor_id"],  # actor_id: 0040
+    # actor_id: 0040; actor_typed: 20261210131328_continuation_actor_typed (ADR-636)
+    "credit_pause": ["session_id", "org_id", "interrupted", "paused_at", "resumed_at", "actor_id", "actor_typed"],
     # 0022 (KOR-50, ADR-081 sections 2-4): used-up and refused accesses, the model pauses of main sessions
     "access_limit": ["access_key", "kind", "until", "readable", "limited_at", "identity"],
     "model_pause": [
@@ -312,9 +319,11 @@ TABLES = {
         "suspended",
         "resumed_at",
         "actor_id",  # 0040 (HOT-28)
+        "actor_typed",  # 20261210131328_continuation_actor_typed (ADR-636)
     ],
-    # 0040 (HOT-28): the continuation prompts the platform wrote, with the person of the turn they continue
-    "platform_prompt": ["prompt_id", "session_id", "actor_id", "cause", "created_at", "accepted_at"],
+    # 0040 (HOT-28): the continuation prompts the platform wrote, with the person of the turn they continue;
+    # 20261210131328_continuation_actor_typed (ADR-636): whether that turn was typed
+    "platform_prompt": ["prompt_id", "session_id", "actor_id", "cause", "created_at", "accepted_at", "actor_typed"],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": ["session_id", "stop_error", "failed_at", "attempts", "due_at", "continued_at"],
     # 0047 (HOT-34): workgroup VMs set aside after a failed restart, kept for the analysis
@@ -834,11 +843,22 @@ def test_checksum_mismatch_is_refused(runner_dsn: str, tmp_path: Path) -> None:
     assert (caught.value.code, caught.value.name) == ("migration_checksum_mismatch", "0001_runner")
 
 
+def _next_number() -> int:
+    """The next free number of the runner series: its migrations with an ID (ADR-504) take no number."""
+    return max(item.version for item in load_migrations() if len(version_text(item.version)) == NUMBER_DIGITS) + 1
+
+
+def test_the_next_number_leaves_the_ids_out() -> None:
+    numbered = [item for item in load_migrations() if len(version_text(item.version)) == NUMBER_DIGITS]
+    assert _next_number() == len(numbered) + 1 == numbered[-1].version + 1
+
+
 def test_unknown_applied_version_is_refused(runner_dsn: str, tmp_path: Path) -> None:
     directory = copy_migrations(tmp_path / "m")
-    following = len(load_migrations()) + 1
+    following = _next_number()
     (directory / f"{following:04d}_more.sql").write_text("CREATE TABLE runner.more (id int);\n", encoding="utf-8")
-    assert migrate(runner_dsn, directory) == MigrationResult("applied", count=following)
+    count = len(load_migrations()) + 1
+    assert migrate(runner_dsn, directory) == MigrationResult("applied", count=count)
     with pytest.raises(RunnerError) as caught:
         migrate(runner_dsn)
     assert (caught.value.code, caught.value.name) == ("migration_unknown", f"{following:04d}")
@@ -847,16 +867,16 @@ def test_unknown_applied_version_is_refused(runner_dsn: str, tmp_path: Path) -> 
 def test_next_migration_applies_on_previous_schema(runner_dsn: str, tmp_path: Path) -> None:
     assert migrate(runner_dsn).status == "applied"
     directory = copy_migrations(tmp_path / "m")
-    following = len(load_migrations()) + 1
+    following = _next_number()
     more = directory / f"{following:04d}_more.sql"
     more.write_text("ALTER TABLE runner.sync_state ADD COLUMN note text;\n", encoding="utf-8")
     assert migrate(runner_dsn, directory) == MigrationResult("applied", count=1)
-    assert migrate(runner_dsn, directory) == MigrationResult("unchanged", count=following)
+    assert migrate(runner_dsn, directory) == MigrationResult("unchanged", count=len(load_migrations()) + 1)
 
 
 def test_failing_migration_reports_the_step_only(runner_dsn: str, tmp_path: Path) -> None:
     directory = copy_migrations(tmp_path / "m")
-    following = len(load_migrations()) + 1
+    following = _next_number()
     step = f"{following:04d}_broken"
     (directory / f"{step}.sql").write_text("CREATE TABLE runner.vm (secret_detail int);\n", encoding="utf-8")
     result = migrate(runner_dsn, directory)
@@ -908,32 +928,40 @@ def _version_type(dsn: str) -> str:
 
 
 def test_id_migrations_apply_in_version_order_also_late(runner_dsn: str, tmp_path: Path) -> None:
-    # ADR-504: IDs follow the numbers; an ID created earlier but merged later is applied after a newer one.
+    # ADR-504: IDs follow the numbers; an ID created earlier but merged later is applied after a newer one. The IDs
+    # are later than every real one of the series.
     directory = copy_migrations(tmp_path / "m")
     count = len(load_migrations())
-    (directory / "20261203101535_newer.sql").write_text("CREATE TABLE runner.id_newer (id int);\n", encoding="utf-8")
+    (directory / "20991203101535_newer.sql").write_text("CREATE TABLE runner.id_newer (id int);\n", encoding="utf-8")
     assert migrate(runner_dsn, directory) == MigrationResult("applied", count=count + 1)
     assert _version_type(runner_dsn) == "bigint"
-    (directory / "20261203101530_older.sql").write_text(
+    (directory / "20991203101530_older.sql").write_text(
         "-- requires: 0001_runner\nCREATE TABLE runner.id_older (id int);\n", encoding="utf-8"
     )
     assert migrate(runner_dsn, directory) == MigrationResult("applied", count=1)
     with psycopg.connect(runner_dsn) as conn:
         versions = [row[0] for row in conn.execute("SELECT version FROM runner.schema_version ORDER BY version")]
-    assert versions[-2:] == [20261203101530, 20261203101535]
+    assert versions[-2:] == [20991203101530, 20991203101535]
     assert migrate(runner_dsn, directory) == MigrationResult("unchanged", count=count + 2)
     with pytest.raises(RunnerError) as caught:
         migrate(runner_dsn)
-    assert (caught.value.code, caught.value.name) == ("migration_unknown", "20261203101530")
+    assert (caught.value.code, caught.value.name) == ("migration_unknown", "20991203101530")
 
 
-def test_an_integer_version_column_of_an_older_store_is_widened(runner_dsn: str) -> None:
-    assert migrate(runner_dsn).status == "applied"
+def test_an_integer_version_column_of_an_older_store_is_widened(runner_dsn: str, tmp_path: Path) -> None:
+    # the store of a runner before ADR-504 knows only the numbered migrations; the IDs apply after the widening
+    directory = copy_migrations(tmp_path / "m")
+    ids = [path for path in directory.glob("*.sql") if len(path.name.split("_", 1)[0]) != NUMBER_DIGITS]
+    assert ids  # the series has migrations with an ID (20261210102738_wait_wake the first)
+    for path in ids:
+        path.unlink()
+    assert migrate(runner_dsn, directory).status == "applied"
     with psycopg.connect(runner_dsn, autocommit=True) as conn:
         conn.execute("ALTER TABLE runner.schema_version ALTER COLUMN version TYPE integer")
     assert _version_type(runner_dsn) == "integer"
-    assert migrate(runner_dsn).status == "unchanged"
+    assert migrate(runner_dsn) == MigrationResult("applied", count=len(ids))
     assert _version_type(runner_dsn) == "bigint"
+    assert migrate(runner_dsn).status == "unchanged"
 
 
 def test_unreachable_store() -> None:

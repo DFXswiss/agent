@@ -304,7 +304,7 @@ Decision:
   pause rules of task 01a2421b apply as to every session of that organization. The renewal (`model.gateways`) and the
   used-up check (`model.fallback`) judge the bound session for that organization too (`hosted.org_for`).
   (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2, §3 and §10, 2026-12-08, rule
-  E-71: the hub applies this rule unchanged and chooses the organization and, among its subscriptions, the one with
+  E-73: the hub applies this rule unchanged and chooses the organization and, among its subscriptions, the one with
   the most free quota (`agent_hub.models.access`); the runner chooses nothing - `hosted.pool_org_of`, `pool_org` and
   `org_for` are removed - and only checks the ordered entry against the organizations the session may be served for
   (`agent_runner.model.hosted.served_for`). Waits and their release are the hub's as well.)

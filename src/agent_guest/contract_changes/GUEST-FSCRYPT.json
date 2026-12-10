@@ -1,0 +1,8 @@
+{
+  "summary": "A session start or resume may carry the session's folder key (fs_key): the guest encrypts the session directory with it and adds it again on a resume, keeps the session's journal content sealed under a key derived from it (a record body may be {sealed}); the purge answers key_left while the kernel keeps the key.",
+  "parts": [
+    "contracts/guest/journal/record.json",
+    "contracts/guest/session-control.request.json",
+    "contracts/guest/sessions-create.request.json"
+  ]
+}

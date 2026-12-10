@@ -87,7 +87,8 @@ def test_waiting_cards_of_the_owner(tool: Tool, hub: HubFake, account: User) -> 
         account.id,
         True,
     )
-    assert (card["next"], card["reconnect"]) == ("github connect", False)
+    # the command releases the new connection to the task's workgroup, so the held operation goes on (ADR-636)
+    assert (card["next"], card["reconnect"]) == (f"github connect --release-wg {wg}", False)
     assert card["until_ms"] > card["since_ms"]
     assert shown["events"][2]["body"] == {"code": "gateway_route"}
     # a connection older than the newest waiting item is the one the runner could not use
@@ -292,11 +293,16 @@ def test_access_cards_name_the_one_next_step(tool: Tool, hub: HubFake, account: 
     connect = {"action": "connect", "owner": "third-org"}
     device_event(hub, account, device, "session.status", access(uuid7(), connect, for_user=account.id), **place)
     (card,) = cards(tool.run("task", "show", "--task", task)[1])
-    assert (card["action"], card["next"], "url" in card) == ("connect", "github connect --app oauth_app", False)
+    assert (card["action"], card["next"], "url" in card) == (
+        "connect",
+        f"github connect --app oauth_app --release-wg {place['wg']}",
+        False,
+    )
     token = {"action": "new_token", "owner": "third-org", "url": "https://github.com/settings/tokens/new"}
     device_event(hub, account, device, "session.status", access(uuid7(), token, for_user=account.id), **place)
     (card,) = cards(tool.run("task", "show", "--task", task)[1])
     assert card["next"].startswith("create a token at https://github.com/settings/tokens/new, then: printf")
+    assert card["next"].endswith(f"--token - --release-wg {place['wg']}")
     # a step for another owner is a card of its own
     other = {"action": "connect", "owner": "other-org"}
     device_event(hub, account, device, "session.status", access(uuid7(), other, for_user=account.id), **place)

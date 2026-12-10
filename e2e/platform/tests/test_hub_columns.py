@@ -13,21 +13,26 @@ from support import CORE
 MIGRATIONS = CORE / "src" / "agent_hub" / "db" / "migrations"
 _TABLE_RE = re.compile(r"CREATE TABLE hub\.(\w+)\s*\((.*?)\n\);", re.DOTALL)
 _COLUMN_RE = re.compile(r"^\s{2}\"?(\w+)\"?\s+\w", re.MULTILINE)
-_ADD_RE = re.compile(r"ALTER TABLE hub\.(\w+)\s+ADD COLUMN (?:IF NOT EXISTS )?(\w+)", re.IGNORECASE)
-_DROP_RE = re.compile(r"ALTER TABLE hub\.(\w+)\s+DROP COLUMN (?:IF EXISTS )?(\w+)", re.IGNORECASE)
+_ALTER_RE = re.compile(r"ALTER TABLE hub\.(\w+)\s(.*?);", re.IGNORECASE | re.DOTALL)
+_ADD_RE = re.compile(r"\bADD COLUMN (?:IF NOT EXISTS )?(\w+)", re.IGNORECASE)
+_DROP_RE = re.compile(r"\bDROP COLUMN (?:IF EXISTS )?(\w+)", re.IGNORECASE)
 _RENAME_RE = re.compile(r"ALTER TABLE hub\.(\w+)\s+RENAME COLUMN (\w+) TO (\w+)", re.IGNORECASE)
 _NOT_COLUMNS = {"PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "CONSTRAINT", "EXCLUDE"}
 
 
 def migration_columns(directory: Path = MIGRATIONS) -> set[tuple[str, str]]:
-    """The columns the hub migrations create (CREATE TABLE bodies and ADD COLUMN)."""
+    """The columns the hub migrations create (CREATE TABLE bodies and ADD COLUMN). An `ALTER TABLE` statement may add
+    or drop several columns: every `ADD COLUMN` and `DROP COLUMN` up to its semicolon counts."""
     found: set[tuple[str, str]] = set()
     for path in sorted(directory.glob("*.sql")):
         text = path.read_text(encoding="utf-8")
         for table, body in _TABLE_RE.findall(text):
             found |= {(table, name) for name in _COLUMN_RE.findall(body) if name.upper() not in _NOT_COLUMNS}
-        found |= set(_ADD_RE.findall(text))
-        found -= set(_DROP_RE.findall(text))
+        statements = _ALTER_RE.findall(text)
+        for table, actions in statements:
+            found |= {(table, name) for name in _ADD_RE.findall(actions)}
+        for table, actions in statements:
+            found -= {(table, name) for name in _DROP_RE.findall(actions)}
         for table, old, new in _RENAME_RE.findall(text):
             found = (found - {(table, old)}) | {(table, new)}
     return found
@@ -40,6 +45,26 @@ def test_the_migration_parser_follows_added_dropped_and_renamed_columns(tmp_path
         "ALTER TABLE hub.t RENAME COLUMN c TO d;\n"
     )
     assert migration_columns(tmp_path) == {("t", "a"), ("t", "d")}
+
+
+def test_the_migration_parser_reads_every_column_of_one_alter_table_statement(tmp_path: Path) -> None:
+    """One `ALTER TABLE` may add and drop several columns (hub migrations `0072_sample_vm_values` and
+    `20261210092700_device_load`): each of them counts, a constraint added beside them is no column, and a statement of
+    another table or schema adds nothing here."""
+    (tmp_path / "0001_a.sql").write_text(
+        "CREATE TABLE hub.t (\n  a uuid NOT NULL,\n  b text,\n  c text,\n  PRIMARY KEY (a)\n);\n"
+        "CREATE TABLE hub.u (\n  a uuid NOT NULL\n);\n"
+    )
+    (tmp_path / "0002_b.sql").write_text(
+        "ALTER TABLE hub.t\n"
+        "  ADD COLUMN d smallint CHECK (d BETWEEN 0 AND 100),\n"
+        "  ADD COLUMN IF NOT EXISTS e timestamptz,\n"
+        "  ADD CHECK ((d IS NULL) = (e IS NULL));\n"
+        "ALTER TABLE hub.t\n  DROP COLUMN b,\n  DROP COLUMN IF EXISTS c;\n"
+        "ALTER TABLE hub.u ENABLE ALWAYS TRIGGER u_kept;\n"
+        "ALTER TABLE other.t ADD COLUMN f int, ADD COLUMN g int;\n"
+    )
+    assert migration_columns(tmp_path) == {("t", "a"), ("t", "d"), ("t", "e"), ("u", "a")}
 
 
 def test_the_map_covers_exactly_the_columns_of_the_migrations() -> None:

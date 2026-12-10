@@ -270,6 +270,46 @@ def test_the_default_object_limit_is_32_mib(checkpoints: Checkpoints) -> None:
     assert stored(checkpoints) == []
 
 
+def test_a_declared_size_above_the_limit_stores_nothing(checkpoints: Checkpoints, limits: Limits) -> None:
+    """ADR-111 addendum "a refused checkpoint stores nothing": an object declared above its limit is refused at the
+    first chunk sent - no object row, no chunk - with the same answer and audit row as a chunk that crosses it. Before,
+    a refused checkpoint first stored 15 chunks (30 MiB) that waited six hours for `contexts.expire`."""
+    desk = checkpoints.outbox.desk
+    task, session = checkpoints.outbox.session()
+    sealed = checkpoints.seal(task, session)
+    first, second = sealed.chunks
+    total = len(first) + len(second)
+    limits(context_max_object_bytes=total - 1)
+    refused = checkpoints.put(sealed.object_id, 0, session, first, size=total)
+    quota = {"scope": "object", "limit": total - 1, "used": 0}
+    assert error(refused) == (413, {"error": "quota_exceeded", "detail": {"quota": quota}})
+    assert stored(checkpoints) == []
+    assert desk.rows("SELECT count(*) FROM hub.context_chunk") == [(0,)]
+    # the audit row names the declared size, so the refusal is explained although `used` is below the limit
+    detail = {**quota, "reason": "quota_exceeded", "requested": len(first), "declared": total}
+    assert refusals(checkpoints) == [("denied", session, "context", sealed.object_id, detail)]
+    # a declared size within the limit, or none, is stored and committed as before
+    limits(context_max_object_bytes=total)
+    assert checkpoints.put(sealed.object_id, 0, session, first, size=total).status_code == 200
+    assert checkpoints.put(sealed.object_id, 1, session, second).status_code == 200
+    assert checkpoints.commit(sealed).status_code == 200
+    # a log is held to the log limit, also before its first chunk is stored
+    log = checkpoints.seal_log(task, session)
+    log_size = sum(map(len, log.chunks))
+    limits(context_max_object_bytes=total, log_max_object_bytes=log_size - 1)
+    refused = checkpoints.put(log.object_id, 0, session, log.chunks[0], kind="log", size=log_size)
+    quota = {"scope": "object", "limit": log_size - 1, "used": 0}
+    assert error(refused) == (413, {"error": "quota_exceeded", "detail": {"quota": quota}})
+    assert stored(checkpoints) == [sealed.object_id]
+    # the declared size is a positive JSON integer
+    for wrong in (0, True, "5"):
+        body = {"session_id": session, "ct": b64u_encode(first), "size": wrong}
+        answer = checkpoints.client().put(
+            f"/v1/device/contexts/{new_id()}/chunks/0", json=body, extensions=NOT_CONTRACT
+        )
+        assert answer.status_code == 400, wrong
+
+
 def test_the_organisation_quota_counts_every_object_of_the_org(checkpoints: Checkpoints, limits: Limits) -> None:
     task, session = checkpoints.outbox.session()
     saved = checkpoints.saved(task, session)
@@ -284,6 +324,17 @@ def test_the_organisation_quota_counts_every_object_of_the_org(checkpoints: Chec
     assert stored(checkpoints) == [saved.object_id]
     detail = {**quota, "reason": "quota_exceeded", "requested": len(sealed.chunks[0])}
     assert refusals(checkpoints) == [("denied", other_session, "context", sealed.object_id, detail)]
+    # a chunk that declares its object's size names it in the refusal of the organisation quota as well
+    declared = len(sealed.chunks[0])
+    refused = checkpoints.put(sealed.object_id, 0, other_session, sealed.chunks[0], size=declared)
+    assert error(refused) == (413, {"error": "quota_exceeded", "detail": {"quota": quota}})
+    assert refusals(checkpoints)[-1] == (
+        "denied",
+        other_session,
+        "context",
+        sealed.object_id,
+        {**detail, "declared": declared},
+    )
     limits(context_org_bytes=used + len(sealed.chunks[0]))
     assert checkpoints.put(sealed.object_id, 0, other_session, sealed.chunks[0]).status_code == 200
 

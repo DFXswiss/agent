@@ -1,0 +1,8 @@
+{
+  "reason": "quota_exceeded",
+  "scope": "object",
+  "limit": 33554432,
+  "used": 0,
+  "requested": 2097180,
+  "declared": 1661992960
+}

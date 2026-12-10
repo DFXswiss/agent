@@ -75,6 +75,12 @@ organization and workgroup, commit author, committer, co-authors and signature. 
     at receipt from the turn's prompt author; no acting user → `github_not_connected` at once. The package's own
     "newest delivered prompt" rule (decision 8) was dropped; `credentials/acting.py` opens every personal record,
     co-authors included, for which it returns only login and account ID (attribution, never the token).
+
+    Later change ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md),
+    [KONZEPT E-72](../KONZEPT.md#e-72)): the identity follows the task, not the acting human. The task owner's own
+    records act only in a workgroup the owner released the primary record to; besides them only company accounts
+    enabled for the workgroup and the operator's account. A missing acting human no longer rejects an operation; the
+    person of the turn is kept for the audit only.
 12. **A default whose record does not open holds the operation** (review M1): only a default the acting human may not
     use is skipped, so a workgroup set to a company account never falls back to a personal or the operator's account.
 13. **The pre-check compares the token's account with the record** (review M3): `GET /user` with the identity's token

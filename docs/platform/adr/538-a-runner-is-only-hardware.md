@@ -4,9 +4,10 @@ Status: Accepted (2026-12-03; rule E-62 of the owner). Supersedes in part ADR-00
 ADR-051, ADR-052, ADR-053, ADR-065, ADR-070, ADR-077, ADR-079 (c), ADR-074, ADR-075, ADR-078 (§7 and the holder of identity records), ADR-081 §7, ADR-084, ADR-352, ADR-386 §3, ADR-497, ADR-504 §6, ADR-090 §2 and §4, ADR-092, ADR-099,
 ADR-098 (`subscription_login`, §3, §4 and §7), ADR-038 (the initial prompt, the final text and the forwarded reads), ADR-012 (the runner's formal checks), ADR-059, ADR-076 §3, ADR-080 §1 and §3, ADR-085 §4 and §6, ADR-088, ADR-089 (§2, §5 and the consequences), ADR-094 §4, ADR-097, ADR-109 §5, ADR-544 ("Files into the window"), ADR-351 (§5 and the consequences), ADR-390, ADR-552, ADR-631 (§7 with addendum item 5, §8), ADR-640 §4.1, ADR-101, ADR-655 §3 and §4, ADR-100, ADR-106, ADR-110 §1, ADR-320 §4, ADR-325 §6a, ADR-344, ADR-387, ADR-370, ADR-418, ADR-478, ADR-650 §2, ADR-681, ADR-691, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
 receives the organization keys); section 10 lists each part.
-Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-71): §3 - the hub decides which access a session runs on; the central model relay executes that order instead of picking. Amended 2026-12-09 (pull request #869, order of the task
+Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): §3 - the hub decides which access a session runs on; the central model relay executes that order instead of picking. Amended 2026-12-09 (pull request #869, order of the task
 owner): the registry token of the CI controller's image builds is a recorded exception until package P4 (section 6,
 "Registry token of the CI controller").
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-71): §1 - a runner device also decides nothing a central party can decide; §4a - the checks on content that move into the session's guest apply the rule and the limits the hub sends and have none of their own; §6 - what a runner keeps after the strip is limited to the physical necessities of ADR-820 §3 (the timing of the branch keeper's round moves to the hub as well).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -146,7 +147,7 @@ sentence names devices of an organization itself, that sentence holds.
   to name this exception, as they name KM-41's; the boot key never leaves the guest agent's memory.
 - The relay checks the grant, picks the access (own subscription, API key, operator pool, platform key – the order of
   §10.1), injects the provider credential, streams the answer unchanged and reads usage, refusals and exhaustion from
-  it. (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §9, 2026-12-08, rule E-71: the
+  it. (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §9, 2026-12-08, rule E-73: the
   relay does not pick; the hub decides which access a session runs on, and the relay executes the hub's order and
   reports what it reads to the hub.) Quota measurement therefore sees every request of every session centrally; the polling of the usage endpoint
   stays for the windows the answers do not carry.
@@ -521,11 +522,11 @@ path is removed only after every running session moved over by itself.
 2. **P1 hub**: central certificate, routing of device requests and operations to central executors, the
    pull-request outcome reports of central executors (section 4), a flag in the
    desired state that tells runner devices which functions are central. Without a central executor nothing changes.
-   Built (`agent_hub.central`, hub migration `0106_central_executor`; 03-api.md §4.16a, 04-crypto.md §4.15a): the
-   operator command `agent-hub platform central`; a central executor takes a function once its runner announces it
-   (`central.requests`, `central.operations`, `central.pull_outcomes`), and an operation goes to it only when the
-   session's runner announces `central.handover` (P4), so no runner of today changes; the scheduler places no session
-   on a device a central certificate names. Devices of an organization stay outside (section 6, D-538-1).
+   Built (`agent_hub.central`, hub migration `20261210111730_central_executor`; 03-api.md §4.16a, 04-crypto.md
+   §4.15a): the operator command `agent-hub platform central`; a central executor takes a function once its runner
+   announces it (`central.requests`, `central.operations`, `central.pull_outcomes`), and an operation goes to it only
+   when the session's runner announces `central.handover` (P4), so no runner of today changes; the scheduler places no
+   session on a device a central certificate names. Devices of an organization stay outside (section 6, D-538-1).
 3. **P2 central executor live**: enrolled, certified, holds the platform key; takes `claude.login`, the checks,
    renewal and quota measurement. The runner devices stop electing themselves for measurement when the desired state
    says so, and hand their pending renewal rows sealed to the central executor (section 6).

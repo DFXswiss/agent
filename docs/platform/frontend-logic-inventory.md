@@ -95,8 +95,8 @@ end tracks them.
 
 | Where (web) | What | Hub data | CLI twin | Target |
 |---|---|---|---|---|
-| `core/org/devices.ts:214,256,268` | why capacity is low (cpu/memory), a copy of `hub/scheduler/core.py:163-182` | `capacity` | no | `capacity_low_reasons` on device rows |
-| `core/org/devices.ts:197,242,117` | memory/CPU use and session limit per VM | `capacity` | no | `memory_use`, `cpu_load_cores`, `session_limit` |
+| `core/org/capacity.ts:56,61,71` | why capacity is low: the client reads the reasons the hub names and judges none itself. The reasons are the memory, the promise, the queue and an older runner's slots (`memory`, `promised`, `queued`, `slots`, `hub/scheduler/core.py:134,247-273`); the CPU is no reason of the warning any more (ADR-819) | `capacity_reasons` | no | served: `capacity_reasons` on device rows |
+| `core/org/capacity.ts:112,120,129` | memory use, the device's load score and the session limit per VM, read as the hub serves them. The load score is a figure of its own beside the warning (ADR-819: the larger of CPU use and RAM use, what the hub places new sessions by; `hub/scheduler/core.py:285,302`, `hub/scheduler/load.py:111`); `cpu_use` is gone | `memory_use`, `load`, `session_limit` | no | served: `memory_use`, `load`, `session_limit` |
 | `core/monitoring/overview.ts:409`, `core/store/slices/monitoring.ts:202` | VM of each session by one request per session | overview + sessions | no | `vm_id` on overview sessions |
 | `core/monitoring/memory.ts:93`, `ui/screens/monitoring/MonitoringScreen.tsx:24`, `tree.ts:82` | counts of memory alarms, low capacity, unassigned | overview | no | `summary` on `/v1/monitoring/overview` |
 | `core/monitoring/overview.ts:369`, `series.ts:120` | network rate from two counter samples | overview, series | no | `net_rx_rate`/`net_tx_rate` |

@@ -1,4 +1,4 @@
-"""The access keys of this device and the latest quota reading of each (KOR-50, ADR-081 section 2; KONZEPT E-71,
+"""The access keys of this device and the latest quota reading of each (KOR-50, ADR-081 section 2; KONZEPT E-73,
 ADR-818 sections 6 and 10).
 
 **This device keeps no limit.** Until ADR-818 it marked a subscription access used up, blocked, deferred or not

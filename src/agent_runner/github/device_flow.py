@@ -4,8 +4,10 @@ The body (`contracts/requests/github.connect.request.json`, `parse_request`) may
 token: a GitHub CLI login or a personal access token; without it a device flow runs) or `app` (the device flow of
 the named app: `oauth_app` or `github_app`, KOR-65; not together with `token`),
 `identity_id` (the record of the requesting user to fill), `org_id` (the operator's account as the company account of
-that organization, ADR-078 section 7; a team organization's company account is its GitHub App, ADR-681) and
-`signing_key` (also an own signing key); IDs are UUIDv7 text. Any other key or form is `upstream_error`, a token that
+that organization, ADR-078 section 7; a team organization's company account is its GitHub App, ADR-681),
+`signing_key` (also an own signing key) and `release_wg` (store the connection released to this workgroup as well:
+the workgroup of the task whose operation waits for it, KONZEPT E-72 point 1B, ADR-636; ignored for a company
+account); IDs are UUIDv7 text. Any other key or form is `upstream_error`, a token that
 is not printable ASCII up to 4096 characters `token_invalid`.
 
 **Where the connection goes (KOR-47, ADR-078 section 1).** Without `org_id` the checked account is stored for the
@@ -254,7 +256,7 @@ async def poll(flow: Flow, web: GitHubClient, client_id: str, grant: tuple[str, 
 
 SCOPES_HEADER = "x-oauth-scopes"
 REPO_SCOPES = frozenset({"repo", "public_repo"})
-BODY_KEYS = frozenset({"token", "app", "identity_id", "org_id", "signing_key"})
+BODY_KEYS = frozenset({"token", "app", "identity_id", "org_id", "signing_key", "release_wg"})
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 SIGNING_PATH = "/user/ssh_signing_keys"
 SIGNING_TITLE = "agent.dfx.swiss"
@@ -270,6 +272,7 @@ class Request:
     identity_id: str | None = None
     org_id: str | None = None
     signing_key: bool = False
+    release_wg: str | None = None
 
 
 @dataclass(frozen=True)
@@ -291,7 +294,7 @@ def parse_request(body: dict[str, Any]) -> Request:
     app = body.get("app")
     if set(body) - BODY_KEYS or ("token" in body and "app" in body) or ("app" in body and app not in APPS):
         raise invalid
-    for name in ("identity_id", "org_id"):
+    for name in ("identity_id", "org_id", "release_wg"):
         if name in body and not (isinstance(body[name], str) and UUID_RE.fullmatch(body[name])):
             raise invalid
     if not isinstance(body.get("signing_key", False), bool):
@@ -299,7 +302,9 @@ def parse_request(body: dict[str, Any]) -> Request:
     token = body.get("token")
     if "token" in body and (not isinstance(token, str) or not TOKEN_RE.fullmatch(token)):
         raise ConnectFailed("token_invalid", "step=request kind=token")
-    return Request(token, app, body.get("identity_id"), body.get("org_id"), body.get("signing_key", False))
+    return Request(
+        token, app, body.get("identity_id"), body.get("org_id"), body.get("signing_key", False), body.get("release_wg")
+    )
 
 
 async def _user(client: GitHubClient) -> tuple[str, int, GitHubResponse]:
@@ -428,11 +433,18 @@ def _body(flow: Flow, account: Account, key: dict[str, Any] | None) -> dict[str,
     return body
 
 
-async def _store(flow: Flow, body: dict[str, Any], identity_id: str | None, account: Account) -> str:
-    """Store the body for the requesting user (`connect_store.store`); the record ID of the identity."""
+async def _store(flow: Flow, body: dict[str, Any], request: Request, account: Account) -> str:
+    """Store the body for the requesting user (`connect_store.store`, released to `request.release_wg` as well); the
+    record ID of the identity."""
     token = body["token"]
     try:
-        stored = await connect_store.store(flow, body, identity_id, replace_primary=account.source == "operator")
+        stored = await connect_store.store(
+            flow,
+            body,
+            request.identity_id,
+            replace_primary=account.source == "operator",
+            release_wg=request.release_wg,
+        )
     except CredentialUnavailable as unavailable:
         flow.service.line(f"github_connect store_failed reason={unavailable.reason} code={unavailable.code}")
         code = "credential_missing" if unavailable.reason in {"key_missing", "missing"} else "upstream_error"
@@ -474,7 +486,7 @@ async def _connected(flow: Flow, request: Request, by_operator: bool) -> tuple[d
     if request.org_id is not None:  # only the operator's account (`connect`), never minted here
         answer["body"] = body  # the device stores nothing; the admin's client seals it (ADR-078 section 1)
     else:
-        answer["identity_id"] = await _store(flow, body, request.identity_id, account)
+        answer["identity_id"] = await _store(flow, body, request, account)
     if outcome is not None:
         answer["signing"] = outcome
     return answer, account.source

@@ -32,6 +32,12 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 9007199254740991
+    },
+    "declared": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991,
+      "description": "the sealed size of the whole object the refused chunk declared (size of PUT /v1/device/contexts/{object}/chunks/{index}); an object declared above limit is refused at its first chunk, before anything is stored (ADR-111 addendum \"a refused checkpoint stores nothing\"). Absent: the chunk declared none"
     }
   },
   "required": [

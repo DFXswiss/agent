@@ -14,6 +14,11 @@
   `credentials release-dfx-debug --wg <wg>... | --none` changes only the release; it does the job of `mailbox release`
   for the one `dfx_debug` record of the user, which has no `--id` and no hub release mirror (ADR-110 section 2). The
   list shows the API URL and the released workgroups, never the address or the signature.
+- `credentials release-github --wg <wg>... | --none` (KONZEPT E-72, ADR-636): the same job for the own GitHub
+  connection (the primary `github` record, `use.wgs`): only in these workgroups do the agents of the user's tasks act
+  with it. Both commands are `release_record` for their kind: the record is opened (also when the device that made a
+  connection wrote it), changed and sealed again as the user, pinned to the version read; `github status` and the list
+  show the released workgroups.
 - `credentials set-cloudflare-pages`: the Cloudflare API token for Pages deployments (ADR-524): the token from stdin
   (never on the command line), `--account`, `--project <name>` and `--release <wg>` (both repeatable; without them
   the stored list and release stay). The list shows the projects and the released workgroups, never the token or the
@@ -47,6 +52,8 @@
 - `github connect --org --app-id --private-key [--client-id] [--installation ...] [--identity]` (ADR-681): a GitHub App
   of a GitHub organization as the company account, read from GitHub with the App's JWT and stored by this tool without
   a device (`agent_platform.githubapp`); `--private-key`, `--client-id` and `--installation` only go with `--app-id`.
+- `--release-wg <wg>` (ADR-636) stores the own connection released to that workgroup as well (`release_wg`): the
+  waiting card's next step names it, so a held operation goes on with the new connection.
 - `claude login`: the relay of the web (`claude.login {mode}`): the device answers the authorization link (opened in
   the user's browser), the code the user receives goes back as a follow-up request (stdin), the device stores the
   subscription record itself. The device is one that can run the login (the purpose `subscription_login`, as the web
@@ -59,7 +66,8 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from types import SimpleNamespace
 from typing import Any, cast
 
 from agent_platform import githubapp, identities
@@ -72,7 +80,6 @@ from agent_platform.credentials import (
     SOURCES,
     author_key,
     put_record,
-    read_record,
     revocable,
     valid_body,
     valid_cloudflare_pages,
@@ -117,6 +124,8 @@ def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911
             "created_at": body["created_at"],
             # minted by a device flow (the GitHub App's `ghu_` or the OAuth App's `gho_`, KOR-65): revoked on disconnect
             "revocable": revocable(body),
+            # the workgroups whose task sessions may act with it (ADR-636)
+            "wgs": list(body.get("use", {"wgs": []})["wgs"]),
         }
     if kind == "claude_subscription":
         return {"email": body["email"], "origin": body["kind"], "expires_at": body.get("expires_at")}
@@ -155,6 +164,13 @@ def _author_key(account: Account, author: object) -> bytes:
 
 def open_record(account: Account, kind: str, record: object) -> dict[str, Any]:
     """The summary of a record (module docstring); `Unverifiable` with the code when it does not open."""
+    version, header, body = opened_body(account, kind, record)
+    return {"version": version, "author": header["author"], **summary(kind, body)}
+
+
+def opened_body(account: Account, kind: str, record: object) -> tuple[int, dict[str, Any], dict[str, Any]]:
+    """`(version, header, body)` of a record of the user, written by the user, the actor or an entitled device
+    (`_author_key`); `Unverifiable` with the code when it does not open."""
     header = record.get("header") if isinstance(record, dict) else None
     if not isinstance(header, dict) or header.get("owner") != account.user_id or header.get("kind") != kind:
         raise Unverifiable("header_invalid")
@@ -169,7 +185,7 @@ def open_record(account: Account, kind: str, record: object) -> dict[str, Any]:
         raise Unverifiable(error.code) from None
     if not isinstance(body, dict) or not valid_body(kind, body):
         raise Unverifiable("params_invalid")
-    return {"version": checked["version"], "author": header["author"], **summary(kind, body)}
+    return int(str(checked["version"])), header, body
 
 
 def fetch_record(account: Account, kind: str) -> object:
@@ -285,21 +301,107 @@ def set_dfx_debug(account: Account, args: Any, text: str) -> dict[str, Any]:
     return {**result, "kind": DFX_DEBUG, "api_url": args.api_url.strip().rstrip("/"), "wgs": released}
 
 
-def release_dfx_debug(account: Account, args: Any) -> dict[str, Any]:
-    """`credentials release-dfx-debug`: release the stored debug sign-in to exactly these workgroups (`--none`:
-    to none); the record is opened, changed and sealed again, the sign-in itself is not asked for again."""
+GITHUB = "github"
+
+
+def _not_releasable(kind: str, code: str) -> PlatformError:
+    """The refusal of a release whose record is missing (`missing`) or does not open (its code), as each command
+    answered before it shared `release_record`: the debug sign-in `invalid_argument` `dfx_debug_missing`, the GitHub
+    connection `not_found` `github_missing` (the next step connects it) or `github_<its code>`."""
+    if kind == DFX_DEBUG:
+        return PlatformError("invalid_argument", reason="dfx_debug_missing")
+    return PlatformError("not_found", reason="github_missing" if code == "missing" else f"github_{code}")
+
+
+def release_record(account: Account, kind: str, args: Any) -> dict[str, Any]:
+    """The one job of `credentials release-dfx-debug` and `credentials release-github`: release the user's record of
+    `kind` - the debug sign-in (ADR-110 section 2) or the own GitHub connection, its primary record (KONZEPT E-72,
+    ADR-636) - to exactly these workgroups (`--none`: to none), so the agents of the user's tasks there may use it.
+    The record - also one the device that made a GitHub connection wrote - is opened, its release (`use.wgs`) changed
+    and sealed again as the user; the secret is not asked for again. A missing record or one that does not open is
+    refused (`_not_releasable`); a version written meanwhile (by a device or another tool) is never overwritten with
+    the older body (`hub_refused`, `<kind>_changed`: run the command again)."""
     wgs = _releases(args.wg)
     if args.none == bool(wgs):
         raise PlatformError("invalid_argument", reason="wg")
-    _record, body = read_record(account, DFX_DEBUG)
-    if body is None or not valid_dfx_debug(body):
-        raise PlatformError("invalid_argument", reason="dfx_debug_missing")
+    record = fetch_record(account, kind)
+    try:
+        if record is None:
+            raise Unverifiable("missing")
+        version, _header, body = opened_body(account, kind, record)
+    except Unverifiable as error:
+        raise _not_releasable(kind, error.code) from None
+
+    def unchanged(_body: Mapping[str, Any], stored: object, _current: Mapping[str, Any] | None) -> None:
+        header = stored.get("header") if isinstance(stored, dict) else None
+        if not isinstance(header, dict) or header.get("version") != version:
+            raise PlatformError("hub_refused", reason=f"{kind}_changed")
+
     body.pop("use", None)
     if wgs:
         body["use"] = {"wgs": wgs}
-    result = put_record(account, DFX_DEBUG, body)
-    body.clear()
-    return {**result, "kind": DFX_DEBUG, "wgs": wgs}
+    try:
+        result = put_record(account, kind, body, unchanged)
+    finally:
+        body.clear()
+    return {**result, "kind": kind, "wgs": wgs}
+
+
+def release_dfx_debug(account: Account, args: Any) -> dict[str, Any]:
+    """`credentials release-dfx-debug` (`release_record` for the debug sign-in)."""
+    return release_record(account, DFX_DEBUG, args)
+
+
+def release_github(account: Account, args: Any) -> dict[str, Any]:
+    """`credentials release-github` (`release_record` for the own GitHub connection)."""
+    return release_record(account, GITHUB, args)
+
+
+def github_release(account: Account) -> tuple[str | None, list[str]]:
+    """The record ID of the user's primary `github` record and the workgroups it is released to (`use.wgs`); no ID and
+    no release when there is none or it does not open (nothing of it can be read, carried or taken off)."""
+    record = fetch_record(account, GITHUB)
+    if record is None:
+        return None, []
+    try:
+        _version, header, body = opened_body(account, GITHUB, record)
+    except Unverifiable:
+        return None, []
+    try:
+        use = body.get("use")
+        wgs = use.get("wgs") if isinstance(use, dict) else None
+        return str(header.get("id")), [str(wg) for wg in wgs] if isinstance(wgs, list) else []
+    finally:
+        body.clear()
+
+
+def move_github_release(account: Account, identity: str, promote: Callable[[], object]) -> None:
+    """`promote` makes the own record `identity` the primary one, and the release of the own connection follows the
+    mark (KONZEPT E-72 point 1B, ADR-636): it is taken off the record that stops being primary first and given to the
+    new primary record afterwards, so a demoted record never keeps a release it no longer shows - made primary again,
+    it would release every own account once more without a new release. A refused `promote` gives the release back
+    to the record that stays primary; a failure after it leaves less released, never more. A primary record this tool
+    cannot open has no release to move and keeps its `use` (the limit ADR-636 states under Rollout)."""
+    current, wgs = github_release(account)
+    if not wgs or current == identity:
+        promote()
+        return
+    release_record(account, GITHUB, SimpleNamespace(wg=[], none=True))
+    try:
+        promote()
+    except BaseException:
+        try:
+            release_record(account, GITHUB, SimpleNamespace(wg=wgs, none=False))
+        except PlatformError as error:
+            # the mark did not move and the release could not be given back: the answer names it, as below
+            raise PlatformError("hub_refused", reason="github_release_not_given_back", wgs=wgs) from error
+        raise
+    try:
+        release_record(account, GITHUB, SimpleNamespace(wg=wgs, none=False))
+    except PlatformError as error:
+        # the mark moved and the release did not: running `github primary` again would only promote, so the
+        # answer names the release to give again (`errors`, `github_release_not_moved`)
+        raise PlatformError("hub_refused", reason="github_release_not_moved", wgs=wgs) from error
 
 
 CLOUDFLARE_PAGES = "cloudflare_pages"
@@ -516,6 +618,10 @@ def _dfx_release_command(account: Account, args: Any, context: Context) -> dict[
     return release_dfx_debug(account, args)
 
 
+def _github_release_command(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return release_github(account, args)
+
+
 def _pages_command(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return set_cloudflare_pages(account, args, context.read_stdin())
 
@@ -611,6 +717,18 @@ def register(tree: Tree) -> None:
     sub.add_argument("--none", action="store_true", help="release it to no workgroup")
     sub = tree.command(
         group,
+        "release-github",
+        _github_release_command,
+        "release your own GitHub connection to exactly these workgroups (--none: to none): the agents of your tasks "
+        "there act with it",
+        writes=True,
+        example="agent-platform credentials release-github --wg <wg_id>",
+        words="github freigeben freigabe workgroup konto agent task entziehen release revoke account",
+    )
+    sub.add_argument("--wg", action="append", help="a workgroup ID (repeatable)")
+    sub.add_argument("--none", action="store_true", help="release it to no workgroup")
+    sub = tree.command(
+        group,
         "set-cloudflare-pages",
         _pages_command,
         "store the Cloudflare Pages API token (on stdin) with its account and projects; sessions of your tasks "
@@ -677,6 +795,10 @@ def register(tree: Tree) -> None:
     sub.add_argument("--org", help="a company account of this organization (admins; stored for its devices only)")
     sub.add_argument("--identity", help="reconnect into this identity record (from `github accounts`)")
     sub.add_argument("--signing-key", action="store_true", help="also create and register an own SSH signing key")
+    sub.add_argument(
+        "--release-wg",
+        help="store the connection released to this workgroup as well (the agents of your tasks there act with it)",
+    )
     sub.add_argument(
         "--app-id", type=int, help="a GitHub App of a GitHub organization as the company account of --org (admins)"
     )

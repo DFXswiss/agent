@@ -3,8 +3,8 @@ the checks run on the head's code, and the merge gate requires each of them (ste
 
 ```json
 {"checks": [
-  {"name": "lint", "command": "make lint", "size": "standard", "timeout_seconds": 1800},
-  {"name": "unit", "command": "pip install -e . && pytest", "cwd": "service", "timeout_seconds": 3600}
+  {"name": "lint", "kind": "light", "command": "make lint", "size": "standard", "timeout_seconds": 1800},
+  {"name": "unit", "kind": "heavy", "command": "pip install -e . && pytest", "cwd": "service", "timeout_seconds": 3600}
 ]}
 ```
 
@@ -14,6 +14,12 @@ the checks run on the head's code, and the merge gate requires each of them (ste
   the head of the pull request; `cwd` a relative path without `..`, default the root).
 - `size`: `standard`, `large` or `xlarge` (default: the repository's size of the configuration).
 - `timeout_seconds`: 60-21600 (default 3600), measured on the host.
+- `kind`: `light` or `heavy` (default `heavy`, the safe choice; the CI start rule of ADR-889). Light is format, lint,
+  types, build and unit tests without a service, database, browser or Docker build, normally under about five
+  minutes; everything else is heavy. The controller starts a head's light checks by itself while its pull request is
+  not a draft or carries the label `ci`; it never starts a heavy check by itself - only the manual command of a person
+  (`/agent-ci run <head sha> [<name> ...]`, `controller.COMMAND`). The merge gate requires every light check and the
+  heavy checks that ran for the head.
 
 At most `MAX_CHECKS` checks. `parse` raises `DefinitionError(<pointer>)` for a document that does not fit; nothing runs
 then and the status says so. `.github/workflows/` is never read.
@@ -40,6 +46,9 @@ RESERVED = frozenset({"ci", "approval"})
 """Names no check takes: `agent/ci` is the aggregate of a head's checks (`aggregate.CONTEXT`); `agent/approval` is the
 approval gate's verdict, posted through the same App (ADR-871 section 2): a check of the pull request's code must never
 report under that name."""
+LIGHT, HEAVY = "light", "heavy"
+KINDS = (LIGHT, HEAVY)
+"""The kinds of a check (module docstring); a check without `kind` is `HEAVY` (ADR-889)."""
 
 
 class DefinitionError(Exception):
@@ -55,15 +64,21 @@ class Check:
     size: str
     timeout_seconds: int
     cwd: str = "."
+    kind: str = HEAVY
 
     @property
     def context(self) -> str:
         """The commit status context."""
         return f"agent/{self.name}"
 
+    @property
+    def heavy(self) -> bool:
+        """Only a person's manual command starts the check (ADR-889)."""
+        return self.kind != LIGHT
+
 
 def _check(data: object, pointer: str, default_size: str) -> Check:
-    if not isinstance(data, dict) or set(data) - {"name", "command", "size", "timeout_seconds", "cwd"}:
+    if not isinstance(data, dict) or set(data) - {"name", "command", "size", "timeout_seconds", "cwd", "kind"}:
         raise DefinitionError(pointer)
     name, command = data.get("name"), data.get("command")
     if not isinstance(name, str) or NAME.fullmatch(name) is None or name in RESERVED:
@@ -79,7 +94,10 @@ def _check(data: object, pointer: str, default_size: str) -> Check:
     cwd = data.get("cwd", ".")
     if not isinstance(cwd, str) or CWD.fullmatch(cwd) is None or cwd.startswith("/") or ".." in cwd.split("/"):
         raise DefinitionError(f"{pointer}/cwd")
-    return Check(name, command, str(size), timeout, cwd)
+    kind = data.get("kind", HEAVY)
+    if kind not in KINDS:
+        raise DefinitionError(f"{pointer}/kind")
+    return Check(name, command, str(size), timeout, cwd, str(kind))
 
 
 def version_of(raw: bytes | None) -> str:

@@ -1,6 +1,6 @@
 """The building blocks of a session's model access: the owner's credential opened, the provisioning body and what was
 provisioned (05-runner.md sections 6.1 step 3, 10.1-10.3, 2.6; 03-api.md section 7.1; ADR-010, ADR-026, ADR-052;
-KONZEPT E-71, ADR-818).
+KONZEPT E-73, ADR-818).
 
 **The hub decides** which model access a session runs on and sends it as the session's access order
 (`model.orders`). This device carries the order out (`model.ordered`: `resolve` for a start or resume, `outcome` for

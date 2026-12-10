@@ -10,10 +10,15 @@ entry carries the configured vCPUs, memory and disk.
 
 Memory inside a running work VM (08-monitoring.md section 1.1): the host value says nothing about pressure, and a work
 VM has no guest control process, so each round the runner reads `/proc/meminfo`, `/proc/pressure/memory` and
-`/proc/vmstat` with one `cat` through `limactl shell` (`read_memory`, 2 s, all VMs at once). That is the only command
-the monitoring runs in a work VM: it reads three kernel files and writes nothing (ADR-059 addendum 7; addendum 1 stays:
-nothing is installed or watched inside the VM). A VM that does not answer has no memory values that
-round.
+`/proc/vmstat` with one `cat` through `limactl shell` (`read_memory`, 2 s, all VMs at once). It reads three kernel
+files and writes nothing (ADR-059 addendum 7; addendum 1 stays: nothing is installed or watched inside the VM). A VM
+that does not answer has no memory values that round.
+
+CPU inside a running work VM (CPU-HEALTH, `agent_runner.metrics.cpu`): beside the memory read, one `tail` of three
+world-readable `/proc` files per round over the same control channel (`cpu_health`; ADR-059 addendum 8), concurrently
+for all running work VMs and bounded by `vm.GUEST_TIMEOUT_S` like the memory read and a workgroup VM's guest read, so
+a busy VM costs the round at most that long and is `unavailable` for it. These two reads are the only commands the
+monitoring sampler runs in a work VM (a job's timeline is read once after the job, `agent_runner.workvm.jobmemory`).
 
 With slot accounts the runner may not be able to read a slot's Lima home or its processes (homes are 0700, `lsof` sees
 only the runner's own processes); the probes then answer None and the entry still carries the configured memory and
@@ -40,11 +45,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from agent_runner.metrics import vm
+from agent_runner.errors import RunnerError
+from agent_runner.metrics import cpu, vm
+from agent_runner.metrics.cpu import Cpu
 from agent_runner.metrics.memory import Judged, VmMemory, Watch, parse_proc
 from agent_runner.metrics.probes import Tools
 from agent_runner.vm.lima import Instance, LimaError
 from agent_runner.workvm import records
+from agent_runner.workvm.jobs import Shell
 from agent_runner.workvm.manager import SlotState, StartTimes
 from agent_runner.workvm.service import existing
 
@@ -74,6 +82,12 @@ class WorkvmEntry:
     cpus: int | None = None
     memory: Judged | None = None
     """Memory inside the work VM and its light (`agent_runner.metrics.memory`); None when it was not read."""
+    cpu_reading: cpu.Reading | None = None
+    """What the probe read of the CPU (`cpu_health`, CPU-HEALTH); None without an answer or while it starts."""
+    probed: bool = False
+    """The VM runs, so it was asked (its CPU sample is then `ok` or `unavailable`, never absent)."""
+    cpu: Cpu | None = None
+    """The CPU health sample the sampler made of `cpu_reading` (`cpu.Tracker`); None while it starts."""
 
 
 async def slots(context: Any) -> SlotState | None:
@@ -162,8 +176,14 @@ async def entries(
 
     running = [row for row in rows if row.state in RUNNING_STATES]
     slots = sorted({row.slot for row in running})
-    for listed in await asyncio.gather(*(listing(slot) for slot in slots)):
+    probed = [row for row in rows if row.state == "running"]
+    listings, readings = await asyncio.gather(
+        asyncio.gather(*(listing(slot) for slot in slots)),
+        asyncio.gather(*(cpu_health(workvms.deps.shell_for(row)) for row in probed)),
+    )
+    for listed in listings:
         instances.update((instance.name, instance) for instance in listed)
+    health = dict(zip((row.id for row in probed), readings, strict=True))
     known = {row.lima_name for row in running}
     host = await vm.host_values(tools, [instance for name, instance in instances.items() if name in known])
     found = []
@@ -185,6 +205,22 @@ async def entries(
                 net_tx_bytes=None if values is None else values.net_tx_bytes,
                 cpus=row.cpus,
                 memory=None if watch is None else watch.judge(row.id, inside.get(row.id)),
+                cpu_reading=health.get(row.id),
+                probed=row.id in health,
             )
         )
     return tuple(found)
+
+
+async def cpu_health(shell: Shell) -> cpu.Reading | None:
+    """The CPU health inside a running work VM (`agent_runner.metrics.cpu`): one `tail` over the VM's control channel
+    within the guest probe's limit `vm.GUEST_TIMEOUT_S` (like `read_memory`); no answer in time, a refusal or an answer
+    outside the format is None (`unavailable`)."""
+    try:
+        result = await shell(cpu.WORKVM_ARGV, stdin=None, timeout=vm.GUEST_TIMEOUT_S, limit=cpu.PROBE_LIMIT)
+    except (OSError, RunnerError):
+        return None
+    # `tail` exits 1 when a kernel without PSI has no /proc/pressure/cpu; the other files still count
+    if result.returncode not in (0, 1) or result.truncated:
+        return None
+    return cpu.parse_proc(cpu.sections(result.stdout.decode("ascii", errors="replace")))

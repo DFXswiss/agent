@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bodyJson } from '../../src/core/encoding/json';
 import { newHeader, sealCredential } from '../../src/core/crypto/credential';
 import { sealResponse } from '../../src/core/crypto/request';
+import { loadGithub } from '../../src/core/github/connection';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setProfile } from '../../src/core/store/slices/me';
 import { setLog } from '../../src/core/store/slices/orgs';
@@ -150,6 +151,63 @@ describe('GitHub section', () => {
       'https://github.com/settings/applications',
     );
     expect(screen.getByTestId('github.settings-link')).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  it('releases the connection to workgroups, sealed again as the user (ADR-636)', async () => {
+    const t = await world();
+    const gone = '0190f000-0000-7000-8000-0000000000e9';
+    let stored: unknown = await record(t, { use: { wgs: [gone] } });
+    t.client.on('GET /v1/me/credentials', () => ({ credentials: [{ kind: 'github' }] }));
+    t.client.on('GET /v1/me/credentials/github', () => ({ record: stored }));
+    const puts: unknown[] = [];
+    t.client.on('PUT /v1/me/credentials/github', (body) => {
+      puts.push(body);
+      if (puts.length === 1) throw new HubError('forbidden', 403);
+      stored = (body as { record: unknown }).record;
+      return { version: 2 };
+    });
+    page(t);
+    const own = await screen.findByTestId(`github.release.wg.${t.wg}`);
+    // a workgroup outside the person's organizations stays switchable, named by the start of its ID
+    expect(screen.getByTestId(`github.release.wg.${gone}`)).toBeChecked();
+    expect(screen.getByTestId('github.release')).toHaveTextContent(gone.slice(0, 8));
+    expect(own).not.toBeChecked();
+    fireEvent.click(own);
+    fireEvent.click(screen.getByTestId(`github.release.wg.${gone}`));
+    fireEvent.click(screen.getByTestId('github.release.save'));
+    expect(await screen.findByTestId('github.release.failed')).toHaveAttribute('data-code', 'forbidden');
+    fireEvent.click(screen.getByTestId('github.release.save'));
+    expect(await screen.findByTestId('github.release.saved')).toBeVisible();
+    expect(puts[1]).toMatchObject({ expected_version: 1 });
+    await waitFor(() => expect(t.store.getState().github).toMatchObject({ version: 2, wgs: [t.wg] }));
+    expect(screen.getByTestId(`github.release.wg.${t.wg}`)).toBeChecked();
+    expect(screen.queryByTestId(`github.release.wg.${gone}`)).toBeNull();
+  });
+
+  it('follows a release changed elsewhere once it is read again (ADR-636)', async () => {
+    const t = await world();
+    const gone = '0190f000-0000-7000-8000-0000000000e9';
+    let stored: unknown = await record(t, { use: { wgs: [gone] } });
+    t.client.on('GET /v1/me/credentials', () => ({ credentials: [{ kind: 'github' }] }));
+    t.client.on('GET /v1/me/credentials/github', () => ({ record: stored }));
+    page(t);
+    expect(await screen.findByTestId(`github.release.wg.${gone}`)).toBeChecked();
+    expect(screen.getByTestId(`github.release.wg.${t.wg}`)).not.toBeChecked();
+    // another device (or "make primary") released it to this workgroup instead
+    stored = await record(t, { use: { wgs: [t.wg] } });
+    await act(async () => {
+      await loadGithub(t.context);
+    });
+    await waitFor(() => expect(screen.getByTestId(`github.release.wg.${t.wg}`)).toBeChecked());
+    expect(screen.queryByTestId(`github.release.wg.${gone}`)).toBeNull();
+  });
+
+  it('says when there is no workgroup to release the connection to', async () => {
+    const t = await world();
+    setProfile(t.store, { orgs: [] });
+    connected(t, await record(t));
+    page(t);
+    expect(await screen.findByTestId('github.release.none')).toBeVisible();
   });
 
   it('says that a token the platform minted is revoked at GitHub', async () => {
@@ -409,6 +467,7 @@ describe('composer GitHub offer', () => {
         createdAt: 'x',
         version: 1,
         revocable: true,
+        wgs: [],
       }),
     );
     expect(screen.queryByTestId('composer.github-hint')).toBeNull();

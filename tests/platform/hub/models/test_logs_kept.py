@@ -1,4 +1,4 @@
-"""U-HUB-models (ADR-775 section 3, KONZEPT E-71, ADR-818): production logs stay with Anthropic in the hub's decision.
+"""U-HUB-models (ADR-775 section 3, KONZEPT E-73, ADR-818): production logs stay with Anthropic in the hub's decision.
 
 Once a task has read production logs - a log query of the task answered or has not finished (`hub.log_query`, the rule
 of `logs_read` in the device state) - the hub's decision of a session's model access leaves every access outside

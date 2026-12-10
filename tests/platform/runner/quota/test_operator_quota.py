@@ -1,4 +1,4 @@
-"""U-RUN-quota (KOR-50, ADR-081 section 6; KONZEPT E-71, ADR-818 sections 6 and 10): the quotas of the operator's
+"""U-RUN-quota (KOR-50, ADR-081 section 6; KONZEPT E-73, ADR-818 sections 6 and 10): the quotas of the operator's
 subscriptions are measured and reported - every token file read every 900 s (a renewed file at once), the snapshot
 `operator_quota` sent on change, at most every minute, only to a hub with `model_fallback.api`; never a token. A
 reading marks nothing on this device and feeds no choice: no file is used up, blocked or deferred here, no row of

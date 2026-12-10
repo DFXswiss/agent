@@ -334,6 +334,11 @@
     "body": "A platform limit was reached.",
     "action": "Wait until running work finishes, then try again."
   },
+  "load_unknown": {
+    "title": "No device reports its load",
+    "body": "The devices are online, but none sent a current load measurement – the task starts as soon as one does.",
+    "action": "No action needed. A device that never reports its load needs a newer runner version."
+  },
   "local_session_removed": {
     "title": "Local session removed",
     "body": "Local sessions on a person's own computer (the icon \"DFX Agent\") were removed; this one was still running and was ended. Its text log stays here.",

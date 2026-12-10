@@ -634,7 +634,8 @@ class Remote:
                 operation_id=op.id,
                 child_id=child.session_id,
                 parent_id=child.parent_id,
-                actor_id=op.actor_id,
+                # a typed turn's writer is never passed on to a child (`turns.passed_on`, ADR-636 point 5)
+                actor_id=None if getattr(op, "actor_typed", False) else op.actor_id,
                 created_at=op.created_at,
             )
         await self._route(op.id, child.session_id, ROUTED)

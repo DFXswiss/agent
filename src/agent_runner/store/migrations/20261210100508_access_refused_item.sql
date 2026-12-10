@@ -7,6 +7,6 @@ ALTER TABLE runner.outbox ADD CONSTRAINT outbox_item_kind_check CHECK (
     item_kind IN (
         'event', 'session_transition', 'vm_state', 'operation_transition', 'usage', 'quota', 'metrics',
         'audit', 'wrap', 'runtime', 'operator_quota', 'dfx_key_state', 'dfx_key_issued', 'dfx_key_usage',
-        'session_wait', 'session_release', 'child_prompt', 'access_observation', 'access_refused'
+        'session_wait', 'session_release', 'child_prompt', 'job_memory', 'access_observation', 'access_refused'
     )
 );

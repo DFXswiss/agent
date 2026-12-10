@@ -32,7 +32,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 guest_repo=/var/lib/guest-ci/agent
 guest_venv=/opt/guest-ci/venv
 # Bump to re-provision existing VMs.
-provision_version=4
+provision_version=5
 # Same major versions as the platform-test extra (pytest-timeout: the hard limit per test of tests/platform/pytest.ini);
 # coverage data files are compatible across 7.x.
 pip_packages="pytest>=8.3.0 pytest-timeout>=2.4 coverage>=7.10.7"
@@ -77,7 +77,7 @@ provision() {
       [ -e "$MARK" ] && exit 0
       export DEBIAN_FRONTEND=noninteractive
       apt-get update -qq
-      apt-get install -y -qq python3-venv git nftables acl tmux curl xz-utils libatomic1
+      apt-get install -y -qq python3-venv git nftables acl tmux curl xz-utils libatomic1 opus-tools
       python3 -m venv "$VENV"
       "$VENV/bin/pip" install -q $PIP_PACKAGES
       curl -fsSL "$NODE_URL" -o /tmp/guest-ci-node.tar.xz

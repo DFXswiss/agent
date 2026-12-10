@@ -1,4 +1,4 @@
-"""U-HUB-models (KONZEPT E-71, ADR-818 section 6): a live session whose order names no access and no wait is
+"""U-HUB-models (KONZEPT E-73, ADR-818 section 6): a live session whose order names no access and no wait is
 decided again. Such an order is no placement (`access.applies`), so it has no access key: no limit, no reading and no
 observation of an access leads to its session, and before this it kept that order for good. Now the periodic job
 looks at every live session without an access, and the occasions of a record and of a reading ask for those of the

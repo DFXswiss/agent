@@ -346,6 +346,41 @@ def test_the_continuation_after_a_credit_acts_for_the_person_of_the_interrupted_
     run(rig, body)
 
 
+async def typed(env: Any, sid: str, value: bool) -> None:
+    """Mark the session's current turn as typed into its pane or not (`runner.session.turn_typed`)."""
+    async with env.pool.connection() as conn:
+        await conn.execute("UPDATE runner.session SET turn_typed = %s WHERE id = %s", (value, sid))
+
+
+def test_the_continuation_of_a_typed_turn_keeps_its_writer_and_stays_typed(rig: Rig) -> None:
+    """ADR-636 point 5: the interrupted turn was typed into the pane, bob its attached writer. The credit pause records
+    bob with the typed flag and keeps both while it is open; the continuation names bob for the audit and is a typed
+    turn again, so its operations are stamped typed (a commit never names the guess, a child never gets it)."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(1, state="working")
+        await set_turn(env.pool, sid, BOB)
+        await typed(env, sid, True)
+        await pause.enforce(pk.deliverer, desired(True))
+        query = "SELECT actor_id::text, actor_typed FROM runner.credit_pause WHERE session_id = %s"
+        assert await env.rows(query, sid) == [(BOB, True)]
+        # the turn changes while the open pause of the interrupted turn is carried on: the recorded flag counts
+        await set_turn(env.pool, sid, ALICE)
+        await typed(env, sid, False)
+        await pause._record(pk.kit.session_env, await pk.session(sid), False)
+        assert await env.rows(query, sid) == [(BOB, True)]
+        await pause.enforce(pk.deliverer, desired(False))
+        (prompt_id,) = pk.guest.sent()
+        prompts = await env.rows("SELECT actor_id::text, actor_typed FROM runner.platform_prompt")
+        assert prompts == [(BOB, True)]
+        op = await continued_request(pk.kit.session_env, await pk.vm(), sid, prompt_id)
+        assert (op.actor_id, op.actor_typed) == (BOB, True)
+        await env.sync.pusher.drain()
+
+    run(rig, body)
+
+
 def test_a_continued_turn_without_a_person_stays_without_one(rig: Rig) -> None:
     async def body(env: Any) -> None:
         pk = await setup(env)

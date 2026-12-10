@@ -10,7 +10,7 @@ item `operator_quota`, `wait_until`/`dfx_choice` of `session_transition` and the
 task, ADR-775 section 3) - read by the runner's check of an order of DFX access (`model.ordered.outside`), never for
 a choice.
 
-Nothing else is read here any more (KONZEPT E-71, ADR-818 section 10): the owner's access preference, the fallback
+Nothing else is read here any more (KONZEPT E-73, ADR-818 section 10): the owner's access preference, the fallback
 settings and the task's consent of a session's entry, and the stand-ins for a session the hub does not list yet,
 decided the access on this device. The hub decides it now and sends the result as the session's access order
 (`model.orders`).

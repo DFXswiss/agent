@@ -1,4 +1,4 @@
-"""U-RUN-model (KOR-69, ADR-090 section 3, ADR-788; KONZEPT E-71, ADR-818 section 5): shared subscriptions of users
+"""U-RUN-model (KOR-69, ADR-090 section 3, ADR-788; KONZEPT E-73, ADR-818 section 5): shared subscriptions of users
 in the operator pool. Entries `sub-<record>` come from `subscriptions.shared` of the desired state - only the records
 an access order of this device names and those its live sessions are bound to are opened -, are read from verified
 records and serve only the organizations their row names (the one rule of the hub's list) and their sealed `use`
