@@ -18,5 +18,6 @@
   "decided_at": "2026-11-21T12:00:00.000Z",
   "started_at": "2026-11-21T12:00:00.000Z",
   "finished_at": "2026-11-21T12:00:05.250Z",
-  "unexpected": 1
+  "unexpected": 1,
+  "executor_id": null
 }

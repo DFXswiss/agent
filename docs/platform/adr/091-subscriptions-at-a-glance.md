@@ -7,7 +7,10 @@ Status: Accepted (2026-11-25); §3 corrected 2026-11-26 (what is left, all windo
 accordingly; "Sorted by"); amended by ADR-703 (2026-12-03): §1, §3b, §3c and §5 - the page also lists and counts
 the subscriptions of other owners the user's sessions may use, from the hub's new `shared` of the list, counted by
 the hub's summary (§3e); §3d changed 2026-12-07 (the switch is called "Preview"); amended by ADR-754 (2026-12-07):
-§5 - one shared with an organization names its owner to the organization's members
+§5 - one shared with an organization names its owner to the organization's members; amended by ADR-796
+(2026-12-08): §3 - the presentation of the page: `/subscriptions` opens with the hub's figures and the ten least free
+subscriptions, the three levels with every (i) are its full list `/subscriptions/all` (with a search over the names;
+"Sorted by" is its control "Sort by"), the charts stand behind a disclosure; every figure stays the hub's
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -75,7 +78,8 @@ subscriptions of the operator, records measured by the central executor, and end
      unreadable ones are left out and named with their number. The line says how many subscriptions it stands for
      ("10 subscriptions", with one "1 subscription"), so it is not taken for a subscription of the same name, how many
      the hub counts as usable now ("usable now: 3 of 9") and, when one waits for a known one, the next release ("next
-     release 14:05 (in 1 h 30 min)", the time written as the section "Model access and quotas" writes it), counted
+     release 14:05 (in 1 hr 30 min)", the time written as the section "Model access and quotas" writes it, the time
+     to it as the time label of the calm pages does since ADR-796: `untilLabel` of `core/calm/time.ts`), counted
      over the hub's states of the listed rows – put together and counted by the hub (`GET
      /v1/me/subscriptions/summary`, §3e; a token file named like a record is that record, which the hub recognises by
      the key of the sealed name the browser sends). It is the one count of the subscriptions (§3b). There are no
@@ -89,8 +93,8 @@ subscriptions of the operator, records measured by the central executor, and end
      week, a token file its binding window): 5 hours 50 % × week 50 % = 25 %, 5 hours 100 % × week 30 % = 30 %, and a
      used-up window makes it 0 %; 0 % also while the hub counts it as not usable for another reason (a limit), so never
      a full green bar for a subscription that cannot be used – and, clearly, "usable" or "not usable" with the time: not usable, when it is usable again (the
-     hub's release, "usable again 22:00 (in 3 h 5 min)"); usable, when its tightest window resets ("resets 22:00 (in
-     3 h 5 min)"). The provider's total "free" is the mean of these products over the usable and the not usable
+     hub's release, "usable again 22:00 (in 3 hr 5 min)"); usable, when its tightest window resets ("resets 22:00 (in
+     3 hr 5 min)"). The provider's total "free" is the mean of these products over the usable and the not usable
      subscriptions (2026-11-30: "und die gleiche logik gilt auch auf das total bei mehreren abos" – first the product
      per account, then the mean; never the product of the window totals: one account 5 hours 100 % and week 0 %, another
      5 hours 0 % and week 100 % total 0 %, not 25 %); one only to look at (use "measure only": no own sessions, no pool,
@@ -130,7 +134,10 @@ subscriptions of the operator, records measured by the central executor, and end
      headline) orders the subscriptions of a list alphabetically, by their figure or by when they are usable again.
      Nothing missing is shown as 0 %. A
      measurement older than 60 minutes is marked old; the headline is old when one of the readings it counts is. Times
-     to the reset read as the local dashboard's (`5 d 19 h`, `3 h 12 min`, `4 min`, `<1 min`, due); ages as
+     to the reset read as every calm page writes them (`untilLabel` of `web/src/core/calm/time.ts`, ADR-796): `in 5
+     days 19 hr`, `in 3 hr 12 min`, `in 4 min`, `now` once reached (a span under a minute rounds up to `1 min`), and
+     `due` for a window whose reset has passed; until ADR-796 they read as the local dashboard's (`5 d 19 h`, `3 h 12
+     min`, `4 min`, `<1 min`, due); ages as
      `N s/min/h/d ago`; a release time as the time of day, with the date when it is not today.
    - History (2026-11-26): the headline was first the week of the most-used account and the windows the highest use
      across the accounts – with nine subscriptions it read 99 % while about a fifth of the weekly quota was left. Then
@@ -263,7 +270,7 @@ subscriptions of the operator, records measured by the central executor, and end
      without further use and that every step is the reset of a window or a release; below the chart, per line, when it
      reaches 50 %, 75 % and 100 % free within the next 7 days, whatever the range – the time and the time to it as the
      page writes a release (`formatClock`: the time of day, with the date when it is not today – "from 12/06/2026 13:00
-     (in 3 d 18 h)"), "already now" for a mark it holds now, "not within 7 days" for one it does not reach; a line
+     (in 3 days 18 hr)"), "already now" for a mark it holds now, "not within 7 days" for one it does not reach; a line
      without a figure has none. The tooltip, the legend ("… · preview") and the data table (the time "… · preview", now
      "… · now") mark the foreseen values, so the dashes are never the only sign of the preview. A phone's sparkline
      draws the same on one time axis (solid up to the line "now", dashed steps on the light background after it, the

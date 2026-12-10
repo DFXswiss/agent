@@ -23,6 +23,7 @@ Device counters are read from the daemon at each sample; the areas that count th
 | `agent_runner_workvm_start_<phase>_seconds_total` | `WorkVms.start_times.seconds[<phase>]` (`metrics.workvm`) |
 | `agent_runner_workvm_step_failures_total` | `WorkVms.step_failures` (`metrics.workvm`) |
 | `agent_runner_device_loop_stalls_total` | `loopwatch.stalls(context)`: the `loop_stalled` alerts of `loop-watch` |
+| `agent_runner_device_task_wipe_failures_total` | `taskwipe.wipe.stats(context).failures` (ADR-776) |
 | `agent_runner_device_self_check_failures_total{reason}` | `SelfCheck.failures[<reason>]` (`selfcheck.check`) |
 | `agent_runner_device_self_restarts_total{reason}` | `SelfCheck.restarts[<reason>]`, kept in the store across daemons |
 
@@ -49,6 +50,7 @@ from agent_runner.selfcheck import check as selfcheck
 from agent_runner.sessions import readwatch
 from agent_runner.startguard import counts as start_counts
 from agent_runner.sync import runtime as sync_runtime
+from agent_runner.taskwipe import wipe as taskwipe
 from agent_runner.vm import tasks as vm_tasks
 from agent_runner.workvm.manager import START_PHASES
 
@@ -251,6 +253,11 @@ DEVICE_COUNTERS = (
         "agent_runner_device_loop_stalls_total",
         "Stalls of the runner's event loop above one second (runner.alert loop_stalled).",
         loopwatch.stalls,
+    ),
+    DeviceCounter(
+        "agent_runner_device_task_wipe_failures_total",
+        "Failed attempts to wipe a closed task from the device (runner.alert task_wipe_failed; retried, ADR-776).",
+        taskwipe.failures_total,
     ),
     *(
         DeviceCounter(

@@ -27,7 +27,7 @@ Punkt), `#e-01` (Regel E-01), `#a-1` (Auslegung A1). Anker werden nie umbenannt 
 |---|---|
 | [A – Das Konzept](#teil-a--das-konzept) | Vollständige Konzeptfassung mit 47 Ideen, im Wortlaut |
 | [B – Regeln und Entscheide](#teil-b--regeln-und-entscheide-des-auftraggebers) | Regeln E-01 … mit Datum, Wortlaut, Bezug und Umsetzung |
-| [C – Auslegungen](#teil-c--auslegungen-bis-der-auftraggeber-anders-entscheidet) | A1–A23 |
+| [C – Auslegungen](#teil-c--auslegungen-bis-der-auftraggeber-anders-entscheidet) | A1–A24 |
 | [D – Pflege](#teil-d--pflege) | Wie eine neue Vorgabe eingetragen wird; offene Abweichungen |
 
 ## Teil A – Das Konzept
@@ -1904,7 +1904,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   blind ([§5](#k-5)). Ersetzt die Teile älterer Entscheide, die Anmeldung, Erneuerung, Messung und Zugangsdaten auf
   das Gerät legen ([ADR-538](adr/538-a-runner-is-only-hardware.md), Abschnitt „Superseded“).
 - **Umsetzung:** offen – [ADR-538](adr/538-a-runner-is-only-hardware.md); was heute noch widerspricht, steht unter
-  [Offene Abweichungen](#d-offen).
+  [Offene Abweichungen](#d-offen). Gebaut sind P0 (Regel, Prüfung `hardware_only`, Runbooks) und P1 im Hub: das
+  zentrale Zertifikat, die Weiterleitung von Geräteanfragen und Operationen mit Zugangsdaten an einen zentralen
+  Ausführungsdienst und das Flag im Soll-Zustand; solange kein zentraler Ausführungsdienst läuft, ändert sich nichts.
 
 <a id="e-63"></a>
 
@@ -2140,7 +2142,53 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   der Auftraggeber ([Offene Abweichungen](#d-offen)); wo die Brücke läuft, weicht von [E-62](#e-62) ab
   ([Offene Abweichungen](#d-offen)).
 - **Umsetzung:** teils – [ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md) (Schritt 1); Schritt 2
-  offen.
+  teils – Sprachnachrichten gebaut ([ADR-835](adr/835-telegram-voice-messages-and-files.md)), Dateien offen bis zum
+  Entscheid D-835-2 ([Offene Abweichungen](#d-offen)).
+
+<a id="e-70"></a>
+
+### E-70 – Ruhige Seiten: jede Seite öffnet mit einer kompakten Übersicht, die ganze Liste nur auf Wunsch auf einer Unterseite
+
+- **Datum:** 2026-12-08
+- **Regel:** Jede Seite der Web-App zeigt beim Aufruf nur, was leicht verständlich, übersichtlich und professionell
+  dargestellt ist: eine kompakte Übersicht, die die Hauptfrage der Seite beantwortet. Was dem nicht entspricht, ist
+  ein Fehler – allen voran eine lange Liste, in der man auf der aufgerufenen Seite scrollen muss. Die ganze Liste gibt
+  es nur auf ausdrücklichen Wunsch, auf einer eigenen Unterseite mit eigener Adresse. Nichts fällt weg: Jede
+  Information und jede Funktion bleibt erreichbar. Filter sind dezent: wenige sichtbar, der Rest hinter einem ruhigen
+  Bedienelement, die aktiven sichtbar. Geändert wird nur die Darstellung, nie die Funktion und nie der Inhalt. Was
+  „kompakt“ heisst, ist messbar festgelegt (Kriterien C1–C14 in [ADR-796](adr/796-calm-pages.md) und
+  [spec/06-web.md §12.3c](spec/06-web.md#123c-calm-pages): Höhe der aufgerufenen Seite, höchstens zehn Einträge je
+  Liste, Unterseite mit Suche und Sortierung, Filter, zugeklappte Einzelheiten, Zeit ohne Millisekunden, Zustände in
+  Worten, Namen statt IDs, eine Sprache, Befehle nie als einziger Weg, kein seitliches Scrollen, gefährliche Aktionen
+  abgesetzt, Zusammenfassung zuerst). Die Regel gilt im Agent-Repository allgemein: `CONTRIBUTING.md` und `REVIEW.md`
+  machen ihren Bruch zum Review-Befund.
+- **Wortlaut:** „Jede Seite soll grundsätzlich, wenn man sie aufruft, nur Daten zeigen, die leicht verständlich,
+  übersichtlich, professionell dargestellt sind. Alles, was nicht diesem Grundsatz entspricht, wie zum Beispiel lange
+  Listen, in denen man scrollen muss, sind als Bug zu bewerten. Wenn der Kunde spezifisch eine lange Liste anfordert,
+  dann ist das etwas anderes, dann kann man die ganze Liste zeigen. […] wenn ich jetzt zum Beispiel auf Task gehe […]
+  dann will ich eine kompakte, grobe Übersicht über die Tasks haben. Und wenn es dann irgendwo einen Button gibt, der
+  besagt, alle laden oder so, dann muss das eine Subpage sein […] Alle Informationen sollen enthalten bleiben. Es geht
+  hier nicht darum, Dinge wegzulassen. […] die Filter, die man setzen kann, dass die dezent sind, dass die schön sind.
+  Aktuell wird man auch bei der Filterauswahl […] komplett erschlagen von Möglichkeiten. […] Nicht die Funktion
+  ändern, nicht den Inhalt ändern, aber die Art, wie es dargestellt wird, das muss ganz anders sein. Das muss richtig
+  professionell sein, so dass man gerne auf der Plattform ist.“
+- **Bezug:** ergänzt [E-61](#e-61): E-61 legt fest, wo eine Ansicht steht (genau einmal, an einem Ort), E-70, wie viel
+  davon eine Seite beim Aufruf zeigt. Die Unterseite ist der eine Ort der ganzen Liste; die aufgerufene Seite zeigt die
+  Übersichtsebene derselben Darstellung (Summe und erste Einträge), was
+  [spec/06-web.md §12.3b](spec/06-web.md#123b-one-presentation-per-piece-of-information) als Ebene einer Darstellung
+  schon erlaubt – keine zweite Darstellung. E-61 verbot seiner Aufräumarbeit, das Design zu ändern; E-70 ist jünger und
+  verlangt eine andere Darstellung. Farben, Schriften und Bausteine des Designs „DFX Work“
+  ([spec/06-web.md §12.3a](spec/06-web.md#123a-visual-design-dfx-work)) und der Navigationsbaum aus E-61 bleiben.
+  **Ändert** die Zeitangabe in [spec/06-web.md §12.4](spec/06-web.md#124-lists-and-time): Ereigniszeiten stehen ohne
+  Millisekunden, Listen zeigen die relative Zeit mit der genauen Zeit auf Wunsch. Lässt [E-43](#e-43) (ein Task sieht
+  aus wie Claude Code) und [E-21](#e-21) (Aufgabenübersicht als Menüpunkt) unverändert.
+- **Umsetzung:** teils – [ADR-796](adr/796-calm-pages.md): die Kriterien C1–C14 mit ihrer Begründung, die gemeinsamen
+  Bausteine in `web/src/ui/calm/`, die Prüfung im Volumentest an beiden Bildschirmgrössen mit der Ausnahmeliste
+  `web/e2e/volume/calm-allow.ts`, die nur kürzer wird, und vier umgebaute Seiten (`/subscriptions`,
+  `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`). Alle übrigen Routen stehen mit ihren Mängeln,
+  ihrem Zielbild und ihrem Arbeitspaket (WP-1 … WP-8) in
+  [calm-pages-work-packages.md](calm-pages-work-packages.md) und unter [Offene Abweichungen](#d-offen); die offenen
+  Entscheide des Auftraggebers (Anrede, Begriffe, Grenzwerte und weitere) nennt ADR-796.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -2259,6 +2307,14 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   die bestehenden DFX-Seiten verweisen. Der Inhalt handelt von agent.dfx.swiss, in Deutsch und Englisch, mit nur wahren
   Aussagen über Vorhandenes. Ist der Browser angemeldet, führt der Button statt zum Login in die App; bestehende Wege
   wie Einladungen und Links in eine Organization bleiben.
+<a id="a-24"></a>
+- **A24 – Produktionslogs über den Hub:** Ausnahme zu [§5 Punkt 2](#k-5-b2) und [§5 Punkt 4](#k-5-b4), nicht
+  Wortlaut des Auftraggebers: Entscheid des CEO vom 2026-12-07, dass Sessions der Plattform die Produktionslogs lesen
+  dürfen ([ADR-775](adr/775-production-logs-through-the-hub.md)). Der Hub hält dafür den einzigen Lese-Login am
+  Log-Speicher, führt jede Abfrage selbst aus und reicht das Ergebnis nur im Speicher an die Session weiter; er sieht
+  es also im Klartext, legt aber keine Logzeile ab. Im Klartext behält er nur den Abfragetext (LogQL) und die
+  Metadaten jeder Abfrage. Gilt nur für Workgroups, die ein Admin der Organization freigegeben hat, und nur für
+  Sessions auf einem Anthropic-Zugang ([E-31](#e-31), [E-62](#e-62)).
 
 ## Teil D – Pflege
 
@@ -2293,12 +2349,14 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   device“ und „runner device“).
 - In Teil B sind interne Namen in den Zitaten von [E-06](#e-06), [E-10](#e-10) und [E-14](#e-14) gekürzt; im Zitat
   der Entscheide von [E-55](#e-55) die Namen von Repositories anderer Produkte.
+- Das Zitat von [E-70](#e-70) ist ein Auszug aus einer längeren gesprochenen Anweisung; jede Auslassung ist mit „[…]“
+  gekennzeichnet.
 
 <a id="d-offen"></a>
 
 ### Offene Abweichungen
 
-Stand 2026-12-08. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen, oder
+Stand 2026-12-09. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen, oder
 ist eine erfasste Ausnahme mit ihrem Grund.
 
 | Regel / Stelle | Gebauter Stand heute | Schließt |
@@ -2322,6 +2380,6 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 | [E-58](#e-58) Berechnungen im Client | Der Web-Client und das Agentenwerkzeug berechnen noch fachliche Grössen, Zustände und Regeln selbst aus Rohwerten des Hubs (Liste mit Stellen und Zielfeldern in [frontend-logic-inventory.md](frontend-logic-inventory.md)); Spezifikationstexte, die eine solche Berechnung im Browser beschreiben, gelten bis zu ihrem Umzug (die Zahlen der Seite „Abos“ sind umgezogen: der Hub berechnet sie, [ADR-091](adr/091-subscriptions-at-a-glance.md) §3e) | Die Pull Requests je Bereich in frontend-logic-inventory.md |
 | [E-62](#e-62) Ein Runner ist nur Hardware | Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-, Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf; der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll; auch ohne diese Schlüssel liest er in seinem Prozess, was seine Sitzungen durch ihn schicken: die Antworten der Lese-Werkzeuge der Plattform, Parameter und Ergebnisse der Operationen, die er auf seinen VMs ausführt (`workvm.*`, `test.run`, `browser.*` mit dem dort getippten Text, auch Passwörtern, und den Aufzeichnungen `browser.action` und `browser.state`, dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm | [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 (P7 erst mit seinen letzten Schritten, §4a und §7); dedizierte Macs: eigener Schritt nach P7, den der Auftraggeber bestellt (§4a) |
 | [E-62](#e-62) Geräte einer Organisation | Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen, und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6) | Entscheid D-538-1 des Auftraggebers ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9), dann Paket |
-| [E-62](#e-62) Telegram-Brücke des gehosteten Orchestrators | Der Runner des Geräts, auf dem die neueste Haupt-Session des gehosteten Orchestrators einer Person läuft, öffnet ihren Datensatz `telegram_bot` mit ihrem `CK`, hält das Bot-Token im Klartext im Speicher, ruft Telegram damit auf (`getMe`, `getUpdates`, `sendMessage` und `deleteWebhook`, Letzteres nur, um einen anderswo gesetzten Webhook zu entfernen), liest die Texte der verknüpften Chats im Klartext und spiegelt die Antworten des Orchestrators im Klartext dorthin; er beantwortet auch die Geräteanfrage `telegram.link` und schreibt dabei neue Versionen des Datensatzes. Benannt in [ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md), Abschnitt „Deviation from E-62 / ADR-538 (open owner decision)“. Bis zum Entscheid des Auftraggebers ist das eine offene Abweichung, keine erteilte Ausnahme. Varianten: (A) eine benannte, offene Abweichung für die Telegram-Brücke, bis der zentrale Ausführungsdienst sie betreibt, spätestens bis P6 von ADR-538, und ihr Paketschritt (eine Zeile in §2 und ein Eintrag in P4) in ADR-538; (B) Abfragen, Senden und Verknüpfen zurückhalten, bis der zentrale Ausführungsdienst besteht, und nur die Teile ohne Token ausliefern | Entscheid des Auftraggebers offen (A oder B). [ADR-538](adr/538-a-runner-is-only-hardware.md) ordnet die Brücke, ihr Token und `telegram.link` schon dem zentralen Ausführungsdienst zu (Summary, §1, §4: jede Funktion, die einen Zugang hält oder öffnet, und jede Geräteanfrage dieser Art; seine Listen sind Beispiele); es fehlt nur ihr Paketschritt (eine Zeile in §2 und ein Eintrag in P4), den der Entscheid des Auftraggebers ergänzt. P0 gilt auch („nothing new is moved onto a runner device“), und die Abweichung endet spätestens mit P6: der Strip entfernt den Credential-Cache, über den die Brücke den Datensatz liest, und die Scope-Schlüssel `cred` und `platform` von den Runner-Geräten. Die Texte der Session, die der Runner dabei liest, deckt ADR-538 §4a mit P7 schon ab: nach P7 liest oder versiegelt der Runner keinen Session-Inhalt mehr, und die Liste in §4a ist eine Bestandsaufnahme, keine Definition (wer sie dann versiegelt, ist D-538-3); dafür braucht es keine Ergänzung |
 | [E-66](#e-66) Der Hub löscht nicht – bewusst nicht geänderte Stellen (Stand 2026-12-08; alle übrigen Stellen der Liste vom 2026-12-07 sind umgesetzt, [ADR-111](adr/111-bounded-hub-storage.md) §7) | **(a) Geheimes Material:** Challenge und `hub_value` einer Zeremonie (die Zeremonie-Zeile bleibt ohne sie; der Export nimmt die Zeremonien der Benutzer der Organisation mit 32 Null-Bytes als Challenge, einem Null-Platzhalter statt eines gesetzten `hub_value` und `expires_at` höchstens zur Exportzeit mit, so dass eine wiederhergestellte Zeremonie nie abschliesst; Zeremonien ohne Benutzer gehen mit dem Benutzer oder der Session ihres Pairings oder mit der Organisation ihrer Einladung, die einer Plattform-Einladung in jeden Export, alle übrigen in keinen, siehe (f)); privater Schlüssel von `push_key`; versiegeltes Schlüsselmaterial in erhaltenen Zeilen (Identitäts-Bundles, Agenten-Bundles, Schlüssel-Wraps, Einladungspakete, DFX-Schlüsselumschläge, Wraps von Community-Beitrittsanfragen, Plattform-Wraps von `CK`, Inhalte von Zugangsdaten ausser persönlichen Regeln, Push-Schlüssel; der Push-Endpunkt bleibt nur als `endpoint_sha256`) und das Zurücksetzen abgelaufener Agenten-Übergaben – die Metadaten bleiben, das Geheimnis nicht. **(b) Datenschutzversprechen:** Inhalt gelöschter Community-Nachrichten – [ADR-069](adr/069-community-chat.md) verspricht, dass eine Löschung ihn tilgt; Metadaten bleiben, Inhalt nicht. **(c) Widerspruch zu [E-46](#e-46) und REVIEW.md „Text only“:** Live-Bilder des Browsers (`browser_live`) und Zwischenbilder im Speicher, abgewiesene `session.terminal`-Ereignisse, das Entfernen gespeicherter `session.terminal`- und vorbereitet `browser.action`-Ereignisse (`hub.prune_terminal`, `hub.prune_browser`, `agent-hub storage-cleanup --phase terminal` und `browser`). **(d) Zur Laufzeit abgeleitet, Information anderswo gespeichert:** die Projektionen (`orgs/projection.py` mit `org.platform_access_grant`, `platform/projections.py`, `whiteboards/projection.py`, Support-Freigaben und `support_person`; neu aufgebaut aus den Logs `membership_entry`, `platform_entry`, `event` und `audit`, die nur wachsen), ebenso Schlüssel, Zustand und `certified_seq` eines Plattform-Geräts (das Plattform-Log hält sie; die übrigen Spalten des Geräts sind erhalten); von Migrationen vorbelegte Zeilen (`metric_rollup_cursor`, `prompt_steps_by_time`, `market_price`); der Restore (schreibt nur in eine leere Datenbank; sein einziges `DELETE` entfernt vorbelegte Zeilen; aus mehreren Exportdateien übernimmt er je Zeile nur die neueste Fassung, die älteren Fassungen kommen im Export als `row_history` mit); Leases der Browser-Beobachtung (Audit `read.stream.browser`); `schema_version` (Kopf des Exports); Cursor (`metric_rollup_cursor`, `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `prompt_steps_by_time`); additive Zähler (`usage_model_counter`, `usage_daily`, `reservation_counter`, `charge_daily`, `charge_person_daily`, `metric_total`; die Buchungen stehen in `charge` und `credit_entry`); `credit_account`; `platform_policy`; `dedupe_slot` (die Operation behält `dedupe_epoch`/`dedupe_tag` und `operation_transition`); `task_attention`. **(e) Frühere Migrationen:** die einmaligen Datenänderungen von 0022, 0054, 0065, 0076, 0089, 0092 und `0102_github_delivery_sealed` (entfernt Klartextspalten, die 04-crypto.md §7 dem Hub nicht erlaubt) bleiben, wie sie sind; künftige Migrationen folgen E-66. **(f) Exportausnahme:** Zeilen ohne jeden Bezug zu einem Eigentümer in Tabellen mit Personendaten oder Daten anderer Organisationen – offene Agenten-Pairings ohne Benutzer und Session, Zeremonien ohne Benutzer, Pairing und Einladung, ihre Zeilen in `row_history` (`sel_kind` `none`) und die Anfrage-Nonces eines solchen Schlüssels (`owner_kind` `none`) – bleiben erhalten, gehen aber in keinen Export: sie gehören zu keiner Organisation, tragen eine Netzadresse oder IDs einer anderen Organisation und bleiben nur in der Datenbank des Hubs; ebenso geht `device_presence.inbox_drained` in keinen Export (live als NULL, in den Zeilen von `row_history` ohne den Schlüssel): die Spalte nennt Arbeitsgruppen anderer Organisationen, die ein Plattform-Gerät bedient, wird nur gelesen, solange das Gerät verbunden ist, und jedes Verbinden setzt sie zurück (reine Laufzeitbuchhaltung, im Hub selbst samt Verlauf erhalten) (`hub` bleibt den Tabellen vorbehalten, die ausdrücklich hubweit sind: Community-Mitglieder, -Moderatoren und -Beitrittsanfragen sowie Plattform-Einladungen und ihre Zeremonien). **Speicher:** ohne Löschen wächst die Datenbank (Quellen: ADR-111, `tests/platform/hub/storage/test_measured_sizes.py`); erwartet je Tag (Zeilen = Takt × Anzahl, Bytes = Zeilen × Zeilengrösse aus der Spaltenliste; jede Zahl mit Quelle in ADR-111 §7): `outbox_receipt_removed` etwa 514 000 Zeilen / 98 MB und `metric_sample_removed` etwa 575 000 Zeilen / 242 MB (Messung vom 1. Dezember), `metric_rollup_removed` ab Tag 90 etwa 28 800 Zeilen / 12 MB (rund 100 Messobjekte × 288 Fünf-Minuten-Fenster), `request_nonce_removed` etwa 0,2 KB je signierte Anfrage, für immer, exportiert mit dem Eigentümer ihres Schlüssels (die Zahl der Anfragen nennt das Repository nicht), die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller, sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte | (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout |
+| [E-70](#e-70) Ruhige Seiten | Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut. Elf Routen bestehen die Prüfung der Kriterien C2, C3, C7, C8, C9 und C12 schon heute (`*`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/o/:org/workgroups`, `/o/:org/skills`, `/o/:org/monitoring`, `/settings/preferences`, `/settings/connections`); ihre übrigen Kriterien gehören zu ihren Arbeitspaketen. Bei den anderen (Stand 2026-12-08, gemessen mit einer grossen echten Organisation bei 1470 × 923 px): Seiten sind beim Aufruf viele Bildschirmhöhen lang (Pull Requests 15, Einträge ohne Gerät im Monitoring 13, Audit 11, Konto und Sicherheit 9, Session 8,5, Task-Tabelle 7, Start 5,8, Benachrichtigungen 4,2, Workgroup-Einstellungen 3,5); die Task-Tabelle beginnt unter 16 Zählern und 11 Auswahlfeldern; Zeiten stehen mit Millisekunden; Zustände, Operationstypen und Audit-Aktionen stehen als roher Code; IDs stehen statt Namen; ein Befehl ist an mehreren Stellen der einzige Weg; Anrede, Begriffe und Schreibweise wechseln. Jede Route, die die Prüfung noch nicht besteht, steht in der Ausnahmeliste `web/e2e/volume/calm-allow.ts` mit ihrem Arbeitspaket; eine Route, die sie besteht, steht nicht darin (sonst schlägt der Lauf fehl), und die Liste wird nur kürzer. Die Telefongrösse und die drei Support-Seiten sind im Browser noch nicht angesehen | Arbeitspakete WP-1 … WP-8 in [calm-pages-work-packages.md](calm-pages-work-packages.md) (WP-1 nach dem Umbau der Task-Übersicht im Design „DFX Work“); für Anrede und Begriffe (WP-7, WP-8) vorher die Entscheide D-796-1 und D-796-2 des Auftraggebers ([ADR-796](adr/796-calm-pages.md)) |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

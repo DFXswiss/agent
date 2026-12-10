@@ -13,13 +13,16 @@ below bound the **live** tables, what readers load. What leaves a live table mov
 
 | Data | Bound of the live table | Where | What is kept |
 |---|---|---|---|
-| Context checkpoints | the transcript (without Claude Code's `file-history`), a git reference and only what git does not hold; at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (32 MiB) each; `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days; the space of what went is reused once vacuum cleans the index, at about 2 % dead pages of the TOAST (vacuum after fixed dead-row thresholds, migration `0101_context_chunk_autovacuum`) | the guest's export; the runner before sealing; the commit; job `storage.context_retention` (hourly); autovacuum | `context_object_removed`, `context_chunk_removed` |
+| Context checkpoints | the transcript (without Claude Code's `file-history`), a git reference and only what git does not hold; at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (32 MiB) each; `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days; the space of what went is reused once vacuum cleans the index, at about 2 % dead pages of the TOAST (vacuum after fixed dead-row thresholds, migration `0107_context_chunk_autovacuum`) | the guest's export; the runner before sealing; the commit; job `storage.context_retention` (hourly); autovacuum | `context_object_removed`, `context_chunk_removed` |
 | Logs of test runs and work VM jobs | `AGENT_HUB_LOG_KEEP` (500) per task; a closed task's after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days | the commit; job `storage.context_retention` (hourly) | `context_object_removed`, `context_chunk_removed` |
 | Terminal recording (`session.terminal`) | none (rule E-46): the hub refuses the kind; every stored event goes | `storage-cleanup --phase terminal` once (section 3), `hub.prune_terminal` | nothing: a recorded exception to E-66 until the owner decides between E-46 and E-66 |
 | Tool, file and run events | `input`, `result_summary`, `patch` at most 8192 characters; `workvm.run` output head and tail (8192), the whole output in its log | the runner before sealing | the events (append-only) |
 | Outbox receipts | an hour, below the device's position | job `outbox.prune_receipts` (10 min) | `outbox_receipt_removed` |
 | Raw metric samples | 7 hours (rollups 90 days) | the rollup pass (5 min) | `metric_sample_removed`, `metric_rollup_removed` |
 | Every other table | its named bound | `agent_hub.storage.bounds`, checked by `test_bounds.py` | `row_history` or exempt with its reason: `agent_hub.storage.history`, checked by its guard test |
+
+A context checkpoint holds no bundle of `github.bundle`: the runner leaves them out (ADR-111 addendum of 2026-12-08,
+point C).
 
 ## 2. Rollout
 
@@ -30,7 +33,8 @@ below bound the **live** tables, what readers load. What leaves a live table mov
    names both (neither NULL).
 2. Update the runners (the caps of tool, file and run outputs; runner migration `0043_git_tree` came with part 1).
 3. Run the cleanup (section 3) and give the space back (section 4).
-4. Set `AGENT_HUB_TEXTFILE_DIR` to the textfile directory of the hub host's node_exporter (section 5).
+4. Set `AGENT_HUB_TEXTFILE_DIR` to the textfile directory of the hub host's node_exporter (section 5) and
+   `AGENT_HUB_DATA_VOLUME_DIR` to a directory on the database's file system (section 7).
 
 The rollout of E-66 (migrations `0106_row_history` and `0107_removed_archives`) has a precondition: before it is
 deployed, measure the growth and the free disk and size the data disk (section 6).
@@ -136,3 +140,25 @@ Before deploying E-66:
 
 A restore from several export files keeps only the newest version of each row in its merge; the older versions are in
 the export as `row_history` rows and are restored with it.
+
+## 7. The data volume
+
+- `AGENT_HUB_DATA_VOLUME_DIR=<a directory on the file system of the database>`: the job `storage.textfile` adds
+  `agent_hub_data_volume_size_bytes`, `…_free_bytes` and `…_used_ratio` to `agent_hub.prom`. The hub runs beside
+  PostgreSQL, not in it: mount any directory of the database's file system read-only into the hub's container (for
+  example the parent of the data directory) and name that mount. Without the setting the three lines are left out.
+- Alert `agent-hub-data-volume-warning` (warning, 10 min): above 80 % used. Look at `agent_hub_table_bytes`; the usual
+  cause is `context_chunk` or, since E-66, its archive `context_chunk_removed`. The job `storage.context_retention`
+  moves the checkpoints of tasks closed 30 days ago into their archives, as before; a move frees no disk, and nothing
+  is deleted from the archives (rule E-66), so neither a shorter window nor a delete is an answer to this alert. Grow
+  the volume (section 6) or free space outside the database.
+- Alert `agent-hub-data-volume-critical` (critical, 5 min): above 90 % used. PostgreSQL stops at 100 %. Free space now:
+  docker build caches of the host, or grow the volume. Rows that left a live table are reused by that table, the
+  files do not shrink: `storage-reclaim --plain` (section 4) needs no extra room; `VACUUM FULL` needs room for the copy.
+- The checkpoint table is vacuumed after fixed dead-row thresholds (section 1, ADR-111 addendum of 2026-12-08). Whether
+  autovacuum keeps up:
+  `SELECT relname, n_dead_tup, last_autovacuum FROM pg_stat_all_tables WHERE relid IN ('hub.context_chunk'::regclass,
+  (SELECT reltoastrelid FROM pg_class WHERE oid = 'hub.context_chunk'::regclass));`
+- `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (32 MiB) bounds one checkpoint. A runner keeps the limit a refusal named for that
+  session and does not send its larger checkpoints again (log line `upload_skipped`) until it restarts: after raising
+  the limit at the hub, restart the runners, or those sessions' larger checkpoints stay local.

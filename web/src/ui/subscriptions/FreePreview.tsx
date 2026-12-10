@@ -10,12 +10,14 @@
 // holds at the start of the preview, "not within 7 days" for one it does not reach in the preview (the hub's
 // `milestones` of each line, `core/subscriptions/summary.ts`). A line without a figure has none. Each line is a small
 // table named by the line, with the colour and the dashes of its line in the chart.
+import { logTime } from '../../core/calm/time';
+import { localTimeZone } from '../../core/i18n';
 import type { ChartData } from '../../core/monitoring/series';
 import { centred, type Preview } from '../../core/subscriptions/summary';
 import { Chart } from '../charts/Chart';
 import { colorOf } from '../charts/types';
 import { useUnits } from '../screens/monitoring/units';
-import { percent, useTexts } from './texts';
+import { useTexts } from './texts';
 
 /** The top of the axis: a share in percent. */
 const TOP = 100;
@@ -39,7 +41,7 @@ export function ChartWithPreview({
   /** The page's clock (`PreviewMilestones`). */
   readonly now: number;
 }) {
-  const { t } = useTexts();
+  const { t, locale, percent } = useTexts();
   const units = useUnits();
   return (
     <>
@@ -49,7 +51,8 @@ export function ChartWithPreview({
         data={data}
         labels={labels}
         format={percent}
-        formatTime={(seconds) => units.time(seconds * 1000)}
+        // the time of a point without milliseconds, the date in front when it is not today (ADR-796)
+        formatTime={(seconds) => logTime(seconds * 1000, { locale, timeZone: localTimeZone(), now: Date.now() })}
         formatTick={units.tick}
         yMax={TOP}
         preview={

@@ -61,6 +61,35 @@ def test_the_textfile_names_the_size_per_active_task(store: Store, tmp_path: Pat
     assert [path.name for path in tmp_path.iterdir()] == [textfile.FILE_NAME]
 
 
+def test_the_textfile_names_the_data_volume(store: Store, tmp_path: Path) -> None:
+    """ADR-111 addendum 2026-12-07: size, free bytes and used ratio of the database's file system, only when set."""
+    text = textfile.render(Sizes(3000, ()), 1, 1.0, data=textfile.Volume(size=1000, free=150))
+    assert "agent_hub_data_volume_size_bytes 1000\n" in text
+    assert "agent_hub_data_volume_free_bytes 150\n" in text
+    assert "agent_hub_data_volume_used_ratio 0.85\n" in text
+    assert "agent_hub_data_volume" not in textfile.render(Sizes(3000, ()), 1, 1.0)
+    assert textfile.Volume(size=0, free=0).used_ratio == 1.0  # nothing to write to counts as full
+    assert textfile.Volume(size=100, free=100).used_ratio == 0.0
+    assert textfile.Volume(size=100, free=200).used_ratio == 0.0  # bounded to 0 .. 1
+    # measured with statvfs; nothing without a directory or for one that cannot be measured
+    assert textfile.volume(None) is None
+    assert textfile.volume(tmp_path / "missing") is None
+    measured = textfile.volume(tmp_path)
+    assert measured is not None
+    found = os.statvfs(tmp_path)
+    assert measured.size == found.f_blocks * found.f_frsize
+    assert 0 <= measured.free <= measured.size
+    # the job adds the lines when `AGENT_HUB_DATA_VOLUME_DIR` is set
+    context = store.hub.app.state.hub
+    out = tmp_path / "out"
+    out.mkdir()
+    configured = replace(context, config=replace(context.config, textfile_dir=out, data_volume_dir=tmp_path))
+    assert jobs.write_textfile(configured) is True
+    written = (out / textfile.FILE_NAME).read_text(encoding="utf-8")
+    assert f"agent_hub_data_volume_size_bytes {measured.size}\n" in written
+    assert "agent_hub_data_volume_used_ratio " in written
+
+
 def test_a_failed_write_leaves_no_temporary_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(os, "write", lambda descriptor, data: 0)
     with pytest.raises(OSError, match="short write"):

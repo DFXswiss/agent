@@ -36,6 +36,7 @@ import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/ticketing';
+import '../../../core/i18n/lazy/tickets';
 
 /** The field definitions of `topic` in `org` (empty without a topic); pulls the org's definitions once. */
 export function useFieldDefs(org: string, topic: string | null): readonly FieldDef[] {

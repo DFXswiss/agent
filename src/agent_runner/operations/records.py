@@ -16,6 +16,16 @@ parameters (local only). States are those of the hub (`contracts/common.json#/$d
 `answer` is the outcome given (or to be given) to the session's pending MCP call; `answered_at` is set once the guest
 took it.
 
+**Sealed with the task's key** (ADR-776 section 2a, migration `0083_sealed_results`): a result and an answer never reach
+the store in plaintext. `update` seals the whole value with the key of the operation's task (`agent_runner.taskkeys`,
+context `storage.operation_context`) into `result_ct` / `answer_ct`, and keeps in the plain columns only what other
+rows are found by: `result` holds the reference keys of its type (`REFERENCES`: commit and pull request numbers, SHAs,
+branch, run IDs - never content; `{}` for every other type, so `loki.query`, `dfx.debug`, `mail.find` and the like keep
+nothing readable), `answer` only `{operation_id, status}`. `get` opens both again. The task's wipe destroys the key, so
+every copy of the ciphertext - dead row versions, WAL, a clone of the store - stays unreadable. A row whose key is gone
+(a store restored from before the wipe) reads with the reference keys and the short answer only. A row written before
+this change has no ciphertext and reads as it was stored.
+
 A **held** operation (KOR-25, migration 0015, 05-runner.md section 12 step 3) stays `received` with `held_reason`
 (`github_connection`, or `github_access` with its next step `held_next`: migration 0019, KOR-65), `held_repo` (the
 checked repository of its `session.status` `waiting` event, if any),
@@ -30,6 +40,7 @@ operation's session (`runner.session.credential_owner`), whose GitHub records al
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -38,6 +49,10 @@ from typing import Any
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+
+from agent_runner import bulkio, taskkeys
+from agent_runner.crypto import storage
+from agent_runner.crypto.errors import CryptoError
 
 STATES = frozenset(
     {"received", "rejected", "accepted", "duplicate", "denied", "executing", "succeeded", "failed", "expired"}
@@ -68,6 +83,8 @@ COLUMNS = frozenset(
         "held_ended_at",
         "held_credential",
         "held_next",
+        "result_ct",
+        "answer_ct",
     }
 )
 _SELECT = (
@@ -77,7 +94,7 @@ _SELECT = (
     " duplicate_of::text AS duplicate_of, child_session_id::text AS child_session_id,"
     " result_event_id::text AS result_event_id, retryable, answer, answered_at, created_at,"
     " held_reason, held_repo, held_until, held_notified_at, held_ended_at, held_credential, held_next,"
-    " actor_id::text AS actor_id, EXTRACT(EPOCH FROM (now() - created_at))::float8 AS age,"
+    " actor_id::text AS actor_id, EXTRACT(EPOCH FROM (now() - created_at))::float8 AS age, result_ct, answer_ct,"
     " (SELECT s.credential_owner::text FROM runner.session s WHERE s.id = runner.operation.session_id) AS owner_id"
     " FROM runner.operation"
 )
@@ -134,8 +151,79 @@ class Operation:
         return self.held_until is not None and self.held_ended_at is None
 
 
-def _row(data: Mapping[str, Any]) -> Operation:
-    return Operation(**dict(data))
+SEALED = ("result", "answer")
+"""The columns sealed with the task's key (module docstring), each with its `<column>_ct`."""
+ANSWER_KEYS = ("operation_id", "status")
+"""What `answer` keeps in plaintext (`pending_work`, the pipeline's state of the answer)."""
+
+
+async def task_key(task_id: str, *, create: bool = True) -> bytes | None:
+    """The sealing key of the task (`taskkeys.TaskKeys.key`), read - and on its first use made - in the bulk-file
+    pool, never on the event loop (`bulkio`). A writer loads it before its transaction (`update(conn, id, key, ...)`),
+    so no file work runs while the transaction is open; a key this process already holds needs none at all."""
+    keys = taskkeys.current()
+    return keys.cached(task_id) or await bulkio.run(keys.key, task_id, create=create)
+
+
+async def _row(data: Mapping[str, Any]) -> Operation:
+    found = dict(data)
+    blobs = {column: found.pop(f"{column}_ct", None) for column in SEALED}
+    if any(blob is not None for blob in blobs.values()):
+        key = await task_key(found["task_id"], create=False)
+        for column, blob in blobs.items():
+            opened = None if key is None or blob is None else _open(key, found["id"], column, bytes(blob))
+            if opened is not None:
+                found[column] = opened
+    return Operation(**found)
+
+
+def _open(key: bytes, operation_id: str, column: str, blob: bytes) -> dict[str, Any] | None:
+    """The sealed value, None when the task's key is another one (a store restored from before a wipe)."""
+    try:
+        plain = storage.open_local(key, taskkeys.PURPOSE, storage.operation_context(operation_id, column), blob)
+    except CryptoError:
+        return None
+    value = json.loads(plain)
+    return value if isinstance(value, dict) else None
+
+
+def references(op_type: str, result: Mapping[str, Any]) -> dict[str, Any]:
+    """What `result` keeps in plaintext for `op_type` (`REFERENCES`); `{}` for a type without references."""
+    kept = {key: result[key] for key in REFERENCES.get(op_type, ()) if key in result}
+    head = kept.get("head")
+    if isinstance(head, Mapping):
+        kept["head"] = {key: head[key] for key in ("ref", "sha") if key in head}
+    return kept
+
+
+async def _sealed(
+    conn: AsyncConnection[Any], operation_id: str, fields: dict[str, object], key: bytes | None
+) -> dict[str, object]:
+    """`fields` with a result and an answer sealed into their `_ct` columns (module docstring); `key` is the task's
+    (`task_key`), loaded here when the caller did not."""
+    present = [column for column in SEALED if fields.get(column) is not None]
+    if not present:
+        return fields
+    cur = await conn.execute("SELECT task_id::text, type FROM runner.operation WHERE id = %s", (operation_id,))
+    row = await cur.fetchone()
+    if row is None:
+        return fields
+    task_id, op_type = str(row[0]), str(row[1])
+    if key is None:
+        key = await task_key(task_id)
+    assert key is not None
+    out = dict(fields)
+    for column in present:
+        value = fields[column]
+        assert isinstance(value, Mapping)
+        plain = json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        context = storage.operation_context(operation_id, column)
+        out[f"{column}_ct"] = storage.seal_local(key, taskkeys.PURPOSE, context, plain)
+        if column == "result":
+            out[column] = references(op_type, value)
+        else:
+            out[column] = {key: value[key] for key in ANSWER_KEYS if key in value}
+    return out
 
 
 async def insert(
@@ -183,16 +271,23 @@ async def get(conn: AsyncConnection[Any], operation_id: str) -> Operation | None
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(_SELECT + " WHERE id = %s", (operation_id,))
         found = await cur.fetchone()
-    return None if found is None else _row(found)
+    return None if found is None else await _row(found)
 
 
-async def update(conn: AsyncConnection[Any], operation_id: str, **fields: object) -> None:
-    """Set columns of `COLUMNS` (JSON columns as JSON) and `updated_at`."""
+async def update(
+    conn: AsyncConnection[Any], operation_id: str, sealing_key: bytes | None = None, /, **fields: object
+) -> None:
+    """Set columns of `COLUMNS` (JSON columns as JSON) and `updated_at`; a result or an answer is sealed with the
+    task's key (module docstring), `sealing_key` when the caller loaded it before its transaction (`task_key`)."""
     unknown = set(fields) - COLUMNS
     if unknown or not fields:
         raise ValueError(f"not updatable: {sorted(unknown)}")
     if "state" in fields and fields["state"] not in STATES:
         raise ValueError(f"unknown operation state: {fields['state']!r}")
+    for column in SEALED:
+        if column in fields and fields[column] is None:
+            fields = {**fields, f"{column}_ct": None}
+    fields = await _sealed(conn, operation_id, fields, sealing_key)
     names = sorted(fields)
     values = [
         Jsonb(fields[name]) if name in JSON_COLUMNS and fields[name] is not None else fields[name] for name in names
@@ -229,6 +324,29 @@ async def key_conflict(conn: AsyncConnection[Any], op: Operation, *, epoch: int,
     )
     return await cur.fetchone() is not None
 
+
+REFERENCES: dict[str, tuple[str, ...]] = {
+    "github.commit": ("commit_sha", "parent_sha", "tree_sha", "files_changed", "merge_parent", "fork"),
+    "github.rebase": (
+        *("branch", "onto", "upstream", "old_sha", "new_sha", "base_sha", "commits", "up_to_date", "url", "written"),
+    ),
+    "github.create_pull_request": ("number", "url", "id", "draft", "existing", "fork"),
+    "github.create_branch": ("branch", "sha", "fork"),  # `keeper.MOVED`: a fork's pull request moved into the repo
+    "github.bundle": ("head_sha",),
+    "github.checkout": ("commit_sha", "repo"),
+    "github.comment": ("a38",),
+    "github.get_pull_request": ("head",),
+    "github.merge_base": ("branch", "up_to_date"),  # `contexts.involvement.UNMOVED`
+    "test.run": ("run_id",),
+    "review.verdict": ("profile",),
+}
+"""The keys of a result kept in plaintext in `result` because rows are found by them in SQL (`reviews.store`,
+`workvm.full_suite`, `contexts.store`, `github.keeper` with `MOVED`, `github.watch`, `ci.area`, ...) or read from the
+plain column in Python (`contexts.involvement`, `reviews.store`): numbers, SHAs, branch and repository names, run IDs,
+flags such as `up_to_date`, the A38 check's `{run, head}` - references, never content. Of `head` only `ref` and `sha`
+(`references`). Every other type keeps `{}`. A key read in SQL that is not listed here fails
+`test_every_result_key_the_runner_reads_in_sql_is_kept_in_plaintext`, one `contexts.involvement` reads
+`test_every_result_key_the_involvement_reads_is_kept_in_plaintext`."""
 
 TASK_COMMIT_TYPES = ("github.commit", "github.rebase")
 """The types whose succeeded results name a commit the task created (`task_commits`)."""

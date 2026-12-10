@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-logs-put.response.json",
+  "title": "PUT /v1/workgroups/{wg}/logs response",
+  "description": "Body of a successful response to PUT /v1/workgroups/{wg}/logs: the release as it is now.",
+  "type": "object",
+  "properties": {
+    "released": {
+      "type": "boolean"
+    },
+    "set_by": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "set_at": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "released",
+    "set_by",
+    "set_at"
+  ],
+  "additionalProperties": false
+}

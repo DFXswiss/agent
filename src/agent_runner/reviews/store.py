@@ -8,8 +8,13 @@ and results the hub cannot read:
   result stored before `written` was recorded names only its new head);
   the head-changing types of `contracts/ops/classes.json`;
 - `committers(conn, wg_id, shas)`: the sessions of the workgroup that made, pushed or rebased any of `shas`;
-- `verdicts(conn, wg_id, repo, number, task_id)`: the succeeded `review.verdict` operations for a pull request
+- `verdicts(conn, wg_id, repo, number, task_id, kept)`: the succeeded `review.verdict` operations for a pull request
   (repository compared case-insensitively), oldest first, of the workgroup or - with `task_id` - of one task.
+
+The merge gate (`github.merge`) also reads what the wipe of a closed task kept of it (`runner.merge_gate_fact`,
+`gate_facts`, ADR-776 section 4): `committers` always, `verdicts` of the workgroup only with `kept` - those sessions
+are named by their tag, not their ID, and such a verdict has no operation ID, so `github.list_reviews`, whose result
+names operations, reads none of them.
 """
 
 from __future__ import annotations
@@ -63,11 +68,16 @@ async def session_commits(conn: AsyncConnection[Any], session_id: str) -> set[st
 
 async def committers(conn: AsyncConnection[Any], wg_id: str, shas: set[str]) -> set[str]:
     cursor = await conn.execute(_COMMITS.format(where="wg_id = %s"), (wg_id,) * _PARTS)
-    return {str(row[0]) for row in await cursor.fetchall() if row[1] is not None and str(row[1]).lower() in shas}
+    found = {str(row[0]) for row in await cursor.fetchall() if row[1] is not None and str(row[1]).lower() in shas}
+    kept = await conn.execute(
+        "SELECT session_tag FROM runner.merge_gate_fact WHERE kind = 'commit' AND wg_id = %s AND sha = ANY(%s)",
+        (wg_id, sorted(sha.lower() for sha in shas)),
+    )
+    return found | {str(row[0]) for row in await kept.fetchall()}
 
 
 async def verdicts(
-    conn: AsyncConnection[Any], wg_id: str, repo: str, number: int, task_id: str | None = None
+    conn: AsyncConnection[Any], wg_id: str, repo: str, number: int, task_id: str | None = None, *, kept: bool = False
 ) -> list[Verdict]:
     cursor = await conn.execute(
         "SELECT id::text, session_id::text, task_id::text, params, result, created_at FROM runner.operation"
@@ -90,4 +100,23 @@ async def verdicts(
                 created_at=created_at,
             )
         )
-    return found
+    if task_id is not None or not kept:
+        return found
+    facts = await conn.execute(
+        "SELECT seq, session_tag, head_sha, outcome, profile, created_at FROM runner.merge_gate_fact"
+        " WHERE kind = 'verdict' AND wg_id = %s AND repo = %s AND number = %s ORDER BY created_at, seq",
+        (wg_id, repo.lower(), number),
+    )
+    found += [
+        Verdict(
+            verdict_id=f"kept:{seq}",
+            session_id=tag,
+            task_id="",
+            head_sha=head,
+            outcome=outcome,
+            profile=profile,
+            created_at=created_at,
+        )
+        for seq, tag, head, outcome, profile, created_at in await facts.fetchall()
+    ]
+    return sorted(found, key=lambda verdict: verdict.created_at)

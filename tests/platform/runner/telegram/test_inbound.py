@@ -70,9 +70,11 @@ def media(update_id: int, field: str) -> dict[str, Any]:
 
 
 def test_every_update_kind(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Only a linked account's own text in its private chat reaches the orchestrator; an authorized message of another
-    kind - a forwarded one too (`forward_origin`: another person wrote it) - gets the fixed text-only answer; everybody
-    and everything else gets no answer and is counted `refused`."""
+    """Only a linked account's own text in its private chat reaches the orchestrator (its voice messages too, ADR-835,
+    `test_voice`; a voice of another form - no `duration` - is no voice message); a document, a photo or an audio file
+    gets the fixed text that files are not accepted yet; an authorized message of another kind - a forwarded one too
+    (`forward_origin`: another person wrote it) - gets the fixed text-only answer; everybody and everything else gets
+    no answer and is counted `refused`."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
@@ -104,8 +106,10 @@ def test_every_update_kind(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> N
             message(21, "a text of someone else", extra={"forward_origin": {"type": "hidden_user", "date": 1}}),
         ]
         assert await poll(rig) == 0.0
-        assert rig.bot.sent == [(CHAT, texts.TEXT_ONLY)] * 9
+        files = [(CHAT, texts.FILES_NOT_YET)] * 3  # the audio, the photo and the document
+        assert rig.bot.sent == [(CHAT, texts.TEXT_ONLY), *files] + [(CHAT, texts.TEXT_ONLY)] * 5
         assert delivery.env.handed == [(MAIN, "hello orchestrator")]
+        assert delivery.env.voices == []
         found = await updates(rig)
         assert {u for u, (state, _a, _e) in found.items() if state == store.ANSWERED} == {*range(1, 9), 21}
         assert {u for u, (state, _a, _e) in found.items() if state == store.REFUSED} == set(range(9, 20))
@@ -216,7 +220,7 @@ def test_a_removed_account_gets_nothing(store_dsn: str, monkeypatch: pytest.Monk
         await ready(rig)
         delivery = guest(rig, monkeypatch)
         await rig.record(bot_body(accounts=[]), version=2)
-        rig.bot.updates = [message(1, "still there?"), media(2, "voice")]
+        rig.bot.updates = [message(1, "still there?"), media(2, "sticker")]
         assert await poll(rig) == 0.0
         assert rig.bot.sent == []
         assert delivery.env.handed == []
@@ -763,7 +767,7 @@ def test_fixed_texts_to_a_blocked_chat_and_a_revoked_token(store_dsn: str, monke
         await ready(rig)
         guest(rig, monkeypatch)
         rig.bot.scripted["sendMessage"] = [refusal(403, "Forbidden: bot was blocked"), refusal(429, retry_after=3)]
-        rig.bot.updates = [media(1, "voice"), media(2, "photo")]
+        rig.bot.updates = [media(1, "sticker"), media(2, "photo")]
         assert await poll(rig) == bridge.HOLD_S
         assert (await row(rig)).blocked == 1
         assert "fixed_text_failed owner=" in rig.env.log()
@@ -776,10 +780,11 @@ def test_fixed_texts_to_a_blocked_chat_and_a_revoked_token(store_dsn: str, monke
         assert (await row(rig)).update_offset == 2
         rig.env.clock.now += 3  # the bot's pause after the `429` is over
         assert await poll(rig) == 0.0
-        assert rig.bot.sent == [(CHAT, texts.TEXT_ONLY)]  # the text of update 2, once; update 1's is not tried again
+        # the text of update 2, once; update 1's is not tried again
+        assert rig.bot.sent == [(CHAT, texts.FILES_NOT_YET)]
         assert (await row(rig)).update_offset == 3
         rig.bot.scripted["sendMessage"] = [refusal(401, "Unauthorized")]
-        rig.bot.updates = [media(3, "voice")]
+        rig.bot.updates = [media(3, "sticker")]
         assert await poll(rig) == bridge.IDLE_S
         assert (await row(rig)).state == "token_revoked"
         calls = len(rig.bot.calls)
@@ -811,7 +816,7 @@ def test_a_pause_set_between_the_check_and_the_send_keeps_the_text(
                 bot.pause_of(context, owner, BOT_ID).hold(4)  # the mirror's `429` meanwhile
 
         monkeypatch.setattr(inbound, "_mark", mark)
-        rig.bot.updates = [media(1, "voice")]
+        rig.bot.updates = [media(1, "sticker")]
         assert await poll(rig) == bridge.HOLD_S
         assert "sendMessage" not in rig.bot.calls
         assert (await updates(rig))[1] == (store.HELD, 1, None)
@@ -835,12 +840,12 @@ def test_a_fixed_text_is_not_tried_while_the_bot_is_paused(store_dsn: str, monke
         current = await row(rig)
         async with bot.opened(rig.context, ALICE) as (found, client):
             bot.pause_of(rig.context, ALICE, BOT_ID).hold(5)
-            assert await inbound.handle(rig.context, current, found, client, media(1, "voice")) == inbound.WAIT
+            assert await inbound.handle(rig.context, current, found, client, media(1, "sticker")) == inbound.WAIT
             assert (await updates(rig))[1] == (store.HELD, 1, None)
             assert "sendMessage" not in rig.bot.calls
             rig.env.clock.now += 5
-            assert await inbound.handle(rig.context, current, found, client, media(1, "voice")) == inbound.SETTLED
-            assert await inbound.handle(rig.context, current, found, client, media(1, "voice")) == inbound.SETTLED
+            assert await inbound.handle(rig.context, current, found, client, media(1, "sticker")) == inbound.SETTLED
+            assert await inbound.handle(rig.context, current, found, client, media(1, "sticker")) == inbound.SETTLED
         assert rig.bot.sent == [(CHAT, texts.TEXT_ONLY)]
         assert (await updates(rig))[1][0] == store.ANSWERED
 

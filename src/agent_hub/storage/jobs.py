@@ -4,8 +4,9 @@
   `AGENT_HUB_CONTEXT_CLOSED_DAYS` ago out of the live tables into their archives (`agent_hub.storage.contexts`; rule
   E-66), at most `RETENTION_BATCH` objects per pass, one object per transaction. A pass logs what it moved
   (`storage.context_retention objects=… bytes=…`).
-- `storage.textfile` (every minute): writes `agent_hub.prom` with the database size per active task for the host's
-  node_exporter (`agent_hub.storage.textfile`), only while `AGENT_HUB_TEXTFILE_DIR` is set.
+- `storage.textfile` (every minute): writes `agent_hub.prom` with the database size per active task and the data
+  volume's size and free bytes for the host's node_exporter (`agent_hub.storage.textfile`), only while
+  `AGENT_HUB_TEXTFILE_DIR` is set.
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ def write_textfile(context: Any) -> bool:
     if directory is None:
         return False
     with context.pool.connection() as connection:
-        textfile.write(connection, directory, time.time())
+        textfile.write(connection, directory, time.time(), context.config.data_volume_dir)
     return True
 
 

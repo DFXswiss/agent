@@ -95,16 +95,23 @@ def _invalid(name: str) -> HubError:
     return HubError("request_invalid", detail={"pointers": [f"/{name}"]})
 
 
-def period(params: Mapping[str, str | None], now: datetime, *, since_required: bool) -> Period:
-    """The checked period of a request (module docstring); times read as every audit read does
-    (`agent_hub.audit.period.query_time`)."""
+def period(
+    params: Mapping[str, str | None],
+    now: datetime,
+    *,
+    since_required: bool,
+    max_span: timedelta = timedelta(days=MAX_DAYS),
+) -> Period:
+    """The checked period of a request (module docstring): `since` before the end and at most `max_span` before it
+    (`MAX_DAYS` days unless the caller names another span, e.g. the log queries of ADR-775); times read as every audit
+    read does (`agent_hub.audit.period.query_time`)."""
     since, until = query_time(params, "since"), query_time(params, "until")
     end = now if until is None else until
     if since is None:
         if since_required:
             raise _invalid("since")
-        since = end - timedelta(days=MAX_DAYS)
-    elif since >= end or end - since > timedelta(days=MAX_DAYS):
+        since = end - max_span
+    elif since >= end or end - since > max_span:
         raise _invalid("since")
     return Period(since, end)
 

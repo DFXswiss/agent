@@ -1250,12 +1250,12 @@
   "placement_forbidden": {
     "en": {
       "title": "Device not available",
-      "body": "This device is not assigned to the workgroup, so tasks of the workgroup cannot run on it.",
+      "body": "This device is not assigned to the workgroup or runs no tasks (a central executor of the platform), so tasks of the workgroup cannot run on it.",
       "action": "Choose another device or “Automatic”."
     },
     "de": {
       "title": "Gerät nicht verfügbar",
-      "body": "Dieses Gerät ist der Workgroup nicht zugewiesen, deshalb können Aufgaben der Workgroup nicht darauf laufen.",
+      "body": "Dieses Gerät ist der Workgroup nicht zugewiesen oder führt keine Aufgaben aus (ein zentraler Ausführungsdienst der Plattform), deshalb können Aufgaben der Workgroup nicht darauf laufen.",
       "action": "Wähle ein anderes Gerät oder „Automatisch“."
     }
   },

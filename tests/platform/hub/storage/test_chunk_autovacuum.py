@@ -1,5 +1,5 @@
 """U-HUB-storage (checkpoint chunks): the migrated schema vacuums `hub.context_chunk` and its TOAST table after a fixed
-number of dead rows instead of a share of the table (migration 0101_context_chunk_autovacuum, ADR-111 addendum of
+number of dead rows instead of a share of the table (migration 0107_context_chunk_autovacuum, ADR-111 addendum of
 2026-12-08), so the space of pruned checkpoints is reused once vacuum cleans the TOAST index (at about 2 % dead pages)
 instead of after a fifth of the table."""
 

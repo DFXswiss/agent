@@ -52,6 +52,8 @@ def test_get_operation_with_transitions(ops: Ops) -> None:
     assert body["operation"]["state"] == "succeeded"
     assert body["operation"]["result_event_id"] == result
     assert body["operation"]["params_event_id"] is not None
+    # not routed to a central executor (ADR-538 step P1): the session's device executes it
+    assert body["operation"]["executor_id"] is None
     assert [(row["seq"], row["state"], row["by_id"]) for row in body["transitions"]] == [
         (1, "received", ops.device.id),
         (2, "accepted", None),

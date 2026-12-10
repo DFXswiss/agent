@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.placement import service
 from agent_hub.scheduler import jobs, load, settings
 from agent_hub.scheduler.core import NoPlacement
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -403,6 +404,51 @@ def test_without_any_device_the_reason_names_who_can_help(desk: Desk, world: Wor
     desk.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", desk.org)
     with desk.hub.pool.connection() as connection:
         assert load.without_device(connection, desk.wg) == NoPlacement("no_device")
+
+
+def certify(desk: Desk, device: Actor) -> None:
+    """A central certificate names `device` (`hub.central_certificate`; any row counts, valid or not)."""
+    desk.execute(
+        "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, 0, %s, %s)",
+        device.id,
+        bytes(64),
+        desk.hub.clock(),
+    )
+
+
+def test_a_central_executor_is_never_chosen(desk: Desk) -> None:
+    """A device a central certificate names is no candidate (E-62, ADR-538 section 1), as for the scheduler: a new
+    choice of it is refused like any other non-candidate - for a new task, a task's choice and the default."""
+    other = desk.scene.other_device
+    task, _ = desk.started()
+    certify(desk, other)
+    refused = create(desk, {"device_id": other.id})
+    assert refused.status_code == 403
+    assert refused.json() == {"error": "placement_forbidden", "detail": {"pointers": ["/placement/device_id"]}}
+    browser = desk.scene.writer.browser
+    chosen = browser.put(f"/v1/tasks/{task}/placement", json={"device_id": other.id, "vm_id": None})
+    assert (chosen.status_code, chosen.json()["error"]) == (403, "placement_forbidden")
+    stored = put_default(desk, other.id, None)
+    assert (stored.status_code, stored.json()["error"]) == (403, "placement_forbidden")
+    assert not audit_rows(desk, "task.placement")
+    assert not audit_rows(desk, "wg.placement")
+    with desk.hub.pool.connection() as connection:
+        assert not service.is_candidate(connection, desk.wg, other.id)
+        assert service.is_candidate(connection, desk.wg, desk.scene.device.id)
+
+
+def test_a_stored_default_naming_a_central_executor_is_ignored(desk: Desk) -> None:
+    """A default stored before its device became a central executor no longer holds: new tasks are placed
+    automatically, the reads serve it as stale, and sending it again is refused like a new choice."""
+    other = desk.scene.other_device
+    pin = {"device_id": other.id, "vm_id": None}
+    assert put_default(desk, other.id, None).status_code == 200
+    certify(desk, other)
+    assert served(desk) == [{"placement": pin, "effective_placement": None, "default_stale": True}] * 2
+    body = create(desk, None).json()
+    assert "placement" not in body["task"]
+    assert body["session"]["device_id"] == desk.scene.device.id
+    assert put_default(desk, other.id, None).status_code == 403
 
 
 def test_a_chosen_device_that_is_no_longer_assigned_counts_as_automatic(desk: Desk) -> None:

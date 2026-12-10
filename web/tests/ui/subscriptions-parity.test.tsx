@@ -18,7 +18,7 @@ import { appendPlatform } from '../../src/core/log/platform';
 import { setPlatform } from '../../src/core/store/slices/orgs';
 import { KIND, OPERATOR_ROLE } from '../../src/core/subscriptions/subscriptions';
 import { nameKey } from '../../src/core/subscriptions/summary';
-import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
+import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { SUMMARY } from '../core/subscriptions/answer';
 import { actor, seed } from '../core/log/world';
@@ -184,7 +184,7 @@ afterEach(() => {
 describe('the page shows the figures of the hub as they are', () => {
   it('with the switch "Fable" off and on', async () => {
     const t = await world();
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, [{ path: '/subscriptions/all', element: <SubscriptionsAllScreen /> }], '/subscriptions/all');
     await screen.findAllByTestId('subscriptions.section');
     for (const line of screen.getAllByTestId('subscriptions.section'))
       fireEvent.click(within(line).getByTestId('subscriptions.section.toggle'));
@@ -213,13 +213,13 @@ describe('the page shows the figures of the hub as they are', () => {
 
   it('orders "DFX Workspace" for every choice of "Sorted by" exactly as the tool does', async () => {
     const t = await world();
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, [{ path: '/subscriptions/all', element: <SubscriptionsAllScreen /> }], '/subscriptions/all');
     const workspace = (await screen.findAllByTestId('subscriptions.section')).find(
       (line) => line.dataset.category === 'workspace',
     )!;
     fireEvent.click(within(workspace).getByTestId('subscriptions.section.toggle'));
     const order = (choice: string) => {
-      fireEvent.change(screen.getByTestId('subscriptions.sort'), { target: { value: choice } });
+      fireEvent.change(screen.getByTestId('subscriptions.all.sort'), { target: { value: choice } });
       return within(workspace)
         .getAllByTestId('subscriptions.account')
         .map((line) => line.dataset.key);
@@ -262,13 +262,13 @@ describe('the page shows the figures of the hub as they are', () => {
       ],
     }));
     t.client.on(SUMMARY, () => withShared);
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, [{ path: '/subscriptions/all', element: <SubscriptionsAllScreen /> }], '/subscriptions/all');
     const workspace = (await screen.findAllByTestId('subscriptions.section')).find(
       (line) => line.dataset.category === 'workspace',
     )!;
     fireEvent.click(within(workspace).getByTestId('subscriptions.section.toggle'));
     const order = (choice: string) => {
-      fireEvent.change(screen.getByTestId('subscriptions.sort'), { target: { value: choice } });
+      fireEvent.change(screen.getByTestId('subscriptions.all.sort'), { target: { value: choice } });
       return within(workspace)
         .getAllByTestId('subscriptions.account')
         .map((line) => line.dataset.key);
