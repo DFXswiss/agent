@@ -1050,28 +1050,35 @@ def _records(
     return rows
 
 
-def shared_rows(connection: Connection, usable: Sequence[Shared], now: datetime) -> list[Row]:
+def shared_rows(
+    connection: Connection, usable: Sequence[Shared], now: datetime, platform: PlatformState | None
+) -> list[Row]:
     """The rows of the subscriptions of other owners the caller's sessions may use (ADR-703, `usable_by`): each by
     its ID, in "DFX Workspace" (its use is never "measure only"), with its newest reading and the hub's states by
     the rule of a further subscription, as `shared` of `GET /v1/me/subscriptions` names them; never a name (it
     stays sealed for everybody but the owner). Also the rows the hub ranks the further subscriptions of an
     organization by when it decides the model access of a session (`agent_hub.models.access`, ADR-818 section 3):
     one figure for the page and for the choice. The states hold the limits the hub keeps centrally
-    (`agent_hub.models.limits`, ADR-818 section 6), read once for all of them."""
+    (`agent_hub.models.limits`, ADR-818 section 6), read once for all of them. Each row carries the hub's verdict of
+    the record (`verdict_rule.of_records`, the one the owner's own rows show; `platform` the verified platform
+    state): a record that does not verify is in no figure, here as there."""
     held = limits.states(connection, [str(shared.id) for shared in usable], now)
+    verdicts = verdict_rule.of_records(connection, [(shared.id, shared.owner) for shared in usable], platform)
     rows = []
     for shared in usable:
         reading = stored_reading(connection, shared.id, shared.owner, False)
         windows, limit = None if reading is None else reading["windows"], held.get(str(shared.id))
+        verdict = verdicts[shared.id]
+        known = verdict == VERIFIED
         rows.append(
             Row(
                 key=str(shared.id),
                 source="shared",
                 category=WORKSPACE,
-                verdict=VERIFIED,
+                verdict=verdict,
                 reading=reading_of(reading),
-                usage=usage_of(further_state(windows, now, limit)),
-                fable_usage=usage_of(further_state(windows, now, limit, fable=True), fable=True),
+                usage=usage_of(further_state(windows, now, limit)) if known else None,
+                fable_usage=usage_of(further_state(windows, now, limit, fable=True), fable=True) if known else None,
                 fable_windows=None,
                 name=None,
                 entry=None,
@@ -1236,7 +1243,7 @@ def read(connection: Connection, user: UUID, query: Query, platform: PlatformSta
     rows = subscription_rows(
         _records(connection, user, query, now, platform),
         _files(connection, orgs, now),
-        shared_rows(connection, usable, now),
+        shared_rows(connection, usable, now, platform),
     )
     if query.span is None:
         return Inputs(rows)

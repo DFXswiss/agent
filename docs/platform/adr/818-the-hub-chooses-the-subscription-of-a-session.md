@@ -111,7 +111,7 @@ and says how to do it again; the runner's walk itself is gone with step 5.
 | `refuses_model` | the provider refused the session's model on it ("not in the plan") |
 | `token` | its token is expired or refused, as the measuring device reported it (`quota.need`, `hub.subscription_need`: the record's `expires_at` is sealed, the hub knows only that report; a report from before the record's newest version is about the token that version replaced and does not count), or the device cannot read the file |
 | `not_released` | the rule of ADR-788 does not release it for O (any more) |
-| `not_eligible` | D may not open the owner's records |
+| `not_eligible` | D may not open the owner's records, or the record does not verify by the hub's verdict (`agent_hub.subscriptions.verdict`, 2026-12-10): "My subscriptions" shows no figure of it, so the decision never ranks it |
 | `runner_refused` | the runner's own check refused the order for it (section 5) |
 
 **Among the rest the highest free figure wins.** The figure is `account_free(row, now).free` of

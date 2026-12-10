@@ -28,13 +28,14 @@ every other author once.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
-from agent_hub.credentials.records import SUBSCRIPTION, Identity, identity_key, record_json
+from agent_hub.credentials.records import SUBSCRIPTION, Identity, identity_key, load_identity, record_json
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
@@ -149,3 +150,23 @@ def verdicts(
     epochs = _epochs(connection, owner)
     writers = Writers(connection, owner, platform)
     return {identity.id: verdict(connection, identity, epochs, writers) for identity in identities}
+
+
+def of_records(
+    connection: Connection, records: Iterable[tuple[UUID, UUID]], platform: PlatformState | None
+) -> dict[UUID, str]:
+    """The verdict of every given record `(ID, owner)` of any owners, by record ID: the one verdict the owner's "My
+    subscriptions" shows, also for the rows of other owners' subscriptions (`summary.shared_rows`) and for the access
+    plan that places sessions on them (`agent_hub.models.access`, ADR-818 section 3). A record the hub does not hold
+    as the owner's subscription is `unverifiable`."""
+    owners: dict[UUID, list[Identity]] = {}
+    asked: list[UUID] = []
+    for record, owner in records:
+        asked.append(record)
+        identity = load_identity(connection, record, SUBSCRIPTION)
+        if identity is not None and identity.owner.id == owner:
+            owners.setdefault(owner, []).append(identity)
+    found: dict[UUID, str] = {}
+    for owner, identities in owners.items():
+        found.update(verdicts(connection, owner, identities, platform))
+    return {record: found.get(record, UNVERIFIABLE) for record in asked}

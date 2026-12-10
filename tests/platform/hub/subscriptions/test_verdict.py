@@ -184,6 +184,30 @@ def test_a_record_that_does_not_verify_is_unverifiable(desk: Desk) -> None:
     assert _verdict(desk, _store(desk, writer, _sealed(desk, writer, epoch=7))) == verdict.UNVERIFIABLE
 
 
+def test_of_records_gives_each_owners_verdict_by_record(desk: Desk) -> None:
+    """`verdict.of_records` for the rows of other owners' subscriptions and the access plan: each record by its owner's
+    verdict; a record asked for under another owner, or one the hub does not hold, is unverifiable."""
+    writer, reader = desk.scene.writer, desk.scene.reader
+    good = _store(desk, writer, _sealed(desk, writer))
+    forged_record = _sealed(desk, reader)
+    forged_record["sig"] = b64u_encode(bytes(64))
+    forged = _store(desk, reader, forged_record)
+    readers = _store(desk, reader, _sealed(desk, reader))
+    missing = UUID(uuid7())
+    owners = [(good, UUID(writer.id)), (forged, UUID(reader.id)), (readers, UUID(reader.id))]
+    with desk.hub.pool.connection() as connection:
+        platform = platform_state(connection, desk.hub.config.platform_root_key)
+        found = verdict.of_records(connection, [*owners, (missing, UUID(writer.id))], platform)
+        assert found == {
+            good: verdict.VERIFIED,
+            forged: verdict.UNVERIFIABLE,
+            readers: verdict.VERIFIED,
+            missing: verdict.UNVERIFIABLE,
+        }
+        # the writer's record asked for as the reader's: not the reader's subscription
+        assert verdict.of_records(connection, [(good, UUID(reader.id))], platform) == {good: verdict.UNVERIFIABLE}
+
+
 def test_a_stored_header_that_does_not_name_the_record_or_a_writer_is_unverifiable(desk: Desk) -> None:
     writer = desk.scene.writer
     record = _store(desk, writer, _sealed(desk, writer))

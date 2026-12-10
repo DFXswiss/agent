@@ -18,6 +18,10 @@ anderes." Every figure and verdict the web client shows comes from the hub, read
   client shows as "quota not readable" and without a time until the hub is updated.
 - `api/objects.json` `subscription_need`: `cause` may be `unreadable` - the hub derives it for an unreadable reading an
   older device reported without a need (`agent_hub.subscriptions.store.need_of`), so no client infers it.
+- No schema change, a changed meaning: a row with the source `shared` of `api/subscriptions-summary.response.json`
+  carries the hub's verdict of the record too (it was always `verified`), and the `session_access_candidate` reason
+  `not_eligible` (`api/objects.json`) also names a record that does not verify by that verdict (ADR-818 section 3):
+  the page and the decision never rank a record "My subscriptions" shows without a figure.
 
 The fixtures of these schemas are updated; the hub writes `fixed-readings.json` and `subscriptions-summary.shown.json`
 again (`AGENT_WRITE_FIXTURES=1`).
