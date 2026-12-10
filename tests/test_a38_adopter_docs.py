@@ -60,14 +60,15 @@ def test_guard_docs_describe_attribution_patterns_generically() -> None:
 
 RUN = (
     "github.event_name == 'workflow_dispatch'"
-    " || (github.event_name == 'issue_comment' && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->')"
+    " || (github.event_name == 'issue_comment' && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->')"
+    " || contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->'))"
     " && contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\"]'), github.event.comment.author_association))"
     " || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled'"
     " && github.event.workflow_run.conclusion != 'skipped'"
     " && (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'workflow_dispatch'))"
 )
 """The events of one pull request the guard's job runs for (ADR-902, No CI before Review 1): a manual run, a trusted
-author's A38 review comment, a completed run of a release pull request or of a light run dispatched after Review 1."""
+author's A38 review or local-report comment, a completed run of a release pull request or of a light run dispatched after Review 1."""
 SWEEP = "(github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open))"
 
 

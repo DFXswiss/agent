@@ -18,6 +18,13 @@
 # conflicting, which two merge bases often cause: then this check has no run (a missing required check blocks the
 # merge; it does not pass), and the failing run of auto-release-pr.yaml, which runs the same script on every push to
 # develop or staging, is the signal.
+#
+# No CI before Review 1 (ADR-902): `release source branch` (`platform-release-source.yml`) is a narrow fail-closed exception for the owner to 
+# confirm: it runs on every pull request into `staging` or `main`, which no ordinary pull request targets, and 
+# fails a pull request that is not the bot-opened release pull request in its first step, which reads only event 
+# facts; gated or skipped, the required job would report success and let such a pull request pass into STG or 
+# production. Removing its runner would need a commit status posted by a schedule sweep instead, which this 
+# change does not build.
 name: platform-release-source
 
 on:

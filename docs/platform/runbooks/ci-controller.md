@@ -472,7 +472,7 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   tests without a service, database, browser or Docker build, normally under about five minutes) or `"kind": "heavy"`
   (everything else; a check without `kind` is heavy). A controller older than this rule refuses `kind` (the status
   `agent/ci` reads "invalid at /checks/0"): deploy the controller before a repository's file names kinds.
-- **No CI before Review 1** (ADR-902, the owner's rule of 2026-12-10): no check of a pull request head, light or heavy,
+- **No CI before Review 1** (ADR-902): no check of a pull request head, light or heavy,
   starts before the defect-free Review 1 comment of exactly that head exists (the same detection as for the heavy
   checks: the runner's record of this device, `ci.review_found source=runner`, else the A38 guard's count at GitHub,
   `source=github`). Until then its status reads "waiting for the defect-free Review 1 comment of this head" and the head's

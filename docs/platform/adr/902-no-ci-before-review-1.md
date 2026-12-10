@@ -14,7 +14,7 @@ where they conflict with it; everything else of them stays
 
 ## Context
 
-The owner, 2026-12-10, binding, top priority, without partial implementation: **No CI before Review 1.** On a pull
+The owner, binding, top priority, without partial implementation: **No CI before Review 1.** On a pull
 request no run that takes a runner may start before a Review 1 comment for the current head exists on it: no light
 check, no control or signal workflow (`a38 pr event` ran twice per commit on #900 at 10ca76f1 without a Review 1
 comment), `dfx pr guard`, `release source branch`, review bots, notices, and nothing on agent.dfx.swiss (the CI
@@ -33,7 +33,7 @@ light checks of `.agent/ci.json` at once on a pull request that was no draft.
 
 **A Review 1 comment for the head** is an issue comment on the pull request whose author association is `OWNER`,
 `MEMBER` or `COLLABORATOR`, which holds `<!-- A38-REVIEW:v1 -->` with one JSON fence whose `"head"` is the pull
-request's current head SHA and whose `"defects"` is 0, and whose visible text, before the review block, has a line starting with `First review with ` or `Erster Review mit ` followed by any reviewer (correction of the owner's specification, 2026-12-10): `Review session <ID>` when the platform posted it, the reviewer's name in a local review run - every first-run comment the A38 guard counts. The gate reads the block exactly as the guard's `a38_review.parse_review_block` does (each marker once and in order, one JSON fence, strict JSON without duplicate keys); its parser is inline because it checks out nothing, and `tests/platform/test_ci_start_rule.py` holds it equal to the guard's on every case it names. The CI controller and the platform hold use the stricter
+request's current head SHA and whose `"defects"` is 0, and whose visible text, before the review block, has a line starting with `First review with ` or `Erster Review mit ` followed by any reviewer (a correction of the owner's specification): `Review session <ID>` when the platform posted it, the reviewer's name in a local review run - every first-run comment the A38 guard counts. The gate reads the block exactly as the guard's `a38_review.parse_review_block` does (each marker once and in order, one JSON fence, strict JSON without duplicate keys); its parser is inline because it checks out nothing, and `tests/platform/test_ci_start_rule.py` holds it equal to the guard's on every case it names. The CI controller and the platform hold use the stricter
 definition the A38 guard already has for "the Review 1 comment of this head" (`first_review_on_head_at`: a first run of
 the pull request's author, well-formed, counted by the guard), unchanged.
 
@@ -63,7 +63,7 @@ The shared pattern (deviations below, each with its reason; no required check na
    on a branch, a push run of develop, staging or main, and the canceller of a push (point 3) share it.
 2. **The gate** `ci-after-review-1.yml` (name `ci after review 1`, job `dispatch light checks`) runs on
    `issue_comment` (`created`) and by hand (`workflow_dispatch` with `pr`). Its job condition is true only for a
-   comment on a pull request that holds the review marker and a first-review title (`First review with ` or `Erster Review mit `, any reviewer) and whose author association is
+   comment on a pull request that holds the review marker, a first-review title (`First review with ` or `Erster Review mit `, any reviewer) and `"defects":0` (written without spaces, as the review comments are), and whose author association is
    `OWNER`, `MEMBER` or `COLLABORATOR`; every other comment gives a skipped job, which takes no runner. It checks out
    nothing and runs no code of the pull request: with the workflow token (`actions: write`; contents, issues and pull
    requests read) it reads the pull request and the comment through the API and requires that the comment's JSON head
@@ -83,16 +83,13 @@ The shared pattern (deviations below, each with its reason; no required check na
    it cancels the older commit's running or waiting run at once and takes no runner itself.
 4. **Control workflows.** `a38 pr event` runs only for the release pull requests (trigger into `staging` and `main`,
    job condition the release branches and this repository). `dfx pr guard` runs its job on `issue_comment` only for a
-   comment with `<!-- A38-REVIEW:v1 -->` by `OWNER`, `MEMBER` or `COLLABORATOR`; on `workflow_run` of `a38 pr event`,
+   comment with `<!-- A38-REVIEW:v1 -->` or `<!-- DFX-LOCAL-CI:v1 -->` by `OWNER`, `MEMBER` or `COLLABORATOR`; on `workflow_run` of `a38 pr event`,
    `platform-pr-check` and `platform-static` only for a completed run of event `pull_request` (only release pull
    requests have such runs) or `workflow_dispatch` (the light runs after Review 1), never for a cancelled or skipped
    run or a push run; its schedule and a manual run stay. Every other event gets a skipped job in a group of its own.
    The guard's pinned action needs no new revision: it resolves the open pull request of a completed run by its head
    repository, branch and SHA (`_reconcile_workflow_run`), which also finds the pull request of a dispatched run.
-5. **Fork pull requests.** The gate refuses them: a dispatch runs only branches of this repository. A person who has
-   read the change starts their CI: pushes the reviewed head to a branch of this repository and dispatches the light
-   workflows there (`gh workflow run platform-pr-check.yml --ref <branch> -f pr=<n> -f head=<sha>`), or, where the
-   head may stay on the fork, reviews it without GitHub runs.
+5. **Fork pull requests.** A pull request from a fork gets no CI from the gate: a dispatch runs only branches of this repository, and the fork's head is never pushed to a branch of this repository and dispatched there, because that would run the fork's workflow files with this repository's secrets. A person takes the change into a branch of this repository by a new commit only after a review confirmed that no change of `.github/`, a workflow or a script is taken over unreviewed; that branch's pull request then follows the gate like every other.
 
 | Workflow | Before | Now | Reason |
 | --- | --- | --- | --- |
@@ -108,14 +105,13 @@ The shared pattern (deviations below, each with its reason; no required check na
 | `platform-guest-linux.yml` | `workflow_call` of `platform-runner`, by hand | unchanged | deviation 2 |
 | `agent-core-dev.yaml`, `agent-core-prd.yaml` | push to develop / main | unchanged | deploy, own serialization; no pull request event |
 
+**Old branches.** A branch created before this rule keeps the old workflow files until it merges `develop`: its pull request events still start the old copies of `platform-pr-check`, `platform-static` and `a38 pr event`, which take runners, and no canceller runs on its pushes; on a draft without `ci` the required check `check` of `platform-pr-check` ends skipped there, which branch protection counts as passed though nothing ran. Remedy: merge `develop` into the branch, so its next head follows this rule; before any merge of such a branch, a green `check` must have run on its head (the gate's dispatch, or `gh workflow run platform-pr-check.yml --ref <branch>`), and a pull request whose required check on its head is only skipped is not merged.
+
+**Comments that start a job.** The gate's job runs only for a trusted Review 1 comment, and the guard's job for trusted A38 review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`); both are part of the review process - they read the comment and the pull request through the API, check out no code of it and build or test nothing - and are no CI of the change.
+
 **Deviations.**
 
-1. `platform-release-source.yml` (`release source branch`) keeps running on every pull request into `staging` and
-   `main`. No ordinary pull request reaches it (they target `develop`; its trigger names only the two release bases),
-   and for a release pull request it is the exception. For a pull request into `staging` or `main` that is no release
-   pull request it is the refusal: a job skipped by its condition reports success to branch protection, so gating it
-   would let such a pull request pass the required check and open a path into the STG and production environments.
-   Its first step reads only event facts and exits in seconds.
+1. `release source branch` (`platform-release-source.yml`) is a narrow fail-closed exception for the owner to confirm: it runs on every pull request into `staging` or `main`, which no ordinary pull request targets, and fails a pull request that is not the bot-opened release pull request in its first step, which reads only event facts; gated or skipped, the required job would report success and let such a pull request pass into STG or production. Removing its runner would need a commit status posted by a schedule sweep instead, which this change does not build.
 2. `platform-guest-linux.yml` has no group of its own: `platform-runner` calls it (a called workflow runs in the
    caller's group, which the canceller of `platform-runner` cancels); a direct manual run of it alone is a person's
    decision.

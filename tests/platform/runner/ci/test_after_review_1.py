@@ -1,4 +1,4 @@
-"""No CI before Review 1 in the CI controller (ADR-902, owner rule of 2026-12-10): no check of `.agent/ci.json` - light
+"""No CI before Review 1 in the CI controller (ADR-902): no check of `.agent/ci.json` - light
 ones included - starts on a pull request before the defect-free Review 1 comment of its current head exists; the label
 `ci` does not lift that hold, a draft additionally needs `ci`, a new head needs its own Review 1 comment, and only the
 head of a release rule's pull request is not held (its commits were each reviewed in their own pull request). The

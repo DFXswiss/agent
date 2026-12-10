@@ -1,4 +1,4 @@
-"""No CI before Review 1 (ADR-902, the owner rule of 2026-12-10, CONTRIBUTING.md "CI start rule") in this
+"""No CI before Review 1 (ADR-902, CONTRIBUTING.md "CI start rule") in this
 repository's GitHub workflows and `.agent/ci.json`.
 
 On a pull request no run that takes a runner starts before a Review 1 comment names its current head: no light check,
@@ -48,7 +48,7 @@ CANCEL_TARGETS = LIGHT_FILES | HEAVY_SUITES
 CONTROL = frozenset({"a38-guard.yml", "a38-pr-event.yml", "platform-release-source.yml", "auto-release-pr.yaml"})
 """Control workflows: no build and no test; their triggers and jobs are pinned exactly (`CONTROL_PINS`)."""
 CONTROL_PINS = {
-    "a38-guard.yml": "15ed99e3f498d9d23fac61119fe6bba961e771e96f15031e2e4d165ef49b081a",
+    "a38-guard.yml": "94645f3c8ab10d76cf16cb148dafb9128b45ffcd082399c071a37e458d01f0c6",
     "a38-pr-event.yml": "6d64170716f23054f4d73eef26034737eab01b4ab5875ff3a70eab00a0f9d417",
     "auto-release-pr.yaml": "13bc03d7de1ec3e827c324588ae5da6dd31eede6a76f787bd19ac3efbb95d72b",
     "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
@@ -68,7 +68,8 @@ DEPLOY = frozenset({"agent-core-dev.yaml", "agent-core-prd.yaml"})
 """Deploy workflows: unchanged, with their own serialization (today: no concurrency group)."""
 GUARD_CONDITION = (
     "${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == "
-    "'issue_comment' && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && "
+    "'issue_comment' && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || "
+    "contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && "
     'contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR"]\'), github.event.comment.author_association)) || '
     "(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled' && "
     "github.event.workflow_run.conclusion != 'skipped' && (github.event.workflow_run.event == 'pull_request' || "
@@ -83,7 +84,8 @@ SERIALIZED_GROUPS: dict[str, str | None] = {
     "a38-guard.yml": (
         "${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && "
         "format('a38-pr-guard-sweep-{0}', github.repository) || (github.event_name == 'workflow_dispatch' || "
-        "(github.event_name == 'issue_comment' && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && "
+        "(github.event_name == 'issue_comment' && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || "
+        "contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && "
         'contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR"]\'), github.event.comment.author_association)) || '
         "(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled' && "
         "github.event.workflow_run.conclusion != 'skipped' && (github.event.workflow_run.event == 'pull_request' || "
@@ -136,6 +138,7 @@ GATE_CONDITION = (
     "github.event.issue.pull_request && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && "
     "(contains(github.event.comment.body, 'First review with ') || "
     "contains(github.event.comment.body, 'Erster Review mit ')) && "
+    "contains(github.event.comment.body, '\"defects\":0') && "
     'contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR"]\'), github.event.comment.author_association))'
 )
 """The exact condition of the gate's job: every other comment gives a skipped job, which takes no runner."""
@@ -192,6 +195,85 @@ def triggers(data: dict[Any, Any]) -> dict[str, Any]:
     if isinstance(on, list):
         return dict.fromkeys(on)
     return dict(on)
+
+
+ALLOWED_EVENTS = frozenset(
+    {"push", "pull_request", "issue_comment", "workflow_dispatch", "workflow_call", "schedule", "workflow_run"}
+)
+"""The only events a workflow of this repository may name; `status`, `check_suite`, `check_run`, `merge_group`,
+`repository_dispatch`, `pull_request_target`, the review events and every other event are refused."""
+STATIC_PATHS = [
+    "src/**",
+    "scripts/**",
+    "deploy/monitoring/**",
+    "tests/platform/**",
+    "native/**",
+    "pyproject.toml",
+    "Makefile",
+    ".agent/migrations.json",
+    ".github/workflows/platform-static.yml",
+]
+LIGHT_TRIGGER_SET = {
+    "workflow_dispatch": {"inputs": ["head", "pr"]},
+    "push": {"branches": ["develop", "staging", "main"]},
+    "pull_request": {"branches": ["staging", "main"], "types": ["opened", "synchronize", "reopened"]},
+}
+SIGNAL_TYPES = ["opened", "reopened", "synchronize", "edited", "ready_for_review"]
+CANCEL_TRIGGER_SET = {"push": {"branches-ignore": ["develop", "staging", "main"]}}
+MANUAL_ONLY: dict[str, dict[str, Any]] = {"workflow_dispatch": {}}
+TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
+    "a38-guard.yml": {
+        "issue_comment": {"types": ["created", "edited", "deleted"]},
+        "schedule": {"cron": ["17,47 * * * *"]},
+        "workflow_dispatch": {"inputs": ["all_open", "pr"]},
+        "workflow_run": {"types": ["completed"], "workflows": ["a38 pr event", "platform-pr-check", "platform-static"]},
+    },
+    "a38-pr-event.yml": {"pull_request": {"branches": ["staging", "main"], "types": SIGNAL_TYPES}},
+    "agent-core-dev.yaml": {"push": {"branches": ["develop"]}, "workflow_dispatch": {}},
+    "agent-core-prd.yaml": {"push": {"branches": ["main"]}, "workflow_dispatch": {}},
+    "auto-release-pr.yaml": {"push": {"branches": ["develop", "staging"]}, "workflow_dispatch": {}},
+    "ci-after-review-1.yml": {"issue_comment": {"types": ["created"]}, "workflow_dispatch": {"inputs": ["pr"]}},
+    **{f"ci-cancel-{name}": CANCEL_TRIGGER_SET for name in sorted(LIGHT_FILES | HEAVY_SUITES)},
+    "platform-guest-linux.yml": {"workflow_call": {}, "workflow_dispatch": {}},
+    "platform-pr-check.yml": LIGHT_TRIGGER_SET,
+    "platform-release-source.yml": {"pull_request": {"branches": ["staging", "main"], "types": SIGNAL_TYPES}},
+    "platform-runner.yml": MANUAL_ONLY,
+    "platform-static.yml": {
+        **LIGHT_TRIGGER_SET,
+        "pull_request": {**LIGHT_TRIGGER_SET["pull_request"], "paths": STATIC_PATHS},
+    },
+    "platform-web-e2e.yml": MANUAL_ONLY,
+    "platform-web.yml": MANUAL_ONLY,
+    "test.yml": MANUAL_ONLY,
+}
+"""The complete trigger set of EVERY workflow (`trigger_set`): its events with their branches, ignored branches,
+types, paths, followed workflows, crons and dispatch input names. A new workflow, a new event, a new branch or type,
+another followed workflow or another cron fails until it is named here."""
+TRIGGER_KEYS = ("branches", "branches-ignore", "tags", "tags-ignore", "types", "paths", "paths-ignore", "workflows")
+
+
+def trigger_set(data: dict[Any, Any]) -> dict[str, dict[str, Any]]:
+    """The complete trigger set of a workflow, in the form of `TRIGGER_SETS`."""
+    found: dict[str, dict[str, Any]] = {}
+    for event, value in triggers(data).items():
+        spec = value if isinstance(value, dict) else {}
+        entry: dict[str, Any] = {key: spec[key] for key in TRIGGER_KEYS if key in spec}
+        if event == "schedule":
+            entry["cron"] = [item.get("cron") if isinstance(item, dict) else item for item in (value or [])]
+        if isinstance(spec.get("inputs"), dict):
+            entry["inputs"] = sorted(spec["inputs"])
+        found[str(event)] = entry
+    return found
+
+
+def _trigger_set_breaches(name: str, data: dict[Any, Any]) -> list[str]:
+    """D, the allowlist of every workflow's complete trigger set and of the events at all."""
+    found = [f"{name}: event {event} refused" for event in sorted(set(triggers(data)) - ALLOWED_EVENTS)]
+    if name not in TRIGGER_SETS:
+        found.append(f"{name}: trigger set not allowlisted ({trigger_set(data)})")
+    elif trigger_set(data) != TRIGGER_SETS[name]:
+        found.append(f"{name}: trigger set changed ({trigger_set(data)})")
+    return found
 
 
 def required_names() -> frozenset[str]:
@@ -447,6 +529,7 @@ def _workflow_breaches(name: str, data: dict[Any, Any]) -> list[str]:
     # the control workflows' triggers and jobs are pinned exactly
     if name in CONTROL and pin(data) != CONTROL_PINS.get(name):
         found.append(f"{name}: control workflow changed its triggers or jobs (pin {pin(data)})")
+    found += _trigger_set_breaches(name, data)
     found += _pull_request_breaches(name, data, on)
     found += _concurrency_breaches(name, data, on)
     found += _required_name_breaches(name, data)
@@ -604,6 +687,101 @@ OLD_GUARD = (
 """The guard condition before ADR-902: every human comment started a guard job."""
 
 BREACHES: list[tuple[str, str, Any, str]] = [
+    # D) the complete trigger set of every workflow, and the refused events
+    *[
+        (f"D-{event}-{name}", name, lambda d, event=event: d[True].update({event: None}), f"event {event} refused")
+        for event, name in (
+            ("status", "platform-pr-check.yml"),
+            ("check_suite", "a38-guard.yml"),
+            ("check_run", "agent-core-dev.yaml"),
+            ("merge_group", "platform-static.yml"),
+            ("repository_dispatch", "auto-release-pr.yaml"),
+            ("deployment_status", "ci-after-review-1.yml"),
+        )
+    ],
+    (
+        "D-workflow-run-in-a-light-workflow",
+        "platform-pr-check.yml",
+        lambda d: d[True].update({"workflow_run": {"workflows": ["platform-static"], "types": ["completed"]}}),
+        "trigger set changed",
+    ),
+    (
+        "D-deploy-push-branch",
+        "agent-core-prd.yaml",
+        lambda d: d[True]["push"].update({"branches": ["main", "staging"]}),
+        "trigger set changed",
+    ),
+    (
+        "D-release-step-push-branch",
+        "auto-release-pr.yaml",
+        lambda d: d[True]["push"].update({"branches": ["develop", "staging", "feature"]}),
+        "trigger set changed",
+    ),
+    (
+        "D-guard-cron",
+        "a38-guard.yml",
+        lambda d: d[True].update({"schedule": [{"cron": "*/5 * * * *"}]}),
+        "trigger set changed",
+    ),
+    (
+        "D-guard-follows-the-gate",
+        "a38-guard.yml",
+        lambda d: d[True]["workflow_run"].update({"workflows": [*GUARD_FOLLOWS, "ci after review 1"]}),
+        "trigger set changed",
+    ),
+    (
+        "D-canceller-on-main",
+        "ci-cancel-platform-static.yml",
+        lambda d: d[True]["push"].update({"branches-ignore": ["develop", "staging"]}),
+        "trigger set changed",
+    ),
+    (
+        "D-static-paths-dropped",
+        "platform-static.yml",
+        lambda d: d[True]["pull_request"].pop("paths"),
+        "trigger set changed",
+    ),
+    (
+        "D-gate-new-input",
+        GATE_FILE,
+        lambda d: d[True]["workflow_dispatch"]["inputs"].update({"head": {"type": "string"}}),
+        "trigger set changed",
+    ),
+    (
+        "D-signal-labeled",
+        "a38-pr-event.yml",
+        lambda d: d[True]["pull_request"].update({"types": [*SIGNAL_TYPES, "labeled"]}),
+        "trigger set changed",
+    ),
+    (
+        "D-heavy-suite-called",
+        "platform-web.yml",
+        lambda d: d[True].update({"workflow_call": None}),
+        "trigger set changed",
+    ),
+    (
+        "D-release-source-into-develop-too",
+        "platform-release-source.yml",
+        lambda d: d[True]["pull_request"].update({"branches": ["staging", "main", "release/*"]}),
+        "trigger set changed",
+    ),
+    # e) the gate requires "defects":0; the guard runs for trusted review and local-report comments only
+    (
+        "G1-condition-no-defects",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update(
+            {"if": GATE_CONDITION.replace(" && contains(github.event.comment.body, '\"defects\":0')", "")}
+        ),
+        "the gate condition changed",
+    ),
+    (
+        "R-guard-without-local-reports",
+        "a38-guard.yml",
+        lambda d: d["jobs"]["guard"].update(
+            {"if": GUARD_CONDITION.replace(" || contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')", "")}
+        ),
+        "takes a runner on issue_comment",
+    ),
     # R) the owner rule: no runner on an event of an ordinary pull request
     (
         "R-light-pr-into-develop",
@@ -1192,6 +1370,21 @@ def test_a_new_workflow_on_any_pull_request_event_is_a_breach() -> None:
         ), (on, found)
 
 
+@pytest.mark.parametrize(
+    "on",
+    [{"workflow_dispatch": None}, {"push": {"branches": ["develop"]}}, {"schedule": [{"cron": "0 0 * * *"}]}],
+    ids=["dispatch-only", "push-develop", "schedule"],
+)
+def test_a_workflow_outside_the_trigger_allowlist_is_a_breach(on: dict[str, Any]) -> None:
+    """Even a manual-only or develop-only workflow needs its complete trigger set named in `TRIGGER_SETS`."""
+    workflows = {**committed(), "new.yml": {True: on, "jobs": {}}}
+    assert any(line.startswith("new.yml: trigger set not allowlisted") for line in violations(workflows))
+
+
+def test_every_committed_workflow_has_its_trigger_set_named() -> None:
+    assert set(committed()) == set(TRIGGER_SETS)
+
+
 def test_a_push_only_workflow_takes_the_ref_group() -> None:
     """K for a push-only workflow that is not serialized: exactly `${{ github.workflow }}-${{ github.ref }}`."""
     job = {"runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}
@@ -1628,7 +1821,7 @@ def test_the_comment_of_the_event_must_itself_be_the_review_1_of_the_head(tmp_pa
     assert run_gate(tmp_path, comments=comments, comment_id="1") == []
 
 
-# --- the documented rules (decisions D1 and D2 of 2026-12-10) ------------------------------------------------------
+# --- the documented rules (decisions D1 and D2) ------------------------------------------------------
 
 ORDER_RULE = (
     "On a draft, set the label `ci` first, then post the Review 1 comment. If the label comes after the comment, "
@@ -1672,6 +1865,103 @@ def test_the_docs_state_the_order_of_the_label_and_the_review_1_comment(relative
 @pytest.mark.parametrize("relative", FALLBACK_DOCS)
 def test_the_docs_state_the_dispatch_fallback_of_an_older_branch(relative: str) -> None:
     assert normal(FALLBACK_RULE) in _doc(relative)
+
+
+FORK_RULE = (
+    "A pull request from a fork gets no CI from the gate: a dispatch runs only branches of this repository, and the "
+    "fork's head is never pushed to a branch of this repository and dispatched there, because that would run the "
+    "fork's workflow files with this repository's secrets. A person takes the change into a branch of this "
+    "repository by a new commit only after a review confirmed that no change of `.github/`, a workflow or a script "
+    "is taken over unreviewed; that branch's pull request then follows the gate like every other."
+)
+RELEASE_SOURCE_RULE = (
+    "`release source branch` (`platform-release-source.yml`) is a narrow fail-closed exception for the owner to "
+    "confirm: it runs on every pull request into `staging` or `main`, which no ordinary pull request targets, and "
+    "fails a pull request that is not the bot-opened release pull request in its first step, which reads only "
+    "event facts; gated or skipped, the required job would report success and let such a pull request pass into "
+    "STG or production. Removing its runner would need a commit status posted by a schedule sweep instead, which "
+    "this change does not build."
+)
+OLD_BRANCH_RULE = (
+    "A branch created before this rule keeps the old workflow files until it merges `develop`: its pull request "
+    "events still start the old copies of `platform-pr-check`, `platform-static` and `a38 pr event`, which take "
+    "runners, and no canceller runs on its pushes; on a draft without `ci` the required check `check` of "
+    "`platform-pr-check` ends skipped there, which branch protection counts as passed though nothing ran. Remedy: "
+    "merge `develop` into the branch, so its next head follows this rule; before any merge of such a branch, a green "
+    "`check` must have run on its head (the gate's dispatch, or `gh workflow run platform-pr-check.yml --ref "
+    "<branch>`), and a pull request whose required check on its head is only skipped is not merged."
+)
+COMMENT_RULE = (
+    "The gate's job runs only for a trusted Review 1 comment, and the guard's job for trusted A38 review and "
+    "local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`); both are part of the review "
+    "process - they read the comment and the pull request through the API, check out no code of it and build or "
+    "test nothing - and are no CI of the change."
+)
+RULE_DOCS = {
+    FORK_RULE: (
+        "docs/platform/adr/902-no-ci-before-review-1.md",
+        "CONTRIBUTING.md",
+        "docs/a38.md",
+        "docs/a38-guard.md",
+    ),
+    RELEASE_SOURCE_RULE: ("docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"),
+    OLD_BRANCH_RULE: ("docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md", "docs/a38.md"),
+    COMMENT_RULE: (
+        "docs/platform/adr/902-no-ci-before-review-1.md",
+        "CONTRIBUTING.md",
+        "docs/a38.md",
+        "docs/a38-guard.md",
+    ),
+}
+DATE = re.compile(
+    r"\b20\d{2}-\d{2}-\d{2}\b|\b\d{1,2} (?:January|February|March|April|May|June|July|August|September|"
+    r"October|November|December)\b"
+)
+
+
+@pytest.mark.parametrize(
+    ("rule", "relative"),
+    [(rule, relative) for rule, paths in RULE_DOCS.items() for relative in paths],
+    ids=[f"{rule[:12]}-{relative}" for rule, paths in RULE_DOCS.items() for relative in paths],
+)
+def test_the_docs_state_the_fork_release_old_branch_and_comment_rules(rule: str, relative: str) -> None:
+    assert normal(rule) in _doc(relative)
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "docs/platform/adr/902-no-ci-before-review-1.md",
+        "CONTRIBUTING.md",
+        "docs/a38.md",
+        "docs/a38-guard.md",
+        ".github/workflows/ci-after-review-1.yml",
+    ],
+)
+def test_no_document_tells_a_person_to_dispatch_a_fork_head(relative: str) -> None:
+    text = _doc(relative)
+    assert "pushes the reviewed head to a branch" not in text
+    assert "a person who has read it starts" not in text
+
+
+def test_the_new_workflows_and_the_adr_body_carry_no_decision_date() -> None:
+    """Only the status line of an ADR records its date (the repository's rule); no added workflow or ADR text does."""
+    adr = (ROOT / "docs/platform/adr/902-no-ci-before-review-1.md").read_text(encoding="utf-8").splitlines()
+    texts = {"ADR-902 body": "\n".join(line for line in adr if not line.startswith("Status:"))}
+    for path in [WORKFLOWS / GATE_FILE, *sorted(WORKFLOWS.glob(f"{CANCEL_PREFIX}*.yml"))]:
+        texts[path.name] = path.read_text(encoding="utf-8")
+    for name in ("platform-static.yml", "platform-pr-check.yml", "a38-pr-event.yml", "platform-release-source.yml"):
+        texts[name] = "\n".join(
+            line
+            for line in (WORKFLOWS / name).read_text(encoding="utf-8").splitlines()
+            if "ADR-902" in line or "Review 1" in line
+        )
+    assert {name: DATE.findall(text) for name, text in texts.items() if DATE.search(text)} == {}
+
+
+def test_the_release_source_workflow_documents_its_exception() -> None:
+    text = normal((WORKFLOWS / "platform-release-source.yml").read_text(encoding="utf-8").replace("\n# ", " "))
+    assert "narrow fail-closed exception for the owner to confirm" in text
 
 
 def test_adr_889_marks_its_old_order_reversed() -> None:

@@ -70,7 +70,7 @@ PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform", ".agent/ci.json"
 # classification in `.github/a38.json`). When the owner's correction of 9 December made the heavy suites manual-only
 # and let the label `CI` start only the fast checks (ADR-863), the lifecycle stopped letting a run skipped for another
 # label hide an older run of the same workflow (`src/agent_cli/pr_lifecycle.py`, with its tests in
-# `tests/test_pr_lifecycle.py`). When the owner's rule of 10 December allowed no CI before Review 1 (ADR-902), the gate
+# `tests/test_pr_lifecycle.py`). When the owner's rule allowed no CI before Review 1 (ADR-902), the gate
 # that dispatches the light checks after a Review 1 comment and the cancellers of a newer commit came as new workflows
 # (`.github/workflows/ci-*.yml`, under the names the owner gave). These files may change; the rest of the legacy side
 # stays untouched.
