@@ -1187,6 +1187,14 @@ RUN_EDITS: tuple[tuple[str, Any], ...] = (
     ("trap-exit-0", lambda run: "trap 'exit 0' EXIT\n" + run),
     ("line-appended", lambda run: run + "true\n"),
     ("trailing-newline-dropped", lambda run: run.rstrip("\n")),
+    ("nocasematch", lambda run: "shopt -s nocasematch\n" + run),
+    ("lowercased-head", lambda run: run.replace('"$HEAD_REF:$BASE_REF"', '"${HEAD_REF,,}:${BASE_REF,,}"')),
+    ("push-any-ref", lambda run: run.replace('[ "$REF" != "refs/heads/main" ]', "false")),
+    ("fork-head-passes", lambda run: run.replace('[ "$HEAD_REPO" != "$REPO" ] || ', "")),
+    (
+        "unknown-event-passes",
+        lambda run: run.replace('unexpected event ${EVENT}"\n    exit 1', 'unexpected"\n    exit 0'),
+    ),
 )
 """Edits of the first step's `run` text; each must be a breach, since the step is compared whole."""
 RUNS_ON_BREACHES: tuple[tuple[str, Any], ...] = (
@@ -2059,6 +2067,18 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         )
         for label, code, expected in GATE_START_BREACHES
     ],
+    # the first step runs for every event the job runs for, so its case-sensitive compare is never skipped
+    *[
+        (
+            f"S11-first-step-dispatch-only-{name}",
+            name,
+            lambda d, job=job: d["jobs"][job]["steps"][0].update(
+                {"if": "github.event_name == 'workflow_dispatch' && inputs.head != github.sha"}
+            ),
+            "fail-closed head check",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+    ],
     # the runner is pinned exactly
     *[
         (
@@ -2649,6 +2669,27 @@ def test_the_gate_dispatches_a_pull_request_into_develop(tmp_path: Path) -> None
     assert _dispatched(run_gate(tmp_path, comments=[review_comment()])) == sorted(LIGHT_FILES)
 
 
+CASE_RULE = (
+    "GitHub compares expressions and concurrency group names without case. So the light jobs' first step runs for "
+    "every event they run for and compares in bash, with case, before the checkout: a `pull_request` run passes only "
+    "for `develop` -> `staging` or `staging` -> `main` of this repository, a `push` run only for `develop`, `staging` "
+    "or `main`, a dispatch only for the head the gate checked; any other fails. The guard's `head_branch` check "
+    "compares without case as well (its job only reads the pull request). Branch names must therefore not be a case "
+    "variant of `develop`, `staging` or `main` (such as `Develop`), and no two branches may differ only in case (such "
+    "as `fix/A` and `fix/a`): their runs would share concurrency groups and cancel each other."
+)
+"""Backend pass 10: case-insensitive expressions and group names."""
+
+
+@pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
+def test_the_docs_state_the_case_rule(relative: str) -> None:
+    assert normal(CASE_RULE) in _doc(relative)
+
+
+def test_the_guard_docs_note_the_case_insensitive_head_branch() -> None:
+    assert "GitHub compares `head_branch` without case" in _doc("docs/a38-guard.md")
+
+
 BASE_RULE = (
     "The gate dispatches only for a pull request whose base is `develop`; a pull request into any other base gets "
     "the notice that it targets another base and nothing is dispatched, since the close of such a pull request would "
@@ -2927,14 +2968,104 @@ def test_a_person_s_dispatch_needs_a_review_1_comment_by_a_writer(tmp_path: Path
     assert _dispatched(calls) == sorted(LIGHT_FILES)
 
 
+RACE_RUN = "\n".join(
+    [
+        "# GitHub compares expressions without case (a branch `Develop` passes them); bash compares with case",
+        'case "$EVENT" in',
+        "  workflow_dispatch)",
+        '    if [ "$HEAD_INPUT" != "$BRANCH_TIP" ]; then',
+        "      echo \"::error title=ci after review 1::the branch moved after the gate's check (${HEAD_INPUT} -> "
+        '${BRANCH_TIP}); post Review 1 for the new head"',
+        "      exit 1",
+        "    fi",
+        "    ;;",
+        "  pull_request)",
+        '    if [ "$HEAD_REPO" != "$REPO" ] || { [ "$HEAD_REF:$BASE_REF" != "develop:staging" ] && '
+        '[ "$HEAD_REF:$BASE_REF" != "staging:main" ]; }; then',
+        '      echo "::error title=ci after review 1::${HEAD_REPO}:${HEAD_REF} -> ${BASE_REF} is no release pull '
+        'request (names compare with case)"',
+        "      exit 1",
+        "    fi",
+        "    ;;",
+        "  push)",
+        '    if [ "$REF" != "refs/heads/develop" ] && [ "$REF" != "refs/heads/staging" ] && '
+        '[ "$REF" != "refs/heads/main" ]; then',
+        '      echo "::error title=ci after review 1::${REF} is no long-lived branch (names compare with case)"',
+        "      exit 1",
+        "    fi",
+        "    ;;",
+        "  *)",
+        '    echo "::error title=ci after review 1::unexpected event ${EVENT}"',
+        "    exit 1",
+        "    ;;",
+        "esac",
+        "",
+    ]
+)
 RACE_STEP = {
-    "name": "The head is still the one the gate checked",
-    "if": "github.event_name == 'workflow_dispatch' && inputs.head != github.sha",
-    "env": {"HEAD_INPUT": "${{ inputs.head }}", "BRANCH_TIP": "${{ github.sha }}"},
-    "run": "echo \"::error title=ci after review 1::the branch moved after the gate's check (${HEAD_INPUT} -> "
-    '${BRANCH_TIP}); post Review 1 for the new head"\nexit 1\n',
+    "name": "The event, branch and head are the ones this job may run for",
+    "if": "github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || "
+    "github.event_name == 'push'",
+    "env": {
+        "EVENT": "${{ github.event_name }}",
+        "HEAD_INPUT": "${{ inputs.head }}",
+        "BRANCH_TIP": "${{ github.sha }}",
+        "REF": "${{ github.ref }}",
+        "HEAD_REF": "${{ github.head_ref }}",
+        "BASE_REF": "${{ github.base_ref }}",
+        "HEAD_REPO": "${{ github.event.pull_request.head.repo.full_name }}",
+        "REPO": "${{ github.repository }}",
+    },
+    "run": RACE_RUN,
 }
-"""D3: the first step of every light job, before the checkout - a dispatch whose head moved fails closed."""
+"""D3: the first step of every light job, before the checkout. GitHub compares expressions without case, so the job
+condition lets a branch `Develop` through; this step compares in bash, with case: a dispatch whose head moved, a
+`pull_request` that is not develop -> staging or staging -> main of this repository and a push of a branch other than
+develop, staging and main fail closed."""
+
+
+def _pr(head: str, base: str, *, head_repo: str = "o/r") -> dict[str, str]:
+    """The step's environment of a `pull_request` run of `o/r`."""
+    return {"EVENT": "pull_request", "HEAD_REF": head, "BASE_REF": base, "HEAD_REPO": head_repo, "REPO": "o/r"}
+
+
+def _race(env: dict[str, str]) -> int:
+    """Exit code of the first step's script under bash with `env` (the step's variables; unset ones are empty)."""
+    names = RACE_STEP["env"]
+    assert isinstance(names, dict)
+    full = dict.fromkeys(names, "") | env | {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+    return subprocess.run(["bash", "-c", RACE_RUN], env=full, capture_output=True, check=False).returncode
+
+
+@pytest.mark.parametrize(
+    ("env", "passes"),
+    [
+        ({"EVENT": "workflow_dispatch", "HEAD_INPUT": "a" * 40, "BRANCH_TIP": "a" * 40}, True),
+        ({"EVENT": "workflow_dispatch", "HEAD_INPUT": "a" * 40, "BRANCH_TIP": "b" * 40}, False),
+        ({"EVENT": "workflow_dispatch", "HEAD_INPUT": "", "BRANCH_TIP": "b" * 40}, False),
+        ({"EVENT": "push", "REF": "refs/heads/develop"}, True),
+        ({"EVENT": "push", "REF": "refs/heads/staging"}, True),
+        ({"EVENT": "push", "REF": "refs/heads/main"}, True),
+        ({"EVENT": "push", "REF": "refs/heads/Develop"}, False),
+        ({"EVENT": "push", "REF": "refs/heads/MAIN"}, False),
+        ({"EVENT": "push", "REF": "refs/heads/feature"}, False),
+        (_pr("develop", "staging"), True),
+        (_pr("staging", "main"), True),
+        (_pr("Develop", "staging"), False),
+        (_pr("Staging", "main"), False),
+        (_pr("develop", "Staging"), False),
+        (_pr("develop", "main"), False),
+        (_pr("feature", "develop"), False),
+        (_pr("develop", "staging", head_repo="f/r"), False),
+        (_pr("develop", "staging", head_repo="O/R"), False),
+        ({"EVENT": "schedule"}, False),
+        ({"EVENT": ""}, False),
+    ],
+)
+def test_the_first_step_compares_event_branch_and_head_with_case(env: dict[str, str], passes: bool) -> None:
+    assert (_race(env) == 0) is passes
+
+
 STATUS_FUNCTION = re.compile(r"\b(?:success|failure|always|cancelled)\s*\(", re.IGNORECASE)
 """A status function in any case (GitHub's function names are case-insensitive)."""
 _TOKEN = re.compile(
