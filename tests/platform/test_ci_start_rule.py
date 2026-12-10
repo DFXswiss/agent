@@ -1280,6 +1280,14 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             ("embedded-template-only", "'${{ success() }}'"),
             ("embedded-template-in-comparison", "github.ref != '${{ always() }}'"),
             ("embedded-template-in-text", "'x${{ failure() }}y'"),
+            # text around the template: GitHub makes it format(...) with success(), truthy, without success() &&
+            ("template-trailing-space", "${{ success() }} "),
+            ("template-leading-space", " ${{ success() }}"),
+            ("template-block-scalar-newline", "${{ success() }}\n"),
+            ("template-conjunction-trailing-newline", "${{ success() && github.ref != '' }}\n"),
+            ("unbalanced-open", "success() && (github.ref != ''"),
+            ("unbalanced-close-no-status", "github.ref != '')"),
+            ("unbalanced-in-template-no-status", "${{ (github.ref == 'a' }}"),
         )
     ],
     *[
@@ -2275,11 +2283,29 @@ def _tokens(text: str) -> list[tuple[str, str]]:
 
 
 def _unwrapped(text: Any) -> str:
-    """A step's `if:` without one `${{ }}` that wraps the whole value."""
-    raw = str(text).strip()
+    """A step's `if:` without one `${{ }}` that wraps the whole value exactly - nothing is trimmed first: a space or a
+    newline (a `|` block scalar) before or after the template makes GitHub read the value as `format(...)` text, so
+    such a value keeps its `${{` and is refused."""
+    raw = str(text)
     if raw.startswith("${{") and raw.endswith("}}"):
         raw = raw[3:-2]
     return raw
+
+
+_STRING = re.compile(r"'(?:[^']|'')*'")
+
+
+def _balanced(raw: str) -> bool:
+    """Whether the parentheses outside string literals are balanced (an unterminated string counts as unbalanced)."""
+    text = _STRING.sub("''", raw)
+    if "'" in text.replace("''", ""):
+        return False
+    depth = 0
+    for char in text:
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        if depth < 0:
+            return False
+    return depth == 0
 
 
 def _status_call(tokens: list[tuple[str, str]], index: int, name: str) -> bool:
@@ -2317,12 +2343,13 @@ def runs_after_failure(condition: Any) -> bool:
     status function only two forms are allowed: exactly `success()`, or a top-level conjunction that starts with
     `success() &&` (no `||` outside parentheses; `success() && (...)` included). Not `cancelled()`: it is true when
     the run is cancelled after the first step failed, and the step would run.
-    Everything else - and a condition the checker cannot read - is refused. A condition that, after one `${{ }}`
-    around the whole value is removed, still contains `${{` or `}}` anywhere - also inside a string - is refused
-    first: GitHub splits such a template into `format(...)` with the embedded expression (`'${{ always() }}'`) and
-    drops the implicit `success() &&`."""
+    Everything else - and a condition the checker cannot read - is refused. Nothing is trimmed: a condition that, after
+    removing one `${{ }}` that is exactly the whole value (nothing before or after it, not even a space or a
+    newline), still contains `${{` or `}}` anywhere - also inside a string - is refused first: GitHub splits such a
+    template into `format(...)` with the embedded expression (`'${{ always() }}'`, `${{ success() }} `) and drops the
+    implicit `success() &&`. A condition with unbalanced parentheses is refused as well."""
     raw = _unwrapped(condition)
-    if "${{" in raw or "}}" in raw:
+    if "${{" in raw or "}}" in raw or not _balanced(raw):
         return True
     if not STATUS_FUNCTION.search(raw):
         return False
@@ -2401,6 +2428,20 @@ its failure into a pass or a skip."""
         ("${{ success() && '${{ always() }}' }}", True),
         ("github.ref != '}}'", True),
         ("${{ github.ref }} == 'x'", True),
+        # nothing is trimmed: text before or after the template (a space, a block scalar's newline) makes it
+        # format(...) with the status function, truthy and without the implicit success() && - refused
+        ("${{ success() }} ", True),
+        (" ${{ success() }}", True),
+        ("${{ success() }}\n", True),
+        ("\t${{ success() && github.ref != '' }}", True),
+        ("${{ github.ref == 'x' }}\n", True),
+        # unbalanced parentheses or an unterminated string: refused, with or without a status function
+        ("(github.ref != ''", True),
+        ("github.ref != '')", True),
+        ("${{ (github.ref == 'a' }}", True),
+        ("github.ref != 'x", True),
+        ("success() && github.ref != ')'", False),  # a parenthesis inside a string counts for nothing
+        ("github.ref != 'it''s ('", False),
         # allowed: no status function (implicit success() &&), exactly success(), or a top-level conjunction
         # starting with success() && - never cancelled(), which is true when the run is cancelled after the failure
         ("github.event_name == 'push'", False),
@@ -2426,10 +2467,11 @@ LATER_RULE = (
     "jobs carry no `continue-on-error`, the light workflows and jobs carry no `defaults` (no default `shell` or "
     "`working-directory`) and exactly the pinned `env`, and the `if:` of a later step either names no status "
     "function (GitHub's implicit `success() &&` then holds) or is exactly `success()` or a top-level conjunction "
-    "starting with `success() &&` (function names compared without case, one `${{ }}` around the whole value "
-    "unwrapped); a condition that then still contains `${{` or `}}` anywhere, also inside a string, is refused, "
-    "since GitHub splits such a template into `format(...)` and drops the implicit `success() &&`, and so is every "
-    "other condition, whatever the event."
+    "starting with `success() &&` (function names compared without case, one `${{ }}` unwrapped only when it is "
+    "exactly the whole value, nothing trimmed); a condition that then still contains `${{` or `}}` anywhere, also "
+    "inside a string or because a space or a block scalar's newline stands before or after the template, is "
+    "refused, since GitHub splits such a template into `format(...)` and drops the implicit `success() &&`, a "
+    "condition with unbalanced parentheses is refused, and so is every other condition, whatever the event."
 )
 
 
