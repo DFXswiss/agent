@@ -54,6 +54,7 @@ from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
+from agent_hub.models import occasions
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
@@ -116,6 +117,15 @@ def _path(text: str, *, write: bool = False) -> UUID:
 async def _after(context: HubContext, change: records.Change, owner: UUID, account: list[Notification]) -> None:
     notices.hint_devices(change.devices, owner)
     await publish_rows_async(context, account)
+
+
+async def _decide_again(context: HubContext, owner: UUID, record_id: UUID) -> None:
+    """A further subscription was stored or removed: the hub decides the model access again for the sessions on it,
+    of its owner and those that wait where it is released (ADR-818 section 6; `agent_hub.models.occasions.credential`).
+    The record carries the sealed use, so this is also the occasion of a release that changed (ADR-788 section 4).
+    Called after the commit of the record's write, in a transaction of its own: the write holds the lock of the audit
+    chain, and a decision locks task rows first (`occasions.credential_stored`)."""
+    await asyncio.to_thread(occasions.credential_stored, context, owner, KIND, context.clock(), record=record_id)
 
 
 def _primary(connection: Any, record_id: UUID) -> bool:
@@ -241,10 +251,12 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
         )
         if body.use is not None:
             store.set_use(connection, record_id, user, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
-        return change, account_change(connection, user, "credential_changed", now, target=KIND)
+        account = account_change(connection, user, "credential_changed", now, target=KIND)
+        return change, account
 
     change, account = await _in_transaction(context, work)
     await _after(context, change, user, account)
+    await _decide_again(context, user, record_id)
     return {"version": change.version}
 
 
@@ -258,10 +270,12 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
         change = records.delete_identity(
             connection, identity, actor=actor, now=now, root_key=context.config.platform_root_key
         )
-        return change, account_change(connection, user, "credential_changed", now, target=KIND)
+        account = account_change(connection, user, "credential_changed", now, target=KIND)
+        return change, account
 
     change, account = await _in_transaction(context, work)
     await _after(context, change, user, account)
+    await _decide_again(context, user, record_id)
     return {}
 
 
@@ -326,7 +340,7 @@ async def put_device_subscription(
         if not allowed or not is_eligible(connection, device, owner_id):
             raise HubError("forbidden")
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
-        return records.put_identity(
+        change = records.put_identity(
             connection,
             owner=records.Owner(owner_id, records.USER),
             record_id=record_id,
@@ -337,7 +351,9 @@ async def put_device_subscription(
             root_key=context.config.platform_root_key,
             kind=KIND,
         )
+        return change
 
     change = await _in_transaction(context, work)
-    notices.hint_devices(change.devices, owner_id)
+    await _after(context, change, owner_id, [])
+    await _decide_again(context, owner_id, record_id)
     return {"version": change.version}

@@ -76,6 +76,7 @@ from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
+from agent_hub.models import occasions
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.append import AGENT_APPENDER
 from agent_hub.orgs.routes import parse_id, user_id
@@ -208,12 +209,16 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             accounts.uploaded(connection, user, body.account_ref, now)
         # E-05 (ADR-079): tasks that failed for want of model access continue by themselves
         model_retry.after_credential(connection, user, found_kind, now, effects)
-        return change, account_change(connection, user, "credential_changed", now, target=found_kind)
+        account = account_change(connection, user, "credential_changed", now, target=found_kind)
+        return change, account
 
     change, account = await _in_transaction(context, work)
     notices.hint_devices(change.devices, user)
     await publish_rows_async(context, account)
     effects.flush()
+    # ADR-818 section 6: the hub decides the access of the owner's live sessions again - after the commit of the
+    # record, in a transaction that locks the task rows before any audit row (`occasions.credential_stored`)
+    await asyncio.to_thread(occasions.credential_stored, context, user, found_kind, now)
     return {"version": change.version}
 
 
@@ -226,11 +231,15 @@ async def delete_credential(context: Context, principal: CurrentPrincipal, kind:
         change = records.delete_record(
             connection, owner=owner, kind=found_kind, now=now, root_key=context.config.platform_root_key
         )
-        return change, account_change(connection, user, "credential_changed", now, target=found_kind)
+        account = account_change(connection, user, "credential_changed", now, target=found_kind)
+        return change, account
 
     change, account = await _in_transaction(context, work)
     notices.hint_devices(change.devices, user)
     await publish_rows_async(context, account)
+    # ADR-818 section 6: sessions on the removed access get the hub's next order (ADR-081 section 4 point 9), after
+    # the commit of the removal (`occasions.credential_stored`)
+    await asyncio.to_thread(occasions.credential_stored, context, user, found_kind, now, removed=True)
     return {}
 
 
@@ -327,6 +336,9 @@ async def put_device_credential(
     change = await _in_transaction(context, work)
     notices.hint_devices(change.devices, owner_id)
     effects.flush()
+    # and the same occasion to decide the access of the owner's live sessions again (ADR-818 section 6), after the
+    # commit of the record (`occasions.credential_stored`)
+    await asyncio.to_thread(occasions.credential_stored, context, owner_id, kind, now)
     return {"version": change.version}
 
 

@@ -15,8 +15,9 @@ older hub (it waits for `model_fallback.api` in the device state).
    tables only), then restart. From now on the device state carries `model_fallback: {api: 1}`, every user's settings
    carry `fallback` (own subscription → DFX access off, operator subscriptions → DFX access over OpenRouter on), and
    `GET /v1/orgs/{org}/quotas` answers.
-2. **Runners** of this release on every **platform device** first (they confirm exhaustion, move and pause sessions,
-   poll the operator's subscriptions and send `operator_quota`), then on the organization devices (they accept a DFX
+2. **Runners** of this release on every **platform device** first (they poll the operator's subscriptions and send
+   `operator_quota`; since ADR-818 the hub decides exhaustion, moves and pauses and the runner carries its access
+   orders out, so a hub with `subscriptions.api >= 6` is released before its runners), then on the organization devices (they accept a DFX
    key and pause their `platform` sessions when the credit is used up). The runner migrations `0023_model_fallback`
    and `0024_dfx_key` run at start.
 3. **Web client**: comes with the hub; nothing to do.
@@ -80,12 +81,24 @@ then answer `402` and their sessions wait for model access.
   "not readable" with the last observed limit, and whether DFX access is available. In the web the own subscription's
   windows are on the page "My subscriptions" (`/subscriptions`); its last observed limit, the operator's and DFX
   access are in the section "Model access and quotas" of the page "Model access" (`/subscriptions/access`, ADR-642).
-- A used-up operator subscription: running sessions move to the next file within one reconcile (about 5 s); with every
-  file used up and `operator_to_platform` on, they continue on DFX access; the task view shows "Model switched".
+- A used-up operator subscription: the hub orders the session onto the organization's subscription with the most
+  free quota, and its runner provisions it within one reconcile (about 5 s) after the order; with every
+  subscription used up and `operator_to_platform` on, the hub orders DFX access; the task view shows "Model switched".
 - A used-up own subscription without the setting: the situation view shows "Your subscription is used up until
   14:05 – continue with DFX access?" (or "Waiting for model quota – continues at 14:05" without DFX access); the task
   continues by itself at that time.
 - DFX access on own hardware: the organization's consumption grows with token charges of the organization device
   (`agent-hub billing show --org <org_id>`); the provider's key list shows one `dfx-…` key per organization device,
   each with a limit a few dollars above its spend.
-- A runner restart keeps used-up and blocked subscriptions (`runner.access_limit`); nothing has to be re-learned.
+- The hub keeps used-up, blocked and deferred accesses (`hub.access_limit`, ADR-818 §6), so a runner restart loses
+  nothing and a second device knows them as well. The runner's table `runner.access_limit` is neither read nor
+  written any more; its rows stay until the runner's tables are stripped (ADR-538 §6).
+- Why a session runs on its subscription: the hub decided it (ADR-818). Every decision is a row of
+  `hub.access_decision` with all candidates and the hub's log line `access.chosen`; no runner log names a choice.
+  People read it on the session: one line on the session's page of the web client ("Runs on <name> – 72.5% free,
+  the most of the subscriptions it may use.", with a link to "My subscriptions") and `subscriptions.decision` of
+  `agent-platform session show --session <id>`, both from `GET /v1/sessions/{session}` (ADR-818 §8 and §14 step 6).
+- A session that fails with `access_order_missing`: its runner got no access order for it - the hub is older than
+  the runner (`subscriptions.api` below 6) or sent the session without `access`. A runner never chooses an access
+  itself (ADR-818 §7): release the hub first, then start the session again. Sessions that already ran keep what
+  they hold.

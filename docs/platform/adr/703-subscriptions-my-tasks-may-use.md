@@ -4,7 +4,9 @@ Status: Accepted (2026-12-03); amended by [ADR-754](754-the-owner-of-an-organiza
 (2026-12-07): the summary, §1, §2, §4, §5, the consequences and the alternatives for organization shares - one shared with an organization names its owner and the
 shared subscriptions are grouped by organization; the operator's pool stays without owner; amended by
 [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) (2026-12-08): §1 - the scope rule is also the rule
-of the placement; amended by
+of the placement; amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73):
+§1 - the hub, not the runner, chooses among the subscriptions of the scope and applies the order of the model access
+setting; amended by
 [ADR-796](796-calm-pages.md) (2026-12-08): §2 - on "My subscriptions" the ID of a shared subscription is no second
 line any more but handed out by a copy control beside its name; amended by
 [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10): §2 - "nothing of other people" no
@@ -62,7 +64,10 @@ The user decided (2026-12-03):
    then refuses. Nothing is listed that no session of
    the caller could use: no primary record of another person, no record "measure only", no use of another
    organization. The user's model access setting (`own` first, fallbacks) is not part of the scope: it decides the
-   order, not what may be used.
+   order, not what may be used. (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2 to §5,
+   2026-12-08: the hub applies that order and chooses, among the subscriptions of the scope, the one with the most
+   free quota; the runner's check stays what the sentences above say - whether one session may use one opened
+   record, by the sealed use - and no longer includes a choice.)
    The answer lists them, the newest changes first (amended by
    [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §2 l, 2026-12-08: every one, no longer at most
    100 with `shared_truncated` - what a session may be placed on is shown), and so do `subscriptions list` and the

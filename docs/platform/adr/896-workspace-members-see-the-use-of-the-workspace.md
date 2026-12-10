@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-10)
 
-- [KONZEPT](../KONZEPT.md): [E-73](../KONZEPT.md#e-73), [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-61](../KONZEPT.md#e-61)
+- [KONZEPT](../KONZEPT.md): [E-74](../KONZEPT.md#e-74), [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no
 - Summary: A subscription of another owner that the caller's sessions may use through one of the caller's organizations (ADR-703, the rule of ADR-788) is a subscription of the caller's workspace: the caller sees its whole use by the sessions of those organizations - the total, every person with their figures and sessions, named as the organization's member list names them - on "Who used how much" and in `subscriptions usage`, and the bar chart "Token use per hour" counts the use of everybody on every subscription the page lists, one series per category and provider; a subscription outside the caller's workspaces keeps the rule of ADR-103 §3
 

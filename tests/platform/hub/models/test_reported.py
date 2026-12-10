@@ -1,0 +1,303 @@
+"""U-HUB-models (KONZEPT E-73, ADR-818 section 6): a fact a runner reports about a model access - an observation, a
+refusal of its order, a reading of a subscription or of the token files - makes the hub decide again for the sessions
+concerned, but never inside the outbox push that reports it. The push holds the lock of the audit chain (its events
+are stored first, an earlier item wrote an audit row), a decision made again locks the task rows of other sessions,
+and every other writer of a session takes the task row first: the handler keeps the fact and leaves the decision to
+`agent_hub.models.occasions.reported`, which the route runs after the commit in a transaction of its own. Through the
+real route `POST /v1/device/outbox` and a real PostgreSQL; the locks are read from `pg_locks`."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.crypto.encoding import format_time
+from agent_hub.models import access, limits, occasions
+from agent_hub.models import outbox as handlers
+from agent_hub.models.access import FILE, SHARED, Order
+from agent_hub.scheduler import settings
+from agent_hub.sessions import taskstate
+from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.events.support import Json
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_access import LATER, _current, _decide, _file, _further, _log, _session
+from tests.platform.hub.models.test_choice import _record
+from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
+from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.outbox.support import item
+from tests.platform.hub.usage.support import window
+
+HELD = (
+    "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND granted"
+    " AND pid = pg_catalog.pg_backend_pid() AND objid = %s::bigint::oid),"
+    " (SELECT virtualtransaction FROM pg_catalog.pg_locks WHERE locktype = 'virtualxid'"
+    " AND pid = pg_catalog.pg_backend_pid())"
+)
+"""Whether the transaction of a connection holds the lock of the audit chain, and which transaction it is."""
+
+
+@dataclass
+class Watch:
+    """What the locks looked like on the way of a reported fact."""
+
+    pushed: list[bool] = field(default_factory=list)
+    """For each handler that left a decision: its push held the lock of the audit chain then."""
+    locked: list[tuple[str, bool]] = field(default_factory=list)
+    """Each task row a decision locked for the first time in its transaction, and whether that transaction held the
+    lock of the audit chain already."""
+    known: set[tuple[str, str]] = field(default_factory=set)
+
+    def late(self) -> list[str]:
+        """The task rows locked after the lock of the audit chain."""
+        return [task for task, audit in self.locked if audit]
+
+
+@pytest.fixture(autouse=True)
+def unbound() -> Iterator[None]:
+    """No test binds the configuration: the decision after a push binds what it needs itself."""
+    settings.unbind()
+    yield
+    settings.unbind()
+
+
+@pytest.fixture
+def watch(monkeypatch: pytest.MonkeyPatch) -> Watch:
+    seen = Watch()
+    leave, lock = handlers._again, taskstate.lock_task
+
+    def again(pushed: Any, trigger: str, sessions: Sequence[UUID]) -> None:
+        row = pushed.connection.execute(HELD, (AUDIT_LOCK,)).fetchone()
+        seen.pushed.append(bool(row[0]))
+        leave(pushed, trigger, sessions)
+
+    def lock_task(connection: Any, task_id: Any) -> Any:
+        audit, transaction = connection.execute(HELD, (AUDIT_LOCK,)).fetchone()
+        # a row this transaction holds already is locked again for its content only: nobody can be waited for
+        if (transaction, str(task_id)) not in seen.known:
+            seen.known.add((transaction, str(task_id)))
+            seen.locked.append((str(task_id), bool(audit)))
+        return lock(connection, task_id)
+
+    monkeypatch.setattr(handlers, "_again", again)
+    monkeypatch.setattr(access, "lock_task", lock_task)
+    return seen
+
+
+def _now(keys: Keys) -> datetime:
+    found: datetime = keys.hub.clock()
+    return found
+
+
+def _placed(keys: Keys, device: Actor | None = None) -> tuple[str, Order]:
+    """A session on `device` whose order a runner carries out, decided now."""
+    session = _session(keys, device)
+    order = _decide(keys, session, _now(keys), applied=True)
+    assert order is not None
+    return session, order
+
+
+def _task(keys: Keys, session: str) -> str:
+    return str(keys.rows("SELECT task_id FROM hub.session WHERE id = %s", session)[0][0])
+
+
+def _report(keys: Keys, sender: Actor, *facts: tuple[str, Json]) -> list[tuple[str, str | None]]:
+    """One push of `sender`: an audit row first - the push holds the lock of the audit chain from then on, as it
+    does after its events - and then the facts, in order; `(status, error)` of each fact."""
+    meter = keys.bill.meter
+    alert = meter.outbox.audit(
+        meter.next_seq(sender), "runner.alert", {"alert": "vm_budget_exceeded", "value": 2}, target_kind="device"
+    )
+    items = [item(meter.next_seq(sender), kind, body) for kind, body in facts]
+    response = meter.outbox.push(alert, *items, device=sender)
+    assert response.status_code == 200, response.text
+    first, *results = response.json()["results"]
+    assert first["status"] == "ok"
+    return [(result["status"], result.get("error")) for result in results]
+
+
+def _observation(keys: Keys, session: str, status: str) -> tuple[str, Json]:
+    keys.hub.clock.advance(61)  # past the grace after the order
+    return "access_observation", {"session_id": session, "seq": 1, "status": status, "at": format_time(_now(keys))}
+
+
+def _reconciled(published: MemoryPublisher) -> list[str]:
+    """The devices that got the hint `reconcile`, in order."""
+    return [str(entry.audience.id) for entry in published.items() if entry.frame == "reconcile"]
+
+
+def test_an_observation_and_a_refusal_decide_after_the_push_committed(
+    keys: Keys, watch: Watch, published: MemoryPublisher
+) -> None:
+    writer = keys.bill.scene.writer.id
+    first, second, third = _further(keys, writer, 20), _further(keys, writer, 25), _further(keys, writer, 30)
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, first)
+    published.clear()
+    # the provider refused the subscription the session runs on: it is blocked in the push, the session moves after it
+    assert _report(keys, keys.device, _observation(keys, session, "403")) == [("ok", None)]
+    assert _current(keys, session)[:4] == (2, "subscription", SHARED, second)
+    assert _log(keys, session)[-1][1] == "observation"
+    assert watch.pushed == [True]  # the handler ran while its push held the lock of the audit chain
+    assert watch.locked == [(_task(keys, session), False)]  # and the task row was locked in a transaction without it
+    assert _reconciled(published) == [keys.device.id]
+    # the runner's own check refuses the new order: kept in the push, decided again after it
+    refusal = ("access_refused", {"session_id": session, "seq": 2, "reason": "sealed_use"})
+    assert _report(keys, keys.device, refusal) == [("ok", None)]
+    assert _current(keys, session)[:4] == (3, "subscription", SHARED, third)
+    assert _log(keys, session)[-1][1] == "refusal"
+    assert watch.pushed == [True, True]
+    assert watch.late() == []
+    assert _reconciled(published) == [keys.device.id] * 2
+    # an order the hub never made is refused as before, and leaves nothing to decide
+    unknown = ("access_refused", {"session_id": session, "seq": 9, "reason": "sealed_use"})
+    assert _report(keys, keys.device, unknown) == [("rejected", "not_found")]
+    assert len(watch.pushed) == 2
+    assert len(_log(keys, session)) == 3
+
+
+def test_two_facts_of_one_push_lock_no_task_after_the_audit_chain(keys: Keys, watch: Watch) -> None:
+    """Two sessions of two tasks on one subscription and two facts in the same push: inside the push the decisions
+    of the first fact would take the lock of the audit chain before the second fact locks a task row. After the
+    commit each fact has a transaction of its own, which locks its task rows first."""
+    writer = keys.bill.scene.writer.id
+    first, second = _further(keys, writer, 20), _further(keys, writer, 25)
+    one, _order = _placed(keys)
+    other, _order = _placed(keys)
+    assert (_current(keys, one)[3], _current(keys, other)[3]) == (first, first)
+    refusal = ("access_refused", {"session_id": other, "seq": 1, "reason": "sealed_use"})
+    assert _report(keys, keys.device, _observation(keys, one, "403"), refusal) == [("ok", None)] * 2
+    # both leave the blocked subscription with the observation; the refusal finds the new order and keeps it
+    assert (_current(keys, one)[:4], _current(keys, other)[:4]) == ((2, "subscription", SHARED, second),) * 2
+    assert [row[1] for row in _log(keys, other)] == ["start", "observation"]
+    assert watch.pushed == [True, True]
+    # the observation locked both task rows, the refusal the row of its session again - each time before the lock
+    # of the audit chain
+    tasks = sorted([_task(keys, one), _task(keys, other)])
+    assert sorted(watch.locked[:2]) == [(tasks[0], False), (tasks[1], False)]
+    assert watch.locked[2:] == [(_task(keys, other), False)]
+
+
+def test_a_reading_decides_after_the_push_committed(keys: Keys, watch: Watch) -> None:
+    meter, writer = keys.bill.meter, keys.bill.scene.writer.id
+    meter.desk.online(meter.low)
+    first, second = _further(keys, writer, 20, fetched=_now(keys)), _further(keys, writer, 25, fetched=_now(keys))
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, first)
+    keys.hub.clock.advance(1)
+    body = meter.quota_body(writer, window("five_hour", 100, format_time(LATER)), fetched=format_time(_now(keys)))
+    assert _report(keys, meter.low, ("quota", {**body, "subscription_id": first})) == [("ok", None)]
+    assert _current(keys, session)[:4] == (2, "subscription", SHARED, second)
+    assert _log(keys, session)[-1][1] == "reading"
+    assert (watch.pushed, watch.late()) == ([True], [])
+    # a reading that concerns no session leaves nothing for after the push
+    body = meter.quota_body(writer, window("five_hour", 30, format_time(LATER)), fetched=format_time(_now(keys)))
+    assert _report(keys, meter.low, ("quota", {**body, "subscription_id": first})) == [("ok", None)]
+    assert len(_log(keys, session)) == 2
+    assert len(watch.locked) == 1
+
+
+def test_a_snapshot_of_the_token_files_decides_after_the_push_committed(keys: Keys, watch: Watch) -> None:
+    device = keys.bill.platform(keys.device)
+    _grant_operator_subscriptions(keys)
+
+    def snapshot(*entries: Json) -> tuple[str, Json]:
+        keys.hub.clock.advance(1)
+        return "operator_quota", {"at": format_time(_now(keys)), "subscriptions": list(entries)}
+
+    taken = format_time(_now(keys))
+    files = snapshot(_file("max-01", 10, fetched_at=taken), _file("max-02", 40, fetched_at=taken))
+    assert _report(keys, device, files) == [("ok", None)]
+    session, order = _placed(keys, device)
+    assert order == Order("subscription", FILE, "operator:max-01")
+    assert watch.locked == []
+    keys.hub.clock.advance(1)
+    taken = format_time(_now(keys))
+    full = snapshot(_file("max-01", 100, fetched_at=taken), _file("max-02", 40, fetched_at=taken))
+    assert _report(keys, device, full) == [("ok", None)]
+    assert _current(keys, session)[:4] == (2, "subscription", FILE, "operator:max-02")
+    assert watch.pushed[-1] is True
+    assert watch.locked == [(_task(keys, session), False)]
+
+
+def test_a_decision_that_fails_after_the_push_keeps_the_fact_and_the_other_decisions(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The push is committed before the hub decides again: a decision that fails never turns the stored fact into an
+    error of the push, and the decisions of the other items are still made."""
+    writer = keys.bill.scene.writer.id
+    first, second = _further(keys, writer, 20), _further(keys, writer, 25)
+    one, _order = _placed(keys)
+    other, _order = _placed(keys)
+    assert (_current(keys, one)[3], _current(keys, other)[3]) == (first, first)
+    real, fails = occasions.reported, ["the hub's own state"]
+
+    def reported(context: Any, sessions: Sequence[UUID], now: datetime, *, trigger: str) -> list[UUID]:
+        if fails:
+            raise RuntimeError(fails.pop())
+        return real(context, sessions, now, trigger=trigger)
+
+    monkeypatch.setattr(occasions, "reported", reported)
+    refusal = ("access_refused", {"session_id": other, "seq": 1, "reason": "sealed_use"})
+    with caplog.at_level(logging.ERROR, logger="agent_hub.outbox"):
+        assert _report(keys, keys.device, _observation(keys, one, "403"), refusal) == [("ok", None)] * 2
+    assert [record.getMessage() for record in caplog.records] == ["a write after an outbox push failed"]
+    # the block is kept; the decision of the observation failed, so the first session has its order still, and the
+    # decision of the refusal was made: the other session moved
+    with keys.hub.pool.connection() as connection:
+        held = limits.of(connection, first, _now(keys))
+    assert held is not None
+    assert held.kind == limits.BLOCKED
+    assert _current(keys, one)[:4] == (1, "subscription", SHARED, first)
+    assert _current(keys, other)[:4] == (2, "subscription", SHARED, second)
+    assert _log(keys, other)[-1][1] == "refusal"
+    # the next fact about the access decides again for the session that was left
+    keys.hub.clock.advance(1)
+    meter = keys.bill.meter
+    meter.desk.online(meter.low)
+    body = meter.quota_body(writer, window("five_hour", 100, format_time(LATER)), fetched=format_time(_now(keys)))
+    assert _report(keys, meter.low, ("quota", {**body, "subscription_id": first})) == [("ok", None)]
+    assert _current(keys, one)[:4] == (2, "subscription", SHARED, second)
+    assert _log(keys, one)[-1][1] == "reading"
+
+
+def test_the_periodic_job_decides_for_a_refused_own_subscription_whose_decision_failed(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, published: MemoryPublisher
+) -> None:
+    """A session on its owner's own subscription is on no access another fact or the review of the organization's
+    subscriptions would decide for. When the decision after the push of its refusal fails, the periodic job makes it
+    in its next pass: the refusal was kept as a limit made after the session's order."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, "claude_subscription")
+    session, order = _placed(keys)
+    assert order == Order("subscription", "own")
+    keys.hub.clock.advance(1)
+
+    def reported(context: Any, sessions: Sequence[UUID], now: datetime, *, trigger: str) -> list[UUID]:
+        raise RuntimeError("the hub's own state")
+
+    refusal = ("access_refused", {"session_id": session, "seq": 1, "reason": "unreadable"})
+    with monkeypatch.context() as patch, caplog.at_level(logging.ERROR, logger="agent_hub.outbox"):
+        patch.setattr(occasions, "reported", reported)
+        assert _report(keys, keys.device, refusal) == [("ok", None)]
+    assert [record.getMessage() for record in caplog.records] == ["a write after an outbox push failed"]
+    # the refusal is kept, the session has the refused order still
+    with keys.hub.pool.connection() as connection:
+        assert limits.refused(connection, limits.own_key(writer), UUID(keys.device.id), _now(keys)) is not None
+    assert _current(keys, session)[:3] == (1, "subscription", "own")
+    published.clear()
+    # the next pass of the job decides again: the session leaves the refused access, and its device is told
+    assert occasions.review(keys.hub) == 1
+    assert _current(keys, session)[:2] == (2, None)
+    assert _log(keys, session)[-1][1] == "timer"
+    assert _reconciled(published) == [keys.device.id]
+    # a session without an access is looked at in every pass; its order stays while the refusal holds
+    assert occasions.review(keys.hub) == 1
+    assert _current(keys, session)[:2] == (2, None)
+    assert _reconciled(published) == [keys.device.id]

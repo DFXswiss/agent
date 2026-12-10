@@ -1,6 +1,10 @@
 # ADR-775: Sessions read production logs through the hub - one hub login, released per workgroup, pass-through, Anthropic only
 
-Status: Proposed (2026-12-07)
+Status: Proposed (2026-12-07); amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md)
+(2026-12-10, rule E-73): §3 - the hub decides the model access of every session, so the rule "after a read the logs
+stay with Anthropic" lives in the hub's decision (`agent_hub.models.access`: `walk` with `logs`, `LOGS_READ`) and in
+the runner's own check of an ordered start or resume outside Anthropic (`agent_runner.model.ordered.outside`, which
+refuses the order with `access_refused` `logs_read` and makes the claim); the runner's walk named below is gone
 
 - [KONZEPT](../KONZEPT.md): [§5 Punkt 2](../KONZEPT.md#k-5-b2) and [§5 Punkt 4](../KONZEPT.md#k-5-b4) (the one exception, [A24](../KONZEPT.md#a-24): the hub sees the query and relays its result), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-31](../KONZEPT.md#e-31), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
@@ -65,8 +69,9 @@ copy either (Cloudflare shows the secret only when the token is created), and ar
   Anthropic, on no known access or is resuming (`agent_runner.loki.access`, pre-check and executor); the hub checks
   the same rule over its own records of the task's sessions before it queries. **After a read the logs stay with
   Anthropic:** once a `loki.query` of a task is executing or succeeded on a device, no start, resume, fallback or
-  subagent of that task moves to an access outside Anthropic (`agent_runner.loki.reads`, `model.access.walk`; taken
-  from #527). That local mark, the query's row in `runner.operation`, holds on the device that ran it from the
+  subagent of that task moves to an access outside Anthropic (`agent_runner.loki.reads`; taken from #527; since
+  ADR-818 the hub orders no such access, `agent_hub.models.access` `LOGS_READ`, and the runner's check refuses one,
+  `agent_runner.model.ordered.outside`). That local mark, the query's row in `runner.operation`, holds on the device that ran it from the
   moment the query executes; it goes with the task's local traces when the task is closed, and another device never
   had it. The lasting mark is therefore the hub's: every session entry of a task in `GET /v1/device/state` carries
   `logs_read: true` once `hub.log_query` holds an attempt of that task that answered or has not finished (outcome `ok`
@@ -85,9 +90,10 @@ copy either (Cloudflare shows the secret only when the token is created), and ar
   may place sessions of one task on several devices (`AGENT_HUB_CAPACITY_MOVE`) and holds a login at the log store, it
   sends `outside_claims` in the desired state, and a device claims every start or resume of a session on an access
   outside the permitted one at `POST /v1/device/loki/claim` before it makes it (`agent_runner.loki.claims`, called by
-  the walk of `model.access` before its `platform` step). The hub decides the claim under the lock of the admission
-  (`agent_hub.loki.claims`): it refuses it while a log query of the task answered or is open - the device leaves the
-  step out as for its own mark -, else it records it (`hub.session.outside_claimed_at`, migration
+  the runner's check of an ordered start or resume on DFX access, `agent_runner.model.ordered.outside`, ADR-818). The
+  hub decides the claim under the lock of the admission (`agent_hub.loki.claims`): it refuses it while a log query of
+  the task answered or is open - the device refuses the order (`access_refused` `logs_read`) as for its own mark, and
+  the hub decides again without DFX access -, else it records it (`hub.session.outside_claimed_at`, migration
   `0108_outside_claims`, with the position of the device's outbox at the claim), and the admission counts that session
   as outside while the claim is open (`service.CLAIM_OPEN`). The claim closes when the hub applies a transition of the
   session that changes its state, other than `resuming`, that the device wrote after it (`claims.answered`; a report of

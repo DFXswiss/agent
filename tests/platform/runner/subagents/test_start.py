@@ -10,19 +10,17 @@ from typing import Any
 
 from agent_guest.schema import SchemaSet
 from agent_runner.crypto.ids import uuid7
-from agent_runner.model import gateways
 from agent_runner.prompts.resume import child_model, desired_of
 from agent_runner.sessions import records
 from agent_runner.sessions.desired import Desired
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sessions.service import SessionService
 from agent_runner.startguard import reconcile
-from agent_runner.subagents.controller import child_desired, inherited
 from agent_runner.vm import tasks as vm_tasks
 from agent_runner.vm.room import Room
 
 from ..reconcile.rig import Rig
-from ..sessions.kit import OWNER, wire
+from ..sessions.kit import OWNER, deciding, wire
 from .kit import PROMPT, PURPOSE, TASK, run, setup
 
 SCHEMAS = SchemaSet(Path(__file__).resolve().parents[4] / "contracts")
@@ -35,15 +33,17 @@ def creates(found: Any) -> list[dict[str, Any]]:
 def limited(found: Any, depth: int = 2, running: int = 3, total: int = 10, runtime: int = 0) -> None:
     """The hub's subagent settings in the desired state the session area keeps (ADR-088 section 2)."""
     found.env.context.session_service = found.service
-    found.service.env.desired = {
-        "limits": {
-            "api": 1,
-            "subagent_max_depth": depth,
-            "subagent_max_running": running,
-            "subagent_max_total": total,
-            "subagent_max_runtime_seconds": runtime,
+    found.service.env.desired = deciding(
+        {
+            "limits": {
+                "api": 1,
+                "subagent_max_depth": depth,
+                "subagent_max_running": running,
+                "subagent_max_total": total,
+                "subagent_max_runtime_seconds": runtime,
+            }
         }
-    }
+    )
 
 
 def test_an_accepted_request_starts_a_child_in_a_new_sandbox_of_the_same_vm(rig: Rig) -> None:
@@ -179,58 +179,40 @@ def test_a_requested_model_is_used_for_the_child(rig: Rig) -> None:
     run(rig, body)
 
 
-def test_a_model_no_allowed_access_serves_fails_the_request_with_its_reason(rig: Rig) -> None:
-    async def body(env: Any) -> None:
-        found = await setup(env)
-        parent = await found.parent()  # on `platform`: the owner's preference is the parent's access here
-        op = await found.subagent(parent, model_id="claude-opus-5-5")
-        assert (op.state, op.error_code) == ("failed", "model_not_allowed")
-        assert op.answer is not None
-        assert op.answer["error"]["message"] == (
-            "The model claude-opus-5-5 is not served by any model access of the owner's preference platform."
-        )
-        assert creates(found) == []
-        assert "runner.subagents model_refused" in "\n".join(found.lines)
-
-    run(rig, body)
-
-
-def test_a_child_without_a_model_takes_its_parents_binding(rig: Rig) -> None:
-    """ADR-791 section 2: a child that names no model and runs no task's model takes its parent's binding - family and
-    model (here the parent's bound model, not the model its row names) -, so a task never mixes provider families
-    without a model someone chose. A requested model, an unknown or an unbound parent leave the child as it is."""
+def test_a_model_the_ordered_access_does_not_serve_fails_the_child_and_takes_no_other(rig: Rig) -> None:
+    """ADR-818 sections 5 and 10: the hub ordered DFX platform access for a child whose requested model that access
+    does not serve. The runner's own check refuses the order (`model_not_served`) and reports it; it neither refuses
+    the request itself (the former `model_refusal`) nor takes another access or another model."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
         parent = await found.parent()
-        pro = "deepseek/deepseek-v4-pro"
-        async with found.env.pool.connection() as conn:
-            await conn.execute(
-                "UPDATE runner.session SET bound_family = 'openrouter', bound_model_id = %s WHERE id = %s",
-                (pro, parent),
-            )
-        assert (await found.stored(parent)).model_id != pro
         child = uuid7()
-        assert (await found.subagent(parent, child=child)).state == "succeeded"
-        async with found.env.pool.connection() as conn:
-            cur = await conn.execute("SELECT bound_family, bound_model_id FROM runner.session WHERE id = %s", (child,))
-            assert await cur.fetchone() == ("openrouter", pro)
-        senv = found.ops.kit.session_env
-        row = await found.stored(parent)
-        plain = child_desired(senv.desired, row, str(uuid7()))
-        assert (await inherited(senv, row, plain)).bound_family == "openrouter"
-        asked = child_desired(senv.desired, row, str(uuid7()), model_id="deepseek/deepseek-v4.1-flash-1017")
-        assert await inherited(senv, row, asked) == asked
-        assert await inherited(senv, replace(row, id=str(uuid7())), plain) == plain
-        async with found.env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.session SET bound_family = NULL WHERE id = %s", (parent,))
-        senv.desired = {"sessions": []}
-        assert await inherited(senv, row, plain) == plain
-        # a parent that ran since before the binding: bound at the hub only (`binding` of its entry)
-        hub_bound = replace(desired_of(senv, row), bound_family="openrouter", bound_model_id=pro)
-        senv.desired = {"sessions": [wire(hub_bound)]}
-        taken = await inherited(senv, row, plain)
-        assert (taken.bound_family, taken.bound_model_id) == ("openrouter", pro)
+        op = await found.subagent(parent, child=child, model_id="claude-opus-5-5")
+        # the request ran: the hub accepted it and ordered an access; the child itself fails, visibly
+        assert (op.state, op.error_code) == ("succeeded", None)
+        assert (await found.ops.kit.transitions(child))[-1] == ("failed", "model_access_unavailable")
+        assert creates(found) == []
+        lines = "\n".join(found.lines)
+        assert f"runner.model order_refused session_id={child} seq=1 reason=model_not_served" in lines
+        assert "runner.subagents model_refused" not in lines
+
+    run(rig, body)
+
+
+def test_a_child_the_hub_ordered_no_access_for_fails_and_names_the_missing_order(rig: Rig) -> None:
+    """ADR-818 sections 5 and 7: the registration answer names no order for the child (a hub that decided none, or
+    an older hub) - the child starts on no model access and fails `access_order_missing`; the parent's access never
+    stands in."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        child = uuid7()
+        op = await found.subagent(parent, child=child, access=None)
+        assert op.state == "succeeded"
+        assert (await found.ops.kit.transitions(child))[-1] == ("failed", "access_order_missing")
+        assert creates(found) == []
 
     run(rig, body)
 
@@ -251,30 +233,6 @@ def test_a_resumed_child_keeps_its_requested_model(rig: Rig) -> None:
         assert await child_model(senv, unchanged) == unchanged
         main = desired_of(senv, await found.stored(parent))
         assert await child_model(senv, main) == main
-        # the week of its model's family counts for a running session on a required model (ADR-641 section 6); a
-        # bound session runs its bound model as a required one (ADR-791), whatever its entry names now
-        flash_row, plain_row, main_row = [await found.stored(sid) for sid in (flash, plain, parent)]
-        async with found.env.pool.connection() as conn:  # the kit's main session was stored, not resolved: bind it
-            await conn.execute(
-                "UPDATE runner.session SET bound_family = 'openrouter', bound_model_id = model_id WHERE id = %s",
-                (parent,),
-            )
-        assert await gateways.required_week(senv, flash_row) == flash_row.model_id
-        assert await gateways.required_week(senv, replace(flash_row, model_id=None)) is None
-        assert await gateways.required_week(senv, plain_row) == plain_row.model_id
-        assert await gateways.required_week(senv, main_row) == main_row.model_id
-        other = "claude-fable-5-2" if main_row.model_id != "claude-fable-5-2" else "claude-opus-5-5"
-        senv.desired = {"sessions": [wire(replace(main, model_id_pref=other, model_required=True))]}
-        assert await gateways.required_week(senv, main_row) == main_row.model_id  # the task's model changed
-        # sessions from before the binding: only the model their entry requires, or a child's requested one
-        async with found.env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.session SET bound_family = NULL, bound_model_id = NULL")
-        assert await gateways.required_week(senv, flash_row) == flash_row.model_id
-        assert await gateways.required_week(senv, plain_row) is None
-        assert await gateways.required_week(senv, main_row) is None
-        listed = wire(replace(main, model_id_pref=main_row.model_id, model_required=True))
-        senv.desired = {"sessions": [listed]}
-        assert await gateways.required_week(senv, main_row) == main_row.model_id
 
     run(rig, body)
 

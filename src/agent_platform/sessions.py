@@ -190,7 +190,9 @@ def binding_of(row: dict[str, Any]) -> dict[str, Any] | None:
 def session_show(account: Account, session: str) -> dict[str, Any]:
     """`session show`: the fields of `SHOWN`, the runtime, whether the device is reachable, the session's binding
     (`binding_of`, ADR-791) and `subscriptions`, the Claude subscriptions that served the session, named as the user
-    may read them (`subscriptions.session_served`, ADR-103 section 5; null from an older hub)."""
+    may read them (`subscriptions.session_served`, ADR-103 section 5; null from an older hub) - with `decision`, why
+    the session runs on its subscription: the hub's newest decision with its figure and the other candidates
+    (`subscriptions.session_decision`, ADR-818 section 8)."""
     from agent_platform import subscriptions  # noqa: PLC0415 - subscriptions imports this module (`metas`)
 
     answer = session_row(account, session)

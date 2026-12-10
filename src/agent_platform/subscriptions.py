@@ -1263,11 +1263,200 @@ def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
     if not isinstance(block, dict) or not _served_valid(block):
         raise unverified("response_invalid")
     current = block.get("current")
-    return {
+    shown = {
         "access": block.get("access"),
         "now": "none" if current is None else names.named(current),
         "served": [names.named(item) for item in block["served"]],
         "unattributed_tokens": block.get("unattributed_tokens"),
+    }
+    if "decision" in block:
+        # only `GET /v1/sessions/{session}` of a hub that decides the model access carries it (ADR-818 section 8)
+        shown["decision"] = session_decision(block["decision"], names)
+    return shown
+
+
+CANDIDATE_TEXTS = ("subscription_id", "label", "reason", "measured_at", "until")
+DECISION_FLAGS = ("applied", "most_free", "in_flight")
+DECISION_SHOWN = ("seq", "trigger", "decided_at", "kind", "source", "wait", "reason", *DECISION_FLAGS)
+DECISION_TEXTS = {
+    "decision.chosen.most": "Runs on {name} \N{EN DASH} {free}, the most of the subscriptions it may use.",
+    "decision.chosen.kept": (
+        "Runs on {name} \N{EN DASH} {free}. It keeps the subscription it runs on while that stays usable."
+    ),
+    "decision.chosen.flight": (
+        "Runs on {name} \N{EN DASH} {free}. Another subscription it may use had more free quota; the sessions started"
+        " on that one since its reading were counted against it."
+    ),
+    "decision.chosen.unread": "Runs on {name} \N{EN DASH} its quota has not been read yet.",
+    "decision.chosen.waits.used_up": "The subscription it waits on, {name}, is used up.",
+    "decision.chosen.waits.refuses_model": "The subscription it waits on, {name}, does not cover its model right now.",
+    "decision.chosen.waits.other": "The subscription it waits on, {name}, cannot be used right now.",
+    "decision.own.subscription": "Runs on the owner's own subscription.",
+    "decision.own.api_key": "Runs on the owner's own API key.",
+    "decision.platform": "Runs on DFX platform access.",
+    "decision.waits.subscription": (
+        "The owner's own subscription, which it waits on, is used up or does not cover its model right now."
+    ),
+    "decision.waits.platform": "DFX platform access, which it waits on, is used up.",
+    "decision.none": "No model access: no subscription was eligible.",
+    "decision.wait": "Waits for model quota until {at}.",
+    "decision.wait.dfx": "Waits for model quota until {at}; DFX access could serve it with your consent.",
+    "decision.unapplied": "The device of this session does not carry out the hub's choice yet.",
+    "decision.unnamed": "a subscription of the organization",
+}
+"""The English sentences of the line "why a session runs on its model access", under the keys and with the texts of
+the web client's catalog (`web/src/core/i18n/lazy/consumption.en.json`, `consumption.` before each key; its dash is
+the en dash, named `EN DASH` here). The tool cannot read that catalog where it runs: the installed package ships no
+file of `web/` (`pyproject.toml`, `tool.setuptools.package-data`). So the texts are kept here, and
+`tests/platform/tool/test_session_decision_text.py` fails when one differs from the catalog. The page's further
+sentences (`decision.others`, `decision.decided`) are not said here: the tool shows the candidates and `decided_at`
+themselves; and it has no link (the page's is `shell.link.subscriptions`, the link the home screen has)."""
+FREE_TEXT = "{p} free"
+"""A share left as text, as the page writes it (`freeText`: `subscriptions.free` of `subscriptions.en.json`)."""
+NO_ACCESS_TEXTS = {
+    "model_access_unavailable": "No usable model access is configured for this task.",
+    "model_quota_exhausted": "Every model access this session may use is used up for now.",
+}
+"""What a session without an access says, by the hub's reason: the `body` the web client's error catalog has for it
+(`web/src/core/i18n/errors.en.json`; kept here and held equal by the same test, as `DECISION_TEXTS`). These two are
+the reasons an order without an access names (`agent_hub.models.access` `UNAVAILABLE`, `QUOTA`); any other reason
+says `decision.none`."""
+WAITS_ON = ("used_up", "refuses_model")
+"""The reasons a session waits on the subscription its order names that have a sentence of their own (`chosen.reason`,
+the hub's reason of an excluded candidate; `WAITS_ON` of `SessionAccess.tsx`); any other one is
+`decision.chosen.waits.other`."""
+OWN_KINDS = ("subscription", "api_key")
+"""The access kinds of the owner's own access with a sentence (`decision.own.<kind>`)."""
+WAITED_KINDS = ("subscription", "platform")
+"""The access kinds without a chosen subscription a session can wait on (`decision.waits.<kind>`): the hub orders a
+wait only on an access with a release time - the owner's own subscription, which is used up or refused the
+session's model for a time (`agent_hub.models.access.own_step`), or DFX access, which is used up; an API key never
+is. The decision names no cause for an own access (it has no candidate), so the sentence of the own subscription
+says both."""
+
+
+def _number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _candidate_valid(item: object) -> bool:
+    """One subscription of a decision as `contracts/api/objects.json` `session_access_candidate` describes it."""
+    return (
+        isinstance(item, dict)
+        and item.get("source") in ("shared", "file")
+        and all(item.get(name) is None or isinstance(item.get(name), str) for name in CANDIDATE_TEXTS)
+        and isinstance(item.get("eligible"), bool)
+        and all(item.get(name) is None or _number(item.get(name)) for name in ("free_percent", "rank"))
+        and is_count(item.get("placements"))
+    )
+
+
+def _decision_valid(found: dict[str, Any]) -> bool:
+    """`subscriptions.decision` of a session as `contracts/api/objects.json` `session_access_decision` describes
+    it."""
+    chosen, candidates, wait = found.get("chosen"), found.get("candidates"), found.get("wait")
+    return (
+        isinstance(candidates, list)
+        and all(_candidate_valid(item) for item in candidates)
+        and (chosen is None or _candidate_valid(chosen))
+        and all(isinstance(found.get(name), str) for name in ("trigger", "decided_at"))
+        and all(found.get(name) is None or isinstance(found.get(name), str) for name in ("kind", "source", "reason"))
+        and all(isinstance(found.get(name), bool) for name in DECISION_FLAGS)
+        and is_count(found.get("seq"))
+        and (wait is None or (isinstance(wait, dict) and isinstance(wait.get("until"), str)))
+    )
+
+
+def _candidate(item: dict[str, Any], names: OwnNames) -> dict[str, Any]:
+    """A subscription of a decision as the tool shows it, named as `list` names it: an own record by its `name`,
+    another owner's by its `label` (`shared-` and the last eight characters of its ID), a token file by its label and
+    one the hub sent without a name by none; its figure as `subscriptions summary` writes it (`net_free`, with
+    `net_free_percent` the hub's number)."""
+    record, free = item.get("subscription_id"), item.get("free_percent")
+    own = {} if record is None else names.get(record)
+    label = item.get("label") if record is None else subsummary.shared_label(record)
+    return {
+        **{key: value for key, value in item.items() if key != "free_percent"},
+        "own": bool(own),
+        "name": own.get("name"),
+        "label": None if own else label,
+        "net_free": None if free is None else subsummary.percent(free),
+        "net_free_percent": free,
+    }
+
+
+def _said(key: str, **values: str) -> str:
+    return DECISION_TEXTS[f"decision.{key}"].format(**values)
+
+
+def access_text(found: dict[str, Any], chosen: dict[str, Any] | None) -> str:
+    """The sentence of the ordered access, branch for branch as the session's page says it (`accessText` of
+    `SessionAccess.tsx`). A session that waits does not run on the subscription its order names: the sentence says
+    why it waits on it (`WAITS_ON`). One without a reading says that its quota has not been read yet. When the
+    starts in flight decided (`in_flight`, the hub's statement), the sentence says that another subscription had more
+    free quota and why the chosen one ranked before it; else "the most" when the hub says so (`most_free`), else
+    that the session keeps its subscription. Without a chosen subscription the sentence is the one of the access
+    kind (`_kind_text`). The chosen subscription is named as `list` names it (`_candidate`), one without a name as
+    the page names it (`decision.unnamed`)."""
+    if chosen is None:
+        return _kind_text(found)
+    name = chosen["name"] or chosen["label"] or _said("unnamed")
+    if found["wait"] is not None:
+        why = chosen["reason"] if chosen["reason"] in WAITS_ON else "other"
+        return _said(f"chosen.waits.{why}", name=name)
+    if chosen["net_free"] is None:
+        return _said("chosen.unread", name=name)
+    key = "flight" if found["in_flight"] else "most" if found["most_free"] else "kept"
+    return _said(f"chosen.{key}", name=name, free=FREE_TEXT.format(p=chosen["net_free"]))
+
+
+def _kind_text(found: dict[str, Any]) -> str:
+    """`access_text` of an order that names no subscription of the organization: a session that waits on its
+    owner's own subscription or on DFX access says why it waits on that access - the own subscription is used up
+    or does not cover its model right now, DFX access is used up -, never that it runs on it (`WAITED_KINDS`); else
+    the sentence of DFX access or of the owner's own access; and a session without an access says the error
+    catalog's text for the hub's reason (`NO_ACCESS_TEXTS`), else `decision.none`."""
+    kind = found["kind"]
+    if found["wait"] is not None and kind in WAITED_KINDS:
+        return _said(f"waits.{kind}")
+    if kind == "platform":
+        return _said("platform")
+    if kind in OWN_KINDS:
+        return _said(f"own.{kind}")
+    return NO_ACCESS_TEXTS.get(found["reason"], _said("none"))
+
+
+def decision_text(found: dict[str, Any], chosen: dict[str, Any] | None) -> str:
+    """Why the session runs on its model access, in one line: the sentences of the line of the session's page in the
+    web client (`SessionAccess.tsx`), word for word (`DECISION_TEXTS`) and in its order - the sentence of the ordered
+    access (`access_text`), then the wait, with the choice of DFX access when the hub offers it, and, for an order no
+    runner carries out (`applied` false), that the device does not carry out the hub's choice yet. The end of the
+    wait is the hub's time as the tool writes times; the page writes it in the reader's time zone."""
+    wait = found["wait"]
+    lines = [access_text(found, chosen)]
+    if wait is not None:
+        lines.append(_said("wait.dfx" if wait.get("dfx_choice") is True else "wait", at=wait["until"]))
+    if not found["applied"]:
+        lines.append(_said("unapplied"))
+    return " ".join(lines)
+
+
+def session_decision(found: object, names: OwnNames) -> dict[str, Any] | None:
+    """The hub's `subscriptions.decision` of a session (ADR-818 section 8) as the tool shows it: why the session runs
+    on its model access - the ordered access, the chosen subscription and every other candidate named as `list`
+    names them (`_candidate`), with the figure the decision was made with as `subscriptions summary` writes it, and
+    `text`, the explanation in one line. Nothing is computed here: the figures, the rank, `most_free` and
+    `in_flight` are the hub's. None for a session the hub never decided for; a malformed one is `response_invalid`."""
+    if found is None:
+        return None
+    if not isinstance(found, dict) or not _decision_valid(found):
+        raise unverified("response_invalid")
+    chosen = None if found["chosen"] is None else _candidate(found["chosen"], names)
+    return {
+        **{key: found.get(key) for key in DECISION_SHOWN},
+        "chosen": chosen,
+        "candidates": [_candidate(item, names) for item in found["candidates"]],
+        "text": decision_text(found, chosen),
     }
 
 
@@ -1303,7 +1492,7 @@ def _by_session_valid(rows: object) -> bool:
 
 
 class PeopleNames:
-    """The member names of the people of `usage` (ADR-896 section 3, rule E-73): a person by the first organization of
+    """The member names of the people of `usage` (ADR-896 section 3, rule E-74): a person by the first organization of
     the user (by ID) whose verified names name them, None when none does; the names are read once, and only when a
     person is asked for (`_org_names`: an organization whose names cannot be read names nobody)."""
 

@@ -7,9 +7,12 @@ are optional: absent, there is no previous session and no preferred VM. A prefer
 manager takes it only when it is a live VM of the session's workgroup. An older hub's `vm_new_allowed` is read past: no
 fixed number of VMs per workgroup exists (ADR-075 addendum 2). `vm_dedicated` (ADR-112, optional, default false) marks
 a session of a test workgroup: its task gets a fresh VM of its own (`VmManager.ensure_vm(dedicated=task)`,
-`vm_choice`).
-`binding` (ADR-791, optional) is the provider family and model the hub bound the session to; a malformed one fails the
-step like any other malformed field.
+`vm_choice`). `access` (ADR-818 section 5, optional) is the access order of the session: the model access the hub
+decided for it, parsed by `model.orders.parse`; a malformed order fails the list like any other malformed field.
+`binding` (ADR-791, optional) is the provider family and model the hub bound the session to (with its decision,
+ADR-818 section 11); a malformed one fails the step like any other malformed field. A bound session is read with the
+model of its binding as its required model (`model_id_pref`, `model_required`), whatever the entry's own fields say:
+the runner executes the binding and decides nothing about it.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from agent_runner.model import orders
 from agent_runner.reconcile import wire
 
 SESSION_STATES = frozenset(
@@ -60,11 +64,14 @@ class Desired:
     """The session's workgroup is a test workgroup (ADR-112): its task runs in a fresh VM of its own."""
     model_required: bool = False
     """`model_id_pref` is a required model: the model chosen for the task (the hub's `model_required`, ADR-641 section
-    2) or the `model_id` of a `subagent.request` (HOT-31). Only an access whose catalog allows that model is taken
-    (`model.access.walk`); the session never runs silently on another model."""
+    2) or the `model_id` of a `subagent.request` (HOT-31). The hub orders only an access whose catalog allows that
+    model, and the runner's check refuses any other (`model.ordered`); the session never runs silently on another
+    model."""
+    access: orders.Order | None = None
+    """The access order of the session (the hub's `access`, ADR-818 section 5); None when the hub sent none."""
     bound_family: str | None = None
-    """The provider family the session is bound to (`binding.family` of the hub, ADR-791), None while it is not bound;
-    `model.access.walk` binds it at its first resolution and serves it only from that family afterwards."""
+    """The provider family the session is bound to (`binding.family` of the hub, ADR-791), None while it is not bound:
+    the hub orders only an access of that family, and the runner's check refuses any other (`model.access.serves`)."""
     bound_model_id: str | None = None
     """The model the session is bound to (`binding.model_id`), None for the family's default model."""
 
@@ -104,7 +111,15 @@ def parse(item: object) -> Desired:
     required = data.get("model_required", False)
     if not isinstance(required, bool):
         raise wire.ResponseInvalid("sessions")
+    try:
+        order = None if data.get("access") is None else orders.parse(data["access"])
+    except ValueError:
+        raise wire.ResponseInvalid("sessions") from None
     family, bound = _binding(data.get("binding"))
+    if family is not None:
+        # a bound session runs the model it is bound to, as a required model - the family's default for none -,
+        # whatever the task and the owner name now (ADR-791; the hub decided its access for that model, ADR-818)
+        model, required = bound, bound is not None
     return Desired(
         session_id=wire.uuid_text(data.get("session_id"), "sessions"),
         task_id=wire.uuid_text(data.get("task_id"), "sessions"),
@@ -120,6 +135,7 @@ def parse(item: object) -> Desired:
         vm_id_pref=vm,
         vm_dedicated=dedicated,
         model_required=required,
+        access=order,
         bound_family=family,
         bound_model_id=bound,
     )

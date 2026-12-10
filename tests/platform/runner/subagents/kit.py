@@ -20,6 +20,7 @@ from typing import Any
 from agent_runner import registry
 from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.client import JournalRecord
+from agent_runner.model.orders import Order
 from agent_runner.operations import records as op_records
 from agent_runner.sessions import records
 from agent_runner.sessions.consume import VmJournal
@@ -36,7 +37,7 @@ from agent_runner.subagents.query_tools import TOOLS
 from ..operations.kit import OKit, OpGuest
 from ..operations.kit import setup as ops_setup
 from ..reconcile.rig import Env, standard_world
-from ..sessions.kit import NOW, ORG, OWNER, TASK, WG, session_id
+from ..sessions.kit import NOW, ORG, OWNER, PLATFORM, TASK, WG, order_wire, session_id
 from ..settle import settle
 
 Json = dict[str, Any]
@@ -82,12 +83,17 @@ class SKit:
         prompt: str = PROMPT,
         decision: Json | None = None,
         child: str | None = None,
+        access: Order | None = PLATFORM,
         **params: Any,
     ) -> op_records.Operation:
-        """Journal a `subagent.request` of `sid`, let the pipeline process it; returns the final operation row."""
+        """Journal a `subagent.request` of `sid`, let the pipeline process it; returns the final operation row. The
+        hub's default answer names the child's access order (`child_access`, ADR-818 section 5): `access`, DFX
+        platform access unless the test names another one; None is a hub that decided none for the child."""
         child = child or uuid7()
         if decision is None:
             decision = {"state": "accepted", "child_session_id": child}
+            if access is not None:
+                decision["child_access"] = order_wire(access)
         self.ops.hub.decisions.append(decision)
         op = await self.ops.run(sid, "subagent.request", {"purpose": purpose, "prompt": prompt, **params})
         await self.service.idle()

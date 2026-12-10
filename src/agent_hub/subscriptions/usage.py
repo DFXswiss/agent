@@ -48,7 +48,7 @@ of another owner the caller's sessions may use (`agent_hub.subscriptions.shared.
 (ADR-754: the owner's ID when `via` names an organization - the caller and the owner are both active members of it -,
 null when only the operator's pool makes it usable; `Shared.owner_shown`), its newest
 reading without the measuring device, the hub's `state` and `fable_state` by the rule of a further subscription
-(`agent_hub.models.quotas.subscription_usage`), `mine`: per running window (`five_hour`, `week`, as above) the
+(`agent_hub.models.quotas.further_usage`), `mine`: per running window (`five_hour`, `week`, as above) the
 caller's requests, tokens, sessions, `token_share` and `estimated_percent` (the caller's row; zero without use,
 `estimated_percent` null without a measured window), and `tasks`: the caller's tasks with their sessions on it in the
 running week, the newest use first (at most `MAX_SESSIONS` sessions, `tasks_truncated` when that bound left some
@@ -75,7 +75,8 @@ from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_uuid
 from agent_hub.log.platform import PlatformState
-from agent_hub.models.quotas import subscription_usage as state_of
+from agent_hub.models import limits
+from agent_hub.models.quotas import further_state as state_of
 from agent_hub.orgs import rights
 from agent_hub.subscriptions.outbox import SLOT, slot_of
 from agent_hub.subscriptions.sessions import figures
@@ -430,18 +431,23 @@ def shared_rows(connection: Connection, caller: UUID, now: datetime, platform: P
     """`shared` of `GET /v1/me/subscriptions` (ADR-703; module docstring)."""
     found = []
     readable: dict[UUID, bool] = {}
-    for shared in usable_by(connection, caller, platform):
+    usable = usable_by(connection, caller, platform)
+    # the limits the hub keeps centrally (ADR-818 section 6) are part of the state every reader sees
+    held = limits.states(connection, [str(shared.id) for shared in usable], now)
+    for shared in usable:
         reading = reading_of(connection, shared.id, shared.owner, False)
         spans = {name: window_span(name, reading, now) for name in WINDOWS}
         tasks, cut = _tasks(connection, shared, spans["week"], caller, readable)
+        limit = held.get(str(shared.id))
+        windows = None if reading is None else reading["windows"]
         found.append(
             {
                 "id": str(shared.id),
                 "via": shared.via(),
                 "owner_id": shared.owner_shown(),
                 "reading": without_device(reading),
-                "state": None if reading is None else state_of(reading["windows"], now),
-                "fable_state": None if reading is None else state_of(reading["windows"], now, fable=True),
+                "state": state_of(windows, now, limit),
+                "fable_state": state_of(windows, now, limit, fable=True),
                 "mine": {name: _window_use(connection, shared, span, caller) for name, span in spans.items()},
                 "tasks": tasks,
                 "tasks_truncated": cut,

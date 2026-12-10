@@ -68,7 +68,7 @@ def test_a_duplicate_is_recognised_at_the_next_measurement(meter: Meter) -> None
     shared = _further(meter, admin, [meter.desk.org])
     own = _primary(meter, writer)
     found = meter.state(meter.low)["subscriptions"]
-    assert (found["api"], found["duplicates"]) == (5, [])
+    assert (found["api"], found["duplicates"]) == (6, [])
     # the copy is measured first: nothing to compare yet
     assert _measure(meter, writer, REF) == ("ok", None)
     assert _rows(writer) == {own: (True, False)}
