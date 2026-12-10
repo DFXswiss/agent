@@ -1,6 +1,6 @@
 // E2E-73 (07-testing.md section 2.1; KOR-53, ADR-097; concept idea 33, section 8 points 5 and 6, rules E-05, E-19):
-// "Optimize processes" starts a read-only analysis task over the usage, audit, operations and metrics its people may
-// read; a person adopts the report.
+// "Optimize processes" starts a read-only analysis task over the usage, audit, operations and metrics of its own
+// workgroup and the organization level (ADR-636, KONZEPT E-72 point 2C); a person adopts the report.
 // 1. Ada (admin of her organization) has the default workgroup and workgroup B with a task that renamed itself (one
 //    operation), so B has usage, operations and audit rows; workgroup C belongs to another person's organization (an
 //    admin reads every workgroup of her own organization, ADR-058, so the workgroup she has no right to lies outside
@@ -9,13 +9,15 @@
 //    task opens with the badge, the profile `analysis` without a change button; the hub row has `analysis` (scope
 //    `org`, seven days) and the profile `analysis`.
 // 3. The session (brief in its system prompt, the four new tools offered, no web search) reads with get_usage,
-//    list_workgroup_operations (group_by and rows), list_audit (page 1, then page 2 with `next_before`, then
-//    group_by), get_metrics and list_workgroups; C is `not_found` (absent), B is answered. Its `task.set_title` is
-//    refused `rights_denied` and audited. It answers a report with the six sections.
+//    list_workgroup_operations (group_by), list_audit (page 1, then page 2 with `next_before`, then group_by),
+//    get_metrics and list_workgroups (B listed by name with `my_access` null, C absent); a read of B and one of C are
+//    refused `forbidden` alike (a session reads only its own workgroup, ADR-636). Its `task.set_title` is refused
+//    `rights_denied` and audited. It answers a report with the six sections.
 // 4. The chat shows the report; "Adopt" writes it to the workgroup whiteboard as Ada (the hub's entry and event name
 //    Ada, a user, not a device).
-// 5. The read log is complete (`read.session.<tool>` with `read_wg_id`, the refused read of C, the hub's
-//    `read.device.workgroup.<resource>` rows, none for C); the hub holds no plaintext of names, prompts or the report.
+// 5. The read log is complete (`read.session.<tool>` with `read_wg_id`, the refused reads of B and C, the hub's
+//    `read.device.workgroup.<resource>` rows of the own workgroup, none for B or C); the hub holds no plaintext of
+//    names, prompts or the report.
 // Runs on T1.
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
@@ -122,7 +124,7 @@ async function promptIn(page: Page, wg: string, prompt: string): Promise<string>
   return sendPrompt(page, prompt);
 }
 
-test('@E2E-73 @needs-vm process analysis reads only what its people may read, changes nothing and is adopted by a person', async ({
+test('@E2E-73 @needs-vm process analysis reads only its own workgroup, changes nothing and is adopted by a person', async ({
   page,
   browser,
   e2e,
@@ -214,29 +216,20 @@ test('@E2E-73 @needs-vm process analysis reads only what its people may read, ch
   const listed = answerOf(answers, 'list_workgroups', {}).value.workgroups as { id: string; my_access: string }[];
   expect(listed.map((item) => item.id).sort()).toEqual([wg, wgB].sort());
   expect(listed.some((item) => item.id === wgc)).toBe(false);
+  // the session's access: its own workgroup only (ADR-636); B is listed by name, unreadable
+  expect(listed.find((item) => item.id === wgB)?.my_access).toBeNull();
+  expect(listed.find((item) => item.id === wg)?.my_access).not.toBeNull();
   const own = answerOf(answers, 'get_usage', { ...period, workgroup_id: undefined });
   expect([own.error, own.value.workgroup_id, own.value.by]).toEqual([false, wg, 'task']);
   const ownGroups = answerOf(answers, 'list_workgroup_operations', { group_by: 'type', workgroup_id: undefined });
   expect([ownGroups.error, Array.isArray(ownGroups.value.groups)]).toEqual([false, true]);
-  // B: answered, with its session, its operation and the counts.
+  // B (a workgroup of Ada's organization) and C (another organization): refused alike, nothing of either is read.
   const usageB = answerOf(answers, 'get_usage', { workgroup_id: wgB, by: 'session' });
-  expect([usageB.error, usageB.value.workgroup_id]).toEqual([false, wgB]);
-  const sessionsB = usageB.value.rows as { task_id: string; depth: number; operations: number }[];
-  expect(sessionsB.map((item) => [item.task_id, item.depth, item.operations])).toEqual([[taskB, 0, 1]]);
-  expect(usageB.value.total).toMatchObject({ sessions: 1, tasks: 1, operations: 1, failed_operations: 0 });
-  const groupsB = answerOf(answers, 'list_workgroup_operations', { workgroup_id: wgB, group_by: 'type' });
-  expect(groupsB.value.groups).toEqual([{ type: 'task.set_title', state: 'succeeded', error_code: null, count: 1 }]);
-  const operationsB = answerOf(answers, 'list_workgroup_operations', { workgroup_id: wgB, group_by: undefined });
-  expect(
-    (operationsB.value.operations as { task_id: string; type: string; state: string }[]).map((op) => [
-      op.task_id,
-      op.type,
-      op.state,
-    ]),
-  ).toEqual([[taskB, 'task.set_title', 'succeeded']]);
-  // C: absent - the same answer as a workgroup that does not exist.
+  expect([usageB.error, usageB.value.error]).toEqual([true, 'forbidden']);
   const usageC = answerOf(answers, 'get_usage', { workgroup_id: wgc });
-  expect([usageC.error, usageC.value.error]).toEqual([true, 'not_found']);
+  expect([usageC.error, usageC.value.error]).toEqual([true, 'forbidden']);
+  expect(usageC.value.message).toBe(usageB.value.message);
+  expect(JSON.stringify(usageB.value)).not.toContain(taskB);
   // The audit pages: page 1 is full and names the cursor, page 2 continues below it; the groups count the period.
   const page1 = answerOf(answers, 'list_audit', { before: undefined, group_by: undefined });
   const page2 = answers.find((answer) => answer.name === 'list_audit' && answer.input.before !== undefined)!;
@@ -282,24 +275,25 @@ test('@E2E-73 @needs-vm process analysis reads only what its people may read, ch
   );
   expect(entries).toEqual([{ level: 'workgroup', wg_id: wg, author_id: ada.userId, kind: 'user' }]);
 
-  // 5. The read log: every tool call names the workgroup read and Ada's instruction; the refused read of C too.
+  // 5. The read log: every tool call names the workgroup read and Ada's instruction; the refused reads of B and C too.
   const reads = (await auditRows(orchestrator, task)).filter((item) => item.action.startsWith('read.session.'));
   const detail = (item: (typeof reads)[number]) => item.detail as { read_wg_id?: string | null; triggered_by?: string };
   const count = (action: string) => reads.filter((item) => item.action === `read.session.${action}`).length;
   expect(count('get_usage')).toBeGreaterThanOrEqual(3);
   expect(count('list_audit')).toBeGreaterThanOrEqual(3);
-  expect(count('list_workgroup_operations')).toBeGreaterThanOrEqual(3);
+  expect(count('list_workgroup_operations')).toBeGreaterThanOrEqual(1);
   expect(count('get_metrics')).toBeGreaterThanOrEqual(1);
   expect(count('list_workgroups')).toBeGreaterThanOrEqual(1);
   expect(reads.every((item) => detail(item).triggered_by === ada.userId)).toBe(true);
   const readOf = (action: string, wgId: string) =>
     reads.filter((item) => item.action === `read.session.${action}` && detail(item).read_wg_id === wgId);
-  expect(readOf('get_usage', wgB).map((item) => item.result)).toEqual(['ok']);
   expect(readOf('get_usage', wg).map((item) => item.result)).toEqual(['ok']);
-  const refusedRead = readOf('get_usage', wgc);
-  expect(refusedRead).toHaveLength(1);
-  expect(['denied', 'rejected']).toContain(refusedRead[0]!.result);
-  // the hub's read log of the device routes: the analysed workgroups, never C
+  for (const other of [wgB, wgc]) {
+    const refusedRead = readOf('get_usage', other);
+    expect(refusedRead).toHaveLength(1);
+    expect(['denied', 'rejected']).toContain(refusedRead[0]!.result);
+  }
+  // the hub's read log of the device routes: the analysed (own) workgroup, never B or C
   const deviceReads = await orchestrator.hubQuery<{ action: string; wg_id: string; result: string }>(
     `SELECT action, wg_id::text, result FROM hub.audit WHERE action LIKE 'read.device.workgroup.%'
        AND wg_id IN ('${uuid(wg)}', '${uuid(wgB)}', '${uuid(wgc)}') ORDER BY seq`,
@@ -307,11 +301,10 @@ test('@E2E-73 @needs-vm process analysis reads only what its people may read, ch
   const deviceRead = (resource: string, wgId: string) =>
     deviceReads.filter((item) => item.action === `read.device.workgroup.${resource}` && item.wg_id === wgId);
   expect(deviceRead('usage', wg).length).toBeGreaterThanOrEqual(1);
-  expect(deviceRead('usage', wgB).length).toBeGreaterThanOrEqual(1);
-  expect(deviceRead('operations', wgB).length).toBeGreaterThanOrEqual(2);
+  expect(deviceRead('operations', wg).length).toBeGreaterThanOrEqual(1);
   expect(deviceRead('audit', wg).length).toBeGreaterThanOrEqual(2);
   expect(deviceRead('metrics', wg).length).toBeGreaterThanOrEqual(1);
-  expect(deviceReads.filter((item) => item.wg_id === wgc)).toEqual([]);
+  expect(deviceReads.filter((item) => item.wg_id === wgB || item.wg_id === wgc)).toEqual([]);
   expect(deviceReads.every((item) => item.result === 'ok')).toBe(true);
 
   await expectNoPlaintext(orchestrator, CANARIES);

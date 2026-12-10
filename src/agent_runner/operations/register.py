@@ -15,7 +15,10 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   `invalid.type` (a guest-rejected request may name anything; the params event keeps the exact type);
 - `requested_at` of the journal record when it is a contract time, else the device time;
 - `triggered_by` (KOR-47, ADR-078 sections 2 and 6): the acting user stamped at the receipt (`operation.actor_id`,
-  `credentials.acting`, HOT-14); left out without one;
+  `credentials.acting`, HOT-14), for the audit only (KONZEPT E-72, ADR-636); left out without one, and left out for
+  a `subagent.request` or `subagent.instruct` of a typed turn (`CHILD_TYPES`): the hub hands that person to a child
+  on another device (ADR-631 section 7, `subagents.remote`), and a typed turn's writer is a guess that is never passed
+  on to a child (ADR-636 point 5, as `subagents.turns.passed_on` for a child on this device);
 - `github_identity`: for `github.*` types the identity the pre-check resolved, for `subagent.request` the child
   session's identity of its parameter (`attribution`); left out without one;
 - `child_profile` (KOR-51, ADR-094 section 3): for `subagent.request` the profile its parameter `profile` names, as
@@ -26,10 +29,9 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   sealed by this device. The hub's answer names the task (`request_task_id`, `Decision.request_task_id`).
 
 `attribution(context, session, operation, params)` runs after the pre-checks of every operation: for
-`subagent.request` with `github_identity`, the check that the task owner may use that identity
-(`credentials.acting.identity_user`, ADR-628; `github.identity.usable`; `identity_forbidden` otherwise, also when the
-hub refuses the record with `403`, and with the alarm `identity.foreign` for another person's personal record; a
-record that is gone or refused is `identity_unavailable`).
+`subagent.request` with `github_identity`, the check that the task (its owner, ADR-636) may use that identity
+(`github.identity.usable`; `identity_forbidden` otherwise, also when the hub refuses the record with `403`; a record
+that is gone or refused is `identity_unavailable`).
 
 The body is stored with the operation (`registration`), so every retry sends the same content and the hub answers a
 repeat with `replayed:true` instead of `409 id_conflict`.
@@ -68,6 +70,8 @@ from agent_runner.sync.seal import Sealer, check_draft
 
 TARGET = "/v1/device/operations"
 INVALID_TYPE = "invalid.type"
+CHILD_TYPES = frozenset({"subagent.request", "subagent.instruct"})
+"""The types whose `triggered_by` becomes the person of a child's instruction (module docstring)."""
 TYPE_RE = re.compile(r"^[a-z][a-z_]*(\.[a-z][a-z_]*)+$")
 TYPE_MAX = 64
 TIME_RE = re.compile(
@@ -208,7 +212,7 @@ async def build(
         "type": plain_type(op.type),
         "requested_at": op.requested_at if TIME_RE.fullmatch(op.requested_at) else at,
     }
-    if op.actor_id is not None:
+    if op.actor_id is not None and not (op.actor_typed and op.type in CHILD_TYPES):
         body["triggered_by"] = op.actor_id
     chosen = noted.get("github_identity")
     if isinstance(chosen, str) and (op.type.startswith("github.") or op.type == "subagent.request"):

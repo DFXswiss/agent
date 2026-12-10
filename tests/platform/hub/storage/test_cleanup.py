@@ -1,5 +1,6 @@
-"""U-HUB-storage (cleanup and reclaim): the one-time cleanup of the stored checkpoints beside the running hub, one
-object per transaction and measured, and giving the space back (HOT-37, ADR-111 section 1)."""
+"""U-HUB-storage (cleanup and reclaim): the one-time cleanup of the stored terminal output beside the running hub, in
+batches and measured, and giving the space back (HOT-37, ADR-111 section 1). The checkpoints, outbox receipts and raw
+samples have no phase any more (rule E-66): their jobs move old rows into archives, which frees no space."""
 
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ import pytest
 
 from agent_hub.cli import main
 from agent_hub.clock import system_clock
-from agent_hub.storage import cleanup, cli, reclaim
+from agent_hub.storage import cleanup, cli, contexts, reclaim
 from agent_hub.storage.counts import Pruned
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.storage.support import DEVICE, Store
@@ -52,7 +53,7 @@ PAUSES: list[float] = []
 def run_of(store: Store, out: io.StringIO, **settings: Any) -> cleanup.Run:
     """A run on the test hub; its pauses are noted in `PAUSES` instead of slept."""
     PAUSES.clear()
-    chosen = {"keep": 1, "closed_days": 30, "batch": 2, **settings}
+    chosen = {"batch": 2, **settings}
     return cleanup.Run(store.hub.pool, store.now(), cleanup.Settings(**chosen), out, sleep=PAUSES.append)
 
 
@@ -60,43 +61,41 @@ def records(out: io.StringIO) -> list[dict[str, Any]]:
     return [json.loads(line) for line in out.getvalue().splitlines()]
 
 
-def test_the_cleanup_applies_the_rules_once_and_reports_it(store: Store) -> None:
+def kept_rows(store: Store) -> tuple[int, ...]:
+    return tuple(store.count(table) for table in ("context_object", "context_chunk", "outbox_receipt", "metric_sample"))
+
+
+def test_the_cleanup_removes_the_terminal_output_once_and_reports_it(store: Store) -> None:
     found = backlog(store)
+    before_rows = kept_rows(store)
     out = io.StringIO()
     done = cleanup.cleanup(run_of(store, out), kinds=True)
-    assert done == {
-        "contexts": Pruned(4, 350),
-        "terminal": Pruned(3, 300),
-        "receipts": Pruned(2, 0),
-        "samples": Pruned(2, 0),
-    }
-    assert store.objects() == {found["newest"], found["recent"]}
-    assert store.count("context_chunk") == 2
+    assert done == {"terminal": Pruned(3, 300)}
     assert store.seqs(found["ended"]) == []
-    assert (store.count("outbox_receipt"), store.count("metric_sample")) == (1, 1)
+    # rule E-66: the checkpoints, receipts and samples are no phase - the run leaves them, and archives nothing
+    assert kept_rows(store) == before_rows == (6, 6, 3, 3)
+    assert store.count("context_object_removed") == store.count("outbox_receipt_removed") == 0
     lines = records(out)
     assert (list(lines[0]), list(lines[-1])) == (["before"], ["after"])
-    assert [line["phase"] for line in lines[1:-1]] == list(cleanup.DEFAULT_PHASES)
-    assert (lines[1]["removed"], lines[1]["bytes"]) == (4, 350)
+    assert [line["phase"] for line in lines[1:-1]] == ["terminal"]
+    assert (lines[1]["removed"], lines[1]["bytes"]) == (3, 300)
     assert lines[1]["seconds"] >= 0
     before, after = lines[0]["before"], lines[-1]["after"]
     assert before["kinds"]["session.output"] == [1, 30]
     assert before["kinds"]["session.terminal"] == [3, 300]
     assert "session.terminal" not in after["kinds"]
-    assert set(before["tables"]) == set(after["tables"]) >= {"event", "context_chunk"}
+    # the sizes name every table, the keep tables as well
+    assert set(before["tables"]) == set(after["tables"]) >= {"event", "context_chunk", "row_history"}
     assert before["database"] > 0
-    # gently: a pause after every batch - superseded 2 + 1, closed 1, and one after each full batch of terminal events
-    # (3 at batch 2), receipts and samples
-    assert PAUSES == [0.05] * 6
+    # gently: a pause after each full batch of terminal events (3 at batch 2)
+    assert PAUSES == [0.05]
     # a second run finds nothing
     again = io.StringIO()
-    assert cleanup.cleanup(run_of(store, again)) == dict.fromkeys(cleanup.DEFAULT_PHASES, Pruned())
+    assert cleanup.cleanup(run_of(store, again, pause_ms=0)) == {"terminal": Pruned()}
     assert "kinds" not in records(again)[0]["before"]
-    # an operator who must free space sooner gives a shorter retention for the run
-    shorter = run_of(store, io.StringIO(), closed_days=5, pause_ms=0)
-    assert cleanup.cleanup(shorter, ("contexts",)) == {"contexts": Pruned(1, 20)}
     assert PAUSES == []
     assert cleanup.cleanup(run_of(store, io.StringIO()), ()) == {}
+    assert cleanup.PHASES == ("terminal", "browser")
 
 
 def environ(migrated_db: HubDatabase, **extra: str) -> dict[str, str]:
@@ -108,15 +107,16 @@ def test_the_cleanup_command(store: Store, migrated_db: HubDatabase, capsys: pyt
     cli.CLOCK[0] = store.hub.clock
     try:
         with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(os, "environ", environ(migrated_db, AGENT_HUB_CONTEXT_KEEP="1"))
-            argv = ["storage-cleanup", "--batch", "3", "--pause-ms", "0", "--phase", "contexts", "--closed-days", "5"]
+            patch.setattr(os, "environ", environ(migrated_db))
+            argv = ["storage-cleanup", "--batch", "3", "--pause-ms", "0", "--phase", "terminal"]
             assert main(argv) == 0
     finally:
         cli.CLOCK[0] = system_clock
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert [line.get("phase") for line in lines] == [None, "contexts", None]
-    assert lines[1]["removed"] == 5
-    assert store.objects() == {found["newest"]}
+    assert [line.get("phase") for line in lines] == [None, "terminal", None]
+    assert lines[1]["removed"] == 3
+    assert store.seqs(found["ended"]) == []
+    assert len(store.objects()) == 6  # the checkpoints stay
 
 
 @pytest.mark.parametrize(
@@ -125,7 +125,11 @@ def test_the_cleanup_command(store: Store, migrated_db: HubDatabase, capsys: pyt
         (["storage-cleanup", "--batch", "0"], "from 1 to 100000"),
         (["storage-cleanup", "--pause-ms", "x"], "from 0 to 60000"),
         (["storage-cleanup", "--phase", "audit"], "invalid choice"),
-        (["storage-cleanup", "--closed-days", "0"], "from 1 to 3650"),
+        # rule E-66: the phases that only moved rows are gone, and with them the retention of the run
+        (["storage-cleanup", "--phase", "contexts"], "invalid choice"),
+        (["storage-cleanup", "--phase", "receipts"], "invalid choice"),
+        (["storage-cleanup", "--phase", "samples"], "invalid choice"),
+        (["storage-cleanup", "--closed-days", "5"], "unrecognized arguments"),
         (["storage-reclaim", "--lock-timeout-ms", "600001"], "from 1 to 600000"),
         (["storage-reclaim", "--table", "audit"], "invalid choice"),
     ],
@@ -154,7 +158,11 @@ def test_reclaim_gives_the_space_back(store: Store, migrated_db: HubDatabase) ->
     kept = store.checkpoint(session, size=4000)
     for _ in range(30):
         store.checkpoint(store.session(store.task(closed_days=40)), size=40_000)
-    cleanup.cleanup(run_of(store, io.StringIO(), pause_ms=0))
+    # the retention moves them out of the live tables (rule E-66: into the archives)
+    rule = contexts.closed(store.now() - timedelta(days=30))
+    with store.hub.pool.connection() as connection:
+        found = contexts.find(connection, rule, 100)
+    assert contexts.delete(store.hub.pool, rule, found).events == 30
     out = io.StringIO()
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as connection:
         assert reclaim.reclaim(connection, out) == 0

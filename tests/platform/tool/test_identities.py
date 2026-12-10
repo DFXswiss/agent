@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -268,6 +269,22 @@ def test_own_records_are_checked_like_the_primary_one(tool: Tool, hub: HubFake, 
 # --- primary, remove ---
 
 
+def _test_the_release_follows_the_primary_mark(tool: Tool, octo: str, work: str) -> None:
+    """KONZEPT E-72 point 1B (Review 2 at 7096cef): the release of the own connection moves with the primary mark, so
+    a demoted record keeps none - made primary again, it does not release every own account once more. `work` is the
+    primary record when it starts and when it ends."""
+    wg = "01930001-0000-7000-8000-0000000000aa"
+    assert tool.run("credentials", "release-github", "--wg", wg)[1]["wgs"] == [wg]
+    for identity, login in ((octo, "octo"), (octo, "octo"), (work, "octo-work")):
+        assert tool.run("github", "primary", "--identity", identity)[1]["ok"]
+        status = tool.run("github", "status")[1]
+        assert (status["login"], status["wgs"]) == (login, [wg])  # the release went with the mark
+    assert tool.run("credentials", "release-github", "--none")[1]["wgs"] == []
+    assert tool.run("github", "primary", "--identity", octo)[1]["ok"]
+    assert tool.run("github", "status")[1]["wgs"] == []  # the record demoted before kept no release
+    assert tool.run("github", "primary", "--identity", work)[1]["ok"]
+
+
 def test_primary_and_remove(tool: Tool, hub: HubFake, account: User) -> None:
     org, _wg, _device = assign_device(tool, hub, account)
     main = primary(hub, account, {**BODY, "token": "ghu_minted"})
@@ -278,6 +295,7 @@ def test_primary_and_remove(tool: Tool, hub: HubFake, account: User) -> None:
     assert tool.run("github", "status")[1]["login"] == "octo-work"
     assert tool.run("github", "primary", "--identity", "x")[1]["error"] == "invalid_argument"
     assert tool.run("github", "primary", "--identity", uuid7())[1]["hub_error"] == "not_found"
+    _test_the_release_follows_the_primary_mark(tool, main, other)
     # an own record: whether the devices revoke the token at GitHub (minted by the platform) or where to revoke it
     removed = tool.run("github", "remove", "--identity", main)[1]
     assert removed == {
@@ -580,6 +598,23 @@ def test_own_connect_options(tool: Tool, hub: HubFake, account: User) -> None:
     )
     assert opened(hub, connected["request_id"]) == {"identity_id": identity, "signing_key": True}
     assert relay(hub).requests[connected["request_id"]]["org_id"] is None
+
+
+def test_a_connect_for_a_waiting_operation_is_released_to_its_workgroup(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """ADR-636: `--release-wg` (the waiting card's next step) sends `release_wg`, so the device stores the connection
+    released to that workgroup; never for a company account, and only a workgroup ID."""
+    org, wg, _device = assign_device(tool, hub, account)
+    relay(hub).script["github.connect"] = [[({"step": "done", "login": "octo", "identity_id": uuid7()}, True)]]
+    code, connected = tool.run("github", "connect", "--token", "-", "--release-wg", wg, "--wait", "5", stdin="ghp_x\n")
+    assert code == 0, connected
+    assert opened(hub, connected["request_id"]) == {"token": "ghp_x", "release_wg": wg}
+    assert identities.connect_body(SimpleNamespace(org=org, identity=None, signing_key=False, release_wg=wg)) == {
+        "org_id": org
+    }
+    code, refused = tool.run("github", "connect", "--release-wg", "default", "--wait", "5")
+    assert (code != 0, refused["error"]) == (True, "invalid_argument")
 
 
 def test_response_and_body_contracts() -> None:

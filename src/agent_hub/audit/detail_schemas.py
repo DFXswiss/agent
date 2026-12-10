@@ -2197,6 +2197,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "limit": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
             "used": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
             "requested": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+            "declared": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
         },
         "required": ["reason", "scope", "limit", "used", "requested"],
     },

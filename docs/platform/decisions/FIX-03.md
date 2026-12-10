@@ -41,6 +41,10 @@ Goal: every commit a task makes is signed and verified by GitHub, or the operati
   HOT-52, and the account check by its existing per-version memory), or, when there is none, what a person can do.
   A `signing: "none"` refused for a committer whose commits are signed names that instead: commit again without
   `none` (`KEEP_SIGNED`).
+
+  Later change ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md), [KONZEPT E-72](../KONZEPT.md#e-72)):
+  the record the next step names is one the task owner may act with (`own` only where the owner released it to the
+  workgroup, or `task_org` enabled for it), not one of the acting human.
 - Every path that creates a commit of a task goes through this check: `github.commit` (also `merge: true`, the merge
   and conflict resolution of ADR-084, and the empty start commit of `allow_empty`) and `github.rebase` (its pre-check
   calls `commit_identity`; it has no `signing` parameter). The **branch keeper** of HOT-43 wrote unsigned merge

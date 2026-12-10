@@ -30,9 +30,10 @@ idle until a person wrote again, although the instruction was not done.
 - `run_once(deliverer)` (from the daemon task `model_fallback`, every `fallback.TICK_S`): every due row whose session
   is still idle (or suspended by the idle timer or a pause: a main session is resumed first) gets the continuation
   `CONTINUATION` with the platform's sender line `speaker.PLATFORM_RETRY` and a stable prompt ID per failure
-  (`prompt_id`), recorded first with the person of the interrupted turn (`credentials.acting.turn_actor`,
-  `credentials.acting.continuation` with the cause `retry`), so the continued turn keeps that person's GitHub
-  connection. Under the deliverer's lock of the session, like every other prompt. A row is dropped when the session
+  (`prompt_id`), recorded first with the person of the interrupted turn and its typed flag
+  (`credentials.acting.continue_turn` with the cause `retry`), so the audit names that person after the continuation
+  too; its connections follow the task (KONZEPT E-72, ADR-636). Under the deliverer's lock of the session, like
+  every other prompt. A row is dropped when the session
   ended or when a person's prompt waits for it (it starts the next turn anyway). While a credit or model pause holds
   the session (`billing.pause.deferred`) the row stays due: a model pause continues the turn once capacity is back
   (`waiting`: the pause counts it as interrupted, `model.fallback`, and marks the row handed over with its sentence,
@@ -261,8 +262,7 @@ async def _continue(deliverer: Any, session_id: str) -> None:
     attempts, failed_at = found
     continued = prompt_id(session_id, failed_at)
     async with env.transaction() as conn:
-        actor = await acting.still_acting(env.context, conn, session_id, await acting.turn_actor(conn, session_id))
-        await acting.continuation(conn, session_id=session_id, prompt_id=continued, actor_id=actor, cause=CAUSE)
+        actor = await acting.continue_turn(env.context, conn, session_id=session_id, prompt_id=continued, cause=CAUSE)
     try:
         async with await env.client(row) as guest:
             await speaker.register(

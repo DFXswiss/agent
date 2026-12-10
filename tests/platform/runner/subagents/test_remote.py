@@ -314,6 +314,36 @@ def test_an_instruction_to_a_remote_child_goes_through_the_hub_and_completes_onc
     run(rig, body)
 
 
+def test_a_typed_instruction_to_a_remote_child_carries_no_person(rig: Rig) -> None:
+    """ADR-636 point 5, ADR-631 section 7: the parent's turn was typed into its pane, so its person is the attached
+    writer, a guess - the instruction to a child on another device records nobody here, and its registration names
+    nobody at the hub, from whose `triggered_by` the child's device takes the person (`register.CHILD_TYPES`)."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent)])
+        writer = "01930005-0000-7000-8000-0000000000b0"
+        op_id = await found.ops.request(parent, "subagent.instruct", {"session_id": child, "prompt": "Check it."})
+        await sql(env, "UPDATE runner.operation SET actor_id = %s, actor_typed = true WHERE id = %s", writer, op_id)
+        task = asyncio.ensure_future(found.ops.pipeline.process(op_id))
+
+        async def routed_once() -> bool:
+            return any(item["operation_id"] == op_id for item in await routed(found))
+
+        await until(routed_once, "the routed instruction")
+        state(found, remote_children=[listed(child, parent, accepted=[op_id])])
+        await task
+        async with env.pool.connection() as conn:
+            mine = await instructions.get(conn, op_id)
+        assert mine is not None
+        assert mine.actor_id is None
+        (registered,) = [item for item in found.ops.hub.requests if item.get("operation_id") == op_id]
+        assert "triggered_by" not in registered
+
+    run(rig, body)
+
+
 def test_an_instruction_to_an_ended_or_foreign_remote_child_fails_not_found(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)

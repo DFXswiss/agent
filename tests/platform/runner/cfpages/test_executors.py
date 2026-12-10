@@ -28,6 +28,7 @@ import pytest
 from agent_runner.cfpages import access, client, executors, files
 from agent_runner.cfpages.executors import deploy, rollback
 from agent_runner.cfpages.op_prechecks import PRECHECKS
+from agent_runner.credentials import acting
 from agent_runner.errors import RunnerError
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed, PrecheckRequest
 from agent_runner.operations.settings import DEFAULTS
@@ -528,9 +529,8 @@ def test_a_task_without_a_release_is_refused(store_dsn: str, monkeypatch: pytest
         assert (unlisted.code, unlisted.message) == ("rights_denied", access.NOT_LISTED.format(project=PROJECT))
         store(env, token_body(wgs=[WG]), version=3)
         await forget(env)
-        for actor, owner in ((BOB, ALICE), (None, ALICE), (ALICE, None)):
-            other = await _refused(env, actor=actor, owner=owner)
-            assert (other.code, other.message) == ("rights_denied", access.NOT_OWNER)
+        unknown_owner = await _refused(env, owner=None)
+        assert (unknown_owner.code, unknown_owner.message) == ("rights_denied", acting.OWNER_UNKNOWN)
         elsewhere = pid("a/wg/left")  # released, but the owner has no explicit access there
         store(env, token_body(wgs=[WG, elsewhere]), version=4)
         await forget(env)
@@ -541,12 +541,19 @@ def test_a_task_without_a_release_is_refused(store_dsn: str, monkeypatch: pytest
                 PrecheckRequest(env.context, operation(), unknown, DEFAULTS, ROLLBACK)
             )
         assert foreign.value.code == "rights_denied"
-        failed = await _fails(env, op_env, actor=BOB)
-        assert (failed.code, failed.message, failed.retryable) == ("rights_denied", access.NOT_OWNER, False)
-        assert (await _fails(env, op_env, ROLLBACK, actor=BOB)).code == "rights_denied"
+        failed = await _fails(env, op_env, owner=None)
+        assert (failed.code, failed.message, failed.retryable) == ("rights_denied", acting.OWNER_UNKNOWN, False)
+        assert (await _fails(env, op_env, ROLLBACK, owner=None)).code == "rights_denied"
         assert api.requests == []  # nothing reached Cloudflare
         assert workvms.packed == []  # and nothing left the VM
         assert op_env.audits() == []
+        # who started the turn plays no part (KONZEPT E-72, ADR-636): another writer's prompt and a typed turn
+        # (no instructing person) use the owner's released token like the owner's own instruction
+        for actor in (BOB, None):
+            request = PrecheckRequest(env.context, operation(actor), session(), DEFAULTS, PARAMS)
+            assert (await PRECHECKS["cloudflare.pages_deploy"](request)).data == {}
+            token = await access.token_for(env.context, operation(actor), session(), PROJECT)
+            assert (token.owner_id, token.secrets()) == (ALICE, (TOKEN, ACCOUNT))
 
     run(store_dsn, monkeypatch, tmp_path, body)
 

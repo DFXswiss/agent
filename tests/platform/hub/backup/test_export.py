@@ -8,7 +8,7 @@ import hashlib
 import io
 import json
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import psycopg
@@ -28,10 +28,24 @@ from agent_hub.backup.tables import (
     decode,
     encode,
     export_tables,
+    format_timestamp,
     schema_tables,
 )
-from tests.platform.hub.backup.support import CANARIES, Estate, lines, rows_of
+from agent_hub.http.nonces import insert_nonce
+from tests.platform.hub.agents.support import stored_agent
+from tests.platform.hub.backup.support import (
+    CANARIES,
+    INVITE_CEREMONY,
+    LOGIN_CEREMONY,
+    NONCE_KEYS,
+    OTHER_NOTIFICATION,
+    Estate,
+    b64,
+    lines,
+    rows_of,
+)
 from tests.platform.hub.conftest import HubHarness
+from tests.platform.hub.orgs.support import new_id
 
 
 def test_every_table_of_the_schema_has_a_rule_or_a_reason(owner: psycopg.Connection[Any]) -> None:
@@ -230,7 +244,165 @@ def test_the_export_holds_no_plaintext(estate: Estate) -> None:
         raw = canary.encode()
         for form in (raw, raw.hex().encode(), base64.b64encode(raw), base64.urlsafe_b64encode(raw).rstrip(b"=")):
             assert form not in data
-    assert all(table not in data.decode() for table in ('"table":"ceremony"', '"table":"device_presence"'))
+    # rule E-66: the ceremonies leave the hub, but never a challenge or a hub value: zeros, a hub value only where one
+    # was set (the recovery readers tell the two kinds apart by it), expired at the export at the latest, `used_at` as
+    # it was
+    ceremonies = {row["id"]: row for row in rows_of(data, "ceremony")}
+    stored = {
+        str(row[0]): row[1:]
+        for row in estate.rows("SELECT id, hub_value IS NULL, used_at, expires_at, created_at FROM hub.ceremony")
+    }
+    assert INVITE_CEREMONY in ceremonies
+    now = estate.hub.clock()
+    for ceremony_id, row in ceremonies.items():
+        no_value, used_at, expires_at, created_at = stored[ceremony_id]
+        assert row["challenge"] == b64(bytes(32))
+        assert row["hub_value"] == (None if no_value else b64(bytes(32)))
+        assert row["used_at"] == (None if used_at is None else format_timestamp(used_at))
+        # the export time at the latest, and after the creation (the column's rule)
+        expected = max(min(expires_at, now), created_at + timedelta(microseconds=1))
+        assert row["expires_at"] == format_timestamp(expected)
+    for challenge, hub_value in estate.rows("SELECT challenge, hub_value FROM hub.ceremony"):
+        for secret in (bytes(challenge), bytes(hub_value or b"")):
+            if secret:
+                assert b64(secret).encode() not in data
+                assert secret.hex().encode() not in data
+    # rule E-66: a device's last contact leaves the hub, ended at the export at the latest (a restored hub counts the
+    # device as offline until it connects again)
+    presence = rows_of(data, "device_presence")
+    assert presence
+    assert all(row["disconnected_at"] is not None for row in presence)
+
+
+def test_the_history_of_another_orgs_notification_stays_with_that_org(estate: Estate) -> None:
+    """D1: the writer of this org got a notification of the other org; its kept row is the other org's."""
+
+    def kept(data: bytes) -> list[str]:
+        return [
+            row["row_key"]["id"]
+            for row in rows_of(data, "row_history")
+            if row["table_name"] == "notification" and row["row_key"]["id"] == OTHER_NOTIFICATION
+        ]
+
+    assert kept(estate.export()) == []
+    assert kept(estate.export(estate.other_org)) == [OTHER_NOTIFICATION]
+
+
+def test_a_ceremony_before_its_user_goes_with_its_invitation(estate: Estate) -> None:
+    """R2, M2: a ceremony of an invitation of the org goes to the org; a login ceremony without a user, pairing or
+    invitation belongs to no org and goes into no export."""
+    own = {row["id"] for row in rows_of(estate.export(), "ceremony")}
+    other = {row["id"] for row in rows_of(estate.export(estate.other_org), "ceremony")}
+    assert INVITE_CEREMONY in own
+    assert INVITE_CEREMONY not in other
+    assert LOGIN_CEREMONY not in own | other
+
+
+def _other_session(estate: Estate) -> str:
+    """A task and main session of the other org (rows of its export)."""
+    other, now = estate.other_org, estate.hub.clock()
+    task, session = new_id(), new_id()
+    with estate.hub.pool.connection() as connection, connection.transaction():
+        found = connection.execute(
+            "SELECT w.id, m.principal_id FROM hub.wg w JOIN hub.org_member m ON m.org_id = w.org_id"
+            " WHERE w.org_id = %s AND m.kind = 'user' LIMIT 1",
+            (other,),
+        ).fetchone()
+        assert found is not None
+        wg, owner = found
+        connection.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " VALUES (%s, %s, %s, %s, 'working', %s, %s, %s)",
+            (task, other, wg, owner, now, now, now),
+        )
+        connection.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at)"
+            " VALUES (%s, %s, %s, %s, %s, 0, 'working', %s)",
+            (session, task, other, wg, owner, now),
+        )
+    return session
+
+
+def test_pairings_and_their_ceremonies_go_to_their_owner_only(estate: Estate) -> None:
+    """M2: an expired orchestrator pairing of the other org is in that org's export only; a confirmed pairing (with the
+    network address it was opened from) in the new user's org only; the login ceremony of that pairing only there;
+    an anonymous pairing in no export - its rows are kept in the hub database only. C1: the login ceremony of a live
+    orchestrator pairing goes with its session's org only."""
+    hub, scene = estate.hub, estate.scene
+    other_session = _other_session(estate)
+    orchestrator, confirmed, anonymous, running = (stored_agent(hub, state="open") for _ in range(4))
+    ceremony, session_ceremony = new_id(), new_id()
+    with hub.pool.connection() as connection, connection.transaction():
+        for pairing in (orchestrator, running):
+            connection.execute(
+                "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
+                (other_session, new_id(), bytes(64), pairing.agent_id),
+            )
+        connection.execute(
+            "INSERT INTO hub.ceremony (id, kind, challenge, pairing_id, created_at, expires_at)"
+            " VALUES (%s, 'login', %s, %s, %s, %s)",
+            (session_ceremony, bytes([5] * 32), running.agent_id, hub.clock(), hub.clock() + timedelta(seconds=300)),
+        )
+    for pairing in (orchestrator, anonymous):
+        assert insert_nonce(hub.pool, pairing.key_id, "pairing", hub.clock())
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "UPDATE hub.agent SET source = 'browser', source_net = '203.0.113.7' WHERE id = ANY(%s)",
+            ([confirmed.agent_id, anonymous.agent_id],),
+        )
+        connection.execute(
+            "UPDATE hub.agent SET state = 'confirmed', user_id = %s, bundle_ct = %s, label_ct = %s, claim_hash = %s,"
+            " confirmed_at = %s, source = NULL, source_net = NULL WHERE id = %s",
+            (scene.admin.id, bytes(48), bytes(48), bytes(32), hub.clock(), confirmed.agent_id),
+        )
+        connection.execute(
+            "INSERT INTO hub.ceremony (id, kind, challenge, pairing_id, created_at, expires_at)"
+            " VALUES (%s, 'login', %s, %s, %s, %s)",
+            (ceremony, bytes([4] * 32), confirmed.agent_id, hub.clock(), hub.clock() + timedelta(seconds=300)),
+        )
+        # the expired pairings go (agents/orchestrator.py, agents/store.py)
+        connection.execute("DELETE FROM hub.agent WHERE id = ANY(%s)", ([orchestrator.agent_id, anonymous.agent_id],))
+
+    def kept(data: bytes) -> set[str]:
+        return {row["row_key"]["id"] for row in rows_of(data, "row_history") if row["table_name"] == "agent"}
+
+    own, other = estate.export(), estate.export(estate.other_org)
+    assert str(orchestrator.agent_id) in kept(other) - kept(own)
+    assert str(confirmed.agent_id) in kept(own) - kept(other)
+    assert str(anonymous.agent_id) not in kept(own) | kept(other)
+    assert "203.0.113.7" not in other.decode()
+    assert ceremony in {row["id"] for row in rows_of(own, "ceremony")}
+    assert ceremony not in {row["id"] for row in rows_of(other, "ceremony")}
+    assert session_ceremony in {row["id"] for row in rows_of(other, "ceremony")}
+    assert session_ceremony not in {row["id"] for row in rows_of(own, "ceremony")}
+    # the nonces of the pairings' keys: the orchestrator pairing's with its session's org, the anonymous one's nowhere
+    nonces = {
+        name: {row["key_id"] for row in rows_of(data, "request_nonce")}
+        for name, data in (("own", own), ("other", other))
+    }
+    assert orchestrator.key_id in nonces["other"] - nonces["own"]
+    assert anonymous.key_id not in nonces["own"] | nonces["other"]
+    # the anonymous pairing is kept, with the network address, in the hub's own database
+    kinds = estate.rows(
+        "SELECT sel_kind FROM hub.row_history WHERE table_name = 'agent' AND row_key ->> 'id' = %s",
+        str(anonymous.agent_id),
+    )
+    assert set(kinds) == {("none",)}  # its update (the network address) and its delete
+
+
+def test_a_request_nonce_goes_with_the_owner_of_its_key(estate: Estate) -> None:
+    """R1: the nonces of the org's device, users and agents go to the org's export, those of another org's to that
+    org's, the platform root's to every export - live and moved alike."""
+
+    def keys(data: bytes) -> set[str]:
+        return {row["key_id"] for table in ("request_nonce", "request_nonce_removed") for row in rows_of(data, table)}
+
+    own, other = keys(estate.export()), keys(estate.export(estate.other_org))
+    assert set(NONCE_KEYS["own"]) <= own
+    assert own.isdisjoint(NONCE_KEYS["foreign"])
+    assert set(NONCE_KEYS["foreign"][:2]) <= other  # the stranger's session and agent
+    assert "platform-root" in other
+    assert {row["owner_kind"] for row in rows_of(estate.export(), "request_nonce_removed")} == {"hub"}
 
 
 def test_an_unknown_org_is_refused(hub: HubHarness) -> None:

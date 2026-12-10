@@ -25,12 +25,39 @@ from agent_runner.github.client import GitHubOptions
 from agent_runner.guestlink.errors import GuestProtocolError, GuestRefused, GuestUnreachable
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.sessions import records as session_records
+from agent_runner.terminal import attached
 
+from ..credentials.kit import BOB
+from ..operations.test_typed_turn import Typed
+from ..sessions.kit import OWNER
 from ..sync.fakehub import CONTRACTS
 from .conftest import REPO, GitHub
 from .run10_kit import BINARY, R10, MockDouble, known_user, refused, run10, world
 
 SCHEMAS = SchemaSet(CONTRACTS)
+
+
+def test_a_typed_turn_checks_out_with_the_task_owners_released_account(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """KONZEPT E-72, ADR-636: bob types into the pane of the owner's session (his window paired with `write`); the
+    turn's `github.checkout` runs like a prompt of the task - with the owner's released account, never refused for want
+    of a confirmed sender - and the registration names bob."""
+    github = start_github(world=world())
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        typed = Typed(r.ok, sid)
+        with attached.writing(sid, BOB):
+            await typed.typed()
+            op = await r.run(sid, "github.checkout", {"repo": REPO})
+        assert (op.state, op.actor_id) == ("succeeded", BOB), op.answer
+        assert op.checked is not None
+        assert (op.checked["data"]["acting_user"], op.checked["data"]["identity_owner"]) == (OWNER, OWNER)
+        assert r.ok.hub.requests[-1]["triggered_by"] == BOB
+        assert (r.guest.work(sid) / "repos" / "octo-org" / "hello" / "README.md").is_file()
+
+    run10(store_dsn, github, tmp_path, body)
 
 
 def head(github: GitHub, branch: str = "main") -> str:
@@ -273,9 +300,9 @@ def test_a_session_without_a_vm_is_not_found(store_dsn: str, start_github: Any, 
         assert found is not None
         ctx = OperationContext(
             context=r.ok.env.context,
-            operation=SimpleNamespace(  # type: ignore[arg-type]
-                id=uuid7(), type="github.checkout", actor_id=found.owner_id, owner_id=found.owner_id
-            ),
+            operation=SimpleNamespace(
+                id=uuid7(), type="github.checkout", actor_id=found.owner_id, owner_id=found.owner_id, wg_id=found.wg_id
+            ),  # type: ignore[arg-type]
             session=replace(found, vm_id=None),
             params={"repo": REPO},
             data={"commit_sha": head(github)},

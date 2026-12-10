@@ -134,6 +134,46 @@ def test_retention_on_the_fake_clock(hub: HubHarness, clock: FixedClock) -> None
     clock.advance(7 * 3600)
     assert run(hub).samples_pruned == 1
     assert count(hub, "metric_sample") == 0
+    # rule E-66: the pass is a move - every pruned sample and rollup is in its archive, typed as it was
+    assert count(hub, "metric_sample_removed") == 4
+    assert count(hub, "metric_rollup_removed") == 1
+    with hub.pool.connection() as connection:
+        [(ts, device)] = connection.execute("SELECT ts, device_id::text FROM hub.metric_rollup_removed").fetchall()
+    assert (ts, device) == (bucket_start(now - timedelta(days=91)), DEVICE)
+
+
+def test_the_archives_keep_the_cpu_health_and_the_memory_series(hub: HubHarness, clock: FixedClock) -> None:
+    # rule E-66 with CPU-HEALTH (migration 20261210090918_cpu_health): a pruned sample and rollup keep these columns
+    memory = {"guest_mem_total_bytes": 4096, "mem_psi_full_avg60": 3.0, "oom_kills": 2}
+    at = clock() - timedelta(days=91)
+    insert_sample(
+        hub,
+        "vm",
+        "vm-0a1b2c3d",
+        at,
+        DEVICE,
+        memory=memory,
+        cpu_busy_ratio=0.25,
+        cpu_job_busy_ratio=0.5,
+        cpu_psi_some_avg10=12.5,
+        cpu_psi_some_total_usec=900,
+        load1=1.5,
+        cpu_probe="ok",
+    )
+    result = run(hub)
+    assert (result.samples_pruned, result.rollups_pruned) == (1, 1)
+    with hub.pool.connection() as connection:
+        archived_sample = connection.execute(
+            "SELECT cpu_busy_ratio, cpu_job_busy_ratio, cpu_psi_some_avg10, cpu_psi_some_total_usec, load1, cpu_probe,"
+            " guest_mem_total_bytes, mem_psi_full_avg60, oom_kills FROM hub.metric_sample_removed"
+        ).fetchall()
+        archived_rollup = connection.execute(
+            "SELECT cpu_busy_ratio_avg, cpu_job_busy_ratio_max, cpu_psi_some_avg10_avg, load1_max,"
+            " cpu_psi_some_total_usec, guest_mem_total_bytes_max, mem_psi_full_avg60_avg, oom_kills"
+            " FROM hub.metric_rollup_removed"
+        ).fetchall()
+    assert archived_sample == [(0.25, 0.5, 12.5, 900, 1.5, "ok", 4096, 3.0, 2)]
+    assert archived_rollup == [(0.25, 0.5, 12.5, 1.5, 900, 4096, 3.0, 2)]
 
 
 def test_a_backlog_of_raw_samples_goes_in_batches(

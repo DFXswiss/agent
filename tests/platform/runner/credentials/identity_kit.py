@@ -16,7 +16,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.github import selection
 
 from ..reconcile.rig import World, org_log
-from .kit import ALICE, WALL, ck, make_record, ms, pid, world_with_users
+from .kit import ALICE, RELEASED_WG, WALL, ck, make_record, ms, pid, world_with_users
 
 Json = dict[str, Any]
 ORG_A = pid("a/org")
@@ -32,7 +32,14 @@ def identity_body(
     token: str = "double-user-token",
     **extra: Any,
 ) -> Json:
-    return {"token": token, "login": login, "user_id": user_id, "scopes": [], "created_at": ms(WALL), **extra}
+    """An identity body, released to the test workgroup (`use`, ADR-636: a company record ignores it); `use=None`
+    leaves the release out."""
+    body = {"token": token, "login": login, "user_id": user_id, "scopes": [], "created_at": ms(WALL)}
+    body["use"] = {"wgs": [RELEASED_WG]}
+    body.update(extra)
+    if body["use"] is None:
+        del body["use"]
+    return body
 
 
 @dataclass
@@ -176,14 +183,14 @@ def session_of(
     )
 
 
-SAME = "same"
-"""`operation_of(owner=SAME)`: the task owner is the acting user."""
-
-
-def operation_of(actor: str | None = ALICE, op_type: str = "github.comment", *, owner: str | None = SAME) -> Any:
-    """An operation with its stamped acting user (HOT-14) and its task owner (ADR-628; by default the acting user)."""
-    task_owner = actor if owner == SAME else owner
-    return SimpleNamespace(id=uuid7(), type=op_type, actor_id=actor, owner_id=task_owner, params={})
+def operation_of(
+    actor: str | None = ALICE, op_type: str = "github.comment", *, owner: str | None = None, wg: str = RELEASED_WG
+) -> Any:
+    """An operation with its stamped acting user (HOT-14) of a task of `owner` (default: the actor; ADR-628, ADR-636)
+    in the test workgroup."""
+    return SimpleNamespace(
+        id=uuid7(), type=op_type, actor_id=actor, owner_id=actor if owner is None else owner, wg_id=wg, params={}
+    )
 
 
 async def deliver(

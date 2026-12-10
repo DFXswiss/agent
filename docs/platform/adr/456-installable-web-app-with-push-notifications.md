@@ -43,7 +43,8 @@ inkl Push Benachrichtigungen analog 21gifts/app").
    (kinds, IDs, counts).
 6. **Only to push services.** The hub sends only to `https` endpoints of the known push services (Apple, Google,
    Mozilla, Microsoft); any other address, an internal one above all, is refused when it is stored. A push service that
-   answers 404 or 410 has dropped the subscription: the hub deletes it.
+   answers 404 or 410 has dropped the subscription: the hub deletes it (since rule [E-66](../KONZEPT.md#e-66),
+   2026-12-08, its row is kept in `hub.row_history` with the endpoint only as `endpoint_sha256` and without its keys, `02-data-model.md` §2.10).
 
 ## Consequences
 

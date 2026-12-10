@@ -3,8 +3,9 @@
 A prompt the runner registered through ``POST /v1/sessions/{id}/prompts`` (``control_routes/prompts.py``) is
 accepted once, in its own session, with its verified author. Text typed straight into the session's pane is allowed
 (KONZEPT E-52: the ban of §6 Punkt 7 is removed): it is accepted as a turn of no platform prompt - a fresh
-``prompt_id`` that names no prompt, so the runner gives the turn no acting person (``agent_runner.credentials.acting``)
-and no personal credential acts in it. Only while the guest itself writes a registered prompt into that pane
+``prompt_id`` that names no prompt; the runner names the one person attached to write as the turn's acting user, for
+the audit only, and the turn acts as the agent of its task like every turn (``agent_runner.credentials.acting``,
+KONZEPT E-72, ADR-636). Only while the guest itself writes a registered prompt into that pane
 (``delivering``, ``agent_guest.delivery``) is other text refused, so a delivery mixed with text the TUI put back
 never runs and is typed again; and the text of a prompt whose delivery was just refused is refused too
 (``agent_guest.delivery.withdrawn``), so a late hook never runs that failed prompt as typed text.

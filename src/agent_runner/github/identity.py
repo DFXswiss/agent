@@ -1,17 +1,17 @@
 """The GitHub identity an operation acts with (KOR-47, ADR-078 sections 2 and 3; 03-api.md section 9; 05-runner.md
 section 12 step 3).
 
-The human H of ADR-078 is the **task owner** (ADR-628; `credentials.acting.identity_user`): a GitHub operation acts
-only with an identity of its task or of the task owner, never with the own account of the person who instructed the
-turn when that person is not the owner. The operation still needs an **acting user** of HOT-14 (ADR-070), the
-verified author of the prompt that started the session's turn (`operation.actor_id`): without one it acts with no
-identity at all (`github_not_connected`; the pipeline rejects it at once); a session whose owner is not known acts
-with none either (`identity_forbidden`, `OWNER_UNKNOWN`). Every opening of a record goes through
+The human H of ADR-078 is the **task owner** (KONZEPT E-72, ADR-636; `credentials.acting.identity_user`): the agent acts
+as the agent of its task, so the identity follows from the task, its workgroup and organization, never from the person
+whose prompt or typed text started the turn. H's own records act only while H released them to the session's workgroup
+(`acting.released`); an unreleased own record is skipped like a missing one, and when nothing else acts the operation is
+refused `identity_unavailable` with the remedy (`acting.NOT_RELEASED`, not held). A session whose owner is not known
+acts with no identity (`identity_forbidden`, `acting.OWNER_UNKNOWN`). Every opening of a record goes through
 `credentials.acting` (`acting.opened`, `acting.opened_identity`).
 
-**Alarm** (`foreign`): an explicit choice (parameter, session or task; a commit's author or committer; a subagent's
-identity) naming another person's personal record is refused as before (`identity_forbidden`, `FORBIDDEN`, the
-refusal `usable` gives such a record) and in addition counted (`agent_runner_github_identity_foreign_total`, Grafana
+**Alarm** (`foreign`, ADR-628): an explicit choice (parameter, session or task; a commit's author or committer; a
+subagent's identity) naming another person's personal record is refused as before (`identity_forbidden`, `FORBIDDEN`,
+the refusal `usable` gives such a record) and in addition counted (`agent_runner_github_identity_foreign_total`, Grafana
 rule `agent-runner-github-identity-foreign`) with the log line `runner.alert github_identity_foreign operation_id=
 task_id= session_id= source=`; also in the rounds of the branch keeper and the outcome reads, whose stand-in
 operations act for the task. Only a person's own read on their own device (`pull_status.Reader`, `own_read`) is
@@ -28,7 +28,7 @@ organization (`config.operator_github_org`, ADR-078 section 7) of another organi
 user member of that organization (`operator`). Never another person's personal record and never another
 organization's. **In a private organization** (the `private` flag of O's verified genesis, ADR-113 section 1) only
 H's own record is usable: no company record, no default, no operator's account - every `github.*` write acts with the
-connection of the task owner, and without one the operation waits for it. An organization whose
+task owner's released connection, and without one the operation waits for it. An organization whose
 log is not loaded counts as private. The owner and its kind come from the verified record (`credentials.identities`);
 a hub cannot change them. `usable_in` reads the enablement for one record and calls `usable`.
 
@@ -51,7 +51,7 @@ a hub cannot change them. `usable_in` reads the enablement for one record and ca
    write the repository (`keyed_writer`, `may_write`: `GET /repos/{repo}` answers and leaves the push to the token as
    the write types read it, `fork.may_push`, and the account check passes; the cached records first, the owners'
    lists at the hub only when none qualifies), so a commit of the task is signed and never silently unsigned;
-7. H's own primary record (`acting.opened`, fetched on demand);
+7. H's own primary record while released to the workgroup (`acting.opened`, fetched on demand);
 8. the operator's account (never in a private organization): the newest company record (header time) of the
    operator's organization whose body has `source:"operator"`, among the cached records of that organization (listed
    at the hub first when none is cached, `identities.known`).
@@ -126,10 +126,9 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
 FORBIDDEN = (
-    "The GitHub identity may not be used for this task (another person's account than the task owner's, or a"
-    " company account not enabled for this workgroup). Next step for the task owner: choose another GitHub account or"
-    " Automatic for the task on its page, or ask an admin of the organization to enable the company account for this"
-    " workgroup."
+    "The GitHub identity may not be used for this task (another person's account than the task owner's, or a company"
+    " account not enabled for this workgroup). Next step: choose another GitHub account or Automatic for the task on"
+    " its page, or ask an admin of the organization to enable the company account for this workgroup."
 )
 HUB_FAILED = "The GitHub identity could not be read from the hub."
 OTHER_ACCOUNT = "The GitHub identity's token belongs to another GitHub account than the identity; connect it again."
@@ -156,12 +155,10 @@ NOT_READER = (
     " agents > Organizations to confirm; the catch-up then gives this device the owner's credentials). Until then a"
     " company account enabled for this workgroup can act (`github.list_identities`)."
 )
-OWNER_UNKNOWN = (
-    "The owner of this task is not known on this device, so no GitHub identity may be used. Nothing was sent to GitHub;"
-    " ask the task owner to give the instruction again."
-)
 OWN, TASK_ORG, OPERATOR = "own", "task_org", "operator"
 CHECKED = "github_identity_checked"
+OWNER_UNKNOWN = acting.OWNER_UNKNOWN
+"""The refusal text of a session whose task owner is not known on this device (one text, `credentials.acting`)."""
 ALERT = "github_identity_foreign"
 FOREIGN_ATTRIBUTE = "github_identity_foreign"
 
@@ -177,7 +174,7 @@ class Resolved:
     """The task owner's primary record (`acting.opened`)."""
     source: str
     acting_user: str
-    """H of ADR-078: the task owner (ADR-628; the key keeps its name in the pre-check data)."""
+    """H of ADR-078: the task owner (ADR-636; the key keeps its name in the pre-check data)."""
     version: int = 0
     """The record's version (the key of the account check)."""
     account: object = None
@@ -199,9 +196,12 @@ CURRENT: ContextVar[Resolved] = ContextVar("github_identity")
 """The identity resolved for the pre-check that is running (`resolved`)."""
 KEY_ABSENT: ContextVar[bool] = ContextVar("github_key_absent", default=False)
 """The task owner's own record exists but this device holds no `CK` to open it (the resolution that is running)."""
+REFUSED_OWN: ContextVar[str | None] = ContextVar("github_refused_own", default=None)
+"""Why the task owner's own record exists but may not act (the resolution that is running): `not_released` (not
+released to the session's workgroup) or `owner_left` (the owner no longer writes in it)."""
 KEY_MISSING = (
-    "The GitHub connection of the task owner exists, but this device has not received the owner's credential key"
-    " yet; the operation waits for it and continues by itself once the key arrives."
+    "The GitHub connection of the task owner exists, but this device has not received the owner's credential key yet;"
+    " the operation waits for it and continues by itself once the key arrives."
 )
 
 
@@ -243,6 +243,34 @@ def not_reader() -> CheckFailed:
     return CheckFailed("identity_unavailable", message=NOT_READER)
 
 
+def not_released() -> CheckFailed:
+    """The task owner's own record is not released to the workgroup (not held: only the owner's release helps)."""
+    return CheckFailed("identity_unavailable", message=acting.NOT_RELEASED)
+
+
+def owner_left() -> CheckFailed:
+    """The task owner no longer writes in the workgroup, so the owner's own record never acts for the task (not held:
+    waiting does not bring the owner back, ADR-636)."""
+    return CheckFailed("identity_unavailable", message=acting.OWNER_LEFT)
+
+
+OWN_REFUSALS = {acting.NOT_RELEASED_REASON: not_released, acting.OWNER_LEFT_REASON: owner_left}
+"""The refusal of each reason the task owner's own record may not act for (`acting.opened`)."""
+
+
+def own_refusal(reason: str | None) -> CheckFailed | None:
+    """The refusal of an own record that may not act (`OWN_REFUSALS`), None for any other reason."""
+    refusal = OWN_REFUSALS.get(reason or "")
+    return None if refusal is None else refusal()
+
+
+def refused_own(error: Exception) -> str | None:
+    """The reason of `OWN_REFUSALS` the error carries, None for any other error."""
+    if isinstance(error, CredentialUnavailable) and error.reason in OWN_REFUSALS:
+        return error.reason
+    return None
+
+
 @dataclass
 class ForeignCount:
     """Refused uses of another person's personal record since the daemon started (`foreign`)."""
@@ -282,12 +310,11 @@ def foreign(context: Any, operation: Any, source: str) -> CheckFailed:
 
 
 def person(operation: Any) -> str:
-    """The identity person of an operation with an acting user (`acting.identity_user`); `CheckFailed` without one."""
-    if operation.actor_id is None:
-        raise CheckFailed("github_not_connected", message=acting.NO_ACTOR)
+    """The identity person of an operation: the task owner (`acting.identity_user`), whoever started the turn
+    (ADR-636); `CheckFailed` while the owner is not known."""
     user = acting.identity_user(operation)
     if user is None:
-        raise CheckFailed("identity_forbidden", message=OWNER_UNKNOWN)
+        raise CheckFailed("identity_forbidden", message=acting.OWNER_UNKNOWN)
     return user
 
 
@@ -403,15 +430,23 @@ def valid_body(body: Mapping[str, Any], owner_kind: str) -> bool:
 
 async def opens(context: Any, operation: Any, found: Identity, *, operator: bool = False) -> bool:
     """The record opens for the operation with a token or as a company record's App (and, with `operator`, is the
-    operator's token); a company record whose author was revoked is `unverifiable` (module docstring)."""
+    operator's token); a company record whose author was revoked is `unverifiable` (module docstring). The task
+    owner's own record that is not released to the workgroup, or whose owner no longer writes in it, is refused with
+    its text (`own_refusal`); a primary record the hub refuses to answer is no missing release, so that record does not
+    open (held as not connected, like any record the hub refuses)."""
     try:
         async with acting.opened_identity(context, operation, found) as body:
             if operator:
                 return valid_token(body) and body.get("source") == "operator"
             return valid_body(body, found.owner_kind)
-    except CredentialUnavailable as error:
-        if error.code == identities.AUTHOR_REVOKED:
+    except CredentialUnavailable as unavailable:
+        if unavailable.code == identities.AUTHOR_REVOKED:
             raise unverifiable(found.id, found.owner) from None
+        refusal = own_refusal(refused_own(unavailable))
+        if refusal is not None:
+            raise refusal from None
+        return False
+    except HubRefusal:
         return False
 
 
@@ -458,8 +493,9 @@ async def _default(
 
 
 async def primary(context: Any, operation: Any) -> Resolved | None:
-    """The task owner's own primary record (`acting.identity_user`) when it opens with a token. A record this device
-    cannot open for want of the owner's `CK` is remembered for the message (`KEY_MISSING`, ADR-470 §6 d)."""
+    """The task owner's own primary record when it opens with a token and is released to the workgroup. A record this
+    device cannot open for want of the owner's `CK` is remembered for the message (`KEY_MISSING`, ADR-470 §6 d), one
+    that may not act - not released, or its owner no longer writes in the workgroup - likewise (`REFUSED_OWN`)."""
     try:
         async with acting.opened(context, operation, "github") as body:
             if not valid_token(body):
@@ -468,6 +504,9 @@ async def primary(context: Any, operation: Any) -> Resolved | None:
     except (CredentialUnavailable, HubRefusal) as unavailable:
         if isinstance(unavailable, CredentialUnavailable) and unavailable.reason == "key_missing":
             KEY_ABSENT.set(True)
+        reason = refused_own(unavailable)
+        if reason is not None:
+            REFUSED_OWN.set(reason)
         return None
     async with store_session(context.pool) as conn:
         record_id = await acting.primary_record_id(conn, operation)
@@ -544,7 +583,7 @@ async def keyed(context: Any, operation: Any, session: Any, book: OrgBook, *, li
                 signer = isinstance(body.get("signing_key"), dict) and valid_token(body) and found.owner_kind != ORG
                 key = signer or company_app(body, found.owner_kind)
                 copy = body.get("source") == "operator"
-        except CredentialUnavailable:
+        except (CredentialUnavailable, HubRefusal):
             continue
         if named is None or not key or copy:
             continue
@@ -704,8 +743,12 @@ async def resolve(request: PrecheckRequest) -> Resolved:
     except Held:
         raise not_connected() from None
     KEY_ABSENT.set(False)
+    REFUSED_OWN.set(None)
     own = await primary(context, operation)
     found = await _preferred(request, book, own) or own or await _operator(context, book, request, user)
+    refusal = None if found is not None else own_refusal(REFUSED_OWN.get())
+    if refusal is not None:
+        raise refusal  # only the owner's release or write access helps: not held
     if found is None:
         # waiting helps only a device that may receive H's credential key; any other never receives H's connection
         if not await waiting_helps(context, user):

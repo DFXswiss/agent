@@ -259,6 +259,7 @@ def test_refusals_store_nothing(
         (("--signing-key",), "app_options"),
         (("--device", "x"), "app_options"),
         (("--request", "x"), "app_options"),
+        (("--release-wg", "00000000-0000-7000-8000-000000000001"), "app_options"),
         (("--no-org",), "org_missing"),
         (("--no-key",), "app_options"),
         (("--app-id", "0"), "app_options"),

@@ -3,8 +3,8 @@ step 3; RUN-07's registry hook `<area>/op_prechecks.py:PRECHECKS`, ADR-041).
 
 They run after the formal checks and before the dedupe tag and the registration. Every pre-check of a `github.*` type
 except `github.request_connection` runs after the resolution of the identity the operation acts with for its task
-owner (`identity.resolved`, KOR-47, ADR-078 section 3, ADR-628; `credentials.acting.identity_user`, which also needs
-the acting user of HOT-14) and uses that identity's token:
+(`identity.resolved`, KOR-47, ADR-078 section 3; the task owner's records, `credentials.acting`, ADR-636) and uses that
+identity's token:
 
 - `connection(request)`: the resolved identity opens on this device and holds a token (`github_not_connected`
   otherwise). `github.list_repositories` uses only this; its pre-check data carries the workgroup's allow-list for the
@@ -13,19 +13,21 @@ the acting user of HOT-14) and uses that identity's token:
 - `verified_connection(request)` (`github.request_connection`, KOR-25): the task owner's **own** connection (the
   primary record, `ops.actor_client`): `GET /user` with its token, so a revoked token is not answered with its login: no
   record -> `github_not_connected` (held) while the connection may still reach this device, else `identity_unavailable`
-  at once (`identity.waiting_helps`, `identity.NOT_READER`); `401` -> `github_not_connected` (the runner holds the
-  operation and the task owner is asked to connect again), an account other than the record's `user_id` ->
-  `identity_unavailable`, any other failure -> `upstream_error`. Its data names that record (`github_identity`) and the
-  task owner (`acting_user`).
+  at once (`identity.waiting_helps`, `identity.NOT_READER`); a record not released to the workgroup ->
+  `identity_unavailable` at once with the remedy (`identity.not_released`, ADR-636: only the owner's release helps);
+  `401` -> `github_not_connected` (the runner holds the operation and the owner is asked to connect again), an account
+  other than the record's `user_id` -> `identity_unavailable`, any other failure -> `upstream_error`. Its data names
+  that record (`github_identity`) and the owner (`acting_user`).
 - `repo_access(request)` (every type with `repo`): additionally `GET /repos/{repo}` with the resolved identity's
   token: an access refusal (`404`, SAML single sign-on, an organisation's restriction of OAuth Apps or classic tokens)
   -> `repo_not_accessible` with the one next step (`reach.refusal`, KOR-65: the pipeline holds the operation and asks
   the owner of the task's GitHub identity to take that step), `401` -> `github_not_connected`; any other failure ->
-  `upstream_error` (a pre-check is not retried: the session may request the operation again). Types that write to
-  the repository go where the identity may write (`fork.route`, HOT-33): the repository itself (with the
-  connection's reach, `reach.check_write`), or the identity's fork when it may only read the repository (the data's
-  `fork`), or `repo_read_only` at once when no fork can be used. `github.create_pull_request` opens a pull request
-  from that fork when the identity may only read the repository and its fork holds the head (`fork.pull_route`).
+  `upstream_error` (a
+  pre-check is not retried: the session may request the operation again). Types that write to the repository go
+  where the identity may write (`fork.route`, HOT-33): the repository itself (with the connection's reach,
+  `reach.check_write`), or the identity's fork when it may only read the repository (the data's `fork`), or
+  `repo_read_only` at once when no fork can be used. `github.create_pull_request` opens a pull request from that fork
+  when the identity may only read the repository and its fork holds the head (`fork.pull_route`).
 
 RUN-10 registers its own pre-checks for `github.checkout`, `github.commit` and `github.push` (the registry allows one
 per type) and calls `repo_access` first, so every `github.*` type gets the same connection and access checks.
@@ -57,6 +59,10 @@ async def verified_connection(request: PrecheckRequest) -> PrecheckResult:
     try:
         async with ops.actor_client(request.context, request.operation) as client:
             answer = await client.request("GET", "/user")
+    except ops.NotReleased:
+        raise identity.not_released() from None  # only the owner's release helps: not held (ADR-636)
+    except ops.OwnerLeft:
+        raise identity.owner_left() from None  # waiting does not bring the owner back: not held (ADR-636)
     except ops.NotConnected:
         # held only while the connection may still reach this device (`identity.waiting_helps`)
         user = acting.identity_user(request.operation)

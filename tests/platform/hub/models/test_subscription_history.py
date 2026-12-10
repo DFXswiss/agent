@@ -19,6 +19,7 @@ from agent_hub.errors import HubError
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.subscriptions import history, jobs
 from tests.platform.hub.events.support import Json
+from tests.platform.hub.kept import history as kept_history
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -297,6 +298,22 @@ def test_a_primary_record_limited_without_an_end_names_no_release(keys: Keys) ->
     assert fable == {"usable": False, "binding": "five_hour", "release": None}
 
 
+def test_a_newer_reading_of_the_same_bucket_keeps_the_one_it_replaces(keys: Keys) -> None:
+    """Rule E-66: within a 5-minute bucket the newest reading wins the live row, the replaced one is kept."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    record = _further(meter, writer)
+    first, second = meter.time(-120), meter.time(-60)
+    assert bucket_start(parse_time(first)) == bucket_start(parse_time(second))
+    _reading(meter, writer, record, first, window("seven_day", 5))
+    _reading(meter, writer, record, second, window("seven_day", 9))
+    assert [row[1] for row in _samples(meter, record)] == [parse_time(second)]
+    [(op, key, old, kind, sel)] = kept_history(keys.hub.pool, "subscription_sample")
+    assert (op, key["credential_id"], kind, sel) == ("update", record, "user", writer.id)
+    assert set(old) >= {"at", "reading"}
+    assert old["reading"] != _samples(meter, record)[0][2]
+
+
 def test_samples_older_than_the_retention_are_pruned(keys: Keys) -> None:
     meter = keys.bill.meter
     writer = meter.scene.writer
@@ -313,6 +330,11 @@ def test_samples_older_than_the_retention_are_pruned(keys: Keys) -> None:
     assert [row[1] for row in _samples(meter, record)] == [parse_time(kept)]
     assert keys.rows("SELECT at FROM hub.operator_sample") == [(parse_time(kept),)]
     assert jobs.prune_history(keys.hub) == 0
+    # rule E-66: the pruned samples are kept in row_history (by owner and by device), the reads no longer see them
+    [(op, key, _old, kind, sel)] = kept_history(keys.hub.pool, "subscription_sample", "delete")
+    assert (op, key["credential_id"], kind, sel) == ("delete", record, "user", writer.id)
+    [pruned] = kept_history(keys.hub.pool, "operator_sample", "delete")
+    assert (pruned[1]["label"], pruned[3], pruned[4]) == ("seat-a", "device", keys.issuer.id)
     # the newest sample of a subscription stays whatever its age (the page counts its newest reading): a record and a
     # file measured only before the retention keep that one sample; a file no device lists any more loses it
     lonely = _further(meter, writer)

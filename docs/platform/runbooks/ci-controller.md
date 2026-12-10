@@ -503,21 +503,21 @@ so the checks start within `poll_seconds`; a heavy check then waits for the defe
 Every heavy check that has a run on a head gets its own status `agent/<name>` on GitHub, in every setting of `statuses`
 (§9), also `aggregate`.
 
-**After a restart of the controller** (an update, `launchctl kickstart`): the heads live in memory only. The controller
-applies again every command among the newest 100 comments of the repository that names a current head
-(`ci.order number=<n> ...` once more): the heavy check comes back into the head's runs and into `agent/ci` under the
-same key, the runner joins the check it still knows, and one that ran during the restart gets its final status. A
-command that is no longer among the newest 100 comments (on a busy repository a few hours) is not read again. A heavy
-check that was still running then comes back from the ledger (`open-heads.json` in the spool, the heads with open checks): the
-restarted controller follows it again and it ends with its result. One that had ended is not in the ledger: the
-restarted controller then starts the head's light checks alone, and `agent/ci` reports them alone - after they passed a
-`success` ("1 of 1 passed") under the same digest. The heavy check's own `agent/<name>` from before the restart stays on
+**After a restart of the controller** (an update, `launchctl kickstart`): a replay never starts a check again; only a
+new comment does. The ledger (`open-heads.json` in the spool) keeps every handled command that names a current head
+(`orders`: comment ID, head and names) and every command not applied yet (`pending`); the restarted controller skips
+the comments it names (no `ci.order` line for them) and applies the pending ones once. A heavy check that was queued
+or running at the restart comes back from the ledger's heads (the heads with open checks), also on a draft without the
+label `ci`: the restarted controller follows it again and it ends with its result (`ci.orphan_resumed`). One that had
+ended is not started again, also when the runner no longer knows its key: the restarted controller starts the head's
+light checks alone, and `agent/ci` reports them alone - after they passed a `success` ("1 of 1 passed") under the same
+digest. The heavy check's own `agent/<name>` from before the restart stays on
 the commit, and that is what blocks: the merge gate finds it (a heavy check with a status of the app under the base's
 digest ran) and a `failure`, `error` or `pending` there refuses the merge whatever `agent/ci` says. A repository that
 requires only `agent/ci` in its GitHub branch protection does not see that `agent/<name>`; there only the merge gate of
 `github.merge` holds it. To run the heavy check again, post the command again. A command for an older head is dropped as
-before. If the runner restarted as well, it no longer knows the check, and the heavy check runs again for the same head.
-A command posted while the controller was stopped takes effect at its next poll if it is still among the newest 100
+before. A ledger that was lost or unreadable (`ci.ledger_invalid`) knows no handled command: then the commands among the
+newest 100 comments apply once more. A command posted while the controller was stopped takes effect at its next poll if it is still among the newest 100
 comments; otherwise post it again. GitHub Actions' heavy suites start separately with
 `gh workflow run <workflow>.yml --ref <branch>` (CONTRIBUTING.md, "Heavy test suites").
 

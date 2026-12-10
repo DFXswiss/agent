@@ -63,6 +63,7 @@ const VIEWS: Readonly<Record<string, string>> = {
   DeviceList: 'src/ui/screens/devices/DevicesScreen.tsx',
   DeviceCard: 'src/ui/screens/devices/DevicesScreen.tsx',
   TreeList: 'src/ui/screens/monitoring/UnassignedScreen.tsx',
+  GithubRelease: 'src/ui/settings/sections/github/index.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */

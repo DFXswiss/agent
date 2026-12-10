@@ -19,6 +19,7 @@ from agent_hub.jobs import Job
 from agent_hub.registry import JOBS, concat_sequences
 from tests.platform.hub.auth.authenticator import Account, FakeBrowser, seed_invite
 from tests.platform.hub.conftest import HubHarness
+from tests.platform.hub.kept import history
 
 DAY = 24 * 3600
 USER_TABLES = (
@@ -83,6 +84,43 @@ def test_a_registration_without_accept_is_released_after_24_hours(
     # The invitation is usable again until it expires.
     assert browser.register_begin(invite).status_code == 200
     assert release(hub) == 0
+
+
+def test_a_released_registration_is_kept_without_its_secrets(browser: FakeBrowser, orphan: tuple[str, Account]) -> None:
+    """Rule E-66: every row the release deletes and the invitation's reset are kept in `row_history` (selected by the
+    user), without the sealed bundle, the ceremony challenge and the key wraps; the user stays unable to sign in."""
+    hub = browser.hub
+    invite, account = orphan
+    user = uuid.UUID(account.user_id)
+    hub.clock.advance(DAY)
+    assert release(hub) == 1
+    kept = rows(
+        hub,
+        "SELECT table_name, op, old_values, sel_kind, sel_id FROM hub.row_history WHERE sel_id = %s"
+        " ORDER BY changed_at, table_name",
+        user,
+    )
+    deleted = {table for table, op, *_ in kept if op == "delete"}
+    assert deleted >= {table for table, _ in USER_TABLES}
+    assert {(kind, sel) for *_, kind, sel in kept} == {("user", user)}
+    values = {table: old for table, op, old, *_ in kept if op == "delete"}
+    assert "ct" not in values["identity_bundle"]
+    assert {"challenge", "hub_value"}.isdisjoint(values["ceremony"])
+    assert "wrap" not in values["key_wrap"]
+    assert values["passkey"]["user_id"] == account.user_id
+    # the registration set the invitation's user (kept: it had none), the release reset it (kept: the user)
+    [(old,)] = rows(
+        hub,
+        "SELECT old_values FROM hub.row_history WHERE table_name = 'invite' AND op = 'update'"
+        " AND old_values ->> 'registered_user' IS NOT NULL",
+    )
+    assert (old["registered_user"], old["registered_at"] is not None) == (account.user_id, True)
+    assert "package_ct" not in old
+    # the readers treat the user as gone, exactly as before
+    assert set(user_rows(hub, account.user_id).values()) == {0}
+    with pytest.raises(AssertionError):
+        browser.login(account)
+    assert rows(hub, "SELECT registered_user FROM hub.invite WHERE id = %s", invite) == [(None,)]
 
 
 def test_a_released_registration_keeps_its_telegram_bot_row_removed(
@@ -160,6 +198,10 @@ def test_ceremonies_are_purged_after_one_day(browser: FakeBrowser) -> None:
     hub.clock.advance(2)
     assert jobs.purge_old_ceremonies(hub.app.state.hub) == 1
     assert rows(hub, "SELECT count(*) FROM hub.ceremony") == [(1,)]
+    # rule E-66: the purged ceremony is kept in row_history without its challenge and hub value
+    [(op, _key, old, _kind, _sel)] = history(hub.pool, "ceremony")
+    assert (op, old["kind"]) == ("delete", "login")
+    assert {"challenge", "hub_value"}.isdisjoint(old)
 
 
 def test_the_jobs_run_in_the_job_runner(browser: FakeBrowser, orphan: tuple[str, Account]) -> None:

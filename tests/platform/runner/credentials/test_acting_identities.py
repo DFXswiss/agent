@@ -14,7 +14,7 @@ from agent_runner.credentials import acting, cache, identities
 from agent_runner.credentials.cache import CredentialUnavailable
 
 from .identity_kit import ORG_A, IdentityHub, deliver, identity_body, operation_of
-from .kit import ALICE, BOB, Env, kit_env, make_record, pid
+from .kit import ALICE, BOB, Env, github_body, kit_env, make_record, pid
 
 Body = Callable[[Env, IdentityHub], Awaitable[None]]
 OPERATOR_TOKEN = "operator-double-token-1"  # not a secret: compared only
@@ -37,7 +37,7 @@ def operator_file(tmp_path: Path) -> Path:
     return found
 
 
-def test_identity_records_open_only_for_the_acting_user_and_never_as_a_foreign_copy(
+def test_identity_records_open_only_for_the_task_owner_and_never_as_a_foreign_copy(
     store_dsn: str, tmp_path: Path
 ) -> None:
     async def body(env: Env, hub: IdentityHub) -> None:
@@ -49,17 +49,20 @@ def test_identity_records_open_only_for_the_acting_user_and_never_as_a_foreign_c
         assert own is not None
         assert company is not None
         assert copy is not None
-        async with acting.opened_identity(env.context, operation_of(), own) as body_:
-            assert body_["login"] == "octo-user"
         async with acting.opened_identity(env.context, operation_of(BOB), company) as body_:
             assert body_["login"] == "octo-org"  # a company record is no personal connection
         reasons = []
-        for operation, record in ((operation_of(None), own), (operation_of(BOB), own)):
+        for operation, record in ((operation_of(None), own), (operation_of(BOB), own)):  # no owner; bob's own task
             with pytest.raises(CredentialUnavailable) as refused:
                 async with acting.opened_identity(env.context, operation, record):
                     pass
             reasons.append(refused.value.reason)
-        assert reasons == ["no_actor", "not_actor"]
+        assert reasons == ["no_owner", "not_owner"]
+        env.hub.records[(ALICE, "github")] = make_record(github_body())  # the owner's released primary record
+        await cache.fetch(env.context, ALICE, "github")
+        # the person of the turn plays no part: bob's turn in alice's task opens alice's released record
+        async with acting.opened_identity(env.context, operation_of(BOB, owner=ALICE), own) as body_:
+            assert body_["login"] == "octo-user"
         with pytest.raises(ValueError, match="personal connection"):
             async with acting.opened_identity(env.context, operation_of(op_type="task.set_title"), own):
                 pass
@@ -71,7 +74,58 @@ def test_identity_records_open_only_for_the_acting_user_and_never_as_a_foreign_c
         assert shared.value.reason == "shared"
         async with env.pool.connection() as conn:
             assert await acting.primary_record_id(conn, operation_of(None)) is None
-            assert await acting.primary_record_id(conn, operation_of()) is None
+            assert await acting.primary_record_id(conn, operation_of()) is not None  # the primary record stored above
+
+    run(store_dsn, body)
+
+
+def test_a_further_own_record_opens_only_through_the_primary_records_release(store_dsn: str) -> None:
+    """ADR-636: the release lives on the owner's primary record; a `use` in a further record counts for nothing, so
+    what `release-github` and the web's checkboxes show and take back is the whole release. A person's own read on
+    their own device and a copy of the operator's account need no release."""
+
+    async def body(env: Env, hub: IdentityHub) -> None:
+        await env.add_ck()
+        own = await identities.meta(env.context, hub.add(identity_body(), owner=ALICE))
+        assert own is not None
+        # a further own record opens only through the release of the owner's primary record, never through a `use` of
+        # its own: that one is shown and taken back nowhere (ADR-636, the release lives on the primary record)
+        second = await identities.meta(env.context, hub.add(identity_body(login="alice-two", use=None), owner=ALICE))
+        assert second is not None
+        for record in (own, second):  # `own` carries a `use` of its own, `second` none: both closed without a primary
+            with pytest.raises(CredentialUnavailable) as closed:
+                async with acting.opened_identity(env.context, operation_of(), record):
+                    pass
+            assert closed.value.reason == acting.NOT_RELEASED_REASON
+        env.hub.records[(ALICE, "github")] = make_record(github_body(released=()))
+        await cache.fetch(env.context, ALICE, "github")
+        with pytest.raises(CredentialUnavailable) as unreleased:  # a primary record that names no workgroup
+            async with acting.opened_identity(env.context, operation_of(), own):
+                pass
+        assert unreleased.value.reason == acting.NOT_RELEASED_REASON
+        env.hub.records[(ALICE, "github")] = make_record(github_body(), version=2)
+        await cache.fetch(env.context, ALICE, "github")
+        for record, login in ((own, "octo-user"), (second, "alice-two")):
+            async with acting.opened_identity(env.context, operation_of(), record) as body_:
+                assert body_["login"] == login
+        # the release names the operation's workgroup only
+        with pytest.raises(CredentialUnavailable) as elsewhere:
+            async with acting.opened_identity(env.context, operation_of(wg=pid("a/wg/elsewhere")), own):
+                pass
+        assert elsewhere.value.reason == acting.NOT_RELEASED_REASON
+        # no release needed: a person's own read, and a copy of the operator's account
+        env.hub.records[(ALICE, "github")] = make_record(github_body(released=()), version=3)
+        await cache.fetch(env.context, ALICE, "github")
+        reader = operation_of()
+        reader.own_read = True
+        async with acting.opened_identity(env.context, reader, own) as body_:
+            assert body_["login"] == "octo-user"
+        operator_copy = await identities.meta(
+            env.context, hub.add(identity_body(login="dfx-bot", use=None, source="operator"), owner=ALICE)
+        )
+        assert operator_copy is not None
+        async with acting.opened_identity(env.context, operation_of(), operator_copy) as body_:
+            assert body_["login"] == "dfx-bot"
 
     run(store_dsn, body)
 

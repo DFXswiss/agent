@@ -59,18 +59,31 @@ def test_the_quote_is_checked_against_the_instruction_of_the_turn(
         await session(conn)
         main = await records.get(conn, MAIN)
         assert main is not None
-        assert not await quote.instructed(conn, b"k", main, OWNER, "nutze den testmodus")  # no prompt yet
+
+        async def asks(actor: str | None, text: str, typed: bool = False, sess: Any = main) -> bool:
+            return await quote.instructed(conn, b"k", sess, actor, text, typed=typed)
+
+        assert not await asks(OWNER, "nutze den testmodus")  # no prompt yet
         await _prompt(conn, OLDER, 1, OWNER)
         await _prompt(conn, EVENT, 2, OWNER)
-        assert await quote.instructed(conn, b"k", main, OWNER, "nutze den   Testmodus")
-        assert not await quote.instructed(conn, b"k", main, OWNER, "halte dich an A38")  # not this turn's prompt
-        assert not await quote.instructed(conn, b"k", main, OWNER, "nutze den orchestrator")
-        assert not await quote.instructed(conn, b"k", main, OWNER, " x ")  # too short once folded
-        assert not await quote.instructed(conn, b"k", main, None, "nutze den testmodus")  # several persons or none
-        assert not await quote.instructed(conn, b"k", main, ORG, "nutze den testmodus")  # another author
-        assert not await quote.instructed(conn, b"k", replace(main, depth=1), OWNER, "nutze den testmodus")
+        assert await asks(OWNER, "nutze den   Testmodus")
+        assert not await asks(OWNER, "halte dich an A38")  # not this turn's prompt
+        assert not await asks(OWNER, "nutze den orchestrator")
+        assert not await asks(OWNER, " x ")  # too short once folded
+        assert not await asks(None, "nutze den testmodus")  # several persons or none
+        assert not await asks(ORG, "nutze den testmodus")  # another author
+        assert not await asks(OWNER, "nutze den testmodus", sess=replace(main, depth=1))
+        # an operation of a turn of text typed into the pane has no verified instruction text: the owner's older prompt
+        # proves nothing about it (KONZEPT E-72, ADR-636). The operation's stamp decides, never the session's current
+        # flag, which a later turn may have changed before the pre-check runs - in both directions.
+        assert not await asks(OWNER, "nutze den testmodus", typed=True)
+        await conn.execute("UPDATE runner.session SET turn_typed = true WHERE id = %s", (MAIN,))
+        assert await asks(OWNER, "nutze den testmodus")  # a prompt's request checked while a typed turn is open
+        await conn.execute("UPDATE runner.session SET turn_typed = false WHERE id = %s", (MAIN,))
+        assert not await asks(OWNER, "nutze den testmodus", typed=True)  # a typed request checked in a later turn
+        assert await asks(OWNER, "nutze den testmodus")
         texts.pop(EVENT)
-        assert not await quote.instructed(conn, b"k", main, OWNER, "nutze den testmodus")  # unreadable
+        assert not await asks(OWNER, "nutze den testmodus")  # unreadable
 
     with_conn(store_dsn, body)
 
@@ -79,8 +92,8 @@ def test_the_precheck(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[tuple[Any, ...]] = []
     answer = {"value": True}
 
-    async def instructed(_conn: Any, key: bytes, session: Any, actor: Any, text: str) -> bool:
-        seen.append((key, session, actor, text))
+    async def instructed(_conn: Any, key: bytes, session: Any, actor: Any, text: str, *, typed: bool) -> bool:
+        seen.append((key, session, actor, text, typed))
         return answer["value"]
 
     monkeypatch.setattr(quote, "instructed", instructed)
@@ -90,8 +103,8 @@ def test_the_precheck(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
         async with AsyncConnectionPool(store_dsn, open=False) as pool:
             await pool.open()
 
-            def request(params: dict[str, Any]) -> Any:
-                operation = SimpleNamespace(actor_id=OWNER)
+            def request(params: dict[str, Any], typed: bool = False) -> Any:
+                operation = SimpleNamespace(actor_id=OWNER, actor_typed=typed)
                 return SimpleNamespace(
                     context=SimpleNamespace(pool=pool), operation=operation, session="s", params=params
                 )
@@ -99,7 +112,10 @@ def test_the_precheck(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
             await op_prechecks.mode_check(request({"mode": "test", "on": False}))
             assert seen == []  # off needs no quote
             await op_prechecks.mode_check(request({"mode": "test", "on": True, "quote": "nutze den testmodus"}))
-            assert seen == [(b"key", "s", OWNER, "nutze den testmodus")]
+            assert seen == [(b"key", "s", OWNER, "nutze den testmodus", False)]
+            # the operation's own stamp of a typed turn goes to the check (ADR-636)
+            await op_prechecks.mode_check(request({"mode": "test", "on": True, "quote": "q12"}, typed=True))
+            assert seen[1:] == [(b"key", "s", OWNER, "q12", True)]
             answer["value"] = False
             with pytest.raises(CheckFailed) as refused:
                 await op_prechecks.mode_check(request({"mode": "test", "on": True}))

@@ -362,7 +362,8 @@
   },
   "src/agent_hub/contexts/routes.py": {
    "LIST_MAX": "page",
-   "MAX_EPOCH": "integer"
+   "MAX_EPOCH": "integer",
+   "MAX_SAFE": "integer"
   },
   "src/agent_hub/contexts/start_failures.py": {
    "FAILURES_MAX": "retry"
@@ -936,6 +937,9 @@
    "MAX_CHANGES": "answer",
    "MAX_FILE": "size",
    "MAX_TOTAL": "answer"
+  },
+  "src/agent_runner/github/connect_store.py": {
+   "MAX_RELEASE": "answer"
   },
   "src/agent_runner/github/device_flow.py": {
    "MAX_EXPIRES": "integer",
@@ -1879,6 +1883,9 @@
   "contracts/api/device-ci-handovers-room.request.json": {
    "/properties/memory_mib/maximum": "integer"
   },
+  "contracts/api/device-context-chunk-put.request.json": {
+   "/properties/size/maximum": "integer"
+  },
   "contracts/api/device-github-identities-list.response.json": {
    "/properties/identities/maxItems": "open"
   },
@@ -2475,6 +2482,7 @@
    "/properties/attempts/maximum": "integer"
   },
   "contracts/audit/session.context_refused.json": {
+   "/properties/declared/maximum": "integer",
    "/properties/limit/maximum": "integer",
    "/properties/requested/maximum": "integer",
    "/properties/used/maximum": "integer"
@@ -2534,7 +2542,8 @@
   "contracts/credentials/github.json": {
    "/$defs/app_form/properties/app/properties/installations/maxItems": "answer",
    "/$defs/app_form/properties/scopes/maxItems": "answer",
-   "/$defs/token_form/properties/scopes/maxItems": "answer"
+   "/$defs/token_form/properties/scopes/maxItems": "answer",
+   "/$defs/token_form/properties/use/properties/wgs/maxItems": "answer"
   },
   "contracts/credentials/mailbox.json": {
    "/properties/imap_port/maximum": "integer",

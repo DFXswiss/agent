@@ -185,7 +185,8 @@ Status: Accepted (2026-12-04, AUTH-01; the owner's rule E-55 and the owner's dec
    proof ceremony `POST /v1/me/proof/begin` (the `recovery_rotate` ceremony of KOR-01, generalised to every method:
    passkey assertion, OPAQUE login, access-key signature; `04-crypto.md` §5.14.5). A request signed by an access key
    is a proof by itself. The ceremony replaces `POST /v1/me/recovery/begin`, which stays as its alias for one release.
-3. **Removal** of a method deletes its slot and its record; the last sign-in method cannot be removed (`last_method`,
+3. **Removal** of a method deletes its slot and its record (since rule [E-66](../KONZEPT.md#e-66) their rows stay in
+   `hub.row_history` without the sealed `ct`); the last sign-in method cannot be removed (`last_method`,
    generalising `last_passkey`; a password method counts only while its handle is verified, §4.3). The optional
    recovery code is not a sign-in method.
 4. **No reset.** No endpoint resets a password, a passphrase or an email to open an account; "forgot password" means
@@ -308,7 +309,7 @@ consent of ADR-060 until open decision D-538-1 (ADR-538 §6, §9). This section 
    method row per passkey and links existing sessions.
 3. An account of an agent alone converts on its tool's next command: the tool turns its agent key into an access key
    (method `key`, slot `key:<key_id>` sealed to the same X25519 key, `method_sig` by the identity it holds), then
-   deletes the old `bundle_ct` with `r` – the conversion pattern of ADR-082 §5. The old confirmation form `bundle_ct`
+   deletes the old `bundle_ct` with `r` (a secret, never kept in `hub.row_history`, E-66) – the conversion pattern of ADR-082 §5. The old confirmation form `bundle_ct`
    is then refused for every account (`409 client_outdated`), whatever its methods.
 4. Accounts whose passkey gives no PRF are offered a passphrase after their next unlock (§6.2).
 5. Clients that send an old form get `client_outdated`, as today.

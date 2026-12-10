@@ -8,7 +8,8 @@ import pytest
 from agent_hub.device import features
 from agent_hub.stream import presence
 from agent_runner.sync import ws as runner_ws
-from tests.platform.hub.conftest import HubHarness
+from tests.platform.hub.conftest import CURRENT_RUNNER_FEATURES, HubHarness
+from tests.platform.hub.kept import history
 
 
 @pytest.mark.parametrize(
@@ -70,3 +71,7 @@ def test_connect_records_the_announced_features(hub: HubHarness) -> None:
         features.record_features(connection, second, ["log.admit"])
         features.record_features(connection, second, ["log.admit"])  # unchanged: no write
         assert features.outdated_devices(connection, [str(second)]) == []
+    # rule E-66: every replaced announcement is kept in row_history, once per change (by the device)
+    replaced = [(row[4], row[2]["features"]) for row in history(hub.pool, "device") if "features" in row[2]]
+    assert replaced[-1] == (str(second), CURRENT_RUNNER_FEATURES)
+    assert (str(first), ["log.admit"]) in replaced
