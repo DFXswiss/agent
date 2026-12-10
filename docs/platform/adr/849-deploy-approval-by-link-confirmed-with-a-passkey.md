@@ -196,10 +196,11 @@ ADR-076 match `human.approval` only, so this decision amends five of them for `d
   (`/approve/<request_id>`), because only the passkey ceremony in the browser signs. `--decline [--text …]` writes the
   `deploy.decision` `declined` with the text as its reason, as the view's "Decline" does, and only for the approver.
 - **§5:** for such a record `task.attention` goes to the request's `approver_id` while that person reads the workgroup,
-  and to the task owner only when the owner is the approver. Each request is an occasion of its own (`ref` =
-  `needs_decision:approval:<request_id>`), and the rule "a further occasion of the same task notifies only once the
-  previous `task.attention` of that task was read" counts per recipient: an unread notice of approver A never holds
-  back the first notice of approver B's request.
+  and to the task owner only when the owner is the approver. The `ref` keeps ADR-076's form
+  `needs_decision:approval:<seq>`; each new request changes the record and so is a new occasion with a new `seq`, and
+  the rule "a further occasion of the same task notifies only once the
+  previous `task.attention` of that task was read" counts per recipient (`recipient_id`, as the hub's attention rule
+  already does): an unread notice of approver A never holds back the first notice of approver B's request.
 - **§8:** for such a record the view does not offer approve / decline as a prompt `Approved.` / `Declined.`. It offers
   "Review and approve", which opens the approval page (`/approve/<request_id>`), and "Decline", which writes the
   `deploy.decision` below; both only to the approver.
@@ -329,10 +330,14 @@ values of the record that are secret never enter them (above).
   retire --kind deploy_target --id <id>` retires one. The web client knows the kind (lists, checks, rotates,
   retires).
 - **No deletion** ([E-66](../KONZEPT.md#e-66): the hub does not delete what it received). A `deploy_target` record is
-  never deleted. Retiring writes a new version of the record marked `retired`; the hub keeps every version. The
-  executor refuses a retired record like a missing one (`not_found`, naming the label), and a retired record's label
-  may be used again. Its namespace stays reserved, so no later record of the owner can make an approval given for the
-  retired target verify elsewhere.
+  never deleted. Retiring stores the record once more as version + 1, with the same body (label and namespace
+  included) and `retired: true` in it; like every credential record the hub keeps one row per record, so the retired
+  body replaces the earlier one in that row (`hub.credential`, as any new version does) and no history table is added.
+  The executor refuses a retired record like a missing one (`not_found`, naming the label).
+- **Which records the uniqueness checks count.** The label check below and the executor's lookup by label skip retired
+  records, so a retired record's label may be used again and a reused label is never ambiguous. The namespace check
+  below includes retired records, so a retired target's namespace stays reserved and no later record of the owner can
+  make an approval given for the retired target verify elsewhere.
 - **One namespace per target.** The signed text names only repository, branch and commit, so one assertion would verify
   on every target that shares the repository and the namespace, and one gesture would fill the T3 slot of each of them.
   Storing a record (agent tool, web client) is therefore refused when its `namespace` equals the namespace of another
@@ -412,8 +417,9 @@ Each step is one pull request ("ADR-849 step N"), small enough for one worker, w
    for the change notices and the `CK` rotation, agent tool commands, web client kind. Tests:
    `tests/platform/tool/test_deploy_target.py` (secrets from stdin only, `list` shows label and release only, a second
    record with the same namespace or the same label refused; the executor refuses an ambiguous label; `retire` keeps
-   the record, the executor refuses it, its label can be used again and its namespace cannot; there is no delete
-   path),
+   the record: opened after the retire it is version + 1, `retired: true`, with the same namespace; the executor
+   refuses it; a new record with the retired label is stored and a request with that label reaches the new record, a
+   new record with the retired namespace is refused; there is no delete path),
    `web/tests/core/credentials/deploy-target.test.ts`.
 4. **Target client in the central executor**: SSH through Cloudflare Access with the pinned host key, the forced-command
    interface (status, bundle, signature), redaction of every record value. Tests:
@@ -424,7 +430,8 @@ Each step is one pull request ("ADR-849 step N"), small enough for one worker, w
    amendment of ADR-076 (rule 3a, the open request kept across prompts, `task.attention` to the approver), rows of 15-prerequisites.md for every new refusal.
    Tests: `tests/platform/runner/deployapproval/test_request.py`, `tests/platform/runner/deployapproval/test_status.py`,
    a hub test of the attention derivation next to the existing ones (an open request stays `needs_decision/approval`
-   across a later human prompt and a subagent wake, and leaves it at decision and at expiry; with approver A's notice unread, a request to approver B notifies B); `tests/platform/test_prerequisites.py` stays
+   across a later human prompt and a subagent wake, and leaves it at decision and at expiry; with approver A's notice unread, a request to approver B notifies B, and B's notice detail names the reason
+   `approval`); `tests/platform/test_prerequisites.py` stays
    green.
 6. **Approval page, `deploy.decision` and the continuation** (web client, hub event kind): the page, the blob check,
    the ceremony, decline, the view's actions of the amended ADR-076 §8 and the agent tool's `--approve`/`--decline` of §7, `request_closed` with its enum entry and its
