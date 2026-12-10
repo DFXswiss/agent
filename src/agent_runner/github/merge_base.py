@@ -4,10 +4,14 @@ commit, no ref update; the merge commit is `github.commit` with `merge: true`.
 
 Pre-check (after the identity resolution of ADR-078; no dedupe slot - every call prepares anew):
 
-1. `GET /repos/{r}` (access, write); `GET /repos/{r}/pulls/{n}` (`404` -> `not_found`): open, not merged, and the head
-   in the same repository - a closed or merged pull request or a head in another repository (a fork) is
-   `merge_unsupported`, for a fork with the way that works (`FORK`: move the pull request into the repository, then
-   merge there; c92f3ca0); the head branch must not be protected by the workgroup settings (`branch_protected`);
+1. `GET /repos/{r}` (access, write: `access.writable`); `GET /repos/{r}/pulls/{n}` (`404` -> `not_found`): open and
+   not merged (else `merge_unsupported`); the head in the same repository or in the fork the writes of the acting
+   identity go to (`fork.route`, HOT-33) with a head this task created (`results.own_commits`, the bound of
+   `github.rebase`): the merge commit of `github.commit` and the push then go to that fork branch, which the pull
+   request is updated on; a head in any other repository (another account's fork, a deleted one) or a fork head the
+   task did not write is `merge_unsupported` (`OTHER_FORK`, `NOT_OWN`); the head branch must not be protected by the
+   workgroup settings (`branch_protected`). The repository holds the head commit of every pull request
+   (`refs/pull/<n>/head`), so every read below stays in it; only the writes of a fork's merge go to the fork;
 2. the **base tip** `GET /repos/{r}/git/ref/heads/{base}` (GitHub's `base.sha` of the pull request can lag behind;
    missing -> `not_found`) and the merge base `GET /repos/{r}/compare/{tip}...{head}` (`merge_base_commit`; no
    common history -> `merge_unsupported`); `up_to_date` iff the merge base is the tip - nothing else happens then;
@@ -15,7 +19,8 @@ Pre-check (after the identity resolution of ADR-078; no dedupe slot - every call
    clean); anything the export skipped (a link, a special file, a protected name the session wrote) is
    `workspace_dirty`; the regular files must equal the head's tree (regular files without protected names) or the digest
    the runner stored for the directory (`merge_prep.remembered`: the last checkout or preparation, or the snapshot of a
-   succeeded commit - then only while the head or the branch it was committed to contains that commit, else
+   succeeded commit - then only while the head or the branch it was committed to (in the fork for a fork's head)
+   contains that commit, else
    `workspace_dirty`, push first); anything else is `workspace_dirty` naming up to 20 paths. Where the directory holds
    git's modes (`checkout.modes_kept`, HOT-62), a `chmod` not committed yet is a change as well: against the head a
    file whose mode differs from the head's, against the remembered state its digest, which then names the execute bits
@@ -43,7 +48,8 @@ on both sides: `merge3.merge_text` for text (clean -> the merged version; confli
 Then the preparation is stored (`merge_prep.save`): every path whose result differs from the head, every conflict, the
 head's and base's entries of the conflicts without markers and the marker-like lines the head's and base's versions of
 every `content` conflict already contain; and the digest of the imported files. A protected text merged at blob level is
-uploaded as a blob (`POST /git/blobs`; the merge commit refers to it, the workspace never holds it). Result `{repo,
+uploaded as a blob (`POST /git/blobs` where the merge commit is written - the fork for a fork's head; the merge commit
+refers to it, the workspace never holds it). Result `{repo,
 number, branch, base, head_sha, base_sha, merge_base_sha, up_to_date, conflicts (at most 1 000, by path),
 conflicts_total, dir, files, bytes}`.
 """
@@ -61,7 +67,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote
 
 from agent_runner import bulkio, sealfile
@@ -80,6 +86,7 @@ from agent_runner.github import (
 )
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
+from agent_runner.operations import results
 from agent_runner.operations.extensions import (
     CheckFailed,
     OperationContext,
@@ -89,6 +96,7 @@ from agent_runner.operations.extensions import (
 )
 from agent_runner.operations.rules import branch_valid, protected
 from agent_runner.orgs.db import session as store_session
+from agent_runner.sync.runtime import SyncRuntime, runtime
 
 MAX_CONFLICTS_LISTED = 1000
 MAX_PATHS_NAMED = 20
@@ -102,22 +110,20 @@ TIMED_OUT = (
     "The merge took longer than 10 minutes and was stopped; the workspace is unchanged. Call github.merge_base again."
 )
 NOT_OPEN = "The pull request is not open."
-FORK = (
-    "The head branch of pull request #{number} is in the fork {fork}, where the platform writes no merge commit. Move"
-    " the pull request into {repo}: github.create_branch in {repo} with a new branch name from its head commit {sha},"
-    " github.create_pull_request from that new branch as a draft that names #{number}, then github.merge_base on the"
-    " new pull request. If the result of github.create_branch names a fork, the GitHub account may not write to"
-    " {repo}: ask the person with human.question to give it write access, then create the branch again with another"
-    " new name."
+OTHER_FORK = (
+    "The head branch of pull request #{number} is in {fork}, where the writes of this task's GitHub account do not"
+    " go: the platform merges the base only into a branch it writes."
 )
-"""The refusal of a pull request from a fork (c92f3ca0): it names the way that works - the pull request moved into the
-repository, whose branch takes the signed merge commit -, never a rebase."""
+NOT_OWN = (
+    "The head of pull request #{number} in the fork {fork} was not created by this task: the platform merges the base"
+    " only into the task's own branch."
+)
 DELETED_FORK = "(a deleted fork)"
 
 
-def fork_refusal(repo: str, number: int, fork: str | None, sha: str) -> str:
-    """The message of `merge_unsupported` for a head in a fork (`FORK`), at most 1024 characters."""
-    return FORK.format(number=number, fork=fork or DELETED_FORK, repo=repo, sha=sha)[:1024]
+def fork_refusal(text: str, number: int, fork: str | None) -> str:
+    """A message of `merge_unsupported` for a head in a fork (`OTHER_FORK`, `NOT_OWN`), at most 1024 characters."""
+    return text.format(number=number, fork=fork or DELETED_FORK)[:1024]
 
 
 NO_HISTORY = "The head and the base of the pull request have no common history."
@@ -154,14 +160,35 @@ async def _pull(github: GitHubClient, repo: str, number: int) -> dict[str, Any]:
         raise CheckFailed("merge_unsupported", message=NOT_OPEN)
     head_repo = head.get("repo")
     name = ops.obj(head_repo).get("full_name") if head_repo is not None else None
-    if not isinstance(name, str) or name.lower() != repo.lower():
-        found = name if isinstance(name, str) else None
-        sha = ops.text(head.get("sha"), ops.SHA_RE)
-        raise CheckFailed("merge_unsupported", message=fork_refusal(repo, number, found, sha))
+    if not isinstance(name, str):
+        raise CheckFailed("merge_unsupported", message=fork_refusal(OTHER_FORK, number, None))
     refs = (head.get("ref"), base.get("ref"))
     if not all(branch_valid(ref) for ref in refs):
         raise ops.invalid()
-    return {"head_ref": str(refs[0]), "head_sha": ops.text(head.get("sha"), ops.SHA_RE), "base_ref": str(refs[1])}
+    found = {"head_ref": str(refs[0]), "head_sha": ops.text(head.get("sha"), ops.SHA_RE), "base_ref": str(refs[1])}
+    if name.lower() != repo.lower():
+        found["fork"] = ops.text(name, ops.REPO_RE)
+    return found
+
+
+async def _own_fork(request: PrecheckRequest, routed: Mapping[str, Any] | None, pull: Mapping[str, str]) -> None:
+    """A head in a fork (module docstring, step 1): the fork the writes of the acting identity go to (`fork.route`)
+    and a head this task created (`results.own_commits`, as `github.rebase` bounds it); `merge_unsupported` else."""
+    fork, number = pull["fork"], int(request.params["number"])
+    target = routed.get("repo") if routed is not None else None
+    if not isinstance(target, str) or target.lower() != fork.lower():
+        raise CheckFailed("merge_unsupported", message=fork_refusal(OTHER_FORK, number, fork))
+    session = request.session
+    own = await results.own_commits(
+        request.context,
+        request.context.pool,
+        session.task_id,
+        wg_id=session.wg_id,
+        storage_key=cast(SyncRuntime, runtime(request.context)).storage_key,
+        needed=pull["head_sha"],
+    )
+    if pull["head_sha"] not in own:
+        raise CheckFailed("merge_unsupported", message=fork_refusal(NOT_OWN, number, fork))
 
 
 async def _tip(github: GitHubClient, repo: str, branch: str) -> str:
@@ -362,7 +389,8 @@ async def _protect(request: PrecheckRequest, github: GitHubClient, repo: str, pu
     # pushed yet reaches the push check like any other committed change
     executable = frozenset(path for path, mode in modes.items() if mode == gitobj.EXEC_MODE) if kept else frozenset()
     if known is not None and merge_prep.matches(files, known, executable):
-        if known.commit is None or await _pushed(github, repo, pull["head_sha"], known):
+        # a fork's head: the task's commits and its branch are in the fork (`github.commit` wrote them there)
+        if known.commit is None or await _pushed(github, pull.get("fork", repo), pull["head_sha"], known):
             return
         raise CheckFailed("workspace_dirty", message=UNPUSHED)
     differ = {path for path in set(files) | set(view) if files.get(path) != view.get(path)} | moved
@@ -372,8 +400,10 @@ async def _protect(request: PrecheckRequest, github: GitHubClient, repo: str, pu
 async def check(request: PrecheckRequest) -> PrecheckResult:
     repo, number = str(request.params["repo"]), int(request.params["number"])
     async with access.client(request) as github:
-        info = await access.repository(github, repo, write=True)
+        info, routed = await access.writable(github, repo)
         pull = await _pull(github, repo, number)
+        if "fork" in pull:
+            await _own_fork(request, routed, pull)
         if protected(pull["head_ref"], request.settings.protected_branches):
             raise CheckFailed("branch_protected", message="The head branch of the pull request is protected.")
         tip = await _tip(github, repo, pull["base_ref"])
@@ -808,7 +838,8 @@ async def _compute(ctx: OperationContext, github: GitHubClient, progress: Progre
     labels = merge3.Labels(data["head_ref"], data["base_ref"])
     outcome = await bulkio.run(lambda: resolve(plan, o, a, b, store=store, labels=labels))
     files = workspace_view(outcome.result)
-    await _upload_hidden(github, repo, outcome.result, (a, b), store)
+    # written where the merge commit goes: the fork of a fork's head (`check`)
+    await _upload_hidden(github, str(data.get("fork", repo)), outcome.result, (a, b), store)
     progress.phase("merged", conflicts=len(outcome.conflicts))
     return Computed(a, b, outcome, files, scratch, store, executables(outcome.result))
 

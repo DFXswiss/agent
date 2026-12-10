@@ -249,6 +249,9 @@ KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 
 DBG01_AUDIT = "dfx.read"
 # ADR-524 section 6 (contracts/changes/CFP-01.md): a session deployed to Cloudflare Pages or rolled production back.
 CFP01_AUDIT = "cloudflare.pages"
+LOKI01_AUDIT = "loki.read logs.release"
+"""ADR-775 sections 3 and 5 (contracts/changes/LOKI-01.md): the hub ran a session's log query; an admin released a
+workgroup for production logs."""
 HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
 HOT51_AUDIT = "session.recovered session.recovery_exhausted"

@@ -1,0 +1,137 @@
+"""U-HUB-loki (ADR-775 section 3): `GET`/`PUT /v1/workgroups/{wg}/logs` - an admin of the organization releases a
+workgroup for production logs; the workgroup's readers see the release and the record of its log queries."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.loki import release
+from tests.platform.hub.loki.support import QUERY, Logs
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.orgs.support import new_id
+
+
+def view(logs: Logs, actor: Any = None, **query: str) -> tuple[int, Any]:
+    who = actor or logs.scene.reader
+    response = who.browser.get(f"/v1/workgroups/{logs.scene.wg}/logs", params=query)
+    return response.status_code, response.json()
+
+
+def test_nothing_is_released_by_default(logs: Logs) -> None:
+    assert view(logs) == (
+        200,
+        {"released": False, "set_by": None, "set_at": None, "configured": True, "queries": []},
+    )
+
+
+def test_an_admin_switches_the_release_on_and_off(logs: Logs) -> None:
+    admin = logs.scene.admin
+    response = logs.release()
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["released"], body["set_by"]) == (True, admin.id)
+    assert view(logs)[1]["released"] is True
+    # the same state again changes nothing and writes no second row
+    assert logs.release().json() == body
+    assert logs.release(False).json() == {"released": False, "set_by": None, "set_at": None}
+    assert logs.release(False).json() == {"released": False, "set_by": None, "set_at": None}
+    assert view(logs)[1]["released"] is False
+    # switching it off keeps the row (the hub deletes nothing it received, rule E-66) with who changed it last
+    assert logs.desk.rows("SELECT enabled, set_by::text FROM hub.logs_release") == [(False, admin.id)]
+    again = logs.release().json()
+    assert (again["released"], again["set_by"]) == (True, admin.id)
+    assert [(row[0], row[2], row[4]) for row in logs.audits("logs.release")] == [
+        ("ok", admin.id, {"enabled": True}),
+        ("ok", admin.id, {"enabled": False}),
+        ("ok", admin.id, {"enabled": True}),
+    ]
+    assert logs.desk.rows("SELECT count(*), bool_and(enabled) FROM hub.logs_release") == [(1, True)]
+
+
+def test_only_an_admin_of_the_organization_releases(logs: Logs) -> None:
+    scene = logs.scene
+    assert logs.release(actor=scene.writer).status_code == 403
+    assert logs.release(actor=scene.reader).status_code == 403
+    assert logs.release(actor=scene.stranger).status_code == 403
+    unknown = scene.admin.browser.put(f"/v1/workgroups/{new_id()}/logs", json={"enabled": True})
+    assert unknown.status_code == 404
+    logs.desk.execute("UPDATE hub.wg SET archived_seq = 1 WHERE id = %s", scene.wg)
+    assert logs.release().status_code == 403
+    assert logs.desk.rows("SELECT count(*) FROM hub.logs_release") == [(0,)]
+
+
+def test_strangers_do_not_see_the_record(logs: Logs) -> None:
+    assert view(logs, logs.scene.stranger)[0] == 404
+
+
+def test_the_record_of_the_log_queries_newest_first_and_paged(logs: Logs) -> None:
+    logs.released()
+    task, session = logs.session()
+    first, second = logs.accepted(session), logs.accepted(session)
+    assert logs.answer(first, session)["outcome"] == "ok"
+    logs.store.status = 503
+    assert logs.answer(second, session)["outcome"] == "failed"
+    status, body = view(logs)
+    assert status == 200
+    assert (body["released"], body["configured"], "next_before" in body, "truncated" in body) == (
+        True,
+        True,
+        False,
+        False,
+    )
+    newest, oldest = body["queries"]
+    assert (newest["operation_id"], newest["outcome"], newest["entries"]) == (second, "upstream_error", 0)
+    assert oldest == {
+        "operation_id": first,
+        "attempt": 1,
+        "task_id": task,
+        "session_id": session,
+        "owner_id": logs.scene.writer.id,
+        "triggered_by": None,
+        "query": QUERY,
+        "start": oldest["start"],
+        "end": oldest["end"],
+        "limit": 50,
+        "direction": "backward",
+        "outcome": "ok",
+        "entries": 3,
+        "started_at": oldest["started_at"],
+        "finished_at": oldest["finished_at"],
+    }
+    status, page = view(logs, limit="1")
+    assert [row["operation_id"] for row in page["queries"]] == [second]
+    status, rest = view(logs, limit="1", before=page["next_before"])
+    assert ([row["operation_id"] for row in rest["queries"]], rest["next_before"]) == ([first], None)
+    assert view(logs, before="not-a-cursor")[0] == 400
+
+
+def test_the_capped_answer_says_when_it_was_cut(logs: Logs, monkeypatch: pytest.MonkeyPatch) -> None:
+    logs.released()
+    _task, session = logs.session()
+    for _ in range(2):
+        assert logs.answer(logs.accepted(session), session)["outcome"] == "ok"
+    monkeypatch.setattr(release, "QUERIES_CAP", 1)
+    status, body = view(logs)
+    assert (status, len(body["queries"]), body["truncated"]) == (200, 1, True)
+
+
+def test_a_query_still_running_has_no_outcome_yet(logs: Logs) -> None:
+    logs.earlier(owner=logs.scene.writer.id, task=new_id(), count=1)
+    [running] = view(logs)[1]["queries"]
+    assert (running["outcome"], running["entries"], running["finished_at"]) == (None, None, None)
+
+
+def test_a_hub_without_a_login_says_so(ops: Ops) -> None:
+    response = ops.scene.reader.browser.get(f"/v1/workgroups/{ops.scene.wg}/logs")
+    assert (response.status_code, response.json()["configured"]) == (200, False)
+
+
+def test_a_cursor_key_names_an_attempt() -> None:
+    operation = new_id()
+    assert release._key(f"{operation}/2") == (UUID(operation), 2)
+    for text in (operation, f"{operation}/x"):
+        with pytest.raises(ValueError, match="key"):
+            release._key(text)
