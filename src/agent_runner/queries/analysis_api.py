@@ -62,6 +62,7 @@ DEFAULT_LIMIT, MAX_LIMIT = 50, 200
 MAX_GROUPS = 200
 MAX_POINTS = 1000
 MAX_DAYS = 92
+MAX_SPAN = timedelta(days=MAX_DAYS)
 MIN_STEP, MAX_STEP = 15, 9999999
 COUNT_MAX = 9007199254740991
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
@@ -99,6 +100,19 @@ METRICS = frozenset(
         "reachable",
         "free_vm_slots",
         "free_mem_bytes",
+        "cpu_busy_ratio",
+        "cpu_job_busy_ratio",
+        "cpu_psi_some_avg10",
+        "cpu_psi_some_total_usec",
+        "load1",
+        "guest_mem_total_bytes",
+        "guest_mem_available_bytes",
+        "swap_total_bytes",
+        "mem_psi_some_avg10",
+        "mem_psi_full_avg10",
+        "mem_psi_some_avg60",
+        "mem_psi_full_avg60",
+        "oom_kills",
     }
 )
 FIGURES = (
@@ -171,16 +185,33 @@ def now() -> datetime:
     return datetime.now(UTC)
 
 
-def period(found: Mapping[str, Any]) -> tuple[str | None, str | None, datetime]:
-    """`(since, until, end)` of the arguments: `end` is `until` or now; `since` before `end` and at most `MAX_DAYS`
-    days before it (module docstring)."""
-    since = optional(found, "since", lambda value: _moment(value) is not None)
-    until = optional(found, "until", lambda value: _moment(value) is not None)
+def _params_invalid(_names: list[str]) -> Exception:
+    return PARAMS_INVALID
+
+
+def period(
+    found: Mapping[str, Any],
+    *,
+    since_name: str = "since",
+    until_name: str = "until",
+    max_span: timedelta = MAX_SPAN,
+    refused: Callable[[list[str]], Exception] = _params_invalid,
+) -> tuple[str | None, str | None, datetime]:
+    """`(since, until, end)` of the arguments `since_name` and `until_name`: `end` is `until` or now; `since` before
+    `end` and at most `max_span` before it (module docstring: `MAX_DAYS` days). A broken rule raises
+    `refused(names)` with the arguments concerned: a time that is no time of the contract form (also null) names
+    itself, `since` not before `end` names `until_name`, a longer span names both (`loki.window` uses it so)."""
+    broken = [name for name in (since_name, until_name) if name in found and _moment(found[name]) is None]
+    if broken:
+        raise refused(broken)
+    since, until = found.get(since_name), found.get(until_name)
     end = now() if until is None else _moment(until)
     assert end is not None
     start = _moment(since)
-    if start is not None and (start >= end or end - start > timedelta(days=MAX_DAYS)):
-        raise PARAMS_INVALID
+    if start is not None and start >= end:
+        raise refused([until_name])
+    if start is not None and end - start > max_span:
+        raise refused([since_name, until_name])
     return since, until, end
 
 

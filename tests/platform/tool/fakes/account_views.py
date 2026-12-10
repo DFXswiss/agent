@@ -9,7 +9,7 @@ section 4):
 - `GET /v1/monitoring/overview?org` (member, else `404`; missing `org` `400`; with the work VMs of KOR-29 and the
   `summary`), `GET /v1/monitoring/series` (`range` - one of the hub's ranges, answered with the hub's window of it,
   `agent_hub.monitoring.read.range_window` - or every one of `from`, `to`, `step`, `step` at least 15; the answer
-  names its window);
+  names its window), `GET /v1/monitoring/job?id` (`jobs`, else `404`; JOB-TIMELINE);
 - `GET /v1/orgs/{org}/audit` (member: own rows and rows of readable workgroups; admin: all) with the filters (also
   `on_behalf_of`, KOR-52, and the time window `from`/`to`, both inclusive, rule E-58) and the page's `actors`
   (`agent_actors`: session -> `audit_agent` with the handles of `agent_hub.audit.agents.handles`, for the actors
@@ -87,6 +87,8 @@ class Views:
     bundles: dict[str, Json] = field(default_factory=dict)
     platform_invites: dict[str, Json] = field(default_factory=dict)
     series_queries: list[dict[str, str]] = field(default_factory=list)
+    jobs: dict[str, Json] = field(default_factory=dict)
+    """`GET /v1/monitoring/job` answers by job or run ID (JOB-TIMELINE); another ID is `404 not_found`."""
 
 
 def views(hub: HubFake) -> Views:
@@ -232,6 +234,10 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         found.series_queries.append(dict(query))
         window = {"from": format_time(start), "to": format_time(end), "step": step, "rollup": step >= 300}
         return 200, {"points": found.points, **window}
+
+    def job(request: Request, body: Any) -> tuple[int, Any]:
+        answer = found.jobs.get(request.query.get("id", ""))
+        return (404, {"error": "not_found"}) if answer is None else (200, answer)
 
     def audit_rows(request: Request, org: str) -> list[Json]:
         state = hub.orgs[org].log.state
@@ -443,6 +449,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
     hub.add_route("GET", r"/v1/me/quotas", quotas)
     hub.add_route("GET", r"/v1/monitoring/overview", overview)
     hub.add_route("GET", r"/v1/monitoring/series", series)
+    hub.add_route("GET", r"/v1/monitoring/job", job)
     hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/audit", audit)
     hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/audit/verify", verify)
     hub.add_route("GET", r"/v1/me/audit", account_audit)

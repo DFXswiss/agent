@@ -39,7 +39,6 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from agent_runner.crypto.ids import is_uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.identity import ensure_private_dir, write_new_file
 from agent_runner.vm.capacity import Candidate
@@ -307,25 +306,6 @@ async def task_active_on(db: Any, vm_id: str, task_id: str, other_than: str) -> 
         (vm_id, task_id, other_than),
     )
     return bool(rows)
-
-
-async def refused_before(db: Any, task_id: str, session_id: str, resume_from: str | None) -> bool:
-    """Whether this device refused the attempt right before `session_id` (`VmManager._host_gate`, the hub's last
-    resort): the task's newest other main session here ended `failed` without a VM, and no session of the task worked
-    since - the hub's `resume_from` (the newest earlier main session of the task that was not refused for capacity
-    before it worked, `agent_hub.sessions.device_state`) is absent or older than that refusal. Session IDs are the
-    hub's UUIDv7, so their text orders them by creation as the hub does. A refusal followed by a session that ran
-    elsewhere (a follow-up days later) therefore does not count."""
-    rows = await _rows(
-        db,
-        "SELECT id::text AS id, state = 'failed' AND vm_id IS NULL AS refused FROM runner.session"
-        " WHERE task_id = %s AND depth = 0 AND id <> %s ORDER BY created_at DESC, id DESC LIMIT 1",
-        (task_id, session_id),
-    )
-    if not rows or not rows[0]["refused"]:
-        return False
-    refused = str(rows[0]["id"])
-    return resume_from is None or (is_uuid7(resume_from) and is_uuid7(refused) and resume_from < refused)
 
 
 async def dedicated_done(db: Any, before: datetime) -> list[VmRow]:

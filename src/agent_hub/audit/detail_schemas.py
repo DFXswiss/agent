@@ -303,6 +303,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "size": [{"type": "string", "enum": ["standard", "large", "xlarge"]}, {"type": "null"}],
             "duration_ms": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}, {"type": "null"}],
             "workvm_id": [{"type": "string", "pattern": "^wvm-[0-9a-f]{8}$"}, {"type": "null"}],
+            "job_id": [{"type": "string", "pattern": "^j-[0-9a-f]{12}$"}, {"type": "null"}],
         },
         "required": ["stage", "event", "basis", "reason", "result", "size", "duration_ms", "workvm_id"],
     },
@@ -850,6 +851,57 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "log.wg_create": {
         "properties": {"seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}]},
         "required": ["seq"],
+    },
+    "logs.release": {"properties": {"enabled": [{"type": "boolean"}]}, "required": ["enabled"]},
+    "loki.claim": {"properties": {"granted": [{"type": "boolean"}]}, "required": ["granted"]},
+    "loki.read": {
+        "properties": {
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "owner_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "attempt": [{"type": "integer", "minimum": 1, "maximum": 4}],
+            "outcome": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "started",
+                        "ok",
+                        "params_invalid",
+                        "upstream_error",
+                        "timeout",
+                        "rights_denied",
+                        "limit_exceeded",
+                    ],
+                }
+            ],
+            "range_start": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
+                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+            "range_end": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
+                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+            "range_seconds": [{"type": "integer", "minimum": 1, "maximum": 86400}],
+            "limit": [{"type": "integer", "minimum": 1, "maximum": 1000}],
+            "direction": [{"type": "string", "enum": ["backward", "forward"]}],
+            "entries": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "logql_sha256": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
+        },
+        "required": ["operation_id", "owner_id", "attempt", "outcome"],
     },
     "mail.read": {
         "properties": {
@@ -1483,6 +1535,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "session_wait",
                         "session_release",
                         "child_prompt",
+                        "job_memory",
                     ],
                 }
             ],
@@ -1765,6 +1818,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.subscriptions.summary": {"properties": {}, "required": []},
     "read.monitoring.overview": {"properties": {}, "required": []},
     "read.monitoring.series": {"properties": {}, "required": []},
+    "read.monitoring.job": {"properties": {}, "required": []},
     "read.notifications": {"properties": {}, "required": []},
     "read.operation": {"properties": {}, "required": []},
     "read.org.attention": {"properties": {}, "required": []},
@@ -2011,6 +2065,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.support.releases": {"properties": {}, "required": []},
     "read.platform.key": {"properties": {}, "required": []},
     "read.device.platform_key": {"properties": {}, "required": []},
+    "read.platform.central": {"properties": {}, "required": []},
     "read.modes": {"properties": {}, "required": []},
     "read.task.charges": {"properties": {}, "required": []},
     "read.task.consumption": {"properties": {}, "required": []},
@@ -2031,6 +2086,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup.charges": {"properties": {}, "required": []},
     "read.workgroup.device_candidates": {"properties": {}, "required": []},
     "read.workgroup": {"properties": {}, "required": []},
+    "read.workgroup.logs": {"properties": {}, "required": []},
     "read.workgroup.placement": {"properties": {}, "required": []},
     "read.workgroup.pr_link": {"properties": {}, "required": []},
     "read.workgroup.pr_involvement": {"properties": {}, "required": []},
@@ -2095,6 +2151,18 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "removed": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
         },
         "required": ["count", "added", "removed"],
+    },
+    "runner.task_wiped": {
+        "properties": {
+            "rows": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "entries": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "bytes": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "guest": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "guest_left": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "attempts": [{"type": "integer", "minimum": 1, "maximum": 1000000}],
+            "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+        },
+        "required": ["rows", "entries", "bytes", "guest", "guest_left", "attempts", "reason"],
     },
     "session.agent_starting": {
         "properties": {
@@ -2508,6 +2576,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "ignored": [{"type": "integer", "minimum": 0, "maximum": 2000}],
         },
         "required": ["stored", "ignored"],
+    },
+    "platform_central.put": {
+        "properties": {
+            "seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "replaced": [{"type": "boolean"}],
+        },
+        "required": ["seq", "replaced"],
     },
     "support.people": {
         "properties": {"change": [{"type": "string", "enum": ["joined", "left"]}]},

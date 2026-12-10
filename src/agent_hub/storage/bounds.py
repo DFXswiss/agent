@@ -56,7 +56,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "context_chunk": (
             "retention",
             "the chunks of context_object (cascade); vacuumed after fixed dead-row thresholds, about 2 % slack"
-            " (0101_context_chunk_autovacuum)",
+            " (0107_context_chunk_autovacuum)",
         ),
         "context_start_failure": (
             "entity",
@@ -182,6 +182,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "credential": ("entity", "one per sealed credential record"),
         "github_default": ("entity", "one per default GitHub identity of a scope"),
         "github_enablement": ("entity", "one per company GitHub account and enabled workgroup"),
+        "logs_release": ("entity", "one per workgroup released for production logs (ADR-775)"),
         "github_app": ("entity", "one per company GitHub account that holds a GitHub App"),
         "dfx_issuer": ("entity", "one per issuing device"),
         "dfx_key": ("entity", "one per DFX key of an org"),
@@ -207,6 +208,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "platform_key": ("entity", "one per epoch of the platform key (ADR-470)"),
         "platform_key_wrap": ("entity", "one per epoch of the platform key and platform device"),
         "platform_cred_wrap": ("entity", "one per user credential-key epoch and platform-key epoch"),
+        "central_certificate": (
+            "entity",
+            "one per certificate the root issued to a platform device named a central executor, all kept (ADR-538)",
+        ),
         "subscription_usage": ("record", "tokens per person and five-minute slot (ADR-103)"),
         # --- records kept by decision ---
         "audit": ("record", "the audit chain (ADR-063: repeats within 300 s are one row; never shortened)"),
@@ -229,9 +234,21 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "github_delivery_count": ("record", "GitHub's deliveries per UTC day: received by event, refused by reason"),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
+        "job_memory": (
+            "record",
+            "the memory and CPU timeline of one ended job of a work VM, one row per job, kept (E-66, JOB-TIMELINE)",
+        ),
         "session_transition": ("record", "the state changes of a session"),
+        "device_load": (
+            "record",
+            "the load measurements of the devices, kept without a bound by decision (ADR-819 section 3, E-66): one row"
+            " per device and regular heartbeat, every 15 s (an early heartbeat and the later frames of a split one"
+            " carry no measurement) - 5 760 rows per device and day, about 2.1"
+            " million per device and year, on the order of 150 MB per device and year with its index",
+        ),
         "session_release": ("record", "every release request of a main session and its answer (ADR-631)"),
         "operation_transition": ("record", "the state changes of an operation"),
+        "log_query": ("record", "one per attempt of a log query the hub ran for a session (ADR-775), never deleted"),
         "ci_handover": (
             "record",
             "one per CI check a short device handed to a device with room (ADR-631 section 8), kept with its outcome"

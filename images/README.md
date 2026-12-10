@@ -7,7 +7,8 @@ its input.
 | Path | Content |
 |---|---|
 | `golden.yaml` | Lima template: Lima ≥ 2.3.0, `vz`, aarch64, Ubuntu 24.04 arm64 pinned by URL and digest, no mounts, no containerd, only the control-socket forward, parameter `AGENT_GUEST_CONTROL_TOKEN`, Lima provisioning (slim step, token hand-over) |
-| `versions.json` | Pins: Claude Code version and the sha256 of its npm wrapper and native linux-arm64 tarballs, Node LTS version and tarball sha256, Ubuntu image URL and digest, URL and sha256 of every wheel of the main orchestrator's agent tool (`tool_wheel_<name>_url`, `tool_wheel_<name>_sha256`) |
+| `versions.json` | Pins: Claude Code version and the sha256 of its npm wrapper and native linux-arm64 tarballs, Node LTS version and tarball sha256, Ubuntu image URL and digest, URL and sha256 of every wheel of the main orchestrator's agent tool (`tool_wheel_<name>_url`, `tool_wheel_<name>_sha256`), the whisper.cpp version with the URL and sha256 of its source tarball and of the model `ggml-small.bin` (`whisper_cpp*`, `whisper_model_*`; ADR-835) |
+| `files/usr/local/lib/agent-transcribe/transcribe.sh` | The transcription of a Telegram voice message (ADR-835; below), run by the guest in a transient unit of its own |
 | `provision/10-slim.sh` | Lima system provisioning: slim steps of Spike A, guarded by `/var/lib/agent-golden/slim.done` |
 | `provision/install.sh` | Stage-2 installer (below), guarded by `/var/lib/agent-golden.done` |
 | `files/etc/…`, `files/usr/…` | Installed verbatim (root, 0644, scripts 0755): nftables, systemd units, tmpfiles, the harden script and its sudoers template |
@@ -56,6 +57,49 @@ guest validates against (copied to `/opt/agent-guest/contracts` after the instal
 
 Clones: `limactl start -y --set '.param.AGENT_GUEST_CONTROL_TOKEN="<token>"' <clone>`; the runner then removes the
 parameter from the instance configuration on the host (05-runner.md section 3.2).
+
+## The transcription of Telegram voice messages (ADR-835)
+
+The hosted orchestrator's guest transcribes a voice message of a linked Telegram account offline
+(`src/agent_guest/transcribe.py`). The image carries for it, readable by every account:
+
+- `/opt/agent-transcribe/whisper-cli`: whisper.cpp (MIT) of `whisper_cpp` in `versions.json`, built by `install.sh` from
+  its pinned source tarball (`GGML_NATIVE=OFF`; whisper and ggml linked into it with `BUILD_SHARED_LIBS=OFF`, while it
+  still links the system's C and C++ libraries and `libgomp1` dynamically; only the target `whisper-cli`). The build
+  tools leave the image again: `install.sh` records the installed packages before and after it installs
+  `build-essential` and `cmake`, purges exactly that difference by name after the build (the compiler, `make`, `cmake`
+  and their dependencies; no `--autoremove`) and fails when one of them is left or when the purge took a package the
+  image had before the build tools' install;
+- `/opt/agent-transcribe/ggml-small.bin`: the multilingual Whisper model `small` (MIT), pinned by URL and sha256;
+- `opusdec` of the Ubuntu package `opus-tools` (BSD), for the OGG/Opus audio;
+- `/usr/local/lib/agent-transcribe/transcribe.sh` (from `files/`, 0755): reads the length from the Ogg data with
+  `/opt/agent-guest/agent_guest/ogg.py`, refuses more than 10 minutes (exit 3, its only use of that code), decodes to
+  16 kHz WAV of two channels (`opusdec --force-stereo`: a family-1 stream, up to 8 channels, is mixed down to two; a
+  family-255 stream is refused by the decoder, no transcript), checks the length again and prints the transcript.
+
+The guest runs the script in a transient unit whose root is an empty directory of its own
+(`/run/agent-transcribe/root`, made by the guest): of the image the unit sees, read-only, only `/usr/bin`, `/usr/lib`,
+`/bin`, `/lib` (and `/usr/lib64`, `/lib64` where they exist), the script, `/opt/agent-transcribe` and
+`/opt/agent-guest/agent_guest/ogg.py` - not `/etc`, `/var`, `/home`, `/usr/local`, `/usr/share` or the rest of
+`/opt/agent-guest`. A program the script needs lives in `/usr/bin` and its libraries in `/usr/lib`; anything elsewhere
+must be added to `transcribe.SYSTEM_PATHS` or `LinuxTranscriber.visible` (ADR-835 section 3). A program of `/usr/bin`
+that is a link through `/etc/alternatives` (`awk`, `editor`, ...) does not run in the unit, since it sees no `/etc`; the
+script uses none, and a Linux test checks that each of its programs resolves without such a link. The script and the
+Ogg reader are bound as required: without the reader the unit does not start, a failed call (`transcriber_unavailable`,
+the voice message is handed over again), never the final `untranscribable`.
+
+The unit writes only what is its own and gone with it: its work directory in RAM and the fresh `/run` that
+`MountAPIVFS` mounts in its root (a file system in RAM of mode 1777 without a size of its own; private - the guest's
+`/run` is not in it -, every file bound by `LimitFSIZE`), both counted to the unit's `MemoryMax`. The `/tmp` and
+`/var/tmp` of `PrivateTmp`, which `DynamicUser` forces on the disk without a total size, are made inaccessible
+(`InaccessiblePaths=/tmp /var/tmp`: not there in the unit's fresh root, an empty, read-only `tmpfs` where a mount point
+is left), so the unit cannot fill the guest's disk. The script writes neither `/tmp`, `/var/tmp` nor `/run`. Its root,
+`/etc`, `/var` and the bound system are read-only.
+
+`install.sh` fails the build when `whisper-cli --help` does not run or `opusdec` is missing. Measured with this step in a
+clean `ubuntu:24.04` on aarch64: the image grows by 492.2 MB - the model 487.6 MB, the engine 2.8 MB, `opus-tools` and
+`libgomp1` with their libraries 1.8 MB -, and no compiler, `make` or `cmake` is left (a purge of only the two named
+packages had left 56 packages of the build, the compiler, `make` and `binutils` among them: 822.1 MB in all).
 
 ## The agent tool of the main orchestrator
 

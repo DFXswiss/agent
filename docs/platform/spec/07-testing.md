@@ -77,7 +77,7 @@ and the agent tool.
 | E2E-26 | Notification and content-free ping | both | Entry with `notify`; active sessions in scope | Recipients get notifications; sessions get the fixed notice via hook `additionalContext`; no content in ping; session fetches only when its scenario calls `get_whiteboard` A working session's turn continues without a new prompt; the tmux pane receives no input bytes (pane input log empty); the notice arrives only on PreToolUse/PostToolUse/UserPromptSubmit answers. |
 | E2E-27 | Model access variants | T1 | Platform OpenRouter default (DeepSeek model ID), user API key, user subscription token, against doubles | Gateway injects the right header per kind; session env holds only the session token; model IDs as configured Budget step: with `PLATFORM_BUDGET_USD_PER_ORG_DAY` set low, a further platform-access session/operation ends with `budget_exceeded`. |
 | E2E-28 | Claude subscription login | T1 | (a) setup-token relay via web with login-CLI double; (b) mailbox automation: login-CLI double + auth-page double + mail double (magic link in INBOX) | Credential `claude_subscription` stored; temp config dir removed; failure path falls back to relay |
-| E2E-29 | Smartphone | both | Mobile emulation: login, first task, chat, terminal, whiteboard, notifications | All flows usable; no horizontal scroll; touch targets ≥ 44 px; event timestamps shown as `HH:MM:SS.mmm` |
+| E2E-29 | Smartphone | both | Mobile emulation: login, first task, chat, terminal, whiteboard, notifications | All flows usable; no horizontal scroll; touch targets ≥ 44 px; event timestamps shown as `HH:MM:SS` without milliseconds (06-web.md §12.4, [ADR-796](../adr/796-calm-pages.md) C7 and §7; `HH:MM:SS.mmm` until the work packages named there have converted each surface) |
 | E2E-30 | Passkeys and recovery | T1 | Second passkey (usb authenticator); a PRF-less passkey is refused when added (KOR-22) and an existing passkey signs in from a PRF-less authenticator; recovery code after "losing" passkeys | Each unlocks the same identity; `prf_missing` path works; recovery replaces the recovery slot and code |
 | E2E-31 | Member removal and rotation | both | Admin removes member; member's browser tries to read new content | Atomic batch; new epoch; old content readable by remaining members; removed member refused and cannot decrypt new events |
 | E2E-32 | Role topology | T2 | Hub on second device, runner on runner device, browser on second device; full E2E-06 + E2E-21 | Works over LAN only; asserts the runner reaches only hub and doubles |
@@ -86,7 +86,7 @@ and the agent tool.
 | E2E-35 | Prompt origin | T1 | Text typed directly into the tmux pane (test hook) between two platform prompts | KONZEPT E-52: the typed text runs as a turn without author (no `prompt_refused`, no `prompt` event); platform prompts as before, a replayed prompt event is never delivered twice |
 | E2E-36 | Own hardware uses own credentials | T1 | Org device, user without credentials sends prompt; then with API key | Without credential: `model_access_unavailable` (no platform key on org devices); with key: works |
 | E2E-37 | Workgroups and selection | both | Admin creates wg; user selects it; another prompt without selection | Task in selected wg; default wg used otherwise |
-| E2E-38 | Device assignment and scheduling | T1 | Two devices (second runner instance with its own home on the runner device) assigned to one wg; capacities differ; VM sticky | Scheduler order of 03 §4.6.2; estimate per path; capacity-based choice; sticky device for the wg |
+| E2E-38 | Device assignment and scheduling | T1 | Two devices (second runner instance with its own home on the runner device) assigned to one wg; a second wg with first one of them, then both; a device with one VM slot for two wgs | Scheduler order of 03 §4.6.2 (ADR-819): the eligible device with the lowest stored load score (`hub.device.load_score`), the smaller device ID among equal scores; only assigned devices are candidates; the estimate follows the wg's VM on the chosen device (running 2500 ms, stopped 6500 ms, a pool VM 3000 ms); a running VM of the wg attracts nothing when the other device's score is not higher; a device that refused for lack of capacity is left out until its next heartbeat |
 | E2E-39 | Existing user joins a further org | both | User with an account (private org) opens an org invitation, chooses "I already have an account", logs in and accepts | No second identity; `accept` carries the registered identity; org switcher lists both orgs; a second user cannot use the same invitation (`invite_registered`) |
 | E2E-40 | Quiet checkout | T1 | Session checks out a repository of 3000 files (GitHub double), then writes one file inside it with the Write tool | No `session.file` event at the hub or in the decrypted timeline for any checked-out file; exactly one `session.file` (the write) shown in chat with an expandable patch |
 | E2E-41 | Direct admission (ADR-060) | T1 | The operator certifies two accounts; an admin admits the existing account by its account code on the members screen (role, workgroup write); a third account through `agent-platform org admit`; a member tries to admit; the admitted member leaves | `admit` in the log, no `accept`, no invitation used; the admitted user sees the org at its next sign-in with `org.admitted`, writes in the workgroup and reads the admin's entries without any confirmation; the task runs on the platform device (runner verifies `admit`, announced `log.admit`); a non-admin is refused; zero-knowledge scan green |
@@ -425,40 +425,50 @@ tests of every test file on one shard, the files dealt out by their measured sec
 `PYTEST_SHARD_REPORT` the measured seconds per test file in the job summary and in the git-ignored run artifact
 `shard-times.json`), a shard and the other test jobs have at most 9 minutes (the legacy shards and `timing` of `test`
 at most 7)
-and the job after them at most 2, and a newer run of the same pull request (a newer head, or the label `CI`) or of the
+and the job after them at most 2, and a newer run of the same pull request (a newer head, or the label `ci`) or of the
 same branch cancels the older run in the same workflow, because only the newest state counts. The guard keeps at most
 one waiting run per pull request (`docs/a38-guard.md`).
 
-A pull request runs only fast checks, and each of their jobs takes at most nine minutes
-([ADR-854](../adr/854-only-lean-checks-run-automatically.md),
-[ADR-863](../adr/863-heavy-suites-only-by-manual-start.md)): `platform-static` (lint, format, types) and
-`platform-web` (lint, types, Vitest, build) on every push of a pull request that changes their paths and on every push
-of `develop`, `staging` and `main`, and the required check `platform-pr-check` on every push of every pull request. A
-pull request becomes ready on them alone. The label `CI` (any case) starts `platform-static` and `platform-web` of the
-current head again (their `labeled` trigger; the job runs on a `labeled` event only for the label `CI`, so any other
-label starts a run whose job is skipped and whose own concurrency group cancels nothing). The heavy suites (`test`,
-`platform-runner` with `platform-guest-linux`, `platform-web-e2e`) run only on an explicit manual start:
-`gh workflow run <workflow>.yml --ref <branch>` (Actions -> the workflow -> Run workflow). They have no `pull_request`
-trigger: no pull request event, no label (the label `CI` included), no ready for review, no Review 1 comment, no push
-and no schedule starts them or a gate job of them (amending
+The CI start rule ([ADR-889](../adr/889-one-ci-start-rule.md), superseding
+[ADR-823](../adr/823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md) and amending
+[ADR-854](../adr/854-only-lean-checks-run-automatically.md) and
+[ADR-863](../adr/863-heavy-suites-only-by-manual-start.md)): a pull request runs only light checks, and only while it
+is not a draft or carries the label `ci` - `platform-static` (lint, format, types) when it changes its paths, and the
+required check `platform-pr-check`; every push of `develop`, `staging` and `main` runs both. Their pull request types
+are exactly `opened, synchronize, reopened, labeled` - leaving draft starts nothing, the shared CI start rule: the light
+checks of a draft come from the label `ci` (where a guard marks Ready with a GitHub App token, a run started by its
+Ready would return Triage and fork pull requests to draft without end; this repository's guard uses `GITHUB_TOKEN`,
+whose events start no run; ADR-889); every job has the condition of ADR-889 (on a pull
+request only when it is not a draft or carries the label `ci`; GitHub compares without case), so a draft without the
+label gets a run whose job is skipped, and every `labeled` event of any other pull request runs the light checks again
+in the pull request's one concurrency group: GitHub counts only the newest suite of a workflow for required checks and a
+skipped job reports success, so a skipped run must never become the newest suite of a mergeable head. A pull request becomes ready on the light checks alone. The heavy
+suites (`test`, `platform-runner` with `platform-guest-linux`, `platform-web`, `platform-web-e2e`) run only on an
+explicit manual start: `gh workflow run <workflow>.yml --ref <branch>` (Actions -> the workflow -> Run workflow). They
+have no `pull_request` trigger: no pull request event, no label, no ready for review, no Review 1 comment, no push and
+no schedule starts them or a gate job of them (amending
 [ADR-823](../adr/823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md),
 [ADR-692](../adr/692-pull-request-ci-of-this-repository-after-review-1.md) and
 [ADR-817](../adr/817-ci-never-queues-for-hours.md)). Nothing is held, so nothing is released: the release workflow
 `platform-review-hold.yml` and its signal are gone, and `scripts/review_hold.py` only answers `released=false` to a
 workflow file from before ADR-863 that still runs its gate. The release pull requests `develop` -> `staging` and
-`staging` -> `main` ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md)) follow the same rule.
+`staging` -> `main` ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md)) follow the same rule: while
+one is a draft of `auto-release-pr.yaml`, its `pull_request` run ends `skipped` and, newer than the push run of the
+same commit, is the check GitHub counts (no evidence); the guard does not act on these bases, so a person sets `ci`,
+which starts the real run that decides the merge (ADR-889); marking it ready alone starts no run.
 
 The pull-request lifecycle (`.github/pr-guard.json`) requires `platform-pr-check` alone: it reports a required
-workflow without a run for the head as missing, and `platform-static` and `platform-web` run only for their paths, so
-neither of them can be the required one. The fast checks that do run for a head block Ready while they are not green;
-a run skipped for a label other than `CI` decides nothing, the older run of the same workflow and head does
-(`ci_state` of `src/agent_cli/pr_lifecycle.py`). The guard approves the three fast workflows for a fork's pull request
-(`workflow_approval`) only after its review gate.
+workflow without a run for the head as missing, and `platform-static` runs only for its paths, so it cannot be the
+required one. A draft's run of `platform-pr-check` is skipped until the label `ci` is set, so the lifecycle marks a
+draft ready only after the label (the flow: defect-free Review 1 comment, label `ci`, light checks, Ready). The light
+checks that do run for a head block Ready while they are not green; a run skipped for a label other than `ci` decides
+nothing, the older run of the same workflow and head does (`ci_state` of `src/agent_cli/pr_lifecycle.py`). The guard
+approves the two light workflows for a fork's pull request (`workflow_approval`) only after its review gate.
+`tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
-starts only the jobs that decide something about it: `platform-static` and `platform-web` only for changes of their
-paths (those of `platform-web` are what the web client's checks read: `web/`, `contracts/`, `tests/vectors/`, the
-agent guide `src/agent_platform/guide.md` and the workflow), and `platform-pr-check`, one job of seconds.
+starts only the jobs that decide something about it: `platform-static` only for changes of its paths, and
+`platform-pr-check`, one job of seconds.
 
 A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_plan.py` over `plan` of
 `scripts/affected_tests.py`, #621) selects all twenty-eight shards, the guest tests and the whole gate for an event that
@@ -472,12 +482,12 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
 
 | Workflow | Trigger | Jobs |
 |---|---|---|
-| `platform-pr-check.yml` | every PR, into every branch, drafts included | `check`: the required check of the pull-request lifecycle (ADR-863), 2 minutes at most, seconds in practice: checks out the head without credentials and checks that the JSON files under `.github/` and `.agent/` parse |
-| `platform-static.yml` | PR to `develop`, `staging` or `main` that changes `src/`, `scripts/`, `deploy/monitoring/`, `tests/platform/`, `native/` (mypy reads the stub of the OPAQUE binding), `pyproject.toml`, `Makefile`, `.agent/migrations.json` or the workflow (opened, new head, reopened, and `labeled` for the label `CI`); push to `develop`, `staging` or `main` | `static`: ubuntu-latest, a fast check that runs on every push of a PR, drafts included, and again on the label `CI` (ADR-863), Python 3.12, `pip install -q -e ".[platform,platform-test,login]"`, `make PYTHON=python3 platform-lint platform-types` (ruff, the migration series check `scripts/check_migrations.py`, mypy); the required A38 job `platform-static` of `.github/a38.json` runs the same commands |
+| `platform-pr-check.yml` | every PR, into every branch (opened, new head, reopened, labeled - not ready for review; the job only while the PR is not a draft or carries the label `ci`, ADR-889); push to `develop`, `staging` or `main`; manual | `check`: the required check of the pull-request lifecycle (ADR-863), 2 minutes at most, seconds in practice: checks out the head without credentials and checks that the JSON files under `.github/` and `.agent/` parse |
+| `platform-static.yml` | PR to `develop`, `staging` or `main` that changes `src/`, `scripts/`, `deploy/monitoring/`, `tests/platform/`, `native/` (mypy reads the stub of the OPAQUE binding), `pyproject.toml`, `Makefile`, `.agent/migrations.json` or the workflow (opened, new head, reopened, labeled - not ready for review; the job only while the PR is not a draft or carries the label `ci`, ADR-889); push to `develop`, `staging` or `main`; manual | `static`: ubuntu-latest, a light check, Python 3.12, `pip install -q -e ".[platform,platform-test,login]"`, `make PYTHON=python3 platform-lint platform-types` (ruff, the migration series check `scripts/check_migrations.py`, mypy); the required A38 job `platform-static` of `.github/a38.json` runs the same commands |
 | `platform-runner.yml` | manual on any branch only (ADR-863) | `plan` (4 minutes): what the run tests (`scripts/ci_plan.py platform`: everything); `runner`: twenty-eight shards of `tests/platform` (9 minutes each), on ubuntu-24.04 like `guest-linux` (on Ubuntu 26.04, which `ubuntu-latest` gave the shards on 8 December, the Chromium packages took a shard's whole 9 minutes), four xdist workers each, service `postgres:16` (port 55432, `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, the OPAQUE binding `native/opaque` built in each shard (wheel cached under the hash of `native/opaque`, so no job waits for a build job), Chromium for the mailbox suites, `.coveragerc-platform`, uploads `.coverage.*`; `guest-linux` (the reusable `platform-guest-linux.yml`); `combine`: runs unless cancelled and fails when a job it needs did not pass, otherwise downloads all coverage artefacts, combines with path mapping, checks that every module of the gate is in the data (`scripts/ci_plan.py measured`) and enforces 100 % over everything. macOS is not needed: the macOS code paths run on Linux with injected tools |
 | `platform-guest-linux.yml` | `workflow_call` from the manual run of `platform-runner.yml`, manual | `guest-linux`: ubuntu-24.04, root via sudo, Landlock/systemd/nftables tests (marker `linux`), uploads `.coverage.linux.*` |
-| `platform-release-source.yml` | every PR to `staging` or `main` (opened, reopened, new head, edited, ready) | `source`: no checkout; fails unless the pull request is a release pull request of ADR-758 - into `staging` from `develop` of this repository, into `main` from `staging` of this repository, opened by the release automation (`github-actions[bot]`, `auto-release-pr.yaml`) |
-| `platform-web.yml` | PR to `develop`, `staging` or `main` that changes `web/`, `contracts/`, `tests/vectors/`, `src/agent_platform/guide.md` or the workflow (opened, new head, reopened, and `labeled` for the label `CI`); push to `develop`, `staging` or `main` | `web`: a fast check that runs on every push of a PR, drafts included, and again on the label `CI` (ADR-854, ADR-863; 4 to 6 minutes measured, 9 at most): Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run test:coverage` (Vitest thresholds), `npm run build` |
+| `platform-release-source.yml` | every PR to `staging` or `main` (opened, reopened, new head, edited, ready) | `source`: fails unless the pull request is a release pull request of ADR-758 - into `staging` from `develop` of this repository, into `main` from `staging` of this repository, opened by the release automation (`github-actions[bot]`, `auto-release-pr.yaml`); only then it checks out that head without credentials and runs `scripts/release-ancestry.sh`, which fails when head and base have more than one merge base (GitHub would judge the pull request against one of them and may report a false conflict, DFXswiss/app#1854) or, into `main`, when `main` has a commit outside the `staging` head that is no release merge of `staging`; GitHub starts no `pull_request` run while it reports the pull request as conflicting, so in that state the check has no run (a missing required check blocks; it does not pass), and the signal is `auto-release-pr.yaml`, which runs the same script on every push to `develop` or `staging` before it opens or keeps a release pull request and fails its run when it fails |
+| `platform-web.yml` | manual on any branch only (ADR-889) | `web`: a heavy suite (4 to 7 minutes measured, 9 at most; ADR-889 cites the runs): Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run test:coverage` (Vitest thresholds), `npm run build` |
 | `platform-web-e2e.yml` | manual on any branch only (ADR-854, ADR-863) | `e2e`: service `postgres:16` for the real hub, `npm run test:coverage`, `npx playwright install --with-deps chromium`, `npm run test:e2e` (merged monocart gate and volume gate in the global teardown); far longer than ten minutes, so never started by a pull request, a label, a push or a schedule |
 | `test.yml` | manual on any branch only (ADR-863) | `shard`: four shards of the legacy suite with coverage (7 minutes each); `timing`: the tests marked `timing` without coverage (7 minutes); `pytest`: runs unless cancelled, fails when a shard or `timing` did not pass, combines the coverage and checks `fail_under` |
 

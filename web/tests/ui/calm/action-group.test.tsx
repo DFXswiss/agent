@@ -1,0 +1,210 @@
+// U-WEB-calm-actions (ADR-796): the action group – one primary action, the further harmless ones in a quiet menu, the
+// destructive ones as the menu's last group below a divider and in red – with its keyboard menu.
+import { fireEvent, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { type Action, ActionGroup } from '../../../src/ui/calm/ActionGroup';
+import { mount } from './harness';
+
+function actions() {
+  const calls: string[] = [];
+  const action = (id: string, label: string, disabled?: boolean): Action => ({
+    id,
+    label,
+    onSelect: () => calls.push(id),
+    ...(disabled !== undefined && { disabled }),
+  });
+  return { calls, action };
+}
+
+const items = () => screen.getAllByRole('menuitem').map((item) => item.getAttribute('data-action'));
+
+describe('ActionGroup', () => {
+  it('shows one primary action as a button and no menu without further actions', () => {
+    const { calls, action } = actions();
+    const view = mount(<ActionGroup primary={action('login', 'Log in')} />);
+    const primary = screen.getByRole('button', { name: 'Log in' });
+    expect(primary).toBe(screen.getByTestId('calm.actions.primary'));
+    expect(primary).toHaveAttribute('data-action', 'login');
+    expect(primary.className).toContain('bg-blue-700');
+    expect(screen.queryByTestId('calm.actions.more')).toBeNull();
+    fireEvent.click(primary);
+    expect(calls).toEqual(['login']);
+    view.update(<ActionGroup primary={action('login', 'Log in', true)} />);
+    expect(screen.getByTestId('calm.actions.primary')).toBeDisabled();
+  });
+
+  it('gives an action the test id its page names, the default one otherwise', () => {
+    const { calls, action } = actions();
+    mount(
+      <ActionGroup
+        primary={{ ...action('login', 'Log in'), testId: 'card.login' }}
+        more={[{ ...action('rename', 'Rename'), testId: 'card.rename' }, action('share', 'Share')]}
+        destructive={[{ ...action('remove', 'Remove'), testId: 'card.remove' }]}
+      />,
+    );
+    expect(screen.getByTestId('card.login')).toHaveAttribute('data-action', 'login');
+    expect(screen.queryByTestId('calm.actions.primary')).toBeNull();
+    fireEvent.click(screen.getByTestId('calm.actions.more'));
+    expect(screen.getByTestId('card.rename')).toHaveAttribute('data-destructive', 'false');
+    expect(screen.getByTestId('card.remove')).toHaveAttribute('data-destructive', 'true');
+    expect(screen.getAllByTestId('calm.actions.item').map((item) => item.getAttribute('data-action'))).toEqual([
+      'share',
+    ]);
+    fireEvent.click(screen.getByTestId('card.remove'));
+    expect(calls).toEqual(['remove']);
+  });
+
+  it('keeps destructive actions out of the row: in the menu, as its last group, in red', async () => {
+    const user = userEvent.setup();
+    const { calls, action } = actions();
+    mount(
+      <ActionGroup
+        primary={action('login', 'Anmelden')}
+        more={[action('rename', 'Umbenennen'), action('share', 'Teilen')]}
+        destructive={[action('logout', 'Abmelden'), action('remove', 'Entfernen')]}
+      />,
+      'de',
+    );
+    // closed: the row shows the primary action and the quiet menu button, nothing destructive
+    expect(screen.getAllByRole('button').map((button) => button.getAttribute('data-testid'))).toEqual([
+      'calm.actions.primary',
+      'calm.actions.more',
+    ]);
+    const more = screen.getByRole('button', { name: 'Weitere Aktionen' });
+    expect(more).toHaveAttribute('aria-haspopup', 'menu');
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    expect(more.className).toContain('h-11 w-11');
+    await user.click(more);
+    expect(more).toHaveAttribute('aria-expanded', 'true');
+    const menu = screen.getByRole('menu', { name: 'Weitere Aktionen' });
+    expect(more).toHaveAttribute('aria-controls', menu.id);
+    expect(items()).toEqual(['rename', 'share', 'logout', 'remove']);
+    const group = screen.getByTestId('calm.actions.destructive');
+    expect(menu.lastElementChild).toBe(group);
+    expect(group.className).toContain('border-t');
+    expect(
+      within(group)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual(['Abmelden', 'Entfernen']);
+    for (const item of within(group).getAllByRole('menuitem')) {
+      expect(item).toHaveAttribute('data-destructive', 'true');
+      expect(item.className).toContain('text-red-800');
+    }
+    const rename = screen.getByRole('menuitem', { name: 'Umbenennen' });
+    expect(rename).toHaveAttribute('data-destructive', 'false');
+    expect(rename.className).not.toContain('text-red-800');
+    // the opened menu holds the focus on its first action
+    expect(rename).toHaveFocus();
+    await user.click(screen.getByRole('menuitem', { name: 'Entfernen' }));
+    expect(calls).toEqual(['remove']);
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(more).toHaveFocus();
+  });
+
+  it('is a keyboard menu: arrows, Home, End, Enter and Escape', async () => {
+    const user = userEvent.setup();
+    const { calls, action } = actions();
+    mount(
+      <ActionGroup
+        more={[action('rename', 'Rename'), action('locked', 'Locked', true), action('share', 'Share')]}
+        destructive={[action('remove', 'Remove')]}
+        label="More actions for Office"
+        testId="subs.actions"
+      />,
+    );
+    const more = screen.getByRole('button', { name: 'More actions for Office' });
+    expect(screen.queryByTestId('subs.actions.primary')).toBeNull();
+    await user.tab();
+    expect(more).toHaveFocus();
+    // another key leaves the menu closed, the arrow opens it
+    await user.keyboard('a');
+    expect(screen.queryByRole('menu')).toBeNull();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('menu', { name: 'More actions for Office' })).toBe(screen.getByTestId('subs.actions.menu'));
+    const focused = () => (document.activeElement as HTMLElement).getAttribute('data-action');
+    expect(focused()).toBe('rename');
+    expect(screen.getByRole('menuitem', { name: 'Locked' })).toBeDisabled();
+    // a disabled action is passed over
+    await user.keyboard('{ArrowDown}');
+    expect(focused()).toBe('share');
+    await user.keyboard('{ArrowDown}');
+    expect(focused()).toBe('remove');
+    await user.keyboard('{ArrowDown}');
+    expect(focused()).toBe('rename');
+    await user.keyboard('{ArrowUp}');
+    expect(focused()).toBe('remove');
+    await user.keyboard('{Home}');
+    expect(focused()).toBe('rename');
+    await user.keyboard('{End}');
+    expect(focused()).toBe('remove');
+    await user.keyboard('x');
+    expect(focused()).toBe('remove');
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(more).toHaveFocus();
+    expect(calls).toEqual([]);
+    // Enter on the button opens the menu, Enter on an action chooses it
+    await user.keyboard('{Enter}');
+    await user.keyboard('{ArrowDown}');
+    await user.keyboard('{Enter}');
+    expect(calls).toEqual(['share']);
+  });
+
+  it('closes when its button is used again and when the focus leaves the group', async () => {
+    const user = userEvent.setup();
+    const { action } = actions();
+    mount(
+      <>
+        <ActionGroup more={[action('rename', 'Rename')]} />
+        <button type="button">Outside</button>
+      </>,
+    );
+    const more = screen.getByTestId('calm.actions.more');
+    await user.click(more);
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    await user.click(more);
+    expect(screen.queryByRole('menu')).toBeNull();
+    await user.click(more);
+    expect(screen.getByRole('menuitem', { name: 'Rename' })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Outside' })).toHaveFocus();
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('closes the menu when the primary action is used', () => {
+    const { calls, action } = actions();
+    mount(<ActionGroup primary={action('login', 'Log in')} more={[action('rename', 'Rename')]} />);
+    fireEvent.click(screen.getByTestId('calm.actions.more'));
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('calm.actions.primary'));
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(calls).toEqual(['login']);
+  });
+
+  it('keeps the menu while a press on an action has not become a click yet', () => {
+    const { action } = actions();
+    mount(<ActionGroup more={[action('rename', 'Rename')]} />);
+    fireEvent.click(screen.getByTestId('calm.actions.more'));
+    // a browser that does not focus a pressed button would report the focus as gone
+    expect(fireEvent.mouseDown(screen.getByRole('menuitem', { name: 'Rename' }))).toBe(false);
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+  });
+
+  it('shows destructive actions alone without a divider and survives a menu without a usable action', async () => {
+    const user = userEvent.setup();
+    const { calls, action } = actions();
+    mount(<ActionGroup destructive={[action('remove', 'Remove', true)]} />);
+    const more = screen.getByRole('button', { name: 'More actions' });
+    await user.click(more);
+    expect(screen.getByTestId('calm.actions.destructive').className).not.toContain('border-t');
+    expect(items()).toEqual(['remove']);
+    // nothing to focus: the focus stays on the button, the arrow keys do nothing
+    expect(more).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'ArrowDown' });
+    expect(more).toHaveFocus();
+    expect(calls).toEqual([]);
+  });
+});

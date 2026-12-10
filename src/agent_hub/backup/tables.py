@@ -176,6 +176,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("github_default", "(scope = 'org' AND scope_id = %(org)s) OR (scope = 'wg' AND scope_id = ANY(%(wgs)s))"),
     # the workgroups the org's company records are enabled for (ADR-113)
     TableRule("github_enablement", "wg_id = ANY(%(wgs)s)"),
+    # production logs (ADR-775): the release of a workgroup and the record of its log queries
+    TableRule("logs_release", "wg_id = ANY(%(wgs)s)"),
+    TableRule("log_query", WG_ROWS),
     # the App ID and slug of the org's company records that hold a GitHub App (ADR-681)
     TableRule("github_app", GITHUB_APP_ROWS),
     # the own rights profiles of the org and its workgroups (ADR-094)
@@ -183,9 +186,14 @@ RULES: tuple[TableRule, ...] = (
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("device_request", USER_ROWS),
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
+    # the load measurements of the org's devices (ADR-819 section 3): the append-only history behind the load score
+    TableRule("device_load", DEVICE_ROWS, append_only=True),
     TableRule("metric_sample", DEVICE_ROWS),
     TableRule("metric_rollup", DEVICE_ROWS),
     TableRule("metric_rollup_cursor", ALL_ROWS, seeded=True),
+    # the memory timelines of the org's sessions' jobs (JOB-TIMELINE): inserted once and kept (E-66), so the writer may
+    # not lock or change them and the rebuild leaves them out
+    TableRule("job_memory", SESSION_ROWS, append_only=True),
     # since when a step delivers only a prompt received before it (migration 0083_prompt_steps_by_time): hub-wide
     TableRule("prompt_steps_by_time", ALL_ROWS, seeded=True),
     TableRule("usage_counter", SESSION_ROWS),
@@ -246,6 +254,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("platform_key", ALL_ROWS),
     TableRule("platform_key_wrap", ALL_ROWS),
     TableRule("platform_cred_wrap", ALL_ROWS),
+    # The central certificates (ADR-538 section 1) are hub-wide like the platform log they are judged against; every
+    # certificate is kept and none changes (E-66), so the writer may only insert.
+    TableRule("central_certificate", ALL_ROWS, append_only=True),
     # context checkpoints and pull-request links reference their task (and the chunks their object): after `task`
     TableRule("context_object", ORG_ROWS),
     TableRule("context_chunk", CONTEXT_CHUNK_ROWS),

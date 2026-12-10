@@ -360,6 +360,31 @@ class Estate:
                 (company, writer.id, now),
             ),
             (
+                # the workgroup released for production logs and one log query a session ran (ADR-775)
+                "INSERT INTO hub.logs_release (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, true, %s, %s)",
+                (wg, org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id,"
+                " triggered_by, device_id, logql, range_start, range_end, row_limit, direction, outcome, entries,"
+                " started_at, finished_at) VALUES (%s, 1, %s, %s, %s, %s, %s, %s, %s, '{app=\"api\"}', %s, %s, 100,"
+                " 'backward', 'ok', 3, %s, %s)",
+                (
+                    operation,
+                    org,
+                    wg,
+                    self.task,
+                    self.session,
+                    writer.id,
+                    writer.id,
+                    device.id,
+                    now - timedelta(hours=1),
+                    now,
+                    now,
+                    now,
+                ),
+            ),
+            (
                 # an own rights profile of the org (ADR-094)
                 "INSERT INTO hub.agent_profile (scope, scope_id, org_id, name, operations, reads, updated_by,"
                 " updated_at) VALUES ('org', %s, %s, 'triage', %s, 'task', %s, %s)",
@@ -397,6 +422,16 @@ class Estate:
             (
                 "INSERT INTO hub.device_response (request_id, seq, envelope, created_at) VALUES (%s, 1, 'reply', %s)",
                 (request, now),
+            ),
+            # one load measurement of the device (ADR-819 section 3: the append-only history behind its score)
+            (
+                "INSERT INTO hub.device_load (device_id, measured_at, cpu_use_pct, memory_use_pct, score)"
+                " VALUES (%s, %s, 63, 47, 63)",
+                (device.id, now),
+            ),
+            (
+                "UPDATE hub.device SET load_score = 63, load_measured_at = %s WHERE id = %s",
+                (now, device.id),
             ),
             (
                 "INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, cpu_ratio, mem_used_bytes,"
@@ -477,11 +512,23 @@ class Estate:
                 " created_at) VALUES (%s, 1, 1, %s, %s, %s, %s)",
                 (writer.id, secrets.token_bytes(80), device.id, secrets.token_bytes(64), now),
             ),
+            # a central certificate (ADR-538): hub-wide like the platform key
+            (
+                "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, 0, %s, %s)",
+                (device.id, secrets.token_bytes(64), now),
+            ),
             ("UPDATE hub.metric_rollup_cursor SET received_through = %s", (now,)),
             (
                 "INSERT INTO hub.usage_counter (session_id, requests, input_tokens, cost_micro_usd, cost_basis,"
                 " updated_at) VALUES (%s, 2, 100, 5000, 'provider', %s)",
                 (self.session, now),
+            ),
+            # the memory timeline of a job of the org's session (JOB-TIMELINE)
+            (
+                "INSERT INTO hub.job_memory (device_id, job_id, run_id, workvm_id, session_id, started_at, ended_at,"
+                " interval_ms, step_ms, peak_bytes, oom_kills, samples, received_at) VALUES (%s, 'j-0a1b2c3d4e5f',"
+                " 'tr-0a1b2c3d4e5f', 'wvm-0a1b2c3d', %s, %s, %s, 5000, 5000, 4096, 0, %s, %s)",
+                (device.id, self.session, now, now, Jsonb([[0, 1024, 8192, 0, 0, 0]]), now),
             ),
             (
                 "INSERT INTO hub.usage_model_counter (session_id, model_id, requests, input_tokens, cost_micro_usd)"

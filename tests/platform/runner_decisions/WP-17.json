@@ -1,0 +1,23 @@
+{
+  "ceiling": 9,
+  "names": {
+    "agent_runner.sync.lease": {
+      "DEFAULT_FAILOVER_SECONDS": "RV-01"
+    },
+    "agent_runner.sync.push": {
+      "WAITING_REMIND_S": "CT-29"
+    },
+    "agent_runner.sync.ws": {
+      "HEARTBEAT_S": "AR-02"
+    },
+    "agent_runner.taskwipe.wipe": {
+      "HOLD_MAX_S": "EA-06",
+      "RETRY_MAX_S": "EA-06",
+      "RETRY_S": "EA-06",
+      "SWEEP_S": "EA-05",
+      "WAIT_S": "EA-06",
+      "retry_delay": "EA-06"
+    }
+  },
+  "settings": {}
+}

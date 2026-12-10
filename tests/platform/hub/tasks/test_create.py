@@ -75,10 +75,25 @@ def test_first_task_is_placed_with_an_estimate(
     ("vm_state", "estimate"), [("running", 2500), ("stopped", 6500), ("assigning", 3000), ("deleted", 3000)]
 )
 def test_estimate_follows_the_vm_of_the_workgroup(desk: Desk, vm_state: str, estimate: int) -> None:
+    """The estimate is the one of the chosen device: the device with the lowest load score (ADR-819 section 4), and
+    there the workgroup's running VM (2500 ms), its stopped one (6500 ms) or a VM from the pool (3000 ms)."""
+    desk.measure(desk.scene.device, 10, 12)
+    desk.vm(desk.scene.device, vm_state)
+    body = desk.create(desk.scene.writer).json()
+    assert (body["session"]["device_id"], body["session"]["estimate_ms"]) == (desk.scene.device.id, estimate)
+
+
+@pytest.mark.parametrize("vm_state", ["running", "stopped"])
+def test_the_vm_of_the_workgroup_attracts_no_session(desk: Desk, vm_state: str) -> None:
+    """ADR-819 section 4: the workgroup's VM on a device is no key of the order. The device with the lower load score
+    takes the session with a VM from its pool, also while the other device runs or holds a VM of the workgroup."""
+    desk.measure(desk.scene.device, 10, 12)
+    other = desk.load(desk.scene.other_device)
+    assert other is not None
+    assert other[0] == 25
     desk.vm(desk.scene.other_device, vm_state)
     body = desk.create(desk.scene.writer).json()
-    expected = desk.scene.device if vm_state in ("assigning", "deleted") else desk.scene.other_device
-    assert (body["session"]["device_id"], body["session"]["estimate_ms"]) == (expected.id, estimate)
+    assert (body["session"]["device_id"], body["session"]["estimate_ms"]) == (desk.scene.device.id, 3000)
 
 
 def test_without_pool_the_estimate_is_a_clone(desk: Desk) -> None:

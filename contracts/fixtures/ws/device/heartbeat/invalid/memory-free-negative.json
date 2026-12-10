@@ -6,9 +6,7 @@
     "vm_slots_total": 8,
     "vm_slots_free": 6,
     "pool_ready": 2,
-    "memory_free_mib": -1,
-    "cpu_load_pct": 10,
-    "cpu_load_max_pct": 94
+    "memory_free_mib": -1
   },
   "sessions": [],
   "vms": []

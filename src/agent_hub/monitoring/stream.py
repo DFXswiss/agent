@@ -12,7 +12,8 @@ workgroup filter. The rights are those of the overview (`agent_hub.monitoring.re
 - work VM samples (KOR-29) go like the samples of the session their newest sample names.
 
 A frame holds `{samples:[{entity_kind, entity_id, sample}]}` (`contracts/ws/sse/metrics.json`; each sample with its
-network rates `net_rx_rate`/`net_tx_rate`, as in the overview) and is split so that
+network rates `net_rx_rate`/`net_tx_rate`, as in the overview; a VM's and a work VM's item adds the `cpu_state` of its
+sample, CPU-HEALTH) and is split so that
 its JSON stays within `FRAME_BYTES`: the bus between hub processes carries a frame in one PostgreSQL notification
 (< 7900 bytes, `agent_hub.stream.bus`), a larger one would turn into a resync. Each hub process runs the job; with
 several processes a stream can receive a sample more than once, which the client tolerates (it keeps the newest
@@ -30,7 +31,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.monitoring.read import LATEST_COLUMNS, PREVIOUS, sample_json
+from agent_hub.monitoring.read import CPU_KINDS, LATEST_COLUMNS, PREVIOUS, cpu_state, sample_json
 from agent_hub.stream.publish import Audience, publish
 
 Connection = psycopg.Connection[Any]
@@ -66,7 +67,9 @@ def frames_of(items: Iterable[Item], limit: int = FRAME_BYTES) -> list[dict[str,
 
 def fresh_samples(connection: Connection, now: datetime) -> list[tuple[str, str, Item]]:
     """`(entity_kind, entity_id, item)` of the newest sample of every entity sampled within `FRESH_SECONDS`, with its
-    network rates since the sample before it (`agent_hub.monitoring.read.net_rates`)."""
+    network rates since the sample before it (`agent_hub.monitoring.read.net_rates`); a VM's and a work VM's item also
+    carries the `cpu_state` of that sample as the overview computes it (CPU-HEALTH), so the page never shows a live
+    sample beside the state of an older one."""
     width = len(LATEST_COLUMNS)
     rows = connection.execute(
         f"SELECT n.entity_kind, n.entity_id, n.ts, {', '.join(f'n.{name}' for name in LATEST_COLUMNS)},"
@@ -77,7 +80,7 @@ def fresh_samples(connection: Connection, now: datetime) -> list[tuple[str, str,
         + " ORDER BY n.entity_kind, n.entity_id",
         (now - timedelta(seconds=FRESH_SECONDS),),
     ).fetchall()
-    return [
+    found = [
         (
             str(row[0]),
             str(row[1]),
@@ -89,6 +92,10 @@ def fresh_samples(connection: Connection, now: datetime) -> list[tuple[str, str,
         )
         for row in rows
     ]
+    for entity_kind, _entity_id, item in found:
+        if entity_kind in CPU_KINDS:
+            item["cpu_state"] = cpu_state(item["sample"], now, entity_kind)
+    return found
 
 
 def _ids(found: list[tuple[str, str, Item]], kind: str) -> list[str]:

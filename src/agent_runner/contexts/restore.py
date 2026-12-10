@@ -89,15 +89,13 @@ whatever the hub offered, and for a conversation of the other family than the on
 
 from __future__ import annotations
 
-import shutil
-import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
-from agent_runner import bulkio
+from agent_runner import bulkio, sealfile
 from agent_runner.contexts import archive, gitpart, gittree, offload, store
 from agent_runner.contexts.env import ContextEnv, audit_body
 from agent_runner.contexts.store import StoredObject
@@ -115,6 +113,7 @@ from agent_runner.sessions.desired import FAMILIES
 from agent_runner.sessions.failover import Failover, failover_of
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.taskwipe import folders
 from agent_runner.vm import records as vm_records
 
 FETCH_BACKOFF_S = 1.0
@@ -625,12 +624,14 @@ class Restorer:
         env = self.env
         await self._refuse(session, object_id, cached, family)
         expanded: gitpart.Expanded | None = None
-        scratch = Path(await bulkio.run(tempfile.mkdtemp, dir=env.scratch, prefix="ctx-"))
+        # sealed with the task's key (`sealfile`, ADR-776 section 2b)
+        scratch = await bulkio.run(bulkio.make_scratch, env.scratch, session.task_id, "ctx-")
         try:
             tar = scratch / "context.tar"
+            seal = sealfile.seal_for(tar)
             manifest, fetched = await self.fetch_verified(session, object_id, cached, tar)
             try:
-                context = await offload.inspect(tar, self._limits())
+                context = await offload.inspect(tar, self._limits(), seal=seal)
             except archive.ArchiveInvalid:
                 raise RestoreFailed("context_invalid") from None
             if context.task_id != session.task_id or context.session_id != manifest["session"]:
@@ -643,7 +644,7 @@ class Restorer:
             if context.git:  # the files git holds come back from the device's copies (HOT-37)
                 # `inspect` checked the archive and its git.json; a blob the device lacks leaves its repository pending
                 staged = scratch / "expanded.tar"
-                expanded = await offload.expand(tar, staged, env.blobs, self._limits())
+                expanded = await offload.expand(tar, staged, env.blobs, self._limits(), seal=seal)
             await self._stage(session, staged)
             if expanded is not None:
                 async with env.sessions.transaction() as conn:
@@ -667,7 +668,7 @@ class Restorer:
                     await bulkio.run(env.cache.remove, object_id)
             raise
         finally:
-            await bulkio.run(shutil.rmtree, scratch, ignore_errors=True)
+            await bulkio.run(bulkio.remove_scratch, scratch)
         if expanded is None:
             return Restored(object_id=object_id, context=context, manifest=manifest)
         return Restored(
@@ -686,11 +687,11 @@ class Restorer:
         vm = None if session.vm_id is None else await vm_records.get(env.db, session.vm_id)
         if vm is None:
             raise RestoreFailed("restore_failed")
-        size = tar.stat().st_size
-
+        size = await bulkio.run(sealfile.plain_size, tar)
+        key = await folders.folder_key(env.db, session)  # the staging encrypted as the session's folder (ADR-776 4)
         try:
             async with await env.sessions.client(vm) as guest:
-                await guest.stage_context(session.id, bulkio.read_chunks(tar, READ_BYTES), size)
+                await guest.stage_context(session.id, bulkio.read_chunks(tar, READ_BYTES), size, folder_key=key)
         except GuestError as refused:
             env.line(f"stage_refused session_id={session.id} error={refused.code}")
             raise RestoreFailed("restore_failed") from None
@@ -760,10 +761,10 @@ class Restorer:
         k_ctx = crypto.context_key(key, b64u_decode(manifest["salt"], SALT_BYTES), object_id)
         hashes: list[bytes] = []
         size = 0
-        with tar.open("wb") as out:
+        with sealfile.open_write(tar) as out:
             inflater = archive.Inflater(out, archive.archive_bytes(self._limits()))
             for index in range(cast(int, manifest["chunks"])):
-                chunk = await self._chunk(object_id, index, cached is None)
+                chunk = await self._chunk(session.task_id, object_id, index, cached is None)
                 hashes.append(crypto.chunk_hash(chunk))
                 size += len(chunk)
                 if size > cast(int, manifest["size"]):
@@ -780,9 +781,9 @@ class Restorer:
                 raise RestoreFailed("context_invalid") from None
         return manifest, None if cached is not None else str(sig)
 
-    async def _chunk(self, object_id: str, index: int, download: bool) -> bytes:
+    async def _chunk(self, task_id: str, object_id: str, index: int, download: bool) -> bytes:
         env = self.env
-        found = None if download else await bulkio.run(env.cache.read_chunk, object_id, index)
+        found = None if download else await bulkio.run(env.cache.read_chunk, task_id, object_id, index)
         if found is not None:
             return found
         answer = await self._hub(f"/v1/device/contexts/{object_id}/chunks/{index}")
@@ -791,7 +792,7 @@ class Restorer:
         except CryptoError:
             raise RestoreFailed("context_invalid") from None
         if download:
-            await bulkio.run(env.cache.write_chunk, object_id, index, data)
+            await bulkio.run(env.cache.write_chunk, task_id, object_id, index, data)
         return data
 
 

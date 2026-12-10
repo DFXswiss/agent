@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
-from agent_runner.metrics import outbox
+from agent_runner.metrics import cpu, outbox
 from agent_runner.metrics import vm as metrics_vm
 from agent_runner.metrics import workvm as workvm_metrics
 from agent_runner.metrics.memory import Watch
@@ -27,10 +27,11 @@ from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.service import install
 
-from ..workvm.kit import CHILD, SESSION, START, World, session
+from ..workvm.kit import CHILD, PROC_TEXT, SESSION, START, World, session
 from .test_sinks import DEVICE_ID, snapshot
 
 REPO = Path(__file__).parents[4]
+FILES = cpu.sections(PROC_TEXT.decode())
 HOST = HostVm(
     vz_pid=10,
     hostagent_pid=11,
@@ -102,10 +103,14 @@ def test_entries_of_the_live_work_vms(world: World, monkeypatch: pytest.MonkeyPa
         net_rx_bytes=700,
         net_tx_bytes=800,
         cpus=first.cpus,
+        cpu_reading=cpu.parse_proc(FILES),
+        probed=True,
     )
     assert first.cpus is not None
     assert second.cpus is not None
     assert second.cpus >= first.cpus >= 1
+    # the CPU is read inside every running work VM, also where the host probes do not reach (slot accounts)
+    assert second.cpu_reading == cpu.parse_proc(FILES)
     # the probes did not reach the second VM: sizes, state and runtime only
     assert (second.workvm_id, second.session_id, second.cpu_ratio, second.memory_bytes) == (
         own["workvm_id"],
@@ -143,6 +148,55 @@ def test_a_hanging_listing_does_not_hold_up_the_round(world: World, monkeypatch:
     [entry] = world.run(body)
     assert entry.cpu_ratio is None
     assert lines == ["workvm_list_failed slot=0 code=timeout"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "probe"),
+    [
+        (ShellResult(0, PROC_TEXT, False), "ok"),
+        (ShellResult(1, PROC_TEXT, False), "ok"),  # `tail` of a kernel without /proc/pressure/cpu
+        (ShellResult(124, b"", False), "unavailable"),  # no answer within the probe's time
+        (ShellResult(255, b"", False), "unavailable"),  # the shell refused
+        (ShellResult(0, PROC_TEXT, True), "unavailable"),  # more than the probe reads
+        (ShellResult(0, b"garbage", False), "unavailable"),
+        (OSError("no limactl"), "unavailable"),
+    ],
+)
+def test_the_cpu_probe_of_a_work_vm(answer: ShellResult | Exception, probe: str) -> None:
+    """CPU-HEALTH: one bounded `tail` over the VM's control channel; anything but an answer in the format is
+    `unavailable` (no reading), never 0 and never an older value."""
+    calls: list[tuple[list[str], float, int]] = []
+
+    async def shell(argv: Any, *, stdin: Any, timeout: float, limit: int, out: Any = None) -> ShellResult:
+        calls.append((list(argv), timeout, limit))
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    reading = asyncio.run(workvm_metrics.cpu_health(shell))
+    if probe == "unavailable":
+        assert reading is None or reading.counters is None
+    else:
+        assert reading == cpu.parse_proc(FILES)
+    # the guest probe's limit, as for the memory read of the same VM and a workgroup VM's guest read
+    assert calls == [(list(cpu.WORKVM_ARGV), metrics_vm.GUEST_TIMEOUT_S, cpu.PROBE_LIMIT)]
+
+
+def test_a_starting_work_vm_has_no_cpu_probe(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def host_values(_tools: Any, _instances: Any) -> dict[str, HostVm]:
+        return {}
+
+    monkeypatch.setattr(metrics_vm, "host_values", host_values)
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        context = SimpleNamespace()
+        install(context, vms)
+        await vms.request(session(), {})
+        await records.update(vms.deps.db, (await records.live(vms.deps.db))[0].id, state="starting")
+        return await entries(context, None, START, lambda _: None)  # type: ignore[arg-type]
+
+    [entry] = world.run(body)
+    assert (entry.state, entry.probed, entry.cpu_reading) == ("starting", False, None)
 
 
 def test_a_stopped_work_vm_is_an_entry_with_its_sizes_only(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -257,8 +311,16 @@ def test_entries_judge_the_memory_inside_running_work_vms(world: World, monkeypa
             )
 
         def shell_for(vm: Any) -> Any:
-            asked.append(vm.id)
-            return answering(0, PROC.replace("6000000", "500000"))
+            memory = answering(0, PROC.replace("6000000", "500000"))
+
+            async def shell(argv: Any, **kwargs: Any) -> ShellResult:
+                # the CPU probe (CPU-HEALTH) asks every running VM as well; counted here are the memory reads
+                if tuple(argv) == workvm_metrics.PROC_ARGV:
+                    asked.append(vm.id)
+                result: ShellResult = await memory(argv, **kwargs)
+                return result
+
+            return shell
 
         vms.deps.shell_for = shell_for
         plain = await entries(context, None, START, lambda _: None)  # type: ignore[arg-type]
@@ -290,3 +352,16 @@ def test_work_vm_samples_match_the_outbox_contract() -> None:
     assert (sample["entity_kind"], sample["entity_id"], sample["session_id"]) == ("workvm", "wvm-0a1b2c3d", SESSION)
     assert (sample["uptime_seconds"], sample["mem_limit_bytes"], sample["reachable"]) == (60, 8 * GIB, True)
     assert "session_id" not in samples[0]
+    assert (sample["cpu_probe"], sample["cpu_job_busy_ratio"]) == (None, None)
+
+
+@pytest.mark.parametrize("found", [cpu.MISSING, cpu.Cpu("ok", 0.5, 6.0, 99, 1.75, 0.6667)])
+def test_work_vm_cpu_health_matches_the_outbox_contract(found: cpu.Cpu) -> None:
+    entry = WorkvmEntry(
+        "wvm-0a1b2c3d", SESSION, "running", 0.4, None, 8 * GIB, None, 50 * GIB, 60, None, None, cpu=found
+    )
+    samples = outbox.samples_of(snapshot(workvms=(entry,)), DEVICE_ID, [])
+    assert SchemaSet(str(REPO / "contracts")).errors("outbox/metrics.json", {"samples": samples}) == []
+    sample = samples[-1]
+    assert {key: sample[key] for key in found.fields()} == found.fields()
+    assert sample["cpu_ratio"] == 0.4  # the host's cost of the VM stays its own figure

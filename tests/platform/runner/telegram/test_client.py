@@ -495,17 +495,27 @@ def test_no_other_method_can_be_called() -> None:
     assert telegram.requests == []
 
 
-def test_the_module_can_call_exactly_getme_getupdates_sendmessage_and_deletewebhook() -> None:
-    """Structural: every camelCase string of the module's code is one of the four methods, the client's public
-    callables are the four methods, `aclose` and `paused` (the bot's shared pause, no call to Telegram), and nothing
-    calls `raise_for_status`, sets a parse mode or sets a webhook."""
+def test_the_module_can_call_exactly_getme_getupdates_sendmessage_deletewebhook_and_getfile() -> None:
+    """Structural: every camelCase string of the module's code is one of the five methods, the client's public
+    callables are the five methods, the download of a file `getFile` named (ADR-835), `aclose` and `paused` (the
+    bot's shared pause, no call to Telegram), and nothing calls `raise_for_status`, sets a parse mode or sets a
+    webhook."""
     tree = ast.parse(Path(client_module.__file__).read_text(encoding="utf-8"))
     strings = {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
     camel = {text for text in strings if text.isidentifier() and text[:1].islower() and text != text.lower()}
-    assert camel == set(METHODS) == {"getMe", "getUpdates", "sendMessage", "deleteWebhook"}
+    assert camel == set(METHODS) == {"getMe", "getUpdates", "sendMessage", "deleteWebhook", "getFile"}
     names = [name for name in dir(TelegramClient) if not name.startswith("_")]
     public = {name for name in names if callable(getattr(TelegramClient, name))}
-    assert public == {"get_me", "get_updates", "send_message", "delete_webhook", "aclose", "paused"}
+    assert public == {
+        "get_me",
+        "get_updates",
+        "send_message",
+        "delete_webhook",
+        "get_file",
+        "download",
+        "aclose",
+        "paused",
+    }
     attributes = {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
     assert "raise_for_status" not in attributes
     assert "parse_mode" not in strings

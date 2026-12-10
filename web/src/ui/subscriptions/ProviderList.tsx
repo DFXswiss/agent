@@ -9,7 +9,7 @@
 //    (unreadable ones counted apart; in "DFX Workspace" one only to look at not counted) –, "usable now: x of y" and
 //    the next release (both without the ones only to look at). A category with more than one provider lists a line
 //    per provider inside.
-// 2. A click opens the list of its subscriptions, in the order of "Sorted by" (`sorted`): per subscription ONE line –
+// 2. A click opens the list of its subscriptions, in the order of "Sort by" (`sorted`): per subscription ONE line –
 //    its name, "usable" or "not usable", when it is usable again (not usable) or its tightest window resets (usable) as
 //    time of day and time to it, a bar and "net x% free" (0 % while it cannot be used). One only to look at (category
 //    `view`, "measure only") shows what is left and when it resets in place of "usable"; it is never red. One that does
@@ -19,7 +19,8 @@
 //    apart, under "Used by your tasks, owned by others", every one (never cut, ADR-788 section 2 l), grouped by the
 //    organization they are usable through and the operator's pool last (ADR-754, `sharedGroups`), each group a
 //    windowed list (`WindowedList`, ADR-086 section 1): one shared with an organization is "Subscription of <owner>" with
-//    the owner's member name of that organization, one of the pool "Shared subscription", each with its ID; they offer
+//    the owner's member name of that organization, one of the pool "Shared subscription", each with the copy control
+//    of its ID beside the name (`NameWithId`: no ID on the page, ADR-796 C9); they offer
 //    no change (no login, no link to "Manage subscriptions"); their third level links to "Who used how much", the one
 //    place of the user's own use and tasks on them (rule E-61).
 // 3. A click on a subscription opens its details: the counted windows one by one (`factors`: 5 hours, week; a token
@@ -29,8 +30,9 @@
 //    noted, its use set, logged out and removed ("Manage subscriptions", ADR-642).
 // Every figure has its (i) (`Why`): how exactly it is computed, with the numbers of its line. The lines open and close
 // with a button (`aria-expanded`), so the buttons of a line – its (i), its login – are not nested in another control.
-// Nothing missing is shown as 0 %. Used by the overview `/subscriptions` only (`SectionList`; rule E-61, ADR-642: the
-// card of the home page that repeated it is a link now).
+// Nothing missing is shown as 0 %. Used by the full list `/subscriptions/all` only (`SectionList`; rule E-61, ADR-642:
+// the card of the home page that repeated it is a link now). The search of that page (`Shown.query`) narrows the lines
+// of level 2 by the name they show and holds the levels open; no total and no (i) changes with it.
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -56,9 +58,11 @@ import {
   sorted,
   type Totals,
 } from '../../core/subscriptions/summary';
+import { searchMatches } from '../../core/calm/query';
+import { NameWithId } from '../calm/NameWithId';
 import { useI18n } from '../i18n';
 import { type RowProps, WindowedList } from '../lists/WindowedList';
-import { NoName, personName } from '../names/names';
+import { personName } from '../names/names';
 import { useAppEnv } from '../shell/context';
 import { OLD_MS, OwnerNames, useTexts, useWhen } from './texts';
 import { OrgName } from './UseEditor';
@@ -83,9 +87,17 @@ const ACTION = 'inline-flex min-h-11 items-center font-semibold text-blue-800 un
 /** Opens a login of a subscription where it is shown (the full page); without it the line links to it. */
 export type OnLogin = (row: SubscriptionRow) => void;
 
-/** A line that opens and closes: its state, and the props of its button and of what it opens. */
-function useOpen() {
-  const [open, setOpen] = useState(false);
+/** A line that opens and closes: its state, and the props of its button and of what it opens. `query`: the search
+ *  text of the page – a search holds the line open, so what it finds is seen without a click on every level; its
+ *  button still closes it, for that search text only: another text is another search and opens it again. */
+function useOpen(query = '') {
+  const held = query !== '';
+  const [chosen, setChosen] = useState(false);
+  // the search text during which the line was closed by hand
+  const [shutFor, setShutFor] = useState<string | null>(null);
+  const shut = shutFor === query;
+  const setShut = (toggle: (value: boolean) => boolean) => setShutFor(toggle(shut) ? query : null);
+  const open = held ? !shut : chosen;
   const id = useId();
   return {
     open,
@@ -94,7 +106,7 @@ function useOpen() {
       'aria-expanded': open,
       // only while what it opens is there (axe aria-valid-attr-value)
       ...(open && { 'aria-controls': id }),
-      onClick: () => setOpen((value) => !value),
+      onClick: () => (held ? setShut((value) => !value) : setChosen((value) => !value)),
     },
     id,
   };
@@ -168,18 +180,23 @@ export function NeedLine({
   );
 }
 
-/** A bar of the share LEFT: filled as far as something is left, coloured by it. */
+/** A bar of the share LEFT: filled as far as something is left, coloured by it. The one bar of a share left of the
+ *  area: the three levels and the rows of the landing page (`SubscriptionRows.tsx`) draw it. */
 export function Bar({
   free,
   label,
   testId,
   minor = false,
+  inline = false,
 }: {
   readonly free: number;
   readonly label: string;
   readonly testId: string;
   /** A detail of the third level: thinner. */
   readonly minor?: boolean;
+  /** Beside its number in a line of the caller's own (a row of the landing page): it takes the room that is left,
+   *  instead of its cell of the grid of the three levels. */
+  readonly inline?: boolean;
 }) {
   const { freeText } = useTexts();
   const level = freeLevel(free);
@@ -192,7 +209,9 @@ export function Bar({
       aria-valuenow={Math.round(shown)}
       aria-valuetext={freeText(free)}
       aria-label={label}
-      className={`order-last col-span-2 block ${minor ? 'h-1.5' : 'h-2.5'} w-full overflow-hidden rounded bg-gray-200 sm:order-none sm:col-span-1`}
+      className={`block ${minor ? 'h-1.5' : 'h-2.5'} overflow-hidden rounded bg-gray-200 ${
+        inline ? 'min-w-12 flex-1' : 'order-last col-span-2 w-full sm:order-none sm:col-span-1'
+      }`}
       data-testid={testId}
       data-level={level}
     >
@@ -267,7 +286,8 @@ function sharing(t: ReturnType<typeof useTexts>['t'], row: SubscriptionRow): str
   if (row.use === 'own') return t('subscriptions.use.own');
   const parts = [
     ...(row.use.pool ? [t('subscriptions.use.pool')] : []),
-    ...(row.use.orgs.length > 0 ? [t('subscriptions.use.orgs', { n: row.use.orgs.length })] : []),
+    ...(row.use.orgs.length === 1 ? [t('subscriptions.use.orgs.one')] : []),
+    ...(row.use.orgs.length > 1 ? [t('subscriptions.use.orgs', { n: row.use.orgs.length })] : []),
   ];
   return parts.length === 0 ? t('subscriptions.use.measure') : parts.join(', ');
 }
@@ -301,7 +321,7 @@ function Account({
   /** `li` in a plain list; `div` inside the `<li>` of a windowed list (`SharedRow`). */
   readonly as?: 'li' | 'div';
 }) {
-  const { t, age, rowName, sharedText, netText } = useTexts();
+  const { t, age, rowName, rowTitle, sharedText, netText } = useTexts();
   const when = useWhen();
   const { open, button, id } = useOpen();
   const { row, account } = entry;
@@ -309,7 +329,9 @@ function Account({
   const windows = account.factors;
   // the reading the hub computed the figure from (a record measured by a token file of its name: the file's)
   const read = account.measuredAt;
+  // the accessible name of its bars (with the ID of another owner's subscription) and the name its line shows
   const name = rowName(row);
+  const shownName = rowTitle(row);
   // a subscription that needs something says since when itself (`NeedLine`), never "old"
   const old = read !== null && now - read > OLD_MS && row.need === null;
   // one only to look at is never "usable" and never red: it shows what is left and when it resets; its category says so
@@ -325,6 +347,16 @@ function Account({
         : row.status === 'logged_in' || row.status === 'measured'
           ? 'not-measured'
           : 'status';
+  const toggle = (
+    <button {...button} className={TOGGLE} data-testid="subscriptions.account.toggle">
+      <Triangle open={open} />
+      <span className="min-w-0">
+        <span className="font-medium">{shownName}</span>
+        {/* the address once: an unnamed subscription is named by it already */}
+        {row.email !== null && row.email !== name && <span className="text-gray-600"> {row.email}</span>}
+      </span>
+    </button>
+  );
   return (
     <Root
       data-testid="subscriptions.account"
@@ -343,22 +375,15 @@ function Account({
         >
           <span className="flex min-w-0 flex-col pl-5 text-sm [overflow-wrap:anywhere]">
             <span className="flex min-w-0 flex-wrap items-center gap-x-1">
-              <button {...button} className={TOGGLE} data-testid="subscriptions.account.toggle">
-                <Triangle open={open} />
-                <span className="min-w-0">
-                  <span className="font-medium">
-                    {/* another owner's subscription: its owner or a sentence, its ID as a small second line to tell
-                        them apart (ADR-073 `NoName`, ADR-703, ADR-754) */}
-                    {row.source === 'shared' ? (
-                      <NoName t={t} text={sharedText(row)} id={row.key} showId testId="subscriptions.account.shared" />
-                    ) : (
-                      name
-                    )}
-                  </span>
-                  {/* the address once: an unnamed subscription is named by it already */}
-                  {row.email !== null && row.email !== name && <span className="text-gray-600"> {row.email}</span>}
-                </span>
-              </button>
+              {/* another owner's subscription: its owner or a sentence (ADR-073, ADR-703, ADR-754); its ID, which
+                  tells several of them apart, is not on the page but behind the copy control (ADR-796, C9) */}
+              {row.source === 'shared' ? (
+                <NameWithId name={sharedText(row)} id={row.key} testId="subscriptions.account.shared">
+                  {toggle}
+                </NameWithId>
+              ) : (
+                toggle
+              )}
               {/* the mark only: the age of the measurement is on the third level */}
               {old && (
                 <span className="font-semibold text-red-800" data-testid="subscriptions.account.old">
@@ -477,12 +502,16 @@ function Account({
 }
 
 /** What a list of subscriptions shows: every subscription of the summary joined with its row (`entries`), and the order
- *  of "Sorted by". */
+ *  of "Sort by". */
 export interface Shown extends Ordering {
   readonly entries: ReadonlyMap<string, Entry>;
+  /** The search of the page over the names of the subscriptions ('': none). It narrows the lines of the
+   *  second level only: the totals of the first level and every (i) stay the hub's figures of all their
+   *  subscriptions, and the levels that hold the lines stand open while it is set. */
+  readonly query: string;
 }
 
-/** The subscriptions of a total (level 2), in the order of "Sorted by": the user's own first, then apart those of
+/** The subscriptions of a total (level 2), in the order of "Sort by": the user's own first, then apart those of
  *  other owners the user's sessions may use (ADR-703, "Used by your tasks, owned by others") – the hub counts them in
  *  the same total. */
 function Accounts({
@@ -502,15 +531,25 @@ function Accounts({
   readonly id: string;
   readonly testId: string;
 }) {
-  const { t } = useTexts();
+  const { t, locale, rowTitle } = useTexts();
   const label = useId();
   const keys = totals.parts.map((part) => part.key);
-  const found = sorted(shown.entries, keys, shown.order, shown.orders);
+  const { query } = shown;
+  // the search of the page: by the name the line shows and by its address
+  const found = sorted(shown.entries, keys, shown.order, shown.orders).filter(
+    (entry) => query === '' || searchMatches(`${rowTitle(entry.row)} ${entry.row.email ?? ''}`, query, locale),
+  );
   const items = (entries: readonly Entry[]) =>
     entries.map((entry) => <Account key={entry.row.key} entry={entry} now={now} fable={fable} onLogin={onLogin} />);
   const own = found.filter((entry) => entry.row.source !== 'shared');
   const shared = found.filter((entry) => entry.row.source === 'shared');
   const byKey = new Map(shared.map((entry) => [entry.row.key, entry]));
+  if (found.length === 0 && query !== '')
+    return (
+      <p id={id} className="pb-2 pl-5 text-sm text-gray-600" data-testid="subscriptions.accounts.none">
+        {t('calm.list.none')}
+      </p>
+    );
   if (shared.length === 0)
     return (
       <ul id={id} className="flex flex-col divide-y divide-gray-100 pb-2" data-testid={testId}>
@@ -619,9 +658,10 @@ function SharedGroup({
  * The owners of the shared subscriptions of `rows` by record ID (ADR-754): of one shared with an organization the
  * member name that organization's member list shows (`personName` over its verified names, `selectDirectory`); the
  * names of those organizations are pulled as `useDirectory` pulls them, once their log is verified. One name per row,
- * so its line, its bars and every (i) of the page name it alike (`OwnerNames`, `useTexts`).
+ * so its line, its bars and every (i) of the page name it alike (`OwnerNames`, `useTexts`); the landing page of "My
+ * subscriptions" names the rows of its overview by them as well.
  */
-function useOwnerNames(rows: readonly SubscriptionRow[]): ReadonlyMap<string, string> {
+export function useOwnerNames(rows: readonly SubscriptionRow[]): ReadonlyMap<string, string> {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const owned = rows.flatMap((row) => {
@@ -689,7 +729,7 @@ function TotalLine({
   readonly children: (id: string) => ReactNode;
 }) {
   const { t, age, release, netText } = useTexts();
-  const { open, button, id } = useOpen();
+  const { open, button, id } = useOpen(shown.query);
   const held = members(totals, shown);
   const measured = held.some((entry) => entry.account.measuredAt !== null);
   // what the browser knows: how many of them ask their owner to act (a login or a check for humans)

@@ -1,0 +1,6 @@
+{
+  "summary": "The control action purge removes an ended session's directories, harness file, meta file and user at once, when the runner wipes its closed task.",
+  "parts": [
+    "contracts/guest/session-control.request.json"
+  ]
+}

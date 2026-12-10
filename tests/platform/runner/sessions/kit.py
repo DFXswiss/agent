@@ -38,7 +38,7 @@ from agent_runner.sessions.desired import Desired
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.records import LocalSession
-from agent_runner.sync.outbox import open_item
+from agent_runner.sync.outbox import open_plain as opened
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.lifecycle import Bond
 from agent_runner.vm.records import VmRow
@@ -310,9 +310,10 @@ class Kit:
     first_prompts: list[str] = field(default_factory=list)
 
     async def outbox(self) -> list[tuple[str, dict[str, Any]]]:
-        """`(item_kind, body)` of every local outbox item, opened with the storage key."""
+        """`(item_kind, body)` of every local outbox item, opened with the storage key (an event draft's body with its
+        task's key as well, `taskseal`)."""
         rows = await self.env.rows("SELECT origin_seq, item_kind, body_ct FROM runner.outbox ORDER BY origin_seq")
-        return [(kind, open_item(self.env.sync.storage_key, seq, kind, bytes(blob))) for seq, kind, blob in rows]
+        return [(kind, opened(self.env.sync.storage_key, seq, kind, bytes(blob))) for seq, kind, blob in rows]
 
     async def transitions(self, sid: str | None = None) -> list[tuple[str, str | None]]:
         found = [(b["state"], b["reason"]) for k, b in await self.outbox() if k == "session_transition"]

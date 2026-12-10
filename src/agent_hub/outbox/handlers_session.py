@@ -27,6 +27,7 @@ from collections.abc import Sequence
 from uuid import UUID
 
 from agent_hub.capacity import rebalance
+from agent_hub.loki import claims
 from agent_hub.operations import remote
 from agent_hub.outbox.base import ItemContext, PushContext, moment
 from agent_hub.outbox.bodies import RawItem, SessionTransitionBody
@@ -93,6 +94,10 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
         after_turn=prepared,
         move_plan=planned,
     )
+    # ADR-775 section 3: a transition the device wrote after its claim of a start outside the permitted access closes it
+    # - only one that changed the state: the current state again (a resync report, `_rewait`) stores no model access
+    if applied.changed:
+        claims.answered(item.connection, item.device, body.session_id, body.state, item.origin_seq)
     if body.vm_id is not None:
         item.connection.execute(
             "UPDATE hub.session s SET vm_id = %s WHERE s.id = %s AND s.device_id = %s AND NOT EXISTS (SELECT 1"

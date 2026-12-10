@@ -27,7 +27,8 @@
         "dfx_key_usage",
         "session_wait",
         "session_release",
-        "child_prompt"
+        "child_prompt",
+        "job_memory"
       ]
     },
     "code": {

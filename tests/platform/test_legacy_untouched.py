@@ -14,8 +14,10 @@ reviewed with the unification; they may change but not disappear. The CI files t
 of `src/agent_cli/pr_lifecycle.py` names) may change as well, and so may the legacy files the owner ordered changed
 the same day so that no text agent_cli posts to GitHub names a vendor, a model or a driver id (`ORDERED_NAME_FILES`,
 ADR-657), the legacy files ordered changed on 8 December so that the agent tool in the VM image imports again
-(`ORDERED_IMPORT_FILES`), and the legacy files whose statements about when CI runs the order of 9 December changed
-(`ORDERED_LEAN_CI_FILES`, ADR-854).
+(`ORDERED_IMPORT_FILES`), the review rules, which name what counts as a defect under the owner's rule on calm pages
+of 8 December (`ORDERED_RULE_FILES`, E-70, ADR-796) and under the rule that a device decides nothing (E-71, ADR-820),
+and the legacy files whose statements about when CI runs the order of 9 December changed (`ORDERED_LEAN_CI_FILES`,
+ADR-854).
 """
 
 from __future__ import annotations
@@ -53,8 +55,9 @@ PLATFORM_PREFIXES = (
     "e2e/platform/",
     ".github/workflows/platform-",
 )
-# `.agent/ci.json`: the checks the platform CI runs for this repository (ADR-817); it runs scripts/agent_ci_check.py
-PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform", ".agent/ci.json"})
+# `.agent/ci.json`: the checks the platform CI runs for this repository (ADR-817); it runs scripts/agent_ci_check.py.
+# `.agent/migration-ids.json`: the migration series that take IDs instead of numbers (ADR-504 section 7 step 2)
+PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform", ".agent/ci.json", ".agent/migration-ids.json"})
 # The CI installation of the legacy side that the owner ordered changed on 4 December. When GitHub refused the guard's
 # pull_request_target trigger on this public repository, the guard took pull request events from a permissionless
 # signal workflow (its workflow, the signal, their examples, the guides that describe them, the tests that pin them, and
@@ -131,6 +134,12 @@ ORDERED_IMPORT_FILES = frozenset(
         "src/agent_cli/private_file.py",
     }
 )
+# The review rules. The owner's rule on calm pages of 8 December (KONZEPT E-70, ADR-796) is binding for every change of
+# the web client: `CONTRIBUTING.md` states it (`ORDERED_CI_FILES` lets that file change) and `REVIEW.md` names what
+# counts as a defect under it, so the review can enforce the criteria no test measures. A pull request does not review
+# itself with its own text: both files are read at the base revision. `REVIEW.md` may change as well; it also names the
+# defects of the owner's rule that a device decides nothing (KONZEPT E-71, ADR-820).
+ORDERED_RULE_FILES = frozenset({"REVIEW.md"})
 # Tables of pyproject.toml that may gain keys; every key that exists on develop keeps its value.
 # Where whole new tables may appear (e.g. `[tool.mypy]`, `[tool.ruff]`).
 NEW_TABLE_PARENTS = ((), ("tool",))
@@ -409,7 +418,7 @@ def problems(root: Path = REPO_ROOT, core_ref: str = CORE_BASE) -> list[str]:
     found = []
     for path in sorted(set(agent_rows) | set(core_rows)):
         if is_platform_path(path) or path in ORDERED_CI_FILES | ORDERED_NAME_FILES | ORDERED_RELEASE_FILES | (
-            ORDERED_IMPORT_FILES | ORDERED_LEAN_CI_FILES
+            ORDERED_IMPORT_FILES | ORDERED_RULE_FILES | ORDERED_LEAN_CI_FILES
         ):
             continue
         if path in agent_paths and path in core_paths:
@@ -528,6 +537,7 @@ def test_allowed_changes(repo: Path) -> None:
         (repo / "src" / package / "__init__.py").write_text("")
     (repo / "web").mkdir()
     (repo / "web" / "a.ts").write_text("")
+    (repo / "REVIEW.md").write_text("# Review\n")
     (repo / "Makefile").write_text("x:\n")
     run(repo, "add", "Makefile")
     run(repo, "commit", "-q", "-m", "Add.")

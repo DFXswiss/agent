@@ -334,16 +334,23 @@ describe('adding several subscriptions', () => {
 
 describe('the own mailbox on the card', () => {
   const seed = (hub: SubHub) => hub.add(A, body({ name: 'Team', mailbox: MAILBOX }), { reading: reading(10) });
+  /** Chooses an action of the card's quiet menu ("More actions", ADR-796). */
+  const choose = (card: HTMLElement, action: string) => {
+    fireEvent.click(within(card).getByTestId('subcard.actions.more'));
+    fireEvent.click(within(card).getByTestId(`subcard.${action}`));
+  };
 
   it('shows its address, logs in from it, checks it, replaces and removes it', async () => {
     const { hub, d } = await page({ seed });
     const card = await screen.findByTestId(`subcard.${A}`);
+    // the address of the mailbox is a detail of the row
+    fireEvent.click(within(card).getByTestId('subcard.details.toggle'));
     expect(within(card).getByTestId('subcard.mailbox')).toHaveTextContent(MAILBOX.email);
-    fireEvent.click(within(card).getByTestId('subcard.login'));
+    choose(card, 'login');
     await screen.findByTestId('claude.waiting');
     expect(await d.opened(0)).toEqual({ mode: 'automatic', subscription_id: A, extended: true });
     fireEvent.click(screen.getByTestId('sublogin.close'));
-    fireEvent.click(within(card).getByTestId('subcard.mailbox.open'));
+    choose(card, 'mailbox.open');
     expect(screen.getByTestId('submailbox.current')).toHaveTextContent(MAILBOX.email);
     fireEvent.click(screen.getByTestId('submailbox.check'));
     expect(await screen.findByTestId('submailbox.checking')).toBeVisible();
@@ -365,7 +372,7 @@ describe('the own mailbox on the card', () => {
     await waitFor(() => expect(screen.queryByTestId('submailbox')).toBeNull());
     expect((await hub.opened(A)).mailbox).toEqual({ ...MAILBOX, imap_port: 143 });
     const again = await screen.findByTestId(`subcard.${A}`);
-    fireEvent.click(within(again).getByTestId('subcard.mailbox.open'));
+    choose(again, 'mailbox.open');
     fireEvent.click(screen.getByTestId('submailbox.remove'));
     await waitFor(() => expect(screen.queryByTestId('submailbox')).toBeNull());
     expect('mailbox' in (await hub.opened(A))).toBe(false);
@@ -375,7 +382,7 @@ describe('the own mailbox on the card', () => {
   it('reports a failed write, no parallel device and a failed lookup, and closes', async () => {
     const { t, hub } = await page({ seed });
     const card = await screen.findByTestId(`subcard.${A}`);
-    fireEvent.click(within(card).getByTestId('subcard.mailbox.open'));
+    choose(card, 'mailbox.open');
     hub.failPut = [new HubError('forbidden', 403)];
     fireEvent.click(screen.getByTestId('submailbox.remove'));
     expect(await screen.findByTestId('submailbox.failed')).toHaveAttribute('data-code', 'forbidden');
@@ -403,8 +410,9 @@ describe('the own mailbox on the card', () => {
   it('sets a mailbox on a subscription without one', async () => {
     const { hub } = await page({ seed: (seeded) => seeded.add(A, body({ name: 'Team' })) });
     const card = await screen.findByTestId(`subcard.${A}`);
-    expect(within(card).queryByTestId('subcard.mailbox')).toBeNull();
-    fireEvent.click(within(card).getByTestId('subcard.mailbox.open'));
+    // neither a mailbox nor a note nor a state to explain: no detail
+    expect(within(card).queryByTestId('subcard.details')).toBeNull();
+    choose(card, 'mailbox.open');
     expect(screen.queryByTestId('submailbox.check')).toBeNull();
     fillMailbox('submailbox.fields');
     fireEvent.click(screen.getByTestId('submailbox.save'));

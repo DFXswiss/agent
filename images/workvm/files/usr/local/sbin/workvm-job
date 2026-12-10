@@ -11,6 +11,8 @@ The runner runs every command of a session through this helper as root over Lima
   workvm-job version                  prints HELPER_VERSION (the runner compares it with its own, HOT-60)
   workvm-job apply ROOT               stdin: a push tar; applied below /workspace/ROOT; prints {files, bytes, deleted}
   workvm-job pack ROOT                stdout: a pack tar of /workspace/ROOT (`workvm_sync from_vm`)
+  workvm-job memory ID                the job's memory timeline as one JSON line (JOB-TIMELINE, below)
+  workvm-job crypt SIZE_GIB           stdin: the task's volume key; opens the task volume (`cmd_crypt`), idempotent
   workvm-job _run ID                  internal: the job's supervisor, started by systemd-run
 
 A job runs `/bin/bash -lc COMMAND` as root in its own process group inside the transient unit `workvm-job-ID`
@@ -59,11 +61,27 @@ relative to its parent with `O_NOFOLLOW | O_DIRECTORY`, files with `O_NOFOLLOW`.
   is set, HOT-62), then the files (`0755` for those, else `0644`). More than `MAX_ENTRIES` entries or `MAX_BYTES` of
   content stop the helper with exit code 3 (`TOO_LARGE_EXIT`, so the runner tells a directory too large to pack from
   one it cannot pack, ADR-524), every other refusal with exit code 2.
+
+Memory timeline (JOB-TIMELINE, `workvm-job memory ID`; read by `agent_runner.workvm.jobmemory`). The supervisor of a
+job samples, from the start of the command to its end, every `MEMORY_INTERVAL` seconds: the job's own memory
+(`memory.current` of its cgroup, the transient unit `workvm-job-ID.service` named in `/proc/self/cgroup`), the VM's
+`MemAvailable`, the memory pressure (PSI `some`/`full` avg10 in percent 0..100) and the job's CPU time so far (`cpu.stat
+usage_usec` of its cgroup, JOB-TIMELINE: the difference of two points over their distance is the cores the job used).
+One JSON line per point in `memory.jsonl`
+of the job's directory, `t` = milliseconds since the job started. A point the sampler could not take in time (the VM
+was too busy to wake it) is written as `missing`, never filled in; a value it could not read is null. At the end it
+writes a last point (the exit) and the cgroup's `memory.peak` and `memory.events oom_kill` (a job killed by the OOM
+killer shows a count above 0). `memory ID` answers one JSON line `{interval_ms, step_ms, started_at, ended_at,
+peak_bytes, oom_kills, samples}` with `samples` = `[t, job_bytes, available_bytes, psi_some, psi_full, job_cpu_usec]`
+(null values for a missed point), folded to at most `MEMORY_MAX_POINTS` (a folded point keeps the CPU time of the half
+whose offset it keeps and is missed only when both halves were); a job without a timeline (started by an older helper) is
+`{"error": "not_found"}`.
 """
 
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import io
 import json
 import os
@@ -75,6 +93,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 
 ROOT = "/var/lib/workvm/jobs"
@@ -92,9 +111,10 @@ BASE_ENV = {
     "DEBIAN_FRONTEND": "noninteractive",
 }
 KILL_GRACE = 10.0
-HELPER_VERSION = 3
+HELPER_VERSION = 5
 """Raised with every change of this helper the runner depends on (`agent_runner.workvm.jobs.HELPER_VERSION`); 3: the
-exit code `TOO_LARGE_EXIT` of `pack` (ADR-524)."""
+exit code `TOO_LARGE_EXIT` of `pack` (ADR-524); 4: `crypt` (ADR-776 section 4); 5: the command `memory`, the job's
+memory and CPU timeline (JOB-TIMELINE)."""
 TOO_LARGE_EXIT = 3
 """The exit code of a pack beyond `MAX_ENTRIES` or `MAX_BYTES` (`agent_runner.workvm.jobs.PACK_TOO_LARGE`)."""
 SUPERVISOR_OOM = -900
@@ -132,6 +152,18 @@ READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | _CLOEXEC
 CREATE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | _CLOEXEC
 HEADER_TYPES = (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE, tarfile.GNUTYPE_LONGNAME,
                 tarfile.GNUTYPE_LONGLINK)
+MEMORY_INTERVAL = 5.0
+"""Seconds between two memory samples of a job (JOB-TIMELINE). Short enough to show when a test run needed how much
+RAM - a worker that starts, a build step that links - and long enough that the sampler costs the job nothing
+measurable: one sample reads four small files (about 50 microseconds of CPU every 5 s). Peaks between two samples are
+not lost: `memory.peak` of the job's cgroup keeps the exact peak."""
+MEMORY_FILE = "memory.jsonl"
+MEMORY_MAX_POINTS = 4320
+"""Points one `memory` answer holds at most: 6 hours at `MEMORY_INTERVAL`. A longer job is folded (`fold`): two
+neighbouring points become one with the larger job bytes, the smaller available bytes and the larger pressure, and the
+step doubles, so the timeline still covers the whole runtime and keeps every high-water mark."""
+PROC_ROOT = "/proc"
+CGROUP_ROOT = "/sys/fs/cgroup"
 
 
 def die(message: str) -> None:
@@ -425,6 +457,8 @@ def cmd_run(job_id: str) -> None:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(child.pid, requested)
     oom_before = oom_kills()
+    sampler = MemorySampler(directory)
+    sampler.start()
     timeout = spec.get("timeout") or 0
     timed_out = False
     try:
@@ -440,6 +474,7 @@ def cmd_run(job_id: str) -> None:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(child.pid, signal.SIGKILL)
             code = child.wait()
+    sampler.finish()
     kill_file = os.path.exists(os.path.join(directory, "kill"))
     state, reason = end_of(code, timed_out, kill_file, stopped["signal"], oom_kills() > oom_before)
     if reason is not None:
@@ -582,6 +617,209 @@ def cmd_selftest() -> None:
         time.sleep(0.1)
     shutil.rmtree(job_dir(probe))
     print("ok")
+
+
+# -- memory timeline (JOB-TIMELINE) ----------------------------------------------------------------------------------
+
+
+def read_text(path: str) -> str:
+    try:
+        with open(path, encoding="ascii") as handle:
+            return handle.read()
+    except (OSError, ValueError):
+        return ""
+
+
+def read_count(path: str, key: str | None = None) -> int | None:
+    """A single number file (`memory.current`), or the value of `key` in a flat-keyed file (`memory.events`)."""
+    for line in read_text(path).splitlines():
+        parts = line.split()
+        if key is None and len(parts) == 1 and parts[0].isdigit():
+            return int(parts[0])
+        if key is not None and len(parts) == 2 and parts[0] == key and parts[1].isdigit():
+            return int(parts[1])
+    return None
+
+
+def own_cgroup() -> str | None:
+    """The cgroup v2 directory of this process: the job's transient unit, wherever its slice puts it."""
+    for line in read_text(f"{PROC_ROOT}/self/cgroup").splitlines():
+        if line.startswith("0::/"):
+            return CGROUP_ROOT + line[3:].rstrip("/")
+    return None
+
+
+def available_bytes() -> int | None:
+    for line in read_text(f"{PROC_ROOT}/meminfo").splitlines():
+        parts = line.split()
+        if len(parts) == 3 and parts[0] == "MemAvailable:" and parts[1].isdigit() and parts[2] == "kB":
+            return int(parts[1]) * 1024
+    return None
+
+
+def pressure() -> tuple[float | None, float | None]:
+    """PSI `some` and `full` avg10 of the VM's memory in percent 0..100, as the kernel reports it (None without
+    PSI)."""
+    found: dict[str, float] = {}
+    for line in read_text(f"{PROC_ROOT}/pressure/memory").splitlines():
+        kind, _, rest = line.partition(" ")
+        for item in rest.split():
+            key, _, value = item.partition("=")
+            if key == "avg10" and kind in ("some", "full"):
+                with contextlib.suppress(ValueError):
+                    share = float(value)
+                    if 0 <= share <= 100:  # NaN and infinity fail the range
+                        found[kind] = round(share, 4)
+    return found.get("some"), found.get("full")
+
+
+def memory_point(cgroup: str | None, offset_ms: int) -> dict:
+    some, full = pressure()
+    job = read_count(f"{cgroup}/memory.current") if cgroup else None
+    cpu = read_count(f"{cgroup}/cpu.stat", "usage_usec") if cgroup else None
+    return {"t": offset_ms, "job": job, "avail": available_bytes(), "some": some, "full": full, "cpu": cpu}
+
+
+def append_line(path: str, value: dict) -> None:
+    """One line of the timeline; a write that fails (a full disk) loses that point, never the job."""
+    with contextlib.suppress(OSError), open(path, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(value, separators=(",", ":")) + "\n")
+
+
+class MemorySampler:
+    """The sampler thread of one job's supervisor (module docstring): a point every `MEMORY_INTERVAL` seconds after
+    the start, a `missing` point for every slot it could not take in time, a last point and the cgroup's peak and OOM
+    kills at the end."""
+
+    def __init__(self, directory: str, clock=time.monotonic) -> None:
+        self.path = os.path.join(directory, MEMORY_FILE)
+        self.cgroup = own_cgroup()
+        self.clock = clock
+        self.begin = clock()
+        self.taken = 0
+        """The last slot that has a point (taken or written as missing)."""
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self.run, name="memory", daemon=True)
+
+    def _point_at(self, now: float) -> int:
+        """Write a `missing` point for every slot between the last one and the slot of `now`, then a point at `now`.
+        One clock reading gives both, so a missing point's offset always lies below the point after it (a slow write
+        that crosses a slot boundary cannot reorder them). Returns the slot of `now`."""
+        slot = int((now - self.begin) // MEMORY_INTERVAL)
+        for missed in range(self.taken + 1, slot):
+            append_line(self.path, {"t": int(missed * MEMORY_INTERVAL * 1000), "missing": True})
+        append_line(self.path, memory_point(self.cgroup, int((now - self.begin) * 1000)))
+        return slot
+
+    def run(self) -> None:
+        while not self.done.wait(max(0.0, self.begin + (self.taken + 1) * MEMORY_INTERVAL - self.clock())):
+            self.taken = max(self._point_at(self.clock()), self.taken + 1)
+
+    def start(self) -> None:
+        append_line(self.path, memory_point(self.cgroup, 0))
+        self.thread.start()
+
+    def finish(self) -> None:
+        """The last point at the end, after `missing` points for the slots the thread could not take before it."""
+        self.done.set()
+        self.thread.join()
+        now = self.clock()
+        self._point_at(now)
+        cgroup = self.cgroup
+        append_line(
+            self.path,
+            {
+                "end": int((now - self.begin) * 1000),
+                "peak": read_count(f"{cgroup}/memory.peak") if cgroup else None,
+                "oom_kills": read_count(f"{cgroup}/memory.events", "oom_kill") if cgroup else None,
+            },
+        )
+
+
+def worst(first, second, pick):
+    """The worse of two values of a folded point (None only when both are None)."""
+    values = [value for value in (first, second) if value is not None]
+    return pick(values) if values else None
+
+
+def is_missing(point: list) -> bool:
+    """A missed point: every value but the offset is null."""
+    return all(value is None for value in point[1:])
+
+
+def fold(samples: list, step_ms: int) -> tuple[list, int]:
+    """At most `MEMORY_MAX_POINTS` points (module docstring): neighbours merged, the step doubled, until they fit. A
+    merged point is missed only when both halves were missed; with one missed half it keeps the measured half's
+    high-water marks (a slot is missed when the VM is too busy, exactly when they matter). Its CPU time is the one of
+    its first half, whose offset it keeps, so the cores between two points stay right up to the irregular exit point."""
+    while len(samples) > MEMORY_MAX_POINTS:
+        merged = []
+        for index in range(0, len(samples), 2):
+            pair = samples[index : index + 2]
+            first, second = pair[0], pair[-1]
+            if is_missing(first) and is_missing(second):
+                merged.append([first[0], None, None, None, None, None])
+                continue
+            merged.append(
+                [
+                    first[0],
+                    worst(first[1], second[1], max),
+                    worst(first[2], second[2], min),
+                    worst(first[3], second[3], max),
+                    worst(first[4], second[4], max),
+                    first[5],  # cumulative: the value at the offset the point keeps
+                ]
+            )
+        samples, step_ms = merged, step_ms * 2
+    return samples, step_ms
+
+
+def memory_timeline(directory: str) -> dict | None:
+    """The `memory` answer of a job's directory (module docstring); None when the job has no timeline."""
+    lines = read_text(os.path.join(directory, MEMORY_FILE)).splitlines()
+    if not lines:
+        return None
+    samples: list = []
+    summary: dict = {}
+    for line in lines:
+        try:
+            point = json.loads(line)
+        except ValueError:
+            continue  # a line cut by a crash of the VM: the others still count
+        if not isinstance(point, dict):
+            continue
+        if "end" in point:
+            summary = point
+        elif point.get("missing") is True:
+            samples.append([point.get("t"), None, None, None, None, None])
+        else:
+            samples.append(
+                [
+                    point.get("t"),
+                    point.get("job"),
+                    point.get("avail"),
+                    point.get("some"),
+                    point.get("full"),
+                    point.get("cpu"),
+                ]
+            )
+    interval_ms = int(MEMORY_INTERVAL * 1000)
+    samples, step_ms = fold(samples, interval_ms)
+    state = state_of(directory)
+    return {
+        "interval_ms": interval_ms,
+        "step_ms": step_ms,
+        "started_at": state.get("started_at"),
+        "ended_at": state.get("ended_at"),
+        "peak_bytes": summary.get("peak"),
+        "oom_kills": summary.get("oom_kills"),
+        "samples": samples,
+    }
+
+
+def cmd_memory(job_id: str) -> None:
+    found = memory_timeline(job_dir(job_id))
+    print(json.dumps(found if found is not None else {"error": "not_found"}, separators=(",", ":")))
 
 
 def cmd_version() -> None:
@@ -985,6 +1223,180 @@ def cmd_pack(root: str) -> None:
         die(f"pack: {error}")
 
 
+# -- the task volume (ADR-776 section 4) -------------------------------------------------------------------------
+
+VOLUME_DIR = "/var/lib/workvm-task"
+VOLUME = f"{VOLUME_DIR}/volume"
+VOLUME_NEW = f"{VOLUME}.new"
+"""A first opening makes the volume here and renames it to `VOLUME` only once its file system is complete."""
+LOCK = f"{VOLUME_DIR}/lock"
+"""Held for a whole `crypt` (`flock`): two openings of the same VM never run at once."""
+MAPPER = "workvm-task"
+DEVICE = f"/dev/mapper/{MAPPER}"
+MOUNT = f"{VOLUME_DIR}/mnt"
+STATE_DIR = os.path.dirname(ROOT)
+"""`/var/lib/workvm`: the jobs with their output and the helpers' other files of the task (`workvm-browse` screenshots)."""
+BROWSER_DIR = "/var/lib/workvm-browser"
+"""The platform browser's profile, cookies, uploads, downloads and screenshots (`workvm-browser`)."""
+BOUND = (
+    "/workspace", "/tmp", "/var/tmp", "/root", "/home", "/var/lib/docker", "/var/lib/containerd", STATE_DIR, BROWSER_DIR,
+)  # fmt: skip
+"""What the task writes, on the volume: the workspace, temporary files, homes, the container runtime's images and
+layers, and the platform helpers' files of the task. Outside stays what the task installs elsewhere (`/usr`, `/etc`,
+`/opt`, other services' data under `/var/lib`)."""
+PARTIAL = ".partial"
+"""A directory's copy is made under `<inside>.partial` and renamed only once complete."""
+SERVICES = ("docker.service", "docker.socket", "containerd.service", "workvm-browser.service")
+"""Stopped while their directories move onto the volume, started again afterwards."""
+VOLUME_KEY_BYTES = 64
+GIB = 1024**3
+RESERVE_BYTES = 4 * GIB
+RESERVE_SHARE = 0.2
+"""Left free beside the volume on the VM's disk: what the task installs outside it (`/usr`, `/etc`, `/opt`)."""
+MIN_VOLUME_BYTES = GIB
+CRYPT_FAILED = 3
+"""The exit code of a `crypt` that could not open the volume (`agent_runner.workvm.jobs.CRYPT_FAILED`); an older helper
+answers an unknown command with 2 (`die`)."""
+
+
+def _run_quiet(*argv: str, stdin: bytes | None = None) -> bool:
+    return subprocess.run(argv, input=stdin, capture_output=True, check=False).returncode == 0
+
+
+def _mounted(path: str) -> bool:
+    return _run_quiet("mountpoint", "-q", path)
+
+
+def _free_bytes(path: str) -> int:
+    info = os.statvfs(path)
+    return info.f_bavail * info.f_frsize
+
+
+def _allocate(path: str, size: int) -> None:
+    """`path` of `size` bytes, its blocks reserved (`posix_fallocate`, unwritten extents: nothing is written): a full
+    volume answers ENOSPC inside its own file system and never grows into the space the VM's disk does not have."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o600)
+    try:
+        os.posix_fallocate(fd, 0, size)
+    finally:
+        os.close(fd)
+
+
+def crypt_fail(message: str) -> None:
+    sys.stderr.write(f"workvm-job: crypt: {message}\n")
+    sys.exit(CRYPT_FAILED)
+
+
+def volume_bytes(size_gib: int) -> int:
+    """The size of a new volume: `size_gib` at most, and no more than the free space of `VOLUME_DIR` less the reserve
+    (`RESERVE_BYTES`, or `RESERVE_SHARE` of the free space when that is more), in whole MiB; below `MIN_VOLUME_BYTES`
+    the opening is refused (`space`)."""
+    free = _free_bytes(VOLUME_DIR)
+    room = free - max(RESERVE_BYTES, int(free * RESERVE_SHARE))
+    size = min(size_gib * GIB, room) // 1024**2 * 1024**2
+    if size < MIN_VOLUME_BYTES:
+        crypt_fail("space")
+    return size
+
+
+def _open_device(path: str, key: bytes) -> None:
+    """`path` as the plain dm-crypt device `MAPPER` under `key` itself: read as a key file (`/dev/stdin`, never `-`,
+    which plain mode would hash as a passphrase), so the device key is the 64 bytes the runner derived."""
+    if not _run_quiet(
+        "cryptsetup", "open", "--type", "plain", "--cipher", "aes-xts-plain64", "--key-size", "512",
+        "--key-file", "/dev/stdin", "--keyfile-size", str(VOLUME_KEY_BYTES), path, MAPPER, stdin=key,
+    ):  # fmt: skip
+        crypt_fail("open")
+
+
+def _make_volume(size_gib: int, key: bytes) -> None:
+    """The first opening: the volume made under `VOLUME_NEW` - a device left open by an interrupted one is closed
+    first -, its file system made, then renamed to `VOLUME`. An opening cut off before the rename starts again from
+    the beginning; nothing on the disk counts as a volume before its file system is complete."""
+    if os.path.exists(DEVICE) and not _run_quiet("cryptsetup", "close", MAPPER):
+        crypt_fail("open")
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(VOLUME_NEW)  # its space counts as free
+    _allocate(VOLUME_NEW, volume_bytes(size_gib))
+    _open_device(VOLUME_NEW, key)
+    if not _run_quiet("mkfs.ext4", "-q", "-F", "-L", MAPPER, DEVICE):
+        crypt_fail("mkfs")
+    os.rename(VOLUME_NEW, VOLUME)
+
+
+def _move_in(path: str, inside: str) -> None:
+    """The directory `path` of the image onto the volume, once: copied into `<inside>.partial` (a leftover of an
+    interrupted copy is removed first) and renamed to `inside` only once complete, with the owner and mode of `path`."""
+    partial = inside + PARTIAL
+    if os.path.lexists(partial):
+        shutil.rmtree(partial)
+    os.makedirs(partial)
+    if os.path.isdir(path):
+        if not _run_quiet("cp", "-a", path + "/.", partial + "/"):
+            crypt_fail(f"copy {path}")
+        info = os.stat(path)
+        os.chown(partial, info.st_uid, info.st_gid)
+        os.chmod(partial, stat.S_IMODE(info.st_mode))
+    os.rename(partial, inside)
+
+
+def _bind_all() -> None:
+    active = [unit for unit in SERVICES if _run_quiet("systemctl", "is-active", "--quiet", unit)]
+    for unit in active:
+        _run_quiet("systemctl", "stop", unit)
+    try:
+        for path in BOUND:
+            inside = MOUNT + path
+            if not os.path.isdir(inside):
+                _move_in(path, inside)
+            os.makedirs(path, exist_ok=True)
+            if not _mounted(path) and not _run_quiet("mount", "--bind", inside, path):
+                crypt_fail(f"bind {path}")
+    finally:
+        for unit in active:
+            _run_quiet("systemctl", "start", unit)
+
+
+def _open_volume(size_gib: int, key: bytes) -> str:
+    if _mounted(MOUNT) and all(_mounted(path) for path in BOUND):
+        return "open"
+    fresh = not os.path.exists(VOLUME)
+    if fresh:
+        _make_volume(size_gib, key)
+    elif not os.path.exists(DEVICE):
+        _open_device(VOLUME, key)
+        if not _run_quiet("blkid", "-p", DEVICE):  # another key shows no file system: never format over it
+            _run_quiet("cryptsetup", "close", MAPPER)
+            crypt_fail("key_mismatch")
+    os.makedirs(MOUNT, mode=0o700, exist_ok=True)
+    if not _mounted(MOUNT) and not _run_quiet("mount", DEVICE, MOUNT):
+        crypt_fail("mount")
+    _bind_all()
+    return "created" if fresh else "reopened"
+
+
+def cmd_crypt(size_gib: str) -> None:
+    """Open the task's volume (ADR-776 section 4): a file `VOLUME` of at most `SIZE_GIB` (`volume_bytes`), its blocks
+    reserved, as a plain dm-crypt device (aes-xts-plain64, a 512-bit key from stdin, no header: no key material on any
+    disk), ext4 made on its first opening (`_make_volume`), mounted at `MOUNT`, and every directory of `BOUND`
+    bind-mounted onto it - with the content the image had there, copied once (`_move_in`). The key is only in the
+    kernel's memory; the runner derives it from the task's key, which the task's wipe destroys, so the volume's blocks
+    - also in the host's free space after the VM is deleted - open no more. The whole opening holds `LOCK`. Idempotent:
+    a mounted volume answers `open` at once; after a restart of the VM it is opened again (`reopened`); an interrupted
+    first opening or copy is made again. A key that does not open an existing volume is refused without formatting
+    it."""
+    if not size_gib.isdigit() or not 1 <= int(size_gib) <= 4096:
+        crypt_fail("size")
+    key = sys.stdin.buffer.read(VOLUME_KEY_BYTES + 1)
+    if len(key) != VOLUME_KEY_BYTES:
+        crypt_fail("key")
+    os.makedirs(VOLUME_DIR, mode=0o700, exist_ok=True)
+    with open(LOCK, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # released with the process, also by `crypt_fail`
+        state = _open_volume(int(size_gib), key)
+    print(json.dumps({"state": state}))
+
+
 def main(argv: list[str]) -> None:
     commands = {
         "start": (cmd_start, 3),
@@ -997,9 +1409,11 @@ def main(argv: list[str]) -> None:
         "apply": (cmd_apply, 1),
         "pack": (cmd_pack, 1),
         "packfile": (cmd_packfile, 2),
+        "memory": (cmd_memory, 1),
+        "crypt": (cmd_crypt, 1),
     }
     if not argv or argv[0] not in commands or len(argv) - 1 != commands[argv[0]][1]:
-        die("usage: workvm-job start|wait|kill|list|selftest|version|apply|pack|packfile ...")
+        die("usage: workvm-job start|wait|kill|list|selftest|version|apply|pack|packfile|memory|crypt ...")
     function, _count = commands[argv[0]]
     function(*argv[1:])
 

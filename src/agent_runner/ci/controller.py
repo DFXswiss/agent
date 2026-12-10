@@ -5,8 +5,9 @@ the controller asks GitHub itself and runs every check through `agent-runner`.
 Every `poll_seconds` (`poll`), per repository of the configuration:
 
 1. **Open pull requests** (`AppGitHub.open_pulls`). A head the controller follows whose pull request is no longer open
-   ends: its checks are cancelled (`closed`). A pull request whose head moved on ends the old head's checks
-   (`superseded`; their statuses become `error` "superseded by a newer head").
+   ends: its checks are cancelled (`closed`). A pull request whose head moved on ends the old head's checks at once,
+   in the same poll, also the running ones (`superseded`; their statuses become `error` "superseded by a newer
+   head"): a new commit cancels the CI of the older commit (ADR-889 rule 5).
 2. **A new head** is attributed (`attribution.attribute`, the runner's records of this device, else the hub's link of
    a pull request another device's session created; spec 16 section 18.6): a pull request that no session of the
    platform created is refused - audited when it is refused (`ci.job` `refused` under the repository's fixed task,
@@ -17,6 +18,34 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    base branch is served whoever opened it, attributed to the fixed task (audited `accepted` with basis
    `repository_task` and reason `release_rule`; the log line `ci.head_accepted` ends with `rule=release_rule`), and
    is never held for Review 1.
+
+   **The CI start rule** (ADR-889) comes before this step: a pull request that is a draft without the label `ci`
+   (`light_allowed`; the label compared without case) is not even attributed - no audit, no status, no archive, no
+   VM - unless a person's manual command names its head (step 2a). Once accepted, a head gets runs only for what it
+   may start (`_grow`): its **light** checks (`definition.Check.kind`) while its pull request is not a draft or carries
+   the label `ci`, also a release rule's head; a **heavy** check never by itself - no pull request event, no label, no
+   ready for review, no Review 1 comment and no release rule starts one. A head whose checks are all heavy and that
+   no command named stays followed without a run and without a status. A light check that is still queued when its
+   pull request becomes a draft without the label again waits ("waiting for the label ci or ready for review"). The
+   label `ci` set or the draft marked ready later starts the light checks of the current head on the next poll, once
+   per head: a head that ran them under the label keeps those runs when it leaves draft, so the lifecycle guard's own
+   Ready starts nothing again. A heavy check that no command ordered gets no run, so it posts no status and the
+   aggregate does not wait for it.
+2a. **Manual start** (`_orders`, ADR-889): the newest comments of the repository (`AppGitHub.orders`) are read once
+   per poll; a comment `/agent-ci run <head sha> [<check> ...]` of a person's account with write access starts, for
+   exactly that head of an open pull request, the named checks (without names: every heavy check of the base's
+   definition). It is how a person - or a session on a person's explicit order - starts a heavy check; a command for
+   another head (an older one, or one of another pull request) is dropped (`ci.order_dropped reason=not_the_head`), and
+   a check that already has a run on the head is not started twice. A heavy check that ran always gets its own status
+   `agent/<name>`, also when the repository's `statuses` is `aggregate` (`posts_check`). The heads live in memory
+   only: a restarted controller applies again every command among the newest comments it reads (`AppGitHub.orders`)
+   that names a current head, and the heavy check comes back into the head's runs and its aggregate under the same
+   key (repository, number, head, digest, name), so the runner joins it while it still knows it. A command older than
+   those comments is not read again: a heavy check still running comes back from the ledger (`_resume`); for one that
+   had ended the head's aggregate then counts its light checks alone, but the heavy check's own status from before the
+   restart stays on the commit, so the merge gate still requires it and a red one keeps
+   blocking the merge (`merge.ran_of`, `merge.checks_state`). A heavy check started so waits for the head's Review 1
+   comment like before (ADR-655, below); the head of a release rule's pull request does not.
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
@@ -45,7 +74,8 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
 Every `TICK_S` seconds (`advance`), the controller first names its app to the runner (`announce`, op `app`: the slug
 read once with `GET /app`), so the merge gate counts only the statuses of `<slug>[bot]`; then, for every check:
 
-- **held** (ADR-655): a check of a head starts only once the defect-free Review 1 comment of that head exists: the
+- **held** (ADR-655, since ADR-889 for heavy checks only; a light check is never held for Review 1): a heavy check of
+  a head starts only once the defect-free Review 1 comment of that head exists: the
   runner's record of a `github.comment` of this device (`review`, asked once per tick while a check of the head is
   queued and the answer was no), else - a comment posted on another device - the pull request's comments at GitHub
   that the A38 guard's own check counts as the first run on that head (`AppGitHub.first_review`, at most once per
@@ -63,7 +93,8 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   environment `AGENT_CI_*`, ADR-817), its status says "running". When room is short, the heads go in the order of
   `priority_of` (ADR-817): the release pull requests first, then those whose title starts with "Unblocks develop" or
   that carry the label `unblocks-develop` (a repair of the target branch every other pull request waits for), then the
-  rest; within one rank the head whose Review 1 comment came first. The order is strict: once a check of a head finds
+  rest; within one rank the head the controller accepted first (ADR-889; before, the head whose Review 1 comment came
+  first). The order is strict: once a check of a head finds
   no room, no later head starts a check in that tick, so a smaller check never takes the room a larger one ahead of it
   waits for (the head's own other checks may start).
 - **running**: `result`; once final, the status becomes `success` (`passed`), `failure` (`failed`, `timed_out`) or
@@ -72,9 +103,30 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   and the VM. The output stays in the encrypted log of the task; GitHub gets no line of it. A check the runner no
   longer knows (`not_found`: the runner restarted) ends `error` (`runner_restarted`) and is never repeated silently.
 
+**An outdated head keeps nothing** (owner rule of 2026-12-10: only the current head of a pull request is checked): a
+head that is superseded or whose pull request closed releases every check at once - a queued one never reaches the
+runner, a started one is cancelled in the runner (`cancel`; the runner takes a check waiting for its VM out of the
+device's queue, kills a running one's job and deletes its VM, and hands a handed-over one's cancel to the hub). A
+cancel the runner does not take (`LinkDown`: it is away or restarts) is sent again every tick until it is taken or the
+runner answers `not_found` (`cancels`, `_send_cancels`); it never counts as done before.
+
+**The ledger** (`LEDGER`, `<spool>/open-heads.json`, mode 0600): after every poll and tick the controller writes, when
+it changed, every head it follows with an open check (repository, number, head, digest of the definition, each open
+check's name with the runner's check ID once it started, the link of its statuses), the orphans not decided yet and the
+cancels the runner has not taken. A restarted controller reads it at its first poll or tick (`ci.ledger_loaded`): its
+cancels are sent again, its heads become orphans, and each poll decides on the orphans of a repository with the complete
+list of its open pull requests (`_settle`): a closed pull request cancels the orphan's checks; a newer head (or a base
+that changed the definition) cancels them and posts `error` "superseded by a newer head" (or by a changed definition)
+under the orphan's digest on the contexts of its open checks and the aggregate, again until GitHub takes it, like the
+last word of a superseded head; a head refused now cancels them and posts `error` "stopped: the head is no longer
+checked" the same way; a head this start follows again under the same definition takes its started checks back
+(`ci.orphan_resumed`), so they keep their VMs and are not run twice (`ci.orphan_ended number=<n> reason=<reason>` for
+the others). A missing ledger is empty; one that does not fit is logged (`ci.ledger_invalid`) and overwritten.
+
 Which of these statuses reach GitHub is the repository's setting `statuses` (`repos.py`, `aggregate.py`): the
 statuses per check above on `agent/<name>` (`checks`), the aggregate of all checks of the head on `agent/ci` alone
-(`aggregate`), or both (`both`, the default of the transition). The aggregate is `pending` while a check waits for
+(`aggregate`; a heavy check gets its `agent/<name>` here as well, step 2a), or both (`both`, the default of the
+transition). The aggregate is `pending` while a check waits for
 Review 1, is queued or runs, `failure`/`error` as soon as one check ended other than `passed` (naming it), `success`
 only when every check passed, and `error` "superseded by a newer head" when its head is superseded while a check was
 open (a superseded head whose checks had ended gets its final aggregate if GitHub had not taken it). That last word of
@@ -121,6 +173,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import json
 import os
 import re
 import secrets
@@ -137,11 +190,11 @@ from typing import Any, Protocol
 from cryptography.hazmat.primitives import hashes, hmac
 
 from agent_runner.ci import aggregate
-from agent_runner.ci.area import DEFERRED, NOT_READY, Owner
+from agent_runner.ci.area import CANCEL_REASONS, CHECK_ID, DEFERRED, NOT_READY, SHA, Owner
 from agent_runner.ci.attribution import RELEASE_RULE, Attribution, Pulls, Refusal, attribute, release_attribution
 from agent_runner.ci.bounds import LINK_WAIT_S
-from agent_runner.ci.definition import PATH, Check, DefinitionError, parse, stamped, version_of
-from agent_runner.ci.github import VENDOR_NAMES, GitHubUnavailable, Pull
+from agent_runner.ci.definition import NAME, PATH, Check, DefinitionError, parse, stamped, version_of
+from agent_runner.ci.github import VENDOR_NAMES, GitHubUnavailable, Order, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.migrations import MigrationGate
 from agent_runner.ci.repos import CiConfig, Repository
@@ -157,6 +210,8 @@ METRICS_FILE = "agent_ci.prom"
 DEFINITION_CONTEXT = aggregate.CONTEXT
 NEWER_HEAD = aggregate.SUPERSEDED
 NEW_DEFINITION = f"superseded by a changed {PATH} on the base"
+NOT_CHECKED = "stopped: the head is no longer checked"
+"""The last word of a head of the ledger that is refused after a restart (`Controller._settle`): its checks are gone."""
 EVENT = "pull_request"
 HELD = aggregate.HELD
 """The pending status of a check held until its head's Review 1 comment exists (ADR-655)."""
@@ -167,6 +222,29 @@ PRIORITY_RELEASE, PRIORITY_UNBLOCKS, PRIORITY_OTHER = 0, 1, 2
 UNBLOCKS_LABEL = "unblocks-develop"
 UNBLOCKS_TITLE = re.compile(r"(?:[0-9a-f]{8} - )?unblocks develop\b", re.IGNORECASE)
 """A title that starts with "Unblocks develop", also behind the session prefix of CONTRIBUTING.md."""
+CI_LABEL = "ci"
+"""The label that lets the light checks of a draft start (ADR-889; GitHub keeps label names with their case, the
+controller compares without it, as GitHub Actions does)."""
+PAUSED = "waiting for the label ci or ready for review"
+"""The pending status of a light check whose pull request became a draft without the label `ci` before it started."""
+ALL_HEAVY = "*"
+"""In `Head.orders`: the manual command named no check, so every heavy check of the definition starts."""
+ORDERS_SEEN_MAX = 10_000
+"""At most this many handled manual commands are remembered (`Controller.seen`), oldest out first."""
+
+
+def light_allowed(pull: Pull) -> bool:
+    """Whether the light checks of the pull request's head may start (ADR-889 rules 1-3): it is not a draft, or it
+    carries the label `ci`. No pull request event, label or state ever starts a heavy check."""
+    return not pull.draft or any(label.lower() == CI_LABEL for label in pull.labels)
+
+
+def posts_check(repository: Repository, run: Run) -> bool:
+    """Whether the check's own status `agent/<name>` goes to GitHub: while the repository's `statuses` names the
+    checks, and for a heavy check always, also with `statuses` = `aggregate` (ADR-889). The heads live in memory only,
+    so a restarted controller that no longer knows a manual command leaves a heavy check out of the head's aggregate;
+    its own status stays on the commit and the merge gate counts it (`merge.ran_of`, `merge.checks_state`)."""
+    return repository.per_check or run.check.heavy
 
 
 def priority_of(pull: Pull, release: bool) -> int:
@@ -274,7 +352,8 @@ class Head:
     definition: bytes | None = None
     """The base's `.agent/ci.json` the checks come from (None: the base has none)."""
     reviewed: bool = False
-    """The defect-free Review 1 comment of this head was posted (`Controller._reviewed`); its checks start only then."""
+    """The defect-free Review 1 comment of this head was posted (`Controller._reviewed`); its heavy checks start only
+    then (ADR-655 as amended by ADR-889: the hold applies to heavy checks only)."""
     review_read_at: float | None = None
     """When GitHub's comments of the pull request were last read for the head's Review 1 comment."""
     summary_posted: tuple[str, str] | None = None
@@ -284,12 +363,30 @@ class Head:
     priority: int = PRIORITY_OTHER
     """The rank of the head's checks when room is short (`priority_of`)."""
     reviewed_at: float | None = None
-    """When the controller found the head's Review 1 comment (its clock); within a rank the earlier goes first."""
+    """When the controller found the head's Review 1 comment (its clock)."""
+    accepted_at: float = 0.0
+    """When the controller accepted the head (its clock); within a rank the earlier goes first."""
+    checks: tuple[Check, ...] = ()
+    """Every check of the base's definition; `runs` holds those started for the head (`Controller._grow`)."""
+    light: bool = True
+    """The pull request is not a draft or carries the label `ci` (`light_allowed`), as of the last poll."""
+    orders: set[str] = field(default_factory=set)
+    """Check names a person's manual command ordered that have no run yet (`ALL_HEAVY`: every heavy check)."""
+    started: bool = False
+    """The head got its first run: it was audited `accepted` and counted."""
 
     @property
     def order(self) -> tuple[int, float]:
         """The key of the order in which the heads' queued checks take free room (module docstring, "queued")."""
-        return self.priority, float("inf") if self.reviewed_at is None else self.reviewed_at
+        return self.priority, self.accepted_at
+
+    def held(self, run: Run) -> bool:
+        """A queued heavy check waits for the head's Review 1 comment (ADR-655, ADR-889)."""
+        return run.state == "queued" and run.check.heavy and not self.reviewed
+
+    def paused(self, run: Run) -> bool:
+        """A queued light check of a pull request that is a draft without the label `ci` again (ADR-889 rule 1)."""
+        return run.state == "queued" and not run.check.heavy and not self.light
 
     def facts(self) -> dict[str, Any]:
         """The head as the runner gives it to a check's command (`AGENT_CI_*`, `area.head_env`)."""
@@ -307,7 +404,8 @@ class Head:
 
     def summary(self) -> tuple[str, str]:
         """The aggregate status of the head's checks (`aggregate.aggregate`)."""
-        return aggregate.aggregate([(run.check.name, run.state) for run in self.runs], held=not self.reviewed)
+        held = any(self.held(run) for run in self.runs)
+        return aggregate.aggregate([(run.check.name, run.state) for run in self.runs], held=held)
 
 
 LEFTOVER_KEEP_S = 3600.0
@@ -334,6 +432,67 @@ class Leftover:
     link: str | None
     since: float
     """When the head was superseded (the controller's clock)."""
+
+
+LEDGER = "open-heads.json"
+"""The controller's ledger in its spool (`Controller._save_ledger`): the heads with open checks and the cancels the
+runner has not taken yet, so a restart forgets neither (module docstring, "The ledger")."""
+VERSION = re.compile(r"[0-9a-f]{12}")
+"""A digest of a definition (`definition.version_of`)."""
+
+
+@dataclass(frozen=True)
+class Orphan:
+    """A head with open checks that an earlier start of the controller followed (`LEDGER`): until this start decides
+    on it (`Controller._settle`), it holds what that start knew - the digest of its definition, each check's name with
+    the runner's check ID once it started, and the link of its statuses."""
+
+    repo: str
+    number: int
+    sha: str
+    version: str
+    checks: tuple[tuple[str, str | None], ...]
+    link: str | None = None
+
+    def entry(self) -> dict[str, Any]:
+        return {
+            "repo": self.repo,
+            "number": self.number,
+            "sha": self.sha,
+            "version": self.version,
+            "checks": dict(self.checks),
+            "link": self.link,
+        }
+
+
+def orphan_of(value: object) -> Orphan | None:
+    """An entry of the ledger's `heads`, None when it does not fit."""
+    if not isinstance(value, dict):
+        return None
+    repo, number, sha, version, checks, link = (
+        value.get(key) for key in ("repo", "number", "sha", "version", "checks", "link")
+    )
+    if (
+        not isinstance(repo, str)
+        or not isinstance(number, int)
+        or isinstance(number, bool)
+        or number < 1
+        or not isinstance(sha, str)
+        or SHA.fullmatch(sha) is None
+        or not isinstance(version, str)
+        or VERSION.fullmatch(version) is None
+        or not isinstance(checks, dict)
+        or not checks
+        or not (link is None or isinstance(link, str))
+    ):
+        return None
+    pairs: list[tuple[str, str | None]] = []
+    for name, check_id in checks.items():
+        known = check_id is None or (isinstance(check_id, str) and CHECK_ID.fullmatch(check_id) is not None)
+        if NAME.fullmatch(name) is None or not known:
+            return None
+        pairs.append((name, check_id))
+    return Orphan(repo, number, sha, version, tuple(pairs), link)
 
 
 @dataclass
@@ -377,15 +536,19 @@ class Metrics:
         runs = [run for head in heads for run in head.runs]
         waiting = [run for run in runs if run.state == "queued"]
         oldest = max((now - run.queued_at for run in waiting), default=0.0)
-        # ADR-817: only checks whose Review 1 comment was found wait for room; the wait counts from the later of their
-        # queueing and the finding (a check held for Review 1 waits for the review, not for the platform)
+        # ADR-817: only checks that may start wait for room - a heavy check once its head's Review 1 comment was found,
+        # counted from the later of its queueing and the finding; a light check from its queueing (ADR-889). A held or
+        # paused check waits for the review or the label, not for the platform.
         room = max(
             (
-                now - max(run.queued_at, head.reviewed_at if head.reviewed_at is not None else run.queued_at)
+                now
+                - max(
+                    run.queued_at,
+                    head.reviewed_at if run.check.heavy and head.reviewed_at is not None else run.queued_at,
+                )
                 for head in heads
-                if head.reviewed
                 for run in head.runs
-                if run.state == "queued"
+                if run.state == "queued" and not head.held(run) and not head.paused(run)
             ),
             default=0.0,
         )
@@ -519,6 +682,21 @@ class Controller:
     """The runner takes reports (`_report`); False once it answered `unknown_op` (an older runner)."""
     ending: list[tuple[Head, float]] = field(default_factory=list)
     """Heads that ended with reports the runner has not taken yet, and since when (`advance` asks again)."""
+    commands: Callable[[Repository], Awaitable[Sequence[Order]]] | None = None
+    """Reads the manual commands of a repository (`AppGitHub.orders`, ADR-889; None: no manual start)."""
+    seen: dict[int, None] = field(default_factory=dict)
+    """The comments of manual commands already handled (at most `ORDERS_SEEN_MAX`, in memory only)."""
+    pending: dict[tuple[str, int], tuple[str, set[str]]] = field(default_factory=dict)
+    """Manual commands not applied to a followed head yet: `(repository key, number)` -> `(head sha, names)`."""
+    orphans: list[Orphan] = field(default_factory=list)
+    """Heads with open checks an earlier start followed (`LEDGER`) that this start has not decided on (`_settle`)."""
+    cancels: dict[str, str] = field(default_factory=dict)
+    """Check ID -> reason: cancels the runner has not taken yet, sent again every tick (`_send_cancels`)."""
+    advanced_at: float | None = None
+    """When the last tick began (`advance`); a long poll ticks between its heads (`_between`)."""
+    ledger_loaded: bool = False
+    ledger_text: str | None = None
+    """The ledger as last written (`_save_ledger` writes only a change)."""
 
     def __post_init__(self) -> None:
         if self.metrics.started_at is None:
@@ -543,11 +721,12 @@ class Controller:
         size: str | None = None,
         duration_ms: int | None = None,
         workvm_id: str | None = None,
+        job_id: str | None = None,
         basis: str = "pull_request",
     ) -> bool:
         repository, number, sha = head
         target = target_of(self.audit_key, repository.key, number, sha, check)
-        detail = {
+        detail: dict[str, Any] = {
             "stage": stage,
             "event": EVENT,
             "basis": None if stage == "refused" else basis,
@@ -557,6 +736,8 @@ class Controller:
             "duration_ms": duration_ms,
             "workvm_id": workvm_id,
         }
+        if job_id is not None:  # JOB-TIMELINE: only an area that names the job takes the key; an older one refuses it
+            detail["job_id"] = job_id
         try:
             await self.link.call("audit", task_id=task_id, target_id=target, result=result, detail=detail)
         except (LinkDown, LinkRefused) as error:
@@ -568,8 +749,16 @@ class Controller:
     # -- polling ---------------------------------------------------------------------------------------------------
 
     async def poll(self) -> None:
-        """Module docstring steps 1-6 for every repository."""
+        """Module docstring steps 1-6 for every repository, and the heads of the ledger (`_settle`). Outdated heads go
+        first: the open pull requests of every repository are read and every head that is closed or superseded - and
+        every orphan that is - releases its checks before any new head is accepted, so the slow acceptance of many
+        heads (after a restart every head is new) never holds up a release. While the poll takes longer than a tick,
+        the ticks go on between its heads (`_between`)."""
+        self._load_ledger()
+        if self.advanced_at is None:
+            self.advanced_at = self.clock()  # the first poll of a start, the longest, ticks after `TICK_S` as well
         complete = True
+        listed: list[tuple[Repository, list[Pull]]] = []
         for repository in self.config.repositories:
             try:
                 pulls = await self.github.open_pulls(repository)
@@ -578,15 +767,200 @@ class Controller:
                 self.log(f"ci.github_failed call=open_pulls error={error.kind}")
                 complete = False
                 continue
+            listed.append((repository, pulls))
             await self._close_gone(repository, {pull.number for pull in pulls})
+            await self._orders(repository, pulls)
+            for pull in pulls:
+                await self._supersede(repository, pull)
+            await self._settle(repository, pulls)
+        for repository, pulls in listed:
             for pull in pulls:
                 await self._pull(repository, pull)
+                await self._between()
+            await self._settle(repository, pulls)
             if self.migrations is not None:
                 await self.migrations.poll(repository, pulls)
             await self._releases(repository, pulls)
         if complete:
             self.metrics.polled_at = self.clock()
         self.sweep_spool()
+        self._save_ledger()
+
+    async def _supersede(self, repository: Repository, pull: Pull) -> None:
+        """End the head the controller follows for `pull` when the pull request has a newer head (`superseded`)."""
+        key = (repository.key, pull.number)
+        head = self.heads.get(key)
+        if head is not None and head.sha != pull.head_sha:
+            await self._end_head(head, "superseded", NEWER_HEAD)
+            del self.heads[key]
+
+    async def _between(self) -> None:
+        """A tick (`advance`) between two heads of a poll once `TICK_S` passed since the last one (or since the first
+        poll of this start began): a poll that accepts many heads (after a restart every head is new) must not hold up
+        the start, the follow-up and the cancels of the checks."""
+        if self.advanced_at is not None and self.clock() - self.advanced_at >= TICK_S:
+            await self.advance()
+
+    # -- the ledger (module docstring, "The ledger") ----------------------------------------------------------------
+
+    @property
+    def ledger(self) -> Path:
+        return self.config.spool / LEDGER
+
+    def _load_ledger(self) -> None:
+        """Read the ledger once, at the first poll or tick of this start: its heads become `orphans`, its cancels are
+        sent again. A missing ledger is an empty one; one that does not fit is logged and left out (and overwritten)."""
+        if self.ledger_loaded:
+            return
+        self.ledger_loaded = True
+        try:
+            data = json.loads(self.ledger.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError):
+            self.log("ci.ledger_invalid")
+            return
+        heads = data.get("heads") if isinstance(data, dict) else None
+        cancels = data.get("cancels") if isinstance(data, dict) else None
+        if not isinstance(heads, list) or not isinstance(cancels, dict):
+            self.log("ci.ledger_invalid")
+            return
+        found = [orphan_of(entry) for entry in heads]
+        self.orphans = [orphan for orphan in found if orphan is not None and self.config.repository(orphan.repo)]
+        self.cancels.update(
+            {
+                check_id: reason
+                for check_id, reason in cancels.items()
+                if CHECK_ID.fullmatch(check_id) is not None and isinstance(reason, str) and reason in CANCEL_REASONS
+            }
+        )
+        dropped = len(heads) - len(self.orphans)
+        self.log(f"ci.ledger_loaded heads={len(self.orphans)} cancels={len(self.cancels)} dropped={dropped}")
+
+    def _entry(self, head: Head) -> dict[str, Any]:
+        """The ledger's entry of a followed head: its open checks only - a check that ended keeps its final status."""
+        return Orphan(
+            head.repository.repo,
+            head.number,
+            head.sha,
+            head.version,
+            tuple((run.check.name, run.check_id) for run in head.runs if run.state not in FINAL),
+            self.target(head),
+        ).entry()
+
+    def _save_ledger(self) -> None:
+        """Write the ledger when it changed: every followed head with an open check, every orphan not decided yet and
+        every cancel the runner has not taken (atomically, mode 0600; a failed write is logged and tried again)."""
+        heads = [self._entry(head) for head in self.heads.values() if head.runs and not head.done]
+        heads += [orphan.entry() for orphan in self.orphans]
+        text = json.dumps({"heads": heads, "cancels": self.cancels}, sort_keys=True)
+        if text == self.ledger_text:
+            return
+        try:
+            descriptor, temporary = tempfile.mkstemp(prefix=f".{LEDGER}.", dir=self.config.spool)
+            try:
+                with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                    handle.write(text)
+                    handle.flush()
+                    os.fsync(handle.fileno())  # a power cut leaves the old ledger or the new one, never an empty one
+                os.replace(temporary, self.ledger)
+            except OSError:
+                with contextlib.suppress(OSError):
+                    os.unlink(temporary)
+                raise
+        except OSError as error:
+            self.log(f"ci.ledger_unwritable error={type(error).__name__}")
+            return
+        self.ledger_text = text
+
+    async def _settle(self, repository: Repository, pulls: Sequence[Pull]) -> None:
+        """Decide on the orphans of `repository` with its complete list of open pull requests: an orphan whose pull
+        request is closed, whose pull request has a newer head, whose head is refused now or whose base changed the
+        definition ends (`_end_orphan`: its checks are cancelled in the runner; unless its pull request closed, the
+        statuses of its open checks become `error`); one whose head this start follows again under the same definition
+        hands it its running checks; one whose head is not followed yet (its acceptance is asked again) waits for the
+        next poll."""
+        current = {pull.number: pull for pull in pulls}
+        kept: list[Orphan] = []
+        for orphan in self.orphans:
+            if orphan.repo.lower() != repository.key:
+                kept.append(orphan)
+                continue
+            pull = current.get(orphan.number)
+            head = self.heads.get((repository.key, orphan.number))
+            if pull is None:
+                await self._end_orphan(repository, orphan, "closed", None)
+            elif pull.head_sha != orphan.sha:
+                await self._end_orphan(repository, orphan, "superseded", NEWER_HEAD)
+            elif self.refused.get((repository.key, orphan.number)) == orphan.sha:
+                await self._end_orphan(repository, orphan, "stopped", NOT_CHECKED)
+            elif head is None or head.sha != orphan.sha:
+                kept.append(orphan)
+            elif head.version != orphan.version:
+                await self._end_orphan(repository, orphan, "superseded", NEW_DEFINITION)
+            else:
+                self._resume(head, orphan)
+        self.orphans = kept
+
+    def _resume(self, head: Head, orphan: Orphan) -> None:
+        """The head an earlier start followed is followed again under the same definition: each of its queued checks
+        that the earlier start had started takes that check back (the runner's check keeps its VM and is read on the
+        next tick; one the runner no longer knows ends `error`, `runner_restarted`). A heavy check the earlier start had
+        started on a person's manual command comes back as well when this start has no run for it (ADR-889: its command
+        may no longer be among the comments `_orders` reads), so it ends with its result instead of staying
+        `pending`."""
+        started = {name: check_id for name, check_id in orphan.checks if check_id is not None}
+        known = {run.check.name for run in head.runs}
+        head.runs.extend(
+            Run(check, self.clock())
+            for check in head.checks
+            if check.heavy and check.name in started and check.name not in known
+        )
+        for run in head.runs:
+            check_id = started.get(run.check.name)
+            if run.state == "queued" and check_id is not None:
+                run.check_id, run.started_at, run.state = check_id, self.clock(), "running"
+                run.want = ("pending", "running")
+        self.log(f"ci.orphan_resumed number={head.number} checks={len(started)}")
+
+    async def _end_orphan(self, repository: Repository, orphan: Orphan, reason: str, note: str | None) -> None:
+        """End a head of the ledger that is no longer checked (`_settle`): cancel each of its started checks in the
+        runner (`_cancel`) and, with a `note` (a newer head or definition superseded it, or it is refused now), post
+        `error` with `note` on the contexts of its open checks and the aggregate, as the repository's `statuses` names
+        them, again on later ticks until GitHub takes it (`leftovers`). The ledger holds open checks only, so a check
+        that ended keeps its final status."""
+        for _name, check_id in orphan.checks:
+            if check_id is not None:
+                await self._cancel(check_id, reason)
+        if note is not None:
+            contexts = [f"agent/{name}" for name, _check_id in orphan.checks] if repository.per_check else []
+            contexts += [aggregate.CONTEXT] if repository.aggregated else []
+            description = stamped(orphan.version, note)
+            for context in contexts:
+                item = Leftover(repository, orphan.sha, context, "error", description, orphan.link, self.clock())
+                self.leftovers.append(item)
+                if len(self.leftovers) > LEFTOVER_MAX:
+                    self._drop(self.leftovers[0], "full")
+                await self._flush(item)
+        self.log(f"ci.orphan_ended number={orphan.number} reason={reason}")
+
+    async def _cancel(self, check_id: str, reason: str) -> None:
+        """Cancel a check in the runner; a cancel the runner did not take is sent again every tick (`cancels`)."""
+        self.cancels.setdefault(check_id, reason)
+        await self._send_cancels(check_id)
+
+    async def _send_cancels(self, only: str | None = None) -> None:
+        """Send the cancels (`cancels`), or `only` that one: each stays until the runner takes it, or answers that it
+        no longer knows the check (`not_found`: nothing of it runs) or refuses it for good (logged)."""
+        for check_id in list(self.cancels) if only is None else [only]:
+            try:
+                await self.link.call("cancel", check_id=check_id, reason=self.cancels[check_id])
+            except LinkDown:
+                continue  # the runner is away: its check may still hold its VM, so the cancel is sent again
+            except LinkRefused as refused:
+                if refused.code != "not_found":
+                    self.log(f"ci.cancel_refused check_id={check_id} code={refused.code}")
+            del self.cancels[check_id]
 
     async def _releases(self, repository: Repository, pulls: Sequence[Pull]) -> None:
         """Module docstring step 6: open the release pull request of each rule that has none open and whose head
@@ -637,6 +1011,46 @@ class Controller:
         self.unattributed -= {
             key for key in self.unattributed if key[0] == repository.key and key[1] not in open_numbers
         }
+        for key in [key for key in self.pending if key[0] == repository.key and key[1] not in open_numbers]:
+            del self.pending[key]
+
+    async def _orders(self, repository: Repository, pulls: Sequence[Pull]) -> None:
+        """Take the new manual commands of the repository (ADR-889, `AppGitHub.orders`): each names exactly one head; a
+        command for a head that is not the current head of an open pull request is dropped. After a restart the commands
+        of current heads apply again (module docstring, step 2a). The checks start through `_grow` once the head is
+        followed."""
+        if self.commands is None:
+            return
+        try:
+            found = await self.commands(repository)
+        except GitHubUnavailable as error:
+            self.metrics.github["orders"] += 1
+            self.log(f"ci.github_failed call=orders error={error.kind}")
+            return
+        heads = {pull.number: pull.head_sha for pull in pulls}
+        for order in sorted(found, key=lambda order: order.comment_id):
+            if order.comment_id in self.seen:
+                continue
+            self.seen[order.comment_id] = None
+            while len(self.seen) > ORDERS_SEEN_MAX:
+                del self.seen[next(iter(self.seen))]
+            if heads.get(order.number) != order.sha:
+                self.log(f"ci.order_dropped number={order.number} reason=not_the_head")
+                continue
+            key = (repository.key, order.number)
+            sha, names = self.pending.get(key, (order.sha, set()))
+            if sha != order.sha:
+                names = set()
+            names |= set(order.names) or {ALL_HEAVY}
+            self.pending[key] = (order.sha, names)
+            self.log(f"ci.order number={order.number} checks={len(order.names) or 'heavy'}")
+
+    def _take_orders(self, key: tuple[str, int], head: Head) -> None:
+        """Move a pending manual command of `head` into `head.orders`."""
+        pending = self.pending.get(key)
+        if pending is not None and pending[0] == head.sha:
+            head.orders |= pending[1]
+            del self.pending[key]
 
     async def _end_head(self, head: Head, reason: str, note: str = NEWER_HEAD) -> None:
         """Cancel the checks of a head that is no longer the head of an open pull request, or whose base changed its
@@ -651,11 +1065,10 @@ class Controller:
             if run.state in FINAL:
                 continue
             if run.check_id is not None:
-                with contextlib.suppress(LinkDown, LinkRefused):
-                    await self.link.call("cancel", check_id=run.check_id, reason=reason)
+                await self._cancel(run.check_id, reason)  # sent again until the runner takes it (`cancels`)
             run.state, run.reason = "cancelled", reason
             self.metrics.ended["cancelled"] += 1
-            if superseded and repository.per_check:
+            if superseded and posts_check(repository, run):
                 with contextlib.suppress(GitHubUnavailable):
                     await self.github.status(
                         repository,
@@ -699,18 +1112,15 @@ class Controller:
 
     async def _pull(self, repository: Repository, pull: Pull) -> None:
         key = (repository.key, pull.number)
-        head = self.heads.get(key)
-        if head is not None:
-            if head.sha == pull.head_sha:
-                read, raw = await self._definition(repository, pull.base_ref)
-                if not read or raw == head.definition:
-                    return
-                await self._end_head(head, "superseded", NEW_DEFINITION)
-            else:
-                await self._end_head(head, "superseded", NEWER_HEAD)
-            del self.heads[key]
-        if self.refused.get(key) == pull.head_sha:
+        await self._supersede(repository, pull)  # `poll` did it already; a head followed now is the pull's head
+        pending = self.pending.get(key)
+        if pending is not None and pending[0] != pull.head_sha:
+            del self.pending[key]  # a command names exactly one head: a newer head drops it
+            pending = None
+        if await self._followed(repository, pull, key) or self.refused.get(key) == pull.head_sha:
             return
+        if pending is None and not light_allowed(pull):
+            return  # ADR-889 rule 1: a draft without the label `ci` starts nothing - no attribution, no status, no VM
         release = release_attribution(repository, pull.number, pull.head_ref, pull.base_ref, pull.same_repository)
         if release is not None:
             await self._accept(repository, pull, release)
@@ -739,6 +1149,24 @@ class Controller:
             )
             return
         await self._accept(repository, pull, decision)
+
+    async def _followed(self, repository: Repository, pull: Pull, key: tuple[str, int]) -> bool:
+        """True while the controller follows the pull request's current head under the base's current definition: its
+        light checks may start now (`Head.light`), a pending manual command is taken, and `_grow` adds what may run. The
+        head followed here is the pull request's current head (`_supersede` ended an older one); a head whose base
+        changed the definition ends at once (`superseded`): False, so the pull request is decided anew."""
+        head = self.heads.get(key)
+        if head is None:
+            return False
+        read, raw = await self._definition(repository, pull.base_ref)
+        if not read or raw == head.definition:
+            head.light = light_allowed(pull)
+            self._take_orders(key, head)
+            await self._grow(head)
+            return True
+        await self._end_head(head, "superseded", NEW_DEFINITION)
+        del self.heads[key]
+        return False
 
     def _link_may_come(self, pull: Pull, refusal: Refusal) -> bool:
         """A pull request without an owner yet that is younger than `LINK_WAIT_S`: the device that created it registers
@@ -770,6 +1198,8 @@ class Controller:
             base_ref=pull.base_ref,
             priority=priority_of(pull, attribution.release),
             reviewed_at=self.clock() if attribution.release else None,
+            accepted_at=self.clock(),
+            light=light_allowed(pull),
         )
         if raw is None:
             self._store(head)  # nothing to check
@@ -784,31 +1214,73 @@ class Controller:
             self.log(f"ci.definition_invalid number={pull.number} pointer={error.pointer or '/'}")
             await self._post(head)
             return
-        target = self.config.spool / f"{secrets.token_hex(12)}.tar.gz"
-        try:
-            await self.github.archive(repository, pull.head_sha, target)
-        except GitHubUnavailable as error:
-            self.metrics.github["archive"] += 1
-            self.log(f"ci.github_failed call=archive error={error.kind}")
-            return
-        now = self.clock()
-        head.archive = target
-        head.queued_at = format_time(datetime.fromtimestamp(self.wall(), UTC))
-        head.runs = [Run(check, now, want=("pending", "queued")) for check in checks]
+        head.checks = checks
+        key = (repository.key, pull.number)
+        pending = self.pending.get(key)
+        if pending is not None and pending[0] == head.sha:
+            head.orders |= pending[1]
+        if not await self._grow(head):
+            return  # the archive failed: the head is accepted again on the next poll, its command still pending
+        self.pending.pop(key, None)
         self._store(head)
-        self.metrics.accepted += 1
-        rule = f" rule={RELEASE_RULE}" if attribution.release else ""
-        self.log(
-            f"ci.head_accepted number={pull.number} checks={len(checks)} task_id={attribution.owner.task_id}{rule}"
-        )
-        await self._audit(
-            attribution.owner.task_id,
-            (repository, pull.number, pull.head_sha),
-            "accepted",
-            basis=attribution.basis,
-            reason=RELEASE_RULE if attribution.release else None,
-        )
+        if not head.runs:
+            heavy = sum(check.heavy for check in checks)
+            self.log(f"ci.head_without_started_checks number={pull.number} heavy={heavy} light={int(head.light)}")
+
+    async def _grow(self, head: Head) -> bool:
+        """Start what the head may run now (ADR-889): its light checks while its pull request is not a draft or carries
+        the label `ci` (`Head.light`), and the checks a person's manual command ordered (`Head.orders`; a heavy check
+        has no other way in). A check already in `runs` is not added again. The head's archive is fetched when a check
+        is added and the head has none (its checks had ended); False when that failed (asked again on the next poll).
+        The head's first run audits it `accepted`."""
+        known = {run.check.name for run in head.runs}
+        wanted = [
+            check
+            for check in head.checks
+            if check.name not in known
+            and (
+                (not check.heavy and head.light)
+                or check.name in head.orders
+                or (check.heavy and ALL_HEAVY in head.orders)
+            )
+        ]
+        if not wanted:
+            head.orders.clear()  # names the definition does not know, or checks that already ran: nothing to start
+            return True
+        if head.archive is None:
+            target = self.config.spool / f"{secrets.token_hex(12)}.tar.gz"
+            try:
+                await self.github.archive(head.repository, head.sha, target)
+            except GitHubUnavailable as error:
+                self.metrics.github["archive"] += 1
+                self.log(f"ci.github_failed call=archive error={error.kind}")
+                return False
+            head.archive = target
+        now = self.clock()
+        if not head.queued_at:
+            head.queued_at = format_time(datetime.fromtimestamp(self.wall(), UTC))
+        head.runs.extend(Run(check, now, want=("pending", "queued")) for check in wanted)
+        head.orders.clear()
+        attribution = head.attribution
+        if head.started or attribution is None:
+            heavy = sum(check.heavy for check in wanted)
+            self.log(f"ci.checks_added number={head.number} checks={len(wanted)} heavy={heavy}")
+        else:
+            head.started = True
+            self.metrics.accepted += 1
+            rule = f" rule={RELEASE_RULE}" if attribution.release else ""
+            self.log(
+                f"ci.head_accepted number={head.number} checks={len(wanted)} task_id={attribution.owner.task_id}{rule}"
+            )
+            await self._audit(
+                attribution.owner.task_id,
+                (head.repository, head.number, head.sha),
+                "accepted",
+                basis=attribution.basis,
+                reason=RELEASE_RULE if attribution.release else None,
+            )
         await self._post(head)
+        return True
 
     # -- checks ----------------------------------------------------------------------------------------------------
 
@@ -832,7 +1304,17 @@ class Controller:
     async def advance(self) -> None:
         """Name the app (`announce`), post the leftovers of superseded heads again (`_flush`), report again what heads
         that ended still owe (`ending`), start queued checks while there is capacity and their head has its Review 1
-        comment, read the running ones, post the statuses."""
+        comment, read the running ones, post the statuses. First, though, the cancels the runner has not taken yet are
+        sent again (`_send_cancels`), and last the ledger is written when it changed (`_save_ledger`)."""
+        self.advanced_at = self.clock()
+        self._load_ledger()
+        await self._send_cancels()
+        try:
+            await self._advance()
+        finally:
+            self._save_ledger()
+
+    async def _advance(self) -> None:
         await self.announce()
         await self._flush()
         ending: list[tuple[Head, float]] = []
@@ -850,7 +1332,7 @@ class Controller:
         # never takes the room a larger one ahead of it waits for (ADR-817); the head's own other checks may start.
         waiting = False
         for head in sorted(self.heads.values(), key=lambda head: head.order):
-            if not head.reviewed and any(run.state == "queued" for run in head.runs):
+            if any(head.held(run) for run in head.runs):
                 await self._review(head)
             waiting = await self._advance_runs(head, fits, waiting) or waiting
             await self._post(head)
@@ -862,12 +1344,14 @@ class Controller:
         room, so none of this head starts. Whether a check of this head found no room."""
         deferred = False
         for run in head.runs:
-            if run.state == "queued" and not head.reviewed:
+            if head.held(run):
                 run.want = ("pending", HELD)
                 self.metrics.held += 1
+            elif head.paused(run):
+                run.want = ("pending", PAUSED)
             elif run.state == "queued":
-                if run.want == ("pending", HELD):
-                    run.want = ("pending", "queued")  # Review 1 is there: the check waits for capacity only
+                if run.want in (("pending", HELD), ("pending", PAUSED)):
+                    run.want = ("pending", "queued")  # Review 1 or the label is there: it waits for capacity only
                 if waiting:
                     self.metrics.deferred += 1
                 elif not await self._start(head, run, fits):
@@ -980,11 +1464,19 @@ class Controller:
         self.metrics.ended[state] += 1
         if run.started_at is not None:
             self.metrics.observe(self.metrics.duration, self.clock() - run.started_at)
-        workvm = answer.get("workvm_id")
+        workvm, job = answer.get("workvm_id"), answer.get("job_id")
         self.log(f"ci.check_ended number={head.number} check={run.check.name} state={state}")
-        await self._audit_end(head, run, duration_ms=duration_ms, workvm_id=workvm if isinstance(workvm, str) else None)
+        await self._audit_end(
+            head,
+            run,
+            duration_ms=duration_ms,
+            workvm_id=workvm if isinstance(workvm, str) else None,
+            job_id=job if isinstance(job, str) else None,
+        )
 
-    async def _audit_end(self, head: Head, run: Run, *, duration_ms: int | None, workvm_id: str | None) -> None:
+    async def _audit_end(
+        self, head: Head, run: Run, *, duration_ms: int | None, workvm_id: str | None, job_id: str | None = None
+    ) -> None:
         if run.audited or head.attribution is None:
             return
         run.audited = True
@@ -999,12 +1491,14 @@ class Controller:
             size=run.check.size,
             duration_ms=duration_ms,
             workvm_id=workvm_id,
+            job_id=job_id,
             basis=head.attribution.basis,
         )
 
     async def _post(self, head: Head) -> None:
         """Report the head's checks for its page (`_report`) first, then post every status of the head that GitHub does
-        not have yet (module docstring): per check while the repository's `statuses` names them, the aggregate
+        not have yet (module docstring): per check while the repository's `statuses` names them and for a heavy check
+        always (`posts_check`), the aggregate
         `agent/ci` while it names that. So the run's first event is normally on its way before a status can name its
         page; a runner that is away or refuses the report does not hold the statuses back (ADR-691 section 3). The
         statuses of the checks - `agent/<name>` and the aggregate - link to the head's page (`target`); a status of a
@@ -1015,12 +1509,11 @@ class Controller:
             if await self._status(head, context, state, description, link):
                 head.extra.remove((context, state, description))
         page = self.target(head)
-        if head.repository.per_check:
-            for run in head.runs:
-                if run.want is not None and run.want != run.posted:
-                    state, description = run.want
-                    if await self._status(head, run.check.context, state, stamped(head.version, description), page):
-                        run.posted = run.want
+        for run in head.runs:
+            if posts_check(head.repository, run) and run.want is not None and run.want != run.posted:
+                state, description = run.want
+                if await self._status(head, run.check.context, state, stamped(head.version, description), page):
+                    run.posted = run.want
         if head.repository.aggregated and head.runs:
             summary = head.summary()
             if summary != head.summary_posted and await self._status(
@@ -1074,9 +1567,9 @@ class Controller:
 
     @staticmethod
     def shown(head: Head, run: Run) -> str:
-        """The state of a check as its page shows it: `held` while it waits for its head's Review 1 comment (ADR-655),
-        `superseded` when a newer head cancelled it, else its own state."""
-        if run.state == "queued" and not head.reviewed:
+        """The state of a check as its page shows it: `held` while a heavy check waits for its head's Review 1 comment
+        (ADR-655, ADR-889), `superseded` when a newer head cancelled it, else its own state."""
+        if head.held(run):
             return "held"
         if run.state == "cancelled" and run.reason == "superseded":
             return "superseded"
@@ -1372,7 +1865,9 @@ def main(
         return 2
 
     github = AppGitHub(config, config.key_file.read_bytes)
-    controller = Controller(config, RunnerLink(config.socket), github, line, app=github.app_slug)
+    controller = Controller(
+        config, RunnerLink(config.socket), github, line, app=github.app_slug, commands=github.orders
+    )
     controller.migrations = MigrationGate(github, line, failed=lambda call: controller.metrics.github.update([call]))
 
     async def service() -> None:

@@ -7,12 +7,42 @@ is named by its page, never by a URL.
 from __future__ import annotations
 
 TEXT_ONLY = (
-    "Only text messages you write reach your orchestrator. Voice messages, pictures, files, forwarded and edited"
+    "Only text and voice messages you write or speak reach your orchestrator. Videos, stickers, forwarded and edited"
     " messages are not passed on."
     "\n\n"
-    "Nur Textnachrichten, die du schreibst, erreichen deinen Orchestrator. Sprachnachrichten, Bilder, Dateien,"
+    "Nur Text- und Sprachnachrichten, die du schreibst oder sprichst, erreichen deinen Orchestrator. Videos, Sticker,"
     " weitergeleitete und bearbeitete Nachrichten werden nicht weitergegeben."
 )
+FILES_NOT_YET = (
+    "Files and pictures are not accepted yet. Please describe what you need as a text or voice message."
+    "\n\n"
+    "Dateien und Bilder werden noch nicht angenommen. Bitte beschreibe, was du brauchst, als Text- oder"
+    " Sprachnachricht."
+)
+FILE_TOO_LARGE = (
+    "Your voice message is too large: Telegram lets the bot download at most 20 MB."
+    "\n\n"
+    "Deine Sprachnachricht ist zu gross: Telegram lässt den Bot höchstens 20 MB herunterladen."
+)
+VOICE_TOO_LONG = (
+    "Your voice message is too long: at most 10 minutes are transcribed. Please split it or write it as text."
+    "\n\n"
+    "Deine Sprachnachricht ist zu lang: höchstens 10 Minuten werden transkribiert. Bitte teile sie auf oder schreibe"
+    " sie als Text."
+)
+UNTRANSCRIBABLE = (
+    "Your voice message could not be transcribed. Please send it again or write it as text."
+    "\n\n"
+    "Deine Sprachnachricht konnte nicht transkribiert werden. Bitte sende sie noch einmal oder schreibe sie als Text."
+)
+NOT_FETCHED = (
+    "Your voice message could not be fetched from Telegram. Please send it again."
+    "\n\n"
+    "Deine Sprachnachricht konnte nicht von Telegram geholt werden. Bitte sende sie noch einmal."
+)
+"""Telegram will not give the voice message's file: a `400` (other than "file is too big") or a `404` of `getFile` or
+of the download - an unknown or expired `file_id`, a path it no longer serves (`inbound._audio`). Not `NOT_DELIVERED`,
+which says the orchestrator could not take it in time; the person can only send it again."""
 NOT_RUNNING = (
     'Your orchestrator is not running. Open the page "Orchestrator" in the web client to start it again.'
     "\n\n"
@@ -49,4 +79,17 @@ LINK_FAILED = (
     "\n\n"
     "Die Verknüpfung ist fehlgeschlagen. Fordere im Web-Client einen neuen Code an und sende ihn noch einmal."
 )
-ALL = (TEXT_ONLY, NOT_RUNNING, NOTICE, MAY_NOT_HAVE_ARRIVED, NOT_DELIVERED, GAP, LINK_FAILED)
+ALL = (
+    TEXT_ONLY,
+    NOT_RUNNING,
+    NOTICE,
+    MAY_NOT_HAVE_ARRIVED,
+    NOT_DELIVERED,
+    GAP,
+    LINK_FAILED,
+    FILES_NOT_YET,
+    FILE_TOO_LARGE,
+    VOICE_TOO_LONG,
+    UNTRANSCRIBABLE,
+    NOT_FETCHED,
+)

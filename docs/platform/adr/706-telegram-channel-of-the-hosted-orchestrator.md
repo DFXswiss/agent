@@ -1,10 +1,10 @@
 # ADR-706: Telegram as a second channel of the hosted orchestrator's conversation – the user's own bot, explicitly linked accounts, text only, read and written by the executing device, the hub sees no content
 
-Status: Accepted, except where the bridge runs (open deviation from E-62 / ADR-538) and pending the owner's E-57 decision (2026-12-07; step 1, text only. Step 2 – voice messages and files – is a later decision)
+Status: Accepted, except where the bridge runs (open deviation from E-62 / ADR-538) and pending the owner's E-57 decision (2026-12-07; step 1, text only); amended by [ADR-835](835-telegram-voice-messages-and-files.md) (2026-12-09): voice messages become prompts, files get a fixed text until D-835-2 (§1, §6)
 
 - [KONZEPT](../KONZEPT.md): [E-69](../KONZEPT.md#e-69), [Idee 34](../KONZEPT.md#k-idee-34), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50), [E-57](../KONZEPT.md#e-57), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: none beyond ADR-001; deviates from E-62 / ADR-538 - an open deviation until the owner decides (see "Deviation from E-62 / ADR-538 (open owner decision)"); whether the channel agrees with E-57 (the business agent's daily mail as the only written exception to content-free messages to persons outside the platform) is open for the owner (see "What this amends")
-- Summary: Telegram as a second channel of the hosted orchestrator's conversation (ADR-320): each user connects a personal Telegram bot (credential kind `telegram_bot`, sealed under the user's `CK`, one per user, the bot's numeric ID as plaintext mirror `hub.telegram_bot_use`) and links Telegram accounts explicitly with a one-time code (device request `telegram.link`); the runner of the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) polls Telegram (`getUpdates`, no webhook), hands the text of a linked account's private chat to the orchestrator's agent tool, which signs it as an ordinary `prompt` of its own task marked `channel: "telegram"`, and mirrors every assistant text of that session to the linked chats; text only, no added working permission, the hub never sees the token or a text
+- Summary: Telegram as a second channel of the hosted orchestrator's conversation (ADR-320): each user connects a personal Telegram bot (credential kind `telegram_bot`, sealed under the user's `CK`, one per user, the bot's numeric ID as plaintext mirror `hub.telegram_bot_use`) and links Telegram accounts explicitly with a one-time code (device request `telegram.link`); the runner of the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) polls Telegram (`getUpdates`, no webhook), hands the text of a linked account's private chat to the orchestrator's agent tool, which signs it as an ordinary `prompt` of its own task marked `channel: "telegram"`, and mirrors every assistant text of that session to the linked chats; text only (ADR-835 adds voice messages, transcribed, and a fixed text for files; replies stay text), no added working permission, the hub never sees the token or a text
 
 ## Context
 
@@ -47,11 +47,14 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   session is mirrored to every linked chat. There is no second session, no second task and no separate history: the
   web chat shows the Telegram prompts (marked "via Telegram") and the answers, Telegram shows the answers to web
   prompts as well.
-- Text only in both directions (step 1): a voice message, a file, a photo, a sticker, a location, an edit of an earlier
-  message, a forwarded message (`forward_origin`: its text was written by another person) or any other message of a
-  linked account in its private chat gets one fixed text that only text the user writes is understood (English and
-  German) and becomes no prompt; every other sender is refused silently (§6). The orchestrator writes only text; tool
-  calls and their results are never mirrored.
+- Text and, since step 2, voice in; text out. A voice message becomes a prompt through its offline transcript, and a
+  file (a document, a photo or an audio file) gets the fixed text that files are not accepted yet
+  ([ADR-835](835-telegram-voice-messages-and-files.md)). A sticker, a location, an edit of an earlier message, a
+  forwarded message (`forward_origin`: its text was written by another person), a video, an animation or any other
+  message without text of a linked account in its private chat gets one fixed text that only text and voice messages
+  the user writes or speaks reach the orchestrator (`texts.TEXT_ONLY`, English and German) and becomes no prompt;
+  every other sender is refused silently (§6). The orchestrator writes only text; tool calls and their results are
+  never mirrored.
 - Proactive messages need nothing new: whatever the orchestrator writes in its session (an answer, a question, a
   status report after a notice woke it) is assistant text and is mirrored.
 
@@ -300,7 +303,10 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
 
 ### 6. Errors and status (metadata only)
 - Fixed texts (English, then German, in one message; the only texts the platform itself sends to a chat): only text
-  messages the user writes reach the orchestrator (for any other message of a linked account, a forwarded one too, §1);
+  and voice messages the user writes or speaks reach the orchestrator (for a sticker, a location, an edit, a forwarded
+  message, a video, an animation or any other message without text of a linked account, §1); the five texts of
+  ADR-835 for files and voice messages (files are not accepted yet, the voice message is too large, too long, could
+  not be transcribed, or could not be fetched from Telegram);
   the orchestrator is not running – open the Orchestrator page (for an ended
   orchestrator; the bridge never restarts it and never pairs it); the end-to-end notice; the message may not have
   arrived (the only text once a hand-over of the update had an unknown outcome, §4); the message was not delivered –
@@ -490,7 +496,9 @@ naming a command an agent alone cannot carry out.
   `telegram.link`, `PUT /v1/device/telegram/{owner}`, `GET /v1/me/telegram`; hub migration `0099_telegram_bot`.
 - Contracts: the record body, the optional `channel` of the `prompt` body, the device request, the status routes.
 - Runner: the Telegram client (`getMe`, `getUpdates`, `sendMessage` and `deleteWebhook` only - the last one only to
-  remove a webhook set elsewhere, §6 -, closed error kinds) and the bridge (a
+  remove a webhook set elsewhere, §6 -, closed error kinds; since [ADR-835](835-telegram-voice-messages-and-files.md)
+  also `getFile` and the download of a linked account's voice message, whose audio the device carries in memory, for the
+  one hand-over only, to the orchestrator's guest, which transcribes it offline) and the bridge (a
   reconcile step, the link, the inbound and the mirror; runner migration `0077_telegram`).
 - Guest and agent tool: the route `.../orchestrator/telegram` and the command `telegram-prompt --session`.
 - Runner prompts: the sender line `VIA_TELEGRAM`.
@@ -524,7 +532,11 @@ naming a command an agent alone cannot carry out.
   different job; nothing of it fits a sealed per-user record or a conversation.
 
 ## Follow-up
-Step 2 – voice messages (transcribed) and files from Telegram, answers still text – is decided and built separately.
+Step 2 – voice messages (transcribed) and files from Telegram, answers still text – is decided and built separately:
+[ADR-835](835-telegram-voice-messages-and-files.md) (voice messages built; files open until the owner's decision
+D-835-2). Since ADR-835 a voice message of a linked account is a prompt (its transcript), a document, a photo or an
+audio file gets the fixed text that files are not accepted yet, and the text-only answer of §1 names text and voice
+messages.
 
 ## Deviation from E-62 / ADR-538 (open owner decision)
 E-62 and [ADR-538](538-a-runner-is-only-hardware.md) make a runner only hardware: credentials of users are opened and
@@ -533,7 +545,11 @@ it opens the `telegram_bot` record, calls the Bot API with its token and seals a
 device that serves the hosted orchestrator (`src/agent_runner/telegram/bot.py` `opened`, `client.py` (every Bot API
 call with the token), `bridge.py` `_checked_bot` and the poller, `linking.py` `add_account`), and it handles the texts in plaintext there: it hands the guest the
 Telegram text of a linked account (`inbound.py` `_hand_over`, `POST /v1/sessions/{id}/orchestrator/telegram`), and the
-mirror reads the assistant texts from the session's drafts in `sync.outbox` and sends them (`mirror.py`). The central
+mirror reads the assistant texts from the session's drafts in `sync.outbox` and sends them (`mirror.py`). Since
+[ADR-835](835-telegram-voice-messages-and-files.md) it also calls `getFile` and downloads a linked account's voice
+message with the token (`client.py` `get_file`, `download`; `media.py` `fetch`) and carries the audio, in memory for
+that hand-over only, to the guest of the orchestrator's VM, which transcribes it (`inbound.py` `_audio`, `POST
+/v1/sessions/{id}/orchestrator/telegram/voice`). The central
 executor of ADR-538 has no code and no host yet (D-538-2 is open), so the bridge has nowhere else to run today.
 
 - Target: ADR-538 already places the bridge, its token and the device request `telegram.link` at the central

@@ -27,6 +27,8 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: pip install -e ".[platform-test]"
+      # The audio encoder and decoder of tests/platform/guest_linux/test_transcribe_linux.py (ADR-835).
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends opus-tools
       # The logs of a public repository's runs need a sign-in; on a failure the job summary names each failed test for
       # every reader. It is written in this step, so the workflow needs no step condition beyond those ADR-692 plays.
       - name: Linux-only guest tests (root)

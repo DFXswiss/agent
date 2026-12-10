@@ -558,7 +558,8 @@ agent-platform window open <task_id> --session <session_id>   # one session of t
 agent-platform window url 'dfx-agent://open?task=<task_id>&session=<session_id>'   # what the web's button opens
 agent-platform window log <task_id>              # the text log of a task, live and from its beginning
 agent-platform test list --session <session_id>               # its test runs (or --task <task_id>), newest first
-agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log
+agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log, memory
+agent-platform test show <job_id> --task <task_id>            # a work VM command or CI check job (j-…) and its memory
 agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65536]   # the full output, decrypted
 agent-platform test log <run_id> --session <session_id> --output run.log                  # the whole log into a file
 agent-platform browser list --session <session_id>            # its browser sessions (or --task <task_id>), newest first
@@ -637,7 +638,12 @@ session runs only targeted tests of the changed files (ADR-655). The one excepti
 pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own
 branch, spec 16 section 18.2): they run under the repository's fixed task without that hold. `test list` gives the
 runs (`run_id` `tr-…`, `state` `running|passed|failed|error|timed_out|cancelled`, `summary` counts, `duration_ms`,
-`log` with its size); `test show` adds the last 8 KiB of the output (`tail`). `test log` decrypts the complete output:
+`log` with its size); `test show` adds the last 8 KiB of the output (`tail`) and, once the run ended, its memory
+timeline (`memory`: every 5 s the job's bytes and CPU time, the VM's available bytes and memory pressure, with a
+`summary` of points, missed points, the largest job bytes, the smallest available bytes, the largest pressure, the most
+cores, the peak and whether the OOM killer ended it; null while the hub has none). `test show j-…` shows a work VM
+command (`job`, from `session workvm`) or the job of a CI check (named by its audit row `ci.job`) with its timeline the
+same way. `test log` decrypts the complete output:
 a window of `--limit` bytes from `--offset` (`next_offset` goes on; `truncated` means only the last `stored_bytes` of
 `bytes` were kept), or with `--output FILE` the whole kept log. It also reads the full output of a long work VM command
 (its `j-…` job id from `session workvm`). A log that does not match its run is refused (`hub_refused`).
@@ -813,11 +819,14 @@ agent-platform device unassign --wg <wg_id> --device <device_id> # changes the k
 ```
 
 Each device's `hub` part carries the hub's figures of its capacity, the same the web shows: `capacity_low` with
-`capacity_reasons` (`cpu`, `memory`, `promised`, `queued`, or `slots` for an older runner judged by its VM slots),
-`memory_use` (used of the RAM above the reserve, its share, `short` - the really free memory or the slots short -, and `low_below_mib`, the free RAM under which it is short), `cpu_use`
-(load and bound per core in percent and, with the cores, in cores; null while the runner does not report them) and
+`capacity_reasons` (`memory`, `promised`, `queued`, or `slots` for an older runner judged by its VM slots),
+`memory_use` (used of the RAM above the reserve, its share, `short` - the really free memory or the slots short -, and `low_below_mib`, the free RAM under which it is short), `load`
+(the device's load score: `score_pct`, the larger of `cpu_pct` and `memory_pct` - the CPU use and the RAM use of the
+whole device in percent -, `measured_at` and `fresh`; null for a device that never reported a measurement; a score
+that is not `fresh` is older than 30 seconds, and the hub places no new session on such a device) and
 `session_limit` (sessions per VM of an older runner, null without a limit). Read them; do not work them out from
-`capacity`.
+`capacity`. A new session goes to the eligible device with the lowest `score_pct`, the smallest device ID among equal
+scores.
 
 **Credentials and connections**
 
@@ -1051,6 +1060,43 @@ before you request it again.
     "commit_message": "Release 1.2.3.",
     "dir": "deploy/build",
     "functions": "deploy/functions"
+  }
+}
+```
+
+**Production logs**
+
+```sh
+agent-platform wg logs --wg <wg_id>                # the release and the newest log queries of the workgroup's sessions
+agent-platform wg logs --wg <wg_id> --before <next_before>  # the next older page (--limit: rows per page, at most 200)
+agent-platform wg logs --wg <wg_id> --on           # release the workgroup (admins of its organization); --off withdraws it
+```
+
+The platform reads the production logs (Loki) with its own read login, which only the hub holds (ADR-775): no person
+stores a login for it, and no session, VM or device ever sees one. A workgroup's sessions may query only after an
+admin of its organization released the workgroup (off by default; in the web: the workgroup's settings, "Production
+logs"). Every query is recorded with task, session, person, time range and query text, never a log line; the same
+list shows `wg logs` and the settings section.
+
+**Query the production logs** (sessions): the operation `loki.query`, never a login of your own, never `logcli` or a
+work VM. `query` is LogQL (printable, up to 2048 characters); the time range is either `since_minutes` (1-1440, default
+60) or `start` and `end` (UTC times: at most 24 h apart, `end` at most 60 s ahead, `start` at most 30 days ago); `limit`
+(1-1000, default 100), `direction` (`backward`, newest first, the default, or `forward`) and `step` (seconds, for metric
+queries). The hub sends one `GET` of the store's `query_range` and answers `{result_type, entries: [{ts, labels, line}],
+series, rows_total, truncated}`: the lines of every stream merged and ordered by time (each cut to 2000 characters), or
+the series of a metric query; `truncated` when the answer would exceed 200 KiB. Only a session that runs on an Anthropic
+model reads logs, and only while every running session of its task does; once a task read logs, its sessions stay on
+Anthropic models. A LogQL error is `params_invalid` with the store's message; a workgroup that is not released is
+`rights_denied`; at most 2 queries of a task owner run at once, 20 per minute per task owner and per task, 4 on the
+whole platform (`limit_exceeded`).
+
+```json
+{
+  "type": "loki.query",
+  "params": {
+    "query": "{app=\"api\"} |= \"error\"",
+    "since_minutes": 30,
+    "limit": 50
   }
 }
 ```

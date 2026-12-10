@@ -1,0 +1,12 @@
+{
+  "ceiling": 2,
+  "names": {
+    "agent_runner.billing.meter": {
+      "MAX_ITEM_MS": "CR-36"
+    },
+    "agent_runner.billing.pause": {
+      "SUSPEND_WAIT_S": "CR-37"
+    }
+  },
+  "settings": {}
+}

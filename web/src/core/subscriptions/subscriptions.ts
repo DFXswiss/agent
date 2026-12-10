@@ -22,9 +22,10 @@
 //   they are usable through (`sharedGroups`), and the user's own use of them and tasks on them are on "Who used how
 //   much" (rule E-61).
 //
-// What stays here: loading and opening the records, their status and need, the way to a login, the time to a reset,
-// the age of a read and the colour of a share left (30 % left or less amber, 10 % or less red, `freeLevel`). Nothing
-// missing is shown as 0 %. The page is the owner's own: nobody else reads it.
+// What stays here: loading and opening the records, their status and need, the way to a login, the age of a read and
+// the colour of a share left (30 % left or less amber, 10 % or less red, `freeLevel`). The time to a reset is written
+// by the shared `untilLabel` of `core/calm/time.ts`. Nothing missing is shown as 0 %. The page is the owner's own:
+// nobody else reads it.
 import { parseJson } from '../encoding/json';
 import { openCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
@@ -472,7 +473,7 @@ function compare(a: string, b: string): number {
   return left.length - right.length;
 }
 
-/** The one alphabetical order of page and tool (the default of "Sorted by", 2026-12-04, and the order within one rank
+/** The one alphabetical order of page and tool (the default of "Sort by", 2026-12-04, and the order within one rank
  *  of the hub's orders): the own subscription first, then by the name in lower case (`sortName`), then by key. The
  *  names are sealed: only the client can sort by them. */
 export const byName = (a: SubscriptionRow, b: SubscriptionRow): number =>
@@ -619,22 +620,6 @@ export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary
 /** By what is left: `ok`, `warn` (30 % left or less, from 70 % used) or `low` (10 % left or less, from 90 % used). */
 export const freeLevel = (freePercent: number): 'ok' | 'warn' | 'low' =>
   freePercent <= 10 ? 'low' : freePercent <= 30 ? 'warn' : 'ok';
-/** The time until `at`: days and hours, hours and minutes, minutes, below a
- *  minute, or due. */
-export function untilParts(
-  at: number,
-  now: number,
-): { readonly kind: 'due' | 'soon' | 'min' | 'h' | 'd'; readonly a: number; readonly b: number } {
-  const seconds = Math.floor((at - now) / 1000);
-  if (seconds <= 0) return { kind: 'due', a: 0, b: 0 };
-  if (seconds < 60) return { kind: 'soon', a: 0, b: 0 };
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return { kind: 'min', a: minutes, b: 0 };
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return { kind: 'h', a: hours, b: minutes % 60 };
-  return { kind: 'd', a: Math.floor(hours / 24), b: hours % 24 };
-}
-
 /** The age of `at` in whole seconds, minutes, hours or days (a future time counts as 0 s). */
 export function ageParts(at: number, now: number): { readonly unit: 's' | 'min' | 'h' | 'd'; readonly value: number } {
   const seconds = Math.max(0, Math.floor((now - at) / 1000));

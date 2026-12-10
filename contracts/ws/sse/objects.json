@@ -242,6 +242,10 @@
               },
               "sample": {
                 "$ref": "../../api/objects.json#/$defs/metric_sample"
+              },
+              "cpu_state": {
+                "description": "VM and work VM (CPU-HEALTH, optional): the CPU state of this sample as the overview gives it, so a live sample never shows beside an older state",
+                "$ref": "../../api/objects.json#/$defs/cpu_state"
               }
             },
             "required": [

@@ -778,6 +778,84 @@
             }
           ]
         },
+        "cpu_busy_ratio": {
+          "description": "CPU-HEALTH (optional; vm and workvm): busy share of the guest's vCPUs since the previous sample (0..1), null on the first sample of a VM",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_job_busy_ratio": {
+          "description": "CPU-HEALTH (optional; workvm only): busy share of the vCPUs the work VM's jobs may use (vCPUs - 1, #374) since the previous sample (0..1), computed by the runner from the busy share and the vCPUs of /proc/stat; null when either is unknown",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_psi_some_avg10": {
+          "description": "CPU-HEALTH (optional; vm and workvm): avg10 of the some line of /proc/pressure/cpu in percent (0..100)",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_psi_some_total_usec": {
+          "description": "CPU-HEALTH (optional; vm and workvm; counter): cumulative stall time of the some line of /proc/pressure/cpu in microseconds",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "load1": {
+          "description": "CPU-HEALTH (optional; vm and workvm): 1-minute load of the guest (/proc/loadavg)",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_probe": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ok",
+                "unavailable"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CPU-HEALTH (optional, vm and workvm): ok = measured inside the guest; unavailable = the guest did not answer in time or sent no CPU health, every CPU value is then null; null for the other entity kinds"
+        },
         "cpus": {
           "type": "integer",
           "minimum": 1,
@@ -995,6 +1073,108 @@
         }
       },
       "required": [
+        "samples"
+      ],
+      "additionalProperties": false
+    },
+    "job_memory_point": {
+      "type": "array",
+      "description": "one point of a job's memory timeline: [offset_ms since the job started, job_bytes (memory.current of the job's cgroup), available_bytes (MemAvailable of the VM), psi_some_avg10, psi_full_avg10 (memory pressure of the VM in percent 0..100), job_cpu_usec (cpu.stat usage_usec of the job's cgroup so far, JOB-TIMELINE)]; every value but the offset null = a missed point (never filled in). The type of each position is a producer rule the hub checks (the whitelist has no prefixItems, CTR-02 item 14): offset_ms an integer, job_bytes, available_bytes and job_cpu_usec integers or null, the two pressures numbers 0..100 (percent) or null",
+      "items": {
+        "anyOf": [
+          {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "minItems": 6,
+      "maxItems": 6
+    },
+    "body_job_memory": {
+      "type": "object",
+      "description": "the memory and CPU timeline of one ended job of a work VM (JOB-TIMELINE, 08-monitoring.md section 4.1): sampled inside the VM every interval_ms from start to end by the job helper; step_ms > interval_ms when a long timeline was folded (two points merged into the larger job bytes, the smaller available bytes, the larger pressure); peak_bytes = memory.peak and oom_kills = memory.events oom_kill of the job's cgroup (null when the kernel does not offer them); run_id names the test run a job belongs to",
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "pattern": "^j-[0-9a-f]{12}$"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^tr-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workvm_id": {
+          "$ref": "../common.json#/$defs/workvm_id"
+        },
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "started_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "ended_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "interval_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600000
+        },
+        "step_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "peak_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "oom_kills": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "samples": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/job_memory_point"
+          },
+          "maxItems": 4320
+        }
+      },
+      "required": [
+        "job_id",
+        "run_id",
+        "workvm_id",
+        "session_id",
+        "started_at",
+        "ended_at",
+        "interval_ms",
+        "step_ms",
+        "peak_bytes",
+        "oom_kills",
         "samples"
       ],
       "additionalProperties": false
@@ -3486,6 +3666,18 @@
                       "type": "null"
                     }
                   ]
+                },
+                "job_id": {
+                  "description": "the job of the check in its work VM (stage ended; JOB-TIMELINE: its memory and CPU timeline, GET /v1/monitoring/job); absent from runners before JOB-TIMELINE",
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^j-[0-9a-f]{12}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -3552,6 +3744,95 @@
               },
               "required": [
                 "since"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "action",
+            "result",
+            "target_kind",
+            "target_id",
+            "detail"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "runner.task_wiped"
+            },
+            "result": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "denied",
+                "rejected",
+                "duplicate",
+                "failed"
+              ]
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "target_kind": {
+              "type": "string",
+              "pattern": "^[a-z_]{1,32}$"
+            },
+            "target_id": {
+              "type": "string",
+              "description": "an ID (UUID, vm-..., key or code), never content",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "detail": {
+              "description": "detail of audit rows with action runner.task_wiped: a runner device removed what a closed task left on it (ADR-776; result ok) or an attempt failed (result failed, retried until it succeeds). Counts and a closed code only, never a path, a name or content: rows (store rows deleted), entries and bytes (files and directories removed below the runner home), guest (ended sessions the guests of the task's workgroup VMs removed at once), guest_left (sessions a guest could not purge yet: a stopped VM, an older guest, unacknowledged journal records, a user the guest could not remove yet or a guest that did not answer within the control timeout; the wipe waits for them, so 0 for ok), attempts (this attempt's number) and reason (null for ok, else the closed code of the failure, held_<precondition> when a precondition held too long). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+              "type": "object",
+              "properties": {
+                "rows": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "entries": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "bytes": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "guest": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "guest_left": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "attempts": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000000
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "rows",
+                "entries",
+                "bytes",
+                "guest",
+                "guest_left",
+                "attempts",
+                "reason"
               ],
               "additionalProperties": false
             }
@@ -4170,6 +4451,27 @@
             },
             "body": {
               "$ref": "#/$defs/body_child_prompt"
+            }
+          },
+          "required": [
+            "origin_seq",
+            "item_kind",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "origin_seq": {
+              "$ref": "../common.json#/$defs/positive"
+            },
+            "item_kind": {
+              "type": "string",
+              "const": "job_memory"
+            },
+            "body": {
+              "$ref": "#/$defs/body_job_memory"
             }
           },
           "required": [

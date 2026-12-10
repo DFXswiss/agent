@@ -31,6 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.agents.identity import actor
 from agent_hub.agents.notify import account_change
+from agent_hub.central import store as central
 from agent_hub.credentials.eligibility import eligible_devices
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.keys import ActiveDevice, device_id
@@ -131,6 +132,7 @@ async def get_my_devices(
     task: str | None = None,
 ) -> dict[str, Any]:
     user, now, window = user_id(principal), context.clock(), context.config.device_online_seconds
+    root = context.config.platform_root_key
     if purpose is not None and purpose not in purposes.PURPOSES:
         raise HubError("request_invalid", detail={"pointers": ["/purpose"]})
     org_id, wg_id, task_id = _query_id(org, "org"), _query_id(wg, "wg"), _query_id(task, "task")
@@ -144,7 +146,8 @@ async def get_my_devices(
         if purpose is None:
             return {"devices": items}
         first = None if task_id is None else purposes.task_device(connection, user, UUID(task_id))
-        ordered, preferred = purposes.choose(items, purpose, org=org_id, wg=wg_id, first=first)
+        takers = frozenset(str(found) for found in central.serving(connection, root, central.REQUESTS))
+        ordered, preferred = purposes.choose(items, purpose, org=org_id, wg=wg_id, first=first, central=takers)
         return {"devices": ordered, "preferred": preferred}
 
     return await _in_transaction(context, work)

@@ -229,12 +229,18 @@ def test_sample_writes_the_textfile_and_the_outbox(harness: Harness, tmp_path: P
     assert second.device.hub_connected is True
     assert second.device.values.ok is True
     assert (second.device.held, second.device.held_scopes) == (3, 2)
-    assert second.device.threads is not None
-    assert second.device.threads >= 1  # the threads of this test process, as the system counts them
+    check_cpu(vm_entry)
+    assert (second.device.threads or 0) >= 1  # the threads of this test process (none would fail), as counted
 
     check_textfile(textfile_dir / "agent_runner.prom", row)
     check_outbox(items, row)
     assert getattr(ctx, ATTRIBUTE).pusher.notified == 2
+
+
+def check_cpu(vm_entry: Any) -> None:
+    # CPU health inside the guest (CPU-HEALTH): measured, no share while the counters stand still
+    assert vm_entry.cpu is not None
+    assert (vm_entry.cpu.probe, vm_entry.cpu.busy_ratio, vm_entry.cpu.job_busy_ratio) == ("ok", None, None)
 
 
 def test_a_vm_set_aside_is_sampled_broken_and_gone_vms_are_forgotten(harness: Harness) -> None:
@@ -424,6 +430,27 @@ def test_vm_uptime_falls_back_to_the_guest() -> None:
     sampler = Sampler(SimpleNamespace(config=SimpleNamespace(vm_disk_free_min_mib=4096)), tools(FakeRun({})))
     entry = sampler._vm_entry(row=row, instance=None, host=None, guest=guest, clock=1.0, states={}, broken=False)
     assert (entry.uptime_seconds, entry.cpu_ratio, entry.probe_ok) == (1234, None, True)
+
+
+def test_work_vm_cpu() -> None:
+    """CPU-HEALTH: a running work VM's reading becomes a sample (`unavailable` without one), with the busy share of its
+    job limit once two answers give a busy share; a starting one has none."""
+    from agent_runner.metrics.cpu import MISSING as NO_CPU  # noqa: PLC0415
+    from agent_runner.metrics.cpu import Counters, Reading  # noqa: PLC0415
+    from agent_runner.metrics.workvm import WorkvmEntry  # noqa: PLC0415
+
+    entry = WorkvmEntry("wvm-0a1b2c3d", WORKING, "running", None, None, 8 * 1024**3, None, 50, 10, None, None)
+    sampler = Sampler(SimpleNamespace(), tools(FakeRun({})))
+    probed = replace(entry, probed=True, cpu_reading=Reading(Counters(1, 10), 4))
+    silent = replace(entry, workvm_id="wvm-0a1b2c3e", probed=True)
+    starting = replace(entry, workvm_id="wvm-0a1b2c3f", state="starting")
+    done = sampler._workvm_cpu((probed, silent, starting))
+    assert (done[0].cpu.probe if done[0].cpu else None, done[1].cpu, done[2].cpu) == ("ok", NO_CPU, None)
+    later = replace(probed, cpu_reading=Reading(Counters(7, 20), 4))
+    [again] = sampler._workvm_cpu((later,))
+    assert again.cpu is not None
+    # 60 % of 4 vCPUs is 80 % of the 3 its jobs may use (#374)
+    assert (again.cpu.busy_ratio, again.cpu.job_busy_ratio) == (0.6, 0.8)
 
 
 def test_the_sampler_scans_the_operator_subscriptions_when_they_are_configured(tmp_path: Path) -> None:

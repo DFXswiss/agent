@@ -426,6 +426,10 @@
       "group": "runner"
     },
     {
+      "action": "runner.task_wiped",
+      "group": "runner"
+    },
+    {
       "action": "session.context_saved",
       "group": "session"
     },
@@ -586,6 +590,14 @@
       "group": "read"
     },
     {
+      "action": "platform_central.put",
+      "group": "platform"
+    },
+    {
+      "action": "read.platform.central",
+      "group": "read"
+    },
+    {
       "action": "read.device.credential",
       "group": "read"
     },
@@ -719,6 +731,10 @@
     },
     {
       "action": "read.monitoring.series",
+      "group": "read"
+    },
+    {
+      "action": "read.monitoring.job",
       "group": "read"
     },
     {
@@ -1062,6 +1078,10 @@
       "group": "read"
     },
     {
+      "action": "read.workgroup.logs",
+      "group": "read"
+    },
+    {
       "action": "read.platform.waiting",
       "group": "read"
     },
@@ -1072,6 +1092,10 @@
     {
       "action": "github.enablement",
       "group": "credential"
+    },
+    {
+      "action": "logs.release",
+      "group": "settings"
     },
     {
       "action": "github.primary",
@@ -1308,6 +1332,14 @@
     {
       "action": "dfx.read",
       "group": "runner"
+    },
+    {
+      "action": "loki.read",
+      "group": "operation"
+    },
+    {
+      "action": "loki.claim",
+      "group": "operation"
     },
     {
       "action": "read.me.personal_rules",

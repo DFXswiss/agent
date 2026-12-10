@@ -11,14 +11,22 @@ written anywhere and never leave the controller.
   the merge gate;
 - `open_pulls`: `GET /repos/{repo}/pulls?state=open` -> `Pull(number, head_sha, base_ref, draft, created_at, head_ref,
   same_repository, title, labels)`; `same_repository` compares GitHub's numeric repository IDs of head and base (a
-  release rule serves no fork, `repos.Repository.release`); `title` and the label names only order the checks that
-  wait for room (`controller.priority_of`, ADR-817);
+  release rule serves no fork, `repos.Repository.release`); `title` and the label names order the checks that wait
+  for room (`controller.priority_of`, ADR-817), `draft` and the label `ci` decide whether light checks start
+  (`controller.light_allowed`, ADR-889);
 - `definition`: `GET /repos/{repo}/contents/.agent/ci.json?ref=<ref>` -> the file's bytes, None when it is missing
   (`read_definition`; the controller asks for the base branch of the pull request);
 - `archive`: `GET /repos/{repo}/tarball/<sha>` (one redirect to codeload, without the token) into a file of the spool
   (mode 0640), at most `ARCHIVE_MAX` bytes;
 - `status`: `POST /repos/{repo}/statuses/<sha>` with `state` (`pending`, `success`, `failure`, `error`), `context`,
-  `description` (cut to 140 characters) and the optional `target_url`;
+  `description` (cut to 140 characters) and the optional `target_url` - while the repository reports as statuses
+  (`Repository.reports`), and as check run while it reports as check runs (`check_run`);
+- `check_run` (ADR-871 section 10): the same result as a check run of the app named `context`: created on the first
+  report (`POST /repos/{repo}/check-runs`), then updated in place (`PATCH …/check-runs/{id}`): `queued` while held or
+  waiting for capacity, `in_progress` with `started_at` once it runs, `completed` with the conclusion and
+  `completed_at` (`run_phase`), so GitHub shows its duration; `details_url` the head's page, `external_id` the
+  definition's digest (the merge gate counts it as the status's stamp, `merge.app_runs_of`), the title and summary
+  the result's text (Checks: write);
 - `first_review` (spec 16 section 18.6): `GET /repos/{repo}/issues/{number}/comments`. A comment releases the head's
   checks only when all of these hold: its A38 machine block is well-formed (`parse_review_block`), names exactly the
   head and reports `defects` 0 (`_block_ok`); its author's numeric GitHub user ID equals that of the pull request's
@@ -35,9 +43,16 @@ written anywhere and never leave the controller.
   `ahead_by`, the commits of the head branch the base branch lacks; None when GitHub answers `404` (a branch of the
   pair does not exist);
 - `open_release`: `POST /repos/{repo}/pulls` with `title`, `head`, `base` and `body` -> the number of the new pull
-  request (Pull requests: write; GitHub refuses a second open pull request of the same head and base with `422`).
+  request (Pull requests: write; GitHub refuses a second open pull request of the same head and base with `422`);
+- `orders` (ADR-889, the manual start of checks): `GET /repos/{repo}/issues/comments?sort=created&direction=desc`
+  (the newest `ORDER_PAGE` comments of the repository, one request per poll, answered from the response cache while
+  nothing changed) -> every comment with a line `/agent-ci run <40-hex head sha> [<check> ...]` (`COMMAND`) whose
+  author is a person's account (`user.type` `User`, never a bot or an app) with write access to the repository
+  (`GET /repos/{repo}/collaborators/{login}/permission` answers `admin` or `write`; Metadata read) as
+  `Order(comment_id, number, sha, names, created_at)`. The login is used for that one read and kept nowhere.
 
-Permissions (manifest of `setup.py`): Pull requests write, Contents read, Commit statuses write. Every failure is
+Permissions (manifest of `setup.py`): Pull requests write, Contents read, Commit statuses write, Checks write. Every
+failure is
 `GitHubUnavailable(<kind>)`. `GET` answers are kept in one response cache of the app (`cache`), so an unchanged answer
 is asked again with `If-None-Match` and its `304` is not counted.
 """
@@ -52,7 +67,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -60,22 +75,70 @@ import httpx
 
 from agent_cli.a38_errors import GuardError
 from agent_cli.a38_review import ReviewError, check_comment, parse_review_block
-from agent_runner.ci.definition import PATH
+from agent_runner.ci.definition import PATH, STAMP, version_in
 from agent_runner.ci.repos import DEFAULT_API, CiConfig, Repository
 from agent_runner.github import gitobj, merge_base, migration_numbers, quota
 from agent_runner.github.a38 import GuardApi, Transient
 from agent_runner.github.app import JWT_AHEAD_S, JWT_BACK_S, TOKEN_MARGIN_S, app_jwt, mint
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate, TextRefused
 
-__all__ = ["JWT_AHEAD_S", "JWT_BACK_S", "TOKEN_MARGIN_S", "AppGitHub", "GitHubUnavailable", "Pull", "app_jwt"]
+__all__ = [
+    "JWT_AHEAD_S",
+    "JWT_BACK_S",
+    "TOKEN_MARGIN_S",
+    "AppGitHub",
+    "GitHubUnavailable",
+    "Order",
+    "Pull",
+    "app_jwt",
+]
 
 SHA = gitobj.OID_RE
 REF = re.compile(r"[A-Za-z0-9._/-]{1,255}")
 ARCHIVE_MAX = 2 * 1024**3
 DESCRIPTION_MAX = 140
 STATES = frozenset({"pending", "success", "failure", "error"})
+CHECK_RUNS_KEPT = 10_000
+APPROVAL = "agent/approval"
+"""The approval gate's check (`approval_policy` `check_name`), posted through the same App: never a result of agent CI;
+the definition reserves the name too (`definition.RESERVED`)."""
+RUN_TITLES = {
+    "queued": "queued",
+    "in_progress": "running",
+    "success": "passed",
+    "failure": "failed",
+    "cancelled": "cancelled",
+}
+
+
+def iso(wall: float) -> str:
+    """A time for GitHub's check runs (ISO 8601, UTC, seconds)."""
+    return datetime.fromtimestamp(wall, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def run_phase(state: str, description: str) -> tuple[str, str | None]:
+    """The check run's `status` and `conclusion` for a status `state` and its description (module docstring,
+    `check_run`): `pending` is `in_progress` once the check runs (its description, after the digest, starts with
+    `running`), else `queued` (held, waiting for capacity); `success` and `failure` complete as such; `error` completes
+    `cancelled` for a head a newer one superseded, else `failure`."""
+    text = STAMP.sub("", description, count=1)
+    if state == "pending":
+        return ("in_progress" if text.startswith("running") else "queued"), None
+    if state == "error":
+        return "completed", "cancelled" if "superseded" in text else "failure"
+    return "completed", state
+
+
 COMMENT_PAGES = 10
 """At most 1000 comments of a pull request are read for its Review 1 comment."""
+ORDER_PAGE = 100
+"""The newest comments of a repository `orders` reads per poll."""
+COMMAND = re.compile(r"^/agent-ci run ([0-9a-f]{40})((?:[ \t]+[a-z0-9][a-z0-9_-]{0,39})*)[ \t]*\r?$", re.MULTILINE)
+"""The manual start of checks for exactly one head (ADR-889): `/agent-ci run <head sha>` starts every heavy check of
+the base's `.agent/ci.json` on that head, `/agent-ci run <head sha> <name> ...` the named checks."""
+WRITE = frozenset({"admin", "write"})
+"""The answers of GitHub's `permission` of a collaborator that may order checks (`maintain` answers `write`)."""
+ISSUE_URL = re.compile(r"/issues/([1-9][0-9]{0,9})$")
 
 
 VENDOR_NAMES = "vendor_names"
@@ -103,7 +166,39 @@ class Pull:
     title: str = ""
     """The pull request's title ("" when GitHub's answer has none); it only orders waiting checks (ADR-817)."""
     labels: tuple[str, ...] = ()
-    """The names of the pull request's labels; they only order waiting checks (ADR-817)."""
+    """The names of the pull request's labels: they order waiting checks (ADR-817), and the label `ci` lets the light
+    checks of a draft start (`controller.light_allowed`, ADR-889)."""
+
+
+@dataclass(frozen=True)
+class Order:
+    """A person's manual start of checks for one head (module docstring, `orders`; ADR-889)."""
+
+    comment_id: int
+    number: int
+    sha: str
+    names: tuple[str, ...]
+    """The named checks; empty: every heavy check of the definition."""
+    created_at: float
+    """When the comment was posted (Unix seconds)."""
+
+
+def order_of(item: object) -> tuple[Order, str] | None:
+    """`(order, author login)` of a repository issue comment that carries the command (`COMMAND`) and was posted by a
+    person's account (`user.type` `User`), None otherwise."""
+    if not isinstance(item, dict):
+        return None
+    body, user, ident, url = item.get("body"), item.get("user"), item.get("id"), item.get("issue_url")
+    created = _time(item.get("created_at"))
+    if not isinstance(body, str) or not isinstance(user, dict) or not isinstance(url, str) or created is None:
+        return None
+    if type(ident) is not int or user.get("type") != "User" or not isinstance(user.get("login"), str):
+        return None
+    found, number = COMMAND.search(body), ISSUE_URL.search(url)
+    if found is None or number is None:
+        return None
+    names = tuple(dict.fromkeys(found.group(2).split()))
+    return Order(ident, int(number.group(1)), found.group(1), names, created), str(user["login"])
 
 
 def _labels(value: object) -> tuple[str, ...]:
@@ -230,6 +325,10 @@ class AppGitHub:
     tokens: dict[int, tuple[str, float]] = field(default_factory=dict)
     gate: RateGate = field(default_factory=RateGate)
     cache: quota.ResponseCache = field(default_factory=quota.ResponseCache)
+    check_runs: dict[tuple[str, str, str], tuple[int, bool, bool]] = field(default_factory=dict)
+    """(repository, head, name) -> the check run's ID, whether it started and whether it completed; at most
+    `CHECK_RUNS_KEPT`, oldest out first. A run this map lost (a restart), or one that completed, is followed by a new
+    run of that name on the next report; GitHub shows the newest."""
 
     def _client(self, token: str) -> GitHubClient:
         return GitHubClient(
@@ -333,6 +432,8 @@ class AppGitHub:
     ) -> None:
         if state not in STATES:
             raise ValueError(state)
+        if context == APPROVAL:
+            raise ValueError(context)  # the approval gate's name: agent CI never reports under it (ADR-871 section 2)
         text = description if len(description) <= DESCRIPTION_MAX else description[: DESCRIPTION_MAX - 3] + "..."
         body: dict[str, object] = {"state": state, "context": context, "description": text}
         if target_url is not None:
@@ -341,7 +442,69 @@ class AppGitHub:
         async def post(client: GitHubClient) -> None:
             await client.request("POST", f"/repos/{repository.repo}/statuses/{sha}", body=body)
 
-        await self._call(repository, post)
+        if repository.as_statuses:
+            await self._call(repository, post)
+        if repository.as_check_runs:
+            await self.check_run(repository, sha, state=state, context=context, description=text, target_url=target_url)
+
+    async def check_run(
+        self,
+        repository: Repository,
+        sha: str,
+        *,
+        state: str,
+        context: str,
+        description: str,
+        target_url: str | None = None,
+    ) -> int:
+        """The result `status` names, as a check run of the app (module docstring, `check_run`): created on the first
+        report of `context` on `sha`, then updated in place; its ID."""
+        if state not in STATES:
+            raise ValueError(state)
+        if context == APPROVAL:
+            raise ValueError(context)  # the approval gate's name: agent CI never reports under it (ADR-871 section 2)
+        status, conclusion = run_phase(state, description)
+        key = (repository.key, sha, context)
+        known = self.check_runs.get(key)
+        if known is not None and known[2]:
+            known = None  # GitHub never moves a completed run back: a check judged again is a new run of that name
+        now = iso(self.wall())
+        body: dict[str, object] = {
+            "status": status,
+            "output": {
+                "title": f"{context}: {RUN_TITLES[status if conclusion is None else conclusion]}",
+                "summary": description,
+            },
+        }
+        if target_url is not None:
+            body["details_url"] = target_url
+        version = version_in(description)
+        if version is not None:
+            body["external_id"] = version
+        started = known is not None and known[1]
+        if status == "in_progress" and not started:
+            body["started_at"] = now
+        if conclusion is not None:
+            body["conclusion"], body["completed_at"] = conclusion, now
+
+        async def write(client: GitHubClient) -> int:
+            if known is None:
+                answer = await client.request(
+                    "POST", f"/repos/{repository.repo}/check-runs", body={"name": context, "head_sha": sha, **body}
+                )
+                found = answer.data.get("id") if isinstance(answer.data, dict) else None
+                if type(found) is not int or found <= 0:
+                    raise GitHubError("invalid_response", status=answer.status)
+                return found
+            await client.request("PATCH", f"/repos/{repository.repo}/check-runs/{known[0]}", body=body)
+            return known[0]
+
+        number: int = await self._call(repository, write)
+        self.check_runs.pop(key, None)
+        self.check_runs[key] = (number, started or status == "in_progress", conclusion is not None)
+        while len(self.check_runs) > CHECK_RUNS_KEPT:
+            del self.check_runs[next(iter(self.check_runs))]
+        return number
 
     async def first_review(self, repository: Repository, number: int, sha: str) -> bool:
         """Whether a comment of pull request `number` is the defect-free Review 1 of `sha` as the A38 guard counts it
@@ -436,6 +599,42 @@ class AppGitHub:
 
         opened: int = await self._call(repository, post)
         return opened
+
+    async def orders(self, repository: Repository) -> list[Order]:
+        """The manual starts of checks among the newest comments of the repository (module docstring, `orders`)."""
+
+        async def read(client: GitHubClient) -> list[Order]:
+            answer = await client.request(
+                "GET",
+                f"/repos/{repository.repo}/issues/comments",
+                params={"sort": "created", "direction": "desc", "per_page": ORDER_PAGE},
+            )
+            items = answer.data if isinstance(answer.data, list) else []
+            found: list[Order] = []
+            allowed: dict[str, bool] = {}
+            for item in items:
+                parsed = order_of(item)
+                if parsed is None:
+                    continue
+                order, login = parsed
+                if login not in allowed:
+                    try:
+                        permission = await client.request(
+                            "GET", f"/repos/{repository.repo}/collaborators/{login}/permission"
+                        )
+                    except GitHubError as error:
+                        if error.kind != "not_found":
+                            raise
+                        allowed[login] = False  # not a collaborator
+                    else:
+                        data = permission.data if isinstance(permission.data, dict) else {}
+                        allowed[login] = data.get("permission") in WRITE
+                if allowed[login]:
+                    found.append(order)
+            return found
+
+        orders: list[Order] = await self._call(repository, read)
+        return orders
 
     async def released(self, repository: Repository, ref: str, directory: str) -> migration_numbers.Released:
         found: migration_numbers.Released = await self._call(

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import io
-import shutil
 import tarfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner import sealfile
 from agent_runner.contexts import env as contexts_env
 from agent_runner.handover import runs as handed_runs
 from agent_runner.operations.extensions import OperationContext, OperationFailed
@@ -57,7 +57,7 @@ def test_a_handed_run_runs_on_the_same_files_and_modes_as_a_local_run(
 
     async def fetch_export(_contexts: Any, owner: Any, object_id: str, exported: Path) -> dict[str, Any]:
         fetched.append(f"{owner.session_id}/{object_id}")
-        shutil.copyfile(copy, exported)
+        sealfile.write_bytes(exported, copy.read_bytes())  # sealed in the task's scratch, as the real download
         return dict(PARAMS)
 
     monkeypatch.setattr(handed_runs, "fetch_export", fetch_export)
@@ -94,7 +94,7 @@ def test_the_end_of_one_handed_operation_ends_only_its_run(
     copy = tmp_path / "copy.tar"
 
     async def fetch_export(_contexts: Any, _owner: Any, object_id: str, exported: Path) -> dict[str, Any]:
-        shutil.copyfile(copy, exported)
+        sealfile.write_bytes(exported, copy.read_bytes())  # sealed in the task's scratch, as the real download
         return {**PARAMS, "command": commands[object_id]}
 
     monkeypatch.setattr(handed_runs, "fetch_export", fetch_export)

@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO, cast
 
-from agent_runner import files, registry, service
+from agent_runner import files, registry, service, taskkeys
 from agent_runner.config import POOL_SIZE, Config
 from agent_runner.errors import RunnerError
 from agent_runner.failplace import describe
@@ -331,6 +331,10 @@ async def _serve(
                 " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
                 (files.STATE_KEY, f"{open_files[0]} {open_files[1]}"),
             )
+        # the keys that seal each task's operation results, destroyed by the task's wipe (ADR-776 section 2a)
+        keys = taskkeys.TaskKeys.for_home(config.home)
+        taskkeys.install(keys)
+        await asyncio.to_thread(keys.warm)  # into memory: no writer reads a key file inside its transaction
         context = DaemonContext(config=config, identity=identity, host=host, dsn=dsn, pool=pool, log=log)
         supervisor = Supervisor(
             specs,

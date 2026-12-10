@@ -71,6 +71,11 @@ WAITING: dict[str, str] = {
         "The device given to the organization still lacks this workgroup's key; it gets it as soon as a member's"
         " client or a device that holds the key is online. The task starts by itself."
     ),
+    "load_unknown": (
+        "No device reports its load: the devices are online, but none sent a current load measurement, so the"
+        " platform places no session there. The task starts by itself with the next measurement; a device that never"
+        " reports one runs an older runner and must be updated (`agent-platform device list` shows the load)."
+    ),
     "device_failed": (
         "Interrupted: the device the task ran on failed. It continues by itself on another device as soon as one is"
         " free, or there once the device is back. A task tied to that device waits for it; let the platform choose"

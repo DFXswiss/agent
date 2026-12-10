@@ -1,6 +1,7 @@
 # ADR-111: A checkpoint holds only what git does not hold
 
-Status: Accepted (2026-11-30)
+Status: Accepted (2026-11-30); addendum 2026-12-07 (data volume alert); addendum 2026-12-08 (dead space and
+autovacuum, no file history, 32 MiB per checkpoint, no Git bundles)
 
 - [KONZEPT](../KONZEPT.md): –
 - Deviates from DESIGN.md: no
@@ -165,6 +166,39 @@ the audit (224 MB), going down as the open tasks take new checkpoints; growth fr
   `git.json` of the context archive (an older runner refuses such an archive at a restore and takes the reported
   emergency path, `context_invalid`, ADR-072 §7: runners are updated together).
 
+## Addendum (2026-12-07): the disk ran full
+On 7 December the data disk of the hub (100 GiB) ran full and PostgreSQL stopped. Almost all of it was
+`hub.context_chunk`: 55 GB with its TOAST table for 35 GB of live checkpoints. New checkpoint bytes went from below
+1 GB a day (24 to 30 November) to 7.9 GB on 3 December and 11 GB by 14:00 UTC on 7 December; 651 closed tasks held
+24 GB, and single checkpoints reached 1.3 GB. The measures below bound what the hub receives and watch its disk; none
+of them makes the hub delete anything it does not delete today ([KONZEPT E-66](../KONZEPT.md#e-66), the same day: the
+hub does not delete). A shorter retention of closed tasks (7 instead of 30 days) and removing a refused upload at the
+refusal instead of after 6 hours were proposed and are left out: both would delete more, and E-66 leaves the
+existing deletion points to the owner ([Offene Abweichungen](../KONZEPT.md#d-offen)).
+
+1. **Retention of closed tasks: unchanged.** `AGENT_HUB_CONTEXT_CLOSED_DAYS` keeps its default of 30 days (section 1).
+2. **A refused checkpoint stays on its device.** `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` bounds one checkpoint (32 MiB
+   since the addendum of 2026-12-08 below; 500 MiB was proposed here first). The hub refuses the chunk that would
+   cross it (`413 quota_exceeded`, `detail.quota {scope: "object", limit, used}`) and writes the audit row
+   `session.context_refused`; what the upload stored before goes, as for every interrupted upload, after 6 hours
+   without a chunk (`contexts.expire`). The runner ends the object `refused` (log line `upload_refused`; the session's
+   checkpoint is not saved at the hub, the device keeps its local copy) and keeps the limit for that session, so its
+   later checkpoint above it is not sent at all (`upload_skipped`, `ContextEnv.object_limits`; addendum 2026-12-08 below, point B). The hub
+   cannot refuse before the first chunk: it learns the size only at the commit.
+3. **No Git bundles in a checkpoint.** The cause of the jump since 3 December matches in time the A38 flow in which
+   sessions fetch `github.bundle` (HOT-58; ADR-552 and ADR-655 of 3 and 4 December): the bundle lies in
+   `bundles/<owner>/<name>/git.bundle` of the workspace, outside every repository directory, so the reduction of
+   section 1 kept it in every checkpoint. Point C of the addendum of 2026-12-08 below leaves it out.
+4. **The data volume is watched.** `AGENT_HUB_DATA_VOLUME_DIR` names a directory on the database's file system (a
+   read-only mount in the hub's container suffices); the job `storage.textfile` writes its size, free bytes and used
+   ratio into `agent_hub.prom`. Rules `agent-hub-data-volume-warning` (above 80 % for 10 minutes) and
+   `agent-hub-data-volume-critical` (above 90 % for 5 minutes).
+5. **The dead space of the checkpoint table** is handled by the addendum of 2026-12-08 below (its hub migration
+   vacuums after fixed dead-row thresholds); this addendum adds no storage parameter of its own.
+
+Unchanged: one checkpoint per task (`AGENT_HUB_CONTEXT_KEEP` 1), deleted in the commit of its successor; idle and
+failed tasks keep theirs.
+
 ## Addendum of 2026-12-08: why the bounds did not hold, and the dead space
 
 **Measured** on the production hub on 2026-12-08 (read-only; database 99 GB, 39 GB on 2026-12-04, 11 GB on
@@ -191,7 +225,7 @@ predecessor hold two). Two things grow beside it:
    about 42 MB each (some several hundred MB): 3.7 GB a day, 28 of the 42 GB of live checkpoints after a week. With
    the window full the closed tasks alone would hold about 110 GB.
 
-**The fix of this addendum: the dead space.** Migration `0101_context_chunk_autovacuum` vacuums `hub.context_chunk`
+**The fix of this addendum: the dead space.** Migration `0107_context_chunk_autovacuum` vacuums `hub.context_chunk`
 after 100 dead rows and its TOAST table after 100 000 dead rows (about 200 MB; a TOAST row holds about 2 KB, a chunk
 row 2 MiB) instead of a fifth of the table. Such a vacuum makes the space reusable only when it also cleans the TOAST
 index, and PostgreSQL skips that cleanup while dead rows sit on less than about 2 % of the TOAST pages (the index-scan
@@ -220,7 +254,7 @@ rule; the file stays within about 2.5 % above them plus the checkpoint being wri
 at today's size, about 3 GB plus that at 125 GB - instead of 35 GB. After the one-time reclaim the table holds about
 45 GB instead of 78 GB, the database about 66 GB instead of 99 GB (14 GB events, 4.5 GB audit, about 2 GB the rest).
 
-**Rollout.** (1) Deploy the hub: `agent-hub migrate` applies `0101_context_chunk_autovacuum` (storage parameters only,
+**Rollout.** (1) Deploy the hub: `agent-hub migrate` applies `0107_context_chunk_autovacuum` (storage parameters only,
 a `SHARE UPDATE EXCLUSIVE` lock for the moment of the change, no rewrite); from then on the table stops growing beyond
 its live content and the slack above. (2) Give the 35 GB back once: `agent-hub storage-reclaim --table context_chunk` as the owner
 (runbook hub-storage, section 4). `VACUUM FULL` copies the live chunks (about 43 GB) into a new file, so the disk

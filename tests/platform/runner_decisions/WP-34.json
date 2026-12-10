@@ -1,0 +1,38 @@
+{
+  "ceiling": 16,
+  "names": {
+    "agent_guest.transcribe": {
+      "MAX_SECONDS": "EC-01"
+    },
+    "agent_runner.telegram.bridge": {
+      "HOLD_S": "TG-07",
+      "IDLE_S": "TG-02",
+      "MIRROR_S": "TG-02",
+      "TICK_S": "TG-02",
+      "candidates": "TG-01"
+    },
+    "agent_runner.telegram.client": {
+      "DEFAULT_RETRY_AFTER_S": "TG-10",
+      "MAX_RETRY_AFTER_S": "TG-10",
+      "TelegramClient._retry_after": "TG-10"
+    },
+    "agent_runner.telegram.forms": {
+      "COUNTER_WINDOW_S": "TG-04"
+    },
+    "agent_runner.telegram.inbound": {
+      "VOICE_HOLD_MAX_S": "EC-03",
+      "VOICE_HOLD_S": "EC-03"
+    },
+    "agent_runner.telegram.media": {
+      "VOICE_MAX_SECONDS": "EC-01"
+    },
+    "agent_runner.telegram.mirror": {
+      "MAX_ATTEMPTS": "TG-14",
+      "_retry_at": "TG-14"
+    },
+    "agent_runner.telegram.store": {
+      "OUT_RETAIN_S": "TG-14"
+    }
+  },
+  "settings": {}
+}
