@@ -69,7 +69,7 @@ ADR-083 (ordered prompt queue) and ADR-049 (the hub's next attempt after a refus
 For every task whose newest main session is live on a failed device (interrupted, or idle/suspended), at each sweep:
 
 1. **Candidates** are the scheduler's for a new session of the task (ADR-075: devices assigned to the workgroup,
-   online - a device a platform operator closed for new sessions counts as offline, ADR-075 addendum 11 -, keys, the
+   never a device a central certificate names (ADR-538 step P1), online - a device a platform operator closed for new sessions counts as offline, ADR-075 addendum 11 -, keys, the
    owner's credential key, credit, the task's chosen device and VM - the pin is applied first)
    **without the failed device**. When the failed device belongs to an organization (`device.kind = 'org'`), only
    other devices of **that organization** qualify: a session on own hardware moves only to the organization's further

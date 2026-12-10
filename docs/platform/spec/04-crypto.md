@@ -636,6 +636,23 @@ Implementations: `agent_hub.crypto.attachment`, the runner's copy `agent_runner.
 > epoch of the platform key above any more. Runner devices keep the platform key above only for reading until the
 > strip (P6) and receive no platform-key wrap afterwards (§6.3). This section describes the state built today.
 
+### 4.15a Central certificate **(new, ADR-538 §1, step P1, rule E-62)**
+
+The role of a central executor - a platform device the platform log certifies like every other - is named by a
+root-signed certificate outside the platform log, as the platform-key certificate of §4.15 is, so that older verifiers
+do not stop at an unknown entry type (`agent_hub.crypto.central`):
+
+- **Certificate.** `{"cert": {"device", "seq", "v": 1}, "sig"}` with
+  `sig = Ed25519_root(P‖"central-cert\0"‖canonical(cert))`; `device` a UUIDv7, `seq` the head of the platform log the
+  root saw when it signed.
+- **Validity.** A verifier takes a certificate only when its signature verifies under the platform root key and its
+  verified platform log certifies `device` at `seq`: the device's current certification was made at or before `seq`
+  and has not ended. A decertification ends the role at once; a recertified device needs a new certificate.
+- **Use.** Only new code reads it. From step P1 the hub routes credential work only to devices named in a valid
+  certificate (03-api.md §4.16a); from step P5 the central platform key is wrapped only for them (the note of §4.15).
+  A runner device is never named in one; the operator signs it with `agent-hub platform central --device ID` at the
+  head of the platform log it verified itself.
+
 ### 4.16 Access key **(new, ADR-563 §5; built by AUTH-02 and AUTH-04)**
 
 - **Key pair:** the existing form of agent and device keys, X25519 `kem` + Ed25519 `sig`, drawn by the client

@@ -158,7 +158,7 @@ packages that add them.
 | `params_invalid` | operation, request | `input` | the parameters do not fit the contract | the agent or client corrects the request | agent, client |
 | `path_invalid` | operation | `input` | the path is not a repository-relative path | the agent corrects the path | agent |
 | `peer_outdated` | request | `technical` | an older runner or client would stop at the new entry and miss later decertifications | the operator updates the named devices; the entry can be appended afterwards | operator |
-| `placement_forbidden` | task creation | `rights` | a user can choose only devices assigned to the workgroup (§8, ADR-075 §6) | the automatic choice applies or an admin assigns the device | user, admin |
+| `placement_forbidden` | task creation | `rights` | a user can choose only devices assigned to the workgroup, and never a central executor, which runs no session VM (§8, ADR-075 §6, ADR-538 §1) | the automatic choice applies, or an admin assigns the device (a central executor cannot be chosen) | user, admin |
 | `placement_full` | task wait | `option` | the user chose this device or VM (ADR-075 §6) | the task waits for room; the action "Choose automatically" is offered | hub scheduler, user |
 | `placement_invalid` | request | `input` | the chosen VM is no live VM of the workgroup on that device, or a platform operator closed the chosen device for new sessions (ADR-075 addendum 11) | the client corrects the request: another VM or device, or automatic placement (the web's text of the code names both causes) | client |
 | `placement_offline` | task wait | `option` | the user chose this device | the task waits for the device; the action "Choose automatically" is offered | hub scheduler, user |

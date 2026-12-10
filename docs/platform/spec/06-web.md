@@ -1640,7 +1640,10 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   (details unavailable)" with its task (`core/pulls/links.ts`).
 - **State.** Repository, number and state are read by a device: device request `github.pull_status` to the device the
   hub prefers (`GET /v1/me/devices?purpose=pull_status&wg=…&task=…`, rule E-58: the task's device, else a device of
-  the workgroup, online ones first; one whose keys the verified logs do not confirm is not used), with every pull
+  the workgroup, online ones first; a central executor assigned to the workgroup that takes device requests, online
+  or not, takes the place of a platform device, also where none was preferred, while a device of an organization that
+  would be preferred keeps its place, `03-api.md` §4.1, ADR-538 step P1; one whose keys the verified logs do not
+  confirm is not used), with every pull
   request of the view batched into one request
   (≤ 50, one request at a time; the task is named when the batch has one, `core/pulls/status.ts`). Rows show open /
   draft / merged / closed and, for an open one, "Conflict" (`mergeable: false` alone), "Being checked"
@@ -2027,8 +2030,11 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
 - **Connect:** if `GET /v1/me/devices` is empty (fresh private org), first run the device auto-assign batch of §4
   (`03-api.md` §4.6.1 step 1) for the default workgroup; then the device the hub prefers for the way is preselected
   (`GET /v1/me/devices?purpose=github_sign_in|github_oauth_app|request&wg=<default workgroup>`, `preferred`: online,
-  of the default workgroup first; rule E-58: the browser chooses no device itself and only drops a device whose keys
-  the verified logs do not confirm, also from the preselection)
+  of the default workgroup first; for `github_sign_in` and `github_oauth_app` an online central executor that takes
+  device requests and serves the way takes the place of a platform device, also where none was preferred, while a
+  device of an organization that would be preferred keeps its place - not for `request`, `03-api.md` §4.1, ADR-538
+  step P1; rule E-58: the browser chooses no device itself and only drops a device whose keys the verified logs do
+  not confirm, also from the preselection)
   → device request `github.connect` (`POST /v1/device-requests`) → response 1 shows `user_code` large with copy
   and the verification link (opens in a new tab) and a countdown until code expiry → response 2 shows success with
   the GitHub login, or the error. Hint to allow the organisations or repositories the agents need. "Connect GitHub"

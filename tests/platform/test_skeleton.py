@@ -32,6 +32,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "backup",
         "billing",
         "capacity",
+        "central",
         "community",
         "config_api",
         "consumption",

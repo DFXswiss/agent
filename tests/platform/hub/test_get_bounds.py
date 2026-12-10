@@ -80,6 +80,8 @@ BOUNDS: dict[str, str] = {
     # at most 500 with `next_after`
     "/v1/platform/key": KEYS,
     "/v1/device/platform-key": "capped:500",
+    # ADR-538: the central certificates - one per central executor, complete by design like the certificates above
+    "/v1/platform/central": KEYS,
     "/v1/github-identities/{id}": ONE,
     "/v1/subscriptions/{id}": ONE,
     "/v1/mailboxes/{id}": ONE,
