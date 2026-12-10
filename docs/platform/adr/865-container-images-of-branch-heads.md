@@ -9,6 +9,7 @@ ADR-538.
 
 - [KONZEPT](../KONZEPT.md): [E-34](../KONZEPT.md#e-34), [E-36](../KONZEPT.md#e-36), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
+- Related: [ADR-889](889-one-ci-start-rule.md) (one CI start rule; a build rule is a deploy step outside it, section 2)
 - Summary: For each build rule `(branch, image, channel tag)` of a configured repository the CI controller follows the head of that branch. Every new head is built in a fresh CI VM of scope `ci` with a fixed command the platform defines (Buildx, `linux/arm64`, the repository's `Dockerfile`, build argument `GIT_COMMIT=<sha>`), which writes an OCI archive and nothing else. The controller checks the archive, pushes it to the registry under the full commit SHA and then moves the channel tag (`:beta` for `develop`, `:stg` for `staging`). The registry credential is a token limited to that one image repository, kept in a file of the controller's own account on its pool device; it never enters a VM, is never readable by the runner's account and is never used for a pull-request check. A build rule on `main` is refused: production stays manual.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -89,6 +90,17 @@ ADR-538.
   reviewed pull request or a release pull request.
 - Capacity: the build's VM is admitted as kind `ci` (§6.6) with the size `build_size` of the repository entry (default
   `large`); among the waiting work of the controller it ranks with the checks of release pull requests, first.
+- **A build is a deploy step, not a check** ([ADR-889](889-one-ci-start-rule.md)). The CI start rule of ADR-889 governs
+  the checks of `.agent/ci.json` and the CI workflows of a pull request: a Docker build there is heavy and never starts
+  by itself (its rule 4). A build rule is neither: it tests nothing, it is the step that brings a merged commit of
+  `develop` or `staging` to its environment - what the image workflows of the product repositories were - and falls
+  under ADR-889's category "deploy", which that decision leaves unchanged (its section 1, `agent-core-dev.yaml`,
+  `agent-core-prd.yaml`). It starts on a new branch head because the owner's branch flow
+  ([ADR-758](758-three-environments-each-follows-its-branch.md)) and the order of this decision ask for a rollout with
+  no manual step after the merge. Therefore a build has no kind (light or heavy), is never held for Review 1, never
+  paused for a draft or a label, never started or named by the manual command `/agent-ci run`, and has no entry in the
+  controller's ledger (`open-heads.json`): after a restart the registry decides (above). Its `ended` audit row names the
+  job of the build command (`job_id`, JOB-TIMELINE), as a check's does.
 
 ### 3. The build in the CI VM
 

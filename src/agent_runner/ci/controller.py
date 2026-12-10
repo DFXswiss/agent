@@ -282,7 +282,7 @@ BUILD_BASIS = "repository_task"
 BUILD_OUTCOMES = ("published", "retagged", "unchanged", "failed", "error", "superseded")
 IMAGE_SHA = re.compile(r"[0-9a-f]{64}")
 UNKNOWN_FAILURE = "publish_unknown"
-"""The reason of a publication that failed in a way the publisher does not name (`Controller._settle`)."""
+"""The reason of a publication that failed in a way the publisher does not name (`Controller._settle_build`)."""
 UNBLOCKS_LABEL = "unblocks-develop"
 UNBLOCKS_TITLE = re.compile(r"(?:[0-9a-f]{8} - )?unblocks develop\b", re.IGNORECASE)
 """A title that starts with "Unblocks develop", also behind the session prefix of CONTRIBUTING.md."""
@@ -531,6 +531,8 @@ class BuildRun:
     """The build was audited `accepted` (its VM was asked for)."""
     duration_ms: int | None = None
     workvm_id: str | None = None
+    job_id: str | None = None
+    """The job of its build command in the VM (JOB-TIMELINE), named in its `ended` audit row."""
     image: str | None = None
     """The name of its image archive in `images` while it is published."""
 
@@ -2006,14 +2008,14 @@ class Controller:
         if sha in rule.judged or sha in known:
             return
         if rule.active is not None and rule.active.phase in ("queued", "ready") and rule.active.task is None:
-            self._supersede(rule, rule.active)  # nothing of it started: a newer head replaces it
+            self._supersede_build(rule, rule.active)  # nothing of it started: a newer head replaces it
             rule.active = None
         if rule.queued is not None:
-            self._supersede(rule, rule.queued)
+            self._supersede_build(rule, rule.queued)
         rule.queued = BuildRun(sha, self.clock())
         self.log(f"ci.build_queued rule={rule.index}")
 
-    def _supersede(self, rule: BuildRule, run: BuildRun) -> None:
+    def _supersede_build(self, rule: BuildRule, run: BuildRun) -> None:
         """A waiting head that a newer one replaces: it never builds (module docstring step 7)."""
         self.metrics.builds["superseded"] += 1
         self._drop_build_archive(run)
@@ -2045,7 +2047,7 @@ class Controller:
         if run.task is not None:
             if not run.task.done():
                 return False
-            await self._settle(rule, run)
+            await self._settle_build(rule, run)
             if rule.active is not run or run.phase != "ready":
                 return False
         if run.phase == "running":
@@ -2079,7 +2081,7 @@ class Controller:
             for other in self.build_rules
         )
 
-    async def _settle(self, rule: BuildRule, run: BuildRun) -> None:
+    async def _settle_build(self, rule: BuildRule, run: BuildRun) -> None:
         """Take the result of the run's registry work (`BuildRun.task`)."""
         task, run.task = run.task, None
         assert task is not None
@@ -2182,6 +2184,8 @@ class Controller:
         duration, workvm = answer.get("duration_ms"), answer.get("workvm_id")
         run.duration_ms = duration if isinstance(duration, int) and not isinstance(duration, bool) else None
         run.workvm_id = workvm if isinstance(workvm, str) else None
+        job_id = answer.get("job_id")
+        run.job_id = job_id if isinstance(job_id, str) else None
         reason = answer.get("reason") if isinstance(answer.get("reason"), str) else None
         if state != "passed":  # `failed` (the command) and `timed_out` are failures, as for a check (`STATUS_OF`)
             outcome = "failed" if STATUS_OF[str(state)] == "failure" else "error"
@@ -2240,6 +2244,8 @@ class Controller:
             "duration_ms": run.duration_ms if stage == "ended" else None,
             "workvm_id": run.workvm_id if stage == "ended" else None,
         }
+        if stage == "ended" and run.job_id is not None:  # JOB-TIMELINE, as `_audit`: only a set job ID is sent
+            detail["job_id"] = run.job_id
         result = "ok" if stage == "accepted" or outcome == "published" else "failed"
         await self._audit_row(repository.task_id, target, f"rule={rule.index}", result, detail)
 

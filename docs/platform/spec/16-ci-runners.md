@@ -2039,7 +2039,11 @@ their own, outside this repository.
    /repos/{repo}/branches/{branch}`, Contents: read); a missing branch is logged once (`ci.build_branch_missing
    rule=<index>`). A head not judged in this start of the controller is queued; one build per rule at a time; a newer
    head replaces a waiting one that has not started (`superseded`), never a running one. A head that ended in any way
-   is not built again in this start; the next head or a restart is.
+   is not built again in this start; the next head or a restart is. A build is a deploy step, not a check of
+   `.agent/ci.json`: the CI start rule of [ADR-889](../adr/889-one-ci-start-rule.md) leaves its category "deploy"
+   unchanged, so a build has no kind (light or heavy), starts on a new branch head without a manual start, is never
+   held for Review 1, never paused for a draft or a label, never named by `/agent-ci run`, and has no entry in the
+   ledger `open-heads.json` (ADR-865 §2).
 3. **Restart without state**: before it builds, the controller asks the registry (`HEAD` of the manifests of
    `<sha>` and `<tag>`): both name the same digest - nothing to do (`unchanged`); only the commit tag - the channel tag
    is moved (`retagged`); else it builds. A registry that does not answer leaves the head waiting until the next poll.
@@ -2061,7 +2065,8 @@ their own, outside this repository.
    archives older than 6 h are swept with the spool.
 6. **Report**: the commit status `agent/image` (informational) - `pending` "building", `success` "published
    <image>:<sha12> and :<tag>", `failure`, `error` - with the link of the fixed task; audit rows `ci.job` (`accepted`,
-   `ended`; event `push`, basis `repository_task`, an opaque target of repository, branch and head) and the VM's log
+   `ended`; event `push`, basis `repository_task`, an opaque target of repository, branch and head; the `ended` row
+   names the build command's `job_id` when the runner reported one, JOB-TIMELINE) and the VM's log
    under the repository's fixed task. Log lines and metrics name the rule's index and closed codes, never the image,
    the tag or the token. Metrics: `agent_ci_builds_total{outcome}`, `agent_ci_build_seconds_sum`,
    `agent_ci_builds_waiting`, `agent_ci_publish_errors_total{call}`.

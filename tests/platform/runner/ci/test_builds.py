@@ -203,6 +203,7 @@ def test_a_new_head_is_built_published_and_its_channel_tag_moved(tmp_path: Path)
         "result": "published",
         "duration_ms": 125_000,
         "workvm_id": "wvm-0000000a",
+        "job_id": "j-00000000000a",  # JOB-TIMELINE: the build command's job names its timeline, as for a check
     }
     assert control.metrics.builds == {"published": 1}
     assert not any(IMAGE in line or ":beta" in line for line in setup.logs)  # log lines name the rule's index
@@ -215,6 +216,24 @@ def test_a_new_head_is_built_published_and_its_channel_tag_moved(tmp_path: Path)
     lines = text.splitlines()
     assert any(line.startswith("agent_ci_build_seconds_sum 0") for line in lines)
     assert any(line.startswith("agent_ci_builds_waiting 0") for line in lines)
+
+
+def test_a_poll_serves_pull_requests_and_build_rules_together(tmp_path: Path) -> None:
+    """One controller with an open pull request and a build rule: the poll accepts the pull request's head and settles
+    the ledger (`Controller._settle`) as well as it queues the branch's head; a build's own methods
+    (`_settle_build`, `_supersede_build`) never take a pull request's place."""
+    setup = Setup(tmp_path)
+    setup.github.open = FakeGitHub(setup.spool).open  # pull request 7 at `SHA` into develop
+    setup.github.heads["develop"] = NEW
+    asyncio.run(tick(setup.control, poll=True))
+    assert [head.number for head in setup.control.heads.values()] == [7]
+    assert setup.rule.active is not None
+    assert setup.rule.active.sha == NEW
+    setup.github.heads["develop"] = THIRD  # a newer branch head while the first is judged or waits
+    asyncio.run(tick(setup.control, poll=True))
+    assert [head.number for head in setup.control.heads.values()] == [7]
+    assert setup.rule.queued is not None
+    assert setup.rule.queued.sha == THIRD
 
 
 def test_after_a_restart_the_registry_decides_first(tmp_path: Path) -> None:
@@ -373,13 +392,14 @@ def test_a_build_that_does_not_pass(
     setup = Setup(tmp_path)
     asyncio.run(tick(setup.control, poll=True))
     asyncio.run(tick(setup.control))
-    setup.link.results["ck-000000000001"] = {**answer, "duration_ms": "x", "workvm_id": 5}
+    setup.link.results["ck-000000000001"] = {**answer, "duration_ms": "x", "workvm_id": 5, "job_id": 6}
     asyncio.run(tick(setup.control))
     assert setup.control.metrics.builds == {outcome: 1}
     if status is not None:
         assert setup.statuses()[-1] == (SHA, *status)
     assert setup.link.audits[-1]["detail"]["duration_ms"] is None
     assert setup.link.audits[-1]["detail"]["workvm_id"] is None
+    assert "job_id" not in setup.link.audits[-1]["detail"]  # no job named: no key (an older area refuses it)
 
 
 def test_an_archive_that_fails_its_checks_or_its_push(tmp_path: Path) -> None:
