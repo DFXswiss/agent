@@ -348,7 +348,7 @@ async def deploy(ctx: OperationContext) -> dict[str, Any]:
     sent: str | None = None  # `deploy` once the create request left the device: a lost answer may hide a deployment
     try:
         workvms = _workvms(ctx)
-        async with bulkio.scratch_dir(Path(workvms.deps.scratch)) as scratch:
+        async with bulkio.scratch_dir(Path(workvms.deps.scratch), ctx.session.task_id) as scratch:
             plan = await _plan(ctx, workvms, scratch)
             detail["digest"] = plan.digest
             named = _named_probe(plan, params.get("smoke_path"))

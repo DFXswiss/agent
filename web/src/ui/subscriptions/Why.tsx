@@ -6,7 +6,7 @@
 // subscription in the mean of a total (`parts`: its figure, or why it is left out) – so the sheet shows the same
 // numbers the line shows.
 import type { ReactNode } from 'react';
-import { isFable, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
+import { isFable, type SubscriptionRow, unverifiable } from '../../core/subscriptions/subscriptions';
 import {
   type Account,
   type Entry,
@@ -16,8 +16,9 @@ import {
   type LeftOut,
   type Totals,
 } from '../../core/subscriptions/summary';
+import { NameWithId } from '../calm/NameWithId';
 import { Explain as ExplainSheet } from '../responsive/Explain';
-import { percent, useTexts } from './texts';
+import { useTexts } from './texts';
 
 /** The (i) of a figure of this page: the shared (i) (`responsive/Explain.tsx`) with the texts of this page. */
 export function Explain({
@@ -54,6 +55,18 @@ function Item({ children, testId }: { readonly children: ReactNode; readonly tes
   );
 }
 
+/** A line of the sheet that names a subscription (`rowTitle`): of another owner's one, which a sentence names, the ID
+ *  that tells several of them apart is handed out by the copy control beside the line, never shown (ADR-796, C9). */
+function Named({ row, children }: { readonly row: SubscriptionRow; readonly children: string }) {
+  const { sharedText } = useTexts();
+  if (row.source !== 'shared' || unverifiable(row)) return children;
+  return (
+    <NameWithId name={sharedText(row)} id={row.key} testId="subscriptions.why.shared">
+      {children}
+    </NameWithId>
+  );
+}
+
 /** The measurement behind a figure: its age and where it comes from. */
 function Measured({
   row,
@@ -78,7 +91,7 @@ function Measured({
 
 /** A counted window as a factor: what was used and what is left (free again once its reset passed). */
 function useFactorText() {
-  const { t, windowName, clock } = useTexts();
+  const { t, windowName, clock, percent } = useTexts();
   return (factor: Factor): string =>
     factor.reset
       ? t('subscriptions.why.factor.reset', {
@@ -111,7 +124,7 @@ export function WhyAccount({
   readonly fable: boolean;
   readonly now: number;
 }) {
-  const { t, rowName, netText, windowName, release } = useTexts();
+  const { t, rowTitle, netText, windowName, release, percent } = useTexts();
   const factorText = useFactorText();
   const { row, account } = entry;
   const counted = account.factors;
@@ -121,7 +134,8 @@ export function WhyAccount({
   return (
     <Explain
       figure={shown}
-      title={t('subscriptions.why.title', { figure: shown, name: rowName(row) })}
+      // of another owner's subscription the sentence alone: the copy control of its ID is on its line (ADR-796, C9)
+      title={t('subscriptions.why.title', { figure: shown, name: rowTitle(row) })}
       testId="subscriptions.account.why"
     >
       {state === 'usable' ? (
@@ -198,7 +212,7 @@ export function WhyWindow({
   readonly factor: Factor;
   readonly now: number;
 }) {
-  const { t, rowName, freeText, windowName, clock } = useTexts();
+  const { t, rowTitle, freeText, windowName, clock, percent } = useTexts();
   const { row, account } = entry;
   const shown = freeText(factor.free);
   return (
@@ -207,7 +221,7 @@ export function WhyWindow({
       title={t('subscriptions.why.window.title', {
         figure: shown,
         window: windowName(factor.window),
-        name: rowName(row),
+        name: rowTitle(row),
       })}
       testId="subscriptions.account.window.why"
     >
@@ -253,7 +267,7 @@ export function WhyTotal({
   readonly fable: boolean;
   readonly testId: string;
 }) {
-  const { t, rowName, netText } = useTexts();
+  const { t, rowTitle, netText, percent } = useTexts();
   // every part of a subscription the page lists (a key the browser has not listed yet has nothing to name it by)
   const parts = totals.parts.flatMap((part) => {
     const entry = entries.get(part.key);
@@ -282,7 +296,9 @@ export function WhyTotal({
       <ul className="list-disc pl-5">
         {counted.map((part) => (
           <Item key={part.key} testId="subscriptions.why.item">
-            {t('subscriptions.why.item', { name: rowName(part.entry.row), p: percent(part.free) })}
+            <Named row={part.entry.row}>
+              {t('subscriptions.why.item', { name: rowTitle(part.entry.row), p: percent(part.free) })}
+            </Named>
           </Item>
         ))}
       </ul>
@@ -301,10 +317,12 @@ export function WhyTotal({
               left(reason).map((part) => (
                 <Item key={part.key} testId="subscriptions.why.left">
                   {/* never "not readable" (2026-12-01): one without a measurement says what it needs */}
-                  {t(`subscriptions.why.left.${reason}`, {
-                    name: rowName(part.entry.row),
-                    status: t(`subscriptions.status.${part.entry.row.status}`, { code: part.entry.row.code ?? '' }),
-                  })}
+                  <Named row={part.entry.row}>
+                    {t(`subscriptions.why.left.${reason}`, {
+                      name: rowTitle(part.entry.row),
+                      status: t(`subscriptions.status.${part.entry.row.status}`, { code: part.entry.row.code ?? '' }),
+                    })}
+                  </Named>
                 </Item>
               )),
             )}

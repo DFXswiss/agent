@@ -74,7 +74,7 @@ def test_read_chunks_scratch_dir_and_run(tmp_path: Path) -> None:
     async def body() -> tuple[list[bytes], list[bytes], Path, str]:
         pieces = [piece async for piece in bulkio.read_chunks(source, 4)]
         whole = [piece async for piece in bulkio.read_chunks(source)]
-        async with bulkio.scratch_dir(tmp_path) as scratch:
+        async with bulkio.scratch_dir(tmp_path, None) as scratch:
             (scratch / "a" / "b").mkdir(parents=True)
             (scratch / "a" / "b" / "c").write_bytes(b"x")
             assert scratch.parent == tmp_path

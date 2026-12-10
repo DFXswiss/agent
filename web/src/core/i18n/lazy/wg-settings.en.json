@@ -35,5 +35,15 @@
   "merge.green": "Every check of the head must have succeeded",
   "merge.separate": "Separate duties: a session that wrote a pull request may neither review nor merge it",
   "error.profile_invalid": "“{value}” is not a profile name.",
-  "error.count_invalid": "“{value}” is not a number of 0 or more."
+  "error.count_invalid": "“{value}” is not a number of 0 or more.",
+  "logs.title": "Production logs",
+  "logs.intro": "Sessions of this workgroup may query the production logs (Loki) through the platform only while it is released. The platform reads them with its own login; every query is recorded here with its text, never a log line.",
+  "logs.released": "Released since {since}.",
+  "logs.not-released": "Not released: sessions of this workgroup cannot read production logs.",
+  "logs.unconfigured": "The platform has no login at the log store yet; queries are refused until an operator sets it up.",
+  "logs.on": "Release production logs",
+  "logs.off": "Withdraw the release",
+  "logs.none": "No log queries yet.",
+  "logs.running": "running",
+  "logs.row": "{started} · {outcome} · {entries} entries · task {task}"
 }

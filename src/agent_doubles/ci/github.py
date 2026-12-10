@@ -26,6 +26,11 @@
     legacy.tar.gz/{sha}`, which answers the archive of `archives` without any credential (a request that carries
     one is `400`);
   - `POST /repos/{owner}/{repo}/statuses/{sha}` (`statuses: write`): the status is kept in `statuses`, `201`;
+  - `POST /repos/{owner}/{repo}/check-runs` (`checks: write`, ADR-871 section 10): a new check run of `name` and
+    `head_sha` kept in `check_runs` by its new ID, `201` with `{id}`; `422` without `name` or `head_sha`;
+  - `PATCH /repos/{owner}/{repo}/check-runs/{id}` (`checks: write`): the fields of the body replace those of the run,
+    `200`; `404` for an ID it does not keep; `422` for a completed run asked back to `queued` or `in_progress`, as
+    GitHub refuses it;
   - `GET /repos/{owner}/{repo}/compare/{base}...{head}` (`contents: read`) of two branches of `branches`: `status`,
     `ahead_by` (the commits of the head the base lacks) and `behind_by`; `404` when a branch does not exist;
   - `POST /repos/{owner}/{repo}/pulls` (`pull_requests: write`) with `title`, `head`, `base` and `body`: the pull
@@ -35,7 +40,7 @@
     <owner>:<head>.") or when the head has no commit the base lacks ("No commits between <base> and <head>").
 
 `faults` lists one-shot answers by route key (`token`, `pulls`, `comments`, `pull`, `commits`, `contents`, `blobs`,
-`tarball`, `statuses`, `compare`, `open`, or a path):
+`tarball`, `statuses`, `check_runs`, `check_run`, `compare`, `open`, or a path):
 `(status, body)` returned once instead of the normal answer (e.g. `(500, {...})`, `(200, "not json")`). Every request
 is journaled as `(method, path)`.
 """
@@ -61,6 +66,8 @@ CONTENTS = re.compile(REPO + r"/contents/(.+)")
 TARBALL = re.compile(REPO + r"/tarball/([0-9a-f]{40}|[0-9a-f]{64})")
 BLOBS = re.compile(REPO + r"/git/blobs/([0-9a-f]{40}|[0-9a-f]{64})")
 STATUSES = re.compile(REPO + r"/statuses/([0-9a-f]{40}|[0-9a-f]{64})")
+CHECK_RUNS = re.compile(REPO + r"/check-runs")
+CHECK_RUN = re.compile(REPO + r"/check-runs/(\d+)")
 COMPARE = re.compile(REPO + r"/compare/(.+?)\.\.\.(.+)")
 BOT = {"login": "agent-ci[bot]", "id": 9000, "type": "Bot"}
 CODELOAD = re.compile(r"/codeload/([^/]+/[^/]+)/legacy\.tar\.gz/([0-9a-f]{40}|[0-9a-f]{64})")
@@ -118,6 +125,10 @@ class CiGitHub:
     """`(repo, blob sha) -> content` of `GET .../git/blobs/{sha}`."""
     statuses: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
     """`(repo, sha, body)` of every status posted, in order."""
+    check_runs: dict[int, dict[str, Any]] = field(default_factory=dict)
+    """`id -> check run` (its body's fields and `repo`) of every check run created, updated in place."""
+    run_writes: list[tuple[str, int, dict[str, Any]]] = field(default_factory=list)
+    """`(method, id, body)` of every write of a check run, in order."""
     branches: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     """`(repo, branch) -> commit SHAs, oldest first` (compare and the pull requests the app opens)."""
     repo_id: int = 501
@@ -249,6 +260,8 @@ class CiGitHub:
             ("GET", BLOBS, "blobs", "contents", "read"),
             ("GET", TARBALL, "tarball", "contents", "read"),
             ("POST", STATUSES, "statuses", "statuses", "write"),
+            ("POST", CHECK_RUNS, "check_runs", "checks", "write"),
+            ("PATCH", CHECK_RUN, "check_run", "checks", "write"),
             ("GET", COMPARE, "compare", "contents", "read"),
             ("POST", PULLS, "open", "pull_requests", "write"),
         ]
@@ -302,9 +315,31 @@ class CiGitHub:
                 return self._compare(repo, match.group(2), match.group(3))
             if key == "open":
                 return self._open(repo, body)
+            if key in ("check_runs", "check_run"):
+                return self._check_run(repo, key, match, json.loads(body))
             self.statuses.append((repo, match.group(2), json.loads(body)))
             return self._json(201, {"state": json.loads(body).get("state")})
         return None
+
+    def _check_run(self, repo: str, key: str, match: re.Match[str], data: dict[str, Any]) -> Answer:
+        """`POST .../check-runs` and `PATCH .../check-runs/{id}` (module docstring)."""
+        if key == "check_runs":
+            if not isinstance(data.get("name"), str) or not isinstance(data.get("head_sha"), str):
+                return self._json(422, {"message": "Invalid request."})
+            number = len(self.check_runs) + 1
+            self.check_runs[number] = {**data, "repo": repo}
+            self.run_writes.append(("POST", number, data))
+            return self._json(201, {"id": number})
+        number = int(match.group(2))
+        found = self.check_runs.get(number)
+        if found is None or found["repo"] != repo:
+            return self._json(404, NOT_FOUND)
+        if found.get("status") == "completed" and data.get("status") not in (None, "completed"):
+            # GitHub does not move a completed check run back to queued or in progress
+            return self._json(422, {"message": "Invalid request."})
+        found.update(data)
+        self.run_writes.append(("PATCH", number, data))
+        return self._json(200, {"id": number})
 
     def _compare(self, repo: str, base: str, head: str) -> Answer:
         """`GET .../compare/{base}...{head}` of two branches (module docstring)."""

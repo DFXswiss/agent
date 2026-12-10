@@ -72,6 +72,7 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
             "agent_runner_operator_github_connect_failures_total": 0,
             "agent_runner_device_reads_slow_total": 0,
             "agent_runner_device_loop_stalls_total": 2 + step,
+            "agent_runner_device_task_wipe_failures_total": 0,
             "agent_runner_device_target_moved_idle_total": 0,
             "agent_runner_github_identity_foreign_total": 0,
             "agent_runner_workvm_starts_total": 3 + step,

@@ -1,0 +1,314 @@
+// U-WEB-calm-list (ADR-796): the shell of a calm sub-page – back link, heading, search, order, filters, the number of
+// results, the rows in the shared windowed list and the empty states, with the state in the address; and the same
+// shell around a body of the caller's own, which gets the view of the address.
+import { fireEvent, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import type { FilterDef } from '../../../src/ui/calm/FilterBar';
+import {
+  type FullListBodyProps,
+  FullListPage,
+  type FullListPageProps,
+  type ListView,
+  type SortDef,
+} from '../../../src/ui/calm/FullListPage';
+import { address, mount } from './harness';
+
+interface Sub {
+  readonly id: string;
+  readonly name: string;
+  readonly used: number;
+  readonly state: 'active' | 'paused';
+}
+
+const SUBS: readonly Sub[] = [
+  { id: 's1', name: 'Büro Zürich', used: 40, state: 'active' },
+  { id: 's2', name: 'Atelier Bern', used: 90, state: 'paused' },
+  { id: 's3', name: 'Zentrale', used: 95, state: 'active' },
+];
+
+const Row = ({ item }: { readonly item: Sub }) => <span data-testid="row.name">{item.name}</span>;
+const getKey = (item: Sub) => item.id;
+const text = (item: Sub) => item.name;
+const SORTS: readonly SortDef<Sub>[] = [
+  { id: 'name', label: 'Name', compare: (a, b) => a.name.localeCompare(b.name) },
+  { id: 'used', label: 'Most used', compare: (a, b) => b.used - a.used },
+];
+const FILTERS: readonly FilterDef[] = [
+  {
+    key: 'state',
+    label: 'State',
+    options: [
+      { value: 'active', label: 'Active' },
+      { value: 'paused', label: 'Paused' },
+    ],
+  },
+];
+const matches = (item: Sub, values: Readonly<Record<string, string>>) =>
+  values.state === '' || item.state === values.state;
+
+function page(props: Partial<FullListPageProps<Sub>> = {}) {
+  return (
+    <FullListPage<Sub>
+      title="All subscriptions"
+      back={{ to: '/subscriptions', label: 'AI subscriptions' }}
+      listId="tasks.list"
+      items={SUBS}
+      getKey={getKey}
+      Row={Row}
+      empty={<p data-testid="page.empty">No subscription yet.</p>}
+      {...props}
+    />
+  );
+}
+
+const names = () => screen.queryAllByTestId('row.name').map((node) => node.textContent);
+
+describe('FullListPage', () => {
+  it('shows the back link, the heading, the count and every row in the given order', () => {
+    mount(page());
+    expect(screen.getByRole('main')).toBe(screen.getByTestId('calm.list'));
+    // the marker by which the calm-page guard knows a full-list sub-page (C4)
+    expect(screen.getByRole('main')).toHaveAttribute('data-calm-page', 'full-list');
+    const back = screen.getByRole('link', { name: 'AI subscriptions' });
+    expect(back).toBe(screen.getByTestId('calm.list.back'));
+    expect(back).toHaveAttribute('href', '/subscriptions');
+    expect(screen.getByRole('heading', { level: 1, name: 'All subscriptions' })).toBe(
+      screen.getByTestId('calm.list.title'),
+    );
+    expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^3 entries$/);
+    expect(screen.getByTestId('calm.list.count')).toHaveAttribute('data-count', '3');
+    expect(names()).toEqual(['Büro Zürich', 'Atelier Bern', 'Zentrale']);
+    const rows = screen.getByTestId('calm.list.rows');
+    expect(rows.closest('[data-list]')).toHaveAttribute('data-list', 'tasks.list');
+    expect(rows).toHaveAttribute('data-shown', '3');
+    // neither a search nor filters nor an order were asked for
+    expect(screen.queryByTestId('calm.filter')).toBeNull();
+    expect(screen.queryByTestId('calm.list.sort')).toBeNull();
+    // nor an introduction
+    expect(screen.queryByTestId('calm.list.intro')).toBeNull();
+  });
+
+  it('shows the introduction of the caller between the heading and the filters', () => {
+    mount(page({ text, intro: <p data-testid="page.intro">The running week.</p> }));
+    const intro = screen.getByTestId('calm.list.intro');
+    expect(intro).toContainElement(screen.getByTestId('page.intro'));
+    const main = screen.getByRole('main');
+    const order = [...main.children].map((node) => (node as HTMLElement).dataset.testid ?? node.tagName);
+    expect(order.slice(0, 3)).toEqual(['HEADER', 'calm.list.intro', 'calm.filter']);
+  });
+
+  it('searches through the fragment of the address and says when nothing matches', () => {
+    mount(page({ text, filters: FILTERS, matches }), 'en', '/all#q=z');
+    const search = screen.getByRole('searchbox', { name: 'Search' });
+    expect(search).toHaveValue('z');
+    expect(names()).toEqual(['Büro Zürich', 'Zentrale']);
+    expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 of 3 entries$/);
+    fireEvent.change(search, { target: { value: 'ZEN' } });
+    expect(address()).toBe('/all#q=ZEN');
+    expect(names()).toEqual(['Zentrale']);
+    fireEvent.change(screen.getByLabelText('State'), { target: { value: 'paused' } });
+    expect(address()).toBe('/all?state=paused#q=ZEN');
+    expect(names()).toEqual([]);
+    expect(screen.getByTestId('calm.list.none')).toHaveTextContent('No entry matches this selection.');
+    expect(screen.queryByTestId('page.empty')).toBeNull();
+    expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^0 of 3 entries$/);
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    expect(address()).toBe('/all');
+    expect(names()).toHaveLength(3);
+    expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^3 entries$/);
+  });
+
+  it('filters without a search, with the name of the search the caller chose otherwise', () => {
+    const view = mount(page({ filters: FILTERS, matches }), 'en', '/all?state=active#q=ignored');
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    expect(names()).toEqual(['Büro Zürich', 'Zentrale']);
+    // a search text of a link is not this page's without a search
+    expect(screen.queryAllByTestId('calm.filter.chip')).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    expect(address()).toBe('/all#q=ignored');
+    view.update(page({ text, searchLabel: 'Search subscriptions' }));
+    expect(screen.getByRole('searchbox', { name: 'Search subscriptions' })).toBeInTheDocument();
+  });
+
+  it('shows the state of the caller instead of a count and a list while the items are not read', () => {
+    const waiting = <p data-testid="page.loading">Loading…</p>;
+    const view = mount(page({ items: [], text, sorts: SORTS, ready: false, empty: waiting, intro: <p>Week</p> }));
+    expect(screen.getAllByTestId('page.loading')).toHaveLength(1);
+    expect(screen.queryByTestId('calm.list.count')).toBeNull();
+    expect(screen.queryByTestId('calm.list.sort')).toBeNull();
+    expect(screen.queryByTestId('calm.list.rows')).toBeNull();
+    // the heading, the introduction and the search stay, so nothing a person uses moves when the items arrive
+    expect(screen.getByTestId('calm.list.title')).toBeInTheDocument();
+    expect(screen.getByTestId('calm.list.intro')).toBeInTheDocument();
+    const search = screen.getByRole('searchbox');
+    view.update(page({ text, sorts: SORTS, ready: true, intro: <p>Week</p> }));
+    expect(screen.getByRole('searchbox')).toBe(search);
+    expect(screen.queryByTestId('page.loading')).toBeNull();
+    expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^3 entries$/);
+    expect(names()).toEqual(['Atelier Bern', 'Büro Zürich', 'Zentrale']);
+  });
+
+  it('orders by the choice in the address; the first order is the default', () => {
+    mount(page({ sorts: SORTS }), 'en', '/all?sort=unknown');
+    const sort = screen.getByLabelText('Sort by');
+    expect(sort).toBe(screen.getByTestId('calm.list.sort'));
+    expect(sort).toHaveValue('name');
+    expect(names()).toEqual(['Atelier Bern', 'Büro Zürich', 'Zentrale']);
+    fireEvent.change(sort, { target: { value: 'used' } });
+    expect(address()).toBe('/all?sort=used');
+    expect(names()).toEqual(['Zentrale', 'Atelier Bern', 'Büro Zürich']);
+    expect(sort).toHaveValue('used');
+    fireEvent.change(sort, { target: { value: 'name' } });
+    expect(address()).toBe('/all');
+    expect(names()).toEqual(['Atelier Bern', 'Büro Zürich', 'Zentrale']);
+  });
+
+  it('opens in the order of a link', () => {
+    mount(page({ sorts: SORTS }), 'en', '/all?sort=used');
+    expect(names()).toEqual(['Zentrale', 'Atelier Bern', 'Büro Zürich']);
+    expect(screen.getByTestId('calm.list.sort')).toHaveValue('used');
+  });
+
+  it('has no order control without orders to choose from', () => {
+    mount(page({ sorts: [] }));
+    expect(screen.queryByTestId('calm.list.sort')).toBeNull();
+    expect(names()).toHaveLength(3);
+  });
+
+  it('shows the empty state of the caller when there is no item at all', () => {
+    mount(page({ items: [], text }));
+    expect(screen.getByTestId('page.empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('calm.list.none')).toBeNull();
+    expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^0 entries$/);
+  });
+
+  it('speaks German and formats the numbers by the locale', () => {
+    const many = Array.from({ length: 1234 }, (_, index) => ({ ...SUBS[0]!, id: `m${index}`, name: `Abo ${index}` }));
+    const view = mount(page({ items: many, text, sorts: SORTS, testId: 'subs.all' }), 'de', '/all');
+    expect(screen.getByTestId('subs.all.count')).toHaveTextContent(/^1\.234 Einträge$/);
+    expect(screen.getByRole('searchbox', { name: 'Suchen' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Sortieren nach')).toBe(screen.getByTestId('subs.all.sort'));
+    // a window of the list, not every row
+    expect(screen.getByTestId('subs.all.rows')).toHaveAttribute('data-shown', '50');
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'abo 12' } });
+    expect(screen.getByTestId('subs.all.count')).toHaveTextContent(/^45 von 1\.234 Einträgen$/);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nichts' } });
+    expect(screen.getByTestId('subs.all.none')).toHaveTextContent('Kein Eintrag passt zu dieser Auswahl.');
+    view.update(page({ items: [SUBS[0]!], testId: 'subs.all' }));
+    expect(screen.getByTestId('subs.all.count')).toHaveTextContent(/^1 Eintrag$/);
+  });
+
+  it('says "1 entry" in English', () => {
+    mount(page({ items: [SUBS[0]!] }));
+    expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^1 entry$/);
+  });
+
+  describe('with a body of its own', () => {
+    const CHOICES = [
+      { id: 'name', label: 'Name' },
+      { id: 'used', label: 'Most used' },
+    ];
+    const body = (view: ListView) => (
+      <p data-testid="page.body" data-query={view.query} data-sort={String(view.sort)} data-state={view.values.state}>
+        Levels
+      </p>
+    );
+    const own = (props: Partial<FullListBodyProps> = {}) => (
+      <FullListPage
+        title="All subscriptions"
+        back={{ to: '/subscriptions', label: 'AI subscriptions' }}
+        body={body}
+        {...props}
+      />
+    );
+
+    it('keeps the way back, the heading and the marker of a full list, and renders the body of the caller', () => {
+      mount(own());
+      const main = screen.getByRole('main');
+      expect(main).toBe(screen.getByTestId('calm.list'));
+      expect(main).toHaveAttribute('data-calm-page', 'full-list');
+      expect(screen.getByTestId('calm.list.back')).toHaveAttribute('href', '/subscriptions');
+      expect(screen.getByRole('heading', { level: 1, name: 'All subscriptions' })).toBeInTheDocument();
+      expect(main).toContainElement(screen.getByTestId('page.body'));
+      // no rows of the shell, no count of them; no search, no order and no filter that were not asked for
+      expect(screen.queryByTestId('calm.list.rows')).toBeNull();
+      expect(screen.queryByTestId('calm.list.count')).toBeNull();
+      expect(screen.queryByTestId('calm.filter')).toBeNull();
+      expect(screen.queryByTestId('calm.list.sort')).toBeNull();
+      expect(screen.getByTestId('page.body')).toHaveAttribute('data-query', '');
+      expect(screen.getByTestId('page.body')).toHaveAttribute('data-sort', 'null');
+    });
+
+    it('gives the body the search, the order and the filters of the address, and writes them there', () => {
+      mount(
+        own({ search: true, searchLabel: 'Search subscriptions', sorts: CHOICES, filters: FILTERS }),
+        'en',
+        '/all?sort=used&state=paused#q=bern',
+      );
+      const shown = screen.getByTestId('page.body');
+      expect(shown).toHaveAttribute('data-query', 'bern');
+      expect(shown).toHaveAttribute('data-sort', 'used');
+      expect(shown).toHaveAttribute('data-state', 'paused');
+      const search = screen.getByRole('searchbox', { name: 'Search subscriptions' });
+      expect(search).toHaveValue('bern');
+      fireEvent.change(search, { target: { value: 'zen' } });
+      expect(address()).toBe('/all?sort=used&state=paused#q=zen');
+      expect(screen.getByTestId('page.body')).toHaveAttribute('data-query', 'zen');
+      // the first order is the default and leaves the address as it is
+      const sort = screen.getByLabelText('Sort by');
+      expect(sort).toBe(screen.getByTestId('calm.list.sort'));
+      fireEvent.change(sort, { target: { value: 'name' } });
+      expect(address()).toBe('/all?state=paused#q=zen');
+      expect(screen.getByTestId('page.body')).toHaveAttribute('data-sort', 'name');
+      fireEvent.click(screen.getByTestId('calm.filter.reset'));
+      expect(address()).toBe('/all');
+      expect(screen.getByTestId('page.body')).toHaveAttribute('data-query', '');
+      expect(screen.getByTestId('page.body')).toHaveAttribute('data-state', '');
+    });
+
+    it('takes an unknown order of a link as the first one and ignores a search it does not have', () => {
+      mount(own({ sorts: CHOICES, intro: <p data-testid="page.intro">Fable</p> }), 'en', '/all?sort=unknown#q=x');
+      expect(screen.getByTestId('page.body')).toHaveAttribute('data-sort', 'name');
+      expect(screen.getByTestId('page.body')).toHaveAttribute('data-query', '');
+      expect(screen.queryByRole('searchbox')).toBeNull();
+      // the introduction between the heading and the order, as on every sub-page
+      const main = screen.getByRole('main');
+      const order = [...main.children].map((node) => (node as HTMLElement).dataset.testid ?? node.tagName);
+      expect(order).toEqual(['HEADER', 'calm.list.intro', 'DIV', 'page.body']);
+    });
+  });
+
+  it('hands the window, the paging and the row options to the windowed list', () => {
+    const onLoadMore = vi.fn();
+    const same = vi.fn((a: Sub, b: Sub) => a.name === b.name);
+    const many = Array.from({ length: 10 }, (_, index) => ({ ...SUBS[0]!, id: `m${index}`, name: `Sub ${index}` }));
+    const props: Partial<FullListPageProps<Sub>> = {
+      items: many,
+      page: 2,
+      maxRows: 6,
+      hasMore: true,
+      loading: false,
+      onLoadMore,
+      same,
+      rowAttributes: (item) => ({ className: 'row-extra', 'data-sub': item.id }),
+    };
+    const view = mount(page(props));
+    const rows = screen.getByTestId('calm.list.rows');
+    expect(rows).toHaveAttribute('data-shown', '4');
+    expect(rows.firstElementChild).toHaveAttribute('data-sub', 'm0');
+    expect(rows.firstElementChild!.className).toContain('row-extra');
+    // an opened action menu of a row is not cut at the row's edge
+    expect(rows.firstElementChild!.className).toContain('[&:has([role=menu])]:[content-visibility:visible]');
+    fireEvent.click(screen.getByTestId('calm.list.rows.older'));
+    expect(rows).toHaveAttribute('data-shown', '6');
+    view.update(page({ ...props, items: many.map((item) => ({ ...item })) }));
+    expect(same).toHaveBeenCalled();
+    // the window reaches the loaded end only after further moves
+    fireEvent.click(screen.getByTestId('calm.list.rows.older'));
+    fireEvent.click(screen.getByTestId('calm.list.rows.older'));
+    fireEvent.click(screen.getByTestId('calm.list.rows.load-more'));
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    view.update(page({ ...props, loading: true }));
+    expect(screen.getByTestId('calm.list.rows.load-more')).toBeDisabled();
+  });
+});

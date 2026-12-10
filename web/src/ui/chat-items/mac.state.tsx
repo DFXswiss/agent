@@ -10,6 +10,7 @@ import type { ChatItem, ChatItemProps } from '../registries/chat-items';
 import { useI18n } from '../i18n';
 import { EventTime } from '../task-tabs/chat/EventTime';
 import { Invalid } from './workvm.run';
+import '../../core/i18n/lazy/mac';
 
 function State({ item }: ChatItemProps) {
   const { at, body } = item as TimelineItem;

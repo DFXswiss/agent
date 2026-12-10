@@ -37,6 +37,7 @@ import { parseTestRun, TEST_RUN_KIND } from './testrun';
 import { FINAL_STATES, type OperationRow } from '../store/slices/operations';
 import type { ScopeEvents } from '../store/slices/events';
 import type { StoreState } from '../store/store';
+import '../i18n/lazy/workvm';
 
 export const RUN_KIND = 'workvm.run';
 export const STATE_KIND = 'workvm.state';

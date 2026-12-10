@@ -2,8 +2,9 @@
 
 - `workgroup(wg)`: `{wg_id, org_id, is_default, epoch, devices, members, vm_per_task}` (the route adds the default
   placement, `agent_hub.placement.service.view`); `epoch` is the current epoch of
-  the workgroup key (`scope_epoch`), `devices` the active devices assigned to the workgroup (as the scheduler sees
-  them: active org members with `device.state = active`), newest enrolment first, with presence, capacity,
+  the workgroup key (`scope_epoch`), `devices` the active devices assigned to the workgroup (active org members with
+  `device.state = active`; the list also names central executors, which the scheduler and the placement choice pass
+  over), newest enrolment first, with presence, capacity,
   `capacity_low`, `assigned_via` (`org` for a device assigned to the whole organization, else `workgroup`; display
   data, clients decide key recipients from the verified log, ADR-075 section 5) and `vms` (the workgroup's live VMs
   on the device with their occupying sessions, their golden and the switch status `upgrade` the device reported with

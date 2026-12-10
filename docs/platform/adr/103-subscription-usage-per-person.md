@@ -3,7 +3,9 @@
 Status: Accepted (2026-11-26); §4 note 2026-12-04 (how much is left is the hub's summary, ADR-091 §3e);
 amended by ADR-703 (2026-12-03): §3 and §5 - a subscription of another owner the
 caller's sessions may use is shown apart and named by its ID, never by its owner; amended by ADR-754 (2026-12-07):
-the note of ADR-703 - "My subscriptions" names the owner of an organization share, this page keeps the ID
+the note of ADR-703 - "My subscriptions" names the owner of an organization share, this page keeps the ID;
+amended by ADR-796 (2026-12-08): §4 and §5 - the presentation of the page: a calm landing page with a full list and a
+page per subscription instead of one table per subscription, the ID behind a copy control; what is shown is unchanged
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -94,6 +96,15 @@ The provider measures the quota per subscription only; nobody measures it per pe
   ([ADR-642](642-every-view-in-one-place.md), rule [E-61](../KONZEPT.md#e-61)): the usage through DFX access per person
   is shown on the page "Credit and usage" of the organization (`/o/:org/billing`) only; the sub-page keeps the sentence
   what it is and the link there.
+  Amended by [ADR-796](796-calm-pages.md) (2026-12-08, presentation only; 06-web.md §4.0 describes it): the page no
+  longer shows one table per subscription with every session open. `/subscriptions/usage` opens with the figures the
+  hub's answer gives (its subscriptions, the ones it lists people for, the ones it lists none for – no
+  "full" count, a state the hub does not deliver: rule E-58) and the ten fullest subscriptions in use, one row each
+  (the measured use as a bar, the reset, the three people who used most); `/subscriptions/usage/all` is the full
+  list with search, order and filters; `/subscriptions/usage/:subscription` is one subscription with its measured
+  value and its age, its total and its people – tokens, share and estimated share per person, the tokens by kind and
+  the sessions behind a disclosure each. The period stands in the address of all three. Nothing of the answer is
+  left out.
 - Agent tool (E-04): `agent-platform subscriptions usage [--period five_hour|week|range] [--since] [--until]`, also
   reachable through the MCP server (`search`/`run`, KOR-63); own subscriptions carry the name and address as `list`
   shows them; `dfx_access` names `agent-platform billing --org`.
@@ -133,7 +144,10 @@ although `hub.subscription_usage` keeps every row per session.
   "Sessions" of the task page shows no second copy: the tab "Consumption" is the usage view of the task's sessions
   (06-web.md §12.3b, one presentation per piece of information). The web names a record, never shows its ID (E-19);
   amended by [ADR-703](703-subscriptions-my-tasks-may-use.md) §6: another owner's further record is "Shared
-  subscription" with its ID, never its owner.
+  subscription" with its ID, never its owner. Amended by [ADR-796](796-calm-pages.md) (2026-12-08): on the pages of
+  "Who used how much" the sessions of a person are a list on the page of the subscription, behind a disclosure – ten
+  at first, the rest by the list's own control, no longer "the latest ten" only –, and the ID of a shared
+  subscription and of a session is handed out by a copy control beside the name instead of being shown.
 - **Root cause of missing rows**: the runner took the record of a request from volatile state. The renewal drops the
   pool binding of every session that is not live any more (`model.operator.prune`: suspended, stopped, failed), while
   the journal can still hand over requests of that session; only `runner.operator_origin` was left, so those requests

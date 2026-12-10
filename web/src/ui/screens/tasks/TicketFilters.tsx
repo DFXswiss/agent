@@ -8,6 +8,7 @@ import { filterKey, NONE, type Order, type Overview, OVERVIEWS } from '../../../
 import { STATUSES, URGENCIES } from '../../../core/tasks/tickets';
 import { useI18n } from '../../i18n';
 import { usePeopleOf, useTopicsOf } from './tickets';
+import '../../../core/i18n/lazy/tickets';
 
 /** The chosen ticket filters ("" = any). */
 export interface TicketFilterValues {

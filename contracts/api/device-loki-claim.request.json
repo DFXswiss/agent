@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-loki-claim.request.json",
+  "title": "POST /v1/device/loki/claim request",
+  "description": "Body of POST /v1/device/loki/claim (03-api.md section 6.1, ADR-775 section 3, LOKI-02): the device claims a start or resume of its session on a model access outside the permitted one before it makes it, with the position of the device's outbox at that moment (the hub closes the claim with a transition of the session from a higher position), while the hub sends outside_claims in the desired state.",
+  "type": "object",
+  "properties": {
+    "session_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "position": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "session_id",
+    "position"
+  ],
+  "additionalProperties": false
+}

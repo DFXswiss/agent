@@ -27,7 +27,7 @@ import {
   testApiKey,
   usageScenario,
 } from '../fixtures/model.ts';
-import { navTo } from '../fixtures/nav.ts';
+import { openAllSubscriptions } from '../fixtures/nav.ts';
 import {
   expectAnswerInChat,
   home,
@@ -145,9 +145,9 @@ test('@E2E-16 @R-6.4 @R-6.5 @R-14.4 @R-P.5 @needs-vm counters, cost basis and co
     { window: 'five_hour', used_percent: 37.5 },
     { window: 'seven_day', used_percent: 12 },
   ]);
-  // the own subscription is a row of the overview "My subscriptions", its windows on the third level (ADR-642; the
-  // section "My own subscription" of the settings is gone)
-  await navTo(page, 'subscriptions');
+  // the own subscription is a row of the overview "My subscriptions"; its windows are on the third level of its full
+  // list (ADR-642, ADR-796; the section "My own subscription" of the settings is gone)
+  await openAllSubscriptions(page);
   const category = page.getByTestId('subscriptions.section');
   await category.getByTestId('subscriptions.section.toggle').click();
   const account = category.getByTestId('subscriptions.account');

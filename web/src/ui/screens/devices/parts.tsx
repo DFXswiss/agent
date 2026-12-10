@@ -1,13 +1,10 @@
-// Small parts of the device and platform-invitation screens: a copy button with its "Copied" state, the expiry
-// select (1 h – 30 d) and a device's display name.
-import { useId, useState } from 'react';
+// Small parts of the device and platform-invitation screens: the expiry select (1 h – 30 d) and a device's display
+// name. Their copy button with its "Copied" state is the shared `ui/calm/CopyButton`.
+import { useId } from 'react';
 import { EXPIRY_HOURS } from '../../../core/org/invites';
 import { useI18n } from '../../i18n';
-import { BUTTON } from '../members/ActionDialog';
 import { expiryLabel } from '../members/InviteSection';
 import '../../../core/i18n/lazy/names';
-
-const clipboardWrite = (text: string) => navigator.clipboard.writeText(text);
 
 /** A device's label, else the hardware name its runner proposed (`name-hint.ts`), else "Device without a name"
  *  (ADR-073). */
@@ -21,31 +18,6 @@ export function deviceName(
   },
 ) {
   return row.label ?? row.hint ?? row.hub?.name_hint ?? t('names.device.unknown');
-}
-
-/** Copies `text`; the label turns into `copiedLabel` once the clipboard took it. */
-export function CopyButton(props: {
-  readonly text: string;
-  readonly label: string;
-  readonly copiedLabel: string;
-  readonly testId: string;
-}) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      type="button"
-      className={BUTTON}
-      onClick={() =>
-        clipboardWrite(props.text).then(
-          () => setCopied(true),
-          () => setCopied(false),
-        )
-      }
-      data-testid={props.testId}
-    >
-      {copied ? props.copiedLabel : props.label}
-    </button>
-  );
 }
 
 /** The expiry choice of an invitation. */

@@ -41,6 +41,7 @@ import { sameTitle, useOwner, useTitle } from './hooks';
 import { StatusBadge, UrgencyBadge } from './tickets';
 import { StatusMark } from './StatusMark';
 import '../../../core/i18n/lazy/tasks';
+import '../../../core/i18n/lazy/tickets';
 
 const UNITS: readonly [Intl.RelativeTimeFormatUnit, number][] = [
   ['day', 86_400_000],

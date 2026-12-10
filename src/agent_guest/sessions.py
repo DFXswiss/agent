@@ -52,7 +52,8 @@ SIGKILL: ``TimeoutStopSec=10s``), close the tmux session, ``stopping`` then ``st
 file of an ended session are removed by the cleanup job (``cleanup``, every minute, ADR-539) once the host holds its
 final state (an export after its end, ``saved``; a subagent at once, it has none): ``SAVED_GRACE_SECONDS`` (1 h) after
 that, under disk pressure (``DISK_PRESSURE_FREE_FRACTION``) already ``PRESSURE_SETTLE_SECONDS`` after it, oldest
-first; ``RETENTION_SECONDS`` (7 days) after its end in any case. ``stop(..., final=
+first; ``RETENTION_SECONDS`` (7 days) after its end in any case. ``purge`` (control action ``purge``, ADR-776)
+removes the same at once when the runner wipes the session's closed task. ``stop(..., final=
 "suspended")`` is the building block of GST-06's suspend; the session keeps its state (``idle``) until the stop ended,
 so the suspend is recorded in the session's root-only meta file (``"suspending": true``) until then, and a restarted
 control process finishes it as ``suspended`` (``reattach``; KOR-09, AUD-02 NA-03).
@@ -1385,6 +1386,49 @@ class SessionManager:
             with contextlib.suppress(OSError):
                 self._write_meta(session_id, {**meta, "stopped_at": now})
             return meta, now
+
+    def purge(self, session_id: str, task_id: str | None = None) -> str | None:
+        """Remove what is left of the ended session at once (ADR-776: the runner wipes its closed task), whether or not
+        the host holds its final state - the host closed the task and keeps what it holds: its directories, harness,
+        meta and deferred files and user (``_remove``), then its rows in the journal database (``journal``,
+        ``pending``, ``prompt_registry``, ``ping``, ``session``) and the draft pull-request state of its task
+        (``guest_meta`` ``draft_pr:<task>``: ``task_id``, else the task of its meta file). ``StateError
+        state_conflict`` for a session that has not ended, ``not_found`` for an unknown one (also once purged). None
+        when everything went, else why the runner must ask again: ``journal_unacked`` while the runner has not
+        acknowledged a journal record of the session (nothing is removed: the records still have to reach the host),
+        ``user_left`` when its user could not be removed. A context staged for the session (``contexts.stage``,
+        outside its directory) goes in the unknown and the purged case: the runner counts ``not_found`` as purged.
+        The journal's freed pages are zeroed (``secure_delete``) and its WAL is emptied after the deletion
+        (``Journal.truncate``), so nothing of the session is left in the database files."""
+        session = self.context.state.session(session_id)
+        if session is None:
+            self._discard_staged(session_id)
+            raise StateError("not_found")
+        if session.state not in FINAL_STATES:
+            raise StateError("state_conflict")
+        journal = self.context.journal
+        with journal.transaction() as db:
+            unacked = db.execute(
+                "SELECT 1 FROM journal WHERE session_id = ? AND acked_at IS NULL LIMIT 1", (session_id,)
+            ).fetchone()
+        if unacked is not None:
+            return "journal_unacked"
+        task_id = task_id or self.task_id(session_id)  # before `_remove` takes the meta file
+        if not self._remove(session):
+            return "user_left"
+        with journal.transaction() as db:
+            for table in ("journal", "pending", "prompt_registry", "ping"):
+                db.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
+            if task_id is not None:
+                db.execute("DELETE FROM guest_meta WHERE key = ?", (f"draft_pr:{task_id}",))
+            self.context.state.forget_session(session_id, db)
+        journal.truncate()
+        self._discard_staged(session_id)
+        return None
+
+    def _discard_staged(self, session_id: str) -> None:
+        """Remove the context staged for ``session_id`` (also an unreadable one; the ID is a checked UUID)."""
+        shutil.rmtree(f"{contexts.stage_root(self.paths.sessions_root)}/{session_id}", ignore_errors=True)
 
     def _remove(self, session: Session) -> bool:
         """Remove what is left of the ended ``session``; False when its user could not be removed (retried by the next

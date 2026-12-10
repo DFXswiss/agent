@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-01)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the session's guest reads the declaration and hands the runner the declared size with its reason; the runner no longer reads the script or the command (§4a). Until then this decision holds as written.
-Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-70): the limits and defaults of the size (`WORKVM_MAX_SIZE`, the size without a declaration) come from the hub; the reader of the declaration applies the rule the hub sends and has none of its own.
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-71): the limits and defaults of the size (`WORKVM_MAX_SIZE`, the size without a declaration) come from the hub; the reader of the declaration applies the rule the hub sends and has none of its own.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
