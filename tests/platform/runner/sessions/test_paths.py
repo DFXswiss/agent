@@ -21,7 +21,7 @@ from agent_runner.vm.lifecycle import UNHEALTHY_LIMIT, VmManager
 from agent_runner.vm.records import VmRow
 
 from ..reconcile.rig import Rig, standard_world
-from .kit import FakeGuest, desired, kit
+from .kit import FakeGuest, deciding, desired, kit, wire
 
 
 class Composite:
@@ -194,6 +194,8 @@ def test_a_resume_whose_stopped_vm_lost_its_instance_continues_on_a_fresh_vm(rig
         row = await vm_records.get(env.pool, old)
         assert row is not None
         harness.fake.instances.pop(row.lima_name)  # moved aside while the VM was stopped
+        # the hub lists the suspended session with its access order: the resume provisions that order
+        found.session_env.desired = deciding({"sessions": [wire(desired(1, state="suspended"))]})
         outcome = await Resumer(found.session_env).resume(await found.stored(sid))
         assert outcome == "resumed"
         moved = await found.stored(sid)

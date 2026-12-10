@@ -280,6 +280,30 @@ class Estate:
                 (self.session, now, now, device.id, self.session, now, now, device.id),
             ),
             (
+                # the model access the hub decided for the session, and its decision (ADR-818)
+                "INSERT INTO hub.session_access (session_id, seq, kind, source, key, wait, cause, applied, decided_at)"
+                " VALUES (%s, 1, 'subscription', 'file', 'operator:max-01', NULL, '{\"trigger\": \"start\"}', false,"
+                " %s)",
+                (self.session, now),
+            ),
+            (
+                "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source,"
+                " chosen, wait, reason, candidates, applied, decided_at) VALUES (%s, %s, 1, %s, %s, 'start',"
+                " 'subscription', 'file', 'operator:max-01', NULL, NULL, '[]', false, %s)",
+                (new_id(), self.session, org, device.id, now),
+            ),
+            (
+                # what the session's gateway observed of that access, and the limit the hub made of it (ADR-818)
+                "INSERT INTO hub.access_observation (id, session_id, seq, org_id, device_id, access_key, status,"
+                " effect, at, received_at) VALUES (%s, %s, 1, %s, %s, 'operator:max-01', '429', 'deferred', %s, %s)",
+                (new_id(), self.session, org, device.id, now, now),
+            ),
+            (
+                "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id,"
+                " created_at) VALUES (%s, 'operator:max-01', 'deferred', %s, %s, %s, %s, %s, %s)",
+                (new_id(), now, now + timedelta(minutes=5), org, self.session, device.id, now),
+            ),
+            (
                 "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib,"
                 " created_at, state_at) VALUES ('vm-0000000a', %s, %s, 'running', 'g1', 2, 4096, 20, %s, %s),"
                 " ('vm-0000000b', %s, NULL, 'pool', 'g1', 2, 4096, 20, %s, %s)",

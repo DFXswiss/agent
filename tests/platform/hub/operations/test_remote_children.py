@@ -229,11 +229,11 @@ def test_a_child_on_another_device_runs_on_its_parents_model_unless_its_task_has
 def test_a_child_on_another_device_takes_its_parents_binding_unless_its_task_has_a_model(
     ops: Ops, moving: None
 ) -> None:
-    """ADR-791 section 2, as a local child (`agent_runner.subagents.controller.inherited`): the child's device lists a
-    child placed there without a binding of its own with its parent's binding - the parent's own, else that of the
-    session the parent continues -, not with a model of its task (a model a person chose) and not on its parent's
-    device (its device binds it itself). The hub never sees the `model_id` of the request: the child's device drops the
-    listed binding for a child that named one (`tests/platform/runner/subagents/test_remote.py`)."""
+    """ADR-791 section 2, as the hub binds a local child (`agent_hub.models.access.BOUND_FAMILY`): the child's device
+    lists a child placed there without a binding of its own with its parent's binding - the parent's own, else that of
+    the session the parent continues -, not with a model of its task or of its request (a model a person chose,
+    `requested_model`, ADR-818 section 5) and not on its parent's device. The child's device also drops a listed
+    binding for a child whose request named a model (`tests/platform/runner/subagents/test_remote.py`)."""
     task, parent, _operation, child = _remote_child(ops)
     _other_task, earlier = ops.session()
 
@@ -255,6 +255,9 @@ def test_a_child_on_another_device_takes_its_parents_binding_unless_its_task_has
     ops.desk.execute("UPDATE hub.task SET model_id = 'claude-opus-5-5' WHERE id = %s", task)
     assert binding() is None  # the task's model: the child binds itself to its family
     ops.desk.execute("UPDATE hub.task SET model_id = NULL WHERE id = %s", task)
+    ops.desk.execute("UPDATE hub.session SET requested_model = 'claude-opus-5-5' WHERE id = %s", child)
+    assert binding() is None  # the model its request named: the hub decides and binds it for that model
+    ops.desk.execute("UPDATE hub.session SET requested_model = NULL WHERE id = %s", child)
     # on its parent's device the child is listed with its own binding only
     ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, child)
     assert binding(ops.device) is None

@@ -1,0 +1,372 @@
+"""The access order of a session as the hub sends it (KONZEPT E-73, ADR-818 sections 5 to 7; 03-api.md section 6.1
+`sessions[].access`, `contracts/common.json#/$defs/access_order`).
+
+The hub decides which model access a session runs on; this device carries the order out and chooses nothing
+(`model.ordered`). This module holds what every part of the runner needs of an order and nothing of its execution:
+
+- `Order`: one parsed order - its `seq`, the `kind` (None: the session gets no access, `reason` says why), the
+  `source` with the record (`subscription_id`) or token file (`file`) it names, the wait (`until`, `choice`) and the
+  cause: the reason and - for a session that ran on an access before - what it ran on, why it leaves it and until
+  when that is used up (`former`, `why`, `former_until` of `cause.former`; ADR-818 section 6: the fields the
+  continuation sentence of `model.fallback` is rendered from, and nothing else). `label` is the access label of
+  `model.access` (`subscription`, `api_key`, `operator`, `platform`), `entry` the name of the pool entry of a
+  subscription of the organization (`sub-<record ID>` or the file's name).
+- `parse(value)`: the order of a verified hub answer; the hub is untrusted, so every field the runner uses is checked
+  and anything else raises `ValueError` (a malformed session entry fails the reconcile step, a malformed registration
+  answer is retried). Fields the runner does not use are read past: a later hub may add some.
+- `obeys(desired)`: the hub decides the model access (`subscriptions.api >= 6`). Towards such a hub the runner starts,
+  resumes and renews a session only on what its order names, and a session without an order gets no access
+  (`MISSING`). Towards an older hub, and for a session whose entry carries no order, it starts and resumes no session
+  on a model access at all - it has no resolution of its own any more (ADR-818 section 7; section 14, step 5) - and
+  a session that already runs keeps what its gateway holds.
+- `remember` / `remembered`: the order of a child session from the registration answer of its `subagent.request`
+  (`child_access`): the child starts before the next device state lists it. Kept in memory per daemon, and only as
+  long as it is the child's order: once the device state lists the child, its entry there counts and the remembered
+  one is dropped (`forget`), and so is the one of a child whose operation ended without a live session (`drop`).
+  Neither is left behind to be opened: `records` names the record of every remembered order. With the order the
+  answer names the model the hub decided it for and whether that is a required model (`child_model`: `ChildModel`,
+  `parse_model`, `remembered_model`, `model_pref`) - the request's, else the task's, else the owner's default -, kept
+  and dropped with the order: the child starts on that model, as a required one where the hub says so.
+- `Memory.refusals`: the orders of a start or resume the runner's own check refused (`Refusal`: the refused `seq`,
+  how many so far, when), so the next try takes the hub's next order without anything waiting for it
+  (`model.ordered.attempt`).
+- `records(context, desired)`: the further subscriptions the orders name - with the records live sessions are bound
+  to the only shared records the pool opens (`model.operator.refresh_shared`, ADR-090 section 3 as amended).
+- `refused(env, conn, ...)` and `observed(env, conn, ...)`: the outbox items `access_refused` (once per order of a
+  session; marked as reported only once the item is stored, `unreported` for a transaction that did not commit) and
+  `access_observation`, only towards a hub that decides.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+API = 6
+"""`subscriptions.api` of a hub that decides the model access of every session (ADR-818 section 5)."""
+FEATURE = "model.access_order"
+MISSING = "access_order_missing"
+"""The session failure reason of a session the hub sent no order for (ADR-818 section 7)."""
+KINDS = ("subscription", "api_key", "platform")
+OWN, SHARED, FILE = "own", "shared", "file"
+OPERATOR = "operator"
+LABELS = frozenset({"subscription", "api_key", OPERATOR, "platform"})
+"""The access labels `cause.former.access` names (`contracts/common.json#/$defs/access_former`)."""
+EXHAUSTED, REMOVED = "exhausted", "removed"
+WHYS = frozenset({EXHAUSTED, REMOVED, "unusable", "released", "model"})
+"""Why a session leaves the access it ran on (`cause.former.why`): used up until a time, the owner's record removed,
+not usable, free again, or not covering the session's model."""
+SHARED_PREFIX = "sub-"
+NOT_RELEASED, SEALED_USE, RECORD_INVALID = "not_released", "sealed_use", "record_invalid"
+TOKEN_EXPIRED, UNREADABLE, ABSENT = "token_expired", "unreadable", "missing"
+ORDER_INVALID, MODEL_NOT_SERVED, LOGS_READ = "order_invalid", "model_not_served", "logs_read"
+"""The reasons of `access_refused` (`contracts/outbox/objects.json#/$defs/body_access_refused`); `logs_read`: an order
+of DFX access for a task that has read production logs (ADR-775 section 3, `model.ordered.outside`)."""
+STATUSES = frozenset({401, 403, 429, 402})
+MODEL_NOT_IN_PLAN = "model_not_in_plan"
+ATTRIBUTE = "model_orders"
+MAX_CHILDREN = 512
+"""Orders of children kept from registration answers; the oldest goes first (a child whose start never came)."""
+_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_FILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_REASON_RE = re.compile(r"^[a-z][a-z_]{0,63}$")
+_TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$")
+_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")
+
+
+@dataclass(frozen=True)
+class Order:
+    """One access order (module docstring)."""
+
+    seq: int
+    kind: str | None
+    source: str | None = None
+    subscription_id: str | None = None
+    file: str | None = None
+    until: float | None = None
+    """The end of the wait (wall time), None when the session does not wait."""
+    choice: bool = False
+    reason: str | None = None
+    former: str | None = None
+    """The access label the session ran on before this order (`cause.former.access`), None for a first order."""
+    why: str | None = None
+    """Why the session leaves it (`cause.former.why`, `WHYS`)."""
+    former_until: float | None = None
+    """Until when the former access is used up (wall time; only with `why` `exhausted`)."""
+
+    @property
+    def label(self) -> str | None:
+        """The access label of the order: `operator` for a subscription of the organization, else its kind."""
+        return OPERATOR if self.source in (SHARED, FILE) else self.kind
+
+    @property
+    def entry(self) -> str | None:
+        """The pool entry the order names, None for any other access."""
+        if self.source == SHARED:
+            return f"{SHARED_PREFIX}{self.subscription_id}"
+        return self.file if self.source == FILE else None
+
+
+def _time(value: str) -> float:
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+
+
+def _wait(value: object) -> tuple[float | None, bool]:
+    if value is None:
+        return None, False
+    until = value.get("until") if isinstance(value, Mapping) else None
+    choice = value.get("dfx_choice") if isinstance(value, Mapping) else None
+    if not isinstance(until, str) or not _TIME_RE.fullmatch(until) or not isinstance(choice, bool):
+        raise ValueError("access")
+    return _time(until), choice
+
+
+def _former(value: object) -> tuple[str | None, str | None, float | None]:
+    """`(access, why, until)` of `cause.former`: what the session ran on before the order (None without one)."""
+    if value is None:
+        return None, None, None
+    found = value if isinstance(value, Mapping) else {}
+    label, why, until = found.get("access"), found.get("why"), found.get("until", "")
+    timed = until is None or (isinstance(until, str) and _TIME_RE.fullmatch(until) is not None)
+    if label not in LABELS or why not in WHYS or not timed or (until is not None and why != EXHAUSTED):
+        raise ValueError("access")
+    return label, why, None if until is None else _time(until)
+
+
+def _named(source: object, data: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    """`(subscription_id, file)` of a subscription order by its source."""
+    record, name = data.get("subscription_id"), data.get("file")
+    if source == OWN:
+        return None, None
+    if source == SHARED and isinstance(record, str) and _UUID_RE.fullmatch(record):
+        return record, None
+    if source == FILE and isinstance(name, str) and _FILE_RE.fullmatch(name) and not name.startswith(SHARED_PREFIX):
+        return None, name
+    raise ValueError("access")
+
+
+def parse(value: object) -> Order:
+    """The order of a hub answer (module docstring); `ValueError` for anything the contract does not allow in the
+    fields the runner uses."""
+    if not isinstance(value, Mapping):
+        raise ValueError("access")
+    seq, kind, source, cause = value.get("seq"), value.get("kind"), value.get("source"), value.get("cause")
+    reason = cause.get("reason") if isinstance(cause, Mapping) else ""  # no cause: no order of the contract
+    if isinstance(seq, bool) or not isinstance(seq, int) or seq < 1 or (kind is not None and kind not in KINDS):
+        raise ValueError("access")
+    if reason is not None and (not isinstance(reason, str) or not _REASON_RE.fullmatch(reason)):
+        raise ValueError("access")
+    until, choice = _wait(value.get("wait"))
+    former = _former(cause.get("former") if isinstance(cause, Mapping) else None)
+    record = name = None
+    if kind == "subscription":
+        record, name = _named(source, value)
+    elif (kind, source) not in (("api_key", OWN), ("platform", None), (None, None)):
+        raise ValueError("access")
+    return Order(seq, kind, source, record, name, until, choice, reason, *former)
+
+
+def obeys(desired: Mapping[str, Any] | None) -> bool:
+    """The hub of this desired state decides the model access of every session (module docstring)."""
+    found = None if desired is None else desired.get("subscriptions")
+    version = found.get("api") if isinstance(found, Mapping) else None
+    return isinstance(version, int) and not isinstance(version, bool) and version >= API
+
+
+@dataclass(frozen=True)
+class ChildModel:
+    """The model the hub decided the access of a child session for (`child_model` of the registration answer of its
+    `subagent.request`, next to `child_access`): `model_id` - the model the request named, else the task's, else the
+    owner's default; None when none of them names one - and whether it is a required model (the request's and the
+    task's are, ADR-641 section 2)."""
+
+    model_id: str | None
+    required: bool
+
+
+def parse_model(value: object) -> ChildModel:
+    """`child_model` of a registration answer; `ValueError` for anything the contract does not allow."""
+    found = value if isinstance(value, Mapping) else {}
+    model, required = found.get("model_id", ""), found.get("required")
+    if not isinstance(required, bool) or not (model is None or isinstance(model, str)):
+        raise ValueError("model")
+    if model is not None and not _MODEL_RE.fullmatch(model):
+        raise ValueError("model")
+    return ChildModel(model, required)
+
+
+def model_pref(decided: ChildModel | None, fallback: str | None) -> tuple[str | None, bool]:
+    """`(model_id_pref, model_required)` of a child the device state does not list (yet): the model the hub decided
+    its access for and whether it is required (`decided`), so the child runs the task's model as a required model
+    also when its request named none (ADR-641 section 2); without a decided model `fallback` as a preference."""
+    if decided is None or decided.model_id is None:
+        return fallback, False
+    return decided.model_id, decided.required
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """The last order of a start or resume the runner's own check refused: its `seq`, the refused orders of that
+    start or resume so far (`tries`) and the time of the refusal (the daemon's clock)."""
+
+    seq: int
+    tries: int
+    at: float
+
+
+@dataclass
+class Memory:
+    """Per daemon: the orders of child sessions from their registration answers and the models those orders were
+    decided for (`models`, kept and dropped with them), the refusals already reported (session ID -> `seq`), the
+    `seq` of the order each session's gateway was last provisioned under and the refused orders of the starts and
+    resumes that take the hub's next one (`Refusal`)."""
+
+    children: dict[str, Order | None] = field(default_factory=dict)
+    models: dict[str, ChildModel] = field(default_factory=dict)
+    reported: dict[str, int] = field(default_factory=dict)
+    held: dict[str, int] = field(default_factory=dict)
+    refusals: dict[str, Refusal] = field(default_factory=dict)
+
+
+def memory(context: Any) -> Memory:
+    found = getattr(context, ATTRIBUTE, None)
+    if isinstance(found, Memory):
+        return found
+    created = Memory()
+    setattr(context, ATTRIBUTE, created)
+    return created
+
+
+def remember(context: Any, session_id: str, order: Order | None, model: ChildModel | None = None) -> None:
+    """Keep the order the registration answer named for a child (None: the hub made no decision) and the model it
+    was decided for (`model`, None: the answer named none)."""
+    if context is None:
+        return
+    found = memory(context)
+    children, models = found.children, found.models
+    children.pop(session_id, None)
+    children[session_id] = order
+    models.pop(session_id, None)
+    if model is not None:
+        models[session_id] = model
+    while len(children) > MAX_CHILDREN:
+        models.pop(next(iter(children)), None)
+        del children[next(iter(children))]
+
+
+def remembered(context: Any, session_id: str) -> Order | None:
+    """The order a registration answer named for the child, None without one."""
+    return None if context is None else memory(context).children.get(session_id)
+
+
+def remembered_model(context: Any, session_id: str) -> ChildModel | None:
+    """The model a registration answer named for the child (`ChildModel`), None without one."""
+    return None if context is None else memory(context).models.get(session_id)
+
+
+def drop(context: Any, session_id: str) -> None:
+    """Drop the order a registration answer named for a child, and its model: its operation ended and no session of
+    it lives (`operations.pipeline`), so no start will take it."""
+    if context is not None:
+        memory(context).children.pop(session_id, None)
+        memory(context).models.pop(session_id, None)
+
+
+def _entries(desired: Mapping[str, Any] | None) -> set[str]:
+    """The sessions the device state lists, with an order or without one."""
+    entries = None if desired is None else desired.get("sessions")
+    found = entries if isinstance(entries, list) else []
+    named = [item.get("session_id") for item in found if isinstance(item, Mapping)]
+    return {session for session in named if isinstance(session, str)}
+
+
+def forget(context: Any, keep: set[str], desired: Mapping[str, Any] | None = None) -> None:
+    """Drop what is kept for sessions that are no longer live, and the order of a child that is no longer the
+    child's order: the one of a child the device state `desired` lists - its entry there counts from then on -, and
+    the one of a child whose gateway was provisioned under an order (`held`) and that ended. Between its registration
+    answer and its start no session row exists yet, so "not live" alone does not mean "ended" there: the order of a
+    child whose operation ended without a session is dropped by the operation (`drop`), and `MAX_CHILDREN` bounds
+    whatever else a start that never comes leaves behind."""
+    found = memory(context)
+    listed_now = _entries(desired)
+    ended = {session for session in found.children if session in found.held and session not in keep}
+    for stale in [session for session in found.children if session in listed_now or session in ended]:
+        del found.children[stale]
+        found.models.pop(stale, None)
+    for kept in (found.reported, found.held, found.refusals):
+        for stale in [session for session in kept if session not in keep]:
+            del kept[stale]
+
+
+def listed(desired: Mapping[str, Any] | None) -> dict[str, Order]:
+    """Session ID -> the order of each session entry of the desired state that carries a well-formed one."""
+    found: dict[str, Order] = {}
+    entries = None if desired is None else desired.get("sessions")
+    for item in entries if isinstance(entries, list) else []:
+        session = item.get("session_id") if isinstance(item, Mapping) else None
+        if isinstance(session, str) and item.get("access") is not None:
+            try:
+                found[session] = parse(item["access"])
+            except ValueError:
+                continue
+    return found
+
+
+def records(context: Any, desired: Mapping[str, Any] | None) -> frozenset[str]:
+    """The record IDs of the further subscriptions an order of this device names (module docstring)."""
+    orders = [*listed(desired).values(), *(order for order in memory(context).children.values() if order is not None)]
+    return frozenset(order.subscription_id for order in orders if order.subscription_id is not None)
+
+
+async def refused(env: Any, conn: Any, session_id: str, seq: int, reason: str) -> bool:
+    """The outbox item `access_refused` for the order `seq` of a session, once per order; False when it was reported
+    already or the hub does not decide. The order counts as reported only once the item is stored: an enqueue that
+    fails leaves it unreported, so the next check of the same order reports it - the hub decides again only on that
+    item. The caller whose transaction does not commit takes the mark back (`unreported`)."""
+    if env.context is None or not obeys(env.desired):
+        return False
+    found = memory(env.context)
+    if found.reported.get(session_id) == seq:
+        return False
+    await env.outbox.enqueue(conn, "access_refused", {"session_id": session_id, "seq": seq, "reason": reason})
+    found.reported[session_id] = seq
+    return True
+
+
+def unreported(context: Any, session_id: str, seq: int) -> None:
+    """Take back that the order `seq` of a session was reported (`refused`): the transaction its item was enqueued
+    in did not commit, so the hub will never get it. A newer order's mark is left alone."""
+    found = memory(context)
+    if found.reported.get(session_id) == seq:
+        del found.reported[session_id]
+
+
+def observation(session_id: str, seq: int, record: Mapping[str, Any], at: str) -> dict[str, Any] | None:
+    """The body of `access_observation` for one answer of the provider (`status`, `refusal` and `model` of the
+    gateway's usage record), None for an answer that is no fact about the access."""
+    status, refusal, model = record.get("status"), record.get("refusal"), record.get("model")
+    body: dict[str, Any] = {"session_id": session_id, "seq": seq, "at": at}
+    if refusal == MODEL_NOT_IN_PLAN:
+        if not isinstance(model, str) or not _MODEL_RE.fullmatch(model):
+            return None
+        return {**body, "status": MODEL_NOT_IN_PLAN, "model": model}
+    if isinstance(status, bool) or not isinstance(status, int) or status not in STATUSES:
+        return None
+    return {**body, "status": str(status)}
+
+
+async def observed(env: Any, conn: Any, session_id: str, record: Mapping[str, Any], at: str) -> bool:
+    """The outbox item `access_observation` for a usage record of a session's gateway: what the provider answered on
+    the access of the order the gateway holds. The runner marks nothing and moves nothing (ADR-818 section 6). False
+    when the record is no such fact, the hub does not decide or the gateway holds no order."""
+    seq = None if env.context is None else memory(env.context).held.get(session_id)
+    if not obeys(env.desired) or seq is None:
+        return False
+    body = observation(session_id, seq, record, at if _TIME_RE.fullmatch(at) else env.at())
+    if body is None:
+        return False
+    await env.outbox.enqueue(conn, "access_observation", body)
+    return True

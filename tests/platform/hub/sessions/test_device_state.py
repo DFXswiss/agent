@@ -57,6 +57,13 @@ def test_a_new_session_with_its_first_prompt(world: World, fleet: Fleet) -> None
             "task_github_identity": None,
             "fallback": {"own_to_dfx": False, "operator_to_platform": True},
             "model_consent": False,
+            # the access order the hub made when it placed the session (ADR-818 section 5): the owner has no access
+            "access": {
+                "seq": 1,
+                "kind": None,
+                "wait": None,
+                "cause": {"trigger": "start", "reason": "model_access_unavailable"},
+            },
         }
     ]
     first = prompt_ids(desk, task)

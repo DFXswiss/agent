@@ -18,14 +18,20 @@
    emergency path; it no longer fails `vm_start_failed`. The session's `vm_id` changes only once the guest accepted that
    `POST /v1/sessions` (KOR-33 review no. 4): a retry after a failed create therefore sees the move again and restores
    again instead of sending `--resume` to a VM that never had the transcript;
-3. guest health assigned to the workgroup, model access and credential as for a start (the owner's preference from
-   the desired state - for a session not listed yet that of an entry of the same task and owner, HOT-31 -, else the
-   session's recorded access; the fallback settings and the consent likewise, `model.policy.settings`; the task's
-   model as a required model when the entry carries one, `model.policy.task_model`, ADR-641 section 2 - so a resume
-   runs a changed task model with `--model`; a child that asked for a model at its start keeps it as a required model,
-   `Desired.model_required`); the transcript it keeps never moves to an access outside Anthropic once its task has
-   read production logs (`model.access.Walk.logs`, ADR-775 section 3): without an Anthropic access the resume fails
-   `model_quota_exhausted`;
+3. guest health assigned to the workgroup, model access and credential as for a start: exactly what the session's
+   access order names (`model.ordered.attempt`, ADR-818 section 5; the order of its entry in the desired state, for a
+   child not listed yet the one its registration answer named) - a session without an order is not resumed on a
+   model access (`access_order_missing`). An order the runner's own check refused is reported, and the resume
+   answers `retry` (`resume_deferred ... reason=order_pending`, not counted as an attempt) before anything went to
+   the guest: it never waits for the hub's next order - a resume runs inside reconcile steps, and only the next
+   device state brings that order -, the next resume takes it, and `model.ordered` fails the session when none
+   came in time. A session that was `suspended` goes back to `suspended` with that answer, so every caller that
+   resumes suspended sessions tries it again. The model is the entry's (the task's model as a required model when the
+   entry marks it, ADR-641 section 2 - so a resume runs a changed task model with `--model`), for a session the hub
+   does not list its recorded model; a child that asked for a model at its start keeps it as a required model
+   (`Desired.model_required`); the transcript it keeps never moves to an access outside Anthropic once its task has
+   read production logs (ADR-775 section 3): the hub orders none, and the runner's check refuses an order of DFX
+   access for such a task (`model.ordered`, `logs_read`);
 4. `POST /v1/sessions` with the same session ID and `resume_claude_session_id` (the guest keeps user, directories and
    transcript and starts `claude --resume <id>`) - on another VM with what the amenders set instead (`restore`) -,
    then `PUT .../credential`, which starts the agent. On its own VM the amenders marked `on_resume` still amend the
@@ -73,14 +79,14 @@ from psycopg_pool import PoolTimeout
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
-from agent_runner.model import access, policy
+from agent_runner.model import access, orders
 from agent_runner.prompts import queue
 from agent_runner.sessions import failure, harness, records
 from agent_runner.sessions.desired import Desired, desired_sessions, vm_choice
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.records import LocalSession
-from agent_runner.sessions.start import Starter, StartFailed
+from agent_runner.sessions.start import OrderPending, Starter, StartFailed
 from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import instructions
 from agent_runner.vm import records as vm_records
@@ -127,20 +133,18 @@ def listed(env: SessionEnv, session_id: str) -> Mapping[str, Any] | None:
 
 
 def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
-    """The session as the start needs it: the hub's entry (owner preferences) when it is listed and well-formed,
-    else the local row with the owner's preference of an entry of the same task and owner (`model.policy.preference`,
-    a subagent the hub does not list yet: its parent's; HOT-31), without one the recorded access as preference. Such a
-    session takes the task's model of that entry as a required model when it carries one (`model.policy.task_model`,
-    ADR-641 section 2), else its recorded model as a preference."""
+    """The session as the start needs it: the hub's entry when it is listed and well-formed, else the local row as
+    it is - its recorded access as the preference and its recorded model, with the order its registration answer
+    named and the model that order was decided for, required where the hub said so (a subagent the hub does not list
+    yet: `orders.remembered`, `orders.model_pref`). No entry of another session stands in for it (ADR-818 section
+    10): the access of such a session is what its order says, and a session without one gets none."""
     entry = listed(env, session.id)
     if entry is not None:
         with contextlib.suppress(ValueError):
             for found in desired_sessions({"sessions": [entry]}):
                 if (found.task_id, found.org_id, found.wg_id) == (session.task_id, session.org_id, session.wg_id):
                     return found
-    owner = session.owner_id or ""
-    preference = policy.preference(env.desired, task_id=session.task_id, owner_id=owner, parent_id=session.parent_id)
-    task = policy.task_model(env.desired, task_id=session.task_id, owner_id=owner, parent_id=session.parent_id)
+    model, required = orders.model_pref(orders.remembered_model(env.context, session.id), session.model_id)
     return Desired(
         session_id=session.id,
         task_id=session.task_id,
@@ -149,20 +153,21 @@ def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
         state=session.state,
         parent_session_id=session.parent_id,
         depth=session.depth,
-        owner_id=owner,
-        model_access_pref=preference or session.model_access or "auto",
-        model_id_pref=task or session.model_id,
-        model_required=task is not None,
+        owner_id=session.owner_id or "",
+        model_access_pref=session.model_access or "auto",
+        model_id_pref=model,
+        model_required=required,
+        # a child the hub does not list yet: the order its registration answer named (ADR-818 section 5)
+        access=orders.remembered(env.context, session.id),
     )
 
 
 def requested(desired: Desired, model: str) -> Desired:
     """The child with the model its `subagent.request` named as a required model (HOT-31). The binding the hub lists
-    is dropped, also one to that very model: for a child whose parent runs on another device it is its parent's
-    (ADR-791 section 2, `agent_hub.sessions.device_state`: the hub never sees that `model_id`), and a local child with
-    a model of its own takes none (`subagents.controller.inherited`), so the owner's crossing rule and own access are
-    evaluated for it as for a local child. The child binds itself to its requested model's family at its first
-    resolution; its own binding stored on this device (`runner.session`) still comes first (`model.access.binding`)."""
+    is dropped, also one to that very model: a child with a model of its own never takes its parent's binding (ADR-791
+    section 2; the hub decides its access for that model and binds it to that model's family with its first order,
+    `agent_hub.models.access.BOUND_FAMILY`, ADR-818 section 11). Its own binding stored on this device
+    (`runner.session`) still comes first (`model.access.binding`)."""
     return replace(desired, bound_family=None, bound_model_id=None, model_id_pref=model, model_required=True)
 
 
@@ -226,13 +231,18 @@ class Resumer:
         or hand-over whose request may have reached the guest), also when this attempt's request never went out."""
         outcome = await self.resume(session, amend, TERMINAL_WAKE)
         if outcome == RETRY and session.state == "suspended" and session.id in self.unsent:
-            async with self.env.transaction() as conn:
-                current = await records.get(conn, session.id)
-                if current is not None and current.state == "resuming":
-                    fields = {"resume_reason": None}
-                    at = self.env.at()
-                    await records.advance(conn, self.env.outbox, session.id, "suspended", at=at, fields=fields)
+            await self._suspended_again(session.id)
         return outcome
+
+    async def _suspended_again(self, sid: str) -> None:
+        """Put a session this resume moved from `suspended` to `resuming` back to `suspended`: its request never
+        went to a guest, so no guest session was created or changed (`wake`, `_not_resumed`). A session that is not
+        `resuming` any more (stopped, failed, or back already) is left alone."""
+        async with self.env.transaction() as conn:
+            current = await records.get(conn, sid)
+            if current is not None and current.state == "resuming":
+                fields = {"resume_reason": None}
+                await records.advance(conn, self.env.outbox, sid, "suspended", at=self.env.at(), fields=fields)
 
     async def _gone(self, sid: str) -> bool:
         """The session ended or is stopping before its resume began: no VM is restarted or cloned for it."""
@@ -296,16 +306,8 @@ class Resumer:
             if isinstance(placed, Exception):
                 raise placed
             await self._resume(session, desired, placed, amend, made)
-        except StartFailed as exc:
-            attempts = self.attempts.get(sid, 0) + 1
-            self.attempts[sid] = attempts
-            if exc.reason in RETRIED and attempts < MAX_ATTEMPTS:
-                env.line(f"resume_retry session_id={sid} attempt={attempts} reason={exc.reason}")
-                return RETRY
-            self.attempts.pop(sid, None)
-            # an unanswered claim (ADR-775 section 3) is never reported: used up, the session has no access
-            reason = access.UNAVAILABLE if exc.reason == access.CLAIM_UNANSWERED else exc.reason
-            return await self._fail(sid, reason, exc.details)
+        except (StartFailed, OrderPending) as exc:
+            return await self._not_resumed(session, exc)
         except PoolTimeout:
             raise  # a busy store fails nothing (`resume`)
         except Exception as exc:
@@ -314,6 +316,33 @@ class Resumer:
         self.attempts.pop(sid, None)
         env.line(f"resumed session_id={sid}")
         return RESUMED
+
+    async def _not_resumed(self, session: LocalSession, exc: StartFailed | OrderPending) -> str:
+        """The outcome of a resume whose steps 3-4 ended early. `OrderPending`: the runner's check refused the
+        session's order and the hub's next one is not here yet - nothing went to the guest, and the resume answers
+        `retry`. It is never waited for here - a resume runs inside reconcile steps, and only the next device state
+        brings the order - and it is not counted as an attempt: `model.ordered` bounds it (`NEXT_S`, `TRIES`). A
+        session this resume took out of `suspended` goes back to `suspended` (`_suspended_again`): the callers that
+        resume a `suspended` session only - the continuation after a rate limit (`model.retry`), the GitHub keeper,
+        the next prompt - try again with the hub's next order, where a session left `resuming` would be tried by
+        none of them. A failed step: `retry` for a guest that cannot be reached, `MAX_ATTEMPTS` times, else the
+        session fails with the step's reason."""
+        env = self.env
+        sid = session.id
+        if isinstance(exc, OrderPending):
+            env.line(f"resume_deferred session_id={sid} reason=order_pending")
+            if session.state == "suspended":
+                await self._suspended_again(sid)
+            return RETRY
+        attempts = self.attempts.get(sid, 0) + 1
+        self.attempts[sid] = attempts
+        if exc.reason in RETRIED and attempts < MAX_ATTEMPTS:
+            env.line(f"resume_retry session_id={sid} attempt={attempts} reason={exc.reason}")
+            return RETRY
+        self.attempts.pop(sid, None)
+        # an unanswered claim (ADR-775 section 3) is never reported: used up, the session has no access
+        reason = access.UNAVAILABLE if exc.reason == access.CLAIM_UNANSWERED else exc.reason
+        return await self._fail(sid, reason, exc.details)
 
     async def _place(self, session: LocalSession, desired: Desired) -> VmRow:
         """Step 2: the VM the session resumes on (module docstring); `vm_full` when it must wait for room."""
@@ -347,7 +376,8 @@ class Resumer:
             raise StartFailed("guest_unreachable") from None
         async with guest:
             await self.starter._check_guest(guest, desired)
-            choice, credential = await self.starter._model(desired)
+            # never waiting for an order: a resume runs inside reconcile steps (`model.fallback`, `billing`)
+            choice, credential = await self.starter._model(desired, wait=False)
             request: dict[str, Any] = {
                 "session_id": session.id,
                 "task_id": session.task_id,
