@@ -8,7 +8,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { readAddress, withAddress } from '../../core/calm/query';
 import { requestErrorCode } from '../../core/requests/client';
-import type { SubscriptionRow } from '../../core/subscriptions/subscriptions';
+import type { Selector } from '../../core/store';
+import { sharedOrg, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import {
   loadUsage,
   rangeOf,
@@ -26,9 +27,10 @@ import {
   periodQuery,
   TO_KEY,
 } from '../../core/subscriptions/usage-view';
-import { selectDirectory } from '../../core/tasks/directory';
+import { type Directory, selectDirectory } from '../../core/tasks/directory';
+import { cachedSelector } from '../hooks/cachedSelector';
 import { useStore } from '../hooks/useStore';
-import { personName } from '../names/names';
+import { knownPersonName, personName } from '../names/names';
 import { useAppEnv } from '../shell/context';
 import { useTexts } from './texts';
 import { REFRESH_MS } from './useSubscriptions';
@@ -120,8 +122,29 @@ export interface UsageNames {
    *  apart, behind the copy control). */
   readonly title: (usage: SubscriptionUsage) => string;
   readonly shared: (usage: SubscriptionUsage) => boolean;
-  /** A person by the names of the active organization, oneself as "you". */
-  readonly person: (id: string) => string;
+  /** A person by the names of the active organization, oneself as "you"; a person of a subscription of the workspace
+   *  (`usage`, ADR-896) whom the active organization does not name, by the names of the organization the subscription
+   *  is shared through (`sharedOrg`). */
+  readonly person: (id: string, usage?: SubscriptionUsage) => string;
+}
+
+/** The organizations the shared subscriptions of `rows` are listed under (`sharedOrg`), each once, by ID. */
+export function sharedOrgs(rows: readonly SubscriptionRow[]): string[] {
+  const found = new Set<string>();
+  for (const row of rows) {
+    const org = row.source === 'shared' ? sharedOrg(row) : null;
+    if (org !== null) found.add(org);
+  }
+  return [...found].sort();
+}
+
+/** The member names of `orgs`, by organization (recomputed only when one of their scopes or the organizations
+ *  changed). */
+function directoriesSelector(orgs: readonly string[]): Selector<ReadonlyMap<string, Directory>> {
+  return cachedSelector(
+    (state) => [state.orgs, ...orgs.map((org) => state.events[org])],
+    (state) => new Map(orgs.map((org) => [org, selectDirectory(org)(state)])),
+  );
 }
 
 /** The names of the pages (module comment), for the user's subscriptions `rows`. */
@@ -131,6 +154,11 @@ export function useUsageNames(rows: readonly SubscriptionRow[]): UsageNames {
   const org = useStore((state) => state.session.activeOrg, app.store);
   const me = useStore((state) => state.me.userId, app.store);
   const directory = useStore(selectDirectory(org ?? ''), app.store);
+  const orgs = useMemo(() => sharedOrgs(rows), [rows]);
+  const directories = useStore(
+    useMemo(() => directoriesSelector(orgs), [orgs]),
+    app.store,
+  );
   return useMemo(() => {
     const byKey = new Map(rows.map((row) => [row.key, row]));
     // a further subscription of another owner is never named by its owner here (ADR-703 section 6; ADR-754 section 9:
@@ -148,10 +176,21 @@ export function useUsageNames(rows: readonly SubscriptionRow[]): UsageNames {
           ? t('subscriptions.unnamed')
           : t('subusage.foreign', { name: personName(t, directory, usage.ownerId) });
       },
-      person: (id) => (id === me ? t('subusage.you') : personName(t, directory, id)),
+      person: (id, usage) => {
+        if (id === me) return t('subusage.you');
+        const row = usage?.workspace === true ? byKey.get(usage.subscriptionId) : undefined;
+        const through = row === undefined ? null : sharedOrg(row);
+        const other = through === null ? undefined : directories.get(through);
+        // the active organization's name first; a member only the organization of the subscription names by it
+        return (
+          knownPersonName(t, directory, id) ??
+          (other === undefined ? undefined : knownPersonName(t, other, id)) ??
+          personName(t, directory, id)
+        );
+      },
     };
     // `rowName` is a new function on every render; it is built from `t` and the owner names of a context these pages
     // do not provide (constant)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, t, directory, me]);
+  }, [rows, t, directory, directories, me]);
 }

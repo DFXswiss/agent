@@ -1,16 +1,28 @@
-// The token use per hour on "My subscriptions", below the course of "net free" (SUB-HOURS,
-// `core/subscriptions/hours.ts`): one bar per hour of the range of the course's switch, its height the tokens of that
-// hour as the hub sums them (every use of the own subscriptions and the own use of other owners'), the hours of the
-// viewer's clock, an hour without use an empty slot. The chart of the monitoring screens (`Chart`: uPlot with tooltip
-// and keyboard on wide screens, a sparkline on a phone, the data table with the newest `TABLE_ROWS` hours and their
-// exact values), its axes named; loading, failure with reload and the empty state as the course shows them. Read when
-// shown, when the range changes and every `REFRESH_MS`. A person whose page lists no subscription sees no course, but
-// may have used other people's: then the chart stands alone with the range switch of its own.
+// The token use per hour on "My subscriptions", below the course of "net free" (SUB-HOURS, ADR-896,
+// `core/subscriptions/hours.ts`): per hour of the range of the course's switch one bar per line of the course –
+// "DFX Workspace · Claude", "View only · Claude", in its colours and order – stacked, its height the tokens of
+// everybody's use of that line's subscriptions in that hour as the hub sums them, and the user's own use of
+// subscriptions the page does not list as a line of its own; the hours of the viewer's clock, an hour without use an
+// empty slot. The chart of the monitoring screens (`Chart`: uPlot with legend, tooltip and keyboard on wide screens, a
+// sparkline on a phone, the data table with one column per line and the exact values), its axes named; loading,
+// failure with reload and the empty state as the course shows them. Read when shown, when the range changes and every
+// `REFRESH_MS`. A person whose page lists no subscription sees no course, but may have used other people's: then the
+// chart stands alone with the range switch of its own.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { localTimeZone } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
+import { providerName } from '../../core/subscriptions/subscriptions';
 import { HISTORY_RANGES, type HistoryRange } from '../../core/subscriptions/summary';
-import { type Hour, HOUR_MS, hourLabel, hoursChart, hourTime, loadHours } from '../../core/subscriptions/hours';
+import {
+  type Hours,
+  HOUR_MS,
+  hourLabel,
+  hoursChart,
+  hoursLineParts,
+  hourTime,
+  loadHours,
+  OTHER,
+} from '../../core/subscriptions/hours';
 import { Chart } from '../charts/Chart';
 import { RangeSwitch } from '../charts/RangeSwitch';
 import { useI18n } from '../i18n';
@@ -22,7 +34,7 @@ import { REFRESH_MS } from './useSubscriptions';
 /** The hours of a range as read. */
 interface Read {
   readonly range: string;
-  readonly hours: readonly Hour[];
+  readonly hours: Hours;
 }
 
 function useHours(range: HistoryRange) {
@@ -112,8 +124,14 @@ export function HoursChart({
           id="subscriptions-hours"
           title={title}
           data={data}
-          // one label per series: a range without use has none, so its data table lists the hours alone
-          labels={data.series.map(() => t('subscriptions.hours.series'))}
+          // one label per series, named as the course names its lines (`FreeChart`): a range without use has none, so
+          // its data table lists the hours alone
+          labels={data.series.map((series) => {
+            const { category, provider } = hoursLineParts(series.metric);
+            const name =
+              category === OTHER ? t('subscriptions.hours.series.other') : t(`subscriptions.section.${category}`);
+            return `${name} · ${providerName(provider)}`;
+          })}
           format={units.number}
           formatTime={(seconds) => hourLabel(seconds * 1000, time)}
           formatTick={units.tick}

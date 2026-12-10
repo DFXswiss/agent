@@ -1,8 +1,10 @@
 // The token use per hour on "My subscriptions" (SUB-HOURS; 2026-12-07: "ein Diagramm mit dem Tokenverbrauch pro Stunde
-// als Balken", below the course of "net free"). The hub sums the hours (`GET /v1/me/subscriptions/usage/hours`): per
-// hour the tokens the usage overview counts – every use of the user's own subscriptions and the user's own use of other
-// owners' subscriptions (ADR-103 section 3) –, every hour of the span, also one without use. The browser sums nothing:
-// it asks for the span, draws one bar per hour and labels the hours in the viewer's time zone.
+// als Balken", below the course of "net free"). The hub sums the hours (`GET /v1/me/subscriptions/usage/hours`, ADR-896):
+// per hour and line of the course "net free" (category and provider: "DFX Workspace · Claude", "View only · Claude")
+// the tokens of everybody's use of the subscriptions the page lists – the own ones, and the workspace's by the sessions
+// of the user's organizations –, and the line `other`, the user's own use of subscriptions the page does not list;
+// every hour of the span, also one without use. The browser sums nothing: it asks for the span, draws per hour one bar
+// per line, stacked, and labels the hours in the viewer's time zone.
 //
 // - The span follows the range switch of the course of "net free" (`HISTORY_RANGES`): from the start of the hour that
 //   holds now minus the range up to now (`hoursWindow`), so the bars cover every hour the course's range touches.
@@ -17,12 +19,34 @@ import type { ChartData } from '../monitoring/series';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
-import type { HistoryRange } from './summary';
+import { type Category, CATEGORIES, type HistoryRange } from './summary';
 
 export const HOUR_MS = 3_600_000;
 
-/** The metric of the one series of the chart. */
-export const TOKENS = 'tokens';
+/** The line of the user's own use of subscriptions the page does not list (ADR-896 section 6). */
+export const OTHER = 'other';
+
+/** The category of a line of the bars: one of the page, or `OTHER`. */
+export type HoursCategory = Category | typeof OTHER;
+
+const HOURS_CATEGORIES: readonly string[] = [...CATEGORIES, OTHER];
+
+/** One line of the bars: its category and provider and, per hour of the answer, its tokens. */
+export interface HoursLine {
+  readonly category: HoursCategory;
+  readonly provider: string;
+  readonly tokens: readonly number[];
+}
+
+/** The key of a line (the metric of its series): category and provider, as the course of "net free" keys its lines
+ *  (`lineOf`). */
+export const hoursLineOf = (category: HoursCategory, provider: string): string => `${category}:${provider}`;
+
+/** The category and provider of a line's key. */
+export function hoursLineParts(key: string): { readonly category: HoursCategory; readonly provider: string } {
+  const at = key.indexOf(':');
+  return { category: key.slice(0, at) as HoursCategory, provider: key.slice(at + 1) };
+}
 
 /** The offset of the viewer's zone at a time, in minutes as `Date.getTimezoneOffset` gives it (UTC minus local). */
 export type ZoneOffset = (at: number) => number;
@@ -84,10 +108,48 @@ function hourOf(value: unknown): Hour {
   return { start, tokens };
 }
 
-/** The hours of an answer of the hub, oldest first; a malformed answer is `unavailable`. */
-export function parseHours(body: unknown): Hour[] {
-  if (!isRecord(body) || !Array.isArray(body.hours)) throw new HubError('unavailable', 200);
-  return body.hours.map(hourOf).sort((a, b) => a.start - b.start);
+/** The hours and the lines of an answer of the hub. */
+export interface Hours {
+  /** Oldest first. */
+  readonly hours: readonly Hour[];
+  /** In the hub's order (the categories of the page, `OTHER` last), their tokens in the order of `hours`. */
+  readonly lines: readonly HoursLine[];
+}
+
+const isCount = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+function lineOfAnswer(value: unknown, order: readonly number[]): HoursLine {
+  const tokens = isRecord(value) ? value.tokens : null;
+  if (
+    !isRecord(value) ||
+    !HOURS_CATEGORIES.includes(value.category as string) ||
+    typeof value.provider !== 'string' ||
+    !Array.isArray(tokens) ||
+    tokens.length !== order.length ||
+    !tokens.every(isCount)
+  ) {
+    throw new HubError('unavailable', 200);
+  }
+  return {
+    category: value.category as HoursCategory,
+    provider: value.provider,
+    tokens: order.map((index) => tokens[index] as number),
+  };
+}
+
+/** The hours (oldest first) and the lines of an answer of the hub, each line's tokens in the order of the hours; a
+ *  malformed answer is `unavailable`. */
+export function parseHours(body: unknown): Hours {
+  if (!isRecord(body) || !Array.isArray(body.hours) || !Array.isArray(body.lines)) {
+    throw new HubError('unavailable', 200);
+  }
+  const listed = body.hours.map(hourOf);
+  const order = listed.map((_hour, index) => index).sort((a, b) => listed[a]!.start - listed[b]!.start);
+  return {
+    hours: order.map((index) => listed[index]!),
+    lines: body.lines.map((line) => lineOfAnswer(line, order)),
+  };
 }
 
 /** The hours of `range` up to `now` in the hours of the viewer's zone. */
@@ -96,17 +158,22 @@ export async function loadHours(
   range: HistoryRange,
   now: number,
   offset: ZoneOffset = browserOffset,
-): Promise<Hour[]> {
+): Promise<Hours> {
   const window = hoursWindow(range, now, zoneMinute(now, offset));
   return parseHours(await context.client.request('GET', hoursTarget(window)));
 }
 
-/** The chart data: per hour (x: its start in Unix seconds) its tokens; no series when no hour has any (module
- *  comment). */
-export function hoursChart(hours: readonly Hour[]): ChartData {
-  const x = hours.map((hour) => hour.start / 1000);
-  const used = hours.some((hour) => hour.tokens > 0);
-  return { x, series: used ? [{ metric: TOKENS, values: hours.map((hour) => hour.tokens) }] : [] };
+/** The chart data: per hour (x: its start in Unix seconds) one series per line (its key `hoursLineOf`) with its tokens;
+ *  no series when no hour of any line has any (module comment). */
+export function hoursChart(found: Hours): ChartData {
+  const x = found.hours.map((hour) => hour.start / 1000);
+  const used = found.lines.some((line) => line.tokens.some((tokens) => tokens > 0));
+  return {
+    x,
+    series: used
+      ? found.lines.map((line) => ({ metric: hoursLineOf(line.category, line.provider), values: line.tokens }))
+      : [],
+  };
 }
 
 /** How `hourLabel` writes a time (Unix ms): `zoned` with the zone's offset, `first` (the start) with its date. */

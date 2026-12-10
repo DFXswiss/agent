@@ -1,6 +1,6 @@
 {
   "title": "Wer hat wie viel genutzt",
-  "intro": "Tokens und Sessions je Person auf deinen Abos – auch deiner Kolleginnen, Kollegen und Agenten, die deine freigegebenen Abos mitnutzen. Nur Zahlen, keine Inhalte.",
+  "intro": "Tokens und Sessions je Person auf deinen Abos und denen deines Workspace – auch deiner Kolleginnen, Kollegen und Agenten, die sie mitnutzen. Nur Zahlen, keine Inhalte.",
   "period": "Zeitraum",
   "period.five_hour": "5-Stunden-Fenster",
   "period.week": "Woche",
@@ -43,6 +43,7 @@
   "detail.gone": "Zu diesem Abo gibt es in diesem Zeitraum keine Nutzung, die du sehen darfst.",
   "foreign": "Abo von {name}",
   "foreign.note": "Abo einer anderen Person: du siehst nur deine eigene Nutzung.",
+  "workspace.note": "Ein Abo deines Workspace: du siehst die Nutzung aller Mitglieder deiner Organisationen, die es genutzt haben.",
   "span": "{since} bis {until}",
   "measured.at": "Gemessen",
   "measured.none": "Ohne Messwert: Für dieses Fenster liegt kein Messwert des Anbieters vor. Dann zählen die letzten 5 Stunden oder 7 Tage, und der Anteil am Kontingent lässt sich nicht schätzen.",

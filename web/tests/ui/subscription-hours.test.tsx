@@ -1,7 +1,9 @@
-// U-WEB-ui-subscriptions (SUB-HOURS): the token use per hour on `/subscriptions` – below the course of "net free", one
-// bar per hour of the range of its switch with the hub's sum (uPlot replaced here, drawn in the browser specs), the
-// data table with every hour and its exact value, the named axes, the empty state, loading, failure and reload, the
-// refresh, and answers that arrive after the page was left. The data come from the fake hub routes.
+// U-WEB-ui-subscriptions (SUB-HOURS, ADR-896): the token use per hour on `/subscriptions` – below the course of "net
+// free", per hour of the range of its switch one bar per line of the course (and the user's own use of other
+// subscriptions) with the hub's sums, named as the course names its lines (uPlot replaced here, drawn in the browser
+// specs), the data table with every hour and one column per line with its exact value, the named axes, the empty
+// state, loading, failure and reload, the refresh, and answers that arrive after the page was left. The data come from
+// the fake hub routes.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -44,17 +46,26 @@ const SUB = '0190f000-0000-7000-8000-000000000501';
  *  that holds now). */
 const DAY = hoursWindow(historyRange('24h'), NOW, zoneMinute(NOW));
 
-/** The hub's hours of `span`: the tokens of the hour at each index, 0 for the others. */
-function hours(span = DAY, used: Record<number, number> = { 0: 1250, 2: 37 }) {
+/** The hub's hours of `span`: per line of the course (the page lists one subscription, in "DFX Workspace") the tokens
+ *  of the hour at each index, 0 for the others, and, when it has any, the user's own use of other subscriptions; every
+ *  hour the sum of its lines. */
+function hours(span = DAY, used: Record<number, number> = { 0: 1250, 2: 37 }, other: Record<number, number> = {}) {
   const count = Math.ceil((span.until - span.since) / HOUR_MS);
+  const values = (found: Record<number, number>) => Array.from({ length: count }, (_, index) => found[index] ?? 0);
   return {
     since: iso(span.since),
     until: iso(span.until),
     minute: span.minute,
     hours: Array.from({ length: count }, (_, index) => ({
       start: iso(span.since + index * HOUR_MS),
-      tokens: used[index] ?? 0,
+      tokens: (used[index] ?? 0) + (other[index] ?? 0),
     })),
+    lines: [
+      ...(Object.keys(used).length > 0 || Object.keys(other).length === 0
+        ? [{ category: 'workspace', provider: 'claude', tokens: values(used) }]
+        : []),
+      ...(Object.keys(other).length > 0 ? [{ category: 'other', provider: 'claude', tokens: values(other) }] : []),
+    ],
   };
 }
 
@@ -99,12 +110,13 @@ afterEach(() => {
 });
 
 describe('the token use per hour', () => {
-  it('stands below the course of "net free" with a bar per hour, its exact values and the range of the switch', async () => {
+  it('stands below the course of "net free" with a bar per hour and line, its exact values and the range of the switch', async () => {
     const t = await world();
     t.client.on(HOURS, (_body, target) => {
       const query = new URL(target, 'https://hub.invalid').searchParams;
       const since = Date.parse(query.get('since')!);
-      return hours({ since, until: Date.parse(query.get('until')!), minute: Number(query.get('minute')) });
+      const span = { since, until: Date.parse(query.get('until')!), minute: Number(query.get('minute')) };
+      return hours(span, { 0: 1250, 2: 37 }, { 1: 5 });
     });
     page(t);
     const section = await screen.findByTestId('subscriptions.hours');
@@ -112,32 +124,38 @@ describe('the token use per hour', () => {
     expect(course.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(section).toHaveAttribute('data-range', '24h');
     expect(within(section).getByTestId('subscriptions.hours.note')).toHaveTextContent(
-      "Every bar is one hour of your clock in the range above: the tokens of all use of your subscriptions and of your own use of other people's.",
+      "Every bar is one hour of your clock in the range above, one part per line of the course: the tokens of everybody's use of the subscriptions listed here – your own and your workspace's – and of your own use of other people's.",
     );
     // the hub is asked for the hours of the viewer's zone from the hour that holds now minus 24 hours (the chart
     // asks in an effect, which runs after the section is in the page: wait for the request as the later checks do)
     await waitFor(() => expect(t.client.of(HOURS)[0]?.target).toBe(hoursTarget(DAY)));
     const chart = await within(section).findByTestId('uplot');
-    expect(chart).toHaveTextContent('Token use per hour: Tokens | Hour (your time) | Tokens per hour');
+    // one series per line, named as the course names its lines, the user's use of other subscriptions last
+    expect(chart).toHaveTextContent(
+      'Token use per hour: DFX Workspace · Claude, Other subscriptions (your use) · Claude | Hour (your time) | Tokens per hour',
+    );
     expect(chart).toHaveAttribute('data-bars', '3600');
     // 24 hours and the one that holds now: every hour, also those without use
     expect(chart).toHaveAttribute('data-points', '25');
-    expect(chart.getAttribute('data-values')!.split(',').map(Number)).toEqual([
-      1250,
-      0,
-      37,
-      ...Array.from({ length: 22 }, () => 0),
-    ]);
-    // the data table: every hour with its exact value, newest first
+    const [workspace, other] = chart.getAttribute('data-values')!.split(';');
+    const zeros = (count: number) => Array.from({ length: count }, () => 0);
+    expect(workspace!.split(',').map(Number)).toEqual([1250, 0, 37, ...zeros(22)]);
+    expect(other!.split(',').map(Number)).toEqual([0, 5, 0, ...zeros(22)]);
+    // the data table: every hour with the exact value of each line, newest first
     fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
+    expect(
+      within(section)
+        .getAllByRole('columnheader')
+        .map((cell) => cell.textContent),
+    ).toEqual([expect.any(String), 'DFX Workspace · Claude', 'Other subscriptions (your use) · Claude']);
     const rows = within(section).getAllByTestId('monitoring.chart.table.row');
     expect(rows).toHaveLength(25);
-    const value = (row: HTMLElement | undefined) => row!.querySelector('td')!.textContent;
+    const value = (row: HTMLElement | undefined) => [...row!.querySelectorAll('td')].map((cell) => cell.textContent);
     expect([value(rows.at(-1)), value(rows.at(-2)), value(rows.at(-3)), value(rows[0])]).toEqual([
-      '1,250',
-      '0',
-      '37',
-      '0',
+      ['1,250', '0'],
+      ['0', '5'],
+      ['37', '0'],
+      ['0', '0'],
     ]);
     // each hour named by its start with the date and its end, in the viewer's zone
     expect(rows.at(-1)!.querySelector('th')).toHaveTextContent(/^\d\d\/\d\d, \d\d:\d\d–\d\d:\d\d$/);
@@ -162,7 +180,11 @@ describe('the token use per hour', () => {
     t.client.on(HOURS, (_body, target) => {
       const query = new URL(target, 'https://hub.invalid').searchParams;
       const since = Date.parse(query.get('since')!);
-      return hours({ since, until: Date.parse(query.get('until')!), minute: Number(query.get('minute')) }, { 3: 9 });
+      return hours(
+        { since, until: Date.parse(query.get('until')!), minute: Number(query.get('minute')) },
+        {},
+        { 3: 9 },
+      );
     });
     page(t);
     const section = await screen.findByTestId('subscriptions.hours');
@@ -171,7 +193,9 @@ describe('the token use per hour', () => {
     expect(within(section).getByTestId('subscriptions.hours.note')).toHaveTextContent(
       "Every bar is one hour of your clock in the chosen range: the tokens of your own use of other people's subscriptions.",
     );
-    expect(await within(section).findByTestId('uplot')).toHaveAttribute('data-points', '25');
+    const chart = await within(section).findByTestId('uplot');
+    expect(chart).toHaveAttribute('data-points', '25');
+    expect(chart).toHaveTextContent('Token use per hour: Other subscriptions (your use) · Claude |');
     fireEvent.click(within(section).getByTestId('subscriptions.hours.range.5h'));
     await waitFor(() => expect(section).toHaveAttribute('data-range', '5h'));
     const five = hoursWindow(historyRange('5h'), NOW, zoneMinute(NOW));
@@ -247,7 +271,7 @@ describe('the token use per hour', () => {
     mount(t, [{ path: '/subscriptions', element: <HoursChart range={historyRange('24h')} /> }], '/subscriptions', 'de');
     const section = await screen.findByTestId('subscriptions.hours');
     expect(await within(section).findByTestId('uplot')).toHaveTextContent(
-      'Tokenverbrauch pro Stunde: Tokens | Stunde (deine Zeit) | Tokens pro Stunde',
+      'Tokenverbrauch pro Stunde: DFX Workspace · Claude | Stunde (deine Zeit) | Tokens pro Stunde',
     );
   });
 });

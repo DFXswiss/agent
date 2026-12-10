@@ -27,6 +27,7 @@ import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
 import { mount } from './chat-world';
+import { names } from './org-world';
 
 const NOW = T0 + 10 * 60_000;
 const iso = (at: number) => new Date(at).toISOString();
@@ -629,6 +630,65 @@ describe('who used how much: one subscription', () => {
     expect(within(amber).getByTestId('subusage.measured.used')).toHaveAttribute('data-tone', 'warn');
     // the list does not hold this own subscription: it has no name of its own
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^subscription$/);
+  });
+
+  it('shows a subscription of the workspace with its total and every person by the name of its organization', async () => {
+    // ADR-896: another owner's subscription the user's sessions may use through an organization of the user
+    const t = await world();
+    const team = '0190f000-0000-7000-8000-0000000000b1';
+    t.client.on('GET /v1/me/subscriptions', () => ({
+      subscriptions: [
+        {
+          id: SUB,
+          owner_id: t.me.id,
+          primary: false,
+          version: 1,
+          epoch: 1,
+          created_at: iso(NOW),
+          updated_at: iso(NOW),
+          reading: null,
+        },
+      ],
+      shared: [{ id: POOL, via: { pool: false, orgs: [team] }, owner_id: OWNER, reading: null }],
+    }));
+    // the organization the subscription is shared through names Ada; the active one does not
+    names({ ...t, org: team } as never, { [ADA]: 'Ada' });
+    const workspace = entry(t, {
+      subscription_id: POOL,
+      owner_id: OWNER,
+      own: false,
+      workspace: true,
+      measured: null,
+      total: { requests: 4, input_tokens: 5_000, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0,
+        tokens: 5_000, sessions: 2 }, // prettier-ignore
+      people: [person(ADA, 4_000, 0.4, null), person(t.me.id, 1_000, 0.1, null)],
+    });
+    t.client.on(USAGE, () => ({ period: 'week', subscriptions: [workspace, foreign(t)] }));
+    open(t, '/subscriptions/usage?period=week');
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    // the row names who used it and says nothing of "your use only"
+    const row = rows().find((item) => item.closest('li')!.dataset.key === POOL)!;
+    expect(within(row).getByTestId('subusage.row.people')).toHaveTextContent(/^Ada 40%, you 10%$/);
+    expect(within(row).queryByTestId('subusage.row.foreign')).toBeNull();
+    cleanup();
+    open(t, `/subscriptions/usage/${POOL}?period=week`);
+    await waitFor(() => expect(people()).toHaveLength(2));
+    const facts = screen.getByTestId('subusage.subscription');
+    expect(within(facts).queryByTestId('subusage.foreign')).toBeNull();
+    expect(within(facts).getByTestId('subusage.workspace')).toHaveTextContent(
+      'A subscription of your workspace: you see the use of every member of your organizations who used it.',
+    );
+    expect(within(facts).getByTestId('subusage.total')).toHaveTextContent('Total5K tokens');
+    expect(people().map((item) => within(item).getByTestId('subusage.person.name').textContent)).toEqual([
+      'Ada',
+      'you',
+    ]);
+    // a subscription outside the workspace says so and has no note of the workspace
+    cleanup();
+    open(t, `/subscriptions/usage/${OTHER}?period=week`);
+    const other = await screen.findByTestId('subusage.subscription');
+    expect(within(other).getByTestId('subusage.foreign')).toBeVisible();
+    expect(within(other).queryByTestId('subusage.workspace')).toBeNull();
   });
 
   it('marks the total of a chosen span without an estimate', async () => {
