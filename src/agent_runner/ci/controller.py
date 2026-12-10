@@ -78,6 +78,28 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    open pull request per head and base, so a restart or a second controller opens no duplicate; GitHub's refusal is
    counted and logged like every failed call (`call=release_compare`, `call=release_open`).
 
+7. **Build rules** (`builds`, ADR-865, spec 16 section 18.8): for each build rule `(branch, image, tag)` the head of
+   the branch (`AppGitHub.branch_head`); a branch that does not exist builds nothing and is logged once until it
+   changes (`ci.build_branch_missing rule=<index>`). A head the rule has not judged in this start of the controller is
+   queued (`BuildRule`); a newer head replaces a queued one that has not started (`superseded`, counted, it never
+   builds). One build per rule runs at a time and a running one is never cancelled for a newer head.
+
+**Builds** (`_advance_build`, every tick, in the order of the waiting work: a build ranks with the checks of the release
+pull requests, first): the waiting head of a rule becomes its active one only when no build of the rule is active. The
+registry decides first (`publish.Publisher.state`, in a thread): the commit tag and the channel tag name the same
+manifest -> nothing to do (`unchanged`); only the commit tag exists -> the channel tag is moved (`retagged`, no build);
+else it builds. A registry that does not answer leaves the head waiting until the next poll. A build takes room like a
+check of the repository's `build_size` (`capacity`); the head's archive goes into the spool as for a check, and the
+runner's op `build` runs the platform's fixed command in a fresh CI VM. Its result names the image archive in `images`;
+the controller checks it and pushes it (`publish.check_archive`, `publish.Publisher.publish`, in a task and a thread,
+so a long upload holds no tick), then deletes it, whatever the outcome. The commit status `agent/image` of the head
+says `pending` "building", then `success` "published <image>:<sha12> and :<tag>", `failure` (the build or the check of
+the archive failed) or `error` (anything else), with the link of the fixed task; it gates nothing. A build belongs to
+the repository's fixed task: audit rows `ci.job` (`accepted`, `ended`; event `push`, basis `repository_task`, target an
+opaque `ci:<24 hex>` of repository, branch and head, `build_target`) and the log of the VM go there. A head that ended
+in any way is not built again in this start of the controller (`BuildRule.judged`); the next head, or a restart, is.
+Log lines of builds name the rule's index, never the image or the tag.
+
 Every `TICK_S` seconds (`advance`), the controller first names its app to the runner (`announce`, op `app`: the slug
 read once with `GET /app`), so the merge gate counts only the statuses of `<slug>[bot]`; then, for every check:
 
@@ -179,7 +201,10 @@ branch or person names: `agent_ci_heads_accepted_total`, `agent_ci_heads_refused
 `agent_ci_check_failures_total{stage}`, `agent_ci_github_errors_total{call}`, `agent_ci_checks_running`,
 `agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_oldest_room_wait_seconds` (only checks
 whose Review 1 comment was found, ADR-817), `agent_ci_poll_age_seconds`,
-`agent_ci_pickup_seconds_{sum,count}` (queued -> started) and `agent_ci_check_seconds_{sum,count}`.
+`agent_ci_pickup_seconds_{sum,count}` (queued -> started) and `agent_ci_check_seconds_{sum,count}`; of the builds
+`agent_ci_builds_total{outcome}` (`BUILD_OUTCOMES`), `agent_ci_build_seconds_sum` (from the start of a build's VM to
+its end), `agent_ci_builds_waiting` (heads of build rules that wait) and `agent_ci_publish_errors_total{call}`
+(`publish.CALLS`).
 
 The controller never stores a token or the app key; its log lines carry IDs and codes only. The target of an audit row
 is an opaque keyed ID of the head or check (`target_of`); only the controller's own log lines `ci.audit` and
@@ -208,14 +233,35 @@ from typing import Any, Protocol
 from cryptography.hazmat.primitives import hashes, hmac
 
 from agent_runner.ci import aggregate
-from agent_runner.ci.area import CANCEL_REASONS, CHECK_ID, DEFERRED, NOT_READY, SHA, TIME, Owner
+from agent_runner.ci.area import (
+    CANCEL_REASONS,
+    CHECK_ID,
+    DEFERRED,
+    IMAGE_FILE,
+    IMAGE_MISSING,
+    NOT_READY,
+    SHA,
+    TIME,
+    Owner,
+)
 from agent_runner.ci.attribution import RELEASE_RULE, Attribution, Pulls, Refusal, attribute, release_attribution
 from agent_runner.ci.bounds import LINK_WAIT_S
 from agent_runner.ci.definition import NAME, PATH, Check, DefinitionError, parse, stamped, version_of
 from agent_runner.ci.github import VENDOR_NAMES, GitHubUnavailable, Order, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.migrations import MigrationGate
-from agent_runner.ci.repos import CiConfig, Repository
+from agent_runner.ci.publish import (
+    BUILD,
+    RETAG,
+    UNCHANGED,
+    ArchiveRefused,
+    Image,
+    Publisher,
+    PublishError,
+    check_archive,
+    read_credential,
+)
+from agent_runner.ci.repos import Build, CiConfig, Registry, Repository
 from agent_runner.crypto.encoding import format_time
 from agent_runner.crypto.ids import uuid7
 from agent_runner.metrics.textfile import Metric, render
@@ -237,6 +283,15 @@ STATUS_OF = {"passed": "success", "failed": "failure", "timed_out": "failure", "
 FINAL = frozenset(STATUS_OF)
 PRIORITY_RELEASE, PRIORITY_UNBLOCKS, PRIORITY_OTHER = 0, 1, 2
 """The ranks of `priority_of`: a lower rank takes the room first (ADR-817)."""
+BUILD_CONTEXT = "agent/image"
+"""The commit status of a build rule's head (ADR-865 section 4); informational, it gates nothing."""
+BUILD_EVENT = "push"
+"""The event of a build's audit rows: a new head of a branch."""
+BUILD_BASIS = "repository_task"
+BUILD_OUTCOMES = ("published", "retagged", "unchanged", "failed", "error", "superseded")
+IMAGE_SHA = re.compile(r"[0-9a-f]{64}")
+UNKNOWN_FAILURE = "publish_unknown"
+"""The reason of a publication that failed in a way the publisher does not name (`Controller._settle_build`)."""
 UNBLOCKS_LABEL = "unblocks-develop"
 UNBLOCKS_TITLE = re.compile(r"(?:[0-9a-f]{8} - )?unblocks develop\b", re.IGNORECASE)
 """A title that starts with "Unblocks develop", also behind the session prefix of CONTRIBUTING.md."""
@@ -304,6 +359,8 @@ class GitHub(Protocol):
     async def ahead(self, repository: Repository, base: str, head: str) -> int | None: ...
 
     async def open_release(self, repository: Repository, head: str, base: str, *, title: str, body: str) -> int: ...
+
+    async def branch_head(self, repository: Repository, branch: str) -> str | None: ...
 
 
 def release_title(head: str, base: str) -> str:
@@ -464,6 +521,60 @@ class Leftover:
     """When the head was superseded (the controller's clock)."""
 
 
+@dataclass
+class BuildRun:
+    """One head of a build rule on its way (module docstring, **Builds**): `phase` is `queued` (waiting), `judging`
+    (the registry is asked), `retagging`, `ready` (to build, waiting for room), `running` (its VM) or `publishing`."""
+
+    sha: str
+    queued_at: float
+    phase: str = "queued"
+    task: asyncio.Future[Any] | None = None
+    """The registry work of `judging`, `retagging` or `publishing` (in a thread)."""
+    retry_at: float | None = None
+    """A registry that did not answer: asked again from then on."""
+    archive: Path | None = None
+    check_id: str | None = None
+    started_at: float | None = None
+    accepted: bool = False
+    """The build was audited `accepted` (its VM was asked for)."""
+    duration_ms: int | None = None
+    workvm_id: str | None = None
+    job_id: str | None = None
+    """The job of its build command in the VM (JOB-TIMELINE), named in its `ended` audit row."""
+    image: str | None = None
+    """The name of its image archive in `images` while it is published."""
+
+
+@dataclass
+class BuildRule:
+    """A build rule of a repository and the heads of its branch (module docstring step 7)."""
+
+    repository: Repository
+    index: int
+    build: Build
+    missing: bool = False
+    """The branch was missing at the last look (logged once)."""
+    active: BuildRun | None = None
+    queued: BuildRun | None = None
+    judged: set[str] = field(default_factory=set)
+    """Heads that ended in any way in this start of the controller: never built again in it."""
+    statuses: list[tuple[str, str, str]] = field(default_factory=list)
+    """`agent/image` statuses still to post: `(sha, state, description)`."""
+
+    @property
+    def order(self) -> tuple[int, float]:
+        """Its rank among the waiting work (`Head.order`): with the release pull requests, by when its head waits."""
+        run = self.active or self.queued
+        return PRIORITY_RELEASE, 0.0 if run is None else run.queued_at
+
+    @property
+    def waiting(self) -> int:
+        """Its heads that wait: the queued one and an active one whose VM was not asked for yet."""
+        started = self.active is not None and self.active.phase in ("running", "publishing")
+        return int(self.queued is not None) + int(self.active is not None and not started)
+
+
 LEDGER = "open-heads.json"
 """The controller's ledger in its spool (`Controller._save_ledger`): the heads with open checks and the cancels the
 runner has not taken yet, so a restart forgets neither (module docstring, "The ledger")."""
@@ -605,6 +716,11 @@ class Metrics:
     github: Counter[str] = field(default_factory=Counter)
     pickup: list[float] = field(default_factory=lambda: [0.0, 0.0])
     duration: list[float] = field(default_factory=lambda: [0.0, 0.0])
+    builds: Counter[str] = field(default_factory=Counter)
+    """Builds by outcome (`BUILD_OUTCOMES`)."""
+    build_seconds: float = 0.0
+    publish_errors: Counter[str] = field(default_factory=Counter)
+    """Failed calls at a registry, by call (`publish.CALLS`)."""
     polled_at: float | None = None
     started_at: float | None = None
     """When the controller started (its clock): before its first complete poll the poll age counts from here, so a
@@ -615,7 +731,7 @@ class Metrics:
         pair[0] += max(0.0, seconds)
         pair[1] += 1
 
-    def render(self, heads: Sequence[Head], now: float) -> str:
+    def render(self, heads: Sequence[Head], now: float, builds: Sequence[BuildRule] = ()) -> str:
         def counter(name: str, text: str, label: str | None, values: Mapping[str, int] | int) -> Metric:
             metric = Metric(name, "counter", text)
             if isinstance(values, int):
@@ -677,7 +793,17 @@ class Metrics:
                 round(room, 3),
             ),
             gauge("agent_ci_poll_age_seconds", "Seconds since the last complete poll.", round(age, 3)),
+            counter("agent_ci_builds_total", "Heads of build rules that ended, by outcome.", "outcome", self.builds),
+            counter("agent_ci_build_seconds_sum", "From the start of a build's VM to its end.", None, 0),
+            gauge("agent_ci_builds_waiting", "Heads of build rules that wait.", sum(rule.waiting for rule in builds)),
+            counter(
+                "agent_ci_publish_errors_total",
+                "Calls at a registry that failed, by call.",
+                "call",
+                self.publish_errors,
+            ),
         ]
+        metrics[-3].samples = [((), round(self.build_seconds, 3))]
         for name, text, pair in (
             ("agent_ci_pickup_seconds", "From queueing a check to its start.", self.pickup),
             ("agent_ci_check_seconds", "From a check's start to its end.", self.duration),
@@ -705,6 +831,27 @@ def target_of(key: bytes, repository: str, number: int, sha: str, name: str | No
     if name is None:
         return target
     return target + ":" + _keyed_digest(key, f"{head}/{name}")[:8]
+
+
+def build_target(key: bytes, repository: str, branch: str, sha: str) -> str:
+    """The audit target of a build of a branch head (`ci:<24 hex>`), keyed like `target_of`: the hub learns no
+    repository, branch or commit."""
+    return "ci:" + _keyed_digest(key, f"{repository}>{branch}@{sha}")[:24]
+
+
+def _image_of(value: object) -> tuple[str, int, str] | None:
+    """`(name, bytes, sha256)` of the image archive a build's result names (`area.Area.build`), None when it does not
+    fit."""
+    if not isinstance(value, dict):
+        return None
+    name, size, digest = value.get("name"), value.get("bytes"), value.get("sha256")
+    if not isinstance(name, str) or IMAGE_FILE.fullmatch(name) is None:
+        return None
+    if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+        return None
+    if not isinstance(digest, str) or IMAGE_SHA.fullmatch(digest) is None:
+        return None
+    return name, size, digest
 
 
 def describe(state: str, reason: str | None, duration_ms: int, summary: object) -> str:
@@ -779,6 +926,12 @@ class Controller:
     """The runner takes reports (`_report`); False once it answered `unknown_op` (an older runner)."""
     ending: list[tuple[Head, float]] = field(default_factory=list)
     """Heads that ended with reports the runner has not taken yet, and since when (`advance` asks again)."""
+    build_rules: list[BuildRule] = field(default_factory=list)
+    """The build rules of the configuration (module docstring step 7), in its order."""
+    publisher_for: Callable[[Registry], Publisher] | None = None
+    """Makes the publisher of a registry (None: `Publisher` with the credential file of the configuration)."""
+    publishers: dict[str, Publisher] = field(default_factory=dict)
+    """The publisher of each registry host, made once (it keeps its bearer tokens in memory)."""
     commands: Callable[[Repository], Awaitable[Sequence[Order]]] | None = None
     """Reads the manual commands of a repository (`AppGitHub.orders`, ADR-889; None: no manual start)."""
     seen: dict[int, None] = field(default_factory=dict)
@@ -810,6 +963,12 @@ class Controller:
     def __post_init__(self) -> None:
         if self.metrics.started_at is None:
             self.metrics.started_at = self.clock()
+        if not self.build_rules:
+            self.build_rules = [
+                BuildRule(repository, index, build)
+                for repository in self.config.repositories
+                for index, build in enumerate(repository.builds)
+            ]
 
     @property
     def pulls(self) -> Pulls:
@@ -847,12 +1006,18 @@ class Controller:
         }
         if job_id is not None:  # JOB-TIMELINE: only an area that names the job takes the key; an older one refuses it
             detail["job_id"] = job_id
+        return await self._audit_row(task_id, target, f"number={number}", result, detail)
+
+    async def _audit_row(self, task_id: str, target: str, place: str, result: str, detail: Mapping[str, Any]) -> bool:
+        """One audit row `ci.job` through the runner; `place` names it in the controller's own log line (a pull
+        request's number or a build rule's index)."""
+        stage = detail["stage"]
         try:
-            await self.link.call("audit", task_id=task_id, target_id=target, result=result, detail=detail)
+            await self.link.call("audit", task_id=task_id, target_id=target, result=result, detail=dict(detail))
         except (LinkDown, LinkRefused) as error:
-            self.log(f"ci.audit_failed number={number} target={target} stage={stage} error={type(error).__name__}")
+            self.log(f"ci.audit_failed {place} target={target} stage={stage} error={type(error).__name__}")
             return False
-        self.log(f"ci.audit number={number} target={target} stage={stage}")
+        self.log(f"ci.audit {place} target={target} stage={stage}")
         return True
 
     # -- polling ---------------------------------------------------------------------------------------------------
@@ -890,6 +1055,8 @@ class Controller:
             if self.migrations is not None:
                 await self.migrations.poll(repository, pulls)
             await self._releases(repository, pulls)
+        for rule in self.build_rules:  # step 7: also when the pull requests of the repository could not be read
+            await self._branch(rule)
         if complete:
             self.metrics.polled_at = self.clock()
         self.sweep_spool()
@@ -1631,7 +1798,13 @@ class Controller:
         # a check of a head found no room, no later head starts a check in this tick: a smaller check of a lower rank
         # never takes the room a larger one ahead of it waits for (ADR-817); the head's own other checks may start.
         waiting = False
-        for head in sorted(self.heads.values(), key=lambda head: head.order):
+        # the build rules rank with the release pull requests (module docstring, **Builds**)
+        work: list[Head | BuildRule] = [*self.heads.values(), *self.build_rules]
+        for item in sorted(work, key=lambda found: found.order):
+            if isinstance(item, BuildRule):
+                waiting = await self._advance_build(item, fits, waiting) or waiting
+                continue
+            head = item
             if any(head.held(run) for run in head.runs):
                 await self._review(head)
             waiting = await self._advance_runs(head, fits, waiting) or waiting
@@ -1930,6 +2103,294 @@ class Controller:
             return False
         return True
 
+    # -- builds of branch heads (ADR-865) --------------------------------------------------------------------------
+
+    async def _branch(self, rule: BuildRule) -> None:
+        """Module docstring step 7: read the head of the rule's branch and queue it when it is new."""
+        try:
+            sha = await self.github.branch_head(rule.repository, rule.build.branch)
+        except GitHubUnavailable as error:
+            self.metrics.github["branch"] += 1
+            self.log(f"ci.github_failed call=branch error={error.kind}")
+            return
+        if sha is None:
+            if not rule.missing:
+                rule.missing = True
+                self.log(f"ci.build_branch_missing rule={rule.index}")
+            return
+        rule.missing = False
+        known = [run.sha for run in (rule.active, rule.queued) if run is not None]
+        if sha in rule.judged or sha in known:
+            return
+        if rule.active is not None and rule.active.phase in ("queued", "ready") and rule.active.task is None:
+            self._supersede_build(rule, rule.active)  # nothing of it started: a newer head replaces it
+            rule.active = None
+        if rule.queued is not None:
+            self._supersede_build(rule, rule.queued)
+        rule.queued = BuildRun(sha, self.clock())
+        self.log(f"ci.build_queued rule={rule.index}")
+
+    def _supersede_build(self, rule: BuildRule, run: BuildRun) -> None:
+        """A waiting head that a newer one replaces: it never builds (module docstring step 7)."""
+        self.metrics.builds["superseded"] += 1
+        self._drop_build_archive(run)
+        self.log(f"ci.build_superseded rule={rule.index}")
+
+    def _publisher(self, build: Build) -> Publisher:
+        registry = self.config.registries[build.registry]
+        found = self.publishers.get(registry.host)
+        if found is None:
+            if self.publisher_for is not None:
+                found = self.publisher_for(registry)
+            else:
+                path = registry.credential_file
+                found = Publisher(registry.host, registry.token_host, lambda: read_credential(path))
+            self.publishers[registry.host] = found
+        return found
+
+    async def _advance_build(  # noqa: PLR0911 - one return per phase
+        self, rule: BuildRule, fits: dict[str, bool], waiting: bool
+    ) -> bool:
+        """The rule's builds on this tick (module docstring, **Builds**); whether its build found no room (`advance`
+        then starts nothing of a later rank)."""
+        await self._post_build(rule)
+        if rule.active is None and rule.queued is not None:
+            rule.active, rule.queued = rule.queued, None
+        run = rule.active
+        if run is None:
+            return False
+        if run.task is not None:
+            if not run.task.done():
+                return False
+            await self._settle_build(rule, run)
+            if rule.active is not run or run.phase != "ready":
+                return False
+        if run.phase == "running":
+            await self._follow_build(rule, run)
+            return False
+        if run.phase == "queued":
+            if self._same_head_busy(rule, run):
+                return False  # another rule of the image works on this head: judged once that one ended (a retag)
+            if run.retry_at is None or self.clock() >= run.retry_at:
+                publisher = self._publisher(rule.build)
+                run.phase = "judging"
+                run.task = asyncio.ensure_future(
+                    asyncio.to_thread(publisher.state, rule.build.image, run.sha, rule.build.tag)
+                )
+            return False
+        if waiting:
+            return False
+        return await self._start_build(rule, run, fits)
+
+    def _same_head_busy(self, rule: BuildRule, run: BuildRun) -> bool:
+        """Another rule of the same image works on the same head (judging, retagging, waiting for room, building or
+        publishing): two rules whose branches stand on one commit (`develop` and `staging` after a release) would both
+        build it and both write `<image>:<sha>` with different manifests. The second waits and is judged once the first
+        ended - then the commit tag exists, and it only moves its own channel tag."""
+        return any(
+            other is not rule
+            and other.build.image == rule.build.image
+            and other.active is not None
+            and other.active.sha == run.sha
+            and other.active.phase != "queued"
+            for other in self.build_rules
+        )
+
+    async def _settle_build(self, rule: BuildRule, run: BuildRun) -> None:
+        """Take the result of the run's registry work (`BuildRun.task`)."""
+        task, run.task = run.task, None
+        assert task is not None
+        phase = run.phase
+        try:
+            result = task.result()
+        except PublishError as error:
+            self.metrics.publish_errors[error.call] += 1
+            self.log(f"ci.publish_failed rule={rule.index} call={error.call} reason={error.reason}")
+            if phase == "judging":  # nothing changed at the registry: asked again from the next poll on
+                run.phase, run.retry_at = "queued", self.clock() + self.config.poll_seconds
+                return
+            await self._end_build(rule, run, "error", f"publish_{error.call}")
+            return
+        except ArchiveRefused as refused:
+            await self._end_build(rule, run, "failed", refused.reason)
+            return
+        except Exception as error:  # the service stays; the log names the class only
+            self.log(f"ci.publish_failed rule={rule.index} error={type(error).__name__}")
+            await self._end_build(rule, run, "error", UNKNOWN_FAILURE)
+            return
+        if phase == "judging" and result == UNCHANGED:
+            await self._end_build(rule, run, "unchanged")
+        elif phase == "judging" and result == RETAG:
+            publisher = self._publisher(rule.build)
+            run.phase = "retagging"
+            run.task = asyncio.ensure_future(
+                asyncio.to_thread(publisher.retag, rule.build.image, run.sha, rule.build.tag)
+            )
+        elif phase == "judging":
+            assert result == BUILD
+            run.phase = "ready"
+        else:
+            await self._end_build(rule, run, "retagged" if phase == "retagging" else "published")
+
+    async def _start_build(self, rule: BuildRule, run: BuildRun, fits: dict[str, bool]) -> bool:
+        """Start the build of `run` when a VM of the rule's size fits; True when it waits for room."""
+        repository = rule.repository
+        size = repository.build_size
+        if size not in fits:
+            try:
+                fits[size] = (await self.link.call("capacity", size=size)).get("fits") is True
+            except (LinkDown, LinkRefused):
+                fits[size] = False
+        if not fits[size]:
+            return True
+        if run.archive is None:
+            target = self.config.spool / f"{secrets.token_hex(12)}.tar.gz"
+            try:
+                await self.github.archive(repository, run.sha, target)
+            except GitHubUnavailable as error:
+                self.metrics.github["archive"] += 1
+                self.log(f"ci.github_failed call=archive error={error.kind}")
+                return False  # asked again on the next tick; it holds no room
+            run.archive = target
+        fits.pop(size)  # this build takes the room: the next one asks again
+        try:
+            answer = await self.link.call(
+                "build",
+                owner=_owner_of(repository),
+                archive=run.archive.name,
+                key=f"{repository.key}/build/{rule.build.branch}@{run.sha}",
+                build={
+                    "repo": repository.repo,
+                    "branch": rule.build.branch,
+                    "sha": run.sha,
+                    "size": size,
+                    "timeout_seconds": repository.build_timeout_seconds,
+                    "max_bytes": repository.build_max_bytes,
+                },
+            )
+        except LinkDown:
+            return True  # the runner is away: asked again on the next tick
+        except LinkRefused as refused:
+            self.log(f"ci.build_refused rule={rule.index} code={refused.code}")
+            await self._end_build(rule, run, "error", refused.code)
+            return False
+        run.phase, run.check_id, run.started_at = "running", str(answer["check_id"]), self.clock()
+        self.log(f"ci.build_started rule={rule.index} check_id={run.check_id} task_id={repository.task_id}")
+        self._want_build(rule, run.sha, "pending", "building")
+        run.accepted = True
+        await self._audit_build(rule, run, "accepted")
+        await self._post_build(rule)
+        return False
+
+    async def _follow_build(self, rule: BuildRule, run: BuildRun) -> None:
+        """The runner's result of a running build; once it passed, its archive is checked and published in a task."""
+        try:
+            answer = await self.link.call("result", check_id=run.check_id)
+        except LinkDown:
+            return
+        except LinkRefused as refused:
+            await self._end_build(
+                rule, run, "error", "runner_restarted" if refused.code == "not_found" else refused.code
+            )
+            return
+        state = answer.get("state")
+        if state not in FINAL:
+            return
+        duration, workvm = answer.get("duration_ms"), answer.get("workvm_id")
+        run.duration_ms = duration if isinstance(duration, int) and not isinstance(duration, bool) else None
+        run.workvm_id = workvm if isinstance(workvm, str) else None
+        job_id = answer.get("job_id")
+        run.job_id = job_id if isinstance(job_id, str) else None
+        reason = answer.get("reason") if isinstance(answer.get("reason"), str) else None
+        if state != "passed":  # `failed` (the command) and `timed_out` are failures, as for a check (`STATUS_OF`)
+            outcome = "failed" if STATUS_OF[str(state)] == "failure" else "error"
+            await self._end_build(rule, run, outcome, reason or (None if state == "failed" else str(state)))
+            return
+        image = _image_of(answer.get("image"))
+        if image is None:
+            await self._end_build(rule, run, "error", IMAGE_MISSING)
+            return
+        run.phase, run.image = "publishing", image[0]
+        run.task = asyncio.ensure_future(self._publish(rule, run, image))
+
+    async def _publish(self, rule: BuildRule, run: BuildRun, image: tuple[str, int, str]) -> None:
+        """Check the archive and push it (`publish.py`, in a thread); the archive goes whatever the outcome."""
+        path = self.config.image_dir / image[0]
+        try:
+            checked: Image = await asyncio.to_thread(check_archive, path, size=image[1], sha256=image[2])
+            publisher = self._publisher(rule.build)
+            await asyncio.to_thread(publisher.publish, rule.build.image, path, checked, run.sha, rule.build.tag)
+        finally:
+            with contextlib.suppress(OSError):
+                await asyncio.to_thread(path.unlink, missing_ok=True)
+
+    async def _end_build(self, rule: BuildRule, run: BuildRun, outcome: str, reason: str | None = None) -> None:
+        """The active head ended (`BUILD_OUTCOMES`): never built again in this start; its status, audit and
+        metrics."""
+        rule.active = None
+        rule.judged.add(run.sha)
+        self.metrics.builds[outcome] += 1
+        if run.started_at is not None:
+            self.metrics.build_seconds += max(0.0, self.clock() - run.started_at)
+        self._drop_build_archive(run)
+        build = rule.build
+        if outcome in ("published", "retagged"):
+            self._want_build(rule, run.sha, "success", f"published {build.image}:{run.sha[:12]} and :{build.tag}")
+        elif outcome != "unchanged":
+            text = outcome if reason is None else f"{outcome} ({reason})"
+            self._want_build(rule, run.sha, "failure" if outcome == "failed" else "error", text)
+        if run.accepted:
+            await self._audit_build(rule, run, "ended", outcome=outcome, reason=reason)
+        self.log(f"ci.build_ended rule={rule.index} outcome={outcome} reason={reason or '-'}")
+        await self._post_build(rule)
+
+    async def _audit_build(
+        self, rule: BuildRule, run: BuildRun, stage: str, *, outcome: str | None = None, reason: str | None = None
+    ) -> None:
+        repository = rule.repository
+        target = build_target(self.audit_key, repository.key, rule.build.branch, run.sha)
+        detail = {
+            "stage": stage,
+            "event": BUILD_EVENT,
+            "basis": BUILD_BASIS,
+            "reason": reason,
+            "result": outcome,
+            "size": repository.build_size,
+            "duration_ms": run.duration_ms if stage == "ended" else None,
+            "workvm_id": run.workvm_id if stage == "ended" else None,
+        }
+        if stage == "ended" and run.job_id is not None:  # JOB-TIMELINE, as `_audit`: only a set job ID is sent
+            detail["job_id"] = run.job_id
+        result = "ok" if stage == "accepted" or outcome == "published" else "failed"
+        await self._audit_row(repository.task_id, target, f"rule={rule.index}", result, detail)
+
+    def _want_build(self, rule: BuildRule, sha: str, state: str, description: str) -> None:
+        """The `agent/image` status of `sha` to post; it replaces an earlier one of the same head not posted yet."""
+        rule.statuses = [item for item in rule.statuses if item[0] != sha] + [(sha, state, description)]
+
+    async def _post_build(self, rule: BuildRule) -> None:
+        """Post the rule's `agent/image` statuses; one GitHub did not take is posted again on the next tick, one it
+        refuses for good (`PERMANENT`) is dropped."""
+        link = self.config.link(rule.repository.task_id)
+        for item in list(rule.statuses):
+            sha, state, description = item
+            try:
+                await self.github.status(
+                    rule.repository, sha, state=state, context=BUILD_CONTEXT, description=description, target_url=link
+                )
+            except GitHubUnavailable as error:
+                self.metrics.github["status"] += 1
+                self.log(f"ci.github_failed call=status error={error.kind}")
+                if error.kind not in PERMANENT:
+                    continue
+            rule.statuses.remove(item)
+
+    def _drop_build_archive(self, run: BuildRun) -> None:
+        if run.archive is not None:
+            with contextlib.suppress(OSError):
+                run.archive.unlink()
+            run.archive = None
+
     # -- the spool -------------------------------------------------------------------------------------------------
 
     def _drop_archive(self, head: Head) -> None:
@@ -1939,14 +2400,19 @@ class Controller:
             head.archive = None
 
     def sweep_spool(self) -> None:
-        """Delete archives no head holds that are older than `ARCHIVE_KEEP_S` (left by a restart)."""
+        """Delete head archives (spool) and image archives (`images`, ADR-865) no head or build holds that are older
+        than `ARCHIVE_KEEP_S` (left by a restart)."""
         held = {head.archive for head in self.heads.values() if head.archive is not None}
+        runs = [run for rule in self.build_rules for run in (rule.active, rule.queued) if run is not None]
+        held |= {run.archive for run in runs if run.archive is not None}
+        held |= {self.config.image_dir / run.image for run in runs if run.image is not None}
         now = self.wall()
-        with contextlib.suppress(OSError):
-            for path in self.config.spool.glob("*.tar.gz"):
-                with contextlib.suppress(OSError):
-                    if path not in held and now - path.stat().st_mtime >= ARCHIVE_KEEP_S:
-                        path.unlink()
+        for directory, pattern in ((self.config.spool, "*.tar.gz"), (self.config.image_dir, "*.tar")):
+            with contextlib.suppress(OSError):
+                for path in directory.glob(pattern):
+                    with contextlib.suppress(OSError):
+                        if path not in held and now - path.stat().st_mtime >= ARCHIVE_KEEP_S:
+                            path.unlink()
 
 
 def write_metrics(directory: Path, text: str) -> None:
@@ -1986,7 +2452,9 @@ async def serve(
         except Exception as error:  # the service stays; the log names the class only
             controller.log(f"ci.tick_failed error={type(error).__name__}")
         if textfile_dir is not None:
-            text = controller.metrics.render(list(controller.heads.values()), controller.clock())
+            text = controller.metrics.render(
+                list(controller.heads.values()), controller.clock(), controller.build_rules
+            )
             with contextlib.suppress(OSError):
                 write_metrics(textfile_dir, text)
         with contextlib.suppress(TimeoutError):
@@ -2095,6 +2563,10 @@ def _parser() -> argparse.ArgumentParser:
     uninstall_parser.add_argument("--base", type=Path, default=BASE)
     uninstall_parser.add_argument("--purge", action="store_true")
     uninstall_parser.add_argument("--dry-run", action="store_true")
+    registry_parser = commands.add_parser("registry", help="the registry token of the build rules (root)")
+    registry_parser.add_argument("action", choices=("set",))
+    registry_parser.add_argument("--host", required=True)
+    registry_parser.add_argument("--username", required=True)
     return parser
 
 
@@ -2128,7 +2600,7 @@ def _install(args: argparse.Namespace, line: Callable[[str], None], host: Any) -
     return install.install(options, line, host)
 
 
-def main(
+def main(  # noqa: PLR0911 - one return per command
     argv: Sequence[str] | None = None,
     *,
     run: Callable[[Coroutine[Any, Any, Any]], Any] = asyncio.run,
@@ -2137,7 +2609,9 @@ def main(
 ) -> int:
     """`agent-ci --config <file> [--textfile-dir <dir>]`: the controller service (launchd starts it);
     `agent-ci --config <file> setup [manifest|convert|finish]`: create and install the GitHub App (`setup`, or the
-    operator's steps `operator_setup`); `install` / `uninstall`: the controller on this pool device (`install.py`).
+    operator's steps `operator_setup`); `install` / `uninstall`: the controller on this pool device (`install.py`);
+    `registry set --host <host> --username <name>`: the registry token of the build rules, from standard input
+    (`install.registry_set`, ADR-865).
     `python -m agent_runner.ci.controller` is the same program without the console script `agent-ci`."""
     from agent_runner.ci.github import AppGitHub  # noqa: PLC0415 - the service only
     from agent_runner.ci.link import RunnerLink  # noqa: PLC0415
@@ -2150,6 +2624,10 @@ def main(
 
     if args.command in ("install", "uninstall"):
         return _install(args, line, host)
+    if args.command == "registry":
+        from agent_runner.ci.install import registry_set  # noqa: PLC0415
+
+        return registry_set(args.config, args.host, args.username, line, read or sys.stdin.read, system=host)
     try:
         config = load(args.config)
     except ConfigError as error:

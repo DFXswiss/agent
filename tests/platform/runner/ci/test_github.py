@@ -505,5 +505,43 @@ def test_the_double_refuses_what_github_refuses() -> None:
     assert double.handle("GET", codeload, {"authorization": "Bearer t11"})[0] == 400
     assert double.handle("GET", f"/codeload/{REPO}/legacy.tar.gz/{'c' * 40}", {})[0] == 404
     assert double.handle("GET", f"/repos/{REPO}/tarball/{'c' * 40}", {"authorization": "Bearer t11"})[0] == 404
+    assert double.handle("GET", f"/repos/{REPO}/git/blobs/{'c' * 40}", {"authorization": "Bearer t11"})[0] == 404
     double.faults[f"/repos/{REPO}/pulls"] = [(503, {"message": "down"})]
     assert double.handle("GET", f"/repos/{REPO}/pulls", {})[0] == 503
+
+
+def test_the_head_of_a_branch_of_a_build_rule() -> None:
+    """ADR-865: `GET /repos/{repo}/branches/{branch}` names the head of the branch; a branch that does not exist is
+    None; an answer without a commit SHA, a refusal or a server failure is `GitHubUnavailable`."""
+    double = _github()
+    double.branches[(REPO, "develop")] = ["c" * 40, SHA]
+    double.branches[(REPO, "release/2026.12")] = ["d" * 40]
+    app = _app(double)
+    repository = app.config.repositories[0]
+    assert asyncio.run(app.branch_head(repository, "develop")) == SHA
+    assert asyncio.run(app.branch_head(repository, "release/2026.12")) == "d" * 40
+    assert asyncio.run(app.branch_head(repository, "gone")) is None
+    assert ("GET", f"/repos/{REPO}/branches/develop") in double.journal
+    # GitHub resolves `refs/heads/<branch>` and answers the branch's name: the head of another branch than the one asked
+    # for; `heads/<branch>` is no branch there (404)
+    double.branches[(REPO, "main")] = ["e" * 40]
+    double.tokens["t11"] = 11
+    answer = double.handle("GET", f"/repos/{REPO}/branches/refs/heads/main", {"authorization": "Bearer t11"})
+    assert json.loads(answer[2])["name"] == "main"
+    with pytest.raises(GitHubUnavailable, match="invalid_response"):
+        asyncio.run(app.branch_head(repository, "refs/heads/main"))
+    assert double.handle("GET", f"/repos/{REPO}/branches/heads/main", {"authorization": "Bearer t11"})[0] == 404
+    assert asyncio.run(app.branch_head(repository, "heads/main")) is None
+    double.faults["branch"] = [
+        (200, {"commit": {"sha": "short"}}),
+        (200, {"commit": "x"}),
+        (200, "[1]"),
+        (200, {"name": "main", "commit": {"sha": SHA}}),
+        (200, {"commit": {"sha": SHA}}),
+        (500, {"message": "down"}),
+    ]
+    for kind in ("invalid_response",) * 5 + ("server_error",):
+        with pytest.raises(GitHubUnavailable, match=kind):
+            asyncio.run(app.branch_head(repository, "develop"))
+    with pytest.raises(GitHubUnavailable, match="forbidden"):
+        asyncio.run(_app(_github(pull_requests="read")).branch_head(repository, "develop"))  # Contents: read missing

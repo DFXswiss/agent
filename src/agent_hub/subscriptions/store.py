@@ -52,7 +52,8 @@ from agent_hub.credentials.records import (
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
-from agent_hub.models.quotas import own_usage, subscription_usage
+from agent_hub.models import limits
+from agent_hub.models.quotas import further_state, own_usage
 from agent_hub.subscriptions import need
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.shared import released_in
@@ -157,16 +158,20 @@ def rows_for(connection: Connection, user: UUID, now: datetime) -> list[dict[str
     readings = _further_readings(connection, "owner_id = %s", user)
     duplicate = bool(duplicate_owners(connection, [user]))
     needs = need.of_owner(connection, user)
+    records = owner_records(connection, user)
+    held = limits.states(connection, [str(identity.id) for identity in records], now)
     found = []
-    for identity in owner_records(connection, user):
+    for identity in records:
         if identity.primary:
             reading = _primary_reading(connection, user)
             state = None if reading is None else own_usage(connection, user, reading["windows"], now)
             fable = None if reading is None else own_usage(connection, user, reading["windows"], now, fable=True)
         else:
             reading = readings.get(identity.id)
-            state = None if reading is None else subscription_usage(reading["windows"], now)
-            fable = None if reading is None else subscription_usage(reading["windows"], now, fable=True)
+            # the state everybody reads, with the limit the hub keeps centrally (ADR-818 section 6)
+            windows, limit = None if reading is None else reading["windows"], held.get(str(identity.id))
+            state = further_state(windows, now, limit)
+            fable = further_state(windows, now, limit, fable=True)
         row = {**subscription_meta(identity), "reading": reading, "state": state, "fable_state": fable}
         found.append({**row, "duplicate": duplicate and identity.primary, "need": needs.get(identity.id)})
     return found
