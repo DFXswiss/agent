@@ -408,7 +408,7 @@ class Device:
     def daemon_env(self) -> dict[str, str]:
         """The daemon's environment of the plist with the runner account's `HOME` when the plist names none: `env -i`
         drops the `HOME` that `sudo -H` sets, and without it `limactl` finds no `~/.lima` (doctor's `lima=fail
-        lima_missing` and `vz=fail vz_unavailable` on dfx500, 2026-12-10, while both were fine). launchd gives the
+        lima_missing` and `vz=fail vz_unavailable` on a platform device, 2026-12-10, while both were fine). launchd gives the
         daemon itself the account's `HOME`, so this is the environment the daemon runs in."""
         if "HOME" in self.env:
             return dict(self.env)

@@ -58,7 +58,7 @@ def test_install_under_pytest_writes_into_home_without_launchctl(
     assert env_vars["AGENT_RUNNER_VM_PREFIX"] == "wp-run01-"
     assert env_vars["AGENT_RUNNER_HUB_URL"] == "http://127.0.0.1:9"
     # the runner account's home: a command with exactly this environment (`env -i` of the release script) finds
-    # `~/.lima` as the daemon does (dfx500, 2026-12-10)
+    # `~/.lima` as the daemon does (a platform device, 2026-12-10)
     assert env_vars["HOME"] == str(captured.host.account("runneruser").home)
     assert "PYTEST_CURRENT_TEST" not in env_vars
     assert "SUDO_USER" not in env_vars

@@ -1036,10 +1036,10 @@ def test_uninstall_as_root_keeps_the_plists_home_and_needs_a_known_account(
     env = env_for(runner_home)
     captured = make_host(env, geteuid=lambda: 0)
     plist = runner_home / "swiss.dfx.agent-runner.plist"
-    installed_plist(plist, env={"AGENT_RUNNER_HOME": "/srv/runner", "HOME": "/Users/runner", "PATH": "/usr/bin"})
+    installed_plist(plist, env={"AGENT_RUNNER_HOME": "/srv/runner", "HOME": "/var/runner-home", "PATH": "/usr/bin"})
     fake_tools.answers["sudo"] = [(0, "", "")]
     assert run_cli(["uninstall"], captured.host) == 0
-    assert [arg for arg in fake_tools.calls[-1][1] if arg.startswith("HOME=")] == ["HOME=/Users/runner"]
+    assert [arg for arg in fake_tools.calls[-1][1] if arg.startswith("HOME=")] == ["HOME=/var/runner-home"]
     # an account the system does not know: nothing is removed
     fake_tools.calls.clear()
     installed_plist(plist, user="ghost")

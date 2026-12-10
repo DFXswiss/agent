@@ -137,7 +137,7 @@ class FakeDevice:
         """Once the daemon of this release is stopped, no release's `status` reads the store."""
         self.probe_takes = 0.0
         """The clock time every health probe takes."""
-        self.account_home: str | None = "/Users/runner"
+        self.account_home: str | None = "/var/runner-home"
         """The home directory of the runner account in the user database (None: no such account)."""
         self.homes: list[str] = []
         """The `HOME` of every runner command (`runner`)."""
@@ -1529,19 +1529,19 @@ def test_preflight_counts_warnings_and_stops_on_a_failed_check(device: FakeDevic
 
 
 def test_the_runner_commands_get_the_runner_accounts_home(device: FakeDevice) -> None:
-    """dfx500, 2026-12-10: the plists carry no `HOME`, and `env -i` drops the one `sudo -H` set, so `limactl` of the
+    """A platform device, 2026-12-10: the plists carry no `HOME`, and `env -i` drops the one `sudo -H` set, so `limactl` of the
     doctor found no `~/.lima` (`lima=fail lima_missing`, `vz=fail vz_unavailable`) and the preflight went red. Every
     runner command (and `workvm install` as root) gets the runner account's home; a `HOME` the plist names wins."""
     assert main(device, "preflight", "--commit", NEW) == 0
     assert device.homes
-    assert set(device.homes) == {"/Users/runner"}
+    assert set(device.homes) == {"/var/runner-home"}
     data = plistlib.loads(device.plist.read_bytes())
-    data["EnvironmentVariables"]["HOME"] = "/Users/elsewhere"
+    data["EnvironmentVariables"]["HOME"] = "/var/elsewhere"
     device.plist.write_bytes(plistlib.dumps(data))
     device.homes.clear()
     assert main(device, "preflight", "--commit", NEW) == 0
     assert device.homes
-    assert set(device.homes) == {"/Users/elsewhere"}
+    assert set(device.homes) == {"/var/elsewhere"}
 
 
 def test_a_runner_account_without_a_home_is_red(device: FakeDevice) -> None:

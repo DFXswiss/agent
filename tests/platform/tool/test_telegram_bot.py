@@ -684,6 +684,24 @@ def test_link_sends_the_code_hash_to_the_orchestrators_device_and_follows_it(
     no_token_anywhere(hub, started)
 
 
+def test_link_to_a_device_without_the_telegram_bridge_names_it(tool: Tool, hub: HubFake, account: User) -> None:
+    """Production 2026-12-10: the device of the hosted orchestrator ran a runner without the bridge and answered each
+    link `failed upstream_error` at once. The hub refuses such a link (`409 peer_outdated`, `agent_hub.requests.store`);
+    the tool passes the refusal on with the device to update, and no request is stored (the guide's Telegram
+    section)."""
+    _org, _wg, device = assign_device(tool, hub, account)
+    assert connect(tool, "--confirm-notice")[0] == 0
+    hosted(hub, account, device)
+    relay_of(hub).features[device] = ["log.admit", "task.model"]  # a runner of before the bridge
+    code, refused = tool.run("telegram", "link")
+    assert code == 1, refused
+    assert (refused["error"], refused["hub_error"], refused["devices"]) == ("hub_refused", "peer_outdated", [device])
+    assert relay_of(hub).requests == {}
+    relay_of(hub).features[device] = ["log.admit", "task.model", "telegram"]
+    code, started = tool.run("telegram", "link")
+    assert (code, started["device_id"]) == (0, device)
+
+
 def test_link_gives_the_deep_link_only_while_the_bot_is_ok(tool: Tool, hub: HubFake, account: User) -> None:
     """ADR-706 sections 3 and 7: the username is never checked against `getMe`, so the deep link waits for the state
     `ok`; in every other state the answer has `link` null and keeps the line to send."""
