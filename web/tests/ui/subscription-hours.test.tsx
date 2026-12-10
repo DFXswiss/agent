@@ -265,6 +265,24 @@ describe('the token use per hour', () => {
     expect(screen.queryByTestId('subscriptions.hours')).toBeNull();
   });
 
+  it('keeps the positions and colours of the lines of the course', async () => {
+    const t = await world();
+    t.client.on(HOURS, () => hours(DAY, { 0: 1250 }, { 1: 5 }));
+    // the course holds "view only" first and "DFX Workspace" second; the hours hold no use of "view only"
+    const course = ['view:claude', 'workspace:claude'];
+    const element = <HoursChart range={historyRange('24h')} course={course} />;
+    mount(t, [{ path: '/subscriptions', element }], '/subscriptions');
+    const chart = await within(await screen.findByTestId('subscriptions.hours')).findByTestId('uplot');
+    expect(chart).toHaveTextContent(
+      'Token use per hour: View only · Claude, DFX Workspace · Claude, Other subscriptions (your use) · Claude |',
+    );
+    const [view, workspace, other] = chart.getAttribute('data-values')!.split(';');
+    const zeros = (count: number) => Array.from({ length: count }, () => 0);
+    expect(view!.split(',').map(Number)).toEqual(zeros(25));
+    expect(workspace!.split(',').map(Number)).toEqual([1250, ...zeros(24)]);
+    expect(other!.split(',').map(Number)).toEqual([0, 5, ...zeros(23)]);
+  });
+
   it('writes the hours in the language of the page', async () => {
     const t = await world();
     t.client.on(HOURS, () => hours());
