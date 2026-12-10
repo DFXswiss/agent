@@ -2,7 +2,8 @@
 
 Runs as root on the device (`sudo -n <python> - <phase> --commit <sha>`; the release command pipes this file of the
 release commit in). Standard library only: it runs before the release's own environment exists. Every runner step runs
-as the runner account named in the installed LaunchDaemon, with the daemon's environment from that plist.
+as the runner account named in the installed LaunchDaemon, with the daemon's environment as launchd builds it: the
+account's `HOME`, `USER`, `LOGNAME` and `SHELL`, the plist's `EnvironmentVariables` over them (`Device.with_env`).
 
 Layout below `RELEASE_BASE` (the runner account's): `repo.git` (a bare clone), `releases/<sha>/` (a worktree of the
 commit with its own `.venv`, complete once `.release-prepared` exists), `current`, a link to the active release, and
@@ -77,6 +78,7 @@ import fcntl
 import json
 import os
 import plistlib
+import pwd
 import re
 import shutil
 import signal
@@ -214,6 +216,18 @@ def _run(argv: Sequence[str]) -> Done:
     return Done(found.returncode, found.stdout, found.stderr)
 
 
+def _account(name: str) -> dict[str, str]:
+    """What launchd gives a job with `UserName` from the account database, below the plist's `EnvironmentVariables`
+    (which win): `HOME`, `USER`, `LOGNAME` and `SHELL` of the account. The installers write none of them into the
+    plist, and `env -i` (`Device.with_env`) drops the `HOME` that `sudo -H` sets, so a runner step gets them from here:
+    without `HOME` Lima's `limactl` stops at once and the doctor reports `lima_missing` and `vz_unavailable`."""
+    try:
+        entry = pwd.getpwnam(name)
+    except KeyError:
+        raise Red("account_unknown") from None
+    return {"HOME": entry.pw_dir, "USER": entry.pw_name, "LOGNAME": entry.pw_name, "SHELL": entry.pw_shell}
+
+
 def _out(line: str) -> None:
     """A line to the device's release log (`LOG_PATH`) and to the caller. A caller that went away (the SSH connection
     of the release command dropped) costs nothing: the step goes on and its lines stay in the log."""
@@ -260,6 +274,8 @@ class System:
     lock: Callable[[], None] = lock
     admin: Callable[[], str | None] = lambda: os.environ.get("SUDO_USER")
     """The administrator the release command signs in as (`sudo` names it): Claude Code on the host is theirs."""
+    account: Callable[[str], dict[str, str]] = _account
+    """What launchd sets for the runner account before the plist's variables (`_account`)."""
 
 
 @dataclass
@@ -334,6 +350,8 @@ class Device:
     """`PYTHON`: the setting, else the interpreter of the running daemon's venv."""
     legacy: Path | None = None
     """The interpreter the plist starts when it does not start `current` (a device `adopt` has not switched over)."""
+    account: dict[str, str] = field(default_factory=dict)
+    """What launchd sets for the runner account below `env` (`System.account`): `HOME`, `USER`, `LOGNAME`, `SHELL`."""
     facts: dict[str, str] = field(default_factory=dict)
     plans: dict[str, Plan] = field(default_factory=dict)
 
@@ -394,9 +412,11 @@ class Device:
         return done
 
     def with_env(self, argv: Sequence[str], extra: dict[str, str] | None = None) -> list[str]:
-        """`argv` as the runner account with the daemon's environment only (its `PATH` finds PostgreSQL and Lima),
-        `extra` over it."""
-        assignments = [f"{key}={value}" for key, value in sorted({**self.env, **(extra or {})}.items())]
+        """`argv` as the runner account with the daemon's environment only, as launchd builds it: the account's
+        variables (`account`, among them `HOME`, which Lima needs), the plist's over them (its `PATH` finds PostgreSQL
+        and Lima), `extra` over both."""
+        merged = {**self.account, **self.env, **(extra or {})}
+        assignments = [f"{key}={value}" for key, value in sorted(merged.items())]
         return self.as_user(["/usr/bin/env", "-i", *assignments, *argv])
 
     def runner(
@@ -480,7 +500,8 @@ def load_device(system: System, conf: Conf, plist: Path, *, adopting: bool = Fal
     else:
         base, legacy = conf.base or Path(env["AGENT_RUNNER_HOME"]).parent / DEFAULT_BASE, program
     python = conf.python or venv_python(program)
-    return Device(system, conf, data["UserName"], env, plist, base, python, legacy)
+    account = system.account(data["UserName"])
+    return Device(system, conf, data["UserName"], env, plist, base, python, legacy, account)
 
 
 def adopt(device: Device) -> None:

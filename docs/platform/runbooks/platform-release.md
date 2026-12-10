@@ -51,7 +51,7 @@ a change. Each phase below runs only for what the plan names.
 | adopt | - | every device: one not yet in the release layout switches over itself, without a restart (§2.1); a switched-over device answers `state=adopted` |
 | plan | the hub's running commit against the release: hub, web, model catalog, migrations; the stack files against the running stack | each device decides for itself: the runner against `current`, each image against the commit it was built from |
 | stack | only when the hub or its stack changes: the stack files of that checkout go to the hub host | - |
-| preflight | database and hub healthy | devices that change: `current`, free space ≥ 5 GiB, a hub connection, `doctor` without `fail` |
+| preflight | database and hub healthy | devices that change: `current`, free space ≥ 5 GiB, a hub connection, `doctor` without `fail` (run as the runner account with the daemon's environment as launchd builds it, §2) |
 | prepare | only when the hub changes: source and image of the commit, built beside the running hub (a stack change alone reuses the running image) | `releases/<commit>/` with its `.venv`, beside the running runner, only when the runner or an image changes |
 | hub | migration plan; a restore point only with a pending migration; switch; checks; red: way back | - |
 | runners | - | only devices whose runner changes - the first of them alone, then the others in parallel: drain, stop the daemon and its PostgreSQL, store clone, switch, start, new hub connection, end of the drain; red: way back. A device whose runner does not change is not drained and not restarted |
@@ -101,7 +101,11 @@ finishes it on that device alone).
 ## 2. A runner device's side
 
 `runner_update.py <phase> --commit <sha>` as root, phases `adopt` (§2.1), `plan`, `preflight`, `prepare`, `switch`,
-`images`, `cleanup` or `all`. `plan` fetches the commit into `<base>/repo.git` and runs its `components.py` as the runner account; the
+`images`, `cleanup` or `all`. Every step of the runner account runs with the daemon's environment as launchd builds
+it for the LaunchDaemon: the account's `HOME`, `USER`, `LOGNAME` and `SHELL` from the account database, the plist's
+`EnvironmentVariables` over them. The installers write no `HOME` into the plist, and none is needed there: without
+it in a step's environment Lima's `limactl` stops and `doctor` reports `lima_missing` and `vz_unavailable` on a
+healthy device; an account the database does not know is red `account_unknown`. `plan` fetches the commit into `<base>/repo.git` and runs its `components.py` as the runner account; the
 other phases act on that plan: `prepare` is `not_needed` when nothing changes, `switch` is `unchanged` (no drain, no
 restart) when the runner does not change - green only while the running daemon runs, else exit 3
 `current_not_running` -, `images` builds only the images whose bundle changed and records each in
@@ -217,6 +221,7 @@ switch (a physical copy with `pg_basebackup`, its time follows the disks). The d
 | `reason=claude_pin_unreadable` / `claude_admin_unknown` / `claude_install` (phase `images`, exit 4) | the release's `images/versions.json` names no version; `sudo` named no administrator (the release command signs in as root); or `npm install -g` failed or left another version in the daemon's `PATH` | the runner and the golden run; doctor warns `login_cli version_mismatch` until the next release installs it - sign in as an administrator, check `npm` in the daemon's `PATH` (runner-installation.md §1) |
 | `reason=unexpected_<error>` | a fault of the script or the device | exit 1: nothing switched; exit 3 (during a switch): as exit 3 below; exit 4 (after a green switch, in `all` or in `images`/`cleanup` while `current` is the release): the new release runs - run `images` and `cleanup` again on their own |
 | `reason=doctor_failed` (with `doctor_fail=<checks>`) | a `doctor` check fails on the device | fix it as in [runner-installation.md §4](runner-installation.md#4-agent-runner-doctor) |
+| `reason=account_unknown` | the account database does not know the runner account the LaunchDaemon names (`UserName`) | compare the plist with the device's accounts; nothing changed on the device |
 | `reason=hub_never_connected` | the running runner never reached the hub | `agent-runner status`, `doctor hub` |
 | `release.drain busy …` | operations still executed when the drain's wait ended | none: they end with `timeout` as before; a longer `DRAIN_WAIT_S` (within the limit of §2) waits for them |
 | `release.drain resume_failed release=… expires_s=1200` | the drain could not be ended after the switch | the release is green; the runner executes the held operations when the drain expires, or at once after `agent-runner operations resume` by hand (§2.2) |

@@ -156,6 +156,11 @@ class FakeDevice:
         self.installs: list[list[str]] = []
         """Every `workvm install` (as root)."""
         self.workvm_rc = 0
+        self.accounts = {"HOME": "/Users/runner", "USER": "runner", "LOGNAME": "runner", "SHELL": "/bin/zsh"}
+        """What launchd sets for the runner account (`System.account`)."""
+        self.looked_up: list[str] = []
+        self.doctor_env: list[str] = []
+        """The environment of the last `doctor` (its `KEY=VALUE` words after `env -i`)."""
 
     @property
     def pid(self) -> Path:
@@ -185,7 +190,13 @@ class FakeDevice:
             lock=self.lock,
             probe=self.probe,
             admin=lambda: self.admin,
+            account=self.account,
         )
+
+    def account(self, name: str) -> dict[str, str]:
+        """The runner account in the account database (`System.account`); `accounts` names what it holds."""
+        self.looked_up.append(name)
+        return dict(self.accounts)
 
     def probe(self, argv: Sequence[str], timeout: float) -> Any:
         self.timeouts.append(timeout)
@@ -390,7 +401,15 @@ class FakeDevice:
         if args[0] == "doctor":
             if self.doctor_refused:
                 return ru.Done(1, json.dumps({"ok": False, "facts": [], "error": {"code": "store_unavailable"}}) + "\n")
-            return ru.Done(0, document(True, *self.doctor))
+            self.doctor_env = argv[argv.index("-i") + 1 : argv.index(python)]
+            checks = list(self.doctor)
+            if not any(word.startswith("HOME=") for word in self.doctor_env):
+                # limactl 2.3.0 stops with `$HOME is not defined`: the doctor finds neither Lima nor VZ
+                checks += [
+                    {"fact": "runner.doctor.check", "name": "lima", "result": "fail", "detail": "lima_missing"},
+                    {"fact": "runner.doctor.check", "name": "vz", "result": "fail", "detail": "vz_unavailable"},
+                ]
+            return ru.Done(0, document(True, *checks))
         if args[:2] == ["operations", "resume"]:
             self.resumed.append(release)
             return ru.Done(self.resume_rc)
@@ -1518,6 +1537,58 @@ def test_preflight_counts_warnings_and_stops_on_a_failed_check(device: FakeDevic
     assert main(device, "preflight", "--commit", NEW) == 1
     assert "release.preflight doctor_fail=hub" in device.lines
     assert device.lines[-1] == "release.red phase=preflight reason=doctor_failed exit=1"
+
+
+def test_preflight_runs_the_doctor_with_the_home_launchd_gives_the_daemon(device: FakeDevice) -> None:
+    """10.12.: a plist without `HOME` (the installers write none; launchd sets it for a `UserName` job) made the
+    doctor of the preflight fail `lima` and `vz` on a healthy device, because `env -i` dropped the `HOME` of `sudo -H`
+    and `limactl` stops without it. The doctor gets the account's variables below the plist's, as launchd builds them."""
+    assert "HOME" not in plistlib.loads(device.plist.read_bytes())["EnvironmentVariables"]
+    assert main(device, "preflight", "--commit", NEW) == 0
+    assert line(device, "release.preflight").startswith(f"release.preflight active={OLD[:12]} doctor_warn=0")
+    assert device.looked_up == ["runner"]  # the account the plist names
+    assert device.doctor_env == [
+        f"AGENT_RUNNER_HOME={device.home}", "AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB=400", "HOME=/Users/runner",
+        "LOGNAME=runner", "PATH=/usr/bin", "SHELL=/bin/zsh", "USER=runner",
+    ]  # fmt: skip
+    # without them (the environment before this change) the same healthy device fails as on 10.12.
+    device.accounts = {}
+    assert main(device, "preflight", "--commit", NEW) == 1
+    assert "release.preflight doctor_fail=lima,vz" in device.lines
+    assert device.lines[-1] == "release.red phase=preflight reason=doctor_failed exit=1"
+    # a variable the plist sets wins over the account's, as with launchd
+    device.accounts = {"HOME": "/Users/runner", "SHELL": "/bin/zsh"}
+    data = plistlib.loads(device.plist.read_bytes())
+    data["EnvironmentVariables"]["HOME"] = "/Users/elsewhere"
+    device.plist.write_bytes(plistlib.dumps(data))
+    device.lines.clear()
+    assert main(device, "preflight", "--commit", NEW) == 0
+    assert "HOME=/Users/elsewhere" in device.doctor_env
+    assert "HOME=/Users/runner" not in device.doctor_env
+
+
+def test_the_account_comes_from_the_account_database() -> None:
+    import pwd  # noqa: PLC0415 - only this test reads the real account database
+
+    me = pwd.getpwuid(os.getuid())
+    assert ru.System().account(me.pw_name) == {
+        "HOME": me.pw_dir, "USER": me.pw_name, "LOGNAME": me.pw_name, "SHELL": me.pw_shell,
+    }  # fmt: skip
+    with pytest.raises(ru.Red) as raised:
+        ru._account("no-such-runner-account-x")
+    assert raised.value.reason == "account_unknown"
+
+
+def test_an_unknown_runner_account_is_a_red_preflight(device: FakeDevice) -> None:
+    def unknown(_name: str) -> dict[str, str]:
+        raise ru.Red("account_unknown")
+
+    system = device.system()
+    system.account = unknown
+    given = [part for setting in settings(device) for part in ("--set", setting)]
+    assert ru.main(["preflight", "--commit", NEW, *given, "--plist", str(device.plist)], system) == 1
+    assert device.lines[-1] == "release.red phase=preflight reason=account_unknown exit=1"
+    assert not any("doctor" in call for call in device.calls)
 
 
 @pytest.mark.parametrize(

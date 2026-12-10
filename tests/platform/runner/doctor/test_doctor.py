@@ -415,6 +415,56 @@ def test_a_clock_outside_the_signature_window(case: Case) -> None:
     assert found["clock"] == [("fail", "skew_seconds", ">120")]
 
 
+def slow_state(case: Case, *, ahead: float, takes: float) -> None:
+    """The hub's clock is `ahead` seconds behind the device's (negative: before it); it stamps `hub_time` when the
+    request arrives, and building and sending the desired state takes `takes` seconds of both clocks."""
+    case.wall = WALL + ahead
+    case.hub.wall = lambda: case.wall - ahead
+    original = case.hub.active_state
+
+    def slow() -> dict[str, Any]:
+        state = original()
+        case.wall += takes
+        return state
+
+    case.hub.active_state = slow  # type: ignore[method-assign]
+
+
+def test_a_slow_state_answer_with_exact_clocks_is_no_skew(case: Case) -> None:
+    """10.12.: on a saturated device the signed state answer arrived 11 s after the hub stamped `hub_time`; both clocks
+    were exact, yet the doctor reported a skew of 11 s and stopped the release. The time of the round trip is no
+    skew."""
+    case.enroll()
+    slow_state(case, ahead=0, takes=11)
+    found = check_map(case.cli("doctor")[1])
+    assert found["hub"] == [("ok", "pinned_key", "active")]
+    assert found["clock"] == [("ok", "skew_seconds", "0")]
+
+
+@pytest.mark.parametrize(("ahead", "value"), [(10, "10"), (-20, "-9"), (6, "6")])
+def test_a_real_skew_still_fails_behind_a_slow_answer(case: Case, ahead: float, value: str) -> None:
+    """A clock that is really off lies outside the round trip by its skew less at most the round trip: ahead by its
+    whole skew, behind by the skew less the 11 s of the answer."""
+    case.enroll()
+    slow_state(case, ahead=ahead, takes=11)
+    assert check_map(case.cli("doctor")[1])["clock"] == [("fail", "skew_seconds", value)]
+
+
+@pytest.mark.parametrize(
+    ("sent", "received", "hub_time", "skew"),
+    [
+        (100.0, 111.0, 100.0, 0.0),  # stamped as the request left: the build and transfer are no skew
+        (100.0, 111.0, 111.0, 0.0),
+        (100.0, 111.0, 105.5, 0.0),
+        (100.0, 111.0, 90.0, 10.0),  # the device is ahead
+        (100.0, 111.0, 120.0, -9.0),  # the device is behind
+        (100.0, 100.0, 104.0, -4.0),  # no round trip: the plain difference
+    ],
+)
+def test_the_round_trip_skew(sent: float, received: float, hub_time: float, skew: float) -> None:
+    assert checks.round_trip_skew(sent, received, hub_time) == skew
+
+
 @pytest.mark.parametrize(
     ("answer", "hub", "clock"),
     [
