@@ -852,6 +852,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["seq"],
     },
     "logs.release": {"properties": {"enabled": [{"type": "boolean"}]}, "required": ["enabled"]},
+    "loki.claim": {"properties": {"granted": [{"type": "boolean"}]}, "required": ["granted"]},
     "loki.read": {
         "properties": {
             "operation_id": [

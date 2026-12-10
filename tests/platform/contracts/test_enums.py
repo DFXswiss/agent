@@ -252,6 +252,9 @@ CFP01_AUDIT = "cloudflare.pages"
 LOKI01_AUDIT = "loki.read logs.release"
 """ADR-775 sections 3 and 5 (contracts/changes/LOKI-01.md): the hub ran a session's log query; an admin released a
 workgroup for production logs."""
+LOKI02_AUDIT = "loki.claim"
+"""ADR-775 section 3 (contracts/changes/LOKI-02.md): the hub decided a claim of a start outside the permitted model
+access."""
 HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
 HOT51_AUDIT = "session.recovered session.recovery_exhausted"

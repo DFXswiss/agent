@@ -92,6 +92,12 @@ UNEXPECTED = "agent_start_failed"
 STORE_ATTEMPTS = 3
 """Runs of steps 1-3 when the store gave no connection in time (`PoolTimeout`, a peak; HOT-42) before the start
 fails; once the guest session exists a busy store fails the start as before."""
+CLAIM_ATTEMPTS = 4
+CLAIM_PAUSE_S = 3.0
+"""A start whose claim outside Anthropic the hub did not answer (`model.access.CLAIM_UNANSWERED`, ADR-775 section 3) is
+taken up `CLAIM_ATTEMPTS` times in all, after pauses growing by `CLAIM_PAUSE_S` (18 s in all, inside its turn of the
+start queue: kept short), before it fails `model_access_unavailable`. Counted apart from `STORE_ATTEMPTS`: each
+limit holds whatever order the two causes come in."""
 MEASURED = ("vm", "vm_ready", "model", "sandbox", "agent_starting", "tools_ready", "prompt_delivering", "working")
 JOURNAL_MEASURED = frozenset({"tools_ready", "prompt_delivering", "working"})
 
@@ -128,6 +134,12 @@ class StartFailed(Exception):
         super().__init__(reason)
         self.reason = reason
         self.details = details
+
+
+def _final(exc: StartFailed) -> StartFailed:
+    """The failure a start reports: a claim the hub never answered (`access.CLAIM_UNANSWERED`) is no reason of the
+    contract - the session had no access (`access.UNAVAILABLE`)."""
+    return StartFailed(access.UNAVAILABLE) if exc.reason == access.CLAIM_UNANSWERED else exc
 
 
 FINAL_REASONS = frozenset({"skills_unavailable"})
@@ -277,17 +289,22 @@ class Starter:
         timer = StartTimer(started=env.clock())
         self.timers[sid] = timer
         guest_made = [False]
-        attempt = 0
+        attempt = claims = 0
         while True:
             attempt += 1
             try:
                 await self._steps(desired, timer, guest_made)
             except PoolTimeout as exc:
-                if guest_made[0] or attempt == STORE_ATTEMPTS:
+                if guest_made[0] or attempt - claims >= STORE_ATTEMPTS:
                     return await self._failed(sid, exc, timer, guest_made[0])
                 # the store gave no connection in time (a peak): the steps so far stand, they are taken up again
                 env.line(f"start_deferred session_id={sid} attempt={attempt} reason=store_busy")
                 continue
+            except StartFailed as exc:
+                if await self._claim_again(sid, exc, claims + 1):
+                    claims += 1
+                    continue
+                return await self._failed(sid, _final(exc), timer, guest_made[0])
             except Ended:
                 self.timers.pop(sid, None)
                 if guest_made[0]:
@@ -328,13 +345,15 @@ class Starter:
         """Set the start of `session` up again on another VM (HOT-42): its agent made no progress on its VM. The
         session stays `agent_starting` (the hub's start states only go forward); a VM of the workgroup other than the
         old one is booked for it (`avoid`) - from then on the journal of the old VM no longer speaks for it -, the
-        guest session on the old VM is stopped, and steps 2-4 run on the new VM; the next transition from the journal
-        names the new VM. A new subagent is set up again the same way: it has its own empty workspace and may run on
+        guest session on the old VM is stopped, and steps 2-4 run on the new VM - the access resolved anew is stored
+        before the guest session is created, as at a first start; the next transition from the journal names the new VM
+        and that access. A new subagent is set up again the same way: it has its own empty workspace and may run on
         another VM than its parent (ADR-364 addendum 1; its request is completed by the subagent area as at its start).
         False (logged `start_restart_failed`) when that is not possible: a session of a test workgroup (its VM is its
         task's own), no other VM, or a failed step. A step that fails for a reason a new attempt cannot help
         (`FINAL_REASONS`: the organization's skill source, ADR-433 section 5) raises its `StartFailed`, so the caller
-        ends the session with that reason instead of a retry."""
+        ends the session with that reason instead of a retry; so does a claim of an access outside Anthropic the hub did
+        not answer (`access.CLAIM_UNANSWERED`, ADR-775 section 3), as `model_access_unavailable` (`_final`)."""
         env = self.env
         sid, old = session.id, session.vm_id
         if old is None or vm_choice(desired) or await self._dedicated(old):
@@ -353,10 +372,15 @@ class Starter:
                 await self._check_guest(guest, desired)
                 env.watch(row)
                 choice, credential = await self._model(desired)
+                # the access is resolved anew (and claimed, ADR-775 section 3): stored before the guest session exists,
+                # as a first start does, so the next transition names the access the session runs on
+                await self._set(sid, model_access=choice.access, model_id=choice.model_id)
                 await self._create(guest, await self._request(desired, choice, vm_id=row.id), row.id)
                 await self._provision(guest, sid, credential)
         except StartFailed as exc:
             env.line(f"start_restart_failed session_id={sid} code={exc.reason}")
+            if exc.reason == access.CLAIM_UNANSWERED:
+                raise _final(exc) from exc
             if exc.reason in FINAL_REASONS:
                 raise
             return False
@@ -365,6 +389,16 @@ class Starter:
             env.line(f"start_restart_failed session_id={sid} code={exc.code}")
             return False
         env.line(f"start_restarted session_id={sid} from_vm={old} vm_id={row.id}")
+        return True
+
+    async def _claim_again(self, sid: str, exc: StartFailed, attempt: int) -> bool:
+        """The hub did not answer the claim of a start outside Anthropic (`access.CLAIM_UNANSWERED`, ADR-775 section
+        3) on the claim's `attempt` and attempts are left: nothing was created yet (the claim comes before the guest
+        session), so the steps are taken up again after a pause (`CLAIM_PAUSE_S`)."""
+        if exc.reason != access.CLAIM_UNANSWERED or attempt >= CLAIM_ATTEMPTS:
+            return False
+        self.env.line(f"start_deferred session_id={sid} attempt={attempt} reason=claim_unanswered")
+        await asyncio.sleep(CLAIM_PAUSE_S * attempt)
         return True
 
     async def _failed(self, sid: str, exc: Exception, timer: StartTimer, guest_made: bool) -> StartReport:
@@ -446,6 +480,8 @@ class Starter:
         """Access kind, model and credential of the session (`model.access`, RUN-12)."""
         try:
             resolved = await access.resolve(self.env, desired)
+        except access.ClaimUnanswered:
+            raise StartFailed(access.CLAIM_UNANSWERED) from None  # tried again (`_start`, `prompts.resume`)
         except access.AccessRefused as exc:
             raise StartFailed(exc.reason) from None
         return resolved.choice, resolved.credential
