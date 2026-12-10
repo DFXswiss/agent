@@ -14,7 +14,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase, setActiveOrg } from '../../src/core/store/slices/session';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { KIND, type SubscriptionRow } from '../../src/core/subscriptions/subscriptions';
 import { dayOf } from '../../src/core/subscriptions/usage';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
@@ -24,6 +24,7 @@ import {
   SubscriptionUsageScreen,
 } from '../../src/ui/screens/subscriptions/SubscriptionUsageScreen';
 import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
+import { nameOrgs } from '../../src/ui/subscriptions/useUsage';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
 import { mount } from './chat-world';
@@ -689,6 +690,24 @@ describe('who used how much: one subscription', () => {
     const other = await screen.findByTestId('subusage.subscription');
     expect(within(other).getByTestId('subusage.foreign')).toBeVisible();
     expect(within(other).queryByTestId('subusage.workspace')).toBeNull();
+  });
+
+  it('names people by every organization of the user and every one a shared subscription is usable through', () => {
+    const row = (key: string, use: SubscriptionRow['use'], source: SubscriptionRow['source'] = 'shared') =>
+      ({ key, source, use }) as SubscriptionRow;
+    // the known organizations, a share of two organizations, the operator's pool (no organization) and an own record
+    expect(
+      nameOrgs(
+        ['org-b', 'org-a'],
+        [
+          row('1', { pool: false, orgs: ['org-c', 'org-a'] }),
+          row('2', { pool: true, orgs: [] }),
+          row('3', 'own', 'record'),
+          row('4', null),
+          row('5', { pool: false, orgs: ['org-d'] }, 'record'),
+        ],
+      ),
+    ).toEqual(['org-a', 'org-b', 'org-c']);
   });
 
   it('marks the total of a chosen span without an estimate', async () => {

@@ -31,6 +31,8 @@ import { useAppEnv } from '../shell/context';
 import { useTexts } from './texts';
 import { REFRESH_MS } from './useSubscriptions';
 
+const NO_LINES: readonly string[] = [];
+
 /** The hours of a range as read. */
 interface Read {
   readonly range: string;
@@ -74,9 +76,13 @@ function useHours(range: HistoryRange) {
 export function HoursChart({
   range,
   onRange,
+  course = NO_LINES,
 }: {
   readonly range: HistoryRange;
   readonly onRange?: ((id: string) => void) | undefined;
+  /** The keys of the lines of the course of "net free" above it, in its order: the bars keep their positions and so
+   *  their colours (`hoursChart`); absent (no course), the hub's order. */
+  readonly course?: readonly string[] | undefined;
 }) {
   const { t } = useTexts();
   const { locale } = useI18n();
@@ -84,7 +90,12 @@ export function HoursChart({
   // the times of a bar's start and end in the viewer's zone, with the zone's offset where the clock changes
   const time = useMemo(() => hourTime(locale, localTimeZone()), [locale]);
   const { read, error, reload } = useHours(range);
-  const data = useMemo(() => (read === null ? null : hoursChart(read.hours)), [read]);
+  // the keys as one text: the course's list is a new array on every read of the summary, its lines rarely change
+  const lines = course.join('\n');
+  const data = useMemo(
+    () => (read === null ? null : hoursChart(read.hours, lines === '' ? [] : lines.split('\n'))),
+    [read, lines],
+  );
   const title = t('subscriptions.hours.title');
   return (
     <section className="flex flex-col gap-2" data-testid="subscriptions.hours" data-range={range.id}>

@@ -200,6 +200,8 @@ def test_a_member_sees_the_whole_use_of_the_workspace(meter: Meter) -> None:
     writer, reader = meter.scene.writer, meter.scene.reader
     shared = _record(meter, reader, primary=False)
     _use(meter, shared, reader, orgs=[meter.desk.org])
+    # nobody used it yet: a subscription of the workspace is listed only once somebody used it
+    assert _usage(writer, "period=week")["subscriptions"] == []
     task, session = meter.session("subscription")
     _prompts(meter, task, writer, reader)
     assert _push(meter, session, shared, triggered_by=writer.id) == ("ok", None)
@@ -231,6 +233,25 @@ def test_a_member_sees_the_whole_use_of_the_workspace(meter: Meter) -> None:
     # a member who used none of it sees it all the same
     [seen] = _usage(meter.scene.admin, "period=week")["subscriptions"]
     assert (seen["workspace"], seen["total"], seen["people"]) == (True, theirs["total"], theirs["people"])
+
+
+def test_an_answer_above_its_bound_is_logged_never_cut(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The workspace may hold more subscriptions than the contract's bound (`MAX_ANSWER`): logged, never cut."""
+    assert usage.MAX_ANSWER == 200 + 5000 + 1000
+    writer = meter.scene.writer
+    _record(meter, writer, primary=True)
+    _record(meter, writer, primary=False)
+    monkeypatch.setattr(usage, "MAX_ANSWER", 1)
+    with caplog.at_level("WARNING", logger="agent_hub.subscriptions"):
+        assert len(_usage(writer, "period=week")["subscriptions"]) == 2
+    assert f"subscriptions_usage_over_answer user={writer.id} count=2 bound=1" in caplog.text
+    caplog.clear()
+    monkeypatch.setattr(usage, "MAX_ANSWER", 2)
+    with caplog.at_level("WARNING", logger="agent_hub.subscriptions"):
+        assert len(_usage(writer, "period=week")["subscriptions"]) == 2
+    assert "subscriptions_usage_over_answer" not in caplog.text
 
 
 def test_the_use_of_another_organization_and_outside_the_workspace_stays_hidden(meter: Meter) -> None:

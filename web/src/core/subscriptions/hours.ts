@@ -164,16 +164,17 @@ export async function loadHours(
 }
 
 /** The chart data: per hour (x: its start in Unix seconds) one series per line (its key `hoursLineOf`) with its tokens;
- *  no series when no hour of any line has any (module comment). */
-export function hoursChart(found: Hours): ChartData {
+ *  no series when no hour of any line has any (module comment). `course`: the keys of the lines of the course of "net
+ *  free" in its order – they come first, in that order, a line the hours do not hold with no use, so every line keeps
+ *  the position, and with it the colour, it has in the course (ADR-896 section 6); the hub's other lines follow in its
+ *  order (`OTHER` last). */
+export function hoursChart(found: Hours, course: readonly string[] = []): ChartData {
   const x = found.hours.map((hour) => hour.start / 1000);
   const used = found.lines.some((line) => line.tokens.some((tokens) => tokens > 0));
-  return {
-    x,
-    series: used
-      ? found.lines.map((line) => ({ metric: hoursLineOf(line.category, line.provider), values: line.tokens }))
-      : [],
-  };
+  if (!used) return { x, series: [] };
+  const byKey = new Map(found.lines.map((line) => [hoursLineOf(line.category, line.provider), line.tokens]));
+  const keys = [...new Set([...course, ...byKey.keys()])];
+  return { x, series: keys.map((key) => ({ metric: key, values: byKey.get(key) ?? x.map(() => 0) })) };
 }
 
 /** How `hourLabel` writes a time (Unix ms): `zoned` with the zone's offset, `first` (the start) with its date. */

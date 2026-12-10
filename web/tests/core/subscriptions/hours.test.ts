@@ -129,6 +129,21 @@ describe('the answer of the hub', () => {
     const zero = { ...unused, lines: [{ category: 'workspace', provider: 'claude', tokens: [0] }] };
     expect(hoursChart(parseHours(zero)).series).toEqual([]);
     expect(hoursChart({ hours: [], lines: [] })).toEqual({ x: [], series: [] });
+    // with the lines of the course: its lines first in its order – one the hours do not hold without use – so each
+    // keeps the course's position and colour, the others after them
+    const course = ['view:claude', 'workspace:claude'];
+    expect(hoursChart({ ...found, lines: found.lines.slice(1) }, course).series).toEqual([
+      { metric: 'view:claude', values: [0, 0, 0, 0] },
+      { metric: 'workspace:claude', values: [0, 0, 0, 0] },
+      { metric: 'other:claude', values: [50, 0, 7, 0] },
+    ]);
+    expect(hoursChart(found, ['workspace:claude']).series.map((series) => series.metric)).toEqual([
+      'workspace:claude',
+      'view:claude',
+      'other:claude',
+    ]);
+    // nothing used: no series, whatever the course
+    expect(hoursChart(parseHours(unused), course).series).toEqual([]);
     const asked: string[] = [];
     const context = {
       client: {

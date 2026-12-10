@@ -70,6 +70,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.analysis.reads import period
+from agent_hub.credentials.records import MAX_SUBSCRIPTIONS
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_uuid
@@ -78,7 +79,7 @@ from agent_hub.models.quotas import subscription_usage as state_of
 from agent_hub.orgs import rights
 from agent_hub.subscriptions.outbox import SLOT, slot_of
 from agent_hub.subscriptions.sessions import figures
-from agent_hub.subscriptions.shared import Shared, usable_by, without_device
+from agent_hub.subscriptions.shared import LOG, SHARED_ANSWER, Shared, usable_by, without_device
 from agent_hub.subscriptions.store import owner_records, reading_of
 
 Connection = psycopg.Connection[Any]
@@ -135,6 +136,10 @@ TASKS = (
     " AND u.slot < %s GROUP BY s.task_id, s.wg_id, s.org_id, u.session_id"
     " ORDER BY max(u.slot) DESC, u.session_id DESC LIMIT %s"
 )
+MAX_ANSWER = MAX_SUBSCRIPTIONS + SHARED_ANSWER + 1000
+"""The most subscriptions one answer holds by its contract: every own record (`MAX_SUBSCRIPTIONS`), the workspace's
+up to the bound of the list (`shared.SHARED_ANSWER`, ADR-896) and 1000 others the caller used. Above it the answer is
+logged (`subscriptions_usage_over_answer`), never cut: what a member may see is shown, as the list does."""
 MAX_SESSIONS = 100
 """The most sessions of the caller one shared subscription names (the newest use first; `tasks_truncated` when the
 bound left some out)."""
@@ -374,6 +379,8 @@ def answer(
         )
         if entry["people"]:
             found.append(entry)
+    if len(found) > MAX_ANSWER:
+        LOG.warning("subscriptions_usage_over_answer user=%s count=%d bound=%d", caller, len(found), MAX_ANSWER)
     result: dict[str, Any] = {"period": name, "subscriptions": found}
     if fixed is not None:
         result.update(since=format_time(fixed.since), until=format_time(fixed.until))

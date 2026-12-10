@@ -653,6 +653,7 @@
   },
   "src/agent_hub/subscriptions/usage.py": {
    "BY_SESSION_MAX": "page",
+   "MAX_ANSWER": "answer",
    "MAX_SESSIONS": "answer"
   },
   "src/agent_hub/support/routes.py": {

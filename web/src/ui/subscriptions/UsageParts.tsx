@@ -149,7 +149,7 @@ export function usageItems(
       shared: names.shared(usage),
       people: shown.map((person) => ({
         id: person.userId,
-        name: names.person(person.userId, usage),
+        name: names.person(person.userId),
         share: person.tokenShare,
       })),
       more,

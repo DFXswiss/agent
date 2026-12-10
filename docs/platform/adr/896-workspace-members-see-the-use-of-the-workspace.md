@@ -42,11 +42,14 @@ subscription") and ADR-091 §5 ("nothing of other people's use"). Asked which wa
    §5). The shares stay those of all tokens on the subscription in the span (ADR-103 §2), so they compare with the
    measured use. The use by sessions of an organization that is not one of the caller's workspace organizations stays
    hidden (the pool serves several organizations; each sees its own).
-3. **Names.** Every person is named as the member list of a workspace organization names them (`personName`,
-   `Account.names`): the hub sends user IDs, never names (ADR-073: names are sealed with the organization's key); the
-   caller reads them in that organization anyway. The owner's naming of the subscription itself stays that of ADR-754
+3. **Names.** Every person is named as the member list of an organization of the caller names them - the active one
+   first, then every other organization of the caller and every one a shared subscription is usable through
+   (`personName`, `nameOrgs` of the page); the hub sends user IDs, never names (ADR-073: names are sealed with the
+   organization's key); the caller reads them in that organization anyway. The owner's naming of the subscription itself stays that of ADR-754
    (an organization share by its owner's member name on "My subscriptions", the pool without owner; "Who used how
-   much" by ID behind the copy control): the sealed name, address and note of a record stay its owner's.
+   much" by ID behind the copy control): the sealed name, address and note of a record stay its owner's. The usage
+   answer carries, as it always did for another owner's subscription the caller used, the record's `owner_id`; the
+   clients show no owner for a further record there (ADR-703 section 6), so the pool stays without owner on the page.
 4. **Outside the workspace nothing changes.** Another owner's subscription that is not usable through one of the
    caller's organizations - another person's primary record a prompt of the caller ran on, a further record released
    no more - keeps ADR-103 §3: listed when the caller used it in the span, with the caller's row only and no total.
@@ -57,7 +60,8 @@ subscription") and ADR-091 §5 ("nothing of other people's use"). Asked which wa
 6. **The bar chart "Token use per hour"** (SUB-HOURS): per hour the tokens of everybody's use of every subscription
    the page lists, in one series per category and provider - the lines of the course "net free" (`FreeChart`): "DFX
    Workspace · Claude", "View only · Claude" -, stacked, in the same colours and legend, the data table with one column
-   per series. An own record counts in its category (`workspace` when it is primary or its use names the pool or an
+   per series. The page orders the bars by the course's lines (a line of the course the hours do not hold is one
+   without use), so every line keeps its position and colour; the hub's other lines follow. An own record counts in its category (`workspace` when it is primary or its use names the pool or an
    organization, else `view`), a workspace subscription in `workspace` with the use of §2. The caller's own use of a
    subscription the page does not list (§4) is a series of its own, "Other subscriptions (your use)", so the chart
    stays complete for the caller. The hub sums (`lines` of `GET /v1/me/subscriptions/usage/hours`); the browser sums
@@ -72,8 +76,11 @@ subscription") and ADR-091 §5 ("nothing of other people's use"). Asked which wa
   subscriptions and of the operator's pool, per session as well. The owner of a shared subscription learns nothing
   new. Members of other organizations that share the same pool subscription stay invisible to each other.
 - `GET /v1/me/subscriptions/usage` lists more subscriptions for a member (the workspace's, when used), each with its
-  people: the answer grows with the organization's use. Its bounds (1000 subscriptions, 10 000 people per
-  subscription) are unchanged.
+  people and their sessions: the answer grows with the organization's use. Its bound of subscriptions grows from 1000
+  to 6200 (`usage.MAX_ANSWER`: 200 own records, the workspace up to the 5000 of the list, `shared.SHARED_ANSWER`, and
+  1000 others); like the list (ADR-788 section 2 l), an answer above it is logged (`subscriptions_usage_over_answer`)
+  and never cut - what a member may see is shown, and a workspace that large must page the answer first. The bound of
+  10 000 people per subscription and of 500 sessions per person (`by_session`) is unchanged.
 - Contract change SUB-WORKSPACE: `workspace` in every entry of the usage answer, `lines` in the hours answer.
 
 ## Alternatives considered
