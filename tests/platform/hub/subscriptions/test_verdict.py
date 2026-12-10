@@ -9,6 +9,7 @@ from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
+from agent_hub.credentials.eligibility import eligible_device_ids
 from agent_hub.credentials.records import load_identity
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.crypto.ids import uuid7
@@ -70,13 +71,12 @@ def test_the_writers_are_looked_up_once_per_read(desk: Desk, monkeypatch: Any) -
     authors = (desk.scene.device, desk.scene.other_device, desk.scene.device)
     records = [_store(desk, writer, _sealed(desk, writer, author=author)) for author in authors]
     reads: list[object] = []
-    eligible = verdict.eligible_device_ids
 
     def counted(connection: Any, owner: Any) -> set[UUID]:
         reads.append(owner)
-        return eligible(connection, owner)
+        return eligible_device_ids(connection, owner)
 
-    monkeypatch.setattr(verdict, "eligible_device_ids", counted)
+    monkeypatch.setattr("agent_hub.subscriptions.verdict.eligible_device_ids", counted)
     with desk.hub.pool.connection() as connection:
         identities = [load_identity(connection, record, KIND) for record in records]
         found = verdict.verdicts(connection, UUID(writer.id), [identity for identity in identities if identity])
