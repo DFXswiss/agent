@@ -1322,6 +1322,10 @@
       "group": "operation"
     },
     {
+      "action": "loki.claim",
+      "group": "operation"
+    },
+    {
       "action": "read.me.personal_rules",
       "group": "read"
     },
