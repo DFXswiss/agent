@@ -28,6 +28,9 @@ export const reading = (week: number | null, unreadable = false) => ({
   windows: week === null ? [] : [{ window: 'seven_day', used_percent: week, resets_at: TS, severity: null }, 'x'],
 });
 
+const isUnreadable = (value: unknown): boolean =>
+  typeof value === 'object' && value !== null && (value as { unreadable?: unknown }).unreadable === true;
+
 export interface Row {
   primary: boolean;
   record: unknown;
@@ -59,6 +62,8 @@ export class SubHub {
         created_at: TS,
         updated_at: TS,
         reading: row.reading,
+        // as the hub names it (`store.need_of`): an unreadable reading without a stored need asks for a login
+        need: isUnreadable(row.reading) ? { cause: 'unreadable', blocker: 'manual', since: TS } : null,
       })),
     }));
     // the figures of "My subscriptions": every record in "DFX Workspace", none measured (the figures themselves are

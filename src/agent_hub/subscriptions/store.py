@@ -156,7 +156,10 @@ def reading_of(connection: Connection, record: UUID, owner: UUID, primary: bool)
 def need_of(stored: dict[str, Any] | None, reading: dict[str, Any] | None) -> dict[str, Any] | None:
     """What a record needs (module docstring): the stored need, else - for a reading that could not be read, reported
     without a need by an older device - a login by its owner since that reading (cause `unreadable`, blocker `manual`).
-    The hub derives it once for every client (owner rule 2026-12-10: no client infers a state); None when nothing."""
+    The hub derives it once for every client (owner rule 2026-12-10: no client infers a state); None when nothing.
+    The hub cannot see whether the sealed record still holds a token, so this need also stands for a record whose token
+    its owner removed after such a reading (the browser's former rule asked only when the opened record held one): it
+    asks for a login until a device reads the subscription again."""
     if stored is not None or reading is None or not reading["unreadable"]:
         return stored
     return {"cause": "unreadable", "blocker": "manual", "since": reading["fetched_at"]}

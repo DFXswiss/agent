@@ -63,6 +63,27 @@ def test_the_hub_verifies_a_record_from_the_stored_record_and_keys(desk: Desk) -
     assert _verdict(desk, _store(desk, writer, _sealed(desk, writer, author=desk.scene.device))) == verdict.VERIFIED
 
 
+def test_the_writers_are_looked_up_once_per_read(desk: Desk, monkeypatch: Any) -> None:
+    """Records of one owner by two eligible devices (and one author twice) in one read: all verify, the eligible
+    devices are read once, every author once (`verdict.Writers`)."""
+    writer = desk.scene.writer
+    authors = (desk.scene.device, desk.scene.other_device, desk.scene.device)
+    records = [_store(desk, writer, _sealed(desk, writer, author=author)) for author in authors]
+    reads: list[object] = []
+    eligible = verdict.eligible_device_ids
+
+    def counted(connection: Any, owner: Any) -> set[UUID]:
+        reads.append(owner)
+        return eligible(connection, owner)
+
+    monkeypatch.setattr(verdict, "eligible_device_ids", counted)
+    with desk.hub.pool.connection() as connection:
+        identities = [load_identity(connection, record, KIND) for record in records]
+        found = verdict.verdicts(connection, UUID(writer.id), [identity for identity in identities if identity])
+    assert found == dict.fromkeys(records, verdict.VERIFIED)
+    assert reads == [UUID(writer.id)]
+
+
 def test_an_active_own_identity_agent_is_a_writer_and_a_revoked_one_is_not(desk: Desk) -> None:
     # a user without an organization and `CK` yet: the agent is confirmed before the user's first `CK` epoch
     writer = desk.world.user()

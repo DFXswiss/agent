@@ -19,7 +19,7 @@ describe('useFreshReload', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const store = createStore();
     const reload = vi.fn();
-    const view = renderHook(() => useFreshReload(store, reload, 1000));
+    const view = renderHook(({ read }) => useFreshReload(store, read, 1000), { initialProps: { read: reload } });
     expect(reload).not.toHaveBeenCalled();
     act(() => vi.advanceTimersByTime(1000));
     expect(reload).toHaveBeenCalledTimes(1);
@@ -39,16 +39,15 @@ describe('useFreshReload', () => {
     // a reconnect of the live channel
     act(() => store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
     expect(reload).toHaveBeenCalledTimes(3);
-    // the newest closure reads
+    // the newest closure reads (a page that changed its organization reads the new one), not the first one
     const later = vi.fn();
-    view.rerender();
-    const next = renderHook(() => useFreshReload(store, later, 1000));
+    view.rerender({ read: later });
     act(() => vi.advanceTimersByTime(1000));
     expect(later).toHaveBeenCalledTimes(1);
-    next.unmount();
+    expect(reload).toHaveBeenCalledTimes(3);
+    // closed: nothing reads any more
     view.unmount();
     act(() => vi.advanceTimersByTime(5000));
-    expect(reload).toHaveBeenCalledTimes(4);
     expect(later).toHaveBeenCalledTimes(1);
   });
 });
