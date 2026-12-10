@@ -330,7 +330,7 @@ class ControlService:
         journal = Journal.open(self.config.journal, self.clock, schemas)
         # the sessions' journal keys from the start (ADR-776 section 4): records of a running session are sealed also
         # before the session machinery is first used after a restart of this process (`sessions.install` replaces it)
-        journal.sealer = journalseal.Sealer(unit.session_dir)
+        journal.sealer = journalseal.Sealer(unit.session_dir, marks=journalseal.MARK_DIR)
         try:
             state = State(journal)
             context = ControlContext(self.config, schemas, journal, state, Pending(journal, state), info)

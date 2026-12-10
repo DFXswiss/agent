@@ -336,6 +336,43 @@ def test_an_ended_session_whose_key_the_kernel_keeps_is_removed_by_a_later_run(
     assert kernel.keys == {}
 
 
+def test_a_late_answer_of_a_session_removed_while_its_folder_was_locked_is_never_stored_in_clear(
+    manager: sessions.SessionManager, kernel: FakeKernel, context: ControlContext
+) -> None:
+    """The cleanup removes an ended session whose folder a restart of the VM locked (its key never in the restarted
+    control process) while one of its calls is pending: neither that process nor a later one stores the late answer
+    in clear - the session's mark keeps it locked until its purge removes the mark with its rows."""
+    assert journalseal.MARK_DIR == sessions.META_DIR  # the control process's first sealer marks where the manager does
+    manager.create(request(fs_key=key_text(secrets.token_bytes(64))))
+    manager.start(SESSION)
+    pending_id = context.pending.create(SESSION, "query", {"tool": "list_tasks", "arguments": {}})
+    manager.stop(SESSION)
+    mark = Path(manager.paths.meta_dir) / (SESSION + journalseal.MARK_SUFFIX)
+    assert mark.exists()
+    (Path(manager.paths.session_dir(SESSION)) / journalseal.KEY_FILE).unlink()  # a restart of the VM: locked
+    kernel.keys.clear()
+
+    def restarted() -> journalseal.Sealer:
+        return journalseal.Sealer(manager.paths.session_dir, manager.encrypted, marks=manager.paths.meta_dir)
+
+    manager.sealer = context.journal.sealer = restarted()  # a new control process: no key known
+    [session] = [found for found in [context.state.session(SESSION)] if found is not None]
+    assert manager._remove(session) is True
+    assert not Path(manager.paths.session_dir(SESSION)).exists()
+    assert not Path(manager._meta_file(SESSION)).exists()
+    late = {"status": "ok", "result": {"text": "LOG LINE OF A PRODUCTION SERVICE"}}
+    for sealer in (manager.sealer, restarted()):  # this process, and the next one after a restart
+        context.journal.sealer = sealer
+        assert sealer.locked(SESSION)
+        with pytest.raises(StateError, match="not_found"):
+            context.pending.answer(pending_id, late)
+    context.journal.ack(context.journal.head)
+    assert manager.purge(SESSION) is None
+    assert not mark.exists()
+    with pytest.raises(StateError, match="not_found"):  # its rows are gone with the mark
+        context.pending.answer(pending_id, late)
+
+
 def test_a_stage_whose_key_the_kernel_refuses_or_whose_session_folder_exists_keeps_other_keys(
     manager: sessions.SessionManager, kernel: FakeKernel
 ) -> None:

@@ -470,7 +470,7 @@ class SessionManager:
     _deferred: dict[str, tuple[str, str]] = field(default_factory=dict, init=False)
 
     def __post_init__(self) -> None:
-        self.sealer = journalseal.Sealer(self.paths.session_dir, self.encrypted)
+        self.sealer = journalseal.Sealer(self.paths.session_dir, self.encrypted, marks=self.paths.meta_dir)
 
     # -- creation ---------------------------------------------------------------------------------------------
 
@@ -1410,13 +1410,13 @@ class SessionManager:
         """Remove what is left of the ended session at once (ADR-776: the runner wipes its closed task), whether or not
         the host holds its final state - the host closed the task and keeps what it holds: its directories, harness,
         meta and deferred files and user (``_remove``), then its rows in the journal database (``journal``,
-        ``pending``, ``prompt_registry``, ``ping``, ``session``) and the draft pull-request state of its task
-        (``guest_meta`` ``draft_pr:<task>``: ``task_id``, else the task of its meta file). ``StateError
-        state_conflict`` for a session that has not ended, ``not_found`` for an unknown one (also once purged). None
-        when everything went, else why the runner must ask again: ``journal_unacked`` while the runner has not
-        acknowledged a journal record of the session (nothing is removed: the records still have to reach the host),
-        ``user_left`` when its user could not be removed, ``key_left`` while the kernel keeps the folder key of its
-        directory or staging (ADR-776 section 4: files still in use). A context staged for the session
+        ``pending``, ``prompt_registry``, ``ping``, ``session``) with its journal mark (``journalseal.Sealer.unmark``)
+        and the draft pull-request state of its task (``guest_meta`` ``draft_pr:<task>``: ``task_id``, else the task of
+        its meta file). ``StateError state_conflict`` for a session that has not ended, ``not_found`` for an unknown one
+        (also once purged). None when everything went, else why the runner must ask again: ``journal_unacked`` while
+        the runner has not acknowledged a journal record of the session (nothing is removed: the records still have to
+        reach the host), ``user_left`` when its user could not be removed, ``key_left`` while the kernel keeps the
+        folder key of its directory or staging (ADR-776 section 4: files still in use). A context staged for the session
         (``contexts.stage``, outside its directory) goes in the unknown and the purged case: the runner counts
         ``not_found`` as purged. The journal's freed pages are zeroed (``secure_delete``) and its WAL is emptied after
         the deletion (``Journal.truncate``), so nothing of the session is left in the database files."""
@@ -1445,6 +1445,7 @@ class SessionManager:
             if task_id is not None:
                 db.execute("DELETE FROM guest_meta WHERE key = ?", (f"draft_pr:{task_id}",))
             self.context.state.forget_session(session_id, db)
+        self.sealer.unmark(session_id)  # its rows are gone: nothing of it is written any more
         journal.truncate()
         return None if self._discard_staged(session_id) else "key_left"
 

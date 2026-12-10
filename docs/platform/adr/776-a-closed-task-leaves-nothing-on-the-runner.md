@@ -311,7 +311,10 @@ its directory went, and the cached chunk left in place, open with no key after t
   `Journal.body`). A session whose folder is encrypted but locked (a VM restarted before the session's resume, or one
   whose folder the guest locked for its purge or removal) has no content - its agent cannot read its folder - so a
   record with content is refused (`folder_locked`), and so are a pending call, a late answer and a prompt registration
-  of it (`not_found`): nothing of it is written in clear. So the rows the purge zeroes, the pages SQLite freed before, the WAL frames before a
+  of it (`not_found`): nothing of it is written in clear. That a session has a journal key is also kept outside its
+  folder, as an empty mark `<session>.sealed` in the guest's meta directory written before the key file and removed
+  only by the session's purge with its rows, so a session the cleanup removed after it ended stays locked, also when
+  its folder was never unlocked after a restart of the VM and after a restart of the control process. So the rows the purge zeroes, the pages SQLite freed before, the WAL frames before a
   checkpoint and their blocks in the VM disk's free space hold of a session's content only ciphertext the destroyed
   task key opened. What stays outside: the guest's metadata of a session (IDs, digests, the fact lines of its harness,
   a pending notice) in its meta directory, and of its journal rows the sequence numbers, times, kinds, session and

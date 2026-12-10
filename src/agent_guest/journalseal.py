@@ -29,11 +29,19 @@ kinds of ``CLEAR_KINDS`` carry codes, times, IDs and counts only and stay in cle
 (a refused prompt, a session's state) work as before. A session without a folder key (an older runner) is written as
 before. A session whose folder is encrypted but whose key file cannot be read (a restarted VM before the session's
 resume) can produce no content - its agent cannot read its folder - so a record with content is refused (``Locked``).
+
+**Marks.** That a session has a journal key is kept outside its folder too: an empty file ``<session>.sealed`` in the
+sessions' meta directory (``MARK_DIR``), written before the key file and removed only by the session's purge, with its
+rows (``Sealer.unmark``). So a session whose folder was removed after it ended (the cleanup removes the folder and its
+meta file, the rows stay until the purge) stays locked - also when the folder was never unlocked in this process (a
+restarted VM) and after a restart of the control process - and no late answer of a pending call of it is written in
+clear.
 """
 
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -52,6 +60,9 @@ PREFIX = "v1."
 NONCE_BYTES = 16
 TAG_BYTES = 32
 KEY_FILE = "journal.key"
+MARK_DIR = "/var/lib/agent-guest/sessions"
+"""Where the marks of the sessions with a journal key lie: the sessions' meta directory (``sessions.META_DIR``)."""
+MARK_SUFFIX = ".sealed"
 FIELD = "sealed"
 CLEAR_KINDS = frozenset(
     {"session.state", "guest.error", "usage", "session.tools_ready", "session.pr_missing", "ping.delivered", "metrics"}
@@ -184,24 +195,58 @@ def read_key(base: str) -> bytes | None:
 class Sealer:
     """The journal keys of the sessions of one control process (``Journal.sealer``); thread-safe."""
 
-    def __init__(self, session_dir: Callable[[str], str], encrypted: Callable[[str], bool] | None = None) -> None:
+    def __init__(
+        self,
+        session_dir: Callable[[str], str],
+        encrypted: Callable[[str], bool] | None = None,
+        marks: str | None = None,
+    ) -> None:
+        """``marks``: the directory of the sessions' marks (module docstring, ``MARK_DIR``); None keeps none (tests)."""
         self._session_dir = session_dir
         self._is_encrypted = fscrypt.encrypted if encrypted is None else encrypted
+        self._marks = marks
         self._keys: dict[str, bytes] = {}
         self._plain: set[str] = set()
         self._had_key: set[str] = set()
-        """Sessions this process knew a key of: once forgotten (purge, removal) they stay locked, also when their base
-        is gone, so nothing of them is written in clear afterwards."""
+        """Sessions known to have a key (in this process, or by their mark): once their key cannot be read they stay
+        locked, also when their base is gone, so nothing of them is written in clear afterwards."""
         self._lock = threading.Lock()
 
+    def _mark_path(self, session_id: str) -> str | None:
+        return None if self._marks is None else os.path.join(self._marks, session_id + MARK_SUFFIX)
+
+    def _mark(self, session_id: str) -> None:
+        """Keep the session's mark (module docstring); an ``OSError`` when it cannot be written (the caller's undo)."""
+        path = self._mark_path(session_id)
+        if path is None or os.path.exists(path):
+            return
+        os.makedirs(self._marks or "", mode=0o700, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def _marked(self, session_id: str) -> bool:
+        path = self._mark_path(session_id)
+        return path is not None and os.path.lexists(path)
+
+    def unmark(self, session_id: str) -> None:
+        """The session's purge removed its rows: its mark goes (one left behind only keeps it locked)."""
+        path = self._mark_path(session_id)
+        if path is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+
     def put(self, session_id: str, fs_key: bytes) -> bytes | None:
-        """The journal key of a session's folder key, kept in its base and in this process (start and resume); None
-        - nothing kept - when the base is not encrypted (a session started before its runner sent keys): the key file
-        is never written in clear."""
+        """The journal key of a session's folder key, kept in its base and in this process (start and resume), the
+        session marked first; None - nothing kept - when the base is not encrypted (a session started before its runner
+        sent keys): the key file is never written in clear."""
         base = self._session_dir(session_id)
         if not self._encrypted(base):
             return None
         key = journal_key(fs_key)
+        self._mark(session_id)
         write_key(base, key)
         with self._lock:
             self._keys[session_id] = key
@@ -226,11 +271,17 @@ class Sealer:
             had_key = session_id in self._had_key
         base = self._session_dir(session_id)
         found = read_key(base)
+        if found is not None:
+            with contextlib.suppress(OSError):
+                self._mark(session_id)  # a session keyed by an earlier process (its key file came first)
+        marked = had_key or self._marked(session_id)
         with self._lock:
             if found is not None:
                 self._keys[session_id] = found
                 self._had_key.add(session_id)
-            elif not had_key and not self._encrypted(base):
+            elif marked:
+                self._had_key.add(session_id)  # keyed once: locked, also when its base is gone
+            elif not self._encrypted(base):
                 self._plain.add(session_id)  # a folder never becomes encrypted later
         return found
 

@@ -71,10 +71,12 @@ def test_the_prompt_digest_is_keyed_with_the_journal_key() -> None:
     assert keyed != journalseal.digest(journalseal.journal_key(secrets.token_bytes(64)), "yes")
 
 
-def sealer_for(root: Path, encrypted: set[str]) -> journalseal.Sealer:
+def sealer_for(root: Path, encrypted: set[str], marks: Path | None = None) -> journalseal.Sealer:
     """A sealer whose folders `encrypted` have a policy while they exist (a missing one has none, as in the kernel)."""
     return journalseal.Sealer(
-        lambda sid: str(root / sid), lambda base: Path(base).name in encrypted and Path(base).is_dir()
+        lambda sid: str(root / sid),
+        lambda base: Path(base).name in encrypted and Path(base).is_dir(),
+        None if marks is None else str(marks),
     )
 
 
@@ -141,8 +143,51 @@ def test_records_and_columns_of_a_session_are_sealed_and_a_locked_folder_writes_
     assert sealer.locked(SESSION_ID)
     with pytest.raises(journalseal.Locked):
         sealer.record(SESSION_ID, "session.output", text)
-    fresh = sealer_for(tmp_path, {SESSION_ID})  # a new process without the base: nothing to protect any more
-    assert not fresh.locked(SESSION_ID)
+
+
+def test_a_session_keyed_once_stays_locked_after_its_removal_and_a_restart_until_its_purge(tmp_path: Path) -> None:
+    """The mark outside the folder: a folder locked by a restart of the VM, whose key the control process never held,
+    removed by the cleanup - the process and the next one write nothing of the session in clear (no late answer of a
+    pending call), until the purge removes the mark with the session's rows."""
+    root, marks = tmp_path / "sessions", tmp_path / "meta"
+    (root / SESSION_ID).mkdir(parents=True)
+    text = json.dumps({"text": MARKER})
+    assert sealer_for(root, {SESSION_ID}, marks).put(SESSION_ID, secrets.token_bytes(64)) is not None
+    mark = marks / (SESSION_ID + journalseal.MARK_SUFFIX)
+    assert mark.exists()
+    assert mark.read_bytes() == b""  # the session's ID only, no key
+    (root / SESSION_ID / journalseal.KEY_FILE).unlink()  # a restart of the VM: the folder does not open
+    restarted = sealer_for(root, {SESSION_ID}, marks)
+    restarted.forget(SESSION_ID)  # the cleanup locks the folder (no key in this process) ...
+    shutil.rmtree(root / SESSION_ID)  # ... and removes it with the meta file
+    for sealer in (restarted, sealer_for(root, {SESSION_ID}, marks)):  # also after a restart of the control process
+        assert sealer.key(SESSION_ID) is None
+        assert sealer.locked(SESSION_ID)
+        with pytest.raises(journalseal.Locked):
+            sealer.column(SESSION_ID, journalseal.ANSWER, text)
+        with pytest.raises(journalseal.Locked):
+            sealer.record(SESSION_ID, "session.output", text)
+    restarted.unmark(SESSION_ID)  # the purge removed its rows
+    restarted.unmark(SESSION_ID)  # a mark already gone
+    assert not sealer_for(root, {SESSION_ID}, marks).locked(SESSION_ID)
+    sealer_for(root, set()).unmark(SESSION_ID)  # a sealer without marks has none to remove
+
+
+def test_a_key_kept_by_an_earlier_process_is_marked_and_a_mark_that_cannot_be_written_fails_the_put(
+    tmp_path: Path,
+) -> None:
+    root, marks = tmp_path / "sessions", tmp_path / "meta"
+    base = root / SESSION_ID
+    base.mkdir(parents=True)
+    key = journalseal.journal_key(secrets.token_bytes(64))
+    journalseal.write_key(str(base), key)  # a session keyed before its mark existed
+    assert sealer_for(root, {SESSION_ID}, marks).key(SESSION_ID) == key
+    assert (marks / (SESSION_ID + journalseal.MARK_SUFFIX)).exists()
+    blocked = tmp_path / "blocked"
+    blocked.write_text("")  # no directory: the mark cannot be written
+    with pytest.raises(FileExistsError):
+        sealer_for(root, {SESSION_ID}, blocked).put(SESSION_ID, secrets.token_bytes(64))
+    assert sealer_for(root, {SESSION_ID}, blocked).key(SESSION_ID) == key  # reading the key still works
 
 
 def test_a_refusal_of_the_kernel_counts_as_an_encrypted_folder(tmp_path: Path) -> None:
