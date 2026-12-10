@@ -83,14 +83,27 @@ write for Triage or fork authors, `src/agent_cli/pr_lifecycle.py`) returned the 
 was green it marked it ready again - without end. So no light workflow has `ready_for_review`; the control signal
 `a38-pr-event.yml` keeps it (it builds and tests nothing). The light run of a draft comes from the label `ci`: Review 1
 -> label `ci` -> light checks -> the guard marks the pull request ready, and it stays ready. A person who marks a draft
-without `ci` ready gets no run: its newest run is the skipped draft run, which the guard never accepts, so the guard
-returns it to draft until `ci` is set or a commit is pushed (`synchronize` runs the light checks of a pull request that
-is no draft). This narrows rule 3 of the owner for that one case: a pull request that leaves draft without `ci` gets its
-light checks with its next commit or the label, not with the transition itself. The cost: on a pull request a person
-marked ready without `ci`, the newest run of a light workflow is the skipped draft run, and GitHub's branch protection
-counts a skipped job as passed. The lifecycle never accepts it (`pr_lifecycle.ci_state`) and returns the pull request
-to draft; a person who merges by hand on GitHub in that window bypasses the light checks. Set `ci` before marking a
-draft ready.
+without `ci` ready gets no run: its newest light run stays the skipped draft run, which is not green for the lifecycle
+(`pr_lifecycle.ci_state`). This narrows rule 3 of the owner for that one case: a pull request that leaves draft
+without `ci` gets its light checks with its next commit (`synchronize` runs them on a pull request that is no draft) or
+the label, not with the transition itself.
+
+**The write hold keeps such a pull request ready.** What the guard does with it depends on who marked it ready. For an
+author without write (Triage, a fork) the guard returns it to draft while its CI is not green. But the guard holds
+Ready through red or missing CI when the author has write, or a write collaborator (a GitHub `User` with `write`,
+`maintain` or `admin`) was the latest to mark it ready (`write_ready_reason` "author has write" or "ready by write
+collaborator", `src/agent_cli/pr_lifecycle.py` and `a38_guard.py`); only merge conflicts, a missing or invalid review
+completion, a missing second review comment and blocking review defects return it to draft then. Such a pull request
+stays ready with a skipped run as the newest suite of its light workflows, and GitHub's branch protection counts a
+skipped job as passed. Therefore:
+
+- Before a pull request is merged, someone sets the label `ci`, or pushes a commit while it is not a draft, so that its
+  light checks have a real `success` run on the head.
+- A pull request whose newest light checks are skipped is not merged, also when it is ready and GitHub shows it
+  mergeable.
+- A release pull request gets the label `ci`, not just Ready: the guard does not act on it at all (`.github/pr-guard.json`
+  excludes `staging` and `main`), so nothing would return it to draft.
+- Set `ci` before marking a draft ready by hand.
 
 The heavy workflows have `on: workflow_dispatch` only (and `workflow_call` for the guest tests called by the manual
 platform run), with a group per ref that cancels the older manual run. Start one with
@@ -206,8 +219,10 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
 - `platform-web` no longer runs on a push to develop: a web change is checked by hand (or by the platform command
   for the check `web`) when a person asks for it.
 - The guard turns a draft ready only after the label `ci` and its green light run; marking ready starts no run, so the
-  pull request stays ready. A draft a person marks ready without `ci` returns to draft until `ci` is set or a commit is
-  pushed.
+  pull request stays ready. A draft a person marks ready without `ci` keeps its skipped draft run; the guard returns
+  it to draft only when no write hold applies (section 1). Before any merge, the light checks need a real `success` run
+  on the head (`ci`, or a commit pushed while it is not a draft); a pull request whose newest light checks are skipped
+  is not merged.
 - Enforcement: `tests/platform/test_ci_start_rule.py` fails for any workflow or job outside the explicit allowlists that
   can start automatically; a light or control job with a service, container, Docker build or `docker://` image, a
   started service (`systemctl start`, `service <x> start`, `pg_ctl`, `initdb`) or a browser; a control step that calls a
