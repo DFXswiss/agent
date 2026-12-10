@@ -1,0 +1,31 @@
+{
+  "ceiling": 18,
+  "names": {
+    "agent_runner.admission": {
+      "Admission.estimate_s": "SE-05",
+      "CPU_SAMPLE_S": "SE-04",
+      "RATE_WINDOW_S": "SE-05",
+      "REFUSAL_HOLD_S": "SE-03",
+      "START_S": "SE-04",
+      "TOP_TIMEOUT_S": "SE-04"
+    },
+    "agent_runner.vm.capacity": {
+      "CPU_RATIO_FLOOR": "VM-03",
+      "CPU_RESERVE_CEILING": "VM-03",
+      "CPU_RESERVE_DIVISOR": "VM-03",
+      "CPU_RESERVE_FLOOR": "VM-03",
+      "VM_STAT_HOLD_S": "VM-02",
+      "VM_STAT_TIMEOUT_S": "VM-02"
+    },
+    "agent_runner.vm.lifecycle": {
+      "SLOT_WAIT_S": "VM-07",
+      "SLOT_WAIT_STEP_S": "VM-07"
+    }
+  },
+  "settings": {
+    "CPU_LOAD_MAX_PERCENT": "MI-02",
+    "MEMORY_RESERVE_MIB": "MI-02",
+    "VM_DISK_FREE_MIN_MIB": "MI-02",
+    "VM_LOAD_MAX_PERCENT": "MI-02"
+  }
+}

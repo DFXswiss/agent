@@ -109,6 +109,7 @@ from agent_runner.orgs.keys import load_scope_key
 from agent_runner.sessions import records
 from agent_runner.subagents import guest_features
 from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.taskwipe import folders
 from agent_runner.vm import records as vm_records
 
 MAX_ATTEMPTS = 8
@@ -251,7 +252,8 @@ class Checkpointer:
         scratch = await bulkio.run(bulkio.make_scratch, env.scratch, session.task_id, "ctx-")
         try:
             tar = scratch / "context.tar"
-            await self._export(due, vm, tar)
+            # the session folder's key: an ended session's folder is locked after a restart of its VM (ADR-776 4)
+            await self._export(due, vm, tar, await folders.folder_key(env.db, session))
             limits = archive.limits_for(env.transcript_bytes, env.workspace_bytes)
             try:
                 found = await offload.inspect(tar, limits, seal=sealfile.seal_for(tar))
@@ -350,8 +352,9 @@ class Checkpointer:
             return
         env.line(f"turn_end_missed session_id={sid}")
 
-    async def _export(self, due: DueSession, vm: Any, tar: Path) -> None:
-        """Stream the guest's archive of the session into `tar`; `_Stop` when the guest refuses or fails."""
+    async def _export(self, due: DueSession, vm: Any, tar: Path, folder_key: str | None = None) -> None:
+        """Stream the guest's archive of the session into `tar` (with the session folder's key, `folder_key`);
+        `_Stop` when the guest refuses or fails."""
         env = self.env
         try:
             async with bulkio.FileSink(tar) as out, await env.sessions.client(vm) as guest:
@@ -360,6 +363,7 @@ class Checkpointer:
                     out.write,
                     workspace_max_bytes=env.workspace_bytes,
                     transcript_max_bytes=env.transcript_bytes,
+                    folder_key=folder_key,
                 )
         except GuestRefused as refused:
             why = f"export_refused error={refused.error} cause={refused.cause or 'unknown'}"

@@ -1,0 +1,28 @@
+{
+  "ceiling": 12,
+  "names": {
+    "agent_runner.install.daemons": {
+      "MAINTENANCE_INTERVAL_S": "MI-36"
+    },
+    "agent_runner.install.update": {
+      "CHECK_EVERY": "MI-35",
+      "GRACE": "MI-35",
+      "HEALTH_POLL_S": "MI-35",
+      "HEALTH_TIMEOUT_S": "MI-35",
+      "MAX_ATTEMPTS": "MI-35",
+      "WINDOW": "MI-35"
+    },
+    "agent_runner.vm.extensions": {
+      "FLUSH_WAIT_S": "VM-39"
+    },
+    "agent_runner.vm.golden_cleanup": {
+      "INTERVAL_S": "VM-36"
+    },
+    "agent_runner.vm.golden_switch": {
+      "RETRY_BASE_S": "VM-34",
+      "RETRY_CAP_S": "VM-34",
+      "retry_delay": "VM-34"
+    }
+  },
+  "settings": {}
+}

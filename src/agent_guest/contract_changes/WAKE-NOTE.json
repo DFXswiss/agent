@@ -1,0 +1,9 @@
+{
+  "summary": "A pending answer of get_operation and a running answer of get_subagent_result may carry wake, the sentence that a main session gets a prompt when it is done (05-runner.md section 9).",
+  "parts": [
+    "contracts/mcp/objects.json"
+  ],
+  "covers": [
+    "78fa3ed25e1f5524b986914d103342f5305ca0e1"
+  ]
+}

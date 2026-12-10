@@ -3,6 +3,10 @@ name: Auto Release PR
 # The release automation of this repository (ADR-758): it keeps one release pull request open per pair of PAIRS while
 # the head branch has commits its base lacks. Nobody else opens them: platform-release-source.yml fails every pull
 # request into staging or main that has other branches or another author than this workflow's token.
+# Before it looks at a pair, it runs the release ancestry check of platform-release-source.yml
+# (scripts/release-ancestry.sh): one merge base, and into main no main commit outside staging but the release merges of
+# staging. When it fails, the release pull request of that pair is neither opened nor left to wait silently: the run
+# fails with the offending commits and the repair, after the other pair.
 on:
   push:
     branches: [develop, staging]
@@ -39,6 +43,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          failed=""
           for pair in $PAIRS; do
             head="${pair%%:*}"
             base="${pair##*:}"
@@ -46,6 +51,12 @@ jobs:
             if ! git rev-parse --verify --quiet "origin/$head" >/dev/null ||
               ! git rev-parse --verify --quiet "origin/$base" >/dev/null; then
               echo "$head -> $base: a branch of the pair is missing"
+              continue
+            fi
+            # also with a release pull request already open: a push to its head updates it
+            if ! bash scripts/release-ancestry.sh "$base" "origin/$base" "origin/$head"; then
+              echo "::error::$head -> $base: the ancestry check failed; the release pull request is not opened; an open one stays blocked (conflicting on GitHub, or failing platform-release-source) until the history is repaired (see above)."
+              failed="$failed $head->$base"
               continue
             fi
             # a pull request from a fork's branch of the same name is no release pull request. GitHub allows one open
@@ -86,3 +97,7 @@ jobs:
               --title "Release: $head -> $base" \
               --body-file /tmp/pr-body.md
           done
+          if [ -n "$failed" ]; then
+            echo "::error::Ancestry check failed for:$failed"
+            exit 1
+          fi

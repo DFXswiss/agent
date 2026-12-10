@@ -6,7 +6,8 @@ task at once (``SessionManager.purge``: directories, harness file, meta file, us
 cleanup, without waiting for its grace time - and the session's rows in the journal database). ``409 state_conflict``
 for a session that has not ended, ``404 not_found`` for one the guest does not know (also once purged), ``503
 unavailable`` with ``detail.cause`` ``journal_unacked`` (the runner has not acknowledged every journal record of the
-session yet: nothing was removed) or ``user_left`` (its user could not be removed): the runner asks again. The draft
+session yet: nothing was removed), ``user_left`` (its user could not be removed) or ``key_left`` (the kernel keeps
+the folder key of the session's directory or staging, ADR-776 section 4): the runner asks again. The draft
 pull-request state and cache of the session's task (``draftpr.settled``) are dropped with it: the task the
 runner names (``task_id`` of the request), else the one of the session's meta file. The module has no routes.
 """

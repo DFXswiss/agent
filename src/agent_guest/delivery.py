@@ -95,7 +95,7 @@ from agent_guest import sessions, tmux, toolsready
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.journal import JournalError
-from agent_guest.prompts import prompt_sha256
+from agent_guest.prompts import prompt_digest
 from agent_guest.state import Session
 
 TYPED_MAX = 200
@@ -352,10 +352,11 @@ class Delivery:
         if prompt is None:
             return False
         now = self.context.journal.clock.now()
+        digest = prompt_digest(self.context.journal, session_id, prompt)  # as the registry kept it
         with self._lock:
             for key in [key for key, until in self._withdrawn.items() if until <= now]:
                 del self._withdrawn[key]
-            return (session_id, prompt_sha256(prompt)) in self._withdrawn
+            return (session_id, digest) in self._withdrawn
 
     def _mark(self, session_id: str, on: bool) -> None:
         with self._lock:
