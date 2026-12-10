@@ -469,19 +469,19 @@ def green_of(statuses: tuple[Status, ...], login: str, version: str) -> frozense
 
 
 def earlier_of(statuses: tuple[Status, ...], login: str, version: str) -> frozenset[str]:
-    """The contexts whose newest status `login` created under another definition than `version`: what a check or
-    `agent/ci` of an earlier definition of the base left on the head (spec 16 section 18.1 step 3). The gate leaves
-    them out of the state of the head's checks; a status without a digest (`agent/migrations`) or of another account
-    stays in."""
+    """The contexts whose newest status that `login` created - of `login` alone, as in `own_states`, `green_of` and
+    `failed_earlier` - is stamped with another definition than `version`: what a check or `agent/ci` of an earlier
+    definition of the base left on the head (spec 16 section 18.1 step 3). The gate leaves them out of the state of the
+    head's checks. A later status of another account on such a context changes nothing (Review 1 of #900: it made the
+    app's earlier cancel count as a failure); a status of the app without a digest (`agent/migrations`) stays in."""
     from agent_runner.ci.definition import version_in  # noqa: PLC0415 - see gate_of
 
     newest: dict[str, Status] = {}
     for status in statuses:
-        newest.setdefault(status.context, status)
+        if status.creator == login:
+            newest.setdefault(status.context, status)
     return frozenset(
-        context
-        for context, status in newest.items()
-        if status.creator == login and version_in(status.description) not in (None, version)
+        context for context, status in newest.items() if version_in(status.description) not in (None, version)
     )
 
 

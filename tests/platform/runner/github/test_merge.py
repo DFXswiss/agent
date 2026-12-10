@@ -500,6 +500,32 @@ def test_a_changed_definition_does_not_hide_a_failed_heavy_check(
     run10(store_dsn, github, tmp_path, body)
 
 
+@pytest.mark.parametrize("foreign", [False, True], ids=["app-only", "with-foreign-success"])
+def test_a_cancel_of_an_earlier_definition_blocks_nothing_also_behind_a_foreign_status(
+    store_dsn: str, start_github: Any, tmp_path: Path, foreign: bool
+) -> None:
+    """Review 1 of #900: the app's `agent/suite` is an `error` (a cancel) of an earlier definition and the head's light
+    checks are green under the current one; a later status of another account on `agent/suite` does not make the app's
+    cancel count as a failure (`earlier_of` takes the app's own newest status): the merge goes through either way."""
+    github = start_github(world=with_base_checks(MIXED_CHECKS))
+    head = feature(github)
+    version = version_of(MIXED_CHECKS.encode())
+    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x"}]}')
+    statuses = repo(github).statuses
+    statuses.append(CommitStatus(900, head, "agent/suite", "error", BOT, stamped(before, "cancelled (superseded)")))
+    statuses.append(CommitStatus(901, head, "agent/lint", "success", BOT, stamped(version, "passed")))
+    statuses.append(CommitStatus(902, head, "agent/ci", "success", BOT, stamped(version, "1 of 1 passed")))
+    if foreign:
+        statuses.append(CommitStatus(903, head, "agent/suite", "success", "octo-user", stamped(version, "passed")))
+
+    async def body(r: R10) -> None:
+        sid = await gated_on(r, tmp_path)
+        op = await r.run(sid, "github.merge", merge(head))
+        assert op.state == "succeeded", op.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 def test_a_foreign_success_does_not_hide_a_failed_heavy_check_behind_a_green_aggregate(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:

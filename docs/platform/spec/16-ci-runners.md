@@ -1448,7 +1448,8 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    unlabelled draft again waits ("waiting for the label ci or ready for review"); a running one that no command ordered
    is stopped in the runner (`cancel`, reason `stopped`, log line `ci.check_paused`, audited `ended` `cancelled`),
    waits the same way and later starts under the key `.../<name>#<n>` (the `n`-th stop), so the runner never joins the
-   stopped check. A light check a command names runs also on an unlabelled draft, also one that already waits there.
+   stopped check - also after a restart of the controller: the ledger keeps the head with the count while the draft
+   waits, without attributing it, until the label, ready for review or a command attributes the head again. A light check a command names runs also on an unlabelled draft, also one that already waits there.
    A heavy check is never queued by the
    controller itself - not by a Review 1 comment, a release rule, a label or ready for review - only by the **manual
    platform command**: a comment `/agent-ci run <40-hex head sha> [<check> ...]` on the pull request by a person's

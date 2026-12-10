@@ -133,10 +133,12 @@ is no longer checked" the same way; a head this start follows again under the sa
 back (`ci.orphan_resumed`): the started ones keep their VMs and are not run twice, the queued ones queue again
 (`ci.orphan_ended number=<n> reason=<reason>` for the others). A draft without the label `ci` is followed again for
 exactly that (step 2), so its heavy checks do not stay `pending`; an orphan with paused light checks only (nothing
-started, nothing ordered) on such a draft ends without attributing it (`ci.orphan_ended reason=paused`). A missing
-ledger is empty; one that does not fit is logged (`ci.ledger_invalid`) and overwritten. A ledger without `orders`
-(written before #895) makes the first read of each repository's commands mark them handled without applying them
-(`seeding`, `ci.orders_seeded`), so the deploy replays none.
+started, nothing ordered, `Orphan.live`) does not attribute such a draft: it stays in the ledger with its `attempts`
+until the label, ready for review or a command attributes the head (then `_resume` restores them, so a stopped check
+restarts under its new key) or its pull request closes, gets a newer head or is refused. A missing ledger is empty;
+one that does not fit is logged (`ci.ledger_invalid`) and overwritten. A ledger without `orders` (written before
+#895) makes the first read of each repository's commands mark them handled without applying them (`seeding`,
+`ci.orders_seeded`), so the deploy replays none.
 
 Which of these statuses reach GitHub is the repository's setting `statuses` (`repos.py`, `aggregate.py`): the
 statuses per check above on `agent/<name>` (`checks`), the aggregate of all checks of the head on `agent/ci` alone
@@ -1047,11 +1049,10 @@ class Controller:
                 await self._end_orphan(repository, orphan, "superseded", NEWER_HEAD)
             elif self.refused.get((repository.key, orphan.number)) == orphan.sha:
                 await self._end_orphan(repository, orphan, "stopped", NOT_CHECKED)
-            elif head is None and not orphan.live and not light_allowed(pull):
-                # paused light checks of a draft without the label `ci` only: nothing runs, their statuses already say
-                # they wait for the label; the label or ready for review later starts them on the head
-                self.log(f"ci.orphan_ended number={orphan.number} reason=paused")
             elif head is None or head.sha != orphan.sha:
+                # not followed (yet): also an orphan with paused light checks only of a draft without the label `ci`
+                # stays, keeping its `attempts`, until the label, ready for review or a command attributes the head
+                # (`_orphaned` lets only a live orphan attribute such a draft) or it ends as above
                 kept.append(orphan)
             elif head.version != orphan.version:
                 await self._end_orphan(repository, orphan, "superseded", NEW_DEFINITION)
@@ -1358,12 +1359,14 @@ class Controller:
         await self._accept(repository, pull, decision)
 
     def _orphaned(self, repository: Repository, pull: Pull) -> bool:
-        """The ledger names open checks of exactly the pull request's head (`orphans`): the head is followed again, also
-        on a draft without the label `ci`, so `_settle` hands it those checks (`_resume`) instead of keeping them
-        `pending`. An orphan of such a draft with paused light checks only (`Orphan.live` false) never gets here:
-        `_settle` ends it before, so the draft is not attributed and its archive not fetched (ADR-889 rule 1)."""
+        """The ledger names open checks of exactly the pull request's head that need this start (`orphans`,
+        `Orphan.live`: a started check, or one a command ordered): the head is followed again, also on a draft without
+        the label `ci`, so `_settle` hands it those checks (`_resume`) instead of keeping them `pending`. An orphan with
+        paused light checks only gives no reason to attribute such a draft or fetch its archive (ADR-889 rule 1); it
+        stays in the ledger with its `attempts` until the label, ready for review or a command attributes the head."""
         return any(
             (orphan.repo.lower(), orphan.number, orphan.sha) == (repository.key, pull.number, pull.head_sha)
+            and orphan.live
             for orphan in self.orphans
         )
 

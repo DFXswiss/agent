@@ -578,8 +578,8 @@ def test_seeding_keeps_the_bound_of_the_handled_commands(tmp_path: Path, monkeyp
 
 def test_a_restart_does_not_attribute_a_draft_whose_light_checks_are_only_paused(tmp_path: Path) -> None:
     """Review 2 of #895, finding 8: the ledger names only a paused light check of an unlabelled draft (queued, never
-    started, not ordered); after a restart the draft is not attributed and its archive is not fetched (ADR-889 rule 1),
-    the orphan ends; the label later starts the check."""
+    started, not ordered); after a restart the draft is not attributed and its archive is not fetched (ADR-889 rule 1);
+    the orphan stays in the ledger until the label later starts the check."""
     control, link, github, _clock, logs, _orders = _mixed(tmp_path)
     link.fits = {"standard": False}
     github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
@@ -594,13 +594,39 @@ def test_a_restart_does_not_attribute_a_draft_whose_light_checks_are_only_paused
     _tick(restarted)
     assert len(link.ops("pull")) == pulls
     assert len(github.archives) == archives
-    assert restarted.orphans == []
+    assert [orphan.number for orphan in restarted.orphans] == [7]  # kept, not followed
     assert restarted.heads == {}
-    assert "ci.orphan_ended number=7 reason=paused" in logs
+    assert not any(line.startswith("ci.orphan_ended") for line in logs)
     github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
     _tick(restarted)
     _tick(restarted)
     assert _started(link) == [(7, SHA, "lint")]
+    assert restarted.orphans == []
+
+
+@pytest.mark.parametrize("way", ["label", "command"])
+def test_a_stopped_light_check_restarts_under_its_new_key_after_a_restart(tmp_path: Path, way: str) -> None:
+    """Review 1 of #900: `lint` runs on a labelled draft, the label is removed and `_pause` stops it (`attempts`
+    {lint: 1}); the controller restarts; the label set again (or a command naming `lint`) starts it under
+    `.../lint#1`, so the runner never joins the stopped check (its key is kept for `KEEP_S`)."""
+    control, link, github, _clock, _logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    _tick(control)
+    _tick(control)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _tick(control)
+    assert link.ops("cancel") == [{"check_id": "ck-000000000001", "reason": "stopped"}]
+    assert [entry["attempts"] for entry in _ledger(control)["heads"]] == [{"lint": 1}]
+    restarted = _restart(control)
+    _tick(restarted)
+    assert [orphan.attempts for orphan in restarted.orphans] == [(("lint", 1),)]
+    if way == "label":
+        github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    else:
+        orders.append(Order(1, 7, SHA, ("lint",), WALL + 3600 + 1))
+    _tick(restarted)
+    _tick(restarted)
+    assert [body["key"].rsplit("/", 1)[1] for body in link.ops("check")] == ["lint", "lint#1"]
 
 
 def test_a_stopped_attempt_is_audited_and_waits_from_its_stop(tmp_path: Path) -> None:

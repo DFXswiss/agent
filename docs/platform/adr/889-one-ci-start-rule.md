@@ -191,7 +191,8 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    has a run on the head is not started twice (push a new commit to run it again). A light check the command names runs
    also on a draft without the label `ci`, also one that already waits there (queued, or stopped as below): the command
    queues it to start again; an unordered light check that runs when its pull request becomes such a draft again is
-   stopped in the runner and waits for the label or ready for review. Every heavy check that has a run on a head gets
+   stopped in the runner and waits for the label or ready for review, and then starts under a new key
+   (`.../<name>#<n>`), also after a restart of the controller, whose ledger keeps the count while the draft waits. Every heavy check that has a run on a head gets
    its own status `agent/<name>`, in every setting of the repository's `statuses`, also `aggregate`
    (`controller.posts_check`).
    **Restart:** a replay never starts a check again; only a new comment does. The controller's restart ledger
