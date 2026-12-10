@@ -10,6 +10,11 @@
       "_retry_after_epoch": "transport",
       "_retry_at_text": "transport"
     },
+    "agent_cli.a38_job_adapters.common": {
+      "DEFAULT_LOCK_POLL_S": "transport",
+      "DIAGNOSTIC_TIMEOUT_S": "transport",
+      "_print_best_effort": "format"
+    },
     "agent_cli.account_login": {
       "LOGOUT_WAIT_SECONDS": "transport",
       "MAIL_POLL_SECONDS": "transport",

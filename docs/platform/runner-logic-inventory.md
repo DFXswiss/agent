@@ -22,7 +22,7 @@ session content) to decisions.
 `agent-ci` and the Mac controller) and the guest agent `src/agent_guest` in each of its VMs, with the legacy modules the
 runner imports (`agent_cli.pg`, `keys`, `account_login`, `store`, `a38_review`, `a38_errors`, `local_ci`) and the two
 `a38_review` and `local_ci` call (`readme_only`, `object_ids`) and the three the approval gate of #871 calls (`a38_guard`,
-`pr_guard_config`, `a38`); the modules `account_login` imports for its sign-in
+`pr_guard_config`, `a38`, with the six modules of `a38_job_adapters` whose config parsers `a38` runs); the modules `account_login` imports for its sign-in
 (`ai_accounts`, `drivers`, `private_file`, `token_keepalive`) are loaded but never called by the runner. The agent
 tool `src/agent_platform` is installed in each VM as well (`/opt/agent-orch`), where the guest runs it for a hosted
 orchestrator; it acts there as the user's client of the hub and falls under rule E-58 and
@@ -62,7 +62,7 @@ added what the first reading missed (the `additions-*` files):
 | low | 90 | 22 | 78 | 190 |
 | total | 425 | 54 | 95 | 574 |
 
-574 items in 788 modules; 325 modules decide nothing (their line in the module table names why).
+574 items in 794 modules; 330 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -126,7 +126,7 @@ lowers that file's `ceiling` in the same pull request.
 
 `tests/platform/test_runner_decisions.py` keeps this picture true (ADR-820 §6):
 
-- every module of `src/agent_runner`, `src/agent_guest` and the twelve legacy modules of ADR-820 section 1 has a line in
+- every module of `src/agent_runner`, `src/agent_guest` and the eighteen legacy modules of ADR-820 section 1 has a line in
   the module table below, and that line names every item the allow-list gives the module's names;
 - every name of the device code with the shape of a decision (a function named after a choice, ranking, estimate,
   fallback, retry, admission, schedule, election or policy; a numeric module or class constant named after a time
@@ -134,13 +134,13 @@ lowers that file's `ceiling` in the same pull request.
   derived from other names (`3 * POLL_S`) or holding a schedule of them (a tuple, list, set or dict, or the `len` or
   `sum` of a name); a `min`/`max` with
   `key=`; a call of `random`) and every runner setting is listed in one file of `tests/platform/runner_decisions/` -
-  753 names and every setting today: `not-decisions.json` with the reason why it decides nothing (`transport`,
+  758 names and every setting today: `not-decisions.json` with the reason why it decides nothing (`transport`,
   `bound`, `physics`, `format`, `crypto`, `test`), `stays.json` with an item of the verdict "stays", or the file of
   the work package of its item (`WP-00.json` ... `WP-SUB.json`) for the verdicts "moves" and "removed"; a runner
   setting of a moved or removed item is listed in `WP-00.json`, which removes it from `config.py`, or in `WP-32.json`
   for the credential settings ADR-538 refuses at the strip (the four settings of MI-02 stay with `WP-LOAD.json`);
 - a listed name the scan no longer finds fails (the lists shrink), and each package file holds exactly as many entries
-  as its `ceiling` (454 together today), which only goes down: against the merge base with `origin/develop` an
+  as its `ceiling` (456 together today), which only goes down: against the merge base with `origin/develop` an
   item may have no more entries in all package files together than before (a rename, a move between packages and a
   stricter verdict for a name of `stays.json` or `not-decisions.json` keep the count; a new package file counts too),
   except for a decision the inventory had missed (an entry whose item is new). Each package edits only its own file, so
@@ -763,6 +763,12 @@ covers that.
 | `src/agent_cli/a38.py` | EB-01 |
 | `src/agent_cli/a38_errors.py` | none - exception types only |
 | `src/agent_cli/a38_guard.py` | EB-01 |
+| `src/agent_cli/a38_job_adapters/__init__.py` | none - format: the names of the job adapters |
+| `src/agent_cli/a38_job_adapters/commands.py` | none - format: validates the config of a commands job |
+| `src/agent_cli/a38_job_adapters/common.py` | EB-01 |
+| `src/agent_cli/a38_job_adapters/compose.py` | none - format: validates the config of a compose job |
+| `src/agent_cli/a38_job_adapters/http_smoke.py` | none - format: validates the config of an HTTP smoke job |
+| `src/agent_cli/a38_job_adapters/immutable.py` | none - format: validates the config of an immutable job |
 | `src/agent_cli/a38_review.py` | GU-31 |
 | `src/agent_cli/account_login.py` | GU-32, GU-36 |
 | `src/agent_cli/keys.py` | none - signed text formats |

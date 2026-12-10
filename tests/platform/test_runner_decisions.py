@@ -62,11 +62,18 @@ LEGACY_MODULES = (
     "agent_cli.a38_guard",
     "agent_cli.pr_guard_config",
     "agent_cli.a38",
+    "agent_cli.a38_job_adapters.__init__",
+    "agent_cli.a38_job_adapters.commands",
+    "agent_cli.a38_job_adapters.common",
+    "agent_cli.a38_job_adapters.compose",
+    "agent_cli.a38_job_adapters.http_smoke",
+    "agent_cli.a38_job_adapters.immutable",
 )
 """The legacy modules whose code runs on the device (ADR-820 section 1): the seven the runner imports, the two
-`a38_review` and `local_ci` call, and the three the approval gate calls (`a38_guard`, `pr_guard_config`, `a38`). The
-modules `account_login` imports (`ai_accounts`, `drivers`, `private_file`, `token_keepalive`) are loaded but never
-called from the part the runner uses (`Mailbox` and its helpers), and of `a38_job_adapters` only constants are read."""
+`a38_review` and `local_ci` call, and the three the approval gate calls (`a38_guard`, `pr_guard_config`, `a38`) with
+the six modules of `a38_job_adapters`, whose config parsers `a38.load_policy` runs. The modules `account_login`
+imports (`ai_accounts`, `drivers`, `private_file`, `token_keepalive`) are loaded but never called from the part the
+runner uses (`Mailbox` and its helpers)."""
 
 NOT_A_DECISION = {
     "transport": "a mechanic of reaching the hub, a VM or a process (request timeout, reconnect, poll of an I/O)",
