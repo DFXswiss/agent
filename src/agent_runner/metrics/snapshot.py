@@ -10,6 +10,7 @@ from typing import Any
 
 from agent_runner.github.quota import Sample
 from agent_runner.metrics import vmdisk
+from agent_runner.metrics.cpu import Cpu
 from agent_runner.metrics.device import DeviceValues
 from agent_runner.metrics.memory import Judged
 from agent_runner.metrics.parsers import GuestService
@@ -83,6 +84,9 @@ class VmEntry:
     """The VM was set aside after a failed restart (`runner.vm_broken`, HOT-34); its samples carry state `broken`."""
     memory: Judged | None = None
     """Memory inside the VM and its light (`agent_runner.metrics.memory`); None while the guest did not answer."""
+    cpu: Cpu | None = None
+    """CPU health inside the guest (CPU-HEALTH, `cpu.Tracker`): `unavailable` when a VM that must answer did not; None
+    for a VM that is not expected to run (stopping, stopped)."""
     guest_services: Mapping[str, GuestService] = field(default_factory=dict)
     """Resident memory and threads of the guest services, as the guest reported them (HOT-55); empty without."""
     cordoned: bool = False

@@ -1633,6 +1633,13 @@ open `workvm.request`; a stopped one (paused session) reads "stopped – starts 
 A run whose own last event still says running while its operation is `failed` with `device_failed` is shown
 cancelled with "Reason: the device failed" / "Grund: Gerät ausgefallen" (the hub cannot write the encrypted run
 event; the operation state wins, ADR-087 §5).
+An ended test run and an ended `workvm.run` job of a work VM (not of a dedicated Mac, which records none) offer their
+memory timeline (JOB-TIMELINE, 08-monitoring.md §4.1) on their chat card, where the session page shows its runs
+(ADR-642): a button opens it below the card and only then reads it
+(`GET /v1/monitoring/job`, rights of the session's workgroup): the hub's peak, highest pressure and most cores
+(`summary`, E-58), a marker when the OOM killer ended the job, the charts of the job's bytes with the VM's MemAvailable,
+of the VM's memory pressure (percent) and of the cores the job used; a missed point is a gap, never 0. A job without a
+timeline yet (it reaches the hub a few seconds after the end) gets a note and the task tabs' "Reload".
 
 ### 5.4b Platform browser (KOR-44, ADR-085)
 
@@ -1768,7 +1775,8 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   when it was queued; per check its name, state ("Waiting for Review 1", queued, running, passed, failed, timed out,
   cancelled, error, superseded) with the reason, exit code and test counts, start, duration and "Open log" once it
   ended (the log viewer of §5.2, text only, one page at a time). There is no live log: a running check shows "After
-  the end".
+  the end". An ended check that names its job (`job_id`) also offers the job's memory and CPU timeline below its row
+  (JOB-TIMELINE, 08-monitoring.md §4.1), like the card of a test run (§5.4a): the tab is the check's one place for it.
 - **Source.** The verified, decrypted `ci.check` events of the task (`core/ci/checks.ts`): the newest four pages of the
   kind for the task (with `ref` = the run for one head) are read when the tab opens, the live channel adds the rest. A
   body that does not follow `body_ci_check` is left out; a later body of a run that names another head is left out.
@@ -2458,7 +2466,18 @@ telegram connect` on its own command line with the token on stdin, never in a co
   of the newest sample (`net_rx_rate`/`net_tx_rate`),
   else the totals; memory and disk the hub's shares of the sample (`mem_share`, `disk_share`), the context % the hub's
   `context_share` of the session; the cost is the hub's `cost_micro_usd` shown in USD (presentation only). A value is
-  greyed with its age once the client clock is past the hub's `stale_at` of its sample.
+  greyed with its age once the client clock is past the hub's `stale_at` of its sample. Their charts add "Memory in
+  the VM" (`guest_mem_available_bytes` against `guest_mem_total_bytes` over the chosen range, raw or rollups;
+  `08-monitoring.md` §1.1): the row shows the newest value inside, the chart its course, the "Memory" chart stays the
+  host's footprint.
+- CPU health of a VM and a work VM (CPU-HEALTH, 08-monitoring.md §1 and §6): on its row the badge of the hub's
+  `cpu_state` ("CPU: Enough reserve", "tight", "full"), the CPU pressure, the load and, for a work VM, the busy share of
+  its vCPUs and of its job limit (vCPUs − 1); a workgroup VM's busy time stands once, in its "CPU" cell (a work VM's
+  "CPU" cell is the host's cost of the VM, another figure); a probe that failed reads "not measured", like the memory
+  inside the VM. The badge is a judgement of the sample: a row whose sample turned stale shows none. The charts add the
+  CPU pressure ("CPU pressure", PSI some avg10) and the load and, for a work VM only, "CPU busy" (the busy share of its
+  vCPUs and of its job limit); a workgroup VM's busy time is its "CPU" chart, so it has no second one. The stall counter
+  (`cpu_psi_some_total_usec`) is stored and selectable but has no chart of its own: the CPU pressure is charted once.
 - Unassigned entries (`/o/:org/monitoring/unassigned`): VMs whose device the overview does not list and sessions
   without a listed VM (their row's `vm_id`: mostly paused sessions without a VM and sessions being continued) are not
   shown on the monitoring page. They have a subpage of their own, headed "Sessions and VMs without a running VM or

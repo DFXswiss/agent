@@ -91,6 +91,9 @@
 - **logs**: a job whose output is longer than its event keeps (`RUN_OUTPUT_LIMIT`) is captured as an encrypted log
   object in the background (`capture`, injected); its final `workvm.run` event names the log, and the teardown of its
   VM waits for the capture (at most `CAPTURE_TIMEOUT`).
+- **memory timeline** (JOB-TIMELINE): every job that ends - also one that is `lost` at teardown - sends the memory
+  timeline its job helper sampled in the VM to the hub in the background (`jobmemory.remember`, injected
+  `report_memory`); the teardown waits for it like for a log capture.
 - **credit**: on a platform device an exhausted organization gets no new VM (`credit_exhausted`).
 - **lease** (ADR-087 section 4): `workvm_exec` and `workvm_browse` (and the implicit VM they start) reach the internet
   without a hub registration; they are refused `unavailable` (`NO_LEASE`) while the runner has not reached the hub for
@@ -138,7 +141,7 @@ from agent_runner.subagents.guest_features import RESOURCES, START_ANSWER, curre
 from agent_runner.taskwipe import folders
 from agent_runner.vm.capacity import vm_footprint_mib
 from agent_runner.vm.lima import Instance, Lima, LimaError
-from agent_runner.workvm import firewall, full_suite, image, jobs, public_ci, records, resources, sync
+from agent_runner.workvm import firewall, full_suite, image, jobmemory, jobs, public_ci, records, resources, sync
 from agent_runner.workvm.jobs import JobView, Shell, WorkVmError
 from agent_runner.workvm.records import Pooled, WorkVm
 from agent_runner.workvm.resources import Choice, Need
@@ -538,6 +541,8 @@ class Deps:
     """The organization's credit is used up on this (platform) device (`billing.state.exhausted`)."""
     capture: Callable[[WorkVm, Identity, str, int], Awaitable[dict[str, Any] | None]] | None = None
     """Stores the output of a final job (`vm, identity, job_id, output_bytes`) as a log; returns its `log_ref`."""
+    report_memory: jobmemory.Report | None = None
+    """Hands the memory timeline of an ended job to the hub (outbox item `job_memory`, JOB-TIMELINE); default: none."""
     hub_lease: Callable[[], bool] = field(default_factory=lambda: _always)
     """The runner's lease of the tools with internet egress (`sync.lease.held`, ADR-087 section 4)."""
     admission: Admission = field(default_factory=lambda: Admission(cpu_load=_idle_cpu))
@@ -2429,22 +2434,55 @@ class WorkVms:
         `subagents.remote`)."""
         return {run.identity.session_id for run in self.runs.values()}
 
-    async def _record(self, job_id: str, view: JobView, *, state: str | None = None, initial: bool = False) -> None:
+    async def _record(
+        self, job_id: str, view: JobView, *, state: str | None = None, initial: bool = False, silent: bool = False
+    ) -> None:
         """Write the `workvm.run` event of a known job: `running` at its start (`initial`), its final state once. A
         final job with more output than the event keeps is captured as a log first, in the background; the event then
-        names the log."""
+        names the log. `silent`: the VM did not answer for the job just now (its timeline is not asked for)."""
         run = self.runs.get(job_id)
         final = (state or view.state) != "running"
         if run is None or (not final and not initial):
             return
         if final:
             del self.runs[job_id]
+            self._remember(run, job_id, silent=silent)
             if view.output_bytes > RUN_OUTPUT_LIMIT and self.deps.capture is not None:
                 task = asyncio.ensure_future(self._captured(run, job_id, view, state))
                 self.captures.setdefault(run.workvm_id, set()).add(task)
                 task.add_done_callback(lambda done: self.captures.get(run.workvm_id, set()).discard(done))
                 return
         await self._write_run(run, job_id, view, state=state, final=final)
+
+    def _remember(self, run: Run, job_id: str, *, silent: bool = False) -> None:
+        """Send the memory timeline of the ended job to the hub in the background (JOB-TIMELINE, `jobmemory`); the
+        teardown of its VM waits for it like for a log capture. A VM whose alarm is raised, or that just did not answer
+        for this job (`silent`), is not asked (HOT-45: its teardown does not wait for calls that time out); the job
+        then has no timeline, and the log line says why."""
+        if self.deps.report_memory is None:
+            return
+        if silent or run.workvm_id in self.alerted:
+            self.deps.log(f"runner.workvm job_memory_missing job_id={job_id} reason=unresponsive")
+            return
+        task = asyncio.ensure_future(self._remembered(run, job_id))
+        self.captures.setdefault(run.workvm_id, set()).add(task)
+        task.add_done_callback(lambda done: self.captures.get(run.workvm_id, set()).discard(done))
+
+    async def _remembered(self, run: Run, job_id: str) -> None:
+        vm = await records.get(self.deps.db, run.workvm_id)
+        if vm is None:
+            return
+        await jobmemory.remember(
+            self.deps.shell_for(vm),
+            self.deps.report_memory,
+            self.deps.log,
+            job_id=job_id,
+            run_id=None,
+            workvm_id=vm.id,
+            session_id=run.identity.session_id,
+            started_at=run.started_at,
+            ended_at=self.deps.now(),
+        )
 
     async def _captured(self, run: Run, job_id: str, view: JobView, state: str | None) -> None:
         log: dict[str, Any] | None = None
@@ -2489,17 +2527,20 @@ class WorkVms:
     async def _settle_runs(self, vm: WorkVm, *, ended: Ended | None) -> None:
         """Record the final state of the runner's open runs of the VM; at teardown (`ended`: why the VM goes) a still
         running job is `lost` and keeps why (`lost_jobs`, `_end`); `ended` None only records the runs that finished. A
-        VM whose alarm is raised is not asked (HOT-45: its teardown does not wait for calls that time out)."""
+        VM whose alarm is raised is not asked (HOT-45: its teardown does not wait for calls that time out), and one that
+        did not answer for a job is not asked again for that job's timeline."""
         for job_id in [job_id for job_id, run in self.runs.items() if run.workvm_id == vm.id]:
+            silent = False
             try:
                 if vm.id in self.alerted:
                     raise WorkVmError("workvm_unresponsive")
                 view = await self._wait(vm, {"job_id": job_id, "wait_seconds": 0, "limit": RUN_OUTPUT_LIMIT})
             except WorkVmError:
                 view = JobView(job_id, "", "running", None, "", 0, 0, 0)
+                silent = True
             if view.state == "running" and ended is not None:
                 self._end(job_id, ended)
-                await self._record(job_id, view, state="lost")
+                await self._record(job_id, view, state="lost", silent=silent)
             elif view.state != "running":
                 await self._record(job_id, view)
 

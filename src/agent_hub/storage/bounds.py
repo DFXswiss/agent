@@ -234,6 +234,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "github_delivery_count": ("record", "GitHub's deliveries per UTC day: received by event, refused by reason"),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
+        "job_memory": (
+            "record",
+            "the memory and CPU timeline of one ended job of a work VM, one row per job, kept (E-66, JOB-TIMELINE)",
+        ),
         "session_transition": ("record", "the state changes of a session"),
         "device_load": (
             "record",

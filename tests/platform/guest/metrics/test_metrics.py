@@ -98,7 +98,55 @@ def test_vm_values_from_proc_and_statvfs(tmp_path: Path) -> None:
         "mem_psi_full_avg10": 0.0,
         "mem_psi_full_avg60": 0.0,
         "oom_kills": 2,
+        # CPU-HEALTH: the time of all CPUs (busy, idle, iowait), the CPU pressure's some line in percent
+        "cpu_total_usec": (4705 + 12 + 3301 + 912345 + 210 + 0 + 97 + 5) * 10_000,
+        "cpu_psi_some_avg10": 6.0,
+        "cpu_psi_some_total_usec": 314159,
     }
+
+
+def test_vm_values_without_pressure_leave_the_fields_out(tmp_path: Path) -> None:
+    """A kernel without PSI (no ``/proc/pressure``): the CPU pressure fields are absent, never 0, and the call still
+    answers."""
+    proc = copy_proc(tmp_path)
+    (proc / "pressure" / "cpu").unlink()
+    values = metrics.vm_values(metrics.Sources(proc_root=str(proc), statvfs=statvfs, clock_ticks=100))
+    assert not {key for key in values if key.startswith("cpu_psi_")}
+    assert values["cpu_total_usec"] == (4705 + 12 + 3301 + 912345 + 210 + 0 + 97 + 5) * 10_000
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("cpu  1 2 3 4 5 6 7 8 0 0\ncpu0 1 2 3 4 5 6 7 8 0 0\n", {"cpu_total_usec": 360_000}),
+        ("cpu0 1 2 3 4 5 6 7 8 0 0\n", {}),  # no aggregate line
+        ("cpu  1 2 x 4 5 6 7 8\ncpu0 1\n\n", {}),
+    ],
+)
+def test_parse_cpu_total(text: str, expected: dict[str, int]) -> None:
+    assert metrics.parse_cpu_total(text, 100) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n", {"cpu_psi_some_avg10": 0.0, "cpu_psi_some_total_usec": 0}),
+        ("some avg10=100.00 avg60=1 avg300=1 total=9\n", {"cpu_psi_some_avg10": 100.0, "cpu_psi_some_total_usec": 9}),
+        ("full avg10=1.00 avg60=1 avg300=1 total=9\n", {}),  # `full` of the CPU is not read
+        ("", {}),
+        ("\n", {}),
+        ("some\n", {}),
+        ("some avg10=high total=5\n", {}),
+        ("some avg10=nan total=5\n", {}),
+        ("some avg10=inf total=5\n", {}),
+        ("some avg10=-1.00 total=5\n", {}),
+        ("some avg10=100.01 total=5\n", {}),
+        ("some avg10=1.00\n", {}),
+        ("some avg10=1.00 total=-5\n", {}),
+    ],
+)
+def test_parse_cpu_pressure(text: str, expected: dict[str, Any]) -> None:
+    assert metrics.parse_cpu_pressure(text) == expected
 
 
 def test_the_memory_pressure_parts_are_optional(tmp_path: Path) -> None:

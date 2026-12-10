@@ -208,6 +208,10 @@ def test_monitoring(tool: Tool, hub: HubFake, account: User) -> None:
     work = ("--entity-kind", "workvm", "--entity-id", "wvm-0a1b2c3d", "--metric", "mem_used_bytes")
     assert tool.run("monitoring", "--org", org, *work)[1]["entity_kind"] == "workvm"
     assert views(hub).series_queries[-1]["entity_id"] == "wvm-0a1b2c3d"
+    # the memory inside a work VM is a series like the others (08-monitoring.md section 1.1)
+    inside = ("--entity-kind", "workvm", "--entity-id", "wvm-0a1b2c3d", "--metric", "guest_mem_available_bytes")
+    assert tool.run("monitoring", "--org", org, *inside)[1]["entity_kind"] == "workvm"
+    assert views(hub).series_queries[-1]["metric"] == "guest_mem_available_bytes"
     for argv in (
         ("--entity-kind", "vm", "--entity-id", "vm-x", "--metric", "cpu_ratio"),
         ("--entity-kind", "workvm", "--entity-id", "vm-0a1b2c3d", "--metric", "cpu_ratio"),

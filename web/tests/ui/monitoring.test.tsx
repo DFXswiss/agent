@@ -859,6 +859,110 @@ describe('work VMs (KOR-29)', () => {
   });
 });
 
+describe('CPU health of VMs and work VMs', () => {
+  it('shows the CPU state, the busy shares, the CPU pressure and the load, and the CPU charts', async () => {
+    // the device cards with their VMs and work VMs are on the page "Devices" (ADR-760)
+    const t = await setup({
+      path: devicesPath,
+      body: (w) => {
+        const body = overview(w, Date.now());
+        const of = (id: string, extra: Record<string, unknown>) => ({
+          workvm_id: id,
+          device_id: DEV,
+          session_id: S1,
+          task_id: TASK,
+          wg_id: w.world.defaultWg,
+          state: 'running',
+          latest: sample(Date.now(), { cpu_probe: 'unavailable' }),
+          stale: false,
+          cpu_state: null,
+          ...extra,
+        });
+        const measured = { cpu_busy_ratio: 0.7, cpu_psi_some_avg10: 25.5, load1: 3.25, cpu_probe: 'ok' as const };
+        return {
+          ...body,
+          vms: [
+            { ...body.vms[0], latest: sample(Date.now(), measured), stale: false, cpu_state: 'full' },
+            { ...body.vms[1], cpu_state: null },
+            body.vms[2],
+          ],
+          workvms: [
+            of('wvm-0000000a', {}),
+            of('wvm-0000000b', {
+              latest: sample(Date.now(), { ...measured, cpu_job_busy_ratio: 0.9333, cpu_psi_some_avg10: 1 }),
+              cpu_state: 'tight',
+            }),
+          ],
+        };
+      },
+    });
+    const metrics: (string | null)[] = [];
+    t.w.client.on('GET /v1/monitoring/series', (_body, target) => {
+      const metric = new URL(target, 'https://hub.example').searchParams.get('metric');
+      metrics.push(metric);
+      // the hub's window of the range (`from`, `to`, `step`, `rollup`)
+      const window = { from: iso(t.now - 3_600_000), to: iso(t.now), step: 15, rollup: false };
+      if (metric === 'cpu_psi_some_avg10') return { points: [[iso(t.now), 25]], ...window };
+      if (metric === 'cpu_busy_ratio') return { points: [[iso(t.now), 0.5]], ...window };
+      if (metric === 'guest_mem_available_bytes') return { points: [[iso(t.now), 2 * 2 ** 30]], ...window };
+      return { points: [], ...window };
+    });
+    await cards();
+    fireEvent.click(within(device(DEV)).getByTestId('devices.item.vms-toggle'));
+    const first = within(vm('vm-00000001'));
+    const badge = first.getByTestId('monitoring.vm.cpu-state');
+    expect(badge).toHaveAttribute('data-level', 'full');
+    expect(badge).toHaveTextContent('CPU: full');
+    // a workgroup VM's busy time stands once, in its "CPU" cell; beside it the CPU pressure and the load
+    expect(first.queryByTestId('monitoring.vm.cpu-health')).toBeNull();
+    // the CPU pressure in #385's format of the memory pressure on the same row
+    expect(first.getByTestId('monitoring.vm.cpu-wait')).toHaveTextContent('25.5 %');
+    expect(first.getByTestId('monitoring.vm.load')).toHaveTextContent('3.25');
+    // no state, no sample (and an older hub): neither badge nor values
+    const pool = within(vm('vm-00000002'));
+    expect(pool.queryByTestId('monitoring.vm.cpu-state')).toBeNull();
+    expect(pool.queryByTestId('monitoring.vm.cpu-wait')).toBeNull();
+    // the CPU charts of the VM: the CPU pressure in percent and the load; its busy time is its "CPU" chart, once
+    fireEvent.click(first.getByTestId('monitoring.vm.charts-toggle'));
+    const panel = within(await first.findByTestId('monitoring.charts'));
+    const chart = (id: string) => panel.getAllByTestId('monitoring.chart').find((node) => node.dataset.chart === id);
+    await waitFor(() =>
+      expect(panel.getAllByTestId('monitoring.chart').map((node) => node.dataset.chart)).toEqual([
+        'cpu',
+        'memory',
+        'disk',
+        'network',
+        'inside',
+        'wait',
+        'load',
+      ]),
+    );
+    // the memory inside the VM over time (available against total), beside the host's footprint in "memory"
+    expect(within(chart('inside')!).getByRole('heading')).toHaveTextContent('Memory in the VM');
+    // MemAvailable in #385's words, as on the row and in a job's timeline
+    expect(await within(chart('inside')!).findByTestId('monitoring.chart.sparkline')).toHaveTextContent(
+      'Available in the VM: 2.0 GiB · Total: no data',
+    );
+    expect(metrics).toEqual(expect.arrayContaining(['guest_mem_available_bytes', 'guest_mem_total_bytes']));
+    expect(within(chart('wait')!).getByRole('heading')).toHaveTextContent('CPU pressure');
+    expect(within(chart('wait')!).getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Waiting (10 s): 25 %');
+    expect(metrics).toEqual(expect.arrayContaining(['cpu_ratio', 'cpu_psi_some_avg10', 'load1']));
+    expect(metrics).not.toContain('cpu_busy_ratio');
+    expect(metrics).not.toContain('cpu_job_busy_ratio');
+    expect(metrics).not.toContain('cpu_psi_some_total_usec');
+    // the work VMs (below the session the hub names under the VM): a probe that did not answer, a measured one with the
+    // busy share of its job limit
+    fireEvent.click(first.getByTestId('monitoring.vm.sessions-toggle'));
+    const [silent, busy] = screen.getAllByTestId('monitoring.workvm').map((node) => within(node));
+    expect(silent!.getByTestId('monitoring.workvm.cpu-health')).toHaveTextContent('not measured');
+    expect(silent!.queryByTestId('monitoring.workvm.cpu-state')).toBeNull();
+    expect(busy!.getByTestId('monitoring.workvm.cpu-state')).toHaveTextContent('CPU: tight');
+    expect(busy!.getByTestId('monitoring.workvm.cpu-health')).toHaveTextContent('70%');
+    expect(busy!.getByTestId('monitoring.workvm.job-busy')).toHaveTextContent('93.3%');
+    expect(busy!.getByTestId('monitoring.workvm.cpu-wait')).toHaveTextContent('1 %');
+  });
+});
+
 describe('monitoring tree volume', () => {
   const many = (count: number, unassigned = count) => ({
     devices: [],

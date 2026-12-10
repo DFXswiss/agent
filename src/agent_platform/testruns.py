@@ -8,7 +8,11 @@ in the session's chat and its log viewer; the work VM panel's own list of runs i
   running one), newest start first, without their `tail`, with their `resources` (ADR-390) when the event names
   them. The events are the task's `test.run` events of the workgroup scope, opened and verified like the chat; an
   event of another task the hub slips in is left out;
-- `test show RUN_ID`: one run with its `tail` and its log reference;
+- `test show RUN_ID`: one run with its `tail` and its log reference, and once it ended its memory timeline
+  (`memory`, JOB-TIMELINE: `GET /v1/monitoring/job`, every 5 s the job's bytes, the VM's available bytes and
+  pressure, with the hub's cores per point and summary of peak, missed points and OOM kill; null when the hub has
+  none, `run_memory`). A job ID
+  (`j-…`) shows a work VM job of a `workvm.run` event (key `job`) with its memory timeline the same way;
 - `test log RUN_ID [--offset N] [--limit N] [--output FILE]`: the run's log, an encrypted object of the task
   (`GET /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}`, 04-crypto.md section 4.12). The manifest must
   verify with the device that wrote the event and name exactly what the decrypted event names: `ref` the run (or
@@ -169,12 +173,25 @@ def _run_id(value: str) -> None:
 
 
 def run_show(account: Account, run: str, session: str | None, task: str | None) -> dict[str, Any]:
-    _run_id(run)
-    found = _read(account, session, task)
+    """One test run (`tr-…`, key `run`) or work VM job (`j-…` of a `workvm.run` event, key `job`), with its memory
+    timeline once it ended. A job without a `workvm.run` event - a CI check's job, named by its audit row `ci.job`
+    (JOB-TIMELINE) - has `job` null and only its timeline, when the hub keeps one of the task (and of the session if
+    named)."""
+    jobs = JOB_ID.fullmatch(run) is not None
+    if not jobs:
+        _run_id(run)
+    found = _read(account, session, task, jobs=jobs)
     pair = found.items.get(run)
+    if pair is None and jobs:
+        memory = run_memory(account, run)
+        if memory is not None and memory.get("task_id") == found.task and session in (None, memory.get("session_id")):
+            return {"task_id": found.task, "job": None, "memory": memory, **_counts(found)}
     if pair is None:
         raise PlatformError("not_found", run_id=run)
-    return {"task_id": found.task, "run": _row(*pair, tuple(RUN_SHAPE)), **_counts(found)}
+    event, body = pair
+    row = _row(event, body, tuple(body) if jobs else tuple(RUN_SHAPE))
+    memory = run_memory(account, run) if row["state"] != "running" else None
+    return {"task_id": found.task, "job" if jobs else "run": row, "memory": memory, **_counts(found)}
 
 
 # --- the log ---
@@ -345,6 +362,33 @@ def _write(account: Account, log: Log, output: str) -> dict[str, Any]:
     return {"output": output, "written_bytes": written}
 
 
+# --- the memory timeline (JOB-TIMELINE) ---
+
+
+def run_memory(account: Account, ident: str) -> dict[str, Any] | None:
+    """The memory timeline of a test run (`tr-…`) or work VM job (`j-…`): `GET /v1/monitoring/job` as the hub keeps it
+    (JOB-TIMELINE), with the hub's `cores` per point and its `summary` - points, missed points, the largest job bytes,
+    the smallest available bytes, the largest pressure (percent), the most cores, the peak and whether the OOM killer
+    hit the job (E-58: the hub computes them, this command shows them); None when the hub has none (a run of an older
+    work image, a run that has not ended, or a hub before JOB-TIMELINE)."""
+    try:
+        answer = account.call("GET", f"/v1/monitoring/job?id={segment(ident)}")
+    except PlatformError as error:
+        if error.code == "hub_refused" and error.fields.get("hub_error") == "not_found":
+            return None
+        raise
+    samples, cores = answer.get("samples"), answer.get("cores")
+    if (
+        not isinstance(samples, list)
+        or not all(isinstance(point, list) and len(point) == 6 for point in samples)
+        or not isinstance(cores, list)
+        or len(cores) != len(samples)
+        or not isinstance(answer.get("summary"), dict)
+    ):
+        raise unverified("response_invalid")
+    return dict(answer)
+
+
 # --- commands ---
 
 
@@ -384,12 +428,13 @@ def register(tree: Tree) -> None:
         group,
         "show",
         _show,
-        "one test run: command, state, exit code, summary, the end of its output and its log",
+        "one test run or work VM job: command, state, exit code, summary, the end of its output, its log and its"
+        " memory timeline",
         example="agent-platform test show <run_id> --session <session_id>",
         words="testlauf ausgabe ende fehler exit code tail test run output",
         then="agent-platform test log <run_id> --session <session_id>",
     )
-    shown.add_argument("run_id")
+    shown.add_argument("run_id", help="tr-… of a test run or j-… of a work VM job")
     _where(shown)
     logged = tree.command(
         group,

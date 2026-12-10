@@ -333,7 +333,12 @@ So every job has a task, a workgroup and an organization: it is a workload of th
 row `ci.job` with time, device, task, workgroup, target (an opaque ID, §18.1) and result; a job that is not taken is a
 blocked attempt ([§10 Punkt 8](../KONZEPT.md#k-10-b8)) and is written under the repository's fixed task (§17.6). It has
 no session of its own; the session that bears its runtime is the one that created the pull request.
-[E-09](../KONZEPT.md#e-09) (no monitoring inside the work VM) holds for CI VMs too: nothing is measured inside them.
+[E-09](../KONZEPT.md#e-09) (no monitoring inside the work VM) holds for CI VMs as for work VMs: no activity is watched
+inside them. A CI VM is a work VM (`runner.workvm`, scope `ci`), so the same resource figures are read from its kernel:
+while it runs, every sampling round its memory (ADR-059 addendum 7, 08-monitoring.md §1.1) and its CPU health
+(CPU-HEALTH, 08-monitoring.md §1), and for the check's job the timeline the platform's job helper records (the memory
+and CPU time of its cgroup, the VM's MemAvailable and memory pressure; JOB-TIMELINE, 08-monitoring.md §4.1, ADR-059
+addendum 8).
 The CI-guest clarification of §7.3 remains with D-12: a CI VM runs no Claude Code, so the session rules on git and
 shell do not apply to it.
 
@@ -1304,9 +1309,10 @@ exits is restarted after 10 s. The runner's socket missing (`LinkDown`) means: n
 - **Audit:** the runner audit action `ci.job` (`contracts/audit/ci.job.json`) with `task_id` (the hub takes the
   workgroup and organization from the task and requires that the device serves it), target `ci_job` with an opaque
   keyed ID (`ci:<24 hex>`, §18.1; the former form `run:<run id>:<request id>` is refused), and the detail `stage`
-  (`accepted`, `refused` with result `denied`, `ended`), event, basis, reason, GitHub's result, size, duration and
-  work VM. Refused jobs are written under the repository's fixed task. No repository, branch, workflow or person
-  names reach the hub.
+  (`accepted`, `refused` with result `denied`, `ended`), event, basis, reason, GitHub's result, size, duration, work
+  VM and - for an ended check (JOB-TIMELINE) - its `job_id`, which names the check's memory and CPU timeline
+  (08-monitoring.md §4.1; absent from a controller before it). Refused jobs are written under the repository's fixed
+  task. No repository, branch, workflow or person names reach the hub.
 - **Monitoring:** `agent_ci.prom` in the textfile directory (offered, accepted by basis, refused by reason,
   deferred, ended by reason, start failures by stage, running, waiting, oldest waiting age, listeners up, pickup, VM
   ready and job duration sums) and the admission's `agent_runner_admission_active{kind="ci"}` /
@@ -1828,10 +1834,14 @@ is checked (a person's link is not), and its CI VMs are billed to that session, 
 The one exception since 2026-12-06 is a release rule's pull request (§18.2): it is checked whoever opened it, and its
 CI VMs are billed to the repository's fixed task and its session.
 What changed is that the creating session may run on another device than the controller. The hub therefore accepts
-from the controller's device a `workvm` metric sample and a `kind: log` upload that name a session of a workgroup the
+from the controller's device a `workvm` metric sample, a `job_memory` item (JOB-TIMELINE) and a `kind: log` upload
+that name a session of a workgroup the
 device is assigned to on another device, when that session registered a pull-request link
 (`outbox/handlers_metrics.session_of_workvm`, `contexts.store.own_session` with `elsewhere`; the hub finds such a link
 by the index `pr_link_session` of hub migration `0079_pr_link_session`); runtime was already booked for a session of a served organization (`billing.outbox.served_session`).
+A CI check the hub handed to another device (`hub.ci_handover`) runs there under the source session's ID; the hub
+takes that check's `job_memory` item also from the device it was handed to, open or ended
+(`handover.runs.handled_for`).
 
 **Review 1** (`AppGitHub.first_review`, `Controller._reviewed`; target of ADR-538 §4a, last steps of P7: the central
 executor gives the `review` answer instead of the runner, note in §18.1): the runner's record of this device first, every tick;

@@ -636,11 +636,12 @@ class Controller:
         size: str | None = None,
         duration_ms: int | None = None,
         workvm_id: str | None = None,
+        job_id: str | None = None,
         basis: str = "pull_request",
     ) -> bool:
         repository, number, sha = head
         target = target_of(self.audit_key, repository.key, number, sha, check)
-        detail = {
+        detail: dict[str, Any] = {
             "stage": stage,
             "event": EVENT,
             "basis": None if stage == "refused" else basis,
@@ -650,6 +651,8 @@ class Controller:
             "duration_ms": duration_ms,
             "workvm_id": workvm_id,
         }
+        if job_id is not None:  # JOB-TIMELINE: only an area that names the job takes the key; an older one refuses it
+            detail["job_id"] = job_id
         try:
             await self.link.call("audit", task_id=task_id, target_id=target, result=result, detail=detail)
         except (LinkDown, LinkRefused) as error:
@@ -1263,11 +1266,19 @@ class Controller:
         self.metrics.ended[state] += 1
         if run.started_at is not None:
             self.metrics.observe(self.metrics.duration, self.clock() - run.started_at)
-        workvm = answer.get("workvm_id")
+        workvm, job = answer.get("workvm_id"), answer.get("job_id")
         self.log(f"ci.check_ended number={head.number} check={run.check.name} state={state}")
-        await self._audit_end(head, run, duration_ms=duration_ms, workvm_id=workvm if isinstance(workvm, str) else None)
+        await self._audit_end(
+            head,
+            run,
+            duration_ms=duration_ms,
+            workvm_id=workvm if isinstance(workvm, str) else None,
+            job_id=job if isinstance(job, str) else None,
+        )
 
-    async def _audit_end(self, head: Head, run: Run, *, duration_ms: int | None, workvm_id: str | None) -> None:
+    async def _audit_end(
+        self, head: Head, run: Run, *, duration_ms: int | None, workvm_id: str | None, job_id: str | None = None
+    ) -> None:
         if run.audited or head.attribution is None:
             return
         run.audited = True
@@ -1282,6 +1293,7 @@ class Controller:
             size=run.check.size,
             duration_ms=duration_ms,
             workvm_id=workvm_id,
+            job_id=job_id,
             basis=head.attribution.basis,
         )
 

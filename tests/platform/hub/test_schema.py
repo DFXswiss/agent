@@ -802,6 +802,29 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("oom_kills", BI),
         ("mem_state", T),
         ("mem_alarms", A),
+        # the CPU health measured inside the guest (CPU-HEALTH, migration 20261210090918_cpu_health)
+        ("cpu_busy_ratio", R),
+        ("cpu_job_busy_ratio", R),
+        ("cpu_psi_some_avg10", R),
+        ("cpu_psi_some_total_usec", BI),
+        ("load1", R),
+        ("cpu_probe", T),
+    ],
+    # the memory and CPU timeline of one ended job of a work VM (JOB-TIMELINE, migration 20261210090918_cpu_health)
+    "job_memory": [
+        ("device_id", U),
+        ("job_id", T),
+        ("run_id", T),
+        ("workvm_id", T),
+        ("session_id", U),
+        ("started_at", TS),
+        ("ended_at", TS),
+        ("interval_ms", INT),
+        ("step_ms", INT),
+        ("peak_bytes", BI),
+        ("oom_kills", BI),
+        ("samples", J),
+        ("received_at", TS),
     ],
     # what the rollup job has seen (HUB-16, migration 0005)
     # `folded_through`: how far the totals of the tasks are folded (ADR-477, migration 0070_task_consumption)
@@ -1008,6 +1031,32 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("uptime_seconds", BI),
         ("reachable", BOOL),
         ("state", T),
+        # CPU-HEALTH (migration 20261210090918_cpu_health)
+        ("cpu_busy_ratio_avg", R),
+        ("cpu_busy_ratio_max", R),
+        ("cpu_job_busy_ratio_avg", R),
+        ("cpu_job_busy_ratio_max", R),
+        ("cpu_psi_some_avg10_avg", R),
+        ("cpu_psi_some_avg10_max", R),
+        ("load1_avg", R),
+        ("load1_max", R),
+        ("cpu_psi_some_total_usec", BI),
+        # the memory inside a VM or work VM as series (migration 20261210090918_cpu_health)
+        ("guest_mem_total_bytes_avg", BI),
+        ("guest_mem_total_bytes_max", BI),
+        ("guest_mem_available_bytes_avg", BI),
+        ("guest_mem_available_bytes_max", BI),
+        ("swap_total_bytes_avg", BI),
+        ("swap_total_bytes_max", BI),
+        ("mem_psi_some_avg10_avg", R),
+        ("mem_psi_some_avg10_max", R),
+        ("mem_psi_full_avg10_avg", R),
+        ("mem_psi_full_avg10_max", R),
+        ("mem_psi_some_avg60_avg", R),
+        ("mem_psi_some_avg60_max", R),
+        ("mem_psi_full_avg60_avg", R),
+        ("mem_psi_full_avg60_max", R),
+        ("oom_kills", BI),
     ],
     "usage_counter": [
         ("session_id", U),
@@ -1261,6 +1310,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "device_load": ("device_id", "measured_at"),  # ADR-819, migration 20261210092700_device_load
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
+    "job_memory": ("device_id", "job_id"),
     "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0070_task_consumption
     "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0070_task_consumption
     "reservation_counter": ("session_id", "vm_id", "resource", "price_id"),  # ADR-477 section 7, migration 0070
@@ -1472,6 +1522,8 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("subscription_account", "(account_ref)"),  # HOT-39, migration 0047
         ("subscription_account", "(owner_id)"),
         ("subscription_need", "(owner_id)"),  # SUB-NEED, migration 0052
+        ("job_memory", "(job_id)"),  # JOB-TIMELINE, migration 20261210090918_cpu_health
+        ("job_memory", "(run_id) WHERE (run_id IS NOT NULL)"),
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
         ("subscription_usage", "(owner_id)"),
         ("subscription_usage", "(session_id)"),  # ADR-103 section 5, migration 0078_subscription_usage_session
@@ -1672,6 +1724,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("push_subscription", "service", ["apple", "google", "mozilla", "microsoft"]),  # migration 0067 (ADR-456)
         ("push_subscription", "lang", ["de", "en"]),
         ("metric_sample", "entity_kind", ["device", "vm", "session", "workvm"]),
+        ("metric_sample", "cpu_probe", ["ok", "unavailable"]),  # CPU-HEALTH, migration 20261210090918_cpu_health
         ("usage_counter", "cost_basis", ["provider", "list_price", "subscription_equivalent"]),
         (
             "audit",
@@ -1770,6 +1823,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table in APPEND_ONLY or table == "market_price":
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
             # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`)
+            assert granted == {"SELECT", "INSERT"}, table
+        elif table == "job_memory":
+            # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 20261210090918_cpu_health)
             assert granted == {"SELECT", "INSERT"}, table
         elif table == "github_delivery":
             # a verified GitHub delivery, append-only by its grant (E-66, ADR-798 A1.1, 0100_github_webhooks)

@@ -276,6 +276,18 @@ def handed_session(connection: Connection, session_id: object, device: object, *
     return connection.execute(query + " LIMIT 1", params).fetchone() is not None
 
 
+def handled_for(connection: Connection, session_id: object, device: object) -> bool:
+    """The device was handed a `test.run` or a CI check of the session, open or ended: it reports what that job left
+    behind for the session once the job ended, such as its memory and CPU timeline (JOB-TIMELINE, `handlers_job_memory`;
+    the timeline is read after the run's end, so `handed_session`'s open runs do not cover it)."""
+    row = connection.execute(
+        "SELECT 1 FROM hub.operation WHERE session_id = %s AND handed_to = %s"
+        " UNION ALL SELECT 1 FROM hub.ci_handover WHERE session_id = %s AND target_id = %s LIMIT 1",
+        (session_id, device, session_id, device),
+    ).fetchone()
+    return row is not None
+
+
 def readable(connection: Connection, object_id: UUID, device: UUID) -> bool:
     """The device may read the workspace object: a run or a CI check that names it is handed to it and still open."""
     row = connection.execute(

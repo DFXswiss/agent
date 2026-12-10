@@ -344,6 +344,14 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
   on stdout, its listing `{files, excluded, executable}`, files `0755` when their owner execute bit is set, else
   `0644`; HOT-62): the mirror of `workvm_sync` (§3, formats in `agent_runner.workvm.sync`). A refusal ends with exit
   code 2; `pack` beyond its entries or bytes with exit code 3 (`jobs.PACK_TOO_LARGE`, helper version 3, ADR-524).
+- `memory ID` (helper version 5) (JOB-TIMELINE, ADR-059 addendum 8): `_run` starts a sampler beside the command that writes, every
+  `MEMORY_INTERVAL` = 5 s from the start of the command to its end, one JSON line to `/var/lib/workvm/jobs/ID/
+  memory.jsonl`: the job's cgroup `memory.current` and `cpu.stat usage_usec`, the VM's `MemAvailable` and its memory
+  PSI `some`/`full` avg10 (percent 0..100); a slot it could not take in time is written as missing, never filled in; at the end a last
+  point, the cgroup's `memory.peak` and `memory.events oom_kill`. `memory ID` answers one JSON line `{interval_ms,
+  step_ms, started_at, ended_at, peak_bytes, oom_kills, samples}` (at most `MEMORY_MAX_POINTS` points, longer
+  timelines folded) or `{"error": "not_found"}` for a job without one; the runner reads it once after the job ended,
+  before the VM goes (`agent_runner.workvm.jobmemory`, §10).
 - `crypt SIZE_GIB` (the task's 64-byte volume key on stdin; helper version 4, ADR-776 section 4) opens the task volume:
   a file under `/var/lib/workvm-task` of at most `SIZE_GIB` and at most the free space less a reserve (4 GiB or a fifth
   of it, whichever is more; below 1 GiB refused), its blocks preallocated, as a plain dm-crypt device (aes-xts-plain64,
@@ -844,6 +852,14 @@ session puts there itself is its own business (addendum 1).
   running work VM (MemAvailable, PSI, OOM kills, swap, the light; `08-monitoring.md` §1.1) is read each round with
   `limactl shell <vm> cat /proc/meminfo /proc/pressure/memory /proc/vmstat` (2 s; ADR-059 addendum 7: operational
   numbers only, nothing installed or watched inside the VM).
+- CPU health and job timelines (CPU-HEALTH, JOB-TIMELINE, ADR-059 addendum 8, 08-monitoring.md §1 and §4.1): the
+  CPU of a running work VM is measured inside it every round (one `tail -n +1` of `/proc/stat`, `/proc/pressure/cpu`
+  and `/proc/loadavg` over its control channel, 2 s at most; `unavailable` when it does not answer): the samples carry
+  the busy share of its vCPUs and of its job limit (vCPUs - 1, `cpu_job_busy_ratio`), the CPU pressure and the load,
+  and the overview gives its `cpu_state`. The job helper (`workvm-job`, section 5) samples every job's own memory and
+  CPU time, the VM's MemAvailable and memory PSI every 5 s from start to end into `/var/lib/workvm/jobs/ID/memory.jsonl`
+  and answers `workvm-job memory ID` with that timeline (peak and OOM kills of the job's cgroup); the runner sends it
+  to the hub after the job ended (outbox item `job_memory`), and the cards of test runs and work VM jobs show it.
 
 - Test runs (KOR-43): the chat item of `test.run` (state, kind, command, summary "Tests: 3 failed, 12 passed", exit code,
   duration, start time, tail) with "Open log"; the operation card of `test.run`; `workvm.run` items with `log` open the
@@ -965,7 +981,9 @@ whose device would not start its VM now may run on another device:
 - **Target**: finds the run in `handed_runs` of its device state, records the operation once in its own table, fetches
   and verifies the copy (the author device's signature, the IDs of the task, the chunks), runs the command in a fresh
   run VM, stores the log for the task and writes the run's events and `operation.result` for the session - so the
-  result, the state and the log reach the session as for a local run. A handed run is never executed on the session's
+  result, the state and the log reach the session as for a local run. Once the job ended it sends the job's memory and
+  CPU timeline (`job_memory`, JOB-TIMELINE, §5) under the session's ID; the hub takes it from the device the run was
+  handed to, open or ended (`handover.runs.handled_for`). A handed run is never executed on the session's
   device. A restart of the target while it runs ends it `failed` (`timeout`), as every operation found `executing`;
   it is never started twice. The hub lists a run while it has not started, with `decided_at` (it expires the run 30
   minutes after its acceptance while it has not started), and a started one while it must end, with `cancel`

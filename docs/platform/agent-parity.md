@@ -224,6 +224,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | notifications-list | screens/notifications | `notifications list --unread --before` | done |
 | notifications-read | screens/notifications | `notifications read --id --all` | done |
 | monitoring | screens/devices (the one card of a device with its VMs, sessions and work VMs below it, ADR-760), screens/monitoring (warnings, the unassigned VMs and sessions) | `monitoring --org --entity-kind --entity-id --metric --range` | done |
+| job-timeline | task-tabs/ci (the job of an ended check), chat cards `test.run` and `workvm.run` (the memory and CPU timeline of an ended job; JOB-TIMELINE) | `test show --session\|--task` | done |
 | audit | screens/audit (filters, the time window applied by the hub, rule E-58) | `audit --org --verify --action --actor --wg --task --session --from --to --before` | done |
 | platform-invites | screens/platform-invites (every user while the switch `open_platform_invites` is on, ADR-079) | `platform invite\|list\|revoke` | done |
 | platform-settings | screens/platform-invites (whether the user may invite: role or switch of the verified platform log, ADR-079) | `platform settings` | done |
@@ -328,6 +329,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `PUT /v1/me/settings` | settings-language, settings-model, attention-model-always |
 | `GET /v1/monitoring/overview` | monitoring |
 | `GET /v1/monitoring/series` | monitoring |
+| `GET /v1/monitoring/job` | test-runs, job-timeline |
 | `GET /v1/community` | community-read |
 | `POST /v1/community/join` | community-read |
 | `GET /v1/community/messages` | community-read |

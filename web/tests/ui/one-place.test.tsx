@@ -115,6 +115,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   Chart: {
     modules: [
       'src/ui/screens/monitoring/EntityCharts.tsx',
+      'src/ui/screens/monitoring/JobMemoryPanel.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
       'src/ui/subscriptions/HoursChart.tsx',
     ],
@@ -200,6 +201,13 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     reason:
       "an operation as an event of the conversation at its time, and in the task's register of operations with its " +
       'pages ("Load more") and its detail drawer',
+  },
+  // the memory and CPU timeline of one ended job (JOB-TIMELINE, `screens/monitoring/JobMemory.tsx`)
+  OpenJobMemory: {
+    modules: ['src/ui/chat-items/test.run.tsx', 'src/ui/chat-items/workvm.run.tsx', 'src/ui/task-tabs/ci/CiTab.tsx'],
+    reason:
+      'the timeline of a different job, each at the place of that job: an ended test run and an ended command of ' +
+      'workvm_exec on their cards of the conversation, an ended CI check on its row in the tab "CI" (ADR-691)',
   },
   // a row of "The organization's subscriptions" in "Model access and quotas"
   Subscription: {

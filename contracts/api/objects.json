@@ -1828,6 +1828,22 @@
       ],
       "additionalProperties": false
     },
+    "cpu_state": {
+      "description": "CPU-HEALTH (optional, an older hub omits it): the CPU state of a VM or work VM from its newest fresh sample that measured the CPU - full above 90 % busy or 20 % CPU pressure (PSI some avg10), tight above 70 % / 5 %, ok below; a work VM is judged on the busy share of its job limit (cpu_job_busy_ratio, vCPUs - 1); ok only when the busy share was measured; null without such a sample (08-monitoring.md section 6)",
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "ok",
+            "tight",
+            "full"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "notification_kind": {
       "type": "string",
       "enum": [
@@ -2406,6 +2422,84 @@
           "anyOf": [
             {
               "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_busy_ratio": {
+          "description": "CPU-HEALTH: busy share of the guest's vCPUs since the previous sample (0..1)",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_job_busy_ratio": {
+          "description": "CPU-HEALTH (work VM samples): busy share of the vCPUs its jobs may use (vCPUs - 1, #374) since the previous sample (0..1), null when the busy share or the vCPUs are unknown",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_psi_some_avg10": {
+          "description": "CPU-HEALTH: avg10 of the some line of /proc/pressure/cpu in percent (0..100)",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_psi_some_total_usec": {
+          "description": "CPU-HEALTH (counter): stall time of the some line of /proc/pressure/cpu in microseconds",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "load1": {
+          "description": "CPU-HEALTH: 1-minute load of the guest",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_probe": {
+          "description": "CPU-HEALTH: ok = measured inside the guest, unavailable = the guest did not answer in time (no CPU value), null = not a VM or a sample without CPU health",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ok",
+                "unavailable"
+              ]
             },
             {
               "type": "null"

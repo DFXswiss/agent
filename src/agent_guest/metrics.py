@@ -12,6 +12,11 @@ The control process (root) reads everything itself; nothing here runs inside a s
   ``/proc/meminfo``, ``swap_used_bytes`` (``SwapTotal - SwapFree``, the swap limit of the room check, ADR-364
   addendum 1), ``mem_psi_<some|full>_avg<10|60>`` of ``/proc/pressure/memory`` (PSI) and ``oom_kills`` (``oom_kill``
   of ``/proc/vmstat``). A missing or malformed source leaves its fields out and never fails the call.
+* VM CPU health (CPU-HEALTH, optional fields): the time of all CPUs (``cpu_total_usec``: busy, idle and iowait;
+  ``cpu_usage_usec`` / ``cpu_total_usec`` between two samples is the busy share) and the CPU pressure of
+  ``/proc/pressure/cpu`` (line ``some``: ``cpu_psi_some_avg10`` in percent 0..100 as the kernel reports it,
+  ``cpu_psi_some_total_usec`` the cumulative stall time in microseconds). A kernel without PSI leaves those fields out;
+  it never fails the call and never reports 0 in place of a value it could not read.
 * Session: the cgroup v2 directory of its unit ``system.slice/agent-session-<id>.service`` (``sandbox/unit.py``):
   ``cpu.stat usage_usec``, ``memory.current``, ``memory.max`` (``max`` -> null), ``memory.events oom_kill``,
   ``pids.current`` and the summed ``rbytes``/``wbytes`` of ``io.stat``. Without the unit (not started yet, suspended,
@@ -167,6 +172,43 @@ def parse_meminfo(text: str) -> tuple[int, int]:
     return _count(max(total - values["MemAvailable"], 0)), _count(total)
 
 
+def parse_cpu_total(text: str, clock_ticks: int) -> dict[str, Any]:
+    """The time of all CPUs in microseconds - busy, idle and iowait together - of the aggregate ``cpu`` line of
+    ``/proc/stat`` as ``cpu_total_usec`` (CPU-HEALTH): with ``cpu_usage_usec`` the reader gets the busy share between
+    two samples without trusting the clocks. Without that line the field is left out."""
+    for line in text.splitlines():
+        parts = line.split()
+        if parts and parts[0] == "cpu" and len(parts) >= 9 and all(item.isdigit() for item in parts[1:9]):
+            return {"cpu_total_usec": _count(sum(int(item) for item in parts[1:9]) * 1_000_000 // clock_ticks)}
+    return {}
+
+
+def parse_cpu_pressure(text: str) -> dict[str, Any]:
+    """The CPU pressure (PSI) of ``/proc/pressure/cpu``, line ``some`` (``full`` of the CPU is not defined for the
+    whole system): its ``avg10`` in percent 0..100 as the kernel reports it (``cpu_psi_some_avg10``) and its cumulative
+    stall time ``total`` in microseconds (``cpu_psi_some_total_usec``). A line that does not parse is left out."""
+    for line in text.splitlines():
+        kind, _, rest = line.partition(" ")
+        if kind != "some":
+            continue
+        fields = {key: value for key, _, value in (item.partition("=") for item in rest.split())}
+        try:
+            share = float(fields.get("avg10", ""))
+        except ValueError:
+            return {}
+        total = fields.get("total", "")
+        if not 0 <= share <= 100 or not total.isdigit():  # NaN and infinity fail the range
+            return {}
+        return {"cpu_psi_some_avg10": round(share, 4), "cpu_psi_some_total_usec": _count(int(total))}
+    return {}
+
+
+def cpu_health(proc: str, stat: str, clock_ticks: int) -> dict[str, Any]:
+    """The optional CPU fields of the VM (CPU-HEALTH, module docstring); a source the kernel does not offer is left
+    out."""
+    return {**parse_cpu_total(stat, clock_ticks), **parse_cpu_pressure(read_text(f"{proc}/pressure/cpu") or "")}
+
+
 _DIGITS_MAX = 20
 """More digits than any counter of the kernel has: a longer number is no reading (and `int()` refuses 4300 digits)."""
 
@@ -282,11 +324,13 @@ def vm_values(sources: Sources) -> dict[str, Any]:
         fs = sources.statvfs(sources.root_fs)
     except OSError:
         raise MetricsUnavailable("statvfs") from None
+    stat = _required(f"{proc}/stat")
     return {
         **parse_memory_extra(meminfo),
         **parse_pressure(read_text(f"{proc}/pressure/memory")),
         **parse_vmstat_oom(read_text(f"{proc}/vmstat")),
-        "cpu_usage_usec": parse_proc_stat(_required(f"{proc}/stat"), sources.clock_ticks),
+        **cpu_health(proc, stat, sources.clock_ticks),
+        "cpu_usage_usec": parse_proc_stat(stat, sources.clock_ticks),
         "mem_used_bytes": used,
         "mem_total_bytes": total,
         "disk_used_bytes": _count((fs.f_blocks - fs.f_bfree) * fs.f_frsize),

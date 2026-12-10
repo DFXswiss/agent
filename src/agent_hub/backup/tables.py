@@ -191,6 +191,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("metric_sample", DEVICE_ROWS),
     TableRule("metric_rollup", DEVICE_ROWS),
     TableRule("metric_rollup_cursor", ALL_ROWS, seeded=True),
+    # the memory timelines of the org's sessions' jobs (JOB-TIMELINE): inserted once and kept (E-66), so the writer may
+    # not lock or change them and the rebuild leaves them out
+    TableRule("job_memory", SESSION_ROWS, append_only=True),
     # since when a step delivers only a prompt received before it (migration 0083_prompt_steps_by_time): hub-wide
     TableRule("prompt_steps_by_time", ALL_ROWS, seeded=True),
     TableRule("usage_counter", SESSION_ROWS),

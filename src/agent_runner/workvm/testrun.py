@@ -48,6 +48,10 @@ read while a fresh look does not find the volume in place or a look found it awa
 `summary` counts tests from the last summary line of the output tail the runner recognises (`summarize`: pytest,
 vitest/jest, go test, cargo test, mocha, ESLint/ruff problems); the tail is at most `TAIL_CHARS` characters and every
 pattern is linear, so untrusted output cannot slow the runner.
+
+Memory (JOB-TIMELINE): before the VM goes, the memory timeline of the run's job - sampled inside the VM by the job
+helper every 5 s from start to end, with its peak and OOM kills - goes to the hub under the run ID
+(`jobmemory.remember`); a run whose VM gives no timeline ends as before.
 """
 
 from __future__ import annotations
@@ -69,7 +73,7 @@ from typing import Any
 from agent_runner import bulkio, sealfile
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.sessions.records import LocalSession
-from agent_runner.workvm import jobs, records, resources, sync
+from agent_runner.workvm import jobmemory, jobs, records, resources, sync
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import (
     RUN_COMMAND_LIMIT,
@@ -483,7 +487,7 @@ class TestRuns:
         if started.returncode != 0:
             outcome.end("error", reason="start_failed")
             return
-        outcome.job_id = job_id
+        outcome.job_id, outcome.job_started_at = job_id, self.store.now()
         await self._follow(vm, shell, job_id, run=run, active=active, outcome=outcome)
 
     async def _follow(
@@ -544,6 +548,9 @@ class TestRuns:
         stop = self._stop_reason(active)  # a closed task may have taken the VM before this poll saw it
         if stop is not None or error.code == "workvm_job_unknown":
             outcome.end("error" if stop is None else "cancelled", reason=stop or "vm_lost")
+            # HOT-45: a VM that did not answer the last poll is not asked for the timeline (one that answered that it
+            # no longer knows the job did answer)
+            outcome.unanswered = error.code != "workvm_job_unknown"
             return True
         await self.workvms.unheard(vm)
         if silent >= LOST_SECONDS:
@@ -552,6 +559,7 @@ class TestRuns:
             return True
         if late:
             outcome.end("timed_out")
+            outcome.unanswered = True  # HOT-45: the run ends after a poll the VM did not answer
             return True
         return False
 
@@ -560,8 +568,10 @@ class TestRuns:
         stop = self._stop_reason(active)
         if stop is None and not late:
             return False
-        with contextlib.suppress(WorkVmError):
+        try:
             await shell(jobs.kill_argv(job_id, "KILL"), stdin=None, timeout=10.0, limit=4096)
+        except WorkVmError:
+            outcome.unanswered = True  # HOT-45: the VM did not answer the kill; its timeline is not asked for
         if stop is None:
             outcome.end("timed_out")
         else:
@@ -588,7 +598,7 @@ class TestRuns:
         spool = outcome.spool
         tail = ""
         if spool is None or spool.end < outcome.output_bytes or outcome.silent:
-            with contextlib.suppress(WorkVmError):
+            try:
                 piece = jobs.parse_piece(
                     await self.workvms.deps.shell_for(vm)(
                         jobs.wait_argv(job_id, None, TAIL_CHARS * 4, 0),
@@ -598,6 +608,10 @@ class TestRuns:
                     ),
                     limit=TAIL_CHARS * 4,
                 )
+            except WorkVmError:
+                outcome.unanswered = True  # HOT-45: its timeline is not asked for then (`_remember`)
+            else:
+                outcome.unanswered = False  # the VM answered the last call for the job after all
                 tail = jobs.text(piece.body)[-TAIL_CHARS:]
                 outcome.output_bytes = max(outcome.output_bytes, piece.output_bytes)
                 outcome.duration_ms = max(outcome.duration_ms, piece.duration_ms)
@@ -612,6 +626,30 @@ class TestRuns:
         if log is None and mirror is not None:
             log = await self._capture(run, self._from_spool(run, mirror))  # the VM could not deliver: what came over
         return tail, log
+
+    async def _remember(
+        self, vm: WorkVm, run: Run, job_id: str, started: datetime | None, ended: datetime, *, silent: bool
+    ) -> None:
+        """The memory timeline of the run's job to the hub before its VM goes (JOB-TIMELINE, `jobmemory`). The
+        runner's window is the job's own start (when the helper started it; else the run's request, after a restart)
+        and `ended`, taken before the log capture, which may take minutes - neither the VM's start nor the capture
+        moves the timeline. A VM whose alarm is raised, or that did not answer the last call for the job (`silent`,
+        `Outcome.unanswered`: a poll, the kill or `_keep`'s read of the job's end), is not asked (HOT-45, like
+        `WorkVms._remember`): the run has no timeline, and the log line says why."""
+        if silent or vm.id in self.workvms.alerted:
+            self.store.log(f"runner.workvm job_memory_missing job_id={job_id} reason=unresponsive")
+            return
+        await jobmemory.remember(
+            self.workvms.deps.shell_for(vm),
+            self.workvms.deps.report_memory,
+            self.store.log,
+            job_id=job_id,
+            run_id=run.run_id,
+            workvm_id=vm.id,
+            session_id=run.identity.session_id,
+            started_at=min(started or run.started_at, ended),
+            ended_at=ended,
+        )
 
     def _from_spool(self, run: Run, spool: Spool) -> Callable[[], Awaitable[dict[str, Any] | None]]:
         capture = self.capture_spool
@@ -637,9 +675,11 @@ class TestRuns:
         tail = ""
         log: dict[str, Any] | None = None
         reason = outcome.reason if outcome.reason in ("credit_exhausted", "task_closed", "session_ended") else None
+        ended = self.store.now()  # the job's end, before the log capture takes its time
         try:
             if outcome.job_id is not None:
                 tail, log = await self._keep(vm, run, outcome, outcome.job_id)
+                await self._remember(vm, run, outcome.job_id, outcome.job_started_at, ended, silent=outcome.unanswered)
         finally:
             await self.workvms.delete(vm, reason=reason or "run_ended")
         state = str(outcome.state)
@@ -787,7 +827,10 @@ class TestRuns:
                 await self.workvms.deps.shell_for(vm)(
                     jobs.kill_argv(job_id, "KILL"), stdin=None, timeout=10.0, limit=4096
                 )
-            return await self._keep(vm, run, outcome, job_id)
+            ended = self.store.now()  # killed just now; the capture below may take minutes
+            kept = await self._keep(vm, run, outcome, job_id)
+            await self._remember(vm, run, job_id, None, ended, silent=outcome.unanswered)
+            return kept
         finally:
             await self.workvms.delete(vm, reason="restart")
 
@@ -909,11 +952,16 @@ class Outcome:
     reason: str | None = None
     exit_code: int | None = None
     job_id: str | None = None
+    job_started_at: datetime | None = None
+    """When the helper started the job (the runner's clock), the start of its timeline's window (JOB-TIMELINE)."""
     output_bytes: int = 0
     duration_ms: int = 0
     spool: Spool | None = None
     silent: bool = False
     """The run ended because its VM gave no answer for `LOST_SECONDS` (reason `vm_lost`)."""
+    unanswered: bool = False
+    """The VM gave no answer to the last call for the job before the run ended (a poll, the kill, or `_keep`'s read of
+    the job's end): its timeline is not asked for then (HOT-45)."""
 
     def end(self, state: str, *, reason: str | None = None, exit_code: int | None = None, silent: bool = False) -> None:
         self.state, self.reason, self.exit_code, self.silent = state, reason, exit_code, silent

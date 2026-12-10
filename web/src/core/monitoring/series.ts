@@ -32,12 +32,41 @@ export type Metric =
   | 'disk_used_bytes'
   | 'disk_limit_bytes'
   | 'net_rx_rate'
-  | 'net_tx_rate';
+  | 'net_tx_rate'
+  | 'guest_mem_available_bytes'
+  | 'guest_mem_total_bytes'
+  | CpuMetric;
 
-export type ChartUnit = 'cores' | 'bytes' | 'rate';
+/** The CPU health series of a VM and a work VM, measured inside the guest (CPU-HEALTH, 08-monitoring.md section 1). */
+export type CpuMetric =
+  'cpu_busy_ratio' | 'cpu_job_busy_ratio' | 'cpu_psi_some_avg10' | 'cpu_psi_some_total_usec' | 'load1';
+
+/**
+ * The unit of each CPU health series: shares 0…1 (`ratio`), the CPU pressure in percent 0…100 (`psi`), the stall time
+ * in microseconds as a counter (`counter`) and the 1-minute load (`load`, a plain number).
+ */
+export const CPU_METRIC_UNITS: Readonly<Record<CpuMetric, 'ratio' | 'psi' | 'counter' | 'load'>> = {
+  cpu_busy_ratio: 'ratio',
+  cpu_job_busy_ratio: 'ratio',
+  cpu_psi_some_avg10: 'psi',
+  cpu_psi_some_total_usec: 'counter',
+  load1: 'load',
+};
+
+/**
+ * A series of a chart that is no metric of `GET /v1/monitoring/series`: the bytes of one job, the VM's available bytes
+ * and memory pressure during it, and the cores the job used between two points (`core/monitoring/job.ts`).
+ */
+export type JobSeries = 'job_bytes' | 'available_bytes' | 'psi_some_avg10' | 'psi_full_avg10' | 'job_cores';
+
+/**
+ * `ratio`: a share 0…1; `psi`: a pressure share in percent 0…100 as the kernel reports it; `load`: a plain number with
+ * two decimals.
+ */
+export type ChartUnit = 'cores' | 'bytes' | 'rate' | 'ratio' | 'psi' | 'load';
 
 export interface ChartSpec {
-  readonly id: 'cpu' | 'memory' | 'disk' | 'network';
+  readonly id: 'cpu' | 'memory' | 'disk' | 'network' | 'inside' | 'busy' | 'wait' | 'load';
   readonly unit: ChartUnit;
   readonly metrics: readonly Metric[];
 }
@@ -48,6 +77,35 @@ export const CHARTS: readonly ChartSpec[] = [
   { id: 'disk', unit: 'bytes', metrics: ['disk_used_bytes', 'disk_limit_bytes'] },
   { id: 'network', unit: 'rate', metrics: ['net_rx_rate', 'net_tx_rate'] },
 ];
+
+/**
+ * The CPU health charts of a VM and a work VM, measured inside the guest (CPU-HEALTH): the CPU pressure and the load,
+ * and for a work VM first the busy share with the busy share of its job limit. A workgroup VM has no busy chart: its
+ * `cpu` chart (`cpu_ratio`) is already the guest's busy time, while a work VM's is the host's cost of the VM. The stall
+ * counter (`cpu_psi_some_total_usec`) has no chart of its own: `wait` shows the CPU pressure.
+ */
+export function cpuCharts(kind: 'vm' | 'workvm'): readonly ChartSpec[] {
+  const pressure: readonly ChartSpec[] = [
+    { id: 'wait', unit: 'psi', metrics: ['cpu_psi_some_avg10'] },
+    { id: 'load', unit: 'load', metrics: ['load1'] },
+  ];
+  if (kind === 'vm') return pressure;
+  return [{ id: 'busy', unit: 'ratio', metrics: ['cpu_busy_ratio', 'cpu_job_busy_ratio'] }, ...pressure];
+}
+
+/**
+ * The memory inside a VM and a work VM over time (08-monitoring.md section 1.1): `MemAvailable` against `MemTotal`. The
+ * `memory` chart of a VM is the host's footprint of it, the row shows only the newest value inside.
+ */
+export const INSIDE_CHART: ChartSpec = {
+  id: 'inside',
+  unit: 'bytes',
+  metrics: ['guest_mem_available_bytes', 'guest_mem_total_bytes'],
+};
+
+/** The charts of an entity: every entity has `CHARTS`, a VM and a work VM also the memory inside and `cpuCharts`. */
+export const chartsOf = (kind: EntityKind): readonly ChartSpec[] =>
+  kind === 'vm' || kind === 'workvm' ? [...CHARTS, INSIDE_CHART, ...cpuCharts(kind)] : CHARTS;
 
 export interface SeriesRequest {
   readonly kind: EntityKind;
@@ -117,7 +175,10 @@ export function parseSeries(body: unknown): { readonly points: Point[]; readonly
 }
 
 export interface ChartSeries {
-  /** The metric of a monitoring chart; another chart names its series so (a provider of "My subscriptions"). */
+  /**
+   * The metric of a monitoring chart; another chart names its series so (a provider of "My subscriptions", a
+   * `JobSeries` of a job's timeline).
+   */
   readonly metric: string;
   readonly values: readonly (number | null)[];
 }
