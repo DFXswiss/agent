@@ -561,6 +561,13 @@ def _workflow_breaches(name: str, data: dict[Any, Any]) -> list[str]:
             found.append(f"{name}: {event} outside CONTROL")
     if name in LIGHT_FILES:
         found += _light_trigger_breaches(name, on)
+        # nothing at the workflow level may neutralise the fail-closed first step: no `defaults` (a default shell such
+        # as `true {0}` would replace bash), and the workflow `env` is exactly the pinned map (BASH_ENV, ENV,
+        # SHELLOPTS, BASHOPTS, BASH_FUNC_*, PATH and the like would change what bash runs)
+        if "defaults" in data:
+            found.append(f"{name}: workflow-level defaults in a light workflow")
+        if (data.get("env") or {}) != LIGHT_WORKFLOW_ENV:
+            found.append(f"{name}: workflow env {data.get('env')!r} is not the pinned {LIGHT_WORKFLOW_ENV!r}")
     # the control workflows' triggers and jobs are pinned exactly
     if name in CONTROL and pin(data) != CONTROL_PINS.get(name):
         found.append(f"{name}: control workflow changed its triggers or jobs (pin {pin(data)})")
@@ -607,6 +614,10 @@ def _light_job_breaches(where: str, job: dict[str, Any], condition: str) -> list
     found: list[str] = []
     if normal(condition) != normal(LIGHT_GATE):
         found.append(f"{where}: lacks the light gate of ADR-902")
+    if "defaults" in job:
+        found.append(f"{where}: job-level defaults in a light job")
+    if (job.get("env") or {}) != LIGHT_JOB_ENV:
+        found.append(f"{where}: job env {job.get('env')!r} is not the pinned {LIGHT_JOB_ENV!r}")
     first = (job.get("steps") or [None])[0]
     if first != RACE_STEP:
         found.append(f"{where}: its first step is not the fail-closed head check")
@@ -1331,6 +1342,61 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         ),
         "takes a runner on issue_comment",
     ),
+    # nothing outside the first step may neutralise it: no defaults, and exactly the pinned workflow and job env
+    *[
+        (
+            f"S1-workflow-defaults-{name}",
+            name,
+            lambda d: d.update({"defaults": {"run": {"shell": "true {0}"}}}),
+            "workflow-level defaults",
+        )
+        for name in sorted(LIGHT_FILES)
+    ],
+    *[
+        (
+            f"S2-job-defaults-{name}",
+            name,
+            lambda d, job=job: d["jobs"][job].update({"defaults": {"run": {"shell": "true {0}"}}}),
+            "job-level defaults",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+    ],
+    *[
+        (
+            f"S3-workflow-env-{variable}-{name}",
+            name,
+            lambda d, variable=variable, value=value: d.update({"env": {variable: value}}),
+            "workflow env",
+        )
+        for name in sorted(LIGHT_FILES)
+        for variable, value in (
+            ("BASH_ENV", "/tmp/x"),
+            ("ENV", "/tmp/x"),
+            ("SHELLOPTS", "xtrace"),
+            ("BASHOPTS", "extdebug"),
+            ("BASH_FUNC_exit%%", "() { :; }"),
+            ("PATH", "/tmp:/usr/bin"),
+            ("HARMLESS", "1"),
+        )
+    ],
+    *[
+        (
+            f"S4-job-env-{variable}-{name}",
+            name,
+            lambda d, job=job, variable=variable, value=value: d["jobs"][job].update({"env": {variable: value}}),
+            "job env",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+        for variable, value in (
+            ("BASH_ENV", "/tmp/x"),
+            ("ENV", "/tmp/x"),
+            ("SHELLOPTS", "xtrace"),
+            ("BASHOPTS", "extdebug"),
+            ("BASH_FUNC_exit%%", "() { :; }"),
+            ("PATH", "/tmp:/usr/bin"),
+            ("HARMLESS", "1"),
+        )
+    ],
     # a cancelled dispatched light run (a new commit or the close cancelled it) starts no guard job
     (
         "C1-guard-runs-for-a-cancelled-light-run",
@@ -2264,6 +2330,11 @@ def runs_after_failure(condition: Any) -> bool:
     return True
 
 
+LIGHT_WORKFLOW_ENV: dict[str, str] = {}
+LIGHT_JOB_ENV: dict[str, str] = {}
+"""The exact workflow- and job-level `env` of the light workflows (names and values; today none). The first step
+inherits them, and BASH_ENV, ENV, SHELLOPTS, BASHOPTS, BASH_FUNC_*, PATH or any other variable could change what its
+bash runs; a change here needs the owner's decision."""
 RACE_STEP_KEYS = frozenset({"name", "if", "env", "run"})
 """The exact keys of that step: `continue-on-error`, `shell`, `timeout-minutes` and `working-directory` could each turn
 its failure into a pass or a skip."""
@@ -2356,6 +2427,15 @@ LATER_RULE = (
 
 def test_the_adr_states_the_later_step_rule() -> None:
     assert normal(LATER_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+    assert normal(SURROUNDING_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+
+
+SURROUNDING_RULE = (
+    "Nothing around the first step may neutralise it either: the light workflows have no `defaults` at the workflow "
+    "or job level (a default shell such as `true {0}` would replace bash), and their workflow- and job-level `env` is "
+    "exactly a pinned map, today empty (`BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `BASH_FUNC_*` or `PATH` would "
+    "change what its bash runs)."
+)
 
 
 CANCELLED_RUN_RULE = (
