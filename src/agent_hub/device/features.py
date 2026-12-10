@@ -122,8 +122,7 @@ TELEGRAM = "telegram"
 MAX_FEATURES = 32
 """Room for every token a runner announces (at most 26 since `log.agents_alongside`, `task.model`, a CI area and
 `telegram`, ADR-432, ADR-641, ADR-631 and ADR-706: the 22 of `agent_runner.sync.ws.FEATURES`, the three GitHub ways and
-`ci.checks`) and
-some more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the
+`ci.checks`) and some more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the
 runner's full announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 

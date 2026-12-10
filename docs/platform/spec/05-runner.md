@@ -17,7 +17,9 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   optional extra `agent-runner[login]` adds Playwright for Python (§11.3). macOS arm64 only (KONZEPT §3).
 - Runs as an unprivileged dedicated OS user that owns the Lima instances (`$LIMA_HOME` default of that user).
 - Service: system LaunchDaemon `/Library/LaunchDaemons/swiss.dfx.agent-runner.plist` with `UserName=<runner
-  user>`, `RunAtLoad`, `KeepAlive`, `ProcessType=Interactive`, `EnvironmentVariables {AGENT_RUNNER_HOME, PATH}`,
+  user>`, `RunAtLoad`, `KeepAlive`, `ProcessType=Interactive`, `EnvironmentVariables {AGENT_RUNNER_HOME, PATH, HOME}`
+  (`HOME`: the runner account's home, so a command run with exactly this environment, `env -i`, finds `~/.lima`; the
+  release script and `uninstall` as root add it for a plist written before 2026-12-10),
   logs to `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`. Chosen over a LaunchAgent because execution devices are
   headless servers without a GUI login. `agent-runner service install|uninstall` writes/removes the plist and
   runs `launchctl bootout`/`bootstrap system` (requires `sudo`); under pytest the plist is written into the test
@@ -3891,8 +3893,11 @@ deleted (retire hook `orchestrator.state`), it reads the state (`.../orchestrato
 `nonce ‖ AES-256-GCM(CK_epoch, canonical({pairing_id, files}))` under the task owner's newest credential key it holds,
 AAD `P‖"orchestrator-state\0"‖canonical({"epoch","owner","pairing","session"})`; without a `CK` nothing is kept
 (`cred_key_missing`). The row never leaves the device. The retire hook vouches for a paused orchestrator session whose
-state is kept for the pairing it holds, so the golden switch moves it although it has no context checkpoint; once the
-session runs on another VM, the runner opens the state and the new guest takes it (`.../orchestrator/import`). The
+state is kept for the pairing it holds, so the golden switch moves it although it has no context checkpoint. Before the
+move the golden switch pauses such a session itself (`Deliverer.pause`: an idle main session of the built-in profile
+`orchestrator` whose state is kept), the one exception to §17.6's rule that an orchestrator session is never suspended:
+without it the VM of the hosted orchestrator stayed on the old golden after a runner release (2026-12-10, its old guest
+without the route `orchestrator/telegram`). Once the session runs on another VM, the runner opens the state and the new guest takes it (`.../orchestrator/import`). The
 session's conversation continues from the task's messages; the agent is the same, no new approval. A move to another
 device does not carry the state (the user's next click on "Orchestrator" sets it up again in the background).
 

@@ -123,6 +123,11 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   `send`, `link`, the guide's "Secrets and codes") and never on stderr, for the user, who sends it to the bot from the
   Telegram account to link. Both give the deep link only while the state of §6 is `ok` (§7); in every other state the
   agent tool answers `link` null and only the line `send` (`/start <code>`).
+- Only a device whose runner announced the feature `telegram` (`agent_hub.device.features.TELEGRAM`, the runner's
+  `sync.ws.FEATURES`: the bridge and the handler of `telegram.link`) takes the request; for any other the hub answers
+  `409 peer_outdated` with `detail.devices` naming it, and nothing is stored. An older runner has no handler for the
+  kind and answered every link `failed upstream_error` at once, while the bot was never checked (production
+  2026-12-10: the hub ran the routes of this ADR, the devices a runner of 2026-12-07).
 - The user sends `/start <code>` to the bot in a private chat (the deep link `https://t.me/<bot>?start=<code>`). The
   runner compares the hash of the received code with `code_hash` in constant time; on a match it writes the record's
   next version with the account (`user_id`, `chat_id`, `linked_at`) added and answers the request. It writes that

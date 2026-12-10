@@ -4,6 +4,7 @@ service's extension step."""
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -26,31 +27,48 @@ def test_log_cache_evicts_the_least_recently_used() -> None:
     assert (cache.get("a"), cache.get("b"), cache.get("c")) == (1, None, 3)
     cache.clear()
     assert cache.get("a") is None
-    assert cache.size == 2
 
 
-def sweep(cache: logs.LogCache, keys: list[int]) -> int:
-    """One pass over `keys` in order, as `device_view` goes through a device's orgs: the hits; a miss is put."""
+def fake_log(seq: int, entry_hash: str = "h") -> Any:
+    """A verified log as `OrgLogs` reads it: its head only."""
+    return SimpleNamespace(head=SimpleNamespace(seq=seq, hash=entry_hash))
+
+
+def sweep(cache: logs.OrgLogs, orgs: list[uuid.UUID]) -> int:
+    """One pass over the orgs in order, as `device_view` goes through a device's orgs: the hits; a miss is verified
+    (here: made) and put."""
     hits = 0
-    for key in keys:
-        if cache.get(key) is None:
-            cache.put(key, key)
+    for org in orgs:
+        if cache.get(org, 3, "h") is None:
+            cache.put(org, fake_log(3))
         else:
             hits += 1
     return hits
 
 
-def test_the_org_log_cache_holds_a_sweep_over_many_orgs() -> None:
+def test_the_org_log_cache_keeps_one_log_per_org_so_a_sweep_never_evicts_itself() -> None:
     """2026-12-10: `GET /v1/device/state` took about 10 s on the platform devices with many orgs. It verifies the log
-    of every org of the device in the order of their IDs; an LRU cache smaller than such a sweep evicts each log right
-    before the next sweep needs it - not one hit -, so every request verified every log again."""
-    small = logs.LogCache(size=256)
-    orgs = list(range(257))
-    assert (sweep(small, orgs), sweep(small, orgs), sweep(small, orgs)) == (0, 0, 0)
-    assert logs.ORG_LOGS.size == logs.ORG_CACHE_SIZE >= 4096
-    many = list(range(3000))  # the orgs of every device of an environment together
-    sized = logs.LogCache(size=logs.ORG_CACHE_SIZE)
-    assert (sweep(sized, many), sweep(sized, many)) == (0, 3000)
+    of every org of the device in the order of their IDs; the former LRU of 256 logs evicted each log right before the
+    next sweep needed it - not one hit for a sweep over 257 orgs -, so every request verified every log again. One log
+    per org: the second sweep over any number of orgs hits every one."""
+    lru = logs.LogCache(size=256)
+    keys = list(range(257))
+    for _ in range(2):
+        assert [lru.get(key) for key in keys] == [None] * 257
+        for key in keys:
+            lru.put(key, key)
+    cache = logs.OrgLogs()
+    orgs = sorted(uuid.uuid4() for _ in range(5000))
+    assert (sweep(cache, orgs), sweep(cache, orgs)) == (0, 5000)
+    first = orgs[0]
+    assert cache.get(first, 4, "h") is None  # another head: verified again
+    assert cache.get(first, 3, "other") is None
+    cache.put(first, fake_log(4))
+    assert cache.get(first, 4, "h") is not None
+    cache.put(first, fake_log(3))  # an older head (read before an append committed) keeps the newer one
+    assert (cache.get(first, 4, "h") is not None, cache.get(first, 3, "h")) == (True, None)
+    cache.clear()
+    assert cache.get(first, 4, "h") is None
 
 
 def test_stored_logs_that_do_not_verify_are_never_used(world: World) -> None:
@@ -140,10 +158,10 @@ def test_append_runs_the_extra_step_in_the_same_transaction(world: World) -> Non
     assert world.rows("SELECT log_head_seq FROM hub.org") == [(0,)]
     # the rolled-back batch left no cached log (E-19): only a committed append is cached, after its commit
     rolled_back = seen[0].head
-    assert logs.ORG_LOGS.get((uuid.UUID(draft.id), rolled_back.seq, rolled_back.hash)) is None
+    assert logs.ORG_LOGS.get(uuid.UUID(draft.id), rolled_back.seq, rolled_back.hash) is None
     assert draft.post(admin, draft.wraps(admin, "wg", wg, 1, [admin])).status_code == 200
     head = world.rows("SELECT log_head_seq, log_head_hash FROM hub.org")[0]
-    assert logs.ORG_LOGS.get((uuid.UUID(draft.id), head[0], head[1])) is not None
+    assert logs.ORG_LOGS.get(uuid.UUID(draft.id), head[0], head[1]) is not None
 
 
 def test_every_caller_of_append_batch_adds_agents_only_alongside(world: World) -> None:

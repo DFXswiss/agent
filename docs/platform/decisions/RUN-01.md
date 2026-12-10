@@ -92,7 +92,8 @@ Small decisions of the runner-core package (05-runner.md §1.1–§1.4, 02-data-
 24. `run` facts: `runner.migrate result="<line>"` and `runner.run tasks=<n> enrolled=yes|no`. `run` wipes `tmp/`,
     creates `log/`, starts the cluster and stops it again when the daemon ends.
 25. The plist `EnvironmentVariables` carry `AGENT_RUNNER_HOME`, `PATH` (current `PATH` or a default with the
-    Homebrew directories) and every other runner setting that differs from its default, because the daemon needs
+    Homebrew directories), `HOME` (the runner account's home, since 2026-12-10: a command run with exactly this
+    environment through `env -i` finds `~/.lima`) and every other runner setting that differs from its default, because the daemon needs
     `HUB_URL` and `PLATFORM_ROOT_KEY` to start and launchd provides no other configuration source. None of these is
     a secret (URLs, a public key, paths, numbers, switches). The plist is written 0644 atomically; `UserName` is
     `--user`, else `SUDO_USER`, else the current user; `root` and unknown accounts are refused. Without an explicit

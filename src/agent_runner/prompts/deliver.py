@@ -108,6 +108,8 @@ from agent_runner.billing import pause
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.inbox.pull import load_cursors
+from agent_runner.model.hosted import orchestrator_profile
+from agent_runner.orchestrator import moves
 from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.orgs import audit
 from agent_runner.orgs.keys import load_scope_key
@@ -916,11 +918,24 @@ class Deliverer:
     async def pause(self, session_ids: Sequence[str]) -> dict[str, bool]:
         """Pause idle main sessions now, before their VM moves to the newest golden (`prompts/vm_retire.py`, HOT-38):
         the same suspend as after `SESSION_IDLE_SECONDS`, with the same exceptions (a session with an open prompt, the
-        main orchestrator's session, a session a person's terminal is attached to). True for a session that is
+        main orchestrator's session, a session a person's terminal is attached to) - except that the hosted
+        orchestrator's main session (the built-in profile `orchestrator`, `model.hosted.orchestrator_profile`) whose
+        orchestrator state is kept here (`orchestrator.moves.vouches`) is paused too: the hub keeps a hosted
+        orchestrator across a suspend (`agent_hub.agents.hosted.keeps_on_suspend`) and the golden switch moves the
+        vouched session, whose new guest takes the same orchestrator (ADR-320 section 4). Without this its VM never
+        moved after a runner release (production 2026-12-10: `vm.golden_paused sessions=0 idle=1` every minute, the
+        old guest without the route `orchestrator/telegram`, every Telegram text `held` and then not delivered). Any
+        other orchestrator session stays: its suspend would revoke its orchestrator. True for a session that is
         `suspended` afterwards."""
         env = self.env
         async with env.transaction() as conn:
-            busy = set(await queue.sessions_with_open_rows(conn)) | await orchestrator_store.session_ids(conn)
+            orchestrators = await orchestrator_store.session_ids(conn)
+            movable = await moves.vouches(conn, sorted(orchestrators & set(session_ids)))
+            for session_id in sorted(movable):
+                session = await records.get(conn, session_id)
+                if session is None or not await orchestrator_profile(conn, session_id, session.parent_id):
+                    movable.discard(session_id)
+            busy = set(await queue.sessions_with_open_rows(conn)) | (orchestrators - movable)
         busy |= attached.sessions()
         found: dict[str, bool] = {}
         for session_id in session_ids:
