@@ -528,18 +528,23 @@ async def group(
     update is handled alone. A group is a run of `PROMPT` messages of one linked account in its chat - its own texts and
     forwarded messages -, each with a higher update ID than the one before and sent at most the hub's `gap_s` after it,
     whose text fits a prompt (`forwarded.fits`), with at least one forwarded message: a run of own texts alone stays one
-    prompt per text, as before. Without the hub's `forwarded_group` (`take_group`) there is no group. A lead handed over
-    before (its row holds its event ID) keeps exactly the members marked with that ID at its hand-over
-    (`_mark_handed`); a lead not handed over yet takes no message another hand-over marked."""
-    order = _orders(context).get(owner)
+    prompt per text, as before. Without the hub's `forwarded_group` (`take_group`) no group is formed. A lead handed
+    over before (its row holds its event ID) is frozen: it keeps exactly the members marked with that ID at its
+    hand-over (`_mark_handed`), whatever the hub's values are now - its text never changes, so no member is ever taken
+    out of a prompt that may have arrived (`_frozen`); a lead not handed over yet takes no message another hand-over
+    marked."""
     lead = updates[start]
     first = classify(lead, bot)
-    if order is None or first.action != PROMPT:
+    if first.action != PROMPT:
         return []
-    members: list[Mapping[str, Any]] = []
     async with session(context.pool) as conn:
         found = await store.update(conn, owner, int(lead["update_id"]))
-        frozen = found.event_id if found is not None else None
+        if found is not None and found.event_id is not None:
+            return await _frozen(conn, owner, updates[start + 1 :], found.event_id)
+        order = _orders(context).get(owner)
+        if order is None:
+            return []
+        members: list[Mapping[str, Any]] = []
         previous = lead
         for candidate in updates[start + 1 :]:
             if not _follows(bot, (first, order), previous, candidate) or not forwarded.fits(
@@ -547,14 +552,27 @@ async def group(
             ):
                 break
             row = await store.update(conn, owner, int(candidate["update_id"]))
-            marked = row.event_id if row is not None else None
-            if marked != frozen:  # marked by another hand-over, or not by the frozen group's
+            if row is not None and row.event_id is not None:  # marked by another hand-over
                 break
             members.append(candidate)
             previous = candidate
     if first.forwarded or any(classify(member, bot).forwarded for member in members):
         return members
     return []
+
+
+async def _frozen(
+    conn: Any, owner: str, following: Sequence[Mapping[str, Any]], event_id: str
+) -> list[Mapping[str, Any]]:
+    """The members of a lead handed over before with `event_id` (`group`): the updates right after it whose rows carry
+    that event ID (`_mark_handed`), up to the first that does not."""
+    members: list[Mapping[str, Any]] = []
+    for candidate in following:
+        row = await store.update(conn, owner, int(candidate["update_id"]))
+        if row is None or row.event_id != event_id:
+            break
+        members.append(candidate)
+    return members
 
 
 def _message_of(update: Mapping[str, Any]) -> Mapping[str, Any]:

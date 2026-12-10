@@ -438,6 +438,31 @@ def test_a_group_handed_over_is_frozen(store_dsn: str, monkeypatch: pytest.Monke
     run(store_dsn, monkeypatch, body)
 
 
+@pytest.mark.parametrize("later", [None, {"gap_s": 0, "wait_s": 1}], ids=["hub_without_group", "smaller_gap"])
+def test_a_frozen_group_keeps_its_members_whatever_the_hub_says_later(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, later: dict[str, Any] | None
+) -> None:
+    """A group handed over with an outcome nobody can tell keeps its members when the hub's values change or go missing
+    afterwards (a rollback to an older hub, another gap): the same text goes again under the same event ID, and no
+    member is ever handed over alone under the lead's event ID (the hub would refuse it as `prompt_taken`)."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        delivery.env.failures = [GuestUnreachable("orchestrator")]
+        rig.bot.updates = [own(1, "Task!"), forward(2, "alpha", date=DATE + 1)]
+        assert await poll(rig) == bridge.HOLD_S
+        rig.hub.forwarded_group = later
+        assert await poll(rig) == 0.0
+        first, again = (text for _session, text in delivery.env.handed)
+        assert first == again
+        assert "alpha" in again
+        assert delivery.env.prompt_ids[0] == delivery.env.prompt_ids[1]
+        assert await updates(rig) == dict.fromkeys((1, 2), (store.ACCEPTED, EVENT))
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_message_another_hand_over_marked_joins_no_new_group(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """A lead not handed over yet takes no message whose row holds another hand-over's event ID."""
 
