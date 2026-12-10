@@ -537,7 +537,14 @@ RELEASE_CONFLICT_RULE = (
 """A review of another repository of the rule: GitHub starts no `pull_request` run while a pull request has a merge
 conflict, so a conflicted
 release pull request's older run is not cancelled; a push canceller would race the newer run, so no workflow changes."""
-RELEASE_WRONG = ("each newer commit starts a newer run in the same group",)
+RELEASE_WRONG = (
+    "each newer commit starts a newer run in the same group",
+    # the testing spec without the conflict limit (Review 1 at 6d03e219)
+    "runs both on every commit, also",
+    "runs it on every commit,",
+    "runs it on every commit)",
+    "every commit of the release PRs into `staging` or `main` (opened",
+)
 """The unqualified claim (a conflicted release pull request starts no newer run)."""
 
 
@@ -603,24 +610,27 @@ TESTING_SENTENCES = (
     "Only the release pull requests and the pushes of `develop`, `staging` and `main` run them without it: a release "
     "pull request `develop` -> `staging` or `staging` -> `main` "
     "([ADR-758](../adr/758-three-environments-each-follows-its-branch.md)) of this repository runs both on every "
-    "commit, also while it is a draft, since the light jobs check no draft and no label.",
+    "commit that leaves it without a merge conflict, also while it is a draft, since the light jobs check no draft and "
+    "no label.",
     "The heavy suites (`test`, `platform-runner` with `platform-guest-linux`, `platform-web`, `platform-web-e2e`) run "
     "only on an explicit manual start",
     "dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this "
     "repository into `develop` (inputs",
     "dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this "
     "repository into `develop` that changes `src/`",
-    "every commit of the release PRs into `staging` or `main` (opened, new head, reopened; no paths filter)",
+    "every commit of the release PRs into `staging` or `main` that leaves it without a merge conflict (opened, new "
+    "head, reopened; no paths filter)",
     "then dispatches `platform-pr-check` and, when the change touches the platform paths its script lists, "
     "`platform-static` for that head",
     "the gate dispatches `platform-static` for an ordinary pull request only when the change touches the platform "
-    "paths its script lists, while a release pull request runs it on every commit, so it cannot be the required one.",
+    "paths its script lists, while a release pull request runs it on every commit that leaves it without a merge "
+    "conflict, so it cannot be the required one.",
     "A draft gets no run of `platform-pr-check` until the gate dispatches it, which needs the label `ci` and then the "
     "defect-free Review 1 comment of its head, so the lifecycle marks a draft ready only after both (the flow: label "
     "`ci`, defect-free Review 1 comment, light checks, Ready).",
     "`platform-static`, which the gate dispatches for an ordinary pull request only when the change touches the "
-    "platform paths its script lists (a release pull request runs it on every commit), and `platform-pr-check`, one "
-    "job of seconds.",
+    "platform paths its script lists (a release pull request runs it on every commit that leaves it without a merge "
+    "conflict), and `platform-pr-check`, one job of seconds.",
 )
 """Review 1 pass 7: the CI definitions of the testing spec, as ADR-902 and the workflows have them."""
 TESTING_WRONG = (
@@ -648,6 +658,12 @@ TESTING_WRONG = (
 @pytest.mark.parametrize("sentence", TESTING_SENTENCES)
 def test_the_testing_spec_states_the_current_ci_definitions(sentence: str) -> None:
     assert normal(sentence) in _doc(TESTING_SPEC)
+
+
+def test_the_testing_spec_names_the_conflict_limit_of_a_release_pull_request() -> None:
+    """A release pull request runs its light checks on every commit only while GitHub reports no merge conflict."""
+    text = _doc(TESTING_SPEC)
+    assert [wrong for wrong in RELEASE_WRONG if wrong in text] == []
 
 
 def test_the_testing_spec_keeps_no_stale_ci_claim() -> None:
@@ -3123,8 +3139,8 @@ PR_ONLY = "on:\n  workflow_dispatch:\n    inputs:\n      pr:\n        required: 
 
 
 def test_an_old_branch_is_skipped_with_the_remedy_after_reading_its_file(tmp_path: Path) -> None:
-    """The head's copy declares no inputs (a branch from before ADR-902): dispatched, it would run without head check
-    and in an old group no new commit cancels, so the gate dispatches nothing and names the remedy."""
+    """The head's copy declares no inputs (a branch from before ADR-902): dispatched, it would run without head check,
+    and no newer commit of that branch cancels it, so the gate dispatches nothing and names the remedy."""
     output: list[str] = []
     old = {name: OLD_PR_CHECK.replace("platform-pr-check", name.removesuffix(".yml")) for name in LIGHT_FILES}
     calls = run_gate(tmp_path, comments=[review_comment()], workflow_files=dict(old), output=output)
@@ -3973,9 +3989,10 @@ FALLBACK_RULE = (
     "Before each dispatch the gate reads the light workflow's file at the head SHA and dispatches only a file that "
     "declares the input `head`, with `head` and, where declared, `pr`: its first step then checks the head, and its "
     "run lands in the new group a newer commit cancels. Any other file - one without inputs (a branch created "
-    "before this rule carries the old light workflows, which would run without head check in an old group no new "
-    'commit cancels), one without `workflow_dispatch`, or a missing one - is skipped with the notice "take develop '
-    'once, then Review 1 for the new head". There is no dispatch without inputs and no second try: any dispatch or '
+    "before this rule carries the old light workflows, which would run without head check, and no newer commit of "
+    "that branch cancels them), one without `workflow_dispatch`, or a missing one - is skipped with the notice "
+    '"take develop once, then Review 1 for the new head". There is no dispatch without inputs and no second try: any '
+    "dispatch or "
     "read error fails the gate."
 )
 """ADR-902: the gate dispatches only light workflow files that declare `head`; a branch whose light workflows predate
@@ -4040,7 +4057,7 @@ OLD_BRANCH_RULE = (
     "gate skips the branch's old light workflows, which declare no input `head`, with the notice \"take develop "
     'once, then Review 1 for the new head". Remedy: merge `develop` into the branch, so its next head follows this '
     "rule, and post a Review 1 comment for that head; nobody dispatches the branch's old light workflows by hand, "
-    "which run without the head check in an old group."
+    "which run without the head check."
 )
 """Review 1 of #902: a pull request's runs use its merge commit's workflow files, so an old branch's pull request into
 develop starts nothing and its required check is missing, not skipped; only its pushes fire no canceller."""
@@ -4514,7 +4531,7 @@ CANCEL_EXCEPTIONS_RULE = (
     "A newer commit or the close of a pull request cancels nothing in four cases, each stated below: the close of a "
     "pull request that GitHub reports as conflicting, a newer commit that leaves a release pull request with a merge "
     "conflict, a commit with a skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), and a "
-    "branch created before this rule until `develop` is merged into it once."
+    "newer commit pushed to a branch created before this rule, until `develop` is merged into it once."
 )
 """A review of another repository of the rule: the cancellers' exceptions, all four, where the cancel rule is stated."""
 CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
@@ -4539,9 +4556,8 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "A newer commit cancels everything of the older one at once, without a runner (`ci-cancel-*`), apart from the "
         "four cases CONTRIBUTING.md states: the close of a pull request that GitHub reports as conflicting, a newer "
         "commit that leaves a release pull request with a merge conflict, a commit with a skip instruction "
-        "(`[skip ci]` and the like, or the trailer `skip-checks: true`), and a branch created before this rule until "
-        "`develop` is "
-        "merged into it once.",
+        "(`[skip ci]` and the like, or the trailer `skip-checks: true`), and a newer commit pushed to a branch created "
+        "before this rule, until `develop` is merged into it once.",
         "A Review 1 comment for the head is an issue comment by an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` "
         "who is no bot (`user.type` is not `Bot`) and whose write access the gate checks through the permission API, "
         "or by an allowlisted platform App,",
@@ -4550,8 +4566,8 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "The label `ci` does not lift that gate, and a new commit voids it.",
         "Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; "
         "a newer commit cancels everything of the older one at once without a runner, apart from the four cases of "
-        "section 1 point 3 (a conflicted close, a conflicted release pull request, a skip instruction, a branch "
-        "created before this rule); the deploy workflows keep their serialization.",
+        "section 1 point 3 (a conflicted close, a conflicted release pull request, a skip instruction, a push to a "
+        "branch created before this rule); the deploy workflows keep their serialization.",
         "Only the bot-opened release pull requests keep their light checks without a Review 1 comment.",
         "a newer commit cancels everything of the older one at once (apart from the four cases of section 1 point 3);",
         "The only exception to the Review 1 hold: the bot-opened release pull requests",
@@ -4727,7 +4743,8 @@ WHERE_RULE = (
 """Review 1 pass 6 (6): only the gate and the guard run from the default branch."""
 SKIP_RULE = (
     "A commit message with `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]`, or with the "
-    "trailer `skip-checks: true` or `skip-checks:true`, starts no workflow for that commit: in a push it skips that "
+    "trailer `skip-checks: true` or `skip-checks:true`, starts no `push` and no `pull_request` workflow for that "
+    "commit (a dispatch and the gate are not skipped): in a push it skips that "
     "push's cancellers, so the runs of the older commit go on, and in the head commit of a pull request it also skips "
     "the pull request's `pull_request` runs, the canceller of its close included, so closing such a pull request "
     "cancels nothing. Such markers must not be used on a branch of this repository."
@@ -4736,17 +4753,49 @@ SKIP_RULE = (
 push and in the head
 commit of a pull request."""
 OLD_BRANCH_CANCEL_RULE = (
-    "A branch created before this rule carries no cancellers and the old group names of its light workflows until "
-    "`develop` is merged into it once, so until then neither a newer commit nor the close of its pull request cancels "
-    "a run a person started by hand on it; the gate dispatches nothing for it."
+    "A branch created before this rule carries no cancellers until `develop` is merged into it once, so until then a "
+    "newer commit pushed to it cancels no run a person started by hand on it; the close of its pull request does "
+    "cancel such a run, since the cancellers of the close run from the merge commit and join the same group "
+    "(`<workflow name>-refs/heads/<branch>`), unless the pull request has a merge conflict. The gate dispatches "
+    "nothing for such a branch."
 )
 GUARD_OLD_BRANCH_CANCEL_RULE = (
-    "Such a branch carries no cancellers and the old group names of its light workflows until the default branch is "
-    "merged into it once, so until then neither a newer commit nor the close of its pull request cancels a run a "
-    "person started by hand on it; the gate dispatches nothing for it."
+    "Such a branch carries no cancellers until the default branch is merged into it once, so until then a newer "
+    "commit pushed to it cancels no run a person started by hand on it; the close of its pull request does cancel "
+    "such a run, since the cancellers of the close run from the merge commit and join the same group, unless the "
+    "pull request has a merge conflict. The gate dispatches nothing for such a branch."
 )
-"""A review of another repository of the rule (2): a branch from before the rule cancels nothing until it took develop
-once."""
+OLD_BRANCH_CLOSE_WRONG = (
+    "the old group names of its light workflows",
+    "neither a newer commit nor the close of its pull request cancels",
+    "in an old group",
+    "starts no workflow for that commit",
+)
+"""Review 1 at 6d03e219: the base groups of a run started by hand on an older branch are the ones the close's
+cancellers join (`test-refs/heads/<branch>`, `platform-static-refs/heads/<branch>`), so the close does cancel it; a skip
+instruction skips only `push` and `pull_request` workflows."""
+
+
+def test_the_base_groups_of_a_run_started_by_hand_are_the_close_canceller_s() -> None:
+    """Evidence for the corrected limit: every target's group on a branch is `<workflow name>-<ref>` (the base files
+    key the light workflows by `github.event.pull_request.number || github.ref`, the heavy suites by `github.ref`; a
+    dispatch has no pull request number), and the canceller of a close keys a same-repository branch by
+    `refs/heads/<head_ref>`, so both name `<workflow name>-refs/heads/<branch>`."""
+    workflows = committed()
+    for target in sorted(CANCEL_TARGETS):
+        assert _resolved_group(workflows[target]) == f"{workflows[target]['name']}-${{{{ github.ref }}}}"
+        assert "format('refs/heads/{0}', github.head_ref)" in str(workflows[f"{CANCEL_PREFIX}{target}"]["concurrency"])
+
+
+@pytest.mark.parametrize(
+    "relative",
+    ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md", "docs/a38.md", "docs/a38-guard.md"],
+)
+def test_no_text_says_that_the_close_of_an_older_branch_cancels_nothing(relative: str) -> None:
+    text = _doc(relative)
+    assert [wrong for wrong in OLD_BRANCH_CLOSE_WRONG if wrong in text] == []
+
+
 LIMIT_WRONG = (
     "starts no `push` workflow, so the cancellers do not fire",
     "its former paths",
