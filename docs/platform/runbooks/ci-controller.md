@@ -297,17 +297,18 @@ no live log. Who may read the task reads the page; nobody else.
   the targets of before and after the restart to the same pull request number.
 - **An outdated head keeps no CI capacity, also across a restart** (owner rule of 2026-12-10): the controller writes
   its ledger `<spool>/open-heads.json` (mode 0600, the controller's account) after every poll and tick when it changed:
-  every head with an open check (repository, number, head SHA, digest of the definition, each check's name with the
-  runner's check ID once it started, the link of its statuses) and every cancel the runner has not taken yet. A
+  every head with an open check (repository, number, head SHA, digest of the definition, each open check's name with
+  the runner's check ID once it started, the link of its statuses) and every cancel the runner has not taken yet. A
   restarted controller logs `ci.ledger_loaded heads=<n> cancels=<n> dropped=<n>`, sends the cancels again and decides on
   each head of the ledger with the next complete list of its repository's open pull requests: a newer head cancels its
-  checks in the runner and posts `error` "superseded by a newer head" on its statuses, a closed pull request or a head
-  refused now cancels its checks, and the same head takes its running checks back (`ci.orphan_resumed number=<n>`), so
+  checks in the runner and posts `error` "superseded by a newer head" on the statuses of its open checks (a check that
+  ended keeps its result), a head refused now cancels them and posts `error` "stopped: the head is no longer checked",
+  a closed pull request only cancels them, and the same head takes its running checks back (`ci.orphan_resumed number=<n>`), so
   they keep their VMs and do not run twice; the others log `ci.orphan_ended number=<n> reason=<reason>`. A cancel the
   runner did not take (it was away or restarting) is sent again every tick until it is taken. Every poll first reads
   the open pull requests of all repositories and releases the outdated heads, and only then accepts new heads (a
   tarball each, so the first poll after a restart takes minutes); while it does, the 10 s ticks go on between its heads,
-  so checks start, end and are cancelled during a long poll. Do not delete the ledger
+  also in the first poll of a start, so checks start, end and are cancelled during a long poll. Do not delete the ledger
   while the controller is stopped: without it a restart forgets the heads of the earlier start, whose checks then keep
   their VMs until they end and whose statuses stay `pending`.
 - **Heads an older controller forgot** (a version before the ledger, restarted while a head was queued or running): their

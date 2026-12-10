@@ -29,6 +29,7 @@ from agent_runner.ci.controller import (
     LEDGER,
     LEFTOVER_KEEP_S,
     LEFTOVER_MAX,
+    NOT_CHECKED,
     PRIORITY_OTHER,
     PRIORITY_RELEASE,
     PRIORITY_UNBLOCKS,
@@ -1238,11 +1239,29 @@ def test_a_restart_resumes_only_the_checks_that_had_started(tmp_path: Path) -> N
 def test_a_restart_stops_the_checks_of_a_head_refused_now(tmp_path: Path) -> None:
     before, _link, _github, _clock, _logs = _controller(tmp_path)
     _tick(before)
-    control, link, _github, _clock, logs = _restarted(tmp_path, before)
+    control, link, github, _clock, logs = _restarted(tmp_path, before)
     link.pulls = {}  # no session created the pull request (any more): refused
     _tick(control)
     assert [body["reason"] for body in link.ops("cancel")] == ["stopped", "stopped"]
     assert "ci.orphan_ended number=7 reason=stopped" in logs
+    stopped = f"{STAMP}{NOT_CHECKED}"  # its checks are gone: no status of the head stays pending
+    assert {status[1:4] for status in github.statuses if status[0] == SHA} == {
+        (context, "error", stopped) for context in ("agent/unit", "agent/lint", "agent/ci")
+    }
+
+
+def test_a_restart_keeps_the_final_status_of_a_check_that_had_ended(tmp_path: Path) -> None:
+    before, link_before, _github, _clock, _logs = _controller(tmp_path)
+    _tick(before)
+    link_before.finish("ck-000000000001")
+    _tick(before, poll=False)
+    assert [entry["checks"] for entry in _ledger(before)["heads"]] == [{"lint": "ck-000000000002"}]  # open only
+    control, link, github, _clock, _logs = _restarted(tmp_path, before)
+    github.open = [Pull(7, NEW, "develop")]
+    _tick(control)
+    assert link.ops("cancel") == [{"check_id": "ck-000000000002", "reason": "superseded"}]
+    old = {status[1] for status in github.statuses if status[0] == SHA}
+    assert old == {"agent/lint", "agent/ci"}  # agent/unit keeps its success
 
 
 def test_a_restart_supersedes_the_checks_of_an_earlier_definition(tmp_path: Path) -> None:
@@ -1306,9 +1325,12 @@ def test_a_long_poll_ticks_between_its_heads(tmp_path: Path) -> None:
         return await fetch(repository, sha, target)
 
     github.archive = slow  # type: ignore[method-assign]
-    github.open = [Pull(7, SHA, "develop"), Pull(8, NEW, "develop")]
-    asyncio.run(control.poll())
-    assert link.ops("check") == []  # before the first tick of this start nothing runs between
+    github.open = [Pull(7, SHA, "develop"), Pull(8, NEW, "develop"), Pull(9, "f" * 40, "develop")]
+    link.pulls[9] = PR_OWNER
+    asyncio.run(control.poll())  # the first poll of a start (the longest): it ticks too
+    first = [body["key"] for body in link.ops("check")]
+    assert any("@" + SHA in key for key in first)
+    assert not any("@" + "f" * 40 in key for key in first)  # accepted after the last tick of the poll
     asyncio.run(control.advance())
     started = len(link.ops("check"))
     github.open = [Pull(7, "c" * 40, "develop"), Pull(8, "d" * 40, "develop"), Pull(9, "e" * 40, "develop")]
@@ -1341,7 +1363,12 @@ def test_the_ledger_leaves_out_what_does_not_fit_and_sends_its_cancels_again(tmp
         {**good, "checks": {"unit": "ck-1"}},
         {**good, "checks": {"unit": 3}},
     ]
-    cancels = {"ck-00000000000a": "superseded", "ck-1": "closed", "ck-00000000000b": "other"}
+    cancels = {
+        "ck-00000000000a": "superseded",
+        "ck-1": "closed",
+        "ck-00000000000b": "other",
+        "ck-00000000000c": ["closed"],  # written by hand: a reason that is no text is left out, not a failed tick
+    }
     control.ledger.write_text(json.dumps({"heads": entries, "cancels": cancels}), encoding="utf-8")
     asyncio.run(control.advance())
     assert link.ops("cancel") == [{"check_id": "ck-00000000000a", "reason": "superseded"}]
