@@ -4,16 +4,10 @@
 `VmManager.ensure_vm(org_id, wg_id, session_id=..., prefer=[...])` returns a running VM of the
 workgroup for a session, in the deterministic order of ADR-075 section 4 (05-runner.md section 3.3):
 
-0. a new main session first passes the host's check (`_host_gate`, ADR-626 addendum of 2026-12-07): while the host is
-   over its CPU bound (`Admission.cpu_ok`) or short of really free memory (`Capacity.measured_short`) it is refused
-   `capacity_exhausted` (`host_cpu`, `host_memory`) before any VM is chosen - also a running VM with room, whose room
-   check measures that VM only -, and the hub places the next attempt on another device. The attempt right after a
-   refusal here (`records.refused_before`) is the hub's last resort: it is placed as without the check
-   (`vm.host_last_resort`). The check and the booking of the start's core (`Admission.booting`) are one step under
-   the device's lock, as for a slot (`_slot`), so new main sessions of several workgroups that arrive together count
-   each other; a start placed on a running VM keeps the core like a boot, a start that takes a slot hands it to the
-   slot's own booking (counted once), and a start that ends otherwise gives it back. A subagent, a resume, the
-   restart of a failed start (HOT-42) and a test task's own VM pass no such check;
+0. no check of the host comes before the choice (ADR-819 section 8): the hub placed the session on this device by
+   the device's load score, and the runner does not send it back because it finds itself busy. It refuses only what
+   is physically impossible - no RAM or disk for the VM, the macOS VM limit, a VM that cannot be cloned or booted
+   (steps 2-4, `_free_slot`);
 1. the VMs of `prefer` in their order - the hub's `vm_id_pref` (a user's choice), then the VM of the parent session
    (subagent) or of the `resume_from` session, or for a resume the session's own VM - when it is a live VM of
    **this** workgroup, regardless of its size: stopped -> restart it (no golden replacement); running -> measured by
@@ -169,19 +163,18 @@ import asyncio
 import contextlib
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import NoReturn
 
 from agent_runner import registry
-from agent_runner.admission import CPU, MEMORY, SESSION, Demand, requesting
+from agent_runner.admission import SESSION, Demand, requesting
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.vm import guest_stand, records
-from agent_runner.vm.capacity import Candidate, Capacity, cpu_percents, lru_victim, vm_footprint_mib
+from agent_runner.vm.capacity import Candidate, Capacity, lru_victim, vm_footprint_mib
 from agent_runner.vm.extensions import Retire
 from agent_runner.vm.golden_cleanup import GoldenCleanup
 from agent_runner.vm.golden_switch import SWITCH_STATES, GoldenSwitch, judge
@@ -213,13 +206,10 @@ AGENT_UNIT_RE = re.compile(
 )
 # A session start never waits longer than this for the startup reconciliation (task `vm-pool`).
 RECONCILE_WAIT_S = 60.0
-PASSING = frozenset({"cpu", "disk", "turn"})
-"""Refusals of a slot that pass on their own within a minute (`ensure_vm`): a CPU peak such as a golden build or a
-burst of VMs booting (`admission.START_S`), disk freed by a finished build, the turn of a request of another kind.
-Memory is not among them: its refusal comes only after idle VMs were asked to give room back. Nor is the host check of
-a new main session (`host_cpu`, `host_memory`, `_host_gate`): it is refused at once, without waiting, because the hub
-places its next attempt on another device that may have room now, and when no device has, the attempt that comes back
-passes as the last resort - waiting here would only hold the session on the device that is over its capacity."""
+PASSING = frozenset({"disk", "turn"})
+"""Refusals of a slot that pass on their own within a minute (`ensure_vm`): disk freed by a finished build, the turn of
+a request of another kind. Memory is not among them: its refusal comes only after idle VMs were asked to give room
+back. The CPU refuses no session's VM (ADR-819 section 8)."""
 SLOT_WAIT_S = 60.0
 """How long a session start waits for a passing refusal (`PASSING`) before it is refused `capacity_exhausted`: twice the
 boot of a VM (`admission.START_S`), and after a golden build the starts got through 32 s after the first refusal
@@ -231,10 +221,6 @@ DEDICATED_GRACE_S = 300.0
 WG_WAIT_NOTED_S = 1.0
 """From this wait for the workgroup's lock on, the placement line names it (`wg_wait_ms`): a start whose step `vm`
 took minutes waited behind the clones and restarts of other sessions of its workgroup, not for its own clone."""
-_GATED: ContextVar[list[float] | None] = ContextVar("vm_host_gate", default=None)
-"""The core the host check booked for the start the current asyncio task places (`VmManager._host_gate`, at most one
-booking; None outside `ensure_vm`): `_slot` takes it over under the device's lock, `ensure_vm` gives back what is left
-(`VmManager._ungate`)."""
 
 Unreachable = Callable[[VmRow], Awaitable[None]]
 
@@ -293,14 +279,12 @@ class Bond:
     resume, its own VM `vm_id`, whose workspace goes along only in a complete checkpoint. A new subagent (`depth` > 0,
     no own VM yet) is placed like a new task (ADR-075 addendum 9): its sandbox is new and its own, so nothing on its
     parent's VM ties it there; a resumed child keeps its own VM, since a child has no context checkpoint (ADR-072),
-    and waits there for room (ADR-364 addendum 1). `resume_from` is the hub's `resume_from` of a new main session (the
-    session it continues), which ties a refusal here to the attempt after it (`records.refused_before`)."""
+    and waits there for room (ADR-364 addendum 1)."""
 
     session_id: str
     task_id: str
     depth: int = 0
     vm_id: str | None = None
-    resume_from: str | None = None
 
     @property
     def new_child(self) -> bool:
@@ -376,22 +360,21 @@ class VmManager:
     async def capacity(self) -> Capacity:
         return await self.env.capacity(self.pool.filling + self.reserved)
 
-    async def report(self) -> dict[str, object]:
+    async def report(self, *, measure: bool = True) -> dict[str, object]:
         """The heartbeat's `capacity`: the five base counters plus the counters and settings of ADR-075
-        section 2 (`cpus` and `disk_free_mib` only when known) and every input of the capacity warning - the memory free
-        for a new VM, the really free memory, the promise and its bound, the queue, and the CPU load with the
-        admission's bound (contracts/changes/DEVICE-CPU.md, CAPACITY-STATE.md); no free slot without a ready golden and
-        a VM."""
+        section 2 (`cpus` and `disk_free_mib` only when known), every input of the capacity warning - the memory free
+        for a new VM, the really free memory, the promise and its bound, and the queue
+        (contracts/changes/CAPACITY-STATE.md) - and the load measurement of the device (`cpu_use_pct` and
+        `memory_use_pct`, both or neither; `vm.hostload`, ADR-819, contracts/changes/E-71.md); no free slot without a
+        ready golden and a VM. The runner only measures and reports: it compares neither figure with a bound, and the
+        free slots say what the RAM holds, whatever the CPU.
+
+        `measure` False (an early heartbeat, `vm.heartbeat.capacity`): no load measurement, and the CPU counters are
+        not read - the device measures with its regular heartbeat every 15 s, so the next measurement still covers
+        the whole 15 s since the previous one."""
         env = self.env
         admission = env.admission
-        load = await admission.cpu_load()
-        # a CPU on which the admission would refuse a session admits no VM: the hub sees no room and the warning
-        # is true (ADR-364); since Release 44 that is the idle cores' verdict, not the load average's
-        # (without a measurement the former rule on the load read above, so it is read once)
-        cpu_short = (
-            not admission.cpu_within(load) if admission.cpu_sample is None else not await admission.cpu_ok(SESSION)
-        )
-        capacity = await env.capacity(self.pool.filling + self.reserved, cpu_short=cpu_short)
+        capacity = await env.capacity(self.pool.filling + self.reserved)
         vms, sessions = await records.load(env.db)
         free = capacity.heartbeat()
         if vms == 0 and await records.ready_golden(env.db) is None and self._golden_awaited():
@@ -405,16 +388,19 @@ class VmManager:
             "work_vms_running": capacity.other_vms,
             # every input of the warning on its own, so the hub names what is short (contracts/changes/
             # CAPACITY-STATE.md): the room `vm_slots_free` comes from, the really free RAM, the promise and its bound,
-            # and the queue - the work VMs waiting here will take their RAM, so the hub ranks a device with a queue
-            # after one without (E-50)
+            # and the queue - the work VMs waiting here will take their RAM
             "memory_free_mib": capacity.memory_free_mib,
             "memory_measured_free_mib": capacity.measured_free_mib,
             "memory_promised_mib": capacity.promised_mib,
             "memory_promise_max_mib": capacity.promise_max_mib,
             "memory_queued_mib": admission.queued_mib(),
             "vms_queued": admission.queued(),
-            **cpu_percents(load, admission.cpu_load_max, short=cpu_short),
         }  # no `sessions_per_vm` / `vms_max`: there are no fixed numbers any more (a hub reads absent as none)
+        if measure:
+            # the real CPU use since the previous regular heartbeat and the RAM use of the whole device: the two
+            # figures the hub computes the device's load score from (the capacity above just probed the memory, so
+            # the reading is this heartbeat's; a failed probe gives no measurement)
+            report.update(env.host_load(env.physical_mib(), env.measured_now_mib()))
         for name, value in (("cpus", env.cpus()), ("disk_free_mib", env.disk_free_mib())):
             if value is not None:
                 report[name] = value
@@ -487,24 +473,16 @@ class VmManager:
             raise RunnerError("vm_start_failed", "reconcile") from None
         logged = session_id if session_id is not None or bond is None or bond.vm_id is None else bond.session_id
         resume = session_id is None and bond is not None and bond.vm_id is not None
-        # a new main session (not a subagent, a resume or a test task's own VM) passes the host's check first
-        gate = bond if session_id is not None and dedicated is None and bond is not None else None
-        gate = gate if gate is not None and gate.depth == 0 and gate.vm_id is None else None
         waited = 0.0
         with requesting(task_id or dedicated):
             while True:
                 placement = Placement()
                 asked = self.env.clock()
-                # `_gating` holds the core the host check books for this start: a slot takes it over (`_slot`), a start
-                # on a running VM books it anew (below), and every other end of this round - a refusal, a failure, a
-                # cancellation, a start whose VM's boot the slot counted already - gives it back
-                async with self.lock(wg_id), self._gating() as booked:
+                async with self.lock(wg_id):
                     placement.waited_s = self.env.clock() - asked
                     if resume:
                         self._release(str(logged))  # a hold of an earlier attempt never counts against the session
                     try:
-                        if gate is not None:
-                            booked.append(await self._host_gate(wg_id, gate))
                         if dedicated is None:
                             row = await self._choose(org_id, wg_id, prefer, placement, bond, avoid=frozenset(avoid))
                         else:
@@ -517,19 +495,12 @@ class VmManager:
                     else:
                         if session_id is not None:
                             await records.assign_session(self.env.db, session_id, row.id)
-                            if gate is not None and placement.room is not None:
-                                # a start on a running VM boots no VM: its agent's start holds a core like a boot
-                                # (`START_S`), so the next new session's host check counts it (a start in flight).
-                                # The host check booked that core with its verdict; it is booked anew here, without
-                                # an await in between, so its `START_S` runs from the placement and it counts once
-                                self._ungate()
-                                self.env.admission.booting()
                         elif resume:
                             self.env.held.setdefault(row.id, {})[str(logged)] = self.env.clock()
                         # the task's session starts here: a hold a refused VM start left in the start queue ends
                         # (VM-QUEUE, ADR-075 addenda 8 and 9), as no next attempt of the hub follows - `placed`, not
                         # `started`: a new VM's boot was counted where its slot was taken (`_free_slot`), and a running
-                        # VM boots nothing; only a new main session's agent start holds its core (`booting` above)
+                        # VM boots nothing
                         await self.env.admission.placed(SESSION)
                         self._placed(wg_id, logged, row, placement)
                         return row
@@ -549,68 +520,6 @@ class VmManager:
                 del found[sid]
             if not found:
                 del held[vm_id]
-
-    @contextlib.asynccontextmanager
-    async def _gating(self) -> AsyncIterator[list[float]]:
-        """One round of a placement in `ensure_vm`: yields the place for the booking of its host check (`_GATED`,
-        empty for a start that passes none) and gives back at the end what neither a slot took over nor the placement
-        booked anew (`_ungate`) - on every path, also a refusal, a failure or a cancellation."""
-        booked: list[float] = []
-        token = _GATED.set(booked)
-        try:
-            yield booked
-        finally:
-            self._ungate()
-            _GATED.reset(token)
-
-    def _ungate(self) -> None:
-        """Give back the core the host check booked for the start the current asyncio task places (`_GATED`), once:
-        nothing when no check booked one or it was given back or taken over already."""
-        booked = _GATED.get()
-        while booked:
-            self.env.admission.unbook(booked.pop())
-
-    async def _host_gate(self, wg_id: str, bond: Bond) -> float:
-        """The host's check of a new main session before any VM is chosen (ADR-626 addendum of 2026-12-07): the room
-        check of a running VM measures that VM only (`vm.room`), so a host over its CPU bound or short of really free
-        memory would still take new sessions into the VMs it runs. While the admission would refuse a session's VM for
-        the CPU (`Admission.cpu_ok`, the heartbeat's `cpu_load_pct` over `cpu_load_max_pct`) or less than a tenth of
-        the RAM above the reserve is really free (`Capacity.measured_short`, the hub's `memory` reason), the session is
-        refused `capacity_exhausted` (`host_cpu`, `host_memory`; logged `vm.slot_refused`) with the hold of every
-        refusal (`Admission.refused`, VM-QUEUE), so the hub places its next attempt on another device. When this device
-        refused the attempt right before this one (`records.refused_before`: the task's newest other main session here
-        ended `failed` without a VM, and the hub's `resume_from` names no session created after it) the hub sent the
-        task back although this device refused it - its last resort, as every other device was refused or worse, or the
-        task is pinned here: then the session is placed as without the check (`vm.host_last_resort`). The store and the
-        hub's `resume_from` decide, not a hold in memory that may run out before the hub's next attempt
-        (`AGENT_HUB_REFUSAL_HOLD_SECONDS` may be up to a day) or end with a restart, and not an age: each device refuses
-        a task at most once in a row however long the hub waits, so no task is refused for ever, and a refusal followed
-        by a session that ran elsewhere lets nothing through.
-
-        The check and the booking of the start's core are one step under the device's lock (`pool.slot_lock`, the
-        admission's one transaction, as `_slot` does; taken inside the workgroup's lock like there, and nothing waits
-        for a workgroup's lock under it): the workgroup's lock alone would let new main sessions of several workgroups
-        that arrive together all pass on the same idle cores (review 2 of 61ae9fb1). Returns the booking
-        (`Admission.booting`) of a session that passes, also as the last resort; `ensure_vm` keeps it for a start on a
-        running VM and gives it back otherwise (`_ungate`), and a slot the start takes books its own instead."""
-        admission = self.env.admission
-        numbers: dict[str, float | int | str]
-        async with self.pool.slot_lock:
-            if not await admission.cpu_ok(SESSION):
-                reason, numbers = CPU, await admission.cpu_numbers(SESSION)
-            else:
-                capacity = await self.capacity()
-                if not capacity.measured_short:
-                    return admission.booting()
-                reason = MEMORY
-                numbers = {"measured_free_mib": capacity.measured_free_mib, "budget_mib": capacity.budget_mib}
-            if await records.refused_before(self.env.db, bond.task_id, bond.session_id, bond.resume_from):
-                fields: dict[str, str | int] = {"wg_id": wg_id, "reason": reason}
-                fields |= {key: f"{value:g}" if isinstance(value, float) else value for key, value in numbers.items()}
-                self.env.log("vm.host_last_resort", fields)
-                return admission.booting()
-            await admission.refused(SESSION, self.env.settings.memory_mib, cpus=self.env.settings.cpus, reason=reason)
-            self._refuse(wg_id, f"host_{reason}", **numbers)
 
     async def _dedicated(
         self, org_id: str, wg_id: str, prefer: Sequence[str], task_id: str, placement: Placement
@@ -1338,11 +1247,8 @@ class VmManager:
         # back one after the other (`room_lock`, not the device's lock): two of them never pick the same idle victim.
         # A refusal for a passing peak is waited for by `ensure_vm`, outside every lock. The boot core is booked under
         # the lock with the slot (`Admission.booting`): a start judged while this one still gives room back counts it
-        # (review 2 of c789f2e0); a refusal or a cancellation gives the core back with the slot. A new main session's
-        # host check booked a core for this start already (`_host_gate`): it is given back first, under the same lock,
-        # so the check below does not count the start against itself and the boot is counted once.
+        # (review 2 of c789f2e0); a refusal or a cancellation gives the core back with the slot.
         async with self.pool.slot_lock:
-            self._ungate()
             short = await self._free_slot(wg_id)
             self.reserved += 1
             booked = self.env.admission.booting()
@@ -1413,8 +1319,7 @@ class VmManager:
         the VM fits now, `yielding` when idle work VMs hold the room, `short` when room must be given back."""
         env = self.env
         need = vm_footprint_mib(env.settings.memory_mib)  # with its host share
-        if not await env.admission.cpu_ok(SESSION):
-            self._refuse(wg_id, "cpu", **await env.admission.cpu_numbers(SESSION))
+        # no check of the CPU: a session the hub placed is not sent back because the device is busy (ADR-819 section 8)
         disk = env.disk_free_mib()
         if disk is not None and disk < env.settings.disk_gib * 1024:
             self._refuse(wg_id, "disk", disk_free_mib=disk, need_mib=env.settings.disk_gib * 1024)

@@ -77,7 +77,7 @@ interface Overview {
     capacity_low: boolean;
     capacity: { vm_slots_total: number; vm_slots_free: number; pool_ready: number };
     memory_use: { used_mib: number; budget_mib: number };
-    cpu_use: { cores: number | null } | null;
+    load: { score_pct: number; cpu_pct: number | null; memory_pct: number | null; fresh: boolean } | null;
     latest: Sample | null;
   }[];
   readonly vms: readonly {
@@ -235,14 +235,16 @@ test('@E2E-17 @R-7.1 @R-7.2 @R-7.3 @R-7.4 @R-7.5 @R-7.6 @R-7.7 @R-13.4 @R-15.3 @
       const memory = (await deviceOf()).memory_use;
       return `${Math.round(memory.used_mib / 1024)} of ${Math.round(memory.budget_mib / 1024)} GiB memory in use`;
     });
-    // the device's CPU (R-7.2): the hub's `cpu_use` as its bar while the runner reports its load and cores; its history
-    // is the CPU chart below in either case
-    const cpuUse = (await deviceOf()).cpu_use;
-    if (cpuUse !== null && cpuUse.cores !== null)
-      await expect(deviceItem.getByTestId('devices.item.cpu')).toHaveText(
-        new RegExp(`^CPU load [\\d.]+ of ${cpuUse.cores} cores · limit [\\d.]+$`),
-      );
-    else await expect(deviceItem.getByTestId('devices.item.cpu')).toHaveCount(0);
+    // the device's load (R-7.2, ADR-819): the hub's `load` as one score with the CPU use and the RAM use of the whole
+    // device as its two bars, a dash while the device never reported a measurement; the history of its CPU is the
+    // CPU chart below in either case
+    await agrees(deviceItem, 'devices.item.load', async () => {
+      const load = (await deviceOf()).load;
+      if (load === null) return 'Load –';
+      return load.fresh ? `Load ${load.score_pct}%` : `Load ${load.score_pct}% · no current measurement`;
+    });
+    if ((await deviceOf()).load === null) await expect(deviceItem.getByTestId('devices.item.cpu')).toHaveCount(0);
+    else await expect(deviceItem.getByTestId('devices.item.cpu')).toHaveText(/^CPU \d+% in use$/);
     await agrees(deviceItem, 'devices.item.disk', async () => {
       const latest = (await deviceOf()).latest!;
       return `${formatBytes(latest.disk_used_bytes!, LOCALE)} of ${formatBytes(latest.disk_limit_bytes!, LOCALE)} disk space in use`;

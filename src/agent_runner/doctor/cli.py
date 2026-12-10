@@ -18,7 +18,7 @@ afterwards, `vm.cli.existing_store`); it makes no hub request. Facts, one per li
     runner.status.pool size=1 ready=<n>              (the fixed POOL_SIZE; 0 only under TEST_POOL_EMPTY in test mode)
     runner.capacity budget_mib=… used_mib=… slots_total=… slots_free=… pool_ready=… capacity_low=yes|no
     runner.status.workvm slots=… held=… free=… stopped=… waiting=… oldest_wait_s=… memory_free_mib=…
-        cpu_load_pct=… cpu_load_max_pct=… disk_used_gib=… disk_quota_gib=<n|none>   (with a store)
+        load_pct=… load_max_pct=… disk_used_gib=… disk_quota_gib=<n|none>   (with a store)
 
 The golden facts (`vm.guest_stand.golden_uses`, HOT-38) say how many VMs (not `deleted`, pool VMs included) run each
 golden and so each guest stand, whether that guest reaches the runner's minimum (`supported`), the golden's role
@@ -311,8 +311,10 @@ def _workvm_fact(out: Any, config: Config, counts: tuple[int, ...], physical: in
             "waiting": waiting,
             "oldest_wait_s": oldest,
             "memory_free_mib": max(0, room),
-            "cpu_load_pct": round(capacity_module.cpu_load_per_core() * 100),
-            "cpu_load_max_pct": round(admission.cpu_load_max(config.cpu_load_max_percent) * 100),
+            # the 1-minute load per core and the bound of the work and CI VM queue (`CPU_LOAD_MAX_PERCENT`); the
+            # heartbeat no longer reports them (ADR-819), the device's load score comes from its real CPU and RAM use
+            "load_pct": round(capacity_module.cpu_load_per_core() * 100),
+            "load_max_pct": round(admission.cpu_load_max(config.cpu_load_max_percent) * 100),
             "disk_used_gib": disk_gib,
             "disk_quota_gib": config.workvm_disk_quota_gib or "none",
         },

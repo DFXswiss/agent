@@ -188,6 +188,13 @@ CASES: list[tuple[str, object, bool]] = [
     ("next_after", 3, True),
     ("count", 0, True),
     ("count", -1, False),
+    # a figure of a device's load: whole percent of the whole device (ADR-819, contracts/changes/E-71.md)
+    ("load_pct", 0, True),
+    ("load_pct", 100, True),
+    ("load_pct", 101, False),
+    ("load_pct", -1, False),
+    ("load_pct", 62.5, False),
+    ("load_pct", "63", False),
     ("label_text", "macOS 27.2", True),
     ("label_text", "", False),
     ("label_text", "caf\u00e9", False),

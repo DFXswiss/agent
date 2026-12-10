@@ -1087,6 +1087,9 @@
             },
             "instruction_id": {
               "$ref": "../common.json#/$defs/uuid"
+            },
+            "wake": {
+              "$ref": "#/$defs/wake_note"
             }
           },
           "required": [
@@ -1136,6 +1139,12 @@
       "description": "optional client key that marks a repetition as the same request; it never lifts the duplicate rule of an operation type with dedupe fields, and reusing it there for other content is params_invalid",
       "minLength": 1,
       "maxLength": 128
+    },
+    "wake_note": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "description": "WAKE-NOTE: the platform's own sentence to a main session that waits for an operation or a subagent's turn: the session gets a prompt once it is done, so with nothing else to do it ends its turn instead of asking again (05-runner.md section 9 \"Wake\"); never text of a session"
     },
     "operation_waiting": {
       "type": "object",
@@ -1453,6 +1462,9 @@
             },
             "waiting": {
               "$ref": "#/$defs/operation_waiting"
+            },
+            "wake": {
+              "$ref": "#/$defs/wake_note"
             }
           },
           "required": [

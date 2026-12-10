@@ -147,6 +147,18 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("placement_paused_at", TS),
         ("placement_paused_by", U),
         ("placement_pause_reason", T),
+        # migration 20261210092700_device_load: the copy of the device's newest load measurement (ADR-819 section 3)
+        ("load_score", SI),
+        ("load_measured_at", TS),
+    ],
+    # the append-only history of the load measurements (migration 20261210092700_device_load, 02-data-model.md
+    # section 2.8)
+    "device_load": [
+        ("device_id", U),
+        ("measured_at", TS),
+        ("cpu_use_pct", SI),
+        ("memory_use_pct", SI),
+        ("score", SI),
     ],
     "device_presence": [
         ("device_id", U),
@@ -581,7 +593,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("handed_to", U),  # ADR-631 section 8, migration 0105_handed_runs: a test run handed to another device
         ("handed_object", U),
         ("handed_mib", INT),
-        ("executor_id", U),  # ADR-538 step P1, migration 0106_central_executor
+        ("executor_id", U),  # ADR-538 step P1, migration 20261210111730_central_executor
     ],
     # ADR-631 section 8, migration 0105_handed_runs: CI checks handed to a device with room
     "ci_handover": [
@@ -1132,7 +1144,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "community_wrap": [("epoch", INT), ("user_id", U), ("wrap", B), ("sig", B), ("created_at", TS)],
     # the platform key (ADR-470, migration 0071_platform_key)
     "platform_key": [("epoch", INT), ("kem", B), ("seq", BI), ("sig", B), ("created_at", TS)],
-    # the central certificates (ADR-538 section 1, migration 0106_central_executor)
+    # the central certificates (ADR-538 section 1, migration 20261210111730_central_executor)
     "central_certificate": [("device_id", U), ("seq", BI), ("sig", B), ("created_at", TS)],
     "platform_key_wrap": [
         ("epoch", INT),
@@ -1215,6 +1227,7 @@ APPEND_ONLY = (
     "fx_rate",
     "credit_entry",
     "charge",
+    "device_load",  # the load measurements of the devices (ADR-819 section 3, E-66): one row per heartbeat, kept
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
@@ -1245,6 +1258,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "github_delivery_count": ("day", "outcome", "reason"),  # ADR-798 addendum 1
     "agent_profile": ("scope", "scope_id", "name"),
     "task_mode": ("task_id", "mode"),
+    "device_load": ("device_id", "measured_at"),  # ADR-819, migration 20261210092700_device_load
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
     "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0070_task_consumption
@@ -1271,7 +1285,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "community_wrap": ("epoch", "user_id"),
     "community_reject": ("wrapper_id", "user_id"),
     "platform_key_wrap": ("epoch", "device_id"),
-    "central_certificate": ("device_id", "seq"),  # every certificate kept (E-66; 0106_central_executor)
+    "central_certificate": ("device_id", "seq"),  # every certificate kept (E-66; 20261210111730_central_executor)
     "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
     "browser_watch": ("session_id", "instance"),
 }
@@ -1478,7 +1492,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("event", "(task_id, scope_seq DESC) WHERE (kind = 'task.agent_name'::text)"),
         ("session", "(wg_id, created_at DESC, id DESC)"),  # KOR-53, migration 0039 (ADR-097)
         ("operation", "(wg_id, created_at DESC, id DESC)"),
-        # ADR-538 step P1, migration 0106_central_executor: the routed operations the desired state reads
+        # ADR-538 step P1, migration 20261210111730_central_executor: the routed operations the desired state reads
         ("operation", "(device_id, decided_at) WHERE (executor_id IS NOT NULL)"),
         (
             "operation",
@@ -1768,7 +1782,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "central_certificate":
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,
-            # migration 0106_central_executor)
+            # migration 20261210111730_central_executor)
             assert granted == {"SELECT", "INSERT"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)

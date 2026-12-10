@@ -20,8 +20,12 @@ DASH = "\N{EN DASH}"
 TABLE_ANCHOR = '<a id="d-offen"></a>'
 TABLE_HEADER = "| Regel / Stelle |"
 RULE_HEADING_RE = re.compile(r"^### (E-\d{2}) " + DASH + r" \S", re.MULTILINE)
-# "KONZEPT part D, row E-62 Telegram-Brücke)" - the name runs up to the closing parenthesis, comma or semicolon.
-NAMED_ROW_RE = re.compile(r"KONZEPT part D, row (E-\d{2}) ([^);,]+)")
+# "KONZEPT part D, row E-62 Telegram-Brücke)" - the name runs up to the closing parenthesis, comma, semicolon, table
+# cell or end of the line. A mention wrapped over lines of one paragraph is matched after `unwrap`, so the name is the
+# same on one line or on several, and never runs on into the next paragraph, list item, heading or table row.
+NAMED_ROW_RE = re.compile(r"KONZEPT part D, row (E-\d{2}) ([^);,|\n]+)")
+# A line break inside a paragraph: the next line is no blank line and starts no list item, heading, quote or table row.
+WRAP_RE = re.compile(r"(?<=\S)[ \t]*\n[ \t]*(?![\s|#>*+-]|\d+\. )")
 ROW_RULE_RE = re.compile(r"\[(E-\d{2})\]\(#e-\d{2}\)")
 UMSETZUNG = "\n- **Umsetzung:**"
 
@@ -52,14 +56,19 @@ def first_cell(row: str) -> str:
     return row.split("|")[1].strip()
 
 
+def unwrap(text: str) -> str:
+    """`text` with every line break inside a paragraph made one space (`WRAP_RE`)."""
+    return WRAP_RE.sub(" ", text)
+
+
 def named_row_problems(sources: dict[str, str], rows: list[str]) -> list[str]:
-    """Every "KONZEPT part D, row E-NN <name>" of a source has a row whose first cell starts with the rule's link and
-    the name."""
+    """Every "KONZEPT part D, row E-NN <name>" of a source, also one wrapped over lines (`unwrap`), has a row whose
+    first cell starts with the rule's link and the name."""
     cells = [first_cell(row) for row in rows]
     problems = []
     for name, text in sorted(sources.items()):
-        for match in NAMED_ROW_RE.finditer(text):
-            rule, title = match.group(1), match.group(2).strip()
+        for match in NAMED_ROW_RE.finditer(unwrap(text)):
+            rule, title = match.group(1), " ".join(match.group(2).split())
             wanted = f"[{rule}](#{rule.lower()}) {title}"
             if not any(cell.startswith(wanted) for cell in cells):
                 problems.append(f"{name}: part D has no row {rule} {title}")
@@ -139,6 +148,26 @@ def test_named_row_problems() -> None:
     rows, _ = table_rows(TABLE.format(gap=""))
     sources = {"b.md": "(KONZEPT part D, row E-02 Zwei)", "a.md": "KONZEPT part D, row E-01 Drei; more"}
     assert named_row_problems(sources, rows) == ["a.md: part D has no row E-01 Drei"]
+
+
+def test_named_row_wrapped_over_lines() -> None:
+    """A mention wrapped inside a paragraph is one name; a line break before a new block ends the name."""
+    rows, _ = table_rows(TABLE.format(gap="").replace("Zwei |", "Zwei Worte |", 1))
+    wrapped = {"a.md": "see (KONZEPT part D, row\nE-02 Zwei\n   Worte) here"}
+    assert named_row_problems(wrapped, rows) == []
+    wrong = {"a.md": "see (KONZEPT part D, row E-02 Zwei\nAndere) here"}
+    assert named_row_problems(wrong, rows) == ["a.md: part D has no row E-02 Zwei Andere"]
+    ended = {
+        "a.md": "KONZEPT part D, row E-02 Zwei Worte\n\nNext paragraph.",
+        "b.md": "KONZEPT part D, row E-02 Zwei Worte\n- a list item",
+        "c.md": "| KONZEPT part D, row E-02 Zwei Worte | x |\n| y | z |",
+    }
+    assert named_row_problems(ended, rows) == []
+
+
+def test_unwrap() -> None:
+    text = "a\n  b\n\nc\n- d\n| e\n# f\n> g\n* h\n+ i\n1. j\nk"
+    assert unwrap(text) == "a b\n\nc\n- d\n| e\n# f\n> g\n* h\n+ i\n1. j k"
 
 
 def test_rule_row_problems() -> None:

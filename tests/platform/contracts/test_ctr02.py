@@ -278,7 +278,8 @@ SPEC_TOOLS = {
         "type params params_json idempotency_key",
         "operation_id status result error duplicate_of waiting",
     ),
-    "get_operation": ("operation_id wait_seconds", "operation_id status result error duplicate_of waiting"),
+    # `wake`: the sentence of a pending answer to a main session (contracts/changes/WAKE-NOTE.md)
+    "get_operation": ("operation_id wait_seconds", "operation_id status result error duplicate_of waiting wake"),
     "list_operations": ("limit", "operations=operation_id,type,state,error_code,created_at"),
     # ADR-097 section 3 (contracts/changes/KOR-53.md): the analysis reads of one workgroup; the alternatives of
     # list_audit and list_workgroup_operations (rows or groups) are in SPEC_NESTED
@@ -298,7 +299,10 @@ SPEC_TOOLS = {
         "workgroup_id entity_kind entity_id metric since until step",
         "entity_kind entity_id metric points",
     ),
-    "get_subagent_result": ("session_id wait_seconds", "session_id state final_text finished_at instruction_id"),
+    "get_subagent_result": (
+        "session_id wait_seconds",
+        "session_id state final_text finished_at instruction_id wake",
+    ),
     # 13-work-vm.md section 3 (contracts/changes/KOR-29.md): the work VM tools, answered through workvm.call;
     # workvm_exec and workvm_browse also answer a work VM still starting (contracts/changes/KOR-29-implicit-start.md);
     # workvm_exec names the size its script declared (contracts/changes/ADR-390.md)

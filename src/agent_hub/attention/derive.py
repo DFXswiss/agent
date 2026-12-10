@@ -171,6 +171,8 @@ SCHEDULING_REASONS: Mapping[str, Outcome] = MappingProxyType(
         "wg_vm_limit": (WORKING, "queued"),
         "placement_full": (WORKING, "queued"),
         "keys_pending": (WORKING, "queued"),
+        # no device reports a fresh load measurement (ADR-819 section 6): placed with the next heartbeat that does
+        "load_unknown": (WORKING, "queued"),
     }
 )
 WG_DEVICE_REASONS = frozenset({"device_offline"})

@@ -9,7 +9,7 @@
   - an `idle` or `suspended` one between its turns, unless its task moved within `marks.MOVE_COOLDOWN` (a move only,
     `task.moved_at`; never after `busy` or a timeout; a task with `move_after_turn` does not wait for it), is bound to
     its device or is busy (`marks.bound_to_device`, `marks.busy`);
-  - a `working` one whose task has a work start that had waited longer than the scheduler's `WORK_WAIT_SECONDS` in
+  - a `working` one whose task has a work start that had waited longer than `room.SLOW_QUEUE_SECONDS` in
     the device's queue when it was sampled (`room.waiting_work`),
     with a cut (section 6) when the bound holds (`marks.cut_prompt`) - the cut does not wait for the cooldown -;
     otherwise its task gets the mark `move_after_turn`. A turn whose cut the device refused (`busy`, which sets

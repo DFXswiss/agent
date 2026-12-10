@@ -6,6 +6,7 @@ ADR-098 (`subscription_login`, §3, §4 and §7), ADR-038 (the initial prompt, t
 receives the organization keys); section 10 lists each part. Amended 2026-12-09 (pull request #869, order of the task
 owner): the registry token of the CI controller's image builds is a recorded exception until package P4 (section 6,
 "Registry token of the CI controller").
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-71): §1 - a runner device also decides nothing a central party can decide; §4a - the checks on content that move into the session's guest apply the rule and the limits the hub sends and have none of their own; §6 - what a runner keeps after the strip is limited to the physical necessities of ADR-820 §3 (the timing of the branch keeper's round moves to the hub as well).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -518,11 +519,11 @@ path is removed only after every running session moved over by itself.
 2. **P1 hub**: central certificate, routing of device requests and operations to central executors, the
    pull-request outcome reports of central executors (section 4), a flag in the
    desired state that tells runner devices which functions are central. Without a central executor nothing changes.
-   Built (`agent_hub.central`, hub migration `0106_central_executor`; 03-api.md §4.16a, 04-crypto.md §4.15a): the
-   operator command `agent-hub platform central`; a central executor takes a function once its runner announces it
-   (`central.requests`, `central.operations`, `central.pull_outcomes`), and an operation goes to it only when the
-   session's runner announces `central.handover` (P4), so no runner of today changes; the scheduler places no session
-   on a device a central certificate names. Devices of an organization stay outside (section 6, D-538-1).
+   Built (`agent_hub.central`, hub migration `20261210111730_central_executor`; 03-api.md §4.16a, 04-crypto.md
+   §4.15a): the operator command `agent-hub platform central`; a central executor takes a function once its runner
+   announces it (`central.requests`, `central.operations`, `central.pull_outcomes`), and an operation goes to it only
+   when the session's runner announces `central.handover` (P4), so no runner of today changes; the scheduler places no
+   session on a device a central certificate names. Devices of an organization stay outside (section 6, D-538-1).
 3. **P2 central executor live**: enrolled, certified, holds the platform key; takes `claude.login`, the checks,
    renewal and quota measurement. The runner devices stop electing themselves for measurement when the desired state
    says so, and hand their pending renewal rows sealed to the central executor (section 6).

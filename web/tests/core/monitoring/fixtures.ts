@@ -50,7 +50,7 @@ export const CAPACITY = {
 export const FIGURES = {
   capacity_reasons: [],
   memory_use: { used_mib: 16_384, budget_mib: 65_536, share: 0.25, short: false, low_below_mib: 6553.6 },
-  cpu_use: null,
+  load: null,
   session_limit: null,
 } as const;
 
