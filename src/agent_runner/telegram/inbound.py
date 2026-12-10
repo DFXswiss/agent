@@ -25,8 +25,10 @@ owner's decision D-835-2 is open), once per album (`media_group_id`, `_once_per_
 account (`forward_origin`: another person wrote it, ADR-911) is a prompt too, whose text is made by
 `telegram.forwarded` - its text or caption in a marked block with its origin, and what is not passed on named there -
 together with the account's own texts and other forwarded messages of the same group (`group`): the messages of one
-chat that follow each other within `FORWARD_GAP_S` by their Telegram `date` become one prompt, which the bridge hands
-over only once no message of the chat came for `GATHER_S` (`gather_wait`). An authorized private message
+chat that follow each other within the hub's `gap_s` by their Telegram `date` become one prompt, which the bridge hands
+over only once the hub's `wait_s` passed after the newest one (`gather_wait`); without the hub's values
+(`take_group`) nothing is grouped. A forwarded `/start` is a forwarded message, never a link. An authorized private
+message
 of another kind (sticker, video, an `edited_message` - also of a forwarded message -, any other message without
 text) gets the fixed text-only answer, also once per
 album (an album of videos); a service
@@ -146,6 +148,7 @@ from agent_runner.prompts.resume import RETRY, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.subagents import guest_features
+from agent_runner.sync.runtime import runtime
 from agent_runner.telegram import forwarded, linking, media, store, texts
 from agent_runner.telegram.bot import Bot, Revoked
 from agent_runner.telegram.client import FileTooLarge, FileUnavailable, TelegramClient, TelegramError, integer
@@ -267,18 +270,25 @@ VOICE_GUEST = guest_features.Change("ADR-835")
 (`contract_changes/ADR-835.json`): an older golden gets no voice message."""
 RUNNING = frozenset({"working", "idle"})
 ENDED = frozenset({*records.FINAL, "stopping"})
-FORWARD_GAP_S = 2
-"""The most seconds between two messages of one chat, by their Telegram `date` (whole seconds), that still join one
-group (`group`, ADR-911 §2): a Telegram app sends the user's comment and the messages forwarded with it, or a forwarded
-album, within a second."""
-GATHER_S = 3.0
-"""How long no further message of the chat may have come before the bridge hands over a group, or a text of the user
-that a forwarded message may still follow (`gather_wait`): above `FORWARD_GAP_S`, so a message that comes after the
-wait cannot join a group handed over already (residual risk: the device's clock ahead of Telegram's by more than the
-difference). A text waits at most this long after it reached the device."""
 GATHERS = "telegram_gathers"
 """The attribute of the daemon's context that holds, per owner, the newest update the bridge waits behind
 (`gather_wait`) and since when, on the host's monotonic clock."""
+GROUPS = "telegram_forwarded_groups"
+"""The attribute of the daemon's context that holds, per owner, the hub's `forwarded_group` of its last taken status
+(`take_group`), or None once a taken status came without a well-formed one."""
+GROUP_FIELD = "forwarded_group"
+"""The field of the hub's answer to a status that names how the bridge groups forwarded messages (ADR-911 §2)."""
+
+
+@dataclass(frozen=True)
+class GroupOrder:
+    """The hub's `forwarded_group` (ADR-911 §2, E-71: the hub decides both values, the device carries them out)."""
+
+    gap_s: int
+    """The most seconds between two messages of one chat, by their Telegram `date`, that still join one group."""
+    wait_s: int
+    """How long after the `date` of the newest message of a group, or of a text of the user at the end of a batch, the
+    bridge waits for more before it hands it over (`gather_wait`)."""
 
 
 @dataclass(frozen=True)
@@ -459,7 +469,9 @@ def classify(update: Mapping[str, Any], bot: Bot, members: Sequence[Mapping[str,
         return Verdict(REFUSE)
     message, text = found
     user_id, chat_id = ids
-    if isinstance(text, str) and linking.start_argument(text, bot.username) is not None:
+    # a forwarded `/start` was written by someone else: never a link, and never a wrong code of the user (ADR-911)
+    own = not forwarded.is_forward(message)
+    if own and isinstance(text, str) and linking.start_argument(text, bot.username) is not None:
         return Verdict(START, user_id, chat_id, text)
     account = bot.account(user_id)
     if account is None or account.chat_id != chat_id:
@@ -514,14 +526,15 @@ async def group(
 ) -> list[Mapping[str, Any]]:
     """The other messages of the group whose first message is `updates[start]` (ADR-911 §2), in order; empty when the
     update is handled alone. A group is a run of `PROMPT` messages of one linked account in its chat - its own texts and
-    forwarded messages -, each with a higher update ID than the one before and sent at most `FORWARD_GAP_S` after it,
+    forwarded messages -, each with a higher update ID than the one before and sent at most the hub's `gap_s` after it,
     whose text fits a prompt (`forwarded.fits`), with at least one forwarded message: a run of own texts alone stays one
-    prompt per text, as before. A lead handed over before (its row holds its event ID) keeps exactly the members marked
-    with that ID at its hand-over (`_mark_handed`); a lead not handed over yet takes no message another hand-over
-    marked."""
+    prompt per text, as before. Without the hub's `forwarded_group` (`take_group`) there is no group. A lead handed over
+    before (its row holds its event ID) keeps exactly the members marked with that ID at its hand-over
+    (`_mark_handed`); a lead not handed over yet takes no message another hand-over marked."""
+    order = _orders(context).get(owner)
     lead = updates[start]
     first = classify(lead, bot)
-    if first.action != PROMPT:
+    if order is None or first.action != PROMPT:
         return []
     members: list[Mapping[str, Any]] = []
     async with session(context.pool) as conn:
@@ -529,7 +542,7 @@ async def group(
         frozen = found.event_id if found is not None else None
         previous = lead
         for candidate in updates[start + 1 :]:
-            if not _follows(bot, first, previous, candidate) or not forwarded.fits(
+            if not _follows(bot, (first, order), previous, candidate) or not forwarded.fits(
                 [_message_of(update) for update in (lead, *members, candidate)]
             ):
                 break
@@ -549,26 +562,32 @@ def _message_of(update: Mapping[str, Any]) -> Mapping[str, Any]:
     return cast(tuple[Mapping[str, Any], object], _message(update))[0]
 
 
-def _follows(bot: Bot, first: Verdict, previous: Mapping[str, Any], candidate: Mapping[str, Any]) -> bool:
-    """Whether `candidate` may follow `previous` in the group of `first` (`group`): a `PROMPT` of the same account and
-    chat, a higher update ID, sent within `FORWARD_GAP_S` (both dates known)."""
+def _follows(
+    bot: Bot, of: tuple[Verdict, GroupOrder], previous: Mapping[str, Any], candidate: Mapping[str, Any]
+) -> bool:
+    """Whether `candidate` may follow `previous` in the group of the verdict `of[0]` (`group`): a `PROMPT` of the same
+    account (and so of its chat: `classify` takes only the account's own chat), a higher update ID, sent within the
+    hub's `gap_s` (`of[1]`; both dates known)."""
+    first, order = of
     if int(candidate["update_id"]) <= int(previous["update_id"]):
         return False
     verdict = classify(candidate, bot)
-    if verdict.action != PROMPT or (verdict.user_id, verdict.chat_id) != (first.user_id, first.chat_id):
+    if verdict.action != PROMPT or verdict.user_id != first.user_id:
         return False
     before, after = _date_of(previous), _date_of(candidate)
-    return before is not None and after is not None and 0 <= after - before <= FORWARD_GAP_S
+    return before is not None and after is not None and 0 <= after - before <= order.gap_s
 
 
 def gather_wait(context: Any, owner: str, bot: Bot, updates: Sequence[Mapping[str, Any]], last: int) -> float:
     """The seconds the bridge waits before it handles the group (or text) that ends at `updates[last]` (ADR-911 §2):
     while that is the newest update of the batch and a `PROMPT` - a forwarded message or a text of the user, which a
-    forwarded message may still follow - until `GATHER_S` passed since its Telegram `date` by the host's clock, and at
-    most `GATHER_S` since the bridge first waited behind it (on the monotonic clock, so a host clock behind Telegram's
-    never holds it longer); 0 for anything else. The update it waits behind is kept per owner in this daemon's memory
-    (`GATHERS`), dropped when the wait ends and by `forget`; a restart waits at most once more."""
-    if last != len(updates) - 1:  # a later update of the batch ends the group: nothing to wait for
+    forwarded message may still follow - until the hub's `wait_s` passed since its Telegram `date` by the device's wall
+    clock (the sync runtime's, as `linking` reads it), and at most `wait_s` since the bridge first waited behind it (on
+    the monotonic clock, so a wall clock behind Telegram's never holds it longer); 0 for anything else, and without the
+    hub's `forwarded_group`. The update it waits behind is kept per owner in this daemon's memory (`GATHERS`), dropped
+    when the wait ends and by `forget`; a restart waits at most once more."""
+    order = _orders(context).get(owner)
+    if order is None or last != len(updates) - 1:  # no group, or a later update of the batch ends it
         return 0.0
     gathers, tail = _gathers(context), updates[last]
     if classify(tail, bot).action != PROMPT:
@@ -580,12 +599,41 @@ def gather_wait(context: Any, owner: str, bot: Bot, updates: Sequence[Mapping[st
         seen = (key, now)
         gathers[owner] = seen
     date = _date_of(tail)
-    by_date = GATHER_S if date is None else date + GATHER_S - float(context.host.wall())
-    wait = min(seen[1] + GATHER_S - now, by_date)
+    # an order comes only with a status the hub took (`take_group`), which needs the sync runtime
+    wall = float(cast(Any, runtime(context)).wall())
+    by_date = order.wait_s if date is None else date + order.wait_s - wall
+    wait = min(seen[1] + order.wait_s - now, by_date)
     if wait <= 0:
         gathers.pop(owner, None)
         return 0.0
-    return wait
+    return float(wait)
+
+
+def take_group(context: Any, owner: str, answer: object) -> None:
+    """Keep the hub's `forwarded_group` of a status it took (`bridge._send_locked`, ADR-911 §2, E-71): the hub decides
+    the gap and the wait, the device carries them out. Without a well-formed one - an older hub, a value of another
+    form - nothing is grouped and nothing waits (`group`, `gather_wait`: every message is a prompt of its own, a
+    forwarded one still in its marked block), and the bridge logs `decision_missing` once, until a well-formed one
+    comes again."""
+    found = answer.get(GROUP_FIELD) if isinstance(answer, Mapping) else None
+    gap = integer(found.get("gap_s")) if isinstance(found, Mapping) else None
+    wait = integer(found.get("wait_s")) if isinstance(found, Mapping) else None
+    orders = _orders(context)
+    if gap is not None and wait is not None and gap >= 0 and wait >= 1:
+        orders[owner] = GroupOrder(gap, wait)
+        return
+    if orders.get(owner, ...) is not None:  # never logged for this owner since the last well-formed one
+        log_line(context, f"decision_missing owner={owner} field={GROUP_FIELD}")
+    orders[owner] = None
+
+
+def _orders(context: Any) -> dict[str, GroupOrder | None]:
+    """Per owner the hub's `forwarded_group` (`GROUPS`)."""
+    found = getattr(context, GROUPS, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, GROUPS, found)
+    return cast(dict[str, GroupOrder | None], found)
 
 
 def _gathers(context: Any) -> dict[str, tuple[tuple[int, int], float]]:
@@ -1115,6 +1163,7 @@ def forget(context: Any, owner: str) -> None:
     epochs = _epochs(context)
     epochs[owner] = epochs.get(owner, 0) + 1
     _gathers(context).pop(owner, None)
+    _orders(context).pop(owner, None)
     waits, albums = _voice_waits(context), _albums(context)
     for key in [key for key in waits if key[0] == owner]:
         del waits[key]

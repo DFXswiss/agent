@@ -4055,12 +4055,15 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      orchestrator, once per album too (an album of videos); a forwarded message (`forward_origin`, ADR-911) is a
      prompt: its text or caption in a block marked as written by someone else, with its origin as far as Telegram
      reveals it (`telegram.forwarded`), and its photo, file, voice message or other part named there as not passed
-     on. The own texts and forwarded messages of one linked chat sent within `inbound.FORWARD_GAP_S` (2 s, by their
-     `date`) of each other form a group when one of them is forwarded and their text fits a prompt: one prompt, in the
-     order sent, with the first message's event ID (`inbound.group`); its other messages are marked `delivering` with
-     that ID at the first hand-over (the group is then frozen) and settled with the first one's state, and the offset
-     goes past the last one. A group, or a text of the user, that ends the batch waits until `inbound.GATHER_S` (3 s)
-     after its `date` by the host's clock, at most 3 s on the monotonic clock (`inbound.gather_wait`). A service message in
+     on; a forwarded `/start` is a forwarded message, never a link. The hub's answer to a taken status names the gap
+     and the wait (`forwarded_group` `{gap_s, wait_s}`, `03-api.md` §6.1; `inbound.take_group`): the own texts and
+     forwarded messages of one linked chat sent within `gap_s` (by their `date`) of each other form a group when one
+     of them is forwarded and their text fits a prompt: one prompt, in the order sent, with the first message's event
+     ID (`inbound.group`); its other messages are marked `delivering` with that ID at the first hand-over (the group is
+     then frozen) and settled with the first one's state, and the offset goes past the last one. A group, or a text of
+     the user, that ends the batch waits until `wait_s` after its `date` by the sync runtime's wall clock, at most
+     `wait_s` on the monotonic clock (`inbound.gather_wait`). Without the hub's values nothing is grouped and nothing
+     waits, and `decision_missing` is logged once. A service message in
      that chat (a message pinned, a setting changed: `inbound.SERVICE_FIELDS`) is settled without an answer and not
      counted `refused`, as nobody wrote it.
    - `/start <code>` of a person in a private chat while a `telegram.link` of the owner is open (`03-api.md` §4.10),

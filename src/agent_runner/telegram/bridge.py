@@ -626,7 +626,7 @@ async def _send_locked(context: Any, sync: Any, poll: store.Poll) -> str:
     if state == "ok":  # the bot `getMe` named, on which the hub claims it
         body["bot_id"] = poll.bot_id
     try:
-        await sync.client.request("PUT", f"/v1/device/telegram/{owner}", body)
+        answer = await sync.client.request("PUT", f"/v1/device/telegram/{owner}", body)
     except HubRefusal as refusal:
         inbound.log_line(context, f"status_refused owner={owner} code={refusal.code}")
         if refusal.status >= 500 or refusal.status in TRANSIENT:
@@ -651,6 +651,7 @@ async def _send_locked(context: Any, sync: Any, poll: store.Poll) -> str:
     if not taken:  # the row moved on meanwhile: the accept was for a session or record it no longer names
         inbound.log_line(context, f"status_stale owner={owner}")
         return REFUSED
+    inbound.take_group(context, owner, answer)  # the hub's gap and wait of forwarded messages (ADR-911)
     if (refused, blocked) != poll.reported[1:]:
         _counted(context)[owner] = context.host.clock()
     return SENT

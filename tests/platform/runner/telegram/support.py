@@ -290,11 +290,15 @@ class TelegramHub(CredHub):
     """The `(record_id, record_version)` of every report; a report of another record or another version than the
     stored one is `409 version_conflict` (`record_outdated`) whatever its state, as the hub answers it."""
     serving: str | None
+    forwarded_group: Json | None
+    """The `forwarded_group` a taken status is answered with (ADR-911; checked against the response contract), or None:
+    the empty answer of a hub of before, which the device takes as `decision_missing` (it groups nothing)."""
 
     def setup(self) -> None:
         super().setup()
         self.statuses, self.status_refusals, self.sessions, self.serving = [], [], [], None
         self.confirmed, self.routed, self.checked_records = [], [], []
+        self.forwarded_group = None
 
     def route(self, method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
         self.routed.append((method, urlsplit(target).path))
@@ -315,8 +319,17 @@ class TelegramHub(CredHub):
                 return refused
             kept = {key: value for key, value in body.items() if key not in ("session_id", *CONFIRMED)}
             self.statuses.append((parts[3], kept))
-            return 200, {}
+            return 200, self._taken()
         return super().route(method, target, body)
+
+    def _taken(self) -> Json:
+        """The answer to a taken status: the hub's `forwarded_group` (checked against the response contract), or the
+        empty answer of a hub of before (`forwarded_group` None)."""
+        if self.forwarded_group is None:
+            return {}
+        answer: Json = {"forwarded_group": self.forwarded_group}
+        self.check("api/device-telegram-put.response.json", answer)
+        return answer
 
     def _status_refused(self, owner: str, body: Json) -> tuple[int, dict[str, Any]] | None:
         """The hub's answer to a status it does not take: of another record or another version than the stored one,

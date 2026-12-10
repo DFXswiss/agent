@@ -44,6 +44,11 @@ def results(bot: Bot) -> list[object]:
     return [row[0] for row in bot.rows("SELECT result FROM hub.audit WHERE action = 'telegram.status' ORDER BY seq")]
 
 
+def test_the_wait_of_a_group_lies_above_its_gap() -> None:
+    """A message that comes after the device's wait cannot join a group handed over already (ADR-911 §2)."""
+    assert 0 <= routes.FORWARDED_GROUP["gap_s"] < routes.FORWARDED_GROUP["wait_s"]
+
+
 def test_the_device_reports_and_the_owner_reads(bot: Bot) -> None:
     assert bot.me() == {"telegram": None}
     record = bot.created()
@@ -52,13 +57,15 @@ def test_the_device_reports_and_the_owner_reads(bot: Bot) -> None:
     }
     first = bot.hub.clock()
     response = bot.status("ok", 0, 0)
-    assert (response.status_code, response.json()) == (200, {})
+    # the hub's gap and wait of a group of forwarded messages go with every status it takes (ADR-911, E-71)
+    assert (response.status_code, response.json()) == (200, {"forwarded_group": {"gap_s": 2, "wait_s": 3}})
     assert bot.stored() == [(record["header"]["id"], BOT_ID, "ok", 0, 0, first, bot.device.id)]
     detail = {"state": "ok", "refused": 0, "blocked": 0, "claimed": True}
     assert audits(bot) == [("device", bot.device.id, bot.device.id, "user", bot.user.id, detail)]
-    # an unchanged report writes nothing
+    # an unchanged report writes nothing, and is answered with the same group
     bot.hub.clock.advance(5)
-    assert bot.status("ok", 0, 0).status_code == 200
+    unchanged = bot.status("ok", 0, 0)
+    assert (unchanged.status_code, unchanged.json()) == (200, response.json())
     assert len(audits(bot)) == 1
     assert bot.stored()[0][5] == first
     # new counters keep the time of the state and are audited with the ones they replaced; a new state moves it

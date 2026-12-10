@@ -1,5 +1,5 @@
 {
-  "ceiling": 18,
+  "ceiling": 16,
   "names": {
     "agent_guest.transcribe": {
       "MAX_SECONDS": "EC-01"
@@ -20,8 +20,6 @@
       "COUNTER_WINDOW_S": "TG-04"
     },
     "agent_runner.telegram.inbound": {
-      "FORWARD_GAP_S": "TG-15",
-      "GATHER_S": "TG-15",
       "VOICE_HOLD_MAX_S": "EC-03",
       "VOICE_HOLD_S": "EC-03"
     },

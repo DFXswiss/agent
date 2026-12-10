@@ -34,6 +34,8 @@ sends higher counters alone at most once per `agent_runner.telegram.forms.COUNTE
 writes to the bot adds at most one row per window; an unchanged report - also a repeated mismatch - writes nothing and
 declares itself (`recorder.unchanged`: the route is no generic write of `agent_hub.audit.generic_routes`, the
 pipeline's windowed `request.write` or `request.refused` is its audit, ADR-063).
+A status the hub takes is answered `{"forwarded_group": {"gap_s", "wait_s"}}` (`FORWARDED_GROUP`, ADR-911): how the
+device groups the user's text with the messages forwarded with it.
 `GET /v1/me/telegram` answers `{"telegram": null}` without a record, else `{"telegram": {bot_id, state, state_at,
 refused, blocked}}` (read audit `read.me.telegram`). The routes add no write of the hosted orchestrator's agent
 (`agent_hub.agents.scope.ORCHESTRATION_WRITES`); its reads stay open as for every agent.
@@ -78,6 +80,13 @@ BOT_POINTER = {"pointers": ["/bot_id"]}
 """The refusal's pointer of a report whose `bot_id` is missing with `ok`, sent with another state, or not the row's."""
 RecordVersion = Annotated[int, Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)]
 """The version of the `telegram_bot` record whose token the device checked (a record header's `version`)."""
+FORWARDED_GROUP = {"gap_s": 2, "wait_s": 3}
+"""How the serving device groups the user's own text with the messages forwarded with it (ADR-911 §2), sent with every
+status the hub takes (E-71: the hub decides, the device carries it out): two messages of one chat whose Telegram
+`date`s are at most `gap_s` apart belong to one group - a Telegram app sends the user's comment and the messages
+forwarded with it within a second -, and the device hands a group over once `wait_s` passed after the `date` of its
+newest message. `wait_s` lies above `gap_s`, so a message that comes after the wait cannot join a group handed over
+already."""
 
 
 class StatusBody(BaseModel):
@@ -135,7 +144,7 @@ async def put_status(context: Context, principal: ActiveDevice, owner: str, body
 
     if not await in_transaction(context, work):
         raise HubError("request_invalid", detail=BOT_POINTER)
-    return {}
+    return {"forwarded_group": dict(FORWARDED_GROUP)}
 
 
 @router.get("/v1/me/telegram", auth="browser", right="user", read_resource="me.telegram")
