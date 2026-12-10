@@ -1,0 +1,9 @@
+{
+  "rows": 0,
+  "entries": 0,
+  "bytes": 0,
+  "guest": 0,
+  "guest_left": 0,
+  "attempts": 1,
+  "reason": "Permission denied: /srv/example/tmp/op-01930014-0000-7000-8000-000000000032"
+}

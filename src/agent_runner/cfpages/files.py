@@ -39,6 +39,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from agent_runner import sealfile
 from agent_runner.cfpages import blake3
 from agent_runner.workvm import sync
 
@@ -130,7 +131,7 @@ def asset_key(data: bytes, path: str) -> str:
 
 
 def _read(source: Path, offset: int, size: int) -> bytes:
-    with open(source, "rb") as handle:
+    with sealfile.open_read(source) as handle:  # the pack of a task's scratch is sealed (ADR-776 section 2b)
         handle.seek(offset)
         return handle.read(size)
 

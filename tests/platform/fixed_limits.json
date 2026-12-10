@@ -1443,6 +1443,14 @@
    "MAX_FRAME_BYTES": "size",
    "MAX_LIST_ITEMS": "page"
   },
+  "src/agent_runner/queries/refetch.py": {
+   "PAGES_MAX": "page",
+   "PAGE_LIMIT": "page"
+  },
+  "src/agent_runner/taskwipe/wipe.py": {
+   "HOLD_MAX_S": "time",
+   "RETRY_MAX_S": "time"
+  },
   "src/agent_runner/telegram/client.py": {
    "MAX_BODY_BYTES": "size",
    "MAX_DESCRIPTION_CHARS": "size",
@@ -2392,6 +2400,9 @@
   "contracts/audit/runner.alert.json": {
    "/properties/value/anyOf/0/maximum": "integer"
   },
+  "contracts/audit/runner.task_wiped.json": {
+   "/properties/attempts/maximum": "integer"
+  },
   "contracts/audit/session.context_refused.json": {
    "/properties/limit/maximum": "integer",
    "/properties/requested/maximum": "integer",
@@ -2747,6 +2758,7 @@
    "/$defs/body_audit/oneOf/28/properties/detail/properties/waited_seconds/maximum": "time",
    "/$defs/body_audit/oneOf/29/properties/detail/properties/rows/maximum": "page",
    "/$defs/body_audit/oneOf/31/properties/detail/properties/duration_ms/anyOf/0/maximum": "integer",
+   "/$defs/body_audit/oneOf/33/properties/detail/properties/attempts/maximum": "integer",
    "/$defs/body_metrics/properties/samples/maxItems": "answer",
    "/$defs/body_operator_quota/properties/subscriptions/maxItems": "answer",
    "/$defs/body_quota/anyOf/0/properties/windows/maxItems": "answer",

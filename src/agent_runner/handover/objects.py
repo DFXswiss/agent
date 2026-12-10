@@ -29,13 +29,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from agent_runner import bulkio
+from agent_runner import bulkio, sealfile
 from agent_runner.contexts import archive
 from agent_runner.contexts.checkpoint import current_key
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.contexts.restore import RestoreFailed, Restorer
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.encoding import b64u_encode
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.kdf import SALT_BYTES
 from agent_runner.sessions.records import LocalSession
@@ -82,17 +83,21 @@ class Owner:
 def pack(target: Path, spec: Mapping[str, Any], name: str, source: Path) -> None:
     """Write the payload (`spec.json` and `source` as `name`) to `target` (blocking; run it with `bulkio.run`)."""
     text = json.dumps(dict(spec), sort_keys=True).encode()
-    with tarfile.open(target, "w") as out:
+    # the files of a task's scratch are sealed with its key (`sealfile`, ADR-776 section 2b)
+    with sealfile.open_write(target) as sink, tarfile.open(fileobj=sink, mode="w") as out:
         info = tarfile.TarInfo(SPEC)
         info.size = len(text)
         out.addfile(info, io.BytesIO(text))
-        out.add(source, arcname=name, recursive=False)
+        member = tarfile.TarInfo(name)
+        member.size, member.mode = sealfile.plain_size(source), 0o600
+        with sealfile.open_read(source) as content:
+            out.addfile(member, content)
 
 
 def unpack(payload: Path, name: str, target: Path) -> dict[str, Any]:
     """The spec of a payload and its file `name` written to `target` (blocking); `HandoverFailed` for anything else."""
     try:
-        with tarfile.open(payload, "r") as found:
+        with sealfile.open_read(payload) as sealed, tarfile.open(fileobj=sealed, mode="r") as found:
             spec_member, file_member = found.getmember(SPEC), found.getmember(name)
             if not spec_member.isfile() or not file_member.isfile() or spec_member.size > SPEC_MAX:
                 raise HandoverFailed("payload_invalid")
@@ -100,26 +105,26 @@ def unpack(payload: Path, name: str, target: Path) -> dict[str, Any]:
             assert spec_file is not None  # a regular file
             assert data is not None
             spec = json.loads(spec_file.read())
-            with target.open("wb") as out:
+            with sealfile.open_write(target) as out:
                 while piece := data.read(1024 * 1024):
                     out.write(piece)
-    except (tarfile.TarError, KeyError, ValueError, OSError):
+    except (tarfile.TarError, KeyError, ValueError, OSError, CryptoError):
         raise HandoverFailed("payload_invalid") from None
     if not isinstance(spec, dict):
         raise HandoverFailed("payload_invalid")
     return spec
 
 
-def _seal(env: ContextEnv, key: bytes, object_id: str, payload: Path) -> list[bytes]:
+def _seal(env: ContextEnv, key: bytes, object_id: str, payload: Path, task_id: str) -> list[bytes]:
     """Compress and seal the payload into the object cache; the chunk hashes (blocking)."""
     hashes: list[bytes] = []
 
     def emit(index: int, piece: bytes) -> None:
         chunk = crypto.seal_chunk(key, object_id, index, piece)
-        env.cache.write_chunk(object_id, index, chunk)
+        env.cache.write_chunk(task_id, object_id, index, chunk)
         hashes.append(crypto.chunk_hash(chunk))
 
-    with payload.open("rb") as source:
+    with sealfile.open_read(payload) as source:
         archive.compress_chunks(source, emit)
     return hashes
 
@@ -136,10 +141,10 @@ async def upload(env: ContextEnv, owner: Owner, payload: Path) -> str | None:
     object_id, salt = uuid7(), os.urandom(SALT_BYTES)
     key = crypto.context_key(workgroup_key, salt, object_id)
     try:
-        hashes = await bulkio.run(_seal, env, key, object_id, payload)
+        hashes = await bulkio.run(_seal, env, key, object_id, payload, owner.task_id)
         size = 0
         for index in range(len(hashes)):
-            chunk = await bulkio.run(env.cache.read_chunk, object_id, index)
+            chunk = await bulkio.run(env.cache.read_chunk, owner.task_id, object_id, index)
             assert chunk is not None  # written by `_seal`
             size += len(chunk)
             body = {"session_id": owner.session_id, "ct": b64u_encode(chunk), "kind": KIND}

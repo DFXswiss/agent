@@ -9,8 +9,8 @@ Every `INTERVAL_S` (and once after the start) it deletes, in batches of its own 
 - git trees of repository directories untouched for 30 days (`contexts.gittree.prune`, HOT-37).
 
 Other tables bound themselves (`runner.ping`: rows of sessions ended an hour ago, RUN-14) or are small per object
-(profiles, settings, sessions). A failing round is logged (`runner.retention failed error=<type>`) and tried again at
-the next interval.
+(profiles, settings, sessions); every row of a closed task goes with its wipe (`taskwipe`, ADR-776). A failing round
+is logged (`runner.retention failed error=<type>`) and tried again at the next interval.
 """
 
 from __future__ import annotations

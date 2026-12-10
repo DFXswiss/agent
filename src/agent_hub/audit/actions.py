@@ -312,6 +312,7 @@ AUDIT_ACTIONS = frozenset(
         "runner.inbound_rejected",
         "runner.log_fork",
         "runner.log_rollback",
+        "runner.task_wiped",
         "session.agent_starting",
         "session.control",
         "session.context_fallback",

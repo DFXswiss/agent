@@ -22,6 +22,14 @@ context `<origin_seq>:<item_kind>`). An `event` item stores the **draft** of a d
 without `epoch`, `author`, `lh`, `salt`, `nonce`, plus the plaintext body. It is sealed at its first push attempt
 (`sync.seal`) and the sealed event is stored in `sealed` and reused for every retry (04-crypto.md section 5.12).
 
+A draft that names a task keeps its header in the clear but its body only sealed with the task's key
+(`taskseal.wrap_draft`), and its stored sealed event is sealed with that key as well (`taskseal.wrap_event`); the
+readers get them opened (`load_batch`, `first_held`, `event_drafts`), the renumbering paths move them as stored. Each
+item of a task carries `task_tag` (`taskseal.tag`), by which the task's wipe waits until none of them is left -
+acknowledged by the hub and pruned (`prune`), so a resend after `rewind` still opens - or held (ADR-776 section 2a):
+after the wipe destroyed the task's key, neither the storage key nor a workgroup key opens what the outbox or its dead
+row versions keep of the task.
+
 `sync_state` keys: `pushed_origin_seq` (advanced only by the hub's `acked_through`, set by `adopt_hub_position`, moved
 back by `rewind` and `realign` for an `origin_seq_gap`),
 `hub_ws_last_connect`, `sync_fatal` (an `origin_seq_conflict` that is not a lost tail, `adopt_after_loss`, stops
@@ -60,6 +68,7 @@ from psycopg import AsyncConnection
 from psycopg.pq import TransactionStatus
 from psycopg.types.json import Jsonb
 
+from agent_runner import taskseal
 from agent_runner.crypto.storage import open_local, outbox_context, seal_local
 from agent_runner.sync.codes import ITEM_KINDS
 from agent_runner.sync.seal import check_draft
@@ -138,6 +147,31 @@ def check_item(item_kind: str, body: object) -> dict[str, Any]:
     return body
 
 
+def _wrapped(item_kind: str, body: dict[str, Any]) -> dict[str, Any]:
+    """An event draft with its body sealed with its task's key (`taskseal.wrap_draft`); any other item as it is."""
+    return taskseal.wrap_draft(body) if item_kind == EVENT else body
+
+
+def _tag(item_kind: str, body: Mapping[str, Any]) -> bytes | None:
+    """`task_tag` of an item: the digest of the task an event draft names (`taskseal.tag`), None otherwise."""
+    task_id = taskseal.task_of(body.get("header")) if item_kind == EVENT else None
+    return None if task_id is None else taskseal.tag(task_id)
+
+
+def _plain(item_kind: str, body: dict[str, Any]) -> dict[str, Any]:
+    """A stored body for a reader: an event draft with its plaintext body (`taskseal.unwrap_draft`); a draft whose
+    task's key is gone (wiped) keeps its sealed body."""
+    if item_kind != EVENT:
+        return body
+    opened = taskseal.unwrap_draft(body)
+    return body if opened is None else opened
+
+
+def _sealed_copy(sealed: Mapping[str, object] | None) -> Jsonb | None:
+    """The push's sealed event as stored: sealed once more with its task's key (`taskseal.wrap_event`)."""
+    return None if sealed is None else Jsonb(taskseal.wrap_event(dict(sealed)))
+
+
 def event_draft(
     *,
     id: str,
@@ -201,6 +235,7 @@ async def _insert_held(
     sealed: object = None,
     min_epoch: int = 1,
     created_at: datetime | None = None,
+    task_tag: bytes | None = None,
 ) -> None:
     cur = await conn.execute("SELECT nextval(pg_get_serial_sequence('runner.outbox_held', 'id'))")
     row = await cur.fetchone()
@@ -210,8 +245,8 @@ async def _insert_held(
     scope, scope_id, event_id = queue
     await conn.execute(
         "INSERT INTO runner.outbox_held (id, scope, scope_id, item_kind, event_id, body_ct, sealed, min_epoch,"
-        " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, COALESCE(%s, now()))",
-        (held_id, scope, scope_id, item_kind, event_id, blob, sealed, min_epoch, created_at),
+        " created_at, task_tag) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, COALESCE(%s, now()), %s)",
+        (held_id, scope, scope_id, item_kind, event_id, blob, sealed, min_epoch, created_at, task_tag),
     )
 
 
@@ -314,11 +349,12 @@ async def write(conn: AsyncConnection[Any], storage_key: bytes, items: list[tupl
         seal_local(storage_key, "outbox", outbox_context(seq, item_kind), raw)
         for seq, (item_kind, _checked, raw) in zip(numbers, items, strict=True)
     ]
+    tags = [_tag(item_kind, checked) for item_kind, checked, _raw in items]
     await conn.execute(
-        "WITH written AS (INSERT INTO runner.outbox (origin_seq, item_kind, body_ct)"
-        " SELECT * FROM unnest(%s::bigint[], %s::text[], %s::bytea[]) RETURNING 1)"
+        "WITH written AS (INSERT INTO runner.outbox (origin_seq, item_kind, body_ct, task_tag)"
+        " SELECT * FROM unnest(%s::bigint[], %s::text[], %s::bytea[], %s::bytea[]) RETURNING 1)"
         " SELECT pg_notify(%s, '') FROM (SELECT count(*) FROM written) AS done",
-        (numbers, kinds, blobs, CHANNEL),
+        (numbers, kinds, blobs, tags, CHANNEL),
     )
 
 
@@ -333,7 +369,7 @@ async def enqueue(conn: AsyncConnection[Any], storage_key: bytes, item_kind: str
     """
     if conn.autocommit and conn.info.transaction_status != TransactionStatus.INTRANS:
         raise ValueError("enqueue needs an open transaction")
-    checked = check_item(item_kind, body)
+    checked = _wrapped(item_kind, check_item(item_kind, body))
     raw = _json(checked)
     pending = getattr(conn, PENDING, None)
     if pending is not None:
@@ -348,13 +384,15 @@ async def _append(
 ) -> int:
     """Number and write one checked item, or put it into its scope's queue; the caller holds the outbox lock."""
     queue = await _queue_of(conn, item_kind, checked)
+    task_tag = _tag(item_kind, checked)
     if queue is not None:
-        await _insert_held(conn, storage_key, queue, item_kind, raw)
+        await _insert_held(conn, storage_key, queue, item_kind, raw, task_tag=task_tag)
         return 0
     seq = await _next_seq(conn)
     blob = seal_local(storage_key, "outbox", outbox_context(seq, item_kind), raw)
     await conn.execute(
-        "INSERT INTO runner.outbox (origin_seq, item_kind, body_ct) VALUES (%s, %s, %s)", (seq, item_kind, blob)
+        "INSERT INTO runner.outbox (origin_seq, item_kind, body_ct, task_tag) VALUES (%s, %s, %s, %s)",
+        (seq, item_kind, blob, task_tag),
     )
     await conn.execute("SELECT pg_notify(%s, '')", (CHANNEL,))
     return seq
@@ -365,6 +403,13 @@ def open_item(storage_key: bytes, origin_seq: int, item_kind: str, blob: bytes) 
     body = json.loads(open_local(storage_key, "outbox", outbox_context(origin_seq, item_kind), blob))
     assert isinstance(body, dict)
     return body
+
+
+def open_plain(storage_key: bytes, origin_seq: int, item_kind: str, blob: bytes) -> dict[str, Any]:
+    """`open_item` for a reader of the content: an event draft of a task with its body opened with the task's key as
+    well (`taskseal.unwrap_draft`; still sealed once that key is gone). The renumbering paths keep `open_item`: they
+    seal the stored form again as it is."""
+    return _plain(item_kind, open_item(storage_key, origin_seq, item_kind, blob))
 
 
 async def get_state(conn: AsyncConnection[Any], key: str) -> str | None:
@@ -460,15 +505,17 @@ async def load_batch(conn: AsyncConnection[Any], storage_key: bytes, after: int,
     )
     items: list[StoredItem] = []
     for seq, kind, blob, sealed in await cur.fetchall():
-        items.append(StoredItem(int(seq), str(kind), open_item(storage_key, seq, kind, bytes(blob)), sealed))
+        body = _plain(str(kind), open_item(storage_key, seq, kind, bytes(blob)))
+        items.append(StoredItem(int(seq), str(kind), body, None if sealed is None else taskseal.unwrap_event(sealed)))
     return items
 
 
 async def store_sealed(conn: AsyncConnection[Any], origin_seq: int, sealed: Mapping[str, object]) -> None:
-    """Store (or, after `reseal`, replace) the sealed event of an `event` item."""
+    """Store (or, after `reseal`, replace) the sealed event of an `event` item, sealed once more with its task's key
+    (`taskseal.wrap_event`): the workgroup's key alone opens no local copy."""
     await conn.execute(
         "UPDATE runner.outbox SET sealed = %s WHERE origin_seq = %s AND item_kind = %s",
-        (Jsonb(dict(sealed)), origin_seq, EVENT),
+        (_sealed_copy(sealed), origin_seq, EVENT),
     )
 
 
@@ -729,6 +776,7 @@ async def hold(
             sealed=None if first or sealed is None else Jsonb(sealed),
             min_epoch=min_epoch if first else 1,
             created_at=created_at,
+            task_tag=_tag(str(kind), body),
         )
         moved.append(int(seq))
     await conn.execute("DELETE FROM runner.outbox WHERE origin_seq = ANY(%s)", (moved,))
@@ -762,7 +810,7 @@ async def first_held(conn: AsyncConnection[Any], storage_key: bytes, scope: str,
     if row is None:
         return None
     held_id, kind = int(row[0]), str(row[1])
-    body = json.loads(open_local(storage_key, "outbox", held_context(held_id, kind), bytes(row[2])))
+    body = _plain(kind, json.loads(open_local(storage_key, "outbox", held_context(held_id, kind), bytes(row[2]))))
     return HeldItem(held_id=held_id, item_kind=kind, body=body, min_epoch=int(row[3]))
 
 
@@ -780,20 +828,20 @@ async def release(
     items released."""
     await _lock(conn)
     cur = await conn.execute(
-        "SELECT id, item_kind, body_ct, sealed, created_at FROM runner.outbox_held WHERE scope = %s AND scope_id = %s"
-        " ORDER BY id",
+        "SELECT id, item_kind, body_ct, sealed, created_at, task_tag FROM runner.outbox_held"
+        " WHERE scope = %s AND scope_id = %s ORDER BY id",
         (scope, scope_id),
     )
     rows = await cur.fetchall()
     seq = await _next_seq(conn)
-    for offset, (held_id, kind, blob, stored, created_at) in enumerate(rows):
+    for offset, (held_id, kind, blob, stored, created_at, task_tag) in enumerate(rows):
         raw = open_local(storage_key, "outbox", held_context(int(held_id), kind), bytes(blob))
         new_blob = seal_local(storage_key, "outbox", outbox_context(seq + offset, kind), raw)
-        chosen = Jsonb(dict(sealed)) if int(held_id) == first else (None if stored is None else Jsonb(stored))
+        chosen = _sealed_copy(sealed) if int(held_id) == first else (None if stored is None else Jsonb(stored))
         await conn.execute(
-            "INSERT INTO runner.outbox (origin_seq, item_kind, body_ct, sealed, created_at)"
-            " VALUES (%s, %s, %s, %s, %s)",
-            (seq + offset, kind, new_blob, chosen, created_at),
+            "INSERT INTO runner.outbox (origin_seq, item_kind, body_ct, sealed, created_at, task_tag)"
+            " VALUES (%s, %s, %s, %s, %s, %s)",
+            (seq + offset, kind, new_blob, chosen, created_at, task_tag),
         )
     await conn.execute("DELETE FROM runner.outbox_held WHERE id = ANY(%s)", ([int(row[0]) for row in rows],))
     await conn.execute("SELECT pg_notify(%s, '')", (CHANNEL,))
@@ -853,4 +901,6 @@ async def event_drafts(
         while rows := await cur.fetchmany(batch):
             for part, number, blob in rows:
                 context = held_context(int(number), EVENT) if part == 0 else outbox_context(int(number), EVENT)
-                yield json.loads(open_local(storage_key, "outbox", context, bytes(blob)))
+                draft = taskseal.unwrap_draft(json.loads(open_local(storage_key, "outbox", context, bytes(blob))))
+                if draft is not None:  # a draft of a wiped task opens no more
+                    yield draft

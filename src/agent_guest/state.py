@@ -108,6 +108,16 @@ class State:
         with self._lock:
             self._sessions[session.id] = session
 
+    def forget_session(self, session_id: str, db: sqlite3.Connection) -> None:
+        """Delete the row inside the caller's transaction (ADR-776: the purge of a closed task's session); the cache
+        follows after the commit."""
+        db.execute("DELETE FROM session WHERE id = ?", (session_id,))
+        self.journal.after_commit(lambda: self._uncache(session_id))
+
+    def _uncache(self, session_id: str) -> None:
+        with self._lock:
+            self._sessions.pop(session_id, None)
+
     def resolve(self, token_hash: str) -> Session | None:
         wanted = token_hash.encode("ascii", "replace")
         found: Session | None = None

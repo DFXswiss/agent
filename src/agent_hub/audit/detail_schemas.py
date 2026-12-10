@@ -2148,6 +2148,18 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["count", "added", "removed"],
     },
+    "runner.task_wiped": {
+        "properties": {
+            "rows": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "entries": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "bytes": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "guest": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "guest_left": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "attempts": [{"type": "integer", "minimum": 1, "maximum": 1000000}],
+            "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+        },
+        "required": ["rows", "entries", "bytes", "guest", "guest_left", "attempts", "reason"],
+    },
     "session.agent_starting": {
         "properties": {
             "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],

@@ -16,6 +16,11 @@ opens a stored event with the scope key of its epoch from the store (and checks 
   for an existing, not deleted entry of the same level and task. Newest entry first, within the answer budget.
 - `device_label`: the label of the latest `device.profile` of a device ("latest" compares the signed `ts`, then the
   event ID, never the arrival order, ADR-039).
+- A task this device wiped (ADR-776) has no kept events of its own any more: `messages` and `entries` merge the events
+  `queries.refetch` asked the hub for again (`fetched`, verified, only in memory) with the kept ones, in scope order.
+  The wipe deletes the task's `runner.prompt_withdrawal` rows and keeps a SHA-256 of each withdrawn event ID instead
+  (`withdrawn_tag`, `runner.read_refetch_withdrawn`): `messages` leaves out a fetched prompt named there or in
+  `runner.prompt_withdrawal` (`not_withdrawn`), as it leaves out a kept one.
 
 The answer to the guest is one JSON body of at most 1 MiB (`POST /v1/pending/{id}/answer`), so list results stop at
 `BUDGET` bytes of JSON text (the body as the guest link encodes it, non-ASCII escaped); a single chat item that is
@@ -24,6 +29,7 @@ larger on its own is cut to fit.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Mapping, Sequence
@@ -34,6 +40,7 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from agent_runner import taskseal
 from agent_runner.crypto.encoding import b64u_decode, parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.event import open_event
@@ -46,6 +53,7 @@ MESSAGE_KINDS = (PROMPT, OUTPUT)
 BOARD_KINDS = (ENTRY, EDIT, DELETE)
 KINDS = frozenset({*MESSAGE_KINDS, *BOARD_KINDS, DEVICE_PROFILE})
 ORG_LEVEL, WG_LEVEL, TASK_LEVEL = "org", "workgroup", "task"
+WITHDRAWN_PREFIX = b"agent-runner/read-refetch-withdrawn\x00"
 BUDGET = 768 * 1024
 """JSON bytes of the listed items of one answer (the guest takes answer bodies up to 1 MiB)."""
 MAX_ENTRIES = 1000
@@ -125,20 +133,25 @@ async def keep(
             header["ts"],
             received_at if _TIME_RE.fullmatch(received_at) else header["ts"],
             author_sig,
-            Jsonb(dict(sealed)),
+            # a task's chat is kept sealed with the task's key as well (`taskseal`, ADR-776 section 2a)
+            Jsonb(taskseal.wrap_event(dict(sealed))),
         ),
     )
     return cur.rowcount == 1
 
 
 async def open_body(conn: AsyncConnection[Any], storage_key: bytes, row: Stored) -> Mapping[str, Any] | None:
-    """The decrypted body of a kept event; None when the device holds no key for its epoch or it does not open."""
+    """The decrypted body of a kept event; None when the device holds no key for its epoch, the key of its task is gone
+    (`taskseal.unwrap_event`) or it does not open."""
+    sealed = taskseal.unwrap_event(row.sealed)
+    if sealed is None:
+        return None
     try:
-        header = row.sealed["header"]
+        header = sealed["header"]
         key = await load_scope_key(conn, storage_key, str(header["scope"]), str(header["scope_id"]), header["epoch"])
         if key is None:
             return None
-        body = parse_json(open_event(key, row.sealed, b64u_decode(row.author_sig)))
+        body = parse_json(open_event(key, sealed, b64u_decode(row.author_sig)))
     except (CryptoError, KeyError, TypeError, ValueError):
         return None
     return body if isinstance(body, dict) else None
@@ -153,6 +166,35 @@ async def _rows(conn: AsyncConnection[Any], where: str, params: Sequence[object]
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(f"SELECT {_COLUMNS} FROM runner.read_event WHERE {where}", params)
         return [Stored(**row) for row in await cur.fetchall()]
+
+
+def withdrawn_tag(event_id: str) -> bytes:
+    """The digest the wipe keeps of a withdrawn prompt's event ID (`runner.read_refetch_withdrawn`, ADR-776)."""
+    return hashlib.sha256(WITHDRAWN_PREFIX + event_id.encode("ascii")).digest()
+
+
+async def not_withdrawn(conn: AsyncConnection[Any], fetched: Sequence[Stored]) -> list[Stored]:
+    """`fetched` without the prompts this device withdrew: named in `runner.prompt_withdrawal` (withdrawn after the
+    wipe) or by their digest in `runner.read_refetch_withdrawn` (withdrawn before it, module docstring)."""
+    if not fetched:
+        return []
+    cursor = await conn.execute(
+        "SELECT event_id::text FROM runner.prompt_withdrawal WHERE event_id = ANY(%s::uuid[])",
+        ([row.event_id for row in fetched],),
+    )
+    named = {str(row[0]) for row in await cursor.fetchall()}
+    cursor = await conn.execute(
+        "SELECT event_tag FROM runner.read_refetch_withdrawn WHERE event_tag = ANY(%s::bytea[])",
+        ([withdrawn_tag(row.event_id) for row in fetched],),
+    )
+    tagged = {bytes(row[0]) for row in await cursor.fetchall()}
+    return [row for row in fetched if row.event_id not in named and withdrawn_tag(row.event_id) not in tagged]
+
+
+def merged(kept: Sequence[Stored], fetched: Sequence[Stored]) -> list[Stored]:
+    """`kept` and `fetched` in scope order, an event both hold once."""
+    known = {row.event_id for row in kept}
+    return sorted([*kept, *(row for row in fetched if row.event_id not in known)], key=lambda row: row.scope_seq)
 
 
 def cut(text: str, room: int) -> str:
@@ -176,14 +218,19 @@ async def messages(
     after: int,
     limit: int,
     budget: int = BUDGET,
+    fetched: Sequence[Stored] = (),
 ) -> tuple[list[dict[str, Any]], int | None]:
-    """`(items, next_after)` of the chat of a task (module docstring); `next_after` None when nothing follows."""
-    rows = await _rows(
-        conn,
-        "scope_id = %s AND task_id = %s AND kind = ANY(%s) AND scope_seq > %s AND NOT EXISTS (SELECT 1 FROM"
-        " runner.prompt_withdrawal w WHERE w.event_id = runner.read_event.event_id) ORDER BY scope_seq LIMIT %s",
-        (wg_id, task_id, list(MESSAGE_KINDS), after, limit + 1),
-    )
+    """`(items, next_after)` of the chat of a task (module docstring); `next_after` None when nothing follows.
+    `fetched`: the task's events the hub sent again for a read of a wiped task (`queries.refetch`), merged in order."""
+    rows = merged(
+        await _rows(
+            conn,
+            "scope_id = %s AND task_id = %s AND kind = ANY(%s) AND scope_seq > %s AND NOT EXISTS (SELECT 1 FROM"
+            " runner.prompt_withdrawal w WHERE w.event_id = runner.read_event.event_id) ORDER BY scope_seq LIMIT %s",
+            (wg_id, task_id, list(MESSAGE_KINDS), after, limit + 1),
+        ),
+        await not_withdrawn(conn, [row for row in fetched if row.kind in MESSAGE_KINDS and row.scope_seq > after]),
+    )[: limit + 1]
     items: list[dict[str, Any]] = []
     used = 0
     last: int | None = None
@@ -235,17 +282,18 @@ def _replay(rows: Sequence[Stored]) -> list[_Entry]:
     return sorted((e for e in entries.values() if not e.deleted), key=lambda e: e.created_seq, reverse=True)
 
 
-async def _first_with_id(conn: AsyncConnection[Any], entry: _Entry) -> bool:
-    """The entry's creating event is the first kept `whiteboard.entry` with its ID on any level (hub receive time,
-    then event ID): entry IDs are unique across levels at the hub, a later entry with a used ID is never projected."""
+async def _first_with_id(conn: AsyncConnection[Any], entry: _Entry, fetched: Sequence[Stored] = ()) -> bool:
+    """The entry's creating event is the first kept (or `fetched`) `whiteboard.entry` with its ID on any level (hub
+    receive time, then event ID): entry IDs are unique across levels at the hub, a later entry with a used ID is never
+    projected."""
     cur = await conn.execute(
-        "SELECT event_id::text FROM runner.read_event WHERE kind = %s AND ref = %s"
+        "SELECT received_at, event_id::text FROM runner.read_event WHERE kind = %s AND ref = %s"
         " ORDER BY received_at, event_id LIMIT 1",
         (ENTRY, entry.entry_id),
     )
-    row = await cur.fetchone()
-    assert row is not None
-    return bool(row[0] == entry.created_id)
+    found = [(str(at), str(event)) for at, event in await cur.fetchall()]
+    found += [(row.received_at, row.event_id) for row in fetched if row.kind == ENTRY and row.ref == entry.entry_id]
+    return min(found)[1] == entry.created_id
 
 
 async def entries(
@@ -256,8 +304,10 @@ async def entries(
     scope_id: str,
     task_id: str | None = None,
     budget: int = BUDGET,
+    fetched: Sequence[Stored] = (),
 ) -> list[dict[str, Any]]:
-    """The live entries of one whiteboard level, newest first (module docstring)."""
+    """The live entries of one whiteboard level, newest first (module docstring). `fetched`: the task's whiteboard
+    events the hub sent again for a read of a wiped task (`queries.refetch`, level `task` only), replayed in order."""
     where = "scope_id = %s AND kind = ANY(%s)"
     params: list[object] = [scope_id, list(BOARD_KINDS)]
     if level == ORG_LEVEL:
@@ -269,9 +319,10 @@ async def entries(
         params.append(task_id)
     found: list[dict[str, Any]] = []
     used = 0
-    for entry in _replay(await _rows(conn, where + " ORDER BY scope_seq", params)):
+    fetched = [row for row in fetched if row.kind in BOARD_KINDS and row.ref is not None]
+    for entry in _replay(merged(await _rows(conn, where + " ORDER BY scope_seq", params), fetched)):
         text = _text(await open_body(conn, storage_key, entry.latest))
-        if text is None or not await _first_with_id(conn, entry):
+        if text is None or not await _first_with_id(conn, entry, fetched):
             continue
         text = text[:MAX_ENTRY_TEXT]
         item = {

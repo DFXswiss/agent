@@ -296,8 +296,8 @@ def test_sweep_removes_only_old_scratch_directories(tmp_path: Path) -> None:
             tmp_dir = tmp_path / "tmp"
 
     assert snapshot.sweep(Context) == 0
-    old = snapshot.fresh(Context, "old")
-    young = snapshot.fresh(Context, "young")
+    old = snapshot.fresh(Context, "old", None)
+    young = snapshot.fresh(Context, "young", None)
     (tmp_path / "tmp" / "other").mkdir()
     os.utime(old, (0, 0))
     assert snapshot.sweep(Context, now=lambda: snapshot.SCRATCH_MAX_AGE_S + 10) == 1
@@ -310,7 +310,7 @@ def test_sweep_tolerates_a_directory_removed_meanwhile(tmp_path: Path, monkeypat
         class config:
             tmp_dir = tmp_path / "tmp"
 
-    snapshot.fresh(Context, "racing")
+    snapshot.fresh(Context, "racing", None)
 
     def gone(self: Path) -> os.stat_result:
         raise FileNotFoundError(str(self))

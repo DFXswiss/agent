@@ -53,6 +53,8 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, BinaryIO
 
+from agent_runner import sealfile
+
 PIECE_BYTES = 1024 * 1024
 """Size of one write of a `FileSink` and of one read of `read_chunks`."""
 IDLE_S = 30.0
@@ -199,7 +201,7 @@ async def run[T](work: Callable[..., T], *args: Any, **keywords: Any) -> T:
 
 
 def _open_write(path: Path) -> BinaryIO:
-    return path.open("wb")
+    return sealfile.open_write(path)  # sealed below a task's scratch directory (`sealfile`, ADR-776 section 2b)
 
 
 class FileSink:
@@ -242,7 +244,7 @@ class FileSink:
 
 
 def _open_read(path: Path) -> BinaryIO:
-    return path.open("rb")
+    return sealfile.open_read(path)
 
 
 async def read_chunks(path: Path, size: int = PIECE_BYTES) -> AsyncGenerator[bytes]:
@@ -255,11 +257,30 @@ async def read_chunks(path: Path, size: int = PIECE_BYTES) -> AsyncGenerator[byt
         await run(source.close)
 
 
+def make_scratch(parent: Path, task_id: str | None, prefix: str | None = None) -> Path:
+    """A new private directory below `parent` whose files are sealed with the task's key (`sealfile.bind`; None: a
+    scratch of no task, plain files). File work: call it in the pool."""
+    seal = None if task_id is None else sealfile.task_seal(task_id)
+    path = Path(tempfile.mkdtemp(dir=parent, prefix=prefix))
+    if seal is not None:
+        sealfile.bind(path, seal)
+    return path
+
+
+def remove_scratch(path: Path) -> None:
+    """Remove a directory of `make_scratch` with its content and forget its seal. File work: in the pool."""
+    try:
+        shutil.rmtree(path, ignore_errors=True)
+    finally:
+        sealfile.unbind(path)
+
+
 @contextlib.asynccontextmanager
-async def scratch_dir(parent: Path) -> AsyncIterator[Path]:
-    """A new private directory below `parent`, removed with its content afterwards (both in the pool)."""
-    path = Path(await run(tempfile.mkdtemp, dir=parent))
+async def scratch_dir(parent: Path, task_id: str | None) -> AsyncIterator[Path]:
+    """A new private directory below `parent`, removed with its content afterwards (both in the pool); the files
+    below it are sealed with the key of the task `task_id` (`make_scratch`, ADR-776 section 2b)."""
+    path = await run(make_scratch, parent, task_id)
     try:
         yield path
     finally:
-        await run(shutil.rmtree, path, ignore_errors=True)
+        await run(remove_scratch, path)
