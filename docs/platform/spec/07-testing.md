@@ -201,6 +201,37 @@ read of foreign data, no egress, attempt journaled.
 | CON-04 | Contracts version computed by `scripts/contracts_version.py` equal in both checkouts (pre-check of every E2E run) |
 | MIG-01..MIG-nn | One per migration file (hub and runner): applies on the previous schema with fixtures; checksum mismatch refused; `unchanged` on re-run |
 
+### 2.6 Work management tests **(planned, [ADR-906](../adr/906-work-management.md); written by WM-01 … WM-26)**
+
+Specified, not built. Each package of
+[work-management-work-packages.md](../work-management-work-packages.md) owes the tests named in its section there;
+this table is the catalog they fill. The rules of §1, §3 and §4 apply unchanged: a real PostgreSQL, no fake store,
+every line and branch of the new code, both states of the feature switch.
+
+| ID | Level | Content | Package |
+|---|---|---|---|
+| WM-HUB-switch | hub | `features.json` forms and environments; every work-management route `404` and every new field refused while off; the environment rule equal to the runner's over `contracts/vectors/environment.json` | WM-01 |
+| WM-HUB-workflow | hub | transitions and each condition enforced under the task's row lock; `status` code and `status_id` writers; the hub's own status changes; the trigger against statements of the previous release; archive with `move_to`; the change job across a restart; bounds | WM-02 |
+| WM-HUB-types-keys | hub | levels in every combination; key numbers under concurrent creations, after a move, after adoption; former keys resolve | WM-03 |
+| WM-HUB-rank-board | hub | rank midpoints and the spread (`contracts/vectors/rank.json`), concurrent moves; the computed default board; the board view by column, lane and sprint; readable workgroups only | WM-05 |
+| WM-HUB-sprint | hub | one active sprint under concurrent starts; complete into the backlog and into a sprint; a closed sprint is immutable | WM-07 |
+| WM-HUB-timeline | hub | the date check, spans from children, late links, window bounds | WM-09 |
+| WM-CON-query | contract | `contracts/vectors/query.json` reproduced by the Python and the TypeScript parser, resolver, splitter and completion; `grammar.ebnf` and `fields.json` agree with both | WM-10, WM-11 |
+| WM-HUB-search | hub | every field, operator and function against real rows; bounds, the statement timeout, an injection attempt in every value position | WM-10 |
+| WM-HUB-reports | hub | rebuild of the projections equals the incremental state, also over audit rows from before the package; each report against a hand-computed history in two time zones | WM-12 |
+| WM-HUB-automation | hub | every trigger, condition and action; loop depth, the same-rule guard, both throttles, the hub's disabling after 20 failures; an offer and its answers; the job across a restart | WM-14 |
+| WM-HUB-watch-time | hub | who is notified and who is not, coalescing, preferences; mentions; work logs voided and replaced; each `adjust`; sums on a parent | WM-16 |
+| WM-HUB-bulk | hub | a result per task, one task refused, 100 tasks, a hub failure fails the call | WM-23 |
+| WM-HUB-nodelete | hub | no statement of `agent_hub.work` deletes a row of a table of 02-data-model.md §2.4.6; every updated table has its history trigger | each hub package |
+| WM-MIG | hub | each migration applies on the previous schema with existing tasks, topics and views; existing rows keep `status` and get the defaults, ranks and key numbers; the hub of the previous release runs on the new schema | WM-02 … WM-23 |
+| WM-TOOL | agent tool | every command of `agent-parity.md` "Work management" against the hub double and the real hub, including the MCP `run`; keys accepted wherever a task is named | each hub package |
+| WM-WEB-unit | web unit | every component and state of `ui/work/`, `core/work/`, `core/query/`, `core/shortcuts/` and the screens | each web package |
+| WM-E2E-calm | e2e, volume | every route of 06-web.md §5.7 at 1470 × 923 and 390 × 844 with the large data set passes C2, C3, C7, C8, C9 and C12 without an entry in `web/e2e/volume/calm-allow.ts` | each web package |
+| WM-E2E-a11y | e2e | axe on every new route in the light and the dark theme; the keyboard drag; shortcuts inactive in text inputs | WM-04, WM-06, WM-20, WM-23 |
+| WM-E2E-01 … WM-E2E-08 | e2e, desktop and phone | the acceptance flows of rule E-73: (01) create an epic with stories and sub-tasks; (02) plan a sprint from the backlog; (03) start it; (04) move cards on the board through a custom workflow; (05) see the burndown; (06) find tasks with a query; (07) see the epics on the timeline; (08) set up an automation rule and see it run | WM-26 |
+| WM-E2E-09 | e2e | tasks, a saved view and an import file from before the feature behave unchanged with the switch on and with it off | WM-26 |
+| WM-E2E-screens | e2e | screenshots of every new screen and dialog in both themes at both sizes, attached to the package's pull request as an artefact (design acceptance) | each web package |
+
 ## 3. Coverage gates
 
 **Amendment (INF-06, ADR-061):** one repository and **one** platform gate: `.coveragerc-platform` measures

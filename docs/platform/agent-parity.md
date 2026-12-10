@@ -537,3 +537,36 @@ persons. `tests/platform/test_without_person.py` keeps the table complete and ev
 | next:mac_unsupported | `device assign` (a DFX execution device needs no Mac; fixing the Mac itself – macOS update, free space – is the Mac's, not the platform's) | outside |
 | next:admin_cancelled | `device assign` (a DFX execution device; the administrator dialog of an own Mac belongs to macOS, ADR-074) | outside |
 | next:mode_needs_instruction | `task mode on --task --mode` (the agent of an account outside a platform session, also of an account of an agent alone; a session switches a mode on with the operation task.mode and a quote of the instruction it was given, ADR-098 §3) | built |
+
+## Work management (planned)
+
+Specified, not built ([ADR-906](adr/906-work-management.md), rule [E-73](KONZEPT.md#e-73)): the plan of the commands
+that give the agent tool every function of the work management. The tables "Actions" and "Routes" above are checked
+against the built web client, hub and tool (`tests/platform/test_agent_parity.py`), so a row enters them with the
+package that builds its route and command ([work-management-work-packages.md](work-management-work-packages.md), rule
+7); this table is not read by that test. Every command takes `--json`, accepts a key (`KEY-123`) or `#<number>`
+wherever it names a task, reaches the MCP `run`, and ends with the sentence that work management is switched off
+where the hub says so (`features.work_management`).
+
+| What a person does in the web client | Command of `agent-platform` | Package |
+|---|---|---|
+| see, create, edit, archive a workflow; assign it to a project with a status mapping | `workflow list\|show\|create\|edit\|archive\|unarchive --org`, `topic workflow set --org --topic --workflow [--map OLD=NEW]` | WM-02 |
+| move a task to a status; see the transitions it may take and what blocks them | `task transition --task --to <status> [--resolution]`, `task transitions --task`; `task edit --status` keeps moving to the default status of the category | WM-02 |
+| own issue types; the types a project offers | `type list\|create\|edit\|archive --org`, `topic types --org --topic [--set …]` | WM-03 |
+| set type, parent and epic colour; see the children and their progress | `task capture\|edit --type --parent --color`, `task children --task` | WM-03 |
+| set a project's key; adopt an existing key list | `topic key set --org --topic --key`, `topic key adopt --org --topic --field <name> [--apply]` | WM-03 |
+| choose the theme | `settings set --theme system\|light\|dark` | WM-04 |
+| order tasks | `task rank --task … --before\|--after <task>` | WM-05 |
+| configure a board; see it | `board list\|show\|create\|edit\|archive --org --topic`, `board view --board [--sprint] [--lane]` | WM-05 |
+| create, edit, start, complete, archive a sprint; plan tasks into it; see the backlog; estimate | `sprint list\|show\|create\|edit\|start\|complete\|archive --board`, `sprint add\|remove --sprint --task …`, `backlog show --board`, `task edit --points --sprint` | WM-07 |
+| set start and due date; see the timeline | `task edit --start --due`, `timeline show --org --topic [--from --to] [--epic]` | WM-09 |
+| search with a query; save, share, delete a filter | `task search --org --query "<text>" [--limit] [--count] [--group-by]`, `task filter save\|list\|show\|rename\|share\|delete` | WM-10 |
+| see the reports | `report burndown\|burnup --sprint`, `report velocity --board`, `report flow\|created-resolved --org --topic [--from --to]`, `sprint health --sprint` | WM-12 |
+| set up, switch, archive a rule; see its runs; answer an offer to start an agent | `automation list\|show\|create\|edit\|enable\|disable\|archive --org [--topic] [--file]`, `automation runs --rule \| --task`, `task offer answer --task --offer --start\|--dismiss` | WM-14 |
+| watch a task; see and add watchers; notification preferences | `task watch\|unwatch --task`, `task watchers --task [--add USER]`, `notifications settings [--set KIND=on\|off]` | WM-16 |
+| mention a person | `task prompt` and `whiteboard` texts with `--mention USER` (the tool writes the mention and names the person to the hub) | WM-16 |
+| log work, void a log, set estimates | `task log-work --task --time 2h30m [--started] [--note] [--remaining]`, `task worklogs --task [--void ID]`, `task edit --estimate --remaining` | WM-16 |
+| edit many tasks at once | `task bulk --task … [--status] [--assignee] [--sprint] [--urgency] [--parent] [--points] [--watch]` | WM-23 |
+| keyboard shortcuts, the command palette, drag and drop | n/a: ways of operating the web client; every action they reach has its command above | – |
+| dashboards and gadgets | `dashboard list\|show\|create\|edit\|share\|delete --org` (a gadget's figures are the commands `task search --count`, `report …`, `sprint health`) | WM-24 |
+| table columns, grouping, history and import with the new fields | `task list\|overview\|show` print them, `--group-by type\|sprint\|epic`, `task history`, `task import` with the columns `type`, `parent`, `sprint`, `points`, `start`, `due`, `estimate` | WM-25 |

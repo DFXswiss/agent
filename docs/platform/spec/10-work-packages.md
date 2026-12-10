@@ -433,3 +433,18 @@ R-P.11 → branch/PR check in ACC-M3 and ACC-FINAL.
 | Contract defects found late | ADR-027 §3 amendment rule with gates in both repositories |
 | Shared devices overloaded by four parallel packages with VMs | VM prefixes, memory-budget check of the orchestrator, cleanup duty, golden cache |
 | Manual PRF device matrix (WP-M3-06) needs humans | DOC-01 prepares the checklist and runs all automatable variants; open rows are reported as residual risk |
+
+## 9. Work management packages **(planned, [ADR-906](../adr/906-work-management.md), rule [E-73](../KONZEPT.md#e-73))**
+
+The packages WM-01 … WM-26 are not part of the milestone plan above; they follow the conventions of the repository
+as they are today (`CONTRIBUTING.md`: one pull request per package into `develop`, draft first, two reviews). Their
+scope, dependencies, database changes, tests, design acceptance and parallel groups are in
+[work-management-work-packages.md](../work-management-work-packages.md); the tests in `07-testing.md` §2.6.
+
+| Package | Specification it builds |
+|---|---|
+| WM-01 | 03-api.md §4.18 "The switch" |
+| WM-02, WM-03, WM-05, WM-07, WM-09, WM-10, WM-12, WM-14, WM-16 | 02-data-model.md §2.4.6, 03-api.md §4.18, 04-crypto.md §4.3 and §7 (the rows marked planned), the commands of `agent-parity.md` "Work management" |
+| WM-04, WM-06 | 06-web.md §12.3a (theme, tokens, icons), §5.7 "Shared parts" |
+| WM-08, WM-11, WM-13, WM-15, WM-17 … WM-25 | 06-web.md §5.7 and the planned notes of §2.4, §5.1a, §5.2b and §12.1 |
+| WM-26 | 07-testing.md §2.6 WM-E2E-01 … WM-E2E-09; the marks "planned" of all sections above become the built state |

@@ -1,7 +1,10 @@
 # ADR-107: Captured tasks – a task is captured like a ticket, assigned and prioritised, and an agent starts only when someone starts it
 
 Status: Accepted (2026-11-26); decision 1 amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)
-(2026-12-05, [E-72](../KONZEPT.md#e-72)): a session counts as its task owner
+(2026-12-05, [E-72](../KONZEPT.md#e-72)): a session counts as its task owner; extended by
+[ADR-906](906-work-management.md) (2026-12-10, planned, not built): the three status codes stay and become the category
+of a status of a workflow, `PUT /v1/tasks/{task}/fields` keeps its meaning and gains fields (ADR-906 §1 items 1, 9
+and 10)
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [A22](../KONZEPT.md#a-22), [E-04](../KONZEPT.md#e-04), [E-21](../KONZEPT.md#e-21), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26)
 - Deviates from DESIGN.md: no

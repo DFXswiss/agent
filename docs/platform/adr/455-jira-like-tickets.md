@@ -1,6 +1,10 @@
 # ADR-455: Jira-like tickets – history per task, custom fields per topic, labels, links, a table view, saved views and a bulk import
 
-Status: Accepted (2026-12-02)
+Status: Accepted (2026-12-02); extended by [ADR-906](906-work-management.md) (2026-12-10, planned, not built): keys
+per topic with a hub counter beside the unique text field of §2, which a topic can adopt once (ADR-906 §2 item 8); the
+`blocks` link of §4 becomes the dependency of the timeline; the board of §5 keeps its mode `board` and gets the label
+"Situations"; saved filters with a query stand beside the saved views of §6, whose kind `view.profile` is unchanged;
+`task import` of §7 gains columns
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [A22](../KONZEPT.md#a-22), [E-04](../KONZEPT.md#e-04), [E-26](../KONZEPT.md#e-26), [E-21](../KONZEPT.md#e-21), [E-25](../KONZEPT.md#e-25), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
