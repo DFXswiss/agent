@@ -545,10 +545,16 @@ export function AuditView({
   useEffect(() => {
     if (ready) pullOnce(app.tasks, org, org, { kinds: [DEVICE_PROFILE] }).catch(() => 0);
   }, [app, org, ready]);
-  // the names of the user's own agents for the "by agent" marker (11-agent-access.md section 7)
+  // the names of the user's own agents for the "by agent" marker (11-agent-access.md section 7): read on every open of
+  // the view, never only once per sign-in (owner rule 2026-12-10)
   useEffect(() => {
-    if (app.store.getState().agents.status === 'idle') void loadAgents(app.tasks);
+    void loadAgents(app.tasks);
   }, [app]);
+  // the support people of the organization (`GET /v1/orgs/{org}/support`): read again on every open of the view and
+  // change of the organization, so a renamed or removed person is not named by an earlier read
+  useEffect(() => {
+    void loadOrgSupport(app.tasks, org);
+  }, [app, org]);
   useEffect(() => {
     void loadAudit(app.tasks, org, parseFilters(new URLSearchParams(query)));
   }, [app, org, query]);
@@ -602,8 +608,7 @@ export function AuditView({
     );
     if (people.length === 0) return;
     void ensureMarks(app.store, people);
-    if (app.store.getState().support.orgs[org] === undefined) void loadOrgSupport(app.tasks, org);
-  }, [app, org, rows, platform]);
+  }, [app, rows, platform]);
   const loading = view.status === 'loading';
   const paging: ListPaging = {
     hasMore: view.next !== null,

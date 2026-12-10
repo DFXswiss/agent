@@ -120,7 +120,7 @@ apt-get update -q
 apt-get install -y -q --no-install-recommends \
   build-essential git curl wget ca-certificates gnupg unzip zip xz-utils jq less vim-tiny nano file \
   python3 python3-venv python3-pip python3-dev pipx \
-  docker.io docker-compose-v2 \
+  docker.io docker-compose-v2 docker-buildx \
   sqlite3 ripgrep fd-find tmux htop procps iproute2 iputils-ping dnsutils netcat-openbsd rsync openssh-client \
   pkg-config libssl-dev \
   xvfb x11vnc \

@@ -3,7 +3,7 @@
 | Route | Right |
 |---|---|
 | `GET /v1/me/subscriptions` | `user`: own subscriptions with reading and state (`store.rows_for`), `shared` (ADR-703) |
-| `GET /v1/me/subscriptions/usage` | `user`: who used how much of the own subscriptions (`usage.answer`, ADR-103) |
+| `GET /v1/me/subscriptions/usage` | `user`: who used how much (`usage.answer`, ADR-103, ADR-896) |
 | `GET /v1/me/subscriptions/summary` | `user`: the figures of "My subscriptions" (`summary`, ADR-091 §3e) |
 | `GET /v1/me/subscriptions/usage/hours` | `user`: the tokens per hour (`hours.answer`, SUB-HOURS) |
 | `GET /v1/subscriptions/{id}` | `user`: an own subscription record |
@@ -162,7 +162,12 @@ async def get_subscriptions_usage(
     user, now = user_id(principal), context.clock()
     name, fixed = usage.checked(period, since, until, now)
     narrow = usage.narrowed(session, task)
-    return await _in_transaction(context, lambda c: usage.answer(c, user, name, fixed, now, narrow=narrow))
+
+    def work(connection: Any) -> dict[str, Any]:
+        platform = platform_state(connection, context.config.platform_root_key)
+        return usage.answer(connection, user, name, fixed, now, narrow=narrow, platform=platform)
+
+    return await _in_transaction(context, work)
 
 
 @router.get(
@@ -178,7 +183,12 @@ async def get_subscriptions_usage_hours(
 ) -> dict[str, Any]:
     user = user_id(principal)
     query = hours.checked(since, until, minute, context.clock())
-    return await _in_transaction(context, lambda c: hours.answer(c, user, query))
+
+    def work(connection: Any) -> dict[str, Any]:
+        platform = platform_state(connection, context.config.platform_root_key)
+        return hours.answer(connection, user, query, platform)
+
+    return await _in_transaction(context, work)
 
 
 @router.get("/v1/me/subscriptions/summary", auth="browser", right="user", read_resource="me.subscriptions.summary")
@@ -194,10 +204,11 @@ async def get_subscriptions_summary(
     step: str | None = None,
     ahead: str | None = None,
 ) -> dict[str, Any]:
+    # `skip` and `unloaded` of older clients stay declared - the pipeline refuses an undeclared parameter, and such a
+    # client must keep its page - but are never read (owner rule 2026-12-10: no client verdict changes a figure)
+    del skip, unloaded
     user, now = user_id(principal), context.clock()
     params = {
-        "skip": skip,
-        "unloaded": unloaded,
         "names": names,
         "since": since,
         "until": until,

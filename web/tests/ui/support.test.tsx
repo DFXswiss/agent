@@ -440,8 +440,10 @@ describe('members see support', () => {
       next_before: null,
     }));
     mount(t, [{ path: '/o/:org/audit', element: <AuditScreen /> }], `/o/${t.org}/audit`);
-    await waitFor(() => expect(screen.getByTestId('audit.row.actor')).toHaveTextContent(/^Support #/));
-    expect(t.client.of(`GET /v1/orgs/${t.org}/support`)).toHaveLength(0);
+    await waitFor(() => expect(screen.getByTestId('audit.row.actor')).toHaveTextContent(/^Support /));
+    // the support people loaded before are read again on the view's open (owner rule 2026-12-10): a renamed or removed
+    // person is never named by an earlier read
+    expect(t.client.of(`GET /v1/orgs/${t.org}/support`)).toHaveLength(1);
   });
 
   it('names no support persons without a platform log in the settings', async () => {

@@ -3,9 +3,10 @@
 // line. With a preview (`ChartPreview`, ADR-091 section 3d) the points lie on one time axis: the measured part solid up
 // to the line "now", the foreseen part dashed as steps on the preview's background, a dot where a line reaches the top;
 // the label is each line's value at now (`nowValues`; none where it has no figure now), named as now, and the caption
-// of the preview. A bar chart (`ChartProps.bars`) draws a rectangle per bar instead of a line.
+// of the preview. A bar chart (`ChartProps.bars`) draws a rectangle per bar instead of a line, several series stacked
+// (`stacked`).
 import { type ChartData, lastValue } from '../../core/monitoring/series';
-import { sparkBars } from './bars';
+import { sparkBars, stacked } from './bars';
 import { nowValues, topPoints } from './preview';
 import { colorOf, type ChartPreview, type ChartProps, NOW_STROKE, PREVIEW_FILL } from './types';
 
@@ -99,14 +100,17 @@ export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
     .join(' · ');
   const label = props.preview === undefined ? values : `${values} (${props.preview.now}) · ${props.preview.caption}`;
   if (props.bars !== undefined) {
-    // a bar chart (`bars.ts`): the bars of every series as one path in its colour
+    // a bar chart (`bars.ts`): the stacked bars of every series as one path in its colour, each over the ones before,
+    // on the scale of the highest stack
+    const tops = stacked(series.map((item) => item.values));
+    const top = props.yMax ?? sparkMax(tops);
     return (
       <div className="flex items-center gap-2" data-testid="monitoring.chart.sparkline">
         <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} width={WIDTH} height={HEIGHT} role="img" aria-label={label}>
           {series.map((item, index) => (
             <path
               key={item.metric}
-              d={sparkBars(item.values, max, WIDTH, HEIGHT)}
+              d={sparkBars(tops[index]!, top, WIDTH, HEIGHT)}
               fill={colorOf(index)}
               data-part="bars"
             />

@@ -3,11 +3,10 @@
 // the overview of the user's subscriptions (the own one included; until ADR-642 this section repeated the card "My
 // subscriptions" and the own subscription's windows), the last observed limit of the own subscription (shown here
 // only), then the operator's subscriptions when the organization may use
-// them (state, what is left of the binding window – `freePercent`, the rule of the hub's figures of the page "My
-// subscriptions" – or "quota not
-// readable", release), the last observed limit time of each, and whether DFX
-// access over OpenRouter is available. Read when the organization changes and on "Reload". The organization is named
-// and can be chosen in place (`ActiveOrg`, KOR-68).
+// them (state, what is left of the binding window and the time named – both the hub's `free_percent` and `release_at`
+// – or "quota not readable"), the last observed limit time of each, and whether DFX access over OpenRouter is
+// available. Read when the organization changes, on "Reload" and again while the page is open (`useFreshReload`). The
+// organization is named and can be chosen in place (`ActiveOrg`, KOR-68).
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -19,9 +18,10 @@ import {
   subscriptionShare,
 } from '../../../../core/credentials/orgQuotas';
 import { formatPercent } from '../../../../core/monitoring/units';
-import { useNow } from '../../../countdown/useNow';
 import { requestErrorCode } from '../../../../core/requests/client';
 import type { SettingsSection } from '../../../registries/settings-sections';
+import { useFreshReload } from '../../../hooks/useFreshReload';
+import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../../subscriptions/useSubscriptions';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
@@ -45,10 +45,10 @@ function LimitLine({ limited, testId }: { readonly limited: Limited; readonly te
 function Subscription({ row }: { readonly row: OperatorSubscription }) {
   const { t, locale } = useI18n();
   const clock = useClock();
-  const now = useNow(false);
-  const share = subscriptionShare(row, now);
+  // what is left and the time named are the hub's (owner rule 2026-12-10), never computed on the browser's clock
+  const share = subscriptionShare(row);
   const known = (SUBSCRIPTION_STATES as readonly string[]).includes(row.state);
-  const release = row.state === 'exhausted' && row.until !== null ? row.until : row.resetsAt;
+  const release = row.releaseAt;
   return (
     <li className="flex flex-col gap-1" data-testid="model-quotas.subscription" data-state={row.state}>
       <div className="flex flex-wrap justify-between gap-2">
@@ -151,8 +151,15 @@ export function ModelQuotasSection() {
   const load = useCallback(() => {
     if (org === null) return;
     loadOrgQuotas(app.tasks, org).then(
-      (value) => setQuotas({ org, value }),
-      (error: unknown) => setLoadError(requestErrorCode(error)),
+      (value) => {
+        setQuotas({ org, value });
+        setLoadError(null);
+      },
+      // a failed read shows its failure, never the quotas of an earlier read as if they were current
+      (error: unknown) => {
+        setQuotas(null);
+        setLoadError(requestErrorCode(error));
+      },
     );
   }, [app, org]);
   useEffect(load, [load]);
@@ -160,6 +167,9 @@ export function ModelQuotasSection() {
     setLoadError(null);
     load();
   };
+  // quotas change with every reading of a device: read again while the page is open, as often as the subscription list
+  // reads its readings (owner rule 2026-12-10)
+  useFreshReload(app.store, load, SUBSCRIPTIONS_REFRESH_MS);
   return (
     <div className="flex flex-col gap-3" data-testid="model-quotas.section">
       <p className="text-sm text-gray-600">{t('model.org.intro')}</p>

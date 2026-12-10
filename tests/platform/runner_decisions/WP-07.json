@@ -1,5 +1,5 @@
 {
-  "ceiling": 19,
+  "ceiling": 18,
   "names": {
     "agent_runner.prompts.deliver": {
       "HOLD_S": "SE-25"
@@ -30,9 +30,6 @@
     },
     "agent_runner.sync.hints": {
       "MAX_SKEW_S": "SE-30"
-    },
-    "agent_runner.terminal.attached": {
-      "GRACE_SECONDS": "ED-02"
     },
     "agent_runner.terminal.requests": {
       "HOST_KEY_SECONDS": "SE-39",

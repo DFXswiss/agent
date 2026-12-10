@@ -1,5 +1,5 @@
 {
-  "ceiling": 22,
+  "ceiling": 25,
   "names": {
     "agent_runner.ci.area": {
       "DEFER_S": "EA-03",
@@ -24,6 +24,9 @@
       "TIMEOUT_MIN": "MQ-06"
     },
     "agent_runner.ci.repos": {
+      "BUILD_TIMEOUT_DEFAULT": "ED-02",
+      "BUILD_TIMEOUT_MAX": "ED-02",
+      "BUILD_TIMEOUT_MIN": "ED-02",
       "POLL_DEFAULT": "MQ-01",
       "POLL_MAX": "MQ-01",
       "POLL_MIN": "MQ-01"

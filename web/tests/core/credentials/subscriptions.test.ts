@@ -125,11 +125,17 @@ describe('loadSubscriptions', () => {
     expect(JSON.stringify(found)).not.toContain(TOKEN);
     await hub.add(gone, body(), { reading: reading(null, true) });
     const listed = hub.rows.get(gone)!;
-    t.client.on('GET /v1/me/subscriptions', () => ({
-      subscriptions: [{ id: gone, owner_id: t.me.id, primary: false, version: 1, epoch: 1, reading: listed.reading }],
-    }));
-    // never "not readable" (2026-12-01): the provider no longer takes the token, so a login is needed
+    const meta = { id: gone, owner_id: t.me.id, primary: false, version: 1, epoch: 1, reading: listed.reading };
+    const need = (blocker: string | null) => ({ cause: 'unreadable', blocker, since: TS });
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [{ ...meta, need: need('manual') }] }));
+    // never "not readable" (2026-12-01): the hub's need asks its owner for a login
     expect((await loadSubscriptions(t.context))[0]!.status).toBe('login_needed');
+    // the status is the hub's need, never a guess from the reading (owner rule 2026-12-10): without a need, or with
+    // one the platform takes care of itself (no blocker), nothing asks for a login
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [{ ...meta, need: null }] }));
+    expect((await loadSubscriptions(t.context))[0]!.status).toBe('logged_in');
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [{ ...meta, need: need(null) }] }));
+    expect((await loadSubscriptions(t.context))[0]!.status).toBe('logged_in');
     hub.rows.delete(gone);
     expect(await loadSubscriptions(t.context)).toEqual([]);
   });

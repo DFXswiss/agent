@@ -70,7 +70,8 @@ STATIC_PATHS = (
     ".agent/migrations.json",
     ".github/workflows/platform-static.yml",
 )
-"""The `paths` of `platform-static.yml` (a test keeps both equal)."""
+"""The paths of `platform-static.yml`: since ADR-902 the prefixes with which the gate `ci-after-review-1.yml`
+dispatches it (`LIGHT`; a test keeps both equal)."""
 WEB_PATHS = (
     "web/**",
     "contracts/**",

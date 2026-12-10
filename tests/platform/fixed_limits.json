@@ -657,6 +657,7 @@
   },
   "src/agent_hub/subscriptions/usage.py": {
    "BY_SESSION_MAX": "page",
+   "MAX_ANSWER": "answer",
    "MAX_SESSIONS": "answer"
   },
   "src/agent_hub/support/routes.py": {
@@ -742,7 +743,9 @@
    "MAX_SPECIAL_BYTES": "size"
   },
   "src/agent_runner/ci/area.py": {
-   "NUMBER_MAX": "integer"
+   "NUMBER_MAX": "integer",
+   "BUILD_MAX_BYTES": "setting",
+   "image_max": "setting"
   },
   "src/agent_runner/ci/definition.py": {
    "COMMAND_MAX": "size",
@@ -758,7 +761,12 @@
    "LINE_MAX": "size"
   },
   "src/agent_runner/ci/repos.py": {
-   "POLL_MAX": "setting"
+   "POLL_MAX": "setting",
+   "BUILD_MAX_BYTES_DEFAULT": "setting",
+   "BUILD_MAX_BYTES_RANGE": "setting",
+   "BUILD_TIMEOUT_MAX": "setting",
+   "IMAGE_MAX": "external",
+   "build_max_bytes": "setting"
   },
   "src/agent_runner/config.py": {
    "DEFAULT_DFX_KEY_MAX_HEADROOM_MICRO_USD": "integer",
@@ -1704,6 +1712,9 @@
   },
   "src/agent_runner/github/approval_policy.py": {
    "MAX_ITEMS": "answer"
+  },
+  "src/agent_runner/ci/publish.py": {
+   "MANIFEST_MAX": "size"
   }
  },
  "slices": {
@@ -1822,7 +1833,8 @@
    "str(answer.get('title', ''))[:1024]": "size"
   },
   "src/agent_runner/ci/controller.py": {
-   "_keyed_digest(key, head)[:24]": "size"
+   "_keyed_digest(key, head)[:24]": "size",
+   "_keyed_digest(key, f'{repository}>{branch}@{sha}')[:24]": "size"
   },
   "src/agent_runner/ci/install.py": {
    "lines[-1][:200]": "size",
@@ -2184,7 +2196,8 @@
    "/$defs/vm_upgrade_view/properties/without_state/maxItems": "answer",
    "/$defs/session_access_candidate/properties/free_percent/anyOf/0/maximum": "integer",
    "/$defs/session_access_candidate/properties/rank/anyOf/0/maximum": "integer",
-   "/$defs/session_access_decision/properties/candidates/maxItems": "answer"
+   "/$defs/session_access_decision/properties/candidates/maxItems": "answer",
+   "/$defs/operator_subscription/properties/free_percent/anyOf/0/maximum": "integer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -2335,8 +2348,10 @@
    "/$defs/variant/properties/subscriptions/maxItems": "open"
   },
   "contracts/api/subscriptions-usage-hours.response.json": {
-   "/$defs/hour/properties/tokens/maximum": "integer",
-   "/properties/hours/maxItems": "page"
+   "/$defs/line/properties/tokens/maxItems": "page",
+   "/$defs/tokens/maximum": "integer",
+   "/properties/hours/maxItems": "page",
+   "/properties/lines/maxItems": "integer"
   },
   "contracts/api/subscriptions-usage.response.json": {
    "/$defs/count/maximum": "integer",

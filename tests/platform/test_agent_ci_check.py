@@ -8,7 +8,9 @@ same change, and `.agent/ci.json` is parsed by the controller's own `definition.
 
 from __future__ import annotations
 
+import ast
 import importlib.util
+import re
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -113,8 +115,19 @@ def workflow(name: str) -> dict[Any, Any]:
     return data
 
 
+def gate_prefixes(name: str) -> tuple[str, ...]:
+    """The path prefixes with which the gate `ci-after-review-1.yml` dispatches the light workflow `name` (ADR-902: the
+    light workflows lost their `pull_request` trigger and its `paths`; the gate's `LIGHT` keeps them)."""
+    script = (ROOT / ".github/workflows/ci-after-review-1.yml").read_text(encoding="utf-8")
+    found = re.search(rf'"{re.escape(name)}": (\([^)]*\))', script)
+    assert found is not None, name
+    prefixes: tuple[str, ...] = ast.literal_eval(found.group(1))
+    return prefixes
+
+
 def test_the_path_filters_are_those_of_the_workflows() -> None:
-    assert list(ci.STATIC_PATHS) == workflow("platform-static.yml")[True]["pull_request"]["paths"]
+    assert [path.removesuffix("**") for path in ci.STATIC_PATHS] == list(gate_prefixes("platform-static.yml"))
+    assert "paths" not in (workflow("platform-static.yml")[True].get("pull_request") or {})
     # platform-web.yml runs only by hand since ADR-889; the check `web` keeps the paths it had on pull requests
     assert workflow("platform-web.yml")[True] == {"workflow_dispatch": None}
     assert ci.WEB_PATHS == (

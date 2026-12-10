@@ -125,11 +125,19 @@
     "agent_runner.cfpages.client": {
       "TIMEOUT_SECONDS": "transport"
     },
+    "agent_runner.ci.area": {
+      "IMAGE_COPY_TIMEOUT": "transport"
+    },
     "agent_runner.ci.controller": {
       "ARCHIVE_KEEP_S": "bound"
     },
     "agent_runner.ci.link": {
       "CALL_TIMEOUT": "transport"
+    },
+    "agent_runner.ci.publish": {
+      "TIMEOUT_S": "transport",
+      "TOKEN_KEEP_S": "transport",
+      "TOKEN_MARGIN_S": "transport"
     },
     "agent_runner.crypto.hpke": {
       "_key_schedule": "crypto"
@@ -383,6 +391,9 @@
       "MAX_POLL_TIMEOUT_S": "bound",
       "POLL_MARGIN_S": "transport",
       "TIMEOUT_S": "transport"
+    },
+    "agent_runner.telegram.mirror": {
+      "TYPING_SHOWN_S": "transport"
     },
     "agent_runner.terminal.requests": {
       "POLL_SECONDS": "transport"

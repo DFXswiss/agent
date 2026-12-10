@@ -1,20 +1,30 @@
-"""The CI start rule (CONTRIBUTING.md "CI start rule", ADR-889) in this repository's GitHub workflows and
-`.agent/ci.json`.
+"""No CI before Review 1 (ADR-902, CONTRIBUTING.md "CI start rule") in this
+repository's GitHub workflows and `.agent/ci.json`.
 
-A draft without the label `ci` starts no CI job - only the pure control workflows of `CONTROL` (the A38 signal, the
-guard, the release steps) run there too, by the owner's exemption, and they build and test nothing; the label `ci` or a
-pull request that is not a draft starts only the light checks; leaving draft starts nothing; a heavy suite starts only
-by hand (`workflow_dispatch`, or `workflow_call` from a manual run); a newer commit cancels the run of the older one.
+On a pull request no run that takes a runner starts before a Review 1 comment names its current head: no light check,
+no control or signal workflow. The only way the light checks of an ordinary pull request start is the gate
+`ci-after-review-1.yml` (`issue_comment`, its job only for a trusted author's first-review comment), which checks the
+comment against the current head through the API and dispatches every light workflow with that head; a light job runs
+for a dispatch, for a push to develop, staging or main, or for the release pull request develop -> staging or staging ->
+main from this repository's own branch (no review comments by the repository's rule), and a dispatched job whose
+`inputs.head != github.sha` fails closed in its first step, without checkout. A newer commit cancels everything of the
+older one at once without a runner (`ci-cancel-*.yml`: a push enters the
+group of each light workflow and heavy suite of the branch, its job skipped by `if: false`). A heavy suite starts only
+by hand; the deploy workflows keep their serialization.
+
 The allowlists below are explicit: a new workflow or job has to be named in one of them before it may start on an
-automatic trigger, and what a light, control or deploy job may run is pinned (a control workflow's triggers and jobs
-exactly, `CONTROL_PINS`).
+automatic trigger, and what a light, control, gate or deploy job may run is pinned (a control workflow's triggers and
+jobs exactly, `CONTROL_PINS`; the gate's, the guard's and the light jobs' conditions exactly).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -29,19 +39,68 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 LIGHT_JOBS = frozenset({("platform-static.yml", "static"), ("platform-pr-check.yml", "check")})
 """Light jobs: format, lint, types, build, unit tests without services; under about five minutes on the runner."""
 LIGHT_FILES = frozenset(name for name, _job in LIGHT_JOBS)
+HEAVY_SUITES = frozenset({"test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml"})
+"""The heavy suites a person starts by hand on a branch; a newer commit of that branch cancels them as well."""
+GATE_FILE = "ci-after-review-1.yml"
+GATE_JOB = "dispatch"
+CANCEL_PREFIX = "ci-cancel-"
+"""`ci-cancel-<file>` cancels the runs of `<file>` on a branch when a newer commit is pushed (no runner)."""
+CANCEL_TARGETS = LIGHT_FILES | HEAVY_SUITES
 CONTROL = frozenset({"a38-guard.yml", "a38-pr-event.yml", "platform-release-source.yml", "auto-release-pr.yaml"})
-"""Control workflows (ADR-889, "Control workflows are exempt from rule 1"): no build and no test; they run also on a
-draft without `ci`, so their triggers and jobs are pinned exactly (`CONTROL_PINS`)."""
+"""Control workflows: no build and no test; their triggers and jobs are pinned exactly (`CONTROL_PINS`)."""
 CONTROL_PINS = {
-    "a38-guard.yml": "0e70049fd26731c49afb4933be4efad2db2bd80d660cf80ae42912a019f52896",
-    "a38-pr-event.yml": "5015cb550abaa4f384179188f17fd26224ce9ad285fb783117e4c4d5a4016413",
+    "a38-guard.yml": "78de8a23a2f40f1e38043d671712bb3177727f1f8871ee3d3b358ab42d472f0f",
+    "a38-pr-event.yml": "1126c3080e67e9ada7668ab31f258ebfaaff6f55ee535cc30e66cb6f9b692117",
     "auto-release-pr.yaml": "13bc03d7de1ec3e827c324588ae5da6dd31eede6a76f787bd19ac3efbb95d72b",
     "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
 }
-"""SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger (the guard's included), a new
-step, command, action, runner or job fails until the owner's exemption covers it and the pin is updated here."""
+"""SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
+runner or job fails until the owner's rule covers it and the pin is updated here."""
+WF = ".github/workflows/"
+CONTROL_FILE_PINS = {
+    f"{WF}ci-after-review-1.yml": "d7e4b8dfd8359a76fd244781d96248dff88b52f56bd1cd553e69bbff5c616024",
+    f"{WF}ci-cancel-platform-pr-check.yml": "0f37d80b2c1f6987bc7132dd6622796f247f53dd62819171f64ce5864e5a0109",
+    f"{WF}ci-cancel-platform-runner.yml": "f90b46535509b8e9dc30da1ab5fd1d1e7fbdd4ea98204d6686809db7907abbb1",
+    f"{WF}ci-cancel-platform-static.yml": "2f3ad90b40698b846957bb1e7a330a80cceaaa054b7edfe75f45c754da420e45",
+    f"{WF}ci-cancel-platform-web.yml": "3ea44c1ca67cf78f6c5b1a5f287bcf9fab165be2925c3c383522ff6bd75c2ee1",
+    f"{WF}ci-cancel-platform-web-e2e.yml": "686e1ebc0e176c2e19684c5eccb9322b53c542bbc804b6981572561ed2563de7",
+    f"{WF}ci-cancel-test.yml": "d6d32b64777022e69e05e7eb7346ad4829e1adb16cf4f5d36e390f6a3f6d9c4d",
+    f"{WF}a38-guard.yml": "2d818c4c0c59ead607dc34da5f250a532d5c98f6548e93f388ebf286cb41012f",
+    f"{WF}a38-pr-event.yml": "93082c67ca73ba5a6a167d873556ade5692cefda814177c1f81bc65ba0a87e36",
+    f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
+    "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
+    "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
+}
+"""Extends `CONTROL_PINS`: the stable control workflow files of this rule, each pinned whole by the SHA-256 of its
+normalised text (`normalised_file`: line endings LF, exactly one final newline; nothing else, since indentation and
+whitespace inside a block scalar change what runs). Any change of such a file - a comment included - fails until the
+pin here is updated, so every change shows as a visible pin update in the pull request. The light workflows
+`platform-static` and `platform-pr-check` are not pinned whole; their structural checks stay."""
 RUNNERS = frozenset({"ubuntu-latest"})
-"""The only runner of an automatically started light or control job: a standard GitHub runner, no larger size."""
+"""The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
+GATE_SCRIPT_SHA256 = "6c2f67bb5cb49742761b8a2d5dcb521f302a66921b34594347d9ef74ad8804b2"
+"""SHA-256 of the exact text of the gate step's script (`run`, ADR-902): the whole script is pinned, so no part of it
+- its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - can change
+without the owner's review and a new pin here. Its behaviour is tested by running it with a fake `gh`."""
+GATE_STEP = {
+    "name": "Check the Review 1 comment of the head and dispatch the light checks",
+    "shell": "python3 -I {0}",
+    "env": {
+        "GH_TOKEN": "${{ github.token }}",
+        "REPO": "${{ github.repository }}",
+        "PR": "${{ github.event.issue.number || inputs.pr }}",
+        "COMMENT_ID": "${{ github.event.comment.id }}",
+    },
+}
+"""The gate step's keys besides its script, exactly."""
+GATE_SCRIPT_CHANGED = "the gate's script is not the pinned script"
+GATE_SCRIPT_EXPRESSION = "the gate's script holds a ${{ expression"
+"""Every value of the event reaches the gate's script through the step's `env`; an expression in the script would
+paste a comment's body, a title or a branch name into the code (script injection)."""
+LIGHT_NEEDS: dict[str, Any] = {}
+"""The exact `needs` of each light job (`<file>/<job>` -> value); today none, so any `needs` is refused."""
+LIGHT_RUNS_ON = "ubuntu-latest"
+"""The exact `runs-on` of each light job (a string, not a list of labels or a group)."""
 CONTROL_USES = {
     "a38-guard.yml": ("DFXswiss/agent/.github/actions/a38-guard@",),
     "auto-release-pr.yaml": ("actions/checkout@",),
@@ -51,48 +110,127 @@ CONTROL_USES = {
 """The only actions a control job may use (pinned per file; any other `uses` fails)."""
 DEPLOY = frozenset({"agent-core-dev.yaml", "agent-core-prd.yaml"})
 """Deploy workflows: unchanged, with their own serialization (today: no concurrency group)."""
+TRUSTED_ASSOCIATION = (
+    "(github.event.comment.user.type != 'Bot' && "
+    'contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]\'), github.event.comment.author_association))'
+)
+"""A person's accepted association. A bot's association never counts: GitHub gives a bot account `CONTRIBUTOR` once one
+of its commits is on the default branch (`github-actions[bot]`, `renovate[bot]`, `dependabot[bot]`), so the type check
+keeps every bot but the allowlisted platform App out (found in a review of another repository of the rule)."""
+PLATFORM_APP_CLAUSE = (
+    "(github.event.comment.user.type == 'Bot' && "
+    "contains(fromJSON('[\"dfx-agent[bot]\"]'), github.event.comment.user.login))"
+)
+"""The platform App whose comments count (ADR-902): a pull request it opened gets its Review 1 comment from
+that App, which is no collaborator. Any other bot is refused, whatever its association."""
+TRUSTED_POSTER = f"({TRUSTED_ASSOCIATION} || {PLATFORM_APP_CLAUSE})"
+RELEASE_RUN = (
+    "(github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && "
+    "github.event.workflow_run.head_repository.full_name == github.repository && "
+    "(github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging'))"
+)
+"""A completed `pull_request` run counts only as a release pull request's: its head is develop or staging of this
+repository (a pull request from a fork or into another base never starts the guard through it), and only when it ended
+`success`: GitHub compares `head_branch` without case, so a case variant (`Develop` into staging) passes the branch
+check, but its first steps fail in bash, and a failed run starts no guard job (the schedule reads a failed release
+run)."""
+GUARD_RUN_EVENTS = f"({RELEASE_RUN} || github.event.workflow_run.event == 'workflow_dispatch')"
+GUARD_CONDITION = (
+    "${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == "
+    "'issue_comment' && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || "
+    "contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && " + TRUSTED_POSTER + ") || "
+    "(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled' && "
+    "github.event.workflow_run.conclusion != 'skipped' && " + GUARD_RUN_EVENTS + ") }}"
+)
+"""The exact condition of the guard's job: a trusted author's A38 review comment, a completed run of a release pull
+request (`pull_request`, only release pull requests have such runs) or of a light run dispatched after Review 1
+(`workflow_dispatch`), the schedule and a manual run. Never a cancelled or skipped run, never a push run."""
+GUARD_FOLLOWS = ["a38 pr event", "platform-pr-check", "platform-static"]
+"""The workflows whose completion starts the guard (`workflow_run`): the release signal and the light workflows."""
 SERIALIZED_GROUPS: dict[str, str | None] = {
     "a38-guard.yml": (
-        "${{ ((github.event_name == 'issue_comment' && github.event.comment.user.type == 'Bot' && "
-        "contains(github.event.comment.body, '<!-- PR-GUARD:')) || (github.event_name == 'workflow_run' && "
-        "(github.event.workflow_run.conclusion == 'cancelled' || github.event.workflow_run.conclusion == 'skipped' || "
-        "(github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == "
-        "github.event.repository.default_branch && !github.event.workflow_run.pull_requests[0])))) && "
-        "format('a38-pr-guard-idle-{0}', github.run_id) || (github.event_name == 'schedule' || "
-        "(github.event_name == 'workflow_dispatch' && inputs.all_open)) && format('a38-pr-guard-sweep-{0}', "
-        "github.repository) || format('a38-pr-guard-pr-{0}-{1}', github.repository, github.event.issue.number || "
-        "github.event.workflow_run.pull_requests[0].number || github.event.inputs.pr || "
-        "(github.event.workflow_run.head_repository.full_name && format('{0}:{1}', "
+        "${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && "
+        "format('a38-pr-guard-sweep-{0}', github.repository) || (github.event_name == 'workflow_dispatch' || "
+        "(github.event_name == 'issue_comment' && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || "
+        "contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && " + TRUSTED_POSTER + ") || "
+        "(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled' && "
+        "github.event.workflow_run.conclusion != 'skipped' && " + GUARD_RUN_EVENTS + ")) && "
+        "format('a38-pr-guard-pr-{0}-{1}', "
+        "github.repository, github.event.issue.number || github.event.workflow_run.pull_requests[0].number || "
+        "github.event.inputs.pr || (github.event.workflow_run.head_repository.full_name && format('{0}:{1}', "
         "github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch)) || "
-        "github.run_id) }}"
+        "github.run_id) || format('a38-pr-guard-idle-{0}', github.run_id) }}"
     ),
     "auto-release-pr.yaml": "auto-release-pr",
     "agent-core-dev.yaml": None,
     "agent-core-prd.yaml": None,
+    # the gate has no group, so no concurrency cancels it: a skipped run of an ordinary comment must not replace a
+    # waiting gate run
+    GATE_FILE: None,
 }
-"""Workflows serialized on purpose and today's group (None: no concurrency at all): a guard run, a release step and a
-deploy must finish, so none of them may get `cancel-in-progress: true` or another group."""
+"""Workflows serialized on purpose and today's group (None: no concurrency at all). A group holds one running and one
+pending run: `cancel-in-progress: false` keeps a guard run or a release step in progress from being cancelled, while a
+newer run of the group replaces the waiting one and the newest run decides; the deploys and the gate have no group. So
+none of them may get `cancel-in-progress: true` or another group."""
 MANUAL = frozenset({"workflow_dispatch", "workflow_call"})
-LIGHT_TRIGGERS = frozenset({"pull_request", "push", "workflow_dispatch", "workflow_call"})
+LIGHT_TRIGGERS = frozenset({"pull_request", "push", "workflow_dispatch"})
 BRANCHES = frozenset({"develop", "staging", "main"})
-TYPES = ["opened", "synchronize", "reopened", "labeled"]
-"""The exact `pull_request` types of every non-control workflow. No `ready_for_review` - the shared CI start rule
-(ADR-889): leaving draft starts no CI, the light run of a draft comes from the label `ci`. Where a guard marks Ready
-with a GitHub App token, a run started by its Ready would return Triage and fork pull requests to draft without end;
-this repository's guard uses `GITHUB_TOKEN`, whose events start no run. The control signal `a38-pr-event.yml` keeps
-the type."""
-GATE = (
-    "github.event_name != 'pull_request' || !github.event.pull_request.draft || "
-    "contains(github.event.pull_request.labels.*.name, 'ci')"
+LIGHT_CANCEL_PUSH = {"branches-ignore": ["develop", "staging", "main"]}
+"""The push trigger of a light workflow's canceller: every branch but the long-lived ones."""
+HEAVY_CANCEL_PUSH = {"branches": ["**"]}
+"""The push trigger of a heavy suite's canceller: every branch, develop, staging and main included."""
+RELEASE_BASES = frozenset({"staging", "main"})
+"""The bases of the release pull requests: the only `pull_request` branch filter a workflow may have."""
+RELEASE_TYPES = ["opened", "synchronize", "reopened"]
+"""The exact `pull_request` types of a light workflow (the release pull requests only). No `labeled`: the label `ci`
+does not lift the gate; no `ready_for_review`: leaving draft starts nothing."""
+LIGHT_GATE = (
+    "(github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || "
+    "github.ref == 'refs/heads/main')) || "
+    "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && "
+    "((github.head_ref == 'develop' && github.base_ref == 'staging') || "
+    "(github.head_ref == 'staging' && github.base_ref == 'main'))) || "
+    "github.event_name == 'workflow_dispatch'"
 )
-"""The exact job condition of a light job of a pull-request workflow (whitespace-normalised). It has no clause on the
-event's label: every `labeled` event of a non-draft pull request (or of a draft with `ci`) runs the light checks again,
-so a skipped run never becomes the newest suite of a mergeable head - GitHub counts only the newest suite of a workflow
-for required checks, and a job skipped by `if:` reports success."""
+"""The exact job condition of a light job (whitespace-normalised): a push to develop, staging or main; the release
+pull request from this repository's own branch; a dispatch whose head is still the branch's tip."""
+RELEASE_GATE = (
+    "github.event.pull_request.head.repo.full_name == github.repository && "
+    "((github.head_ref == 'develop' && github.base_ref == 'staging') || "
+    "(github.head_ref == 'staging' && github.base_ref == 'main'))"
+)
+"""The exact job condition of the release signal `a38-pr-event.yml`."""
+RELEASE_GATED = {("a38-pr-event.yml", "event"): RELEASE_GATE} | dict.fromkeys(LIGHT_JOBS, LIGHT_GATE)
+"""Every job that may take a runner on `pull_request`, with its exact condition."""
+REFUSAL = frozenset({("platform-release-source.yml", "source")})
+"""Stated deviation: the refusal of a pull request into staging or main that is no release pull request runs on every
+pull request into those bases (never on one into develop). A skipped required job reports success, so gating it would
+open a path into the STG and production environments (ADR-902, "Deviations")."""
+GATE_CONDITION = (
+    "github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && "
+    "github.event.issue.pull_request && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && "
+    "(contains(github.event.comment.body, 'First review with ') || "
+    "contains(github.event.comment.body, 'Erster Review mit ')) && "
+    "contains(github.event.comment.body, '\"defects\":0') && " + TRUSTED_POSTER + ")"
+)
+"""The exact condition of the gate's job: every other comment gives a skipped job, which takes no runner."""
+GATE_PERMISSIONS = {"actions": "write", "contents": "read", "issues": "read", "pull-requests": "read"}
+PR_EVENTS = frozenset(
+    {
+        "pull_request",
+        "pull_request_target",
+        "pull_request_review",
+        "pull_request_review_comment",
+        "issue_comment",
+        "workflow_run",
+    }
+)
+"""The events of a pull request (a comment, a review, a run of a pull request) on which a run may start."""
+FORBIDDEN_EVENTS = frozenset({"pull_request_target", "pull_request_review", "pull_request_review_comment"})
 GROUP = "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
-"""The exact concurrency group of every non-serialized workflow with a pull request trigger."""
+"""The exact concurrency group of the release signal and the release refusal (pull request triggers only)."""
 REF_GROUP = "${{ github.workflow }}-${{ github.ref }}"
-"""The exact concurrency group of every non-serialized workflow without one (push-only, or a manual heavy suite)."""
+"""The exact concurrency group of every other workflow that is not serialized (a heavy suite: by branch)."""
 DOCKER = re.compile(r"\bdocker(?:-compose|\s+(?:build|compose|buildx|run))\b")
 DOCKER_USES = re.compile(r"^docker(?:/|://)")
 """A Docker action or a container image as a step (`docker/build-push-action`, `docker://postgres:16`)."""
@@ -131,26 +269,152 @@ def triggers(data: dict[Any, Any]) -> dict[str, Any]:
     return dict(on)
 
 
+ALLOWED_EVENTS = frozenset(
+    {"push", "pull_request", "issue_comment", "workflow_dispatch", "workflow_call", "schedule", "workflow_run"}
+)
+"""The only events a workflow of this repository may name; `status`, `check_suite`, `check_run`, `merge_group`,
+`repository_dispatch`, `pull_request_target`, the review events and every other event are refused."""
+LIGHT_TRIGGER_SET = {
+    "workflow_dispatch": {"inputs": ["head", "pr"]},
+    "push": {"branches": ["develop", "staging", "main"]},
+    "pull_request": {"branches": ["staging", "main"], "types": ["opened", "synchronize", "reopened"]},
+}
+SIGNAL_TYPES = ["opened", "reopened", "synchronize", "edited", "ready_for_review"]
+CANCEL_TRIGGER_SET = {
+    "push": {"branches-ignore": ["develop", "staging", "main"]},
+    "pull_request": {"types": ["closed"]},
+}
+HEAVY_CANCEL_TRIGGER_SET = {"push": {"branches": ["**"]}, "pull_request": {"types": ["closed"]}}
+"""A heavy suite's canceller: every branch, so a suite started by hand on develop, staging or main is cancelled too."""
+CANCEL_KEY = (
+    "${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && "
+    "github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && "
+    "format('refs/heads/{0}', github.head_ref) || format('refs/pull/{0}/merge', github.event.pull_request.number)) "
+    "|| github.ref }}"
+)
+"""The key of a canceller's group: the pushed ref, or for a closed pull request the ref of its head branch in this
+repository (`refs/heads/<head_ref>`, what a dispatched run's `github.ref` is). A closed release pull request, fork pull
+request or other pull request whose head is develop, staging or main keys by its own `refs/pull/<n>/merge` (the group of
+its own `pull_request` runs), built from its number: `github.ref` of a pull request closed by its merge is its base
+branch, so it is never the key, and the close never cancels the push runs of its head or its base."""
+MANUAL_ONLY: dict[str, dict[str, Any]] = {"workflow_dispatch": {}}
+TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
+    "a38-guard.yml": {
+        "issue_comment": {"types": ["created", "edited", "deleted"]},
+        "schedule": {"cron": ["17,47 * * * *"]},
+        "workflow_dispatch": {"inputs": ["all_open", "pr"]},
+        "workflow_run": {"types": ["completed"], "workflows": ["a38 pr event", "platform-pr-check", "platform-static"]},
+    },
+    "a38-pr-event.yml": {"pull_request": {"branches": ["staging", "main"], "types": SIGNAL_TYPES}},
+    "agent-core-dev.yaml": {"push": {"branches": ["develop"]}, "workflow_dispatch": {}},
+    "agent-core-prd.yaml": {"push": {"branches": ["main"]}, "workflow_dispatch": {}},
+    "auto-release-pr.yaml": {"push": {"branches": ["develop", "staging"]}, "workflow_dispatch": {}},
+    "ci-after-review-1.yml": {"issue_comment": {"types": ["created"]}, "workflow_dispatch": {"inputs": ["pr"]}},
+    **{f"ci-cancel-{name}": CANCEL_TRIGGER_SET for name in sorted(LIGHT_FILES)},
+    **{f"ci-cancel-{name}": HEAVY_CANCEL_TRIGGER_SET for name in sorted(HEAVY_SUITES)},
+    "platform-guest-linux.yml": {"workflow_call": {}, "workflow_dispatch": {}},
+    "platform-pr-check.yml": LIGHT_TRIGGER_SET,
+    "platform-release-source.yml": {"pull_request": {"branches": ["staging", "main"], "types": SIGNAL_TYPES}},
+    "platform-runner.yml": MANUAL_ONLY,
+    # no paths filter on a release pull request's trigger (`_release_trigger_breaches`)
+    "platform-static.yml": LIGHT_TRIGGER_SET,
+    "platform-web-e2e.yml": MANUAL_ONLY,
+    "platform-web.yml": MANUAL_ONLY,
+    "test.yml": MANUAL_ONLY,
+}
+"""The complete trigger set of EVERY workflow (`trigger_set`): its events with their branches, ignored branches,
+types, paths, followed workflows, crons and dispatch input names. A new workflow, a new event, a new branch or type,
+another followed workflow or another cron fails until it is named here."""
+TRIGGER_KEYS = ("branches", "branches-ignore", "tags", "tags-ignore", "types", "paths", "paths-ignore", "workflows")
+
+
+def trigger_set(data: dict[Any, Any]) -> dict[str, dict[str, Any]]:
+    """The complete trigger set of a workflow, in the form of `TRIGGER_SETS`."""
+    found: dict[str, dict[str, Any]] = {}
+    for event, value in triggers(data).items():
+        spec = value if isinstance(value, dict) else {}
+        entry: dict[str, Any] = {key: spec[key] for key in TRIGGER_KEYS if key in spec}
+        if event == "schedule":
+            entry["cron"] = [item.get("cron") if isinstance(item, dict) else item for item in (value or [])]
+        if isinstance(spec.get("inputs"), dict):
+            entry["inputs"] = sorted(spec["inputs"])
+        found[str(event)] = entry
+    return found
+
+
+def _trigger_set_breaches(name: str, data: dict[Any, Any]) -> list[str]:
+    """D, the allowlist of every workflow's complete trigger set and of the events at all."""
+    found = [f"{name}: event {event} refused" for event in sorted(set(triggers(data)) - ALLOWED_EVENTS)]
+    if name not in TRIGGER_SETS:
+        found.append(f"{name}: trigger set not allowlisted ({trigger_set(data)})")
+    elif trigger_set(data) != TRIGGER_SETS[name]:
+        found.append(f"{name}: trigger set changed ({trigger_set(data)})")
+    return found
+
+
+def required_names() -> frozenset[str]:
+    """The check names branch protection or the lifecycle may require: the light jobs, the release refusal and the
+    `required_checks` of `.github/pr-guard.json`. No skipped or cancelling job may carry one of them."""
+    config = json.loads((ROOT / ".github" / "pr-guard.json").read_text(encoding="utf-8"))
+    names = {job for _file, job in LIGHT_JOBS} | {"release source branch"}
+    for listed in config["lifecycle"]["required_checks"].values():
+        names |= set(listed)
+    return frozenset(names)
+
+
+def _job_name(job_name: str, job: dict[str, Any]) -> str:
+    return str(job.get("name") or job_name)
+
+
+def _group(data: dict[Any, Any]) -> str | None:
+    concurrency = data.get("concurrency")
+    return normal(str(concurrency.get("group"))) if isinstance(concurrency, dict) else None
+
+
+def _resolved_group(data: dict[Any, Any]) -> str | None:
+    """The group as GitHub evaluates it on a branch: `${{ github.workflow }}` is the workflow's name."""
+    group = _group(data)
+    return None if group is None else group.replace("${{ github.workflow }}", str(data.get("name")))
+
+
+def light_group(data: dict[Any, Any]) -> str:
+    """The exact group of a light workflow: its name and the ref, so the canceller of a push to the same branch joins
+    it (a workflow's own `github.workflow` is not the canceller's)."""
+    return f"{data.get('name')}-${{{{ github.ref }}}}"
+
+
 def _light_trigger_breaches(name: str, on: dict[str, Any]) -> list[str]:
-    """D and H: a light workflow has exactly the shared triggers."""
+    """A light workflow has exactly the shared triggers: a dispatch with the inputs `pr` and `head`, a push to exactly
+    develop, staging and main, and `pull_request` only into the release bases with the release types."""
     found = [f"{name}: trigger {event} not allowed in a light workflow" for event in sorted(set(on) - LIGHT_TRIGGERS)]
+    dispatch = on.get("workflow_dispatch")
+    inputs = dispatch.get("inputs") if isinstance(dispatch, dict) else None
+    inputs = inputs if isinstance(inputs, dict) else {}
     if "workflow_dispatch" not in on:
         found.append(f"{name}: light workflow without workflow_dispatch")
+    elif not isinstance(inputs.get("head"), dict) or inputs["head"].get("required") is not True or "pr" not in inputs:
+        found.append(f"{name}: light workflow_dispatch without the input head (required) and pr")
     push = on.get("push") if "push" in on else None
     branches = (push or {}).get("branches") if isinstance(push, dict) else None
     if "push" not in on:
         found.append(f"{name}: light workflow without push")
     elif not isinstance(branches, list) or set(branches) != BRANCHES:
         found.append(f"{name}: push of a light workflow must name exactly the branches {sorted(BRANCHES)}")
+    if "pull_request" in on:
+        types = (on.get("pull_request") or {}).get("types")
+        if not (isinstance(types, list) and len(types) == len(RELEASE_TYPES) and set(types) == set(RELEASE_TYPES)):
+            found.append(f"{name}: pull_request types {types} are not {RELEASE_TYPES}")
     return found
 
 
 def _concurrency_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) -> list[str]:
-    """E and K: the group and the cancel of every workflow."""
+    """K and E: the group and the cancel of every workflow."""
     concurrency = data.get("concurrency")
-    group = normal(str(concurrency.get("group"))) if isinstance(concurrency, dict) else None
+    group = _group(data)
     cancel = concurrency.get("cancel-in-progress") if isinstance(concurrency, dict) else None
     found: list[str] = []
+    if name.startswith(CANCEL_PREFIX):
+        return found  # `_canceller_breaches`
     if name in SERIALIZED_GROUPS:
         pinned = SERIALIZED_GROUPS[name]
         if pinned is None and concurrency is not None:
@@ -161,8 +425,13 @@ def _concurrency_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) -
             found.append(f"{name}: serialized workflow must keep cancel-in-progress: false")
     elif not ("workflow_call" in on and not set(on) - MANUAL):  # only a workflow run by hand or called by one runs
         # in its caller's group; one with an automatic trigger next to `workflow_call` needs its own
-        want = GROUP if ("pull_request" in on or "pull_request_target" in on) else REF_GROUP
-        if group != want:
+        if name in LIGHT_FILES:
+            want = light_group(data)
+        elif "pull_request" in on or "pull_request_target" in on:
+            want = GROUP
+        else:
+            want = REF_GROUP
+        if group != normal(want):
             found.append(f"{name}: concurrency group is not {want}")
         elif cancel is not True:
             found.append(f"{name}: concurrency without cancel-in-progress: true")
@@ -186,37 +455,374 @@ def pin(data: dict[Any, Any]) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def _workflow_breaches(name: str, data: dict[Any, Any]) -> list[str]:
-    """The rules c, D, E, H, K and e on the workflow level."""
+def _pull_request_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) -> list[str]:
+    """R, the owner rule itself: no job takes a runner on an event of an ordinary pull request (a `pull_request*`
+    event, a review, a comment, a completed run of a pull request) unless it is the gate's exactly, and a push of a
+    feature branch takes no runner. A `pull_request` trigger names only the release bases, and its jobs carry the
+    exact release condition (`RELEASE_GATED`) or are the stated refusal (`REFUSAL`)."""
+    found = [
+        f"{name}: {event} starts a run on an ordinary pull request (ADR-902)"
+        for event in sorted(set(on) & FORBIDDEN_EVENTS)
+    ]
+    jobs = data.get("jobs") or {}
+    closed_only = on.get("pull_request") == {"types": ["closed"]} and all(
+        job.get("if") is False for job in jobs.values()
+    )
+    if "pull_request" in on and not (name.startswith(CANCEL_PREFIX) and closed_only):
+        found += _release_breaches(name, jobs, on.get("pull_request"))
+        found += _release_trigger_breaches(name, on.get("pull_request"))
+    found += _comment_and_run_breaches(name, jobs, on)
+    if "push" in on:
+        push = on.get("push")
+        branches = push.get("branches") if isinstance(push, dict) else None
+        if not (isinstance(branches, list) and set(branches) <= BRANCHES and "branches-ignore" not in (push or {})):
+            for job_name, job in jobs.items():
+                if job.get("if") is not False:
+                    found.append(f"{name}/{job_name}: a push of a feature branch takes a runner")
+    return found
+
+
+def _release_breaches(name: str, jobs: dict[str, Any], filters: Any) -> list[str]:
+    """`pull_request` only into the release bases, each job with its exact release condition or the stated refusal."""
+    found: list[str] = []
+    filters = filters if isinstance(filters, dict) else {}
+    branches = filters.get("branches")
+    if not isinstance(branches, list) or not set(branches) <= RELEASE_BASES or "branches-ignore" in filters:
+        found.append(f"{name}: pull_request reaches an ordinary pull request (branches {branches})")
+    for job_name, job in jobs.items():
+        want = RELEASE_GATED.get((name, job_name))
+        if (name, job_name) in REFUSAL:
+            continue
+        if want is None or normal(str(job.get("if") or "")) != normal(want):
+            found.append(f"{name}/{job_name}: takes a runner on pull_request of an ordinary pull request")
+    return found
+
+
+RELEASE_NEWER_COMMIT = "a newer commit of a release pull request may start no run and cancel nothing"
+"""A newer commit cancels everything of the older one: on a release pull request only the workflow's own newer run, in
+the same group, does that (no canceller fires for a commit of develop or staging as the head of a pull request)."""
+
+
+def _release_trigger_breaches(name: str, filters: Any) -> list[str]:
+    """A release pull request's newer commit must start a newer run of every workflow that ran for the older one: no
+    `paths` or `paths-ignore` filter (a newer commit that drops every matching change would start none) and the type
+    `synchronize` (GitHub's default types include it)."""
+    filters = filters if isinstance(filters, dict) else {}
+    found = [
+        f"{name}: pull_request with {key}: {RELEASE_NEWER_COMMIT}"
+        for key in ("paths", "paths-ignore")
+        if key in filters
+    ]
+    types = filters.get("types")
+    if types is not None and "synchronize" not in (types if isinstance(types, list) else [types]):
+        found.append(f"{name}: pull_request without synchronize: {RELEASE_NEWER_COMMIT}")
+    return found
+
+
+RELEASE_WORKFLOWS = (
+    "a38-pr-event.yml",
+    "platform-pr-check.yml",
+    "platform-release-source.yml",
+    "platform-static.yml",
+)
+"""Every workflow with a `pull_request` trigger for the release pull requests (the cancellers' `closed` aside)."""
+RELEASE_COMMIT_RULE = (
+    "On a release pull request no canceller fires for a newer commit, so every workflow that runs for it has no "
+    "`paths` or `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`: each newer commit that "
+    "leaves the pull request without a merge conflict starts a newer run in the same group, which cancels the older "
+    "run at once, also when the newer commit drops every change such a filter would match."
+)
+RELEASE_CONFLICT_RULE = (
+    "For the same reason a newer commit of `develop` or `staging` that leaves a release pull request with a merge "
+    "conflict starts no `pull_request` run: no newer run joins the groups of `platform-static`, `platform-pr-check`, "
+    "`a38 pr event` and `release source branch`, the older run goes on to its end, and its check runs stay on the "
+    "older head. No workflow closes this gap: a canceller on the push of `develop` or `staging` would race the new "
+    "`pull_request` run of a release pull request without a conflict and could cancel that newer run instead."
+)
+"""A review of another repository of the rule: GitHub starts no `pull_request` run while a pull request has a merge
+conflict, so a conflicted
+release pull request's older run is not cancelled; a push canceller would race the newer run, so no workflow changes."""
+RELEASE_WRONG = (
+    "each newer commit starts a newer run in the same group",
+    # the testing spec without the conflict limit (Review 1 at 6d03e219)
+    "runs both on every commit, also",
+    "runs it on every commit,",
+    "runs it on every commit)",
+    "every commit of the release PRs into `staging` or `main` (opened",
+)
+"""The unqualified claim (a conflicted release pull request starts no newer run)."""
+
+
+def test_exactly_these_workflows_run_on_a_release_pull_request() -> None:
+    workflows = committed()
+    with_trigger = {
+        name
+        for name, data in workflows.items()
+        if "pull_request" in triggers(data) and not name.startswith(CANCEL_PREFIX)
+    }
+    assert with_trigger == set(RELEASE_WORKFLOWS)
+
+
+@pytest.mark.parametrize("name", RELEASE_WORKFLOWS)
+def test_a_release_pull_request_s_newer_commit_without_a_conflict_starts_a_newer_run_in_the_same_group(
+    name: str,
+) -> None:
+    """Evidence per workflow: no paths filter, `synchronize` among the types, and a group that is the same for every
+    commit of one pull request (its number, or `github.ref`, which is `refs/pull/<n>/merge` on `pull_request`) with
+    `cancel-in-progress: true`, so the newer run cancels the older one - whenever GitHub starts a `pull_request` run,
+    that is unless the newer commit leaves the pull request with a merge conflict (`RELEASE_CONFLICT_RULE`)."""
+    data = load(WORKFLOWS / name)
+    trigger = triggers(data)["pull_request"]
+    assert not {"paths", "paths-ignore"} & set(trigger)
+    assert "synchronize" in trigger["types"]
+    group = _group(data) or ""
+    assert "github.event.pull_request.number" in group or group == normal(light_group(data))
+    assert "github.sha" not in group
+    assert "head.sha" not in group
+    assert data["concurrency"]["cancel-in-progress"] is True
+
+
+@pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
+def test_the_docs_state_when_a_release_pull_request_s_newer_commit_cancels_the_older_run(relative: str) -> None:
+    text = _doc(relative)
+    assert normal(RELEASE_COMMIT_RULE) in text
+    assert normal(RELEASE_CONFLICT_RULE) in text
+    assert [wrong for wrong in RELEASE_WRONG if wrong in text] == []
+
+
+def test_the_a38_manifest_classifies_the_gate_and_the_cancellers_under_adr_902() -> None:
+    """Review 2: the gate and the six cancellers are exclusions of `.github/a38.json` with their reasons, and the
+    reason of `platform-pr-check` states ADR-902, not the label rule of ADR-889
+    (`tests/test_a38_policy_manifest.py` proves the inventory complete)."""
+    manifest = json.loads((ROOT / ".github" / "a38.json").read_text(encoding="utf-8"))
+    reasons = {(entry["workflow"], entry["job"]): entry["reason"] for entry in manifest["exclusions"]}
+    assert "part of the review process" in reasons[(f"{WF}{GATE_FILE}", GATE_JOB)]
+    for target in sorted(CANCEL_TARGETS):
+        assert "skipped by if: false" in reasons[(f"{WF}{CANCEL_PREFIX}{target}", "cancel")]
+    check = reasons[(f"{WF}platform-pr-check.yml", "check")]
+    assert "ADR-902" in check
+    assert "draft or carries the label ci" not in check
+    assert all(len(reason) <= 500 for reason in reasons.values())
+
+
+TESTING_SPEC = "docs/platform/spec/07-testing.md"
+TESTING_SENTENCES = (
+    "a newer run of the same pull request (a newer head) or of the same branch cancels the older run in the same "
+    "workflow, because only the newest state counts. The guard keeps at most one waiting run per pr group: one group "
+    "per pull request, keyed by its number, and a fallback group keyed by head repository and branch for a completed "
+    "run that names no pull request (docs/a38-guard.md).",
+    # Review 2: the superseded rule is gone from the spec, the heavy suites stay as present text
+    "Only the release pull requests and the pushes of `develop`, `staging` and `main` run them without it: a release "
+    "pull request `develop` -> `staging` or `staging` -> `main` "
+    "([ADR-758](../adr/758-three-environments-each-follows-its-branch.md)) of this repository runs both on every "
+    "commit that leaves it without a merge conflict, also while it is a draft, since the light jobs check no draft and "
+    "no label.",
+    "The heavy suites (`test`, `platform-runner` with `platform-guest-linux`, `platform-web`, `platform-web-e2e`) run "
+    "only on an explicit manual start",
+    "dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this "
+    "repository into `develop` (inputs",
+    "dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this "
+    "repository into `develop` that changes `src/`",
+    "every commit of the release PRs into `staging` or `main` that leaves it without a merge conflict (opened, new "
+    "head, reopened; no paths filter)",
+    "then dispatches `platform-pr-check` and, when the change touches the platform paths its script lists, "
+    "`platform-static` for that head",
+    "the gate dispatches `platform-static` for an ordinary pull request only when the change touches the platform "
+    "paths its script lists, while a release pull request runs it on every commit that leaves it without a merge "
+    "conflict, so it cannot be the required one.",
+    "A draft gets no run of `platform-pr-check` until the gate dispatches it, which needs the label `ci` and then the "
+    "defect-free Review 1 comment of its head, so the lifecycle marks a draft ready only after both (the flow: label "
+    "`ci`, defect-free Review 1 comment, light checks, Ready).",
+    "`platform-static`, which the gate dispatches for an ordinary pull request only when the change touches the "
+    "platform paths its script lists (a release pull request runs it on every commit that leaves it without a merge "
+    "conflict), and `platform-pr-check`, one job of seconds.",
+)
+"""Review 1 pass 7: the CI definitions of the testing spec, as ADR-902 and the workflows have them."""
+TESTING_WRONG = (
+    "(a newer head, or the label `ci`)",
+    "The guard keeps at most one waiting run per pull request",
+    "for its paths, `platform-static`",
+    "`platform-static` runs only for its paths",
+    "`platform-static` only for changes of its paths",
+    "skipped until the label `ci` is set",
+    "a run skipped for a label other than `ci`",
+    # Review 2: the superseded ADR-889 sentences
+    "The rest of this paragraph is the earlier rule",
+    "superseding the start parts below",
+    "`opened, synchronize, reopened, labeled`",
+    "every job has the condition of ADR-889",
+    "every `labeled` event of any other pull request runs the light checks again",
+    "so a person sets `ci`, which starts the real run that decides the merge",
+    "its `pull_request` run ends `skipped`",
+    "PR to `develop`, `staging` or `main` that changes",
+    "`platform-review-hold.yml` and its signal are gone",
+    "a pull request has up to two such groups",
+)
+
+
+@pytest.mark.parametrize("sentence", TESTING_SENTENCES)
+def test_the_testing_spec_states_the_current_ci_definitions(sentence: str) -> None:
+    assert normal(sentence) in _doc(TESTING_SPEC)
+
+
+def test_the_testing_spec_names_the_conflict_limit_of_a_release_pull_request() -> None:
+    """A release pull request runs its light checks on every commit only while GitHub reports no merge conflict."""
+    text = _doc(TESTING_SPEC)
+    assert [wrong for wrong in RELEASE_WRONG if wrong in text] == []
+
+
+def test_the_testing_spec_keeps_no_stale_ci_claim() -> None:
+    text = _doc(TESTING_SPEC)
+    assert [wrong for wrong in TESTING_WRONG if wrong in text] == []
+
+
+def test_no_canceller_runs_on_a_push_of_a_release_head_for_the_light_workflows() -> None:
+    """The decided limit: no push canceller for develop or staging of the light workflows, since it would race the
+    newer `pull_request` run of a release pull request without a conflict (`RELEASE_CONFLICT_RULE`)."""
+    for name in sorted(LIGHT_FILES):
+        push = triggers(load(WORKFLOWS / f"{CANCEL_PREFIX}{name}"))["push"]
+        assert {"develop", "staging"} <= set(push["branches-ignore"])
+
+
+def _comment_and_run_breaches(name: str, jobs: dict[str, Any], on: dict[str, Any]) -> list[str]:
+    """`issue_comment` only for the gate's and the guard's exact condition, `workflow_run` only for the guard's."""
+    found: list[str] = []
+    if "issue_comment" in on:
+        allowed = {(GATE_FILE, GATE_JOB): GATE_CONDITION, ("a38-guard.yml", "guard"): GUARD_CONDITION}
+        for job_name, job in jobs.items():
+            want = allowed.get((name, job_name))
+            if want is None or normal(str(job.get("if") or "")) != normal(want):
+                found.append(f"{name}/{job_name}: takes a runner on issue_comment of an ordinary pull request")
+    if "workflow_run" in on:
+        follows = (on.get("workflow_run") or {}).get("workflows")
+        if name != "a38-guard.yml" or follows != GUARD_FOLLOWS:
+            found.append(f"{name}: workflow_run follows {follows}, not the guard's {GUARD_FOLLOWS}")
+        for job_name, job in jobs.items():
+            if name != "a38-guard.yml" or normal(str(job.get("if") or "")) != normal(GUARD_CONDITION):
+                found.append(f"{name}/{job_name}: takes a runner on workflow_run of an ordinary pull request")
+    return found
+
+
+def _gate_breaches(data: dict[Any, Any]) -> list[str]:
+    """The gate: a new comment or a person's dispatch; one job with the exact condition and permissions; no checkout,
+    no action, no code of the pull request; it dispatches every light workflow with the verified head."""
+    name = GATE_FILE
     found: list[str] = []
     on = triggers(data)
-    # e) schedule, workflow_run and pull_request_target only in control workflows
-    for event in ("schedule", "workflow_run", "pull_request_target"):
+    if set(on) != {"issue_comment", "workflow_dispatch"}:
+        found.append(f"{name}: gate triggers {sorted(on)} are not issue_comment and workflow_dispatch")
+    if (on.get("issue_comment") or {}).get("types") != ["created"]:
+        found.append(f"{name}: gate must run on created comments only")
+    if data.get("permissions") != GATE_PERMISSIONS:
+        found.append(f"{name}: gate permissions are not {GATE_PERMISSIONS}")
+    jobs = data.get("jobs") or {}
+    if set(jobs) != {GATE_JOB}:
+        found.append(f"{name}: gate jobs {sorted(jobs)} are not [{GATE_JOB!r}]")
+    job = jobs.get(GATE_JOB) or {}
+    if normal(str(job.get("if") or "")) != normal(GATE_CONDITION):
+        found.append(f"{name}: the gate condition changed")
+    steps = job.get("steps") or []
+    if any("uses" in step for step in steps) or "services" in job or "container" in job or "uses" in job:
+        found.append(f"{name}: the gate checks out or uses something")
+    # the whole step is pinned exactly: one step, its name, shell and env by equality, and its script by the SHA-256 of
+    # its exact text (indentation decides what Python runs, so no whitespace is normalised away). Any change - another
+    # dispatch, a write through `gh api`, a line that overrides a checked value - needs the owner's review and a new
+    # pin; the behaviour tests run the pinned script with a fake `gh`.
+    if len(steps) != 1:
+        found.append(f"{name}: {GATE_SCRIPT_CHANGED} ({len(steps)} steps, not one)")
+    step = steps[0] if steps else {}
+    if {key: value for key, value in step.items() if key != "run"} != GATE_STEP:
+        found.append(f"{name}: {GATE_SCRIPT_CHANGED} (its name, shell or env changed)")
+    if hashlib.sha256(str(step.get("run") or "").encode("utf-8")).hexdigest() != GATE_SCRIPT_SHA256:
+        found.append(f"{name}: {GATE_SCRIPT_CHANGED}")
+    # no expression in the script: GitHub would paste a comment's body, a title or a branch name into the code
+    if any("${{" in str(step.get("run") or "") for step in steps):
+        found.append(f"{name}: {GATE_SCRIPT_EXPRESSION}")
+    return found
+
+
+def _canceller_breaches(name: str, data: dict[Any, Any], workflows: dict[str, dict[Any, Any]]) -> list[str]:
+    """X: a canceller runs on a push of a feature branch, joins exactly its target's group on that branch, cancels, and
+    its job never runs and never carries a required check name."""
+    found: list[str] = []
+    target = name[len(CANCEL_PREFIX) :]
+    if target not in CANCEL_TARGETS:
+        found.append(f"{name}: cancels {target}, which is no light workflow or heavy suite")
+    on = triggers(data)
+    push = on.get("push")
+    # a light canceller leaves develop, staging and main alone (their push runs are the light checks themselves); a
+    # heavy one runs on every branch, so a newer commit of develop, staging or main cancels a suite started there
+    wanted = HEAVY_CANCEL_PUSH if target in HEAVY_SUITES else LIGHT_CANCEL_PUSH
+    if set(on) != {"push", "pull_request"} or push != wanted or on.get("pull_request") != {"types": ["closed"]}:
+        found.append(f"{name}: canceller trigger is not a push {wanted!r} and a closed pull request")
+    if data.get("permissions") != {}:
+        found.append(f"{name}: canceller with permissions")
+    concurrency = data.get("concurrency") or {}
+    target_data = workflows.get(target)
+    target_group = _resolved_group(target_data) if target_data is not None else None
+    ref = "-${{ github.ref }}"
+    if target_group is not None and not target_group.endswith(ref):
+        found.append(f"{name}: the target's group {target_group} is not keyed by the ref")
+    elif target_group is not None and _group(data) != normal(target_group[: -len(ref)] + "-" + CANCEL_KEY):
+        found.append(f"{name}: canceller group {_group(data)} is not the target's group with the canceller key")
+    if not isinstance(concurrency, dict) or concurrency.get("cancel-in-progress") is not True:
+        found.append(f"{name}: canceller without cancel-in-progress: true")
+    for job_name, job in (data.get("jobs") or {}).items():
+        if job.get("if") is not False:
+            found.append(f"{name}/{job_name}: canceller job runs")
+    return found
+
+
+def _required_name_breaches(name: str, data: dict[Any, Any]) -> list[str]:
+    """No canceller or gate job carries a required check name (a skipped job reports success)."""
+    if not (name.startswith(CANCEL_PREFIX) or name == GATE_FILE):
+        return []
+    required = required_names()
+    return [
+        f"{name}/{job_name}: carries the required check name {_job_name(job_name, job)!r}"
+        for job_name, job in (data.get("jobs") or {}).items()
+        if _job_name(job_name, job) in required
+    ]
+
+
+def _workflow_breaches(name: str, data: dict[Any, Any]) -> list[str]:
+    """The rules D, E, H, K, R and e on the workflow level."""
+    found: list[str] = []
+    on = triggers(data)
+    # e) schedule and workflow_run only in control workflows
+    for event in ("schedule", "workflow_run"):
         if event in on and name not in CONTROL:
             found.append(f"{name}: {event} outside CONTROL")
-    # c) the pull_request types: exactly the four of TYPES, in any order, none twice
-    types = (on.get("pull_request") or {}).get("types")
-    exact = isinstance(types, list) and len(types) == len(TYPES) and set(types) == set(TYPES)
-    if "pull_request" in on and name not in CONTROL and not exact:
-        found.append(f"{name}: pull_request types {types} are not {TYPES}")
     if name in LIGHT_FILES:
         found += _light_trigger_breaches(name, on)
-    # the exemption of the control workflows from rule 1 is closed: their triggers and jobs are pinned exactly
+        # nothing at the workflow level may neutralise the fail-closed first step: no `defaults` (a default shell such
+        # as `true {0}` would replace bash, a default `working-directory` would move it), and the workflow `env` is
+        # exactly the pinned map (BASH_ENV, ENV,
+        # SHELLOPTS, BASHOPTS, BASH_FUNC_*, PATH and the like would change what bash runs)
+        if "defaults" in data:
+            found.append(f"{name}: workflow-level defaults in a light workflow")
+        if (data.get("env") or {}) != LIGHT_WORKFLOW_ENV:
+            found.append(f"{name}: workflow env {data.get('env')!r} is not the pinned {LIGHT_WORKFLOW_ENV!r}")
+    # the control workflows' triggers and jobs are pinned exactly
     if name in CONTROL and pin(data) != CONTROL_PINS.get(name):
         found.append(f"{name}: control workflow changed its triggers or jobs (pin {pin(data)})")
+    found += _trigger_set_breaches(name, data)
+    found += _pull_request_breaches(name, data, on)
     found += _concurrency_breaches(name, data, on)
+    found += _required_name_breaches(name, data)
     return found
 
 
 def _step_breaches(where: str, step: dict[str, Any], *, kind: str, name: str, automatic: set[str]) -> list[str]:
-    """b, G, J and L for one step of an automatically started job of `kind` light, control or deploy."""
+    """b, G, J and L for one step of an automatically started job of `kind` light, control, gate or deploy."""
     found: list[str] = []
     run, uses = str(step.get("run") or ""), str(step.get("uses") or "")
     manual_only = normal(str(step.get("if") or "")) in (
         "github.event_name == 'workflow_dispatch'",
         "github.event_name != 'push'" if automatic == {"push"} else "-",
     )
-    if STARTS.search(run) and not manual_only:
+    # the gate's dispatch is its purpose, pinned by `_gate_breaches`; every other automatic job starts no run
+    if STARTS.search(run) and not manual_only and kind != "gate":
         found.append(f"{where}: a step starts another workflow run")
     if "/.github/workflows/" in uses and not _light_workflow(uses):
         found.append(f"{where}: a step uses the workflow {uses}")
@@ -238,6 +844,106 @@ def _step_breaches(where: str, step: dict[str, Any], *, kind: str, name: str, au
     return found
 
 
+def _light_job_breaches(where: str, job: dict[str, Any], condition: str) -> list[str]:
+    """c and D3: the exact light gate, and the fail-closed head check as the first step, before any checkout."""
+    found: list[str] = []
+    if normal(condition) != normal(LIGHT_GATE):
+        found.append(f"{where}: lacks the light gate of ADR-902")
+    found += _light_job_surroundings(where, job)
+    # the whole first step, its `run` text included, equals RACE_STEP exactly: no line may be added, removed or changed
+    first = (job.get("steps") or [None])[0]
+    if first != RACE_STEP:
+        found.append(f"{where}: its first step is not the fail-closed head check")
+    # nothing may turn the failure into a pass: no continue-on-error (also as an expression), shell, timeout or
+    # working directory on the first step, and no continue-on-error on the job
+    if isinstance(first, dict) and set(first) != RACE_STEP_KEYS:
+        found.append(f"{where}: the fail-closed head check has the keys {sorted(first)}, not {sorted(RACE_STEP_KEYS)}")
+    if "continue-on-error" in job:
+        found.append(f"{where}: continue-on-error on a light job")
+    # no later step runs after a failed first step: no always(), failure() or !cancelled() in its condition (a cleanup
+    # step that must run would be pinned here exactly; these jobs have none)
+    for index, step in enumerate((job.get("steps") or [])[1:], start=1):
+        if "if" in step and runs_after_failure(step["if"]):
+            found.append(f"{where}: step {index} runs after a failure ({step.get('if')!r})")
+    return found
+
+
+def _light_job_surroundings(where: str, job: dict[str, Any]) -> list[str]:
+    """What around the fail-closed first step could neutralise it: defaults, env, actions, needs, its raw `if`, the
+    runner."""
+    found: list[str] = []
+    if "defaults" in job:
+        found.append(f"{where}: job-level defaults in a light job")
+    if (job.get("env") or {}) != LIGHT_JOB_ENV:
+        found.append(f"{where}: job env {job.get('env')!r} is not the pinned {LIGHT_JOB_ENV!r}")
+    # no action outside the pinned ones: an action's `pre` hook (JS `runs.pre`, container `pre-entrypoint`) runs before
+    # the first step and could write BASH_ENV or PATH through $GITHUB_ENV / $GITHUB_PATH or start a container
+    if "uses" in job:
+        found.append(f"{where}: a light job calls the workflow {job['uses']!r}")
+    allowed = LIGHT_ACTIONS.get(where, frozenset())
+    for index, step in enumerate(job.get("steps") or []):
+        uses = step.get("uses") if isinstance(step, dict) else None
+        if uses is not None and uses not in allowed:
+            found.append(f"{where}: step {index} uses {uses!r}, not a pinned action of this light job")
+    # no job dependency unless pinned: a needed job runs before this one, on a runner, whatever the head
+    if job.get("needs") != LIGHT_NEEDS.get(where):
+        found.append(f"{where}: needs {job.get('needs')!r}, not the pinned {LIGHT_NEEDS.get(where)!r}")
+    # the first step's own `if`, raw, before the exact comparison below
+    steps = job.get("steps") or []
+    if steps and isinstance(steps[0], dict) and "if" in steps[0] and not raw_condition_ok(steps[0]["if"]):
+        found.append(f"{where}: padded condition of the fail-closed head check {steps[0]['if']!r}")
+    # the runner is pinned exactly: a self-hosted or labelled runner could run the first step differently
+    if job.get("runs-on") != LIGHT_RUNS_ON:
+        found.append(f"{where}: runs-on {job.get('runs-on')!r} is not the pinned {LIGHT_RUNS_ON!r}")
+    return found
+
+
+def raw_condition_ok(value: Any) -> bool:
+    """A job's or step's raw `if:` value, read before any normalising: a boolean, an expression without `${{` and `}}`,
+    or exactly one `${{ ... }}` with nothing before or after it. A space or a newline (a `|` block scalar) around the
+    template makes GitHub read the value as `format(...)` text, a non-empty string, so the condition is always true."""
+    if isinstance(value, bool):
+        return True
+    if not isinstance(value, str):
+        return False
+    if "${{" not in value and "}}" not in value:
+        return True
+    return value.startswith("${{") and value.endswith("}}") and value.count("${{") == 1 and value.count("}}") == 1
+
+
+PADDINGS = (("trailing-space", "{0} "), ("leading-space", " {0}"), ("block-scalar-newline", "{0}\n"))
+"""How a template is padded: GitHub then reads the value as `format(...)` text, a non-empty string, always true."""
+PADDED_TARGETS: tuple[tuple[str, str | None], ...] = (
+    *sorted(LIGHT_JOBS),
+    *((f"{CANCEL_PREFIX}{target}", None) for target in sorted(CANCEL_TARGETS)),
+    (GATE_FILE, "dispatch"),
+    ("a38-guard.yml", "guard"),
+    ("a38-pr-event.yml", "event"),
+    ("platform-release-source.yml", "source"),
+)
+"""Every pinned job condition (None: the canceller's one job)."""
+
+
+def _pad_condition(holder: dict[str, Any], how: str) -> None:
+    """Pad the `if` of `holder` (a job or a step) as a template: a condition without `${{` is wrapped in one first."""
+    value = holder.get("if", True)
+    if isinstance(value, bool):
+        value = str(value).lower()
+    text = str(value)
+    if not text.startswith("${{"):
+        text = "${{ " + " ".join(text.split()) + " }}"
+    holder["if"] = how.format(text)
+
+
+def example_breaches(name: str, data: dict[Any, Any]) -> list[str]:
+    """The raw-condition rule on a consumer example workflow (examples/*.yml)."""
+    return [
+        f"{name}/{job_name}: padded condition {job['if']!r}, always true on GitHub"
+        for job_name, job in (data.get("jobs") or {}).items()
+        if "if" in job and not raw_condition_ok(job["if"])
+    ]
+
+
 def _job_breaches(name: str, job_name: str, job: dict[str, Any], on: dict[str, Any]) -> list[str]:
     """The rules a, b, c, e, G, J and L on the job level."""
     found: list[str] = []
@@ -245,32 +951,35 @@ def _job_breaches(name: str, job_name: str, job: dict[str, Any], on: dict[str, A
     light = (name, job_name) in LIGHT_JOBS
     automatic = set(on) - MANUAL
     condition = str(job.get("if") or "")
+    canceller = name.startswith(CANCEL_PREFIX)
+    gate = name == GATE_FILE
     # a) only allowlisted jobs start on an automatic trigger
-    if automatic and not light and name not in CONTROL | DEPLOY:
-        found.append(f"{where}: starts on {sorted(automatic)} but is not LIGHT, CONTROL or DEPLOY")
-    if automatic:
+    if automatic and not (light or canceller or gate) and name not in CONTROL | DEPLOY:
+        found.append(f"{where}: starts on {sorted(automatic)} but is not LIGHT, CONTROL, GATE or DEPLOY")
+    if automatic and not canceller:
         # b, J) no service or container in any automatically started job
         if "services" in job or "container" in job:
             found.append(f"{where}: automatic job with services or a container")
         uses = str(job.get("uses") or "")
         if uses and not _light_workflow(uses):
             found.append(f"{where}: an automatic job calls the workflow {uses}")
-        kind = "light" if light else "control" if name in CONTROL else "deploy"
+        kind = "light" if light else "gate" if gate else "control" if name in CONTROL else "deploy"
         if kind == "deploy" and "pull_request" in on:
             kind = "control"  # a deploy job on a pull request is held to the control rules
         # one standard runner per job: no matrix of parallel runners and no larger runner size
         if kind != "deploy" and "strategy" in job:
             found.append(f"{where}: automatic {kind} job with a strategy (matrix)")
-        if kind != "deploy" and not uses and job.get("runs-on") not in RUNNERS:
+        runner = job.get("runs-on")
+        if kind != "deploy" and not uses and not (isinstance(runner, str) and runner in RUNNERS):
             found.append(f"{where}: automatic {kind} job runs on {job.get('runs-on')!r}, not {sorted(RUNNERS)}")
         for step in job.get("steps") or []:
             found += _step_breaches(where, step, kind=kind, name=name, automatic=automatic)
     # K) the workflow's group decides what a newer commit cancels: a job's own group would keep the older run
     if "concurrency" in job:
         found.append(f"{where}: job-level concurrency")
-    # c) the exact gate on every job of a pull-request workflow outside CONTROL
-    if "pull_request" in on and name not in CONTROL and normal(condition) != normal(GATE):
-        found.append(f"{where}: lacks the CI start rule gate")
+    # c) the exact light gate on every light job
+    if light:
+        found += _light_job_breaches(where, job, condition)
     # e) no label other than `ci` in a job condition
     for match in LABEL_LITERAL.finditer(condition):
         label = match.group(1) if match.group(1) is not None else match.group(2)
@@ -282,8 +991,21 @@ def _job_breaches(name: str, job_name: str, job: dict[str, Any], on: dict[str, A
 def violations(workflows: dict[str, dict[Any, Any]]) -> list[str]:
     """Every breach of the rule in `workflows` (file name -> parsed workflow), as `<file>[/<job>]: <rule>`."""
     found: list[str] = []
+    for target in sorted(CANCEL_TARGETS):
+        if f"{CANCEL_PREFIX}{target}" not in workflows:
+            found.append(f"{target}: has no canceller {CANCEL_PREFIX}{target}")
+    if GATE_FILE not in workflows:
+        found.append(f"{GATE_FILE}: the gate is missing")
     for name, data in sorted(workflows.items()):
         found += _workflow_breaches(name, data)
+        if name == GATE_FILE:
+            found += _gate_breaches(data)
+        if name.startswith(CANCEL_PREFIX):
+            found += _canceller_breaches(name, data, workflows)
+        if name == "a38-pr-event.yml":
+            found += _event_breaches(name, data)
+        # every job condition raw first, before any normalising: a padded template is a string, always true on GitHub
+        found += example_breaches(name, data)
         for job_name, job in (data.get("jobs") or {}).items():
             found += _job_breaches(name, job_name, job, triggers(data))
     return found
@@ -293,19 +1015,173 @@ def committed() -> dict[str, dict[Any, Any]]:
     return {path.name: load(path) for path in sorted(WORKFLOWS.glob("*.y*ml"))}
 
 
-def test_the_committed_workflows_keep_the_ci_start_rule() -> None:
+def test_the_committed_workflows_keep_the_rule() -> None:
     assert violations(committed()) == []
+
+
+def normalised_file(text: str) -> str:
+    """A pinned file's text as it is hashed: line endings LF and exactly one final newline."""
+    return text.replace("\r\n", "\n").rstrip("\n") + "\n"
+
+
+def file_pin_breaches(texts: dict[str, str | None]) -> list[str]:
+    """Every pinned control file (`CONTROL_FILE_PINS`) that is missing or whose normalised text changed."""
+    found: list[str] = []
+    for path, want in sorted(CONTROL_FILE_PINS.items()):
+        text = texts.get(path)
+        if text is None:
+            found.append(f"{path}: the pinned control file is missing")
+            continue
+        got = hashlib.sha256(normalised_file(text).encode("utf-8")).hexdigest()
+        if got != want:
+            found.append(f"{path}: the pinned control file changed (its pin is now {got}); update CONTROL_FILE_PINS")
+    return found
+
+
+def committed_texts() -> dict[str, str | None]:
+    return {path: (ROOT / path).read_text(encoding="utf-8") for path in CONTROL_FILE_PINS}
+
+
+def test_the_stable_control_files_are_pinned_whole() -> None:
+    assert file_pin_breaches(committed_texts()) == []
+
+
+def test_the_light_workflows_are_not_pinned_whole() -> None:
+    assert not {f".github/workflows/{name}" for name in LIGHT_FILES} & set(CONTROL_FILE_PINS)
+
+
+FILE_PIN_RULE = (
+    "The stable control workflow files - the gate, the six cancellers, the guard, `a38 pr event`, `release source "
+    "branch` and the two consumer examples - are pinned whole by the SHA-256 of their normalised text "
+    "(`CONTROL_FILE_PINS`), so every change of them shows as a visible pin update; the light workflows keep their "
+    "structural checks."
+)
+
+
+def test_the_adr_states_the_file_pins() -> None:
+    assert normal(FILE_PIN_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+
+
+def test_exactly_the_stable_control_files_are_pinned_whole() -> None:
+    """The gate, the six cancellers, the guard, `a38 pr event`, `release source branch` and the two consumer
+    examples: none may drop out of the pins."""
+    required = (
+        {f"{WF}{GATE_FILE}"}
+        | {f"{WF}{CANCEL_PREFIX}{target}" for target in CANCEL_TARGETS}
+        | {f"{WF}a38-guard.yml", f"{WF}a38-pr-event.yml", f"{WF}platform-release-source.yml"}
+        | {"examples/a38-guard.yml", "examples/a38-pr-event.yml"}
+    )
+    assert set(CONTROL_FILE_PINS) == required
+
+
+FILE_EDITS = (
+    ("comment-appended", lambda text: text + "# changed\n"),
+    ("last-line-dropped", lambda text: text.rstrip("\n").rsplit("\n", 1)[0] + "\n"),
+    ("one-space-added", lambda text: text.replace(": ", ":  ", 1)),
+    ("crlf-only", lambda text: text.replace("\n", "\r\n")),
+)
+"""Edits of a pinned file; all but the line-ending change are breaches (`normalised_file` keeps LF and CRLF equal)."""
+
+
+@pytest.mark.parametrize("path", sorted(CONTROL_FILE_PINS))
+@pytest.mark.parametrize(("label", "edit"), FILE_EDITS)
+def test_a_change_of_a_pinned_control_file_is_a_breach(path: str, label: str, edit: Any) -> None:
+    texts = committed_texts()
+    texts[path] = edit(texts[path])
+    found = file_pin_breaches(texts)
+    if label == "crlf-only":
+        assert found == []
+    else:
+        assert found, label
+        assert all(line.startswith(f"{path}: the pinned control file changed") for line in found), found
+
+
+def test_a_missing_pinned_control_file_is_a_breach() -> None:
+    texts = committed_texts()
+    texts[".github/workflows/a38-pr-event.yml"] = None
+    assert file_pin_breaches(texts) == [".github/workflows/a38-pr-event.yml: the pinned control file is missing"]
+
+
+EXAMPLES = ROOT / "examples"
+EXAMPLE_JOBS = (("a38-guard.yml", "guard"), ("a38-pr-event.yml", "event"))
+
+
+def test_the_consumer_examples_have_raw_conditions() -> None:
+    for name, _job in EXAMPLE_JOBS:
+        assert example_breaches(name, load(EXAMPLES / name)) == []
+
+
+@pytest.mark.parametrize(("name", "job"), EXAMPLE_JOBS)
+@pytest.mark.parametrize(("label", "how"), PADDINGS)
+def test_a_padded_condition_in_a_consumer_example_is_a_breach(name: str, job: str, label: str, how: str) -> None:
+    data = load(EXAMPLES / name)
+    _pad_condition(data["jobs"][job], how)
+    assert any("padded condition" in line for line in example_breaches(name, data)), label
+
+
+@pytest.mark.parametrize(
+    ("value", "ok"),
+    [
+        ("${{ success() }}", True),
+        ("github.ref == 'x'", True),
+        (False, True),
+        (True, True),
+        ("${{ a }} ", False),
+        (" ${{ a }}", False),
+        ("${{ a }}\n", False),
+        ("x ${{ a }}", False),
+        ("${{ a }} && ${{ b }}", False),
+        ("${{ a == '}}' }}", False),
+        (1, False),
+        (None, False),
+    ],
+)
+def test_the_raw_condition_check(value: Any, ok: bool) -> None:
+    assert raw_condition_ok(value) is ok
+
+
+REVIEW_EXCEPTION_RULE = (
+    "Apart from the release pull requests, the only runs before Review 1 are the jobs of the gate and of the guard "
+    "for A38 review and local-report "
+    "comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`): they are part of the review process, read the "
+    "comment and the pull request through the API, check out no code of it and build or test nothing."
+)
+"""Point 1 of CONTRIBUTING and the owner's rule in ADR-902 name the guard's review-process exception."""
+
+
+def test_contributing_point_1_names_the_review_process_exception() -> None:
+    text = _doc("CONTRIBUTING.md")
+    point_1 = text[text.index("(1) on a pull request no run that takes a runner") :].split("(2) the label", 1)[0]
+    assert normal(REVIEW_EXCEPTION_RULE) in point_1
+
+
+def test_the_adr_s_rule_names_the_review_process_exception() -> None:
+    text = _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+    context = text.split("## Context", 1)[1].split("## Decision")[0]
+    assert normal(REVIEW_EXCEPTION_RULE) in context
+    section_1 = text.split("### 1. GitHub Actions of this repository", 1)[1].split("1. **Light workflows**")[0]
+    assert normal(REVIEW_EXCEPTION_RULE) in section_1
 
 
 def test_every_allowlisted_workflow_exists() -> None:
     names = set(committed())
-    assert LIGHT_FILES | CONTROL | DEPLOY | set(SERIALIZED_GROUPS) <= names
+    cancellers = {f"{CANCEL_PREFIX}{target}" for target in CANCEL_TARGETS}
+    assert LIGHT_FILES | HEAVY_SUITES | CONTROL | DEPLOY | set(SERIALIZED_GROUPS) | cancellers | {GATE_FILE} <= names
 
 
 def test_the_heavy_suites_start_only_by_hand() -> None:
-    for name in ("test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml"):
+    for name in sorted(HEAVY_SUITES):
         assert set(triggers(load(WORKFLOWS / name))) == {"workflow_dispatch"}, name
     assert set(triggers(load(WORKFLOWS / "platform-guest-linux.yml"))) == MANUAL
+
+
+def test_the_guard_ignores_the_runs_of_the_gate_and_the_cancellers() -> None:
+    """Their skipped runs land on a pull request's head (a canceller) or the default branch's tip (the gate): the
+    lifecycle must not count them as the pull request's CI."""
+    config = json.loads((ROOT / ".github" / "pr-guard.json").read_text(encoding="utf-8"))
+    ignored = set(config["lifecycle"]["ignored_workflows"])
+    for name in [GATE_FILE, *(f"{CANCEL_PREFIX}{target}" for target in CANCEL_TARGETS)]:
+        assert f".github/workflows/{name}" in ignored, name
 
 
 # --- each rule fails on a breach (the mutations of the committed workflows) --------------------------------------
@@ -319,123 +1195,1288 @@ def _rename_trigger(data: dict[Any, Any], old: str, new: str) -> None:
     data[True] = {new if key == old else key: value for key, value in data[True].items()}
 
 
-OLD_LABEL_GROUP = "${{ github.event.action == 'labeled' && format('-label-{0}', github.run_id) || '' }}"
-"""The former group of its own for a label event (ADR-863), which let a skipped suite hide a red one."""
+def _gate_script(data: dict[Any, Any], old: str, new: str) -> None:
+    step = data["jobs"][GATE_JOB]["steps"][0]
+    step["run"] = step["run"].replace(old, new)
+
+
+OLD_GATE = (
+    "github.event_name != 'pull_request' || !github.event.pull_request.draft || "
+    "contains(github.event.pull_request.labels.*.name, 'ci')"
+)
+"""The light condition of ADR-889, which let every pull request that is no draft start before Review 1."""
+OLD_GUARD = (
+    "${{ !((github.event_name == 'issue_comment' && github.event.comment.user.type == 'Bot' && "
+    "contains(github.event.comment.body, '<!-- PR-GUARD:')) || (github.event_name == 'workflow_run' && "
+    "(github.event.workflow_run.conclusion == 'cancelled' || github.event.workflow_run.conclusion == 'skipped'))) }}"
+)
+"""The guard condition before ADR-902: every human comment started a guard job."""
+
+CHECKOUT_ACTION = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+SETUP_PYTHON_ACTION = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+LIGHT_ACTIONS: dict[str, frozenset[str]] = {
+    "platform-static.yml/static": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION}),
+    "platform-pr-check.yml/check": frozenset({CHECKOUT_ACTION}),
+}
+"""The only actions each light job may use, by exact name and commit: the ones it uses today. Neither has a `pre`
+hook (their `runs` are `main` and `post`); any other `uses:` - another action or ref, a local `./` action, a
+`docker://` image - is refused, since its `pre` hook would run before the fail-closed first step. A change here needs
+the owner's decision and a check of the new action's `runs`."""
+ACTION_BREACHES = (
+    ("other-action", "actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea"),
+    ("checkout-by-tag", "actions/checkout@v4"),
+    ("checkout-other-commit", "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683"),
+    ("local-action", "./.github/actions/setup"),
+    ("docker-image", "docker://alpine:3.20"),
+    ("checkout-case", "Actions/Checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"),
+)
+"""`uses:` values a light job may not take; each would be inserted before and after the first step."""
+
+RELEASE_RUN_BREACHES = (
+    ("any-pull-request-run", RELEASE_RUN, "github.event.workflow_run.event == 'pull_request'"),
+    (
+        "fork-head",
+        "github.event.workflow_run.head_repository.full_name == github.repository && ",
+        "",
+    ),
+    (
+        "feature-branch-head",
+        "(github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging')",
+        "github.event.workflow_run.head_branch != 'main'",
+    ),
+    ("head-repository-not-equal", "full_name == github.repository", "full_name != ''"),
+    ("main-as-head", "head_branch == 'staging'", "head_branch == 'main'"),
+    # a failed run - such as a case variant's (`Develop` into staging), whose first steps fail - starts no guard job
+    ("failed-run", "github.event.workflow_run.conclusion == 'success' && ", ""),
+    (
+        "any-conclusion",
+        "conclusion == 'success' && github.event.workflow_run.head_repository",
+        "conclusion != 'cancelled' && github.event.workflow_run.head_repository",
+    ),
+)
+"""Ways to let the guard start for a completed `pull_request` run that is no release pull request's."""
+
+
+def _guard_replace(data: dict[Any, Any], where: str, old: str, new: str) -> None:
+    """Replace `old` by `new` in the guard's job condition or its concurrency group."""
+    if where == "if":
+        job = data["jobs"]["guard"]
+        assert old in job["if"], old
+        job["if"] = job["if"].replace(old, new)
+    else:
+        group = data["concurrency"]["group"]
+        assert old in group, old
+        data["concurrency"]["group"] = group.replace(old, new)
+
+
+GATE_BYPASSES = (
+    ("append-to-the-light-list", "\n\ndef strict(pairs):", '\nLIGHT["test.yml"] = None\n\n\ndef strict(pairs):'),
+    (
+        "rerun-with-a-field",
+        '    files = lines(f"repos/{repo}/pulls/{number}/files',
+        '    gh("api", f"repos/{repo}/actions/runs/1/rerun", "-f", "x=1")\n'
+        '    files = lines(f"repos/{repo}/pulls/{number}/files',
+    ),
+    (
+        "api-xpost",
+        '    files = lines(f"repos/{repo}/pulls/{number}/files',
+        '    gh("api", "-XPOST", f"repos/{repo}/actions/workflows/test.yml/dispatches")\n'
+        '    files = lines(f"repos/{repo}/pulls/{number}/files',
+    ),
+    (
+        "quoted-subcommand",
+        '    files = lines(f"repos/{repo}/pulls/{number}/files',
+        '    gh("work" "flow", "ru" "n", "test.yml", "--repo", repo, "--ref", branch)\n'
+        '    files = lines(f"repos/{repo}/pulls/{number}/files',
+    ),
+    ("override-draft", '    if pull.get("draft")', '    pull["draft"] = False\n    if pull.get("draft")'),
+    ("base-check-dropped", '    if base != "develop":', "    if False:"),
+    ("base-check-widened", '    if base != "develop":', '    if base not in ("develop", "main"):'),
+    ("long-lived-head-check-dropped", "    if branch.lower() in LONG_LIVED:", "    if False:"),
+    ("long-lived-head-with-case", "    if branch.lower() in LONG_LIVED:", "    if branch in LONG_LIVED:"),
+    ("long-lived-head-list-shrunk", 'LONG_LIVED = {"develop", "staging", "main"}', 'LONG_LIVED = {"main"}'),
+    (
+        "override-state",
+        '    if pull.get("state") != "open":',
+        '    pull["state"] = "open"\n    if pull.get("state") != "open":',
+    ),
+    ("override-reviews", "    if not reviews:", "    reviews = comments\n    if not reviews:"),
+    ("override-head", "    reviews = [", "    head = review1_head(comments[0]) or head\n    reviews = ["),
+    ("whitespace-only", "        return None\n", "        return  None\n"),
+)
+"""Changes of the gate's script that partial checks of it let pass; the exact pin refuses each."""
+
+
+def _gate_script_must(data: dict[Any, Any], old: str, new: str) -> None:
+    """Replace `old` by `new` in the gate's script; `old` must be there."""
+    step = data["jobs"][GATE_JOB]["steps"][0]
+    assert old in step["run"], old
+    step["run"] = step["run"].replace(old, new, 1)
+
+
+GATE_START_BREACHES = (
+    (
+        "second-workflow-run",
+        'def more(w, b):\n    gh("workflow", "run", w, "--ref", b)',
+        GATE_SCRIPT_CHANGED,
+    ),
+    (
+        "api-post-dispatches",
+        'def more(repo):\n    gh("api", "-X", "POST", f"repos/{repo}/actions/workflows/test.yml/dispatches")',
+        GATE_SCRIPT_CHANGED,
+    ),
+    (
+        "api-method-post",
+        'def more(repo):\n    gh("api", "--method=POST", f"repos/{repo}/actions/workflows/test.yml/dispatches")',
+        GATE_SCRIPT_CHANGED,
+    ),
+    (
+        "api-field-implies-post",
+        'def more(repo):\n    gh("api", f"repos/{repo}/actions/workflows/x/dispatches", "-f", "ref=main")',
+        GATE_SCRIPT_CHANGED,
+    ),
+    (
+        "api-field-only",
+        'def more(repo):\n    gh("api", f"repos/{repo}/actions/workflows/9/enable", "-f", "x=1")',
+        GATE_SCRIPT_CHANGED,
+    ),
+    (
+        "api-raw-field",
+        'def more(repo):\n    gh("api", f"repos/{repo}/actions/runs/1/rerun", "--raw-field", "x=1")',
+        GATE_SCRIPT_CHANGED,
+    ),
+    (
+        "repository-dispatch",
+        'def more(repo):\n    gh("api", f"repos/{repo}/dispatches", "-F", "event_type=repository_dispatch")',
+        GATE_SCRIPT_CHANGED,
+    ),
+    (
+        "curl",
+        'def more(url):\n    subprocess.run(["curl", "-d", "{}", url], check=True)',
+        GATE_SCRIPT_CHANGED,
+    ),
+    (
+        "urllib",
+        "def more(url):\n    import urllib.request\n    urllib.request.urlopen(url, data=b'{}')",
+        GATE_SCRIPT_CHANGED,
+    ),
+    (
+        "popen",
+        'def more():\n    subprocess.Popen(["gh", "run", "rerun", "1"])',
+        GATE_SCRIPT_CHANGED,
+    ),
+    (
+        "gh-run-rerun",
+        'def more():\n    gh("run", "rerun", "1")',
+        GATE_SCRIPT_CHANGED,
+    ),
+    (
+        "second-light-list",
+        'EXTRA = {"test.yml": None}',
+        GATE_SCRIPT_CHANGED,
+    ),
+    (
+        "second-light-dict",
+        "LIGHT = {}",
+        GATE_SCRIPT_CHANGED,
+    ),
+)
+"""Ways to start a workflow from the gate's script besides its one pinned dispatch; each must be a breach."""
+
+RUN_EDITS: tuple[tuple[str, Any], ...] = (
+    ("exit-0-on-github", lambda run: '[ -n "${GITHUB_ACTIONS:-}" ] && exit 0\n' + run),
+    ("exit-1-replaced", lambda run: run.replace("exit 1", "exit 0")),
+    ("exit-1-or-true", lambda run: run.replace("exit 1", "exit 1 || true")),
+    ("exit-1-removed", lambda run: run.replace("exit 1\n", "")),
+    ("trap-exit-0", lambda run: "trap 'exit 0' EXIT\n" + run),
+    ("line-appended", lambda run: run + "true\n"),
+    ("trailing-newline-dropped", lambda run: run.rstrip("\n")),
+    ("nocasematch", lambda run: "shopt -s nocasematch\n" + run),
+    ("lowercased-head", lambda run: run.replace('"$HEAD_REF:$BASE_REF"', '"${HEAD_REF,,}:${BASE_REF,,}"')),
+    ("push-any-ref", lambda run: run.replace('[ "$REF" != "refs/heads/main" ]', "false")),
+    ("fork-head-passes", lambda run: run.replace('[ "$HEAD_REPO" != "$REPO" ] || ', "")),
+    (
+        "unknown-event-passes",
+        lambda run: run.replace('unexpected event ${EVENT}"\n    exit 1', 'unexpected"\n    exit 0'),
+    ),
+)
+"""Edits of the first step's `run` text; each must be a breach, since the step is compared whole."""
+RUNS_ON_BREACHES: tuple[tuple[str, Any], ...] = (
+    ("self-hosted", "self-hosted"),
+    ("label-list", ["ubuntu-latest"]),
+    ("self-hosted-labels", ["self-hosted", "linux"]),
+    ("group", {"group": "larger-runners"}),
+    ("expression", "${{ inputs.runner }}"),
+    ("other-image", "ubuntu-24.04"),
+    ("case", "Ubuntu-Latest"),
+)
+"""`runs-on` values a light job may not take."""
+
+DEFAULTS_BREACHES = (("shell", "true {0}"), ("working-directory", "/tmp/elsewhere"))
+"""`defaults.run` keys that would neutralise the first step: a default shell replaces bash, a default working directory
+runs it elsewhere (or fails it before `run`); every `defaults` at the workflow or job level is refused."""
 
 BREACHES: list[tuple[str, str, Any, str]] = [
-    # a) a heavy job on a pull request or a push
-    ("a-heavy-on-pr", "test.yml", lambda d: d.update({True: {"pull_request": {"types": TYPES}}}), "is not LIGHT"),
-    ("a-heavy-on-push", "platform-runner.yml", lambda d: d.update({True: {"push": None}}), "is not LIGHT"),
-    # b) a service, a Docker build or a browser in a light job
-    ("b-service", "platform-static.yml", lambda d: d["jobs"]["static"].update({"services": {"db": {}}}), "services"),
-    ("b-docker", "platform-static.yml", lambda d: _step(d["jobs"]["static"], {"run": "docker build ."}), "Docker"),
+    # D) the complete trigger set of every workflow, and the refused events
+    *[
+        (f"D-{event}-{name}", name, lambda d, event=event: d[True].update({event: None}), f"event {event} refused")
+        for event, name in (
+            ("status", "platform-pr-check.yml"),
+            ("check_suite", "a38-guard.yml"),
+            ("check_run", "agent-core-dev.yaml"),
+            ("merge_group", "platform-static.yml"),
+            ("repository_dispatch", "auto-release-pr.yaml"),
+            ("deployment_status", "ci-after-review-1.yml"),
+        )
+    ],
     (
-        "L-playwright",
-        "platform-static.yml",
-        lambda d: _step(d["jobs"]["static"], {"run": "npx playwright install --with-deps chromium"}),
-        "browser",
-    ),
-    # c) the gate and the exact pull request types
-    ("c-gate-removed", "platform-static.yml", lambda d: d["jobs"]["static"].pop("if"), "lacks the CI start rule"),
-    (
-        "c-old-label-clause",
+        "D-workflow-run-in-a-light-workflow",
         "platform-pr-check.yml",
-        lambda d: d["jobs"]["check"].update(
-            {"if": f"({GATE}) && (github.event.action != 'labeled' || github.event.label.name == 'ci')"}
+        lambda d: d[True].update({"workflow_run": {"workflows": ["platform-static"], "types": ["completed"]}}),
+        "trigger set changed",
+    ),
+    (
+        "D-deploy-push-branch",
+        "agent-core-prd.yaml",
+        lambda d: d[True]["push"].update({"branches": ["main", "staging"]}),
+        "trigger set changed",
+    ),
+    (
+        "D-release-step-push-branch",
+        "auto-release-pr.yaml",
+        lambda d: d[True]["push"].update({"branches": ["develop", "staging", "feature"]}),
+        "trigger set changed",
+    ),
+    (
+        "D-guard-cron",
+        "a38-guard.yml",
+        lambda d: d[True].update({"schedule": [{"cron": "*/5 * * * *"}]}),
+        "trigger set changed",
+    ),
+    (
+        "D-guard-follows-the-gate",
+        "a38-guard.yml",
+        lambda d: d[True]["workflow_run"].update({"workflows": [*GUARD_FOLLOWS, "ci after review 1"]}),
+        "trigger set changed",
+    ),
+    (
+        "D-canceller-on-main",
+        "ci-cancel-platform-static.yml",
+        lambda d: d[True]["push"].update({"branches-ignore": ["develop", "staging"]}),
+        "trigger set changed",
+    ),
+    # a release pull request's newer commit starts a newer run of every workflow that ran for the older one, which
+    # cancels it in the same group: no paths filter, and the type synchronize (a review of another repository)
+    *[
+        (
+            f"R-release-{how}-{name}",
+            name,
+            lambda d, change=change: change(d[True]["pull_request"]),
+            RELEASE_NEWER_COMMIT,
+        )
+        for name in ("platform-static.yml", "platform-pr-check.yml", "a38-pr-event.yml", "platform-release-source.yml")
+        for how, change in (
+            ("paths", lambda trigger: trigger.update({"paths": ["src/**"]})),
+            ("paths-ignore", lambda trigger: trigger.update({"paths-ignore": ["docs/**"]})),
+            ("no-synchronize", lambda trigger: trigger.update({"types": ["opened", "reopened"]})),
+        )
+    ],
+    (
+        "D-gate-new-input",
+        GATE_FILE,
+        lambda d: d[True]["workflow_dispatch"]["inputs"].update({"head": {"type": "string"}}),
+        "trigger set changed",
+    ),
+    (
+        "D-signal-labeled",
+        "a38-pr-event.yml",
+        lambda d: d[True]["pull_request"].update({"types": [*SIGNAL_TYPES, "labeled"]}),
+        "trigger set changed",
+    ),
+    (
+        "D-heavy-suite-called",
+        "platform-web.yml",
+        lambda d: d[True].update({"workflow_call": None}),
+        "trigger set changed",
+    ),
+    (
+        "D-release-source-into-develop-too",
+        "platform-release-source.yml",
+        lambda d: d[True]["pull_request"].update({"branches": ["staging", "main", "release/*"]}),
+        "trigger set changed",
+    ),
+    # e) the gate requires "defects":0; the guard runs for trusted review and local-report comments only
+    (
+        "G1-condition-no-defects",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update(
+            {"if": GATE_CONDITION.replace(" && contains(github.event.comment.body, '\"defects\":0')", "")}
         ),
-        "lacks the CI start rule",
+        "the gate condition changed",
     ),
     (
-        "C-drop-labeled",
+        "R-guard-without-local-reports",
+        "a38-guard.yml",
+        lambda d: d["jobs"]["guard"].update(
+            {"if": GUARD_CONDITION.replace(" || contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')", "")}
+        ),
+        "takes a runner on issue_comment",
+    ),
+    # R) the owner rule: no runner on an event of an ordinary pull request
+    (
+        "R-light-pr-into-develop",
         "platform-static.yml",
-        lambda d: d[True]["pull_request"].update({"types": ["opened", "synchronize", "reopened"]}),
-        "types",
+        lambda d: d[True]["pull_request"].update({"branches": ["develop", "staging", "main"]}),
+        "reaches an ordinary pull request",
     ),
     (
-        "C-drop-labeled-pr-check",
+        "R-light-pr-without-branches",
         "platform-pr-check.yml",
-        lambda d: d[True]["pull_request"].update({"types": ["opened", "synchronize", "reopened"]}),
-        "types",
+        lambda d: d[True]["pull_request"].pop("branches"),
+        "reaches an ordinary pull request",
     ),
-    # leaving draft must start no light run: the shared CI start rule (ADR-889; with an App-token guard it would loop)
     (
-        "C-readd-ready_for_review",
+        "R-light-old-draft-gate",
         "platform-pr-check.yml",
-        lambda d: d[True]["pull_request"].update({"types": [*TYPES, "ready_for_review"]}),
-        "types",
+        lambda d: d["jobs"]["check"].update({"if": OLD_GATE}),
+        "takes a runner on pull_request",
     ),
     (
-        "C-readd-ready_for_review-static",
+        "R-signal-for-every-pr",
+        "a38-pr-event.yml",
+        lambda d: d[True]["pull_request"].pop("branches"),
+        "reaches an ordinary pull request",
+    ),
+    (
+        "R-signal-job-ungated",
+        "a38-pr-event.yml",
+        lambda d: d["jobs"]["event"].pop("if"),
+        "takes a runner on pull_request",
+    ),
+    (
+        "R-signal-no-repo-check",
+        "a38-pr-event.yml",
+        lambda d: d["jobs"]["event"].update({"if": RELEASE_GATE.split(" && ", 1)[1]}),
+        "takes a runner on pull_request",
+    ),
+    (
+        "R-release-source-into-develop",
+        "platform-release-source.yml",
+        lambda d: d[True]["pull_request"].update({"branches": ["develop", "staging", "main"]}),
+        "reaches an ordinary pull request",
+    ),
+    (
+        "R-guard-every-comment",
+        "a38-guard.yml",
+        lambda d: d["jobs"]["guard"].update({"if": OLD_GUARD}),
+        "takes a runner on issue_comment",
+    ),
+    (
+        "R-guard-any-author",
+        "a38-guard.yml",
+        lambda d: d["jobs"]["guard"].update(
+            {
+                "if": GUARD_CONDITION.replace(
+                    " && " + TRUSTED_POSTER,
+                    "",
+                )
+            }
+        ),
+        "takes a runner on issue_comment",
+    ),
+    (
+        "R-guard-push-runs",
+        "a38-guard.yml",
+        lambda d: d["jobs"]["guard"].update({"if": GUARD_CONDITION.replace(RELEASE_RUN, "true")}),
+        "takes a runner on workflow_run",
+    ),
+    # a completed pull_request run counts only as a release pull request's (this repository, head develop or staging)
+    *[
+        (
+            f"R-guard-pull-request-run-{label}-{where}",
+            "a38-guard.yml",
+            lambda d, old=old, new=new, where=where: _guard_replace(d, where, old, new),
+            "takes a runner on workflow_run" if where == "if" else "serialized workflow's group changed",
+        )
+        for label, old, new in RELEASE_RUN_BREACHES
+        for where in ("if", "concurrency")
+    ],
+    (
+        "R-guard-follows-a-heavy-suite",
+        "a38-guard.yml",
+        lambda d: d[True]["workflow_run"].update({"workflows": [*GUARD_FOLLOWS, "test"]}),
+        "workflow_run follows",
+    ),
+    (
+        "R-review-trigger",
         "platform-static.yml",
-        lambda d: d[True]["pull_request"].update({"types": [*TYPES, "ready_for_review"]}),
-        "types",
+        lambda d: d[True].update({"pull_request_review": {"types": ["submitted"]}}),
+        "pull_request_review starts a run",
     ),
     (
-        "C-ready_for_review-instead-of-labeled",
+        "R-review-comment-trigger",
+        "a38-guard.yml",
+        lambda d: d[True].update({"pull_request_review_comment": None}),
+        "pull_request_review_comment starts a run",
+    ),
+    (
+        "R-pull-request-target",
         "platform-static.yml",
-        lambda d: d[True]["pull_request"].update({"types": ["opened", "synchronize", "reopened", "ready_for_review"]}),
-        "types",
+        lambda d: _rename_trigger(d, "pull_request", "pull_request_target"),
+        "pull_request_target starts a run",
     ),
+    ("R-issue-comment-light", "platform-pr-check.yml", lambda d: d[True].update({"issue_comment": None}), "comment"),
     (
-        "c-duplicate-type",
-        "platform-static.yml",
-        lambda d: d[True]["pull_request"].update({"types": [*TYPES, "opened"]}),
-        "types",
-    ),
-    (
-        "c-extra-type",
-        "platform-pr-check.yml",
-        lambda d: d[True]["pull_request"].update({"types": [*TYPES, "edited"]}),
-        "types",
-    ),
-    # D) only the shared triggers in a light workflow
-    (
-        "D-push-without-branches",
+        "R-push-every-branch",
         "platform-static.yml",
         lambda d: d[True].update({"push": None}),
-        "must name exactly the branches",
+        "a push of a feature branch takes a runner",
     ),
     (
-        "f-push-main-only",
+        "R-push-branches-ignore",
+        "platform-pr-check.yml",
+        lambda d: d[True].update({"push": {"branches-ignore": ["main"]}}),
+        "a push of a feature branch takes a runner",
+    ),
+    # L) the light gate and the light triggers
+    ("L-gate-removed", "platform-static.yml", lambda d: d["jobs"]["static"].pop("if"), "lacks the light gate"),
+    (
+        "L-dispatch-without-head-check",
+        "platform-static.yml",
+        lambda d: d["jobs"]["static"]["steps"][0].update({"if": "github.event_name == 'workflow_dispatch'"}),
+        "fail-closed head check",
+    ),
+    (
+        "L-dispatch-any-head",
+        "platform-pr-check.yml",
+        lambda d: d["jobs"]["check"]["steps"][0].update({"if": "false"}),
+        "fail-closed head check",
+    ),
+    (
+        "L-release-without-repo-check",
+        "platform-pr-check.yml",
+        lambda d: d["jobs"]["check"].update(
+            {"if": LIGHT_GATE.replace(" && github.event.pull_request.head.repo.full_name == github.repository", "")}
+        ),
+        "lacks the light gate",
+    ),
+    (
+        "L-labeled-back",
+        "platform-static.yml",
+        lambda d: d[True]["pull_request"].update({"types": [*RELEASE_TYPES, "labeled"]}),
+        "types",
+    ),
+    (
+        "L-ready_for_review",
+        "platform-pr-check.yml",
+        lambda d: d[True]["pull_request"].update({"types": [*RELEASE_TYPES, "ready_for_review"]}),
+        "types",
+    ),
+    (
+        "L-dispatch-without-head-input",
+        "platform-pr-check.yml",
+        lambda d: d[True]["workflow_dispatch"]["inputs"].pop("head"),
+        "without the input head",
+    ),
+    (
+        "L-head-input-optional",
+        "platform-static.yml",
+        lambda d: d[True]["workflow_dispatch"]["inputs"]["head"].update({"required": False}),
+        "without the input head",
+    ),
+    ("L-no-dispatch", "platform-static.yml", lambda d: d[True].pop("workflow_dispatch"), "without workflow_dispatch"),
+    ("L-no-push", "platform-pr-check.yml", lambda d: d[True].pop("push"), "without push"),
+    (
+        "L-push-main-only",
         "platform-static.yml",
         lambda d: d[True].update({"push": {"branches": ["main"]}}),
         "must name exactly the branches",
     ),
+    # G1) the gate
     (
-        "f-push-develop-only",
+        "G1-condition-any-author",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update(
+            {
+                "if": GATE_CONDITION.replace(
+                    " && " + TRUSTED_POSTER,
+                    "",
+                )
+            }
+        ),
+        "the gate condition changed",
+    ),
+    (
+        "G1-condition-no-marker",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update(
+            {"if": GATE_CONDITION.replace(" && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->')", "")}
+        ),
+        "the gate condition changed",
+    ),
+    (
+        "G1-condition-any-review",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update({"if": GATE_CONDITION.replace("First review", "review")}),
+        "the gate condition changed",
+    ),
+    (
+        "G1-condition-platform-reviews-only",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update(
+            {"if": GATE_CONDITION.replace("'First review with '", "'First review with Review session'")}
+        ),
+        "the gate condition changed",
+    ),
+    (
+        "G1-edited-comments",
+        GATE_FILE,
+        lambda d: d[True]["issue_comment"].update({"types": ["created", "edited"]}),
+        "created comments only",
+    ),
+    (
+        "G1-checks-out",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB]["steps"].insert(0, {"uses": "actions/checkout@v7"}),
+        "checks out or uses",
+    ),
+    # a bot's association never counts: dropping the type check lets github-actions[bot], renovate[bot] or
+    # dependabot[bot] (CONTRIBUTOR once one of their commits is on the default branch) start the gate or the guard
+    (
+        "A-bot-type-check-dropped-gate",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update(
+            {"if": d["jobs"][GATE_JOB]["if"].replace("github.event.comment.user.type != 'Bot' && ", "")}
+        ),
+        "the gate condition changed",
+    ),
+    (
+        "A-bot-type-check-dropped-guard",
+        "a38-guard.yml",
+        lambda d: _guard_replace(d, "if", "github.event.comment.user.type != 'Bot' && ", ""),
+        "takes a runner on issue_comment",
+    ),
+    (
+        "A-bot-type-check-dropped-guard-group",
+        "a38-guard.yml",
+        lambda d: _guard_replace(d, "group", "github.event.comment.user.type != 'Bot' && ", ""),
+        "serialized workflow's group changed",
+    ),
+    (
+        "A-bot-type-check-inverted-gate",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update(
+            {"if": d["jobs"][GATE_JOB]["if"].replace("user.type != 'Bot' &&", "user.type != 'User' &&")}
+        ),
+        "the gate condition changed",
+    ),
+    (
+        "G1-write-token",
+        GATE_FILE,
+        lambda d: d["permissions"].update({"contents": "write"}),
+        "gate permissions",
+    ),
+    (
+        "G1-dispatch-without-head",
+        GATE_FILE,
+        lambda d: _gate_script(d, '("head", head))', '("head", ""))'),
+        GATE_SCRIPT_CHANGED,
+    ),
+    # no expression in the gate's script: the event's values come through env only (no script injection)
+    *[
+        (
+            f"G1-expression-in-script-{label}",
+            GATE_FILE,
+            lambda d, old=old, new=new: _gate_script_must(d, old, new),
+            GATE_SCRIPT_EXPRESSION,
+        )
+        for label, old, new in (
+            (
+                "comment-body",
+                'os.environ.get("COMMENT_ID", "")',
+                'os.environ.get("COMMENT_ID", "") or """${{ github.event.comment.body }}"""',
+            ),
+            ("pr-number", 'os.environ["PR"]', '"${{ github.event.issue.number }}"'),
+            ("in-a-comment", "import json, os, re, subprocess, sys", "import json, os, re, subprocess, sys  # ${{1}}"),
+        )
+    ],
+    # only a file that declares the input head is dispatched; no dispatch without inputs, no 422 fallback
+    (
+        "G2-dispatches-a-file-without-head",
+        GATE_FILE,
+        lambda d: _gate_script(d, 'if inputs is None or "head" not in inputs:', "if inputs is None:"),
+        GATE_SCRIPT_CHANGED,
+    ),
+    (
+        "G2-remedy-dropped",
+        GATE_FILE,
+        lambda d: _gate_script(d, 'REMEDY = "take develop once, then Review 1 for the new head"', 'REMEDY = ""'),
+        GATE_SCRIPT_CHANGED,
+    ),
+    (
+        "G2-second-dispatch-without-inputs",
+        GATE_FILE,
+        lambda d: _gate_script(
+            d,
+            "def notice(text):",
+            'def again(repo, workflow, branch):\n    gh("workflow", "run", workflow, "--repo", repo, "--ref", branch)'
+            "\n\n\ndef notice(text):",
+        ),
+        GATE_SCRIPT_CHANGED,
+    ),
+    (
+        "G2-422-fallback",
+        GATE_FILE,
+        lambda d: _gate_script(d, "def notice(text):", '# "Unexpected inputs": try once more\ndef notice(text):'),
+        GATE_SCRIPT_CHANGED,
+    ),
+    (
+        "G2-base-call-without-fields",
+        GATE_FILE,
+        lambda d: _gate_script(d, "def notice(text):", "def plain(base):\n    gh(*base)\n\n\ndef notice(text):"),
+        GATE_SCRIPT_CHANGED,
+    ),
+    (
+        "G1-no-review-check",
+        GATE_FILE,
+        lambda d: _gate_script(d, "if review1_head(comment) == head]", "if review1_head(comment)]"),
+        GATE_SCRIPT_CHANGED,
+    ),
+    (
+        "G1-misses-a-light-workflow",
+        GATE_FILE,
+        lambda d: _gate_script(d, '"platform-static.yml": (', '"platform-lint.yml": ('),
+        GATE_SCRIPT_CHANGED,
+    ),
+    (
+        "G1-required-name",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update({"name": "check"}),
+        "carries the required check name",
+    ),
+    (
+        "G1-cancelled-by-a-group",
+        GATE_FILE,
+        lambda d: d.update({"concurrency": {"group": "gate", "cancel-in-progress": True}}),
+        "serialized workflow got a concurrency group",
+    ),
+    # X) the cancellers
+    (
+        "X-group-differs",
+        "ci-cancel-platform-static.yml",
+        lambda d: d["concurrency"].update({"group": "platform-static-${{ github.sha }}"}),
+        "canceller group",
+    ),
+    (
+        "X-heavy-group-differs",
+        "ci-cancel-test.yml",
+        lambda d: d["concurrency"].update({"group": "tests-${{ github.ref }}"}),
+        "canceller group",
+    ),
+    (
+        "X-no-cancel",
+        "ci-cancel-platform-pr-check.yml",
+        lambda d: d["concurrency"].update({"cancel-in-progress": False}),
+        "without cancel-in-progress",
+    ),
+    (
+        "X-job-runs",
+        "ci-cancel-platform-pr-check.yml",
+        lambda d: d["jobs"]["cancel"].update({"if": True}),
+        "canceller job runs",
+    ),
+    (
+        "X-job-condition-string",
+        "ci-cancel-platform-static.yml",
+        lambda d: d["jobs"]["cancel"].update({"if": "false"}),
+        "canceller job runs",
+    ),
+    (
+        "X-required-name",
+        "ci-cancel-platform-static.yml",
+        lambda d: d["jobs"]["cancel"].update({"name": "static"}),
+        "carries the required check name",
+    ),
+    (
+        "X-on-develop",
+        "ci-cancel-platform-pr-check.yml",
+        lambda d: d[True].update({"push": {"branches-ignore": ["staging", "main"]}}),
+        "canceller trigger",
+    ),
+    (
+        "X-on-pull-request",
+        "ci-cancel-platform-web.yml",
+        lambda d: d[True].update({"pull_request": None}),
+        "canceller trigger",
+    ),
+    # a heavy suite's canceller runs on every branch; a light workflow's leaves develop, staging and main alone
+    *[
+        (
+            f"X-heavy-canceller-{label}-{target}",
+            f"{CANCEL_PREFIX}{target}",
+            lambda d, push=push: d[True].update({"push": push}),
+            "canceller trigger",
+        )
+        for target in sorted(HEAVY_SUITES)
+        for label, push in (
+            ("ignores-the-long-lived-branches", {"branches-ignore": ["develop", "staging", "main"]}),
+            ("ignores-develop", {"branches-ignore": ["develop"]}),
+            ("feature-branches-only", {"branches": ["feature/**"]}),
+            ("no-filter-with-tags", None),
+        )
+    ],
+    *[
+        (
+            f"X-light-canceller-on-every-branch-{target}",
+            f"{CANCEL_PREFIX}{target}",
+            lambda d: d[True].update({"push": {"branches": ["**"]}}),
+            "canceller trigger",
+        )
+        for target in sorted(LIGHT_FILES)
+    ],
+    # the close of a release pull request cancels its own runs, never a long-lived branch's push runs
+    (
+        "X-release-close-cancels-nothing",
+        "ci-cancel-platform-pr-check.yml",
+        lambda d: d["concurrency"].update(
+            {
+                "group": d["concurrency"]["group"].replace(
+                    "github.head_ref) || format('refs/pull/{0}/merge', github.event.pull_request.number)) ||",
+                    "github.head_ref) || format('closed-{0}', github.run_id)) ||",
+                )
+            }
+        ),
+        "canceller group",
+    ),
+    (
+        "X-release-close-cancels-develop",
+        "ci-cancel-platform-static.yml",
+        lambda d: d["concurrency"].update(
+            {
+                "group": d["concurrency"]["group"].replace(
+                    "github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && ", ""
+                )
+            }
+        ),
+        "canceller group",
+    ),
+    # D3) the race of a moved head fails closed
+    (
+        "R3-race-step-removed",
         "platform-pr-check.yml",
-        lambda d: d[True].update({"push": {"branches": ["develop"]}}),
-        "must name exactly the branches",
+        lambda d: d["jobs"]["check"]["steps"].pop(0),
+        "fail-closed head check",
     ),
     (
-        "M2-docker-image-step",
+        "R3-race-step-after-checkout",
         "platform-static.yml",
-        lambda d: _step(d["jobs"]["static"], {"uses": "docker://postgres:16"}),
-        "Docker",
+        lambda d: d["jobs"]["static"]["steps"].insert(0, d["jobs"]["static"]["steps"].pop(1)),
+        "fail-closed head check",
     ),
     (
-        "M2-systemctl-start",
+        "R3-race-step-passes",
+        "platform-static.yml",
+        lambda d: d["jobs"]["static"]["steps"][0].update({"run": "echo moved"}),
+        "fail-closed head check",
+    ),
+    (
+        "R3-race-step-wrong-condition",
         "platform-pr-check.yml",
-        lambda d: _step(d["jobs"]["check"], {"run": "sudo systemctl start postgresql"}),
-        "starts a service",
+        lambda d: d["jobs"]["check"]["steps"][0].update(
+            {"if": "github.event_name == 'workflow_dispatch' && inputs.head == github.sha"}
+        ),
+        "fail-closed head check",
     ),
     (
-        "M2-initdb",
-        "platform-static.yml",
-        lambda d: _step(d["jobs"]["static"], {"run": "initdb -D /tmp/pg && pg_ctl -D /tmp/pg start"}),
-        "starts a service",
+        "R3-job-skipped-on-a-moved-head",
+        "platform-pr-check.yml",
+        lambda d: d["jobs"]["check"].update(
+            {
+                "if": LIGHT_GATE.replace(
+                    "github.event_name == 'workflow_dispatch'",
+                    "(github.event_name == 'workflow_dispatch' && inputs.head == github.sha)",
+                )
+            }
+        ),
+        "lacks the light gate",
     ),
-    ("D-issue-comment", "platform-pr-check.yml", lambda d: d[True].update({"issue_comment": None}), "issue_comment"),
+    # the fail-closed step cannot be bypassed: its key set is exact, and the light job has no continue-on-error
+    *[
+        (
+            f"R3-first-step-{key}-{name}",
+            name,
+            lambda d, job=job, key=key, value=value: d["jobs"][job]["steps"][0].update({key: value}),
+            "the fail-closed head check has the keys",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+        for key, value in (
+            ("continue-on-error", True),
+            ("continue-on-error", "${{ true }}"),
+            ("shell", "true {0}"),
+            ("timeout-minutes", 0),
+            ("working-directory", "/tmp"),
+        )
+    ],
+    *[
+        (
+            f"R3-job-continue-on-error-{label}-{name}",
+            name,
+            lambda d, job=job, value=value: d["jobs"][job].update({"continue-on-error": value}),
+            "continue-on-error on a light job",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+        for label, value in (("true", True), ("expression", "${{ inputs.head != github.sha }}"))
+    ],
+    # no later step of a light job runs after the fail-closed first step failed
+    *[
+        (
+            f"R4-later-step-{label}-{name}",
+            name,
+            lambda d, job=job, condition=condition: d["jobs"][job]["steps"][-1].update({"if": condition}),
+            "runs after a failure",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+        for label, condition in (
+            ("always", "always()"),
+            ("expression-always", "${{ always() }}"),
+            ("failure", "failure()"),
+            ("not-cancelled", "!cancelled()"),
+            ("spaced", "success() || failure ()"),
+            ("not-success", "!success()"),
+            ("success-or-true", "success() || true"),
+            ("capital-always", "Always()"),
+            ("upper-failure", "FAILURE()"),
+            ("expression-not-cancelled-case", "${{ !Cancelled() }}"),
+            ("success-or-context", "success() || github.event_name == 'workflow_dispatch'"),
+            ("coerced-number-string", "always() && 1 == '1'"),
+            ("coerced-null", "always() && null == 0"),
+            ("coerced-false", "always() && false == 0"),
+            ("coerced-empty-string", "always() && '' == 0"),
+            ("from-json", "always() && fromJSON('true') == 1"),
+            ("contains", "always() && contains(fromJSON('[1]'), '1')"),
+            ("format", "always() && format('{{0}}', 'x') == '{0}'"),
+            ("always-equals-one", "always() == 1"),
+            ("failure-equals-string-one", "failure() == '1'"),
+            ("always-and-ref-main", "always() && github.ref == 'refs/heads/main'"),
+            ("not-always", "!always()"),
+            ("cancelled-and-context", "cancelled() && github.ref != ''"),
+            ("cancelled-exactly", "cancelled()"),
+            ("cancelled-expression", "${{ Cancelled() }}"),
+            ("embedded-template-after-success", "success() && '${{ always() }}'"),
+            ("embedded-template-only", "'${{ success() }}'"),
+            ("embedded-template-in-comparison", "github.ref != '${{ always() }}'"),
+            ("embedded-template-in-text", "'x${{ failure() }}y'"),
+            # text around the template: GitHub makes it format(...) with success(), truthy, without success() &&
+            ("template-trailing-space", "${{ success() }} "),
+            ("template-leading-space", " ${{ success() }}"),
+            ("template-block-scalar-newline", "${{ success() }}\n"),
+            ("template-conjunction-trailing-newline", "${{ success() && github.ref != '' }}\n"),
+            ("unbalanced-open", "success() && (github.ref != ''"),
+            ("unbalanced-close-no-status", "github.ref != '')"),
+            ("unbalanced-in-template-no-status", "${{ (github.ref == 'a' }}"),
+        )
+    ],
+    *[
+        (
+            f"R4-always-before-the-checkout-{name}",
+            name,
+            lambda d, job=job: d["jobs"][job]["steps"].insert(1, {"if": "Always()", "run": "echo after a failure"}),
+            "runs after a failure",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+    ],
     (
-        "D-pull-request-target",
+        "R4-inserted-cleanup-step",
         "platform-static.yml",
-        lambda d: _rename_trigger(d, "pull_request", "pull_request_target"),
-        "pull_request_target outside CONTROL",
+        lambda d: d["jobs"]["static"]["steps"].insert(1, {"if": "${{ !cancelled() }}", "run": "echo cleanup"}),
+        "runs after a failure",
     ),
-    # H) the shared triggers are required
-    ("H-no-dispatch", "platform-static.yml", lambda d: d[True].pop("workflow_dispatch"), "without workflow_dispatch"),
-    ("H-no-push", "platform-pr-check.yml", lambda d: d[True].pop("push"), "without push"),
-    # E) serialized workflows keep their group and never cancel
+    # the gate decides on the base permission, not on the role name
+    (
+        "P8-gate-decides-on-role-name",
+        GATE_FILE,
+        lambda d: _gate_script(
+            d, 'return answer.get("permission") in WRITERS', 'return answer.get("role_name") in WRITERS'
+        ),
+        GATE_SCRIPT_CHANGED,
+    ),
+    # the platform Apps' Review 1 comments count; any other bot does not
+    (
+        "A1-gate-without-platform-apps",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update(
+            {"if": GATE_CONDITION.replace(TRUSTED_POSTER, f"({TRUSTED_ASSOCIATION})")}
+        ),
+        "the gate condition changed",
+    ),
+    (
+        "A2-gate-any-bot",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update(
+            {"if": GATE_CONDITION.replace(PLATFORM_APP_CLAUSE, "(github.event.comment.user.type == 'Bot')")}
+        ),
+        "the gate condition changed",
+    ),
+    (
+        "A3-gate-login-without-type",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update(
+            {"if": GATE_CONDITION.replace("github.event.comment.user.type == 'Bot' && ", "")}
+        ),
+        "the gate condition changed",
+    ),
+    (
+        "A4-guard-without-platform-apps",
+        "a38-guard.yml",
+        lambda d: d["jobs"]["guard"].update(
+            {"if": GUARD_CONDITION.replace(TRUSTED_POSTER, f"({TRUSTED_ASSOCIATION})")}
+        ),
+        "takes a runner on issue_comment",
+    ),
+    (
+        "A5-guard-any-bot",
+        "a38-guard.yml",
+        lambda d: d["jobs"]["guard"].update(
+            {"if": GUARD_CONDITION.replace(PLATFORM_APP_CLAUSE, "(github.event.comment.user.type == 'Bot')")}
+        ),
+        "takes a runner on issue_comment",
+    ),
+    # nothing outside the first step may neutralise it: no defaults, and exactly the pinned workflow and job env
+    *[
+        (
+            f"S1-workflow-defaults-{key}-{name}",
+            name,
+            lambda d, key=key, value=value: d.update({"defaults": {"run": {key: value}}}),
+            "workflow-level defaults",
+        )
+        for name in sorted(LIGHT_FILES)
+        for key, value in DEFAULTS_BREACHES
+    ],
+    *[
+        (
+            f"S2-job-defaults-{key}-{name}",
+            name,
+            lambda d, job=job, key=key, value=value: d["jobs"][job].update({"defaults": {"run": {key: value}}}),
+            "job-level defaults",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+        for key, value in DEFAULTS_BREACHES
+    ],
+    *[
+        (
+            f"S3-workflow-env-{variable}-{name}",
+            name,
+            lambda d, variable=variable, value=value: d.update({"env": {variable: value}}),
+            "workflow env",
+        )
+        for name in sorted(LIGHT_FILES)
+        for variable, value in (
+            ("BASH_ENV", "/tmp/x"),
+            ("ENV", "/tmp/x"),
+            ("SHELLOPTS", "xtrace"),
+            ("BASHOPTS", "extdebug"),
+            ("BASH_FUNC_exit%%", "() { :; }"),
+            ("PATH", "/tmp:/usr/bin"),
+            ("HARMLESS", "1"),
+        )
+    ],
+    *[
+        (
+            f"S4-job-env-{variable}-{name}",
+            name,
+            lambda d, job=job, variable=variable, value=value: d["jobs"][job].update({"env": {variable: value}}),
+            "job env",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+        for variable, value in (
+            ("BASH_ENV", "/tmp/x"),
+            ("ENV", "/tmp/x"),
+            ("SHELLOPTS", "xtrace"),
+            ("BASHOPTS", "extdebug"),
+            ("BASH_FUNC_exit%%", "() { :; }"),
+            ("PATH", "/tmp:/usr/bin"),
+            ("HARMLESS", "1"),
+        )
+    ],
+    # no action outside the pinned ones: its pre hook would run before the first step
+    *[
+        (
+            f"S5-action-{label}-{where}-{name}",
+            name,
+            lambda d, job=job, uses=uses, at=at: d["jobs"][job]["steps"].insert(
+                at if at >= 0 else len(d["jobs"][job]["steps"]), {"uses": uses}
+            ),
+            "not a pinned action",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+        for label, uses in ACTION_BREACHES
+        for where, at in (("after-first-step", 1), ("last", -1))
+    ],
+    *[
+        (
+            f"S6-checkout-ref-swapped-{name}",
+            name,
+            lambda d, job=job: next(s for s in d["jobs"][job]["steps"] if "uses" in s).update(
+                {"uses": "actions/checkout@v4"}
+            ),
+            "not a pinned action",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+    ],
+    (
+        "S7-setup-python-in-the-pr-check",
+        "platform-pr-check.yml",
+        lambda d: d["jobs"]["check"]["steps"].insert(1, {"uses": SETUP_PYTHON_ACTION}),
+        "not a pinned action",
+    ),
+    *[
+        (
+            f"S8-job-calls-a-workflow-{name}",
+            name,
+            lambda d, job=job: d["jobs"][job].update({"uses": "./.github/workflows/test.yml"}),
+            "a light job calls the workflow",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+    ],
+    # the whole run text of the first step is pinned: no line may make it green on GitHub
+    *[
+        (
+            f"S9-first-step-run-{label}-{name}",
+            name,
+            lambda d, job=job, edit=edit: d["jobs"][job]["steps"][0].update(
+                {"run": edit(d["jobs"][job]["steps"][0]["run"])}
+            ),
+            "fail-closed head check",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+        for label, edit in RUN_EDITS
+    ],
+    # P1) a padded or block-scalar template in a pinned job condition is always true on GitHub
+    *[
+        (
+            f"P1-padded-job-condition-{label}-{name}-{job or 'canceller'}",
+            name,
+            lambda d, job=job, how=how: _pad_condition(d["jobs"][job or next(iter(d["jobs"]))], how),
+            "padded condition",
+        )
+        for name, job in PADDED_TARGETS
+        for label, how in PADDINGS
+    ],
+    # P2) the same on the first step's own condition
+    *[
+        (
+            f"P2-padded-first-step-condition-{label}-{name}",
+            name,
+            lambda d, job=job, how=how: _pad_condition(d["jobs"][job]["steps"][0], how),
+            "padded condition of the fail-closed head check",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+        for label, how in PADDINGS
+    ],
+    # P3) no job dependency on a light job unless pinned
+    *[
+        (
+            f"P3-needs-{label}-{name}",
+            name,
+            lambda d, job=job, needs=needs: d["jobs"][job].update({"needs": needs}),
+            "needs",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+        for label, needs in (("name", "prepare"), ("list", ["prepare"]), ("empty-list", []))
+    ],
+    # P5) the whole script is pinned: the bypasses that partial checks missed
+    *[
+        (
+            f"P5-gate-{label}",
+            GATE_FILE,
+            lambda d, old=old, new=new: _gate_script_must(d, old, new),
+            GATE_SCRIPT_CHANGED,
+        )
+        for label, old, new in GATE_BYPASSES
+    ],
+    *[
+        (
+            f"P5-gate-step-{label}",
+            GATE_FILE,
+            lambda d, key=key, value=value: d["jobs"][GATE_JOB]["steps"][0].update({key: value}),
+            GATE_SCRIPT_CHANGED,
+        )
+        for label, key, value in (
+            ("shell", "shell", "python3 {0}"),
+            ("env-pr", "env", {**GATE_STEP["env"], "PR": "${{ inputs.pr }}"}),  # type: ignore[dict-item]
+            ("env-extra", "env", {**GATE_STEP["env"], "PYTHONPATH": "/tmp"}),  # type: ignore[dict-item]
+            ("continue-on-error", "continue-on-error", True),
+        )
+    ],
+    (
+        "P5-gate-second-step",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB]["steps"].append({"run": "gh workflow run test.yml"}),
+        GATE_SCRIPT_CHANGED,
+    ),
+    (
+        "P5-gate-trailing-whitespace",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB]["steps"][0].update({"run": d["jobs"][GATE_JOB]["steps"][0]["run"] + " "}),
+        GATE_SCRIPT_CHANGED,
+    ),
+    # P4) the gate starts workflows only through its one pinned dispatch
+    *[
+        (
+            f"P4-gate-{label}",
+            GATE_FILE,
+            lambda d, code=code: _gate_script(d, "def notice(text):", code + "\n\n\ndef notice(text):"),
+            expected,
+        )
+        for label, code, expected in GATE_START_BREACHES
+    ],
+    # the first step runs for every event the job runs for, so its case-sensitive compare is never skipped
+    *[
+        (
+            f"S11-first-step-dispatch-only-{name}",
+            name,
+            lambda d, job=job: d["jobs"][job]["steps"][0].update(
+                {"if": "github.event_name == 'workflow_dispatch' && inputs.head != github.sha"}
+            ),
+            "fail-closed head check",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+    ],
+    # the runner is pinned exactly
+    *[
+        (
+            f"S10-runs-on-{label}-{name}",
+            name,
+            lambda d, job=job, runner=runner: d["jobs"][job].update({"runs-on": runner}),
+            "runs-on",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+        for label, runner in RUNS_ON_BREACHES
+    ],
+    # a cancelled dispatched light run (a new commit or the close cancelled it) starts no guard job
+    (
+        "C1-guard-runs-for-a-cancelled-light-run",
+        "a38-guard.yml",
+        lambda d: d["jobs"]["guard"].update(
+            {"if": GUARD_CONDITION.replace("github.event.workflow_run.conclusion != 'cancelled' && ", "")}
+        ),
+        "takes a runner on workflow_run",
+    ),
+    (
+        "C2-guard-group-keeps-a-cancelled-light-run",
+        "a38-guard.yml",
+        lambda d: d["concurrency"].update(
+            {
+                "group": SERIALIZED_GROUPS["a38-guard.yml"].replace(  # type: ignore[union-attr]
+                    "github.event.workflow_run.conclusion != 'cancelled' && ", ""
+                )
+            }
+        ),
+        "serialized workflow's group changed",
+    ),
+    # the former login dfx-agent-ci[bot] is no account any more: re-adding it to an allowlist is a breach
+    (
+        "A7-gate-condition-readds-the-former-login",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update(
+            {"if": GATE_CONDITION.replace('["dfx-agent[bot]"]', '["dfx-agent[bot]","dfx-agent-ci[bot]"]')}
+        ),
+        "the gate condition changed",
+    ),
+    (
+        "A8-guard-condition-readds-the-former-login",
+        "a38-guard.yml",
+        lambda d: d["jobs"]["guard"].update(
+            {"if": GUARD_CONDITION.replace('["dfx-agent[bot]"]', '["dfx-agent[bot]","dfx-agent-ci[bot]"]')}
+        ),
+        "takes a runner on issue_comment",
+    ),
+    (
+        "A9-gate-script-readds-the-former-login",
+        GATE_FILE,
+        lambda d: _gate_script(
+            d, 'PLATFORM_APPS = {"dfx-agent[bot]"}', 'PLATFORM_APPS = {"dfx-agent[bot]", "dfx-agent-ci[bot]"}'
+        ),
+        GATE_SCRIPT_CHANGED,
+    ),
+    (
+        "A6-gate-script-without-the-allowlist",
+        GATE_FILE,
+        lambda d: _gate_script(d, 'PLATFORM_APPS = {"dfx-agent[bot]"}', "PLATFORM_APPS = set()"),
+        GATE_SCRIPT_CHANGED,
+    ),
+    # D2) private members (CONTRIBUTOR) pass the conditions; the gate checks write access itself
+    (
+        "D2-gate-without-contributor",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update({"if": GATE_CONDITION.replace(',"CONTRIBUTOR"', "")}),
+        "the gate condition changed",
+    ),
+    (
+        "D2-guard-without-contributor",
+        "a38-guard.yml",
+        lambda d: d["jobs"]["guard"].update({"if": GUARD_CONDITION.replace(',"CONTRIBUTOR"', "")}),
+        "takes a runner on issue_comment",
+    ),
+    (
+        "D2-gate-any-association",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update({"if": GATE_CONDITION.replace(',"CONTRIBUTOR"', ',"CONTRIBUTOR","NONE"')}),
+        "the gate condition changed",
+    ),
+    # X) a closed pull request ends its runs the same way
+    (
+        "X-no-closed-trigger",
+        "ci-cancel-platform-pr-check.yml",
+        lambda d: d[True].pop("pull_request"),
+        "canceller trigger",
+    ),
+    (
+        "X-closed-and-opened",
+        "ci-cancel-test.yml",
+        lambda d: d[True]["pull_request"].update({"types": ["closed", "opened"]}),
+        "canceller trigger",
+    ),
+    (
+        "X-closed-key-is-the-merge-ref",
+        "ci-cancel-platform-static.yml",
+        lambda d: d["concurrency"].update({"group": "platform-static-${{ github.ref }}"}),
+        "canceller group",
+    ),
+    (
+        "X-closed-fork-joins-a-branch",
+        "ci-cancel-platform-runner.yml",
+        lambda d: d["concurrency"].update(
+            {
+                "group": d["concurrency"]["group"].replace(
+                    "github.event.pull_request.head.repo.full_name == github.repository && ", ""
+                )
+            }
+        ),
+        "canceller group",
+    ),
+    (
+        "X-closed-release-pr-cancels-develop",
+        "ci-cancel-platform-pr-check.yml",
+        lambda d: d["concurrency"].update(
+            {"group": d["concurrency"]["group"].replace("github.head_ref != 'develop' && ", "")}
+        ),
+        "canceller group",
+    ),
+    (
+        "X-closed-job-runs",
+        "ci-cancel-platform-web-e2e.yml",
+        lambda d: d["jobs"]["cancel"].update({"if": "github.event_name == 'pull_request'"}),
+        "takes a runner on pull_request",
+    ),
+    # the gate has no concurrency group, at the workflow or the job level
+    (
+        "G1-job-concurrency",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update({"concurrency": {"group": "gate", "cancel-in-progress": False}}),
+        "job-level concurrency",
+    ),
+    # E) serialized workflows keep their group and cancel no run in progress
     (
         "E-release-cancels",
         "auto-release-pr.yaml",
@@ -453,6 +2494,47 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "agent-core-dev.yaml",
         lambda d: d.update({"concurrency": {"group": REF_GROUP, "cancel-in-progress": True}}),
         "got a concurrency group",
+    ),
+    # a) a heavy job on a pull request or a push
+    (
+        "a-heavy-on-pr",
+        "test.yml",
+        lambda d: d.update({True: {"pull_request": {"branches": ["main"], "types": RELEASE_TYPES}}}),
+        "is not LIGHT",
+    ),
+    ("a-heavy-on-push", "platform-runner.yml", lambda d: d.update({True: {"push": None}}), "is not LIGHT"),
+    # b) a service, a Docker build or a browser in a light job
+    ("b-service", "platform-static.yml", lambda d: d["jobs"]["static"].update({"services": {"db": {}}}), "services"),
+    ("b-docker", "platform-static.yml", lambda d: _step(d["jobs"]["static"], {"run": "docker build ."}), "Docker"),
+    (
+        "b-playwright",
+        "platform-static.yml",
+        lambda d: _step(d["jobs"]["static"], {"run": "npx playwright install --with-deps chromium"}),
+        "browser",
+    ),
+    (
+        "b-docker-image-step",
+        "platform-static.yml",
+        lambda d: _step(d["jobs"]["static"], {"uses": "docker://postgres:16"}),
+        "Docker",
+    ),
+    (
+        "b-systemctl-start",
+        "platform-pr-check.yml",
+        lambda d: _step(d["jobs"]["check"], {"run": "sudo systemctl start postgresql"}),
+        "starts a service",
+    ),
+    (
+        "b-initdb",
+        "platform-static.yml",
+        lambda d: _step(d["jobs"]["static"], {"run": "initdb -D /tmp/pg && pg_ctl -D /tmp/pg start"}),
+        "starts a service",
+    ),
+    (
+        "b-gate-docker",
+        GATE_FILE,
+        lambda d: _step(d["jobs"][GATE_JOB], {"run": "docker run alpine"}),
+        "Docker",
     ),
     # G) control jobs run no build, test or container
     (
@@ -479,7 +2561,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: _step(d["jobs"]["event"], {"uses": "actions/setup-node@v4"}),
         "control job uses",
     ),
-    # J) no automatic job starts a workflow or a heavy suite
+    # J) no automatic job but the gate starts a workflow or a heavy suite
     (
         "J-guard-dispatches",
         "a38-guard.yml",
@@ -497,6 +2579,18 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "auto-release-pr.yaml",
         lambda d: _step(d["jobs"]["create-release-pr"], {"run": "gh run rerun 1"}),
         "starts another workflow run",
+    ),
+    (
+        "J-light-dispatches",
+        "platform-static.yml",
+        lambda d: _step(d["jobs"]["static"], {"run": "gh workflow run test.yml"}),
+        "starts another workflow run",
+    ),
+    (
+        "J-gate-runs-pytest",
+        GATE_FILE,
+        lambda d: _step(d["jobs"][GATE_JOB], {"run": "python3 -m pytest"}),
+        "heavy suite's command",
     ),
     (
         "J-full-pytest-in-light",
@@ -530,7 +2624,9 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     (
         "J-calls-heavy-workflow",
         "platform-pr-check.yml",
-        lambda d: d["jobs"].update({"guest": {"if": GATE, "uses": "./.github/workflows/platform-guest-linux.yml"}}),
+        lambda d: d["jobs"].update(
+            {"guest": {"if": LIGHT_GATE, "uses": "./.github/workflows/platform-guest-linux.yml"}}
+        ),
         "calls the workflow",
     ),
     # K) exact groups
@@ -541,9 +2637,15 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "concurrency group is not",
     ),
     (
-        "K-old-label-group",
+        "K-light-workflow-group",
         "platform-static.yml",
-        lambda d: d["concurrency"].update({"group": GROUP + OLD_LABEL_GROUP}),
+        lambda d: d["concurrency"].update({"group": REF_GROUP}),
+        "concurrency group is not",
+    ),
+    (
+        "K-light-pr-group",
+        "platform-pr-check.yml",
+        lambda d: d["concurrency"].update({"group": GROUP}),
         "concurrency group is not",
     ),
     (
@@ -553,18 +2655,23 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "concurrency group is not",
     ),
     ("K-no-cancel", "platform-static.yml", lambda d: d["concurrency"].update({"cancel-in-progress": False}), "cancel"),
-    # Review 2 of #889, finding 2.8: the gaps of these rules
-    # - the control exemption is closed: triggers (the guard's too) and jobs are pinned, not checked by a tool list
+    (
+        "K-light-with-workflow-call",
+        "platform-static.yml",
+        lambda d: (d[True].update({"workflow_call": None}), d["concurrency"].update({"group": "static"})),
+        "concurrency group is not",
+    ),
+    (
+        "K-job-concurrency",
+        "platform-static.yml",
+        lambda d: d["jobs"]["static"].update({"concurrency": {"group": "static", "cancel-in-progress": False}}),
+        "job-level concurrency",
+    ),
+    # P) the control workflows are pinned
     (
         "P-guard-new-trigger",
         "a38-guard.yml",
-        lambda d: d[True].update({"pull_request": {"types": ["ready_for_review"]}}),
-        "control workflow changed",
-    ),
-    (
-        "P-guard-follows-a-light-workflow",
-        "a38-guard.yml",
-        lambda d: d[True]["workflow_run"].update({"workflows": ["a38 pr event", "platform static"]}),
+        lambda d: d[True].update({"pull_request": {"branches": ["main"], "types": ["ready_for_review"]}}),
         "control workflow changed",
     ),
     (
@@ -579,26 +2686,12 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: _step(d["jobs"]["source"], {"run": "bash scripts/ci.sh"}),
         "control workflow changed",
     ),
-    # - a light workflow that may also be called keeps the group of rule K
-    (
-        "K-light-with-workflow-call",
-        "platform-static.yml",
-        lambda d: (d[True].update({"workflow_call": None}), d["concurrency"].update({"group": "static"})),
-        "concurrency group is not",
-    ),
-    # - no group of a job's own
-    (
-        "K-job-concurrency",
-        "platform-static.yml",
-        lambda d: d["jobs"]["static"].update({"concurrency": {"group": "static", "cancel-in-progress": False}}),
-        "job-level concurrency",
-    ),
     # - a remote reusable workflow is no light workflow, whatever its file name
     (
         "J-remote-reusable-job",
         "platform-pr-check.yml",
         lambda d: d["jobs"].update(
-            {"remote": {"if": GATE, "uses": "example-org/other/.github/workflows/platform-static.yml@main"}}
+            {"remote": {"if": LIGHT_GATE, "uses": "example-org/other/.github/workflows/platform-static.yml@main"}}
         ),
         "calls the workflow",
     ),
@@ -608,7 +2701,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: _step(d["jobs"]["static"], {"uses": "example-org/other/.github/workflows/platform-static.yml@v1"}),
         "a step uses the workflow",
     ),
-    # - one standard runner: no matrix, no larger runner
+    # M) one standard runner: no matrix, no larger runner
     (
         "M-matrix",
         "platform-static.yml",
@@ -619,6 +2712,12 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "M-larger-runner",
         "platform-pr-check.yml",
         lambda d: d["jobs"]["check"].update({"runs-on": "ubuntu-latest-16-cores"}),
+        "runs on",
+    ),
+    (
+        "M-larger-runner-gate",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update({"runs-on": "ubuntu-latest-16-cores"}),
         "runs on",
     ),
     (
@@ -646,20 +2745,52 @@ def test_a_breach_is_found(case: str, name: str, change: Any, expected: str) -> 
     assert any(expected in line and line.startswith(name) for line in found), (case, found)
 
 
+@pytest.mark.parametrize("name", sorted([GATE_FILE, *(f"{CANCEL_PREFIX}{target}" for target in CANCEL_TARGETS)]))
+def test_a_missing_gate_or_canceller_is_a_breach(name: str) -> None:
+    workflows = committed()
+    del workflows[name]
+    assert any("is missing" in line or "has no canceller" in line for line in violations(workflows))
+
+
+def test_a_new_workflow_on_any_pull_request_event_is_a_breach() -> None:
+    job = {"runs-on": "ubuntu-latest", "steps": [{"run": "echo hi"}]}
+    for on in (
+        {"pull_request": {"types": RELEASE_TYPES}},
+        {"pull_request": {"branches": ["main"]}},
+        {"issue_comment": {"types": ["created"]}},
+        {"workflow_run": {"workflows": ["platform-static"], "types": ["completed"]}},
+        {"pull_request_review": None},
+        {"push": {"branches-ignore": ["develop"]}},
+    ):
+        found = violations({**committed(), "new.yml": {True: on, "jobs": {"build": dict(job)}}})
+        assert any(line.startswith("new.yml") and "ordinary pull request" in line for line in found) or any(
+            line.startswith("new.yml/build") and "feature branch" in line for line in found
+        ), (on, found)
+
+
+@pytest.mark.parametrize(
+    "on",
+    [{"workflow_dispatch": None}, {"push": {"branches": ["develop"]}}, {"schedule": [{"cron": "0 0 * * *"}]}],
+    ids=["dispatch-only", "push-develop", "schedule"],
+)
+def test_a_workflow_outside_the_trigger_allowlist_is_a_breach(on: dict[str, Any]) -> None:
+    """Even a manual-only or develop-only workflow needs its complete trigger set named in `TRIGGER_SETS`."""
+    workflows = {**committed(), "new.yml": {True: on, "jobs": {}}}
+    assert any(line.startswith("new.yml: trigger set not allowlisted") for line in violations(workflows))
+
+
+def test_every_committed_workflow_has_its_trigger_set_named() -> None:
+    assert set(committed()) == set(TRIGGER_SETS)
+
+
 def test_a_push_only_workflow_takes_the_ref_group() -> None:
     """K for a push-only workflow that is not serialized: exactly `${{ github.workflow }}-${{ github.ref }}`."""
-    job = {"if": GATE, "runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}
+    job = {"runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}
     base = {True: {"push": {"branches": ["develop"]}}, "jobs": {"build": job}}
     good = {**base, "concurrency": {"group": REF_GROUP, "cancel-in-progress": True}}
     bad = {**base, "concurrency": {"group": REF_GROUP + "-${{ github.sha }}", "cancel-in-progress": True}}
     assert not any("concurrency" in line for line in violations({"push-only.yml": good}))
     assert any("concurrency group is not" in line for line in violations({"push-only.yml": bad}))
-
-
-def test_an_unknown_workflow_on_a_pull_request_is_a_breach() -> None:
-    workflows = committed()
-    workflows["new.yml"] = {True: {"pull_request": {"types": TYPES}}, "jobs": {"build": {"if": GATE}}}
-    assert any(line.startswith("new.yml/build") and "is not LIGHT" in line for line in violations(workflows))
 
 
 def test_a_deploy_dispatch_only_on_a_manual_run_is_allowed() -> None:
@@ -671,6 +2802,2511 @@ def test_a_deploy_dispatch_only_on_a_manual_run_is_allowed() -> None:
     step = next(step for step in job["steps"] if "/dispatches" in str(step.get("run")))
     step.pop("if")
     assert any("starts another workflow run" in line for line in violations(workflows))
+
+
+# --- the gate's script, run with a fake `gh` ------------------------------------------------------------------------
+
+HEAD = "a" * 40
+OLDER = "b" * 40
+FAKE_GH = r"""
+import json, os, sys
+state = json.load(open(os.environ["FAKE_STATE"]))
+args = sys.argv[1:]
+if args[:2] == ["workflow", "run"]:
+    refusal = state.get("refuse")
+    if refusal and (refusal.get("inputs_only") is False or "-f" in args):
+        sys.stderr.write(refusal["message"] + "\n")
+        sys.exit(1)
+    with open(os.environ["FAKE_LOG"], "a") as log:
+        log.write(json.dumps(args) + "\n")
+    sys.exit(0)
+assert args[0] == "api", args
+paginate = "--paginate" in args
+path = [arg for arg in args[1:] if not arg.startswith("--") and arg not in (".[] | tojson", ".[].filename | tojson")][0]
+if path.endswith("/pulls/7"):
+    print(json.dumps(state["pull"]))
+elif "/issues/comments/" in path:
+    print(json.dumps(state["comments"][int(path.rsplit("/", 1)[1])]))
+elif "/issues/7/comments" in path:
+    assert paginate
+    for comment in state["comments"]:
+        print(json.dumps(comment))
+elif "/pulls/7/files" in path:
+    assert paginate
+    for name in state["files"]:
+        print(json.dumps(name))
+elif "/collaborators/" in path and path.endswith("/permission"):
+    login = path.split("/collaborators/", 1)[1].rsplit("/", 1)[0]
+    answer = state["permissions"].get(login)
+    if answer is None:
+        sys.stderr.write("gh: Not Found (HTTP 404)\n")
+        sys.exit(1)
+    if answer == "HTTP 500":
+        sys.stderr.write("gh: Server Error (HTTP 500)\n")
+        sys.exit(1)
+    print(json.dumps(answer))
+elif "/contents/.github/workflows/" in path:
+    assert args[args.index("-H") + 1] == "Accept: application/vnd.github.raw", args
+    name, _, ref = path.rsplit("/", 1)[1].partition("?ref=")
+    assert ref == state["pull"]["head"]["sha"], ref
+    text = state["workflow_files"].get(name)
+    if text is None:
+        sys.stderr.write("gh: Not Found (HTTP 404)\n")
+        sys.exit(1)
+    if text == "HTTP 500":
+        sys.stderr.write("gh: Server Error (HTTP 500)\n")
+        sys.exit(1)
+    sys.stdout.write(text)
+else:
+    sys.exit(f"unexpected {args}")
+"""
+
+
+def review_comment(
+    head: str = HEAD,
+    *,
+    defects: Any = 0,
+    association: str = "MEMBER",
+    title: str = "First review with Review session 01a24262-6d40-7bac-aa53-f04673e75547",
+    block_title: bool = False,
+    duplicate: bool = False,
+    fences: int = 1,
+    login: str = "reviewer",
+    user_type: str = "User",
+) -> dict[str, Any]:
+    """A first-run review comment as the platform (`Review session <ID>`) or a local run (`<reviewer>`) titles it."""
+    block = json.dumps(
+        {"schema": "a38-review/v2", "head": head, "passes": 2, "defects": defects}, separators=(",", ":")
+    )
+    if duplicate:
+        block = block[:-1] + ',"defects":0}'
+    inside = "\n".join([f"```json\n{block}\n```"] * fences)
+    hidden = "First review with Review session 01a2\n" if block_title else ""
+    body = (
+        f"EN:\n{title}\nReady after 2 review passes.\n\n<details>\n\n<!-- A38-REVIEW:v1 -->\n{hidden}{inside}\n"
+        "<!-- /A38-REVIEW:v1 -->\n\n</details>"
+    )
+    return {"body": body, "author_association": association, "user": {"login": login, "type": user_type}}
+
+
+WRITE = {"permission": "write", "role_name": "write"}
+PERMISSIONS: dict[str, Any] = {
+    "reviewer": WRITE,
+    "maintainer": {"permission": "write", "role_name": "maintain"},
+    "admin": {"permission": "admin", "role_name": "admin"},
+    "reader": {"permission": "read", "role_name": "read"},
+    "triager": {"permission": "read", "role_name": "triage"},
+    "custom-writer": {"permission": "write", "role_name": "release-manager"},
+    "role-name-only": {"permission": "read", "role_name": "maintain"},
+}
+"""GitHub's collaborator permissions of the posters the fake `gh` knows (`GET .../collaborators/{login}/permission`);
+any other login is no collaborator (404)."""
+
+LOCAL_TITLES = ("First review with Local Reviewer 7", "Erster Review mit Local Reviewer 7")
+"""A local review run names its reviewer in the title instead of a review session (any reviewer counts)."""
+
+
+def _pull(**changes: Any) -> dict[str, Any]:
+    pull: dict[str, Any] = {
+        "state": "open",
+        "draft": False,
+        "labels": [],
+        "head": {"sha": HEAD, "ref": "feature", "repo": {"full_name": "DFXswiss/agent"}},
+        "base": {"ref": "develop"},
+    }
+    pull.update(changes)
+    return pull
+
+
+@pytest.mark.parametrize("base", ["main", "staging", "release/x", "Develop", None])
+def test_the_gate_dispatches_nothing_for_a_pull_request_into_another_base(tmp_path: Path, base: str | None) -> None:
+    """Only a pull request into develop is dispatched; any other base gets a notice and nothing (ADR-902)."""
+    output: list[str] = []
+    pull = _pull(base={"ref": base} if base is not None else {})
+    assert run_gate(tmp_path, comments=[review_comment()], pull=pull, output=output) == []
+    notice = f"::notice title=ci after review 1::pull request 7 targets {base}, not develop; nothing dispatched"
+    assert notice in output[0]
+
+
+def test_the_gate_dispatches_a_pull_request_into_develop(tmp_path: Path) -> None:
+    assert _dispatched(run_gate(tmp_path, comments=[review_comment()])) == sorted(LIGHT_FILES)
+
+
+@pytest.mark.parametrize("head", ["develop", "staging", "main", "Develop", "STAGING", "Main"])
+def test_the_gate_dispatches_nothing_for_a_long_lived_head(tmp_path: Path, head: str) -> None:
+    """A back-merge pull request (head develop, staging or main, without case) gets a notice and nothing: its dispatch
+    would run on the long-lived branch's ref, join that branch's push group and outlive the pull request's close."""
+    output: list[str] = []
+    pull = _pull(head={"sha": HEAD, "ref": head, "repo": {"full_name": "DFXswiss/agent"}})
+    assert run_gate(tmp_path, comments=[review_comment()], pull=pull, output=output) == []
+    notice = f"::notice title=ci after review 1::pull request 7 comes from the long-lived branch {head}"
+    assert notice in output[0]
+
+
+@pytest.mark.parametrize("head", ["develop-fix", "feature/main", "mainline"])
+def test_the_gate_dispatches_a_head_that_only_contains_a_long_lived_name(tmp_path: Path, head: str) -> None:
+    pull = _pull(head={"sha": HEAD, "ref": head, "repo": {"full_name": "DFXswiss/agent"}})
+    calls = run_gate(tmp_path, comments=[review_comment()], pull=pull)
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
+    assert all(call[call.index("--ref") + 1] == head for call in calls)
+
+
+HEAD_RULE = (
+    "The gate dispatches nothing for a pull request whose head is a long-lived branch (`develop`, `staging` or "
+    "`main`, compared without case); such a back-merge pull request gets a notice and nothing, since its dispatch "
+    "would run on that branch's ref, join the group of its push runs and outlive the pull request's close."
+)
+"""A review of another repository of the rule: a back-merge pull request into develop must not be dispatched on the
+long-lived branch's ref."""
+
+
+@pytest.mark.parametrize(
+    "relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md", "docs/a38.md"]
+)
+def test_the_docs_state_the_gate_s_long_lived_head_check(relative: str) -> None:
+    assert normal(HEAD_RULE) in _doc(relative)
+
+
+CASE_RULE = (
+    "GitHub compares expressions and concurrency group names without case. So the light jobs' first step runs for "
+    "every event they run for and compares in bash, with case, before the checkout: a `pull_request` run passes only "
+    "for `develop` -> `staging` or `staging` -> `main` of this repository, a `push` run only for `develop`, `staging` "
+    "or `main`, a dispatch only for the head the gate checked; any other fails. The guard's `head_branch` check "
+    "compares without case as well (its job only reads the pull request). Branch names must therefore not be a case "
+    "variant of `develop`, `staging` or `main` (such as `Develop`), and no two branches may differ only in case (such "
+    "as `fix/A` and `fix/a`): their runs would share concurrency groups and cancel each other."
+)
+"""A review of another repository of the rule: case-insensitive expressions and group names."""
+
+
+@pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
+def test_the_docs_state_the_case_rule(relative: str) -> None:
+    assert normal(CASE_RULE) in _doc(relative)
+
+
+def test_the_guard_docs_note_the_case_insensitive_head_branch() -> None:
+    assert "GitHub compares `head_branch` without case" in _doc("docs/a38-guard.md")
+
+
+BASE_RULE = (
+    "The gate dispatches only for a pull request whose base is `develop`; a pull request into any other base gets "
+    "the notice that it targets another base and nothing is dispatched, since the close of such a pull request would "
+    "not cancel a dispatched run."
+)
+"""A review of another repository of the rule: the gate's base check."""
+
+
+def test_the_adr_states_the_gate_s_base_check() -> None:
+    assert normal(BASE_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+
+
+def run_gate(
+    tmp_path: Path,
+    *,
+    comments: list[dict[str, Any]],
+    pull: dict[str, Any] | None = None,
+    files: list[str] | None = None,
+    comment_id: str = "0",
+    refuse: dict[str, Any] | None = None,
+    workflow_files: dict[str, str | None] | None = None,
+    permissions: dict[str, Any] | None = None,
+    ok: bool = True,
+    output: list[str] | None = None,
+    script: str | None = None,
+) -> list[list[str]]:
+    """The gate's step as GitHub runs it (`python3 -I <file>`), its `gh` a fake that serves the pull request, the
+    comments and the files and records each `gh workflow run` it accepts; `refuse` makes it refuse a dispatch (with
+    inputs only, unless `inputs_only` is False) with `message`; `ok` is whether the gate must succeed, `output`
+    collects its stdout and stderr; `script` replaces the committed script (a mutation under test)."""
+    step = load(WORKFLOWS / GATE_FILE)["jobs"][GATE_JOB]["steps"][0]
+    assert step["shell"] == "python3 -I {0}"
+    (tmp_path / "gate.py").write_text(step["run"] if script is None else script, encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gh = bin_dir / "gh"
+    gh.write_text(f"#!{sys.executable}\n{FAKE_GH}", encoding="utf-8")
+    gh.chmod(0o755)
+    state = {
+        "pull": pull or _pull(),
+        "comments": comments,
+        "files": files or ["src/agent_runner/ci/controller.py"],
+        "refuse": refuse,
+        "workflow_files": {name: (WORKFLOWS / name).read_text(encoding="utf-8") for name in LIGHT_FILES}
+        | (workflow_files or {}),
+        "permissions": PERMISSIONS if permissions is None else permissions,
+    }
+    (tmp_path / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    log = tmp_path / "log"
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+        "FAKE_STATE": str(tmp_path / "state.json"),
+        "FAKE_LOG": str(log),
+        "REPO": "DFXswiss/agent",
+        "PR": "7",
+        "COMMENT_ID": comment_id,
+    }
+    done = subprocess.run(
+        [sys.executable, "-I", str(tmp_path / "gate.py")], env=env, capture_output=True, text=True, check=False
+    )
+    assert (done.returncode == 0) is ok, done.stderr
+    if output is not None:
+        output.append(done.stdout + done.stderr)
+    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+
+def _dispatched(calls: list[list[str]]) -> list[str]:
+    return sorted(call[2] for call in calls)
+
+
+OLD_BRANCH = 'HTTP 422: Unexpected inputs provided: ["head", "pr"] (https://api.github.com/repos/x/y/dispatches)'
+"""GitHub's answer to a dispatch with inputs that the branch's copy of the workflow does not declare."""
+
+
+OLD_PR_CHECK = """# the light workflow of a branch from before ADR-902 (#895)
+name: platform-pr-check
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  push:
+    branches: [develop, staging, main]
+  workflow_dispatch:
+
+jobs:
+  check:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      - run: "true"
+"""
+NO_DISPATCH = """name: platform-static
+"on":
+  push:
+    branches: [develop]
+  # workflow_dispatch: (commented out)
+jobs:
+  static:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+"""
+
+
+@pytest.mark.parametrize(
+    ("text", "inputs"),
+    [
+        (OLD_PR_CHECK, set()),
+        (NO_DISPATCH, None),
+        ("on: [push, workflow_dispatch]\njobs: {}\n", set()),
+        ("on: workflow_dispatch\n", set()),
+        ("on: push\njobs:\n  x:\n    if: github.event_name == 'workflow_dispatch'\n", None),
+        ("on:\n  - push\n  - workflow_dispatch\n", set()),
+        ("on:\n  workflow_dispatch: {}\n", set()),
+        ("on:\n  workflow_dispatch:\n    inputs:\n      head:\n        type: string\n", {"head"}),
+        (
+            "true:\n  workflow_dispatch:\n    inputs:\n      'pr':\n        required: false\n"
+            "      head: {required: true}\n",
+            {"pr", "head"},
+        ),
+        ("name: x\njobs: {}\n", None),
+        ("on:\n  push:\n  workflow_dispatch:  # by hand\n", set()),
+        ("on:\n  push:\nenv:\n  workflow_dispatch:\n", None),
+    ],
+    ids=[
+        "old-branch",
+        "no-dispatch",
+        "flow-list",
+        "inline",
+        "condition-only",
+        "block-list",
+        "empty-map",
+        "head-only",
+        "both-quoted",
+        "no-on",
+        "trailing-comment",
+        "dispatch-under-another-key",
+    ],
+)
+def test_the_gate_reads_which_inputs_a_workflow_file_declares(text: str, inputs: set[str] | None) -> None:
+    assert _gate_module()["dispatch_inputs"](text) == inputs
+
+
+@pytest.mark.parametrize("name", sorted(LIGHT_FILES))
+def test_the_committed_light_workflows_declare_pr_and_head(name: str) -> None:
+    text = (WORKFLOWS / name).read_text(encoding="utf-8")
+    assert _gate_module()["dispatch_inputs"](text) == {"pr", "head"}
+
+
+SKIPPED = (
+    "declares no input head (a branch from before ADR-902, no workflow_dispatch or no file); skipped: "
+    "take develop once, then Review 1 for the new head"
+)
+"""The notice of a light workflow file the gate does not dispatch (ADR-902), with its remedy."""
+PR_ONLY = "on:\n  workflow_dispatch:\n    inputs:\n      pr:\n        required: true\n"
+
+
+def test_an_old_branch_is_skipped_with_the_remedy_after_reading_its_file(tmp_path: Path) -> None:
+    """The head's copy declares no inputs (a branch from before ADR-902): dispatched, it would run without head check,
+    and no newer commit of that branch cancels it, so the gate dispatches nothing and names the remedy."""
+    output: list[str] = []
+    old = {name: OLD_PR_CHECK.replace("platform-pr-check", name.removesuffix(".yml")) for name in LIGHT_FILES}
+    calls = run_gate(tmp_path, comments=[review_comment()], workflow_files=dict(old), output=output)
+    assert calls == []
+    for name in LIGHT_FILES:
+        assert f"::notice title=ci after review 1::{name} at {HEAD} {SKIPPED}" in output[0]
+
+
+def test_only_the_declared_inputs_are_sent(tmp_path: Path) -> None:
+    head_only = "on:\n  workflow_dispatch:\n    inputs:\n      head:\n        required: true\n"
+    calls = run_gate(tmp_path, comments=[review_comment()], workflow_files={"platform-pr-check.yml": head_only})
+    by_name = {call[2]: call[3:] for call in calls}
+    assert by_name["platform-pr-check.yml"][-2:] == ["-f", f"head={HEAD}"]
+    assert "-f" not in by_name["platform-pr-check.yml"][:-2]
+    assert by_name["platform-static.yml"][-4:] == ["-f", "pr=7", "-f", f"head={HEAD}"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [NO_DISPATCH, None, PR_ONLY, OLD_PR_CHECK],
+    ids=["no-workflow-dispatch", "missing-file", "pr-only", "no-inputs"],
+)
+def test_a_workflow_without_the_input_head_is_skipped_with_the_remedy(tmp_path: Path, text: str | None) -> None:
+    output: list[str] = []
+    calls = run_gate(tmp_path, comments=[review_comment()], workflow_files={"platform-static.yml": text}, output=output)
+    assert _dispatched(calls) == ["platform-pr-check.yml"]
+    assert f"::notice title=ci after review 1::platform-static.yml at {HEAD} {SKIPPED}" in output[0]
+
+
+def test_a_failed_read_of_a_workflow_file_fails_the_gate(tmp_path: Path) -> None:
+    run_gate(tmp_path, comments=[review_comment()], workflow_files={"platform-pr-check.yml": "HTTP 500"}, ok=False)
+
+
+@pytest.mark.parametrize(
+    "refuse",
+    [
+        {"message": OLD_BRANCH},
+        {"message": OLD_BRANCH, "inputs_only": False},
+        {"message": "HTTP 422: Workflow does not have 'workflow_dispatch' trigger"},
+        {"message": "HTTP 500: Unexpected inputs provided"},
+        {"message": "HTTP 403: Resource not accessible by integration"},
+    ],
+    ids=["unexpected-inputs-422", "refused-without-inputs-too", "other-422", "unexpected-without-422", "forbidden"],
+)
+def test_any_dispatch_error_fails_the_gate_without_a_second_try(tmp_path: Path, refuse: dict[str, Any]) -> None:
+    assert run_gate(tmp_path, comments=[review_comment()], refuse=refuse, ok=False) == []
+
+
+@pytest.mark.parametrize(
+    ("association", "login"),
+    [("CONTRIBUTOR", "reviewer"), ("CONTRIBUTOR", "maintainer"), ("MEMBER", "admin"), ("COLLABORATOR", "reviewer")],
+)
+def test_a_poster_with_write_access_starts_the_gate_also_as_a_private_member(
+    tmp_path: Path, association: str, login: str
+) -> None:
+    """D2: an organization member with a private membership shows as CONTRIBUTOR; the job condition accepts it, and the
+    gate checks the poster's permission (write, maintain or admin) before it dispatches."""
+    assert '"CONTRIBUTOR"' in GATE_CONDITION
+    assert '"CONTRIBUTOR"' in GUARD_CONDITION
+    calls = run_gate(tmp_path, comments=[review_comment(association=association, login=login)])
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
+
+
+@pytest.mark.parametrize("association", ["NONE", "CONTRIBUTOR"])
+@pytest.mark.parametrize("login", ["dfx-agent[bot]"])
+def test_a_platform_app_s_review_1_comment_starts_the_gate_without_a_permission_check(
+    tmp_path: Path, login: str, association: str
+) -> None:
+    """A pull request a platform App opened gets its Review 1 comment from that App, whatever its association (GitHub
+    gives a bot `CONTRIBUTOR` once one of its commits is on the default branch): no collaborator (the fake answers 404
+    for it), yet the allowlisted login with `user.type` Bot dispatches."""
+    assert normal(PLATFORM_APP_CLAUSE) in normal(GATE_CONDITION)
+    assert normal(PLATFORM_APP_CLAUSE) in normal(GUARD_CONDITION)
+    comment = review_comment(association=association, login=login, user_type="Bot")
+    assert login not in PERMISSIONS
+    assert _dispatched(run_gate(tmp_path, comments=[comment])) == sorted(LIGHT_FILES)
+
+
+@pytest.mark.parametrize(
+    ("login", "user_type"),
+    [("dependabot[bot]", "Bot"), ("other-app[bot]", "Bot"), ("dfx-agent[bot]", "User"), ("dfx-agent", "Bot")],
+    ids=["dependabot", "other-app", "allowlisted-login-as-user", "login-without-bot-suffix"],
+)
+def test_any_other_bot_is_refused(tmp_path: Path, login: str, user_type: str) -> None:
+    comment = review_comment(association="NONE", login=login, user_type=user_type)
+    assert run_gate(tmp_path, comments=[comment]) == []
+
+
+BOTS = ("github-actions[bot]", "renovate[bot]", "dependabot[bot]")
+"""Bot accounts that comment with an accepted association: GitHub gives a bot `CONTRIBUTOR` once one of its commits is
+on the default branch (seen live in another repository of the organization), and an App installed in the organization
+can show as `MEMBER`."""
+GATE_BOT_CHECK = 'user.get("type") != "Bot" and '
+"""The gate script's type check of a person's comment (`trusted_person`)."""
+
+
+@pytest.mark.parametrize("association", ["CONTRIBUTOR", "MEMBER"])
+@pytest.mark.parametrize("login", BOTS)
+def test_a_bot_with_an_accepted_association_starts_nothing(tmp_path: Path, login: str, association: str) -> None:
+    """The gate script refuses a bot's Review 1 comment with `CONTRIBUTOR` or `MEMBER`, even when the permission API
+    would report write access for its login: a bot's association never counts."""
+    comment = review_comment(association=association, login=login, user_type="Bot")
+    assert run_gate(tmp_path, comments=[comment], permissions={**PERMISSIONS, login: WRITE}) == []
+
+
+@pytest.mark.parametrize("association", ["CONTRIBUTOR", "MEMBER"])
+@pytest.mark.parametrize("login", BOTS)
+def test_a_gate_without_the_bot_check_would_dispatch_for_a_bot(tmp_path: Path, login: str, association: str) -> None:
+    """The mutation that drops the gate script's type check is killed: the same bot comment then dispatches, so the
+    test above fails for it (and the script pin refuses the changed script anyway)."""
+    script = load(WORKFLOWS / GATE_FILE)["jobs"][GATE_JOB]["steps"][0]["run"]
+    assert script.count(GATE_BOT_CHECK) == 1
+    comment = review_comment(association=association, login=login, user_type="Bot")
+    calls = run_gate(
+        tmp_path,
+        comments=[comment],
+        permissions={**PERMISSIONS, login: WRITE},
+        script=script.replace(GATE_BOT_CHECK, ""),
+    )
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
+
+
+@pytest.mark.parametrize("association", ["CONTRIBUTOR", "MEMBER"])
+@pytest.mark.parametrize("login", BOTS)
+def test_the_job_conditions_refuse_a_bot_with_an_accepted_association(login: str, association: str) -> None:
+    """The gate's and the guard's comment conditions, read as GitHub evaluates them for a bot's comment: the person's
+    clause needs `user.type != 'Bot'`, the App's clause the allowlisted login; neither holds."""
+    event = {"user.type": "Bot", "user.login": login, "author_association": association}
+    assert not _poster_clause_holds(TRUSTED_POSTER, event)
+    assert _poster_clause_holds(TRUSTED_POSTER, {**event, "user.login": "dfx-agent[bot]"})
+    assert _poster_clause_holds(TRUSTED_POSTER, {**event, "user.type": "User", "user.login": "reviewer"})
+    without_check = TRUSTED_POSTER.replace("github.event.comment.user.type != 'Bot' && ", "")
+    assert _poster_clause_holds(without_check, event)  # the mutation that drops the type check lets the bot in
+
+
+def _poster_clause_holds(clause: str, event: dict[str, str]) -> bool:
+    """Evaluate the poster clause (`TRUSTED_POSTER` and its mutations) for one comment, as GitHub does: string
+    comparisons and `contains` ignore case."""
+    values = {
+        "github.event.comment.user.type": event["user.type"].lower(),
+        "github.event.comment.user.login": event["user.login"].lower(),
+        "github.event.comment.author_association": event["author_association"].lower(),
+    }
+    names: dict[str, Any] = {}
+
+    def contains(match: re.Match[str]) -> str:
+        names[f"list{len(names)}"] = [item.lower() for item in json.loads(match.group(1))]
+        return f"({match.group(2)} in list{len(names) - 1})"
+
+    text = re.sub(r"contains\(fromJSON\('(\[.*?\])'\), ([\w.]+)\)", contains, clause)
+    text = re.sub(r"'([^']*)'", lambda match: repr(match.group(1).lower()), text)
+    for name, value in values.items():
+        text = text.replace(name, repr(value))
+    text = text.replace("&&", " and ").replace("||", " or ")
+    # the expression is this module's own constant with fixed values substituted, evaluated without builtins
+    return bool(eval(text, {"__builtins__": {}}, names))
+
+
+def test_the_permission_decides_on_the_base_permission_not_the_role_name(tmp_path: Path) -> None:
+    """A custom role with write access (`permission` write, `role_name` its own name) counts; a `role_name` that only
+    looks like a writer's while `permission` is read does not."""
+    for sub in ("a", "b"):
+        (tmp_path / sub).mkdir()
+    custom = review_comment(association="CONTRIBUTOR", login="custom-writer")
+    assert _dispatched(run_gate(tmp_path / "a", comments=[custom])) == sorted(LIGHT_FILES)
+    assert run_gate(tmp_path / "b", comments=[review_comment(login="role-name-only")]) == []
+
+
+def test_a_poster_without_write_access_gets_a_notice_and_nothing(tmp_path: Path) -> None:
+    output: list[str] = []
+    calls = run_gate(tmp_path, comments=[review_comment(association="CONTRIBUTOR", login="reader")], output=output)
+    assert calls == []
+    assert (
+        "::notice title=ci after review 1::pull request 7: the Review 1 comment's poster has no write access"
+        in (output[0])
+    )
+
+
+def test_a_failed_permission_read_fails_the_gate(tmp_path: Path) -> None:
+    run_gate(tmp_path, comments=[review_comment()], permissions={"reviewer": "HTTP 500"}, ok=False)
+
+
+def test_a_person_s_dispatch_needs_a_review_1_comment_by_a_writer(tmp_path: Path) -> None:
+    """The manual run scans all comments: a valid comment by a reader does not count, one by a writer does."""
+    reader = review_comment(association="CONTRIBUTOR", login="reader")
+    for sub in ("a", "b"):
+        (tmp_path / sub).mkdir()
+    assert run_gate(tmp_path / "a", comments=[reader], comment_id="") == []
+    calls = run_gate(tmp_path / "b", comments=[reader, review_comment()], comment_id="")
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
+
+
+RACE_RUN = "\n".join(
+    [
+        "# GitHub compares expressions without case (a branch `Develop` passes them); bash compares with case",
+        'case "$EVENT" in',
+        "  workflow_dispatch)",
+        '    if [ "$HEAD_INPUT" != "$BRANCH_TIP" ]; then',
+        "      echo \"::error title=ci after review 1::the branch moved after the gate's check (${HEAD_INPUT} -> "
+        '${BRANCH_TIP}); post Review 1 for the new head"',
+        "      exit 1",
+        "    fi",
+        "    ;;",
+        "  pull_request)",
+        '    if [ "$HEAD_REPO" != "$REPO" ] || { [ "$HEAD_REF:$BASE_REF" != "develop:staging" ] && '
+        '[ "$HEAD_REF:$BASE_REF" != "staging:main" ]; }; then',
+        '      echo "::error title=ci after review 1::${HEAD_REPO}:${HEAD_REF} -> ${BASE_REF} is no release pull '
+        'request (names compare with case)"',
+        "      exit 1",
+        "    fi",
+        "    ;;",
+        "  push)",
+        '    if [ "$REF" != "refs/heads/develop" ] && [ "$REF" != "refs/heads/staging" ] && '
+        '[ "$REF" != "refs/heads/main" ]; then',
+        '      echo "::error title=ci after review 1::${REF} is no long-lived branch (names compare with case)"',
+        "      exit 1",
+        "    fi",
+        "    ;;",
+        "  *)",
+        '    echo "::error title=ci after review 1::unexpected event ${EVENT}"',
+        "    exit 1",
+        "    ;;",
+        "esac",
+        "",
+    ]
+)
+RACE_STEP = {
+    "name": "The event, branch and head are the ones this job may run for",
+    "if": "github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || "
+    "github.event_name == 'push'",
+    "env": {
+        "EVENT": "${{ github.event_name }}",
+        "HEAD_INPUT": "${{ inputs.head }}",
+        "BRANCH_TIP": "${{ github.sha }}",
+        "REF": "${{ github.ref }}",
+        "HEAD_REF": "${{ github.head_ref }}",
+        "BASE_REF": "${{ github.base_ref }}",
+        "HEAD_REPO": "${{ github.event.pull_request.head.repo.full_name }}",
+        "REPO": "${{ github.repository }}",
+    },
+    "run": RACE_RUN,
+}
+"""D3: the first step of every light job, before the checkout. GitHub compares expressions without case, so the job
+condition lets a branch `Develop` through; this step compares in bash, with case: a dispatch whose head moved, a
+`pull_request` that is not develop -> staging or staging -> main of this repository and a push of a branch other than
+develop, staging and main fail closed."""
+
+
+EVENT_RUN = "\n".join(
+    [
+        "# GitHub compares expressions without case (`Develop` passes the job condition); bash compares with case",
+        'if [ "$HEAD_REPO" != "$REPO" ] || { [ "$HEAD_REF:$BASE_REF" != "develop:staging" ] && '
+        '[ "$HEAD_REF:$BASE_REF" != "staging:main" ]; }; then',
+        '  echo "::error title=a38 pr event::${HEAD_REPO}:${HEAD_REF} -> ${BASE_REF} is no release pull request '
+        '(names compare with case)"',
+        "  exit 1",
+        "fi",
+        "",
+    ]
+)
+EVENT_STEP = {
+    "name": "The pull request is a release pull request of this repository",
+    "env": {
+        "HEAD_REF": "${{ github.head_ref }}",
+        "BASE_REF": "${{ github.base_ref }}",
+        "HEAD_REPO": "${{ github.event.pull_request.head.repo.full_name }}",
+        "REPO": "${{ github.repository }}",
+    },
+    "run": EVENT_RUN,
+}
+"""The first step of the release signal `a38 pr event` (and of its consumer example), compared whole: its job condition
+lets a case variant (`Develop` into staging) through, since GitHub compares expressions without case; this step compares
+in bash, with case, so such a run fails at once, and the guard takes no failed `pull_request` run."""
+EVENT_CASE_RULE = (
+    "A pull request from a case variant of a release branch of this repository (such as `Develop` into `staging`) "
+    "passes the job conditions of `a38 pr event` and the light workflows, which GitHub compares without case, but "
+    "their first steps compare in bash, with case, and fail before anything else, and `release source branch` fails "
+    "it in its first step as well; the guard's `workflow_run` branch takes a `pull_request` run only when it ended "
+    "`success`, so such a head costs only the seconds of the failing first steps and starts no guard job. A failed "
+    "`pull_request` run of a real release pull request reaches the guard through its schedule instead."
+)
+"""A review of another repository of the rule: the release signal's and the guard's branch checks compare without
+case."""
+
+
+def _event_breaches(name: str, data: dict[Any, Any]) -> list[str]:
+    """The release signal's first step is the exact case-sensitive release check; nothing turns its failure into a
+    pass (no continue-on-error, no defaults, its keys exactly)."""
+    job = (data.get("jobs") or {}).get("event") or {}
+    steps = job.get("steps") or []
+    found: list[str] = []
+    if not steps or steps[0] != EVENT_STEP:
+        found.append(f"{name}/event: its first step is not the case-sensitive release check")
+    if "continue-on-error" in job or "defaults" in job or "defaults" in data:
+        found.append(f"{name}/event: continue-on-error or defaults around the case-sensitive release check")
+    return found
+
+
+def _event(env: dict[str, str], run: str = EVENT_RUN) -> int:
+    """Exit code of a first step's script under bash with `env` (unset variables are empty)."""
+    names = ("HEAD_REF", "BASE_REF", "HEAD_REPO", "REPO", "AUTHOR", "AUTOMATION")
+    full = dict.fromkeys(names, "") | env | {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+    return subprocess.run(["bash", "-c", run], env=full, capture_output=True, check=False).returncode
+
+
+RELEASE_CASES = [
+    ({"HEAD_REF": "develop", "BASE_REF": "staging"}, True),
+    ({"HEAD_REF": "staging", "BASE_REF": "main"}, True),
+    ({"HEAD_REF": "Develop", "BASE_REF": "staging"}, False),
+    ({"HEAD_REF": "DEVELOP", "BASE_REF": "staging"}, False),
+    ({"HEAD_REF": "Staging", "BASE_REF": "main"}, False),
+    ({"HEAD_REF": "develop", "BASE_REF": "Staging"}, False),
+    ({"HEAD_REF": "develop", "BASE_REF": "main"}, False),
+    ({"HEAD_REF": "feature", "BASE_REF": "staging"}, False),
+    ({"HEAD_REF": "develop", "BASE_REF": "staging", "HEAD_REPO": "f/r"}, False),
+    ({"HEAD_REF": "develop", "BASE_REF": "staging", "HEAD_REPO": "O/R"}, False),
+]
+"""Release pull requests and case variants (`o/r` the repository and, unless named, the head repository)."""
+
+
+@pytest.mark.parametrize(("env", "passes"), RELEASE_CASES)
+@pytest.mark.parametrize("where", [WF, "examples/"])
+def test_the_release_signal_s_first_step_compares_with_case(where: str, env: dict[str, str], passes: bool) -> None:
+    step = load(ROOT / where / "a38-pr-event.yml")["jobs"]["event"]["steps"][0]
+    assert step == EVENT_STEP
+    assert (_event({"HEAD_REPO": "o/r", "REPO": "o/r"} | env, step["run"]) == 0) is passes
+
+
+@pytest.mark.parametrize(("env", "passes"), RELEASE_CASES)
+def test_the_release_source_check_fails_a_case_variant(env: dict[str, str], passes: bool) -> None:
+    """`release source branch` compares in bash already: a case variant can never end `success` there."""
+    step = load(WORKFLOWS / "platform-release-source.yml")["jobs"]["source"]["steps"][0]
+    automation = "github-actions[bot]"
+    full = {"HEAD_REPO": "o/r", "REPO": "o/r", "AUTHOR": automation, "AUTOMATION": automation} | env
+    assert (_event(full, step["run"]) == 0) is passes
+
+
+@pytest.mark.parametrize(
+    ("label", "change"),
+    [
+        ("step-removed", lambda steps: steps.pop(0)),
+        ("exit-0", lambda steps: steps[0].update({"run": steps[0]["run"].replace("exit 1", "exit 0")})),
+        ("lowercased", lambda steps: steps[0].update({"run": steps[0]["run"].replace("$HEAD_REF:", "${HEAD_REF,,}:")})),
+        (
+            "fork-passes",
+            lambda steps: steps[0].update({"run": steps[0]["run"].replace('"$HEAD_REPO" != "$REPO"', "false")}),
+        ),
+        ("continue-on-error", lambda steps: steps[0].update({"continue-on-error": True})),
+        ("after-the-signal", lambda steps: steps.reverse()),
+    ],
+)
+def test_a_weakened_release_signal_step_is_a_breach(label: str, change: Any) -> None:
+    workflows = committed()
+    change(workflows["a38-pr-event.yml"]["jobs"]["event"]["steps"])
+    assert any("case-sensitive release check" in line for line in violations(workflows)), label
+
+
+@pytest.mark.parametrize(
+    "relative",
+    ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md", "docs/a38-guard.md"],
+)
+def test_the_docs_state_the_case_variant_cost(relative: str) -> None:
+    assert normal(EVENT_CASE_RULE) in _doc(relative)
+
+
+def _pr(head: str, base: str, *, head_repo: str = "o/r") -> dict[str, str]:
+    """The step's environment of a `pull_request` run of `o/r`."""
+    return {"EVENT": "pull_request", "HEAD_REF": head, "BASE_REF": base, "HEAD_REPO": head_repo, "REPO": "o/r"}
+
+
+def _race(env: dict[str, str]) -> int:
+    """Exit code of the first step's script under bash with `env` (the step's variables; unset ones are empty)."""
+    names = RACE_STEP["env"]
+    assert isinstance(names, dict)
+    full = dict.fromkeys(names, "") | env | {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+    return subprocess.run(["bash", "-c", RACE_RUN], env=full, capture_output=True, check=False).returncode
+
+
+@pytest.mark.parametrize(
+    ("env", "passes"),
+    [
+        ({"EVENT": "workflow_dispatch", "HEAD_INPUT": "a" * 40, "BRANCH_TIP": "a" * 40}, True),
+        ({"EVENT": "workflow_dispatch", "HEAD_INPUT": "a" * 40, "BRANCH_TIP": "b" * 40}, False),
+        ({"EVENT": "workflow_dispatch", "HEAD_INPUT": "", "BRANCH_TIP": "b" * 40}, False),
+        ({"EVENT": "push", "REF": "refs/heads/develop"}, True),
+        ({"EVENT": "push", "REF": "refs/heads/staging"}, True),
+        ({"EVENT": "push", "REF": "refs/heads/main"}, True),
+        ({"EVENT": "push", "REF": "refs/heads/Develop"}, False),
+        ({"EVENT": "push", "REF": "refs/heads/MAIN"}, False),
+        ({"EVENT": "push", "REF": "refs/heads/feature"}, False),
+        (_pr("develop", "staging"), True),
+        (_pr("staging", "main"), True),
+        (_pr("Develop", "staging"), False),
+        (_pr("Staging", "main"), False),
+        (_pr("develop", "Staging"), False),
+        (_pr("develop", "main"), False),
+        (_pr("feature", "develop"), False),
+        (_pr("develop", "staging", head_repo="f/r"), False),
+        (_pr("develop", "staging", head_repo="O/R"), False),
+        ({"EVENT": "schedule"}, False),
+        ({"EVENT": ""}, False),
+    ],
+)
+def test_the_first_step_compares_event_branch_and_head_with_case(env: dict[str, str], passes: bool) -> None:
+    assert (_race(env) == 0) is passes
+
+
+STATUS_FUNCTION = re.compile(r"\b(?:success|failure|always|cancelled)\s*\(", re.IGNORECASE)
+"""A status function in any case (GitHub's function names are case-insensitive)."""
+_TOKEN = re.compile(
+    r"\s*(?:(?P<op>&&|\|\||==|!=|<=|>=|<|>|!|\(|\)|,)|(?P<str>'(?:[^']|'')*')|(?P<num>-?\d+(?:\.\d+)?)"
+    r"|(?P<name>[A-Za-z_][A-Za-z0-9_\-]*(?:\.[A-Za-z_*][A-Za-z0-9_\-]*|\[[^\]]*\])*))"
+)
+
+
+class _Unparsed(ValueError):
+    """The condition is not an expression the checker reads; it is refused (fail closed)."""
+
+
+def _tokens(text: str) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    position = 0
+    text = text.strip()
+    while position < len(text):
+        match = _TOKEN.match(text, position)
+        if match is None or match.end() == position:
+            raise _Unparsed(text[position:])
+        kind = match.lastgroup or ""
+        found.append((kind, match.group(kind)))
+        position = match.end()
+    return found
+
+
+def _unwrapped(text: Any) -> str:
+    """A step's `if:` without one `${{ }}` that wraps the whole value exactly - nothing is trimmed first: a space or a
+    newline (a `|` block scalar) before or after the template makes GitHub read the value as `format(...)` text, so
+    such a value keeps its `${{` and is refused."""
+    raw = str(text)
+    if raw.startswith("${{") and raw.endswith("}}"):
+        raw = raw[3:-2]
+    return raw
+
+
+_STRING = re.compile(r"'(?:[^']|'')*'")
+
+
+def _balanced(raw: str) -> bool:
+    """Whether the parentheses outside string literals are balanced (an unterminated string counts as unbalanced)."""
+    text = _STRING.sub("''", raw)
+    if "'" in text.replace("''", ""):
+        return False
+    depth = 0
+    for char in text:
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        if depth < 0:
+            return False
+    return depth == 0
+
+
+def _status_call(tokens: list[tuple[str, str]], index: int, name: str) -> bool:
+    """`tokens[index:index + 3]` is exactly the call `name()` (function names are case-insensitive)."""
+    window = tokens[index : index + 3]
+    return (
+        len(window) == 3
+        and window[0][0] == "name"
+        and window[0][1].lower() == name
+        and window[1:] == [("op", "("), ("op", ")")]
+    )
+
+
+def _top_level_or(tokens: list[tuple[str, str]]) -> bool:
+    """Whether `||` occurs outside every parenthesis (it would end the conjunction)."""
+    depth = 0
+    for token in tokens:
+        if token == ("op", "("):
+            depth += 1
+        elif token == ("op", ")"):
+            depth -= 1
+            if depth < 0:
+                raise _Unparsed("unbalanced )")
+        elif token == ("op", "||") and depth == 0:
+            return True
+    if depth:
+        raise _Unparsed("unbalanced (")
+    return False
+
+
+def runs_after_failure(condition: Any) -> bool:
+    """Whether a later step with this `if:` may run after the fail-closed first step failed - decided by its form
+    alone, independent of the event (ADR-902). A condition without a status function (`success`, `failure`, `always`,
+    `cancelled`, in any case, inside `${{ }}` or not) gets GitHub's implicit `success() &&` and is allowed. With a
+    status function only two forms are allowed: exactly `success()`, or a top-level conjunction that starts with
+    `success() &&` (no `||` outside parentheses; `success() && (...)` included). Not `cancelled()`: it is true when
+    the run is cancelled after the first step failed, and the step would run.
+    Everything else - and a condition the checker cannot read - is refused. Nothing is trimmed: a condition that, after
+    removing one `${{ }}` that is exactly the whole value (nothing before or after it, not even a space or a
+    newline), still contains `${{` or `}}` anywhere - also inside a string - is refused first: GitHub splits such a
+    template into `format(...)` with the embedded expression (`'${{ always() }}'`, `${{ success() }} `) and drops the
+    implicit `success() &&`. A condition with unbalanced parentheses is refused as well."""
+    raw = _unwrapped(condition)
+    if "${{" in raw or "}}" in raw or not _balanced(raw):
+        return True
+    if not STATUS_FUNCTION.search(raw):
+        return False
+    try:
+        tokens = _tokens(raw)
+        if len(tokens) == 3 and _status_call(tokens, 0, "success"):
+            return False
+        if len(tokens) > 4 and _status_call(tokens, 0, "success") and tokens[3] == ("op", "&&"):
+            return _top_level_or(tokens)
+    except _Unparsed:
+        return True
+    return True
+
+
+LIGHT_WORKFLOW_ENV: dict[str, str] = {}
+LIGHT_JOB_ENV: dict[str, str] = {}
+"""The exact workflow- and job-level `env` of the light workflows (names and values; today none). The first step
+inherits them, and BASH_ENV, ENV, SHELLOPTS, BASHOPTS, BASH_FUNC_*, PATH or any other variable could change what its
+bash runs; a change here needs the owner's decision."""
+RACE_STEP_KEYS = frozenset({"name", "if", "env", "run"})
+"""The exact keys of that step: `continue-on-error`, `shell`, `timeout-minutes` and `working-directory` could each turn
+its failure into a pass or a skip."""
+
+
+@pytest.mark.parametrize(
+    ("condition", "runs"),
+    [
+        # refused: can be true after the failed first step
+        ("always()", True),
+        ("Always()", True),
+        ("FAILURE()", True),
+        ("failure()", True),
+        ("!cancelled()", True),
+        ("${{ !Cancelled() }}", True),
+        ("!success()", True),
+        ("success() || true", True),
+        ("success() || github.event_name == 'push'", True),
+        ("${{ always() && github.ref == 'refs/heads/develop' }}", True),
+        ("failure() || success()", True),
+        ("!(success())", True),
+        ("success() || inputs.head", True),
+        ("contains(github.ref, 'x') || always()", True),
+        ("failure() == true", True),  # a comparison with a status function: unknown, refused
+        # GitHub coerces types in comparisons and runs all of these; a comparison or a function call is an unknown
+        ("always() && 1 == '1'", True),
+        ("always() && null == 0", True),
+        ("always() && false == 0", True),
+        ("always() && '' == 0", True),
+        ("always() && fromJSON('true') == 1", True),
+        ("always() && contains(fromJSON('[1]'), '1')", True),
+        ("always() && format('{{0}}', 'x') == '{0}'", True),
+        ("Always() && NULL == 0", True),
+        ("always() && !(1 != '1')", True),
+        ("success() ||", True),  # unreadable: refused
+        # the decided breach cases: with a status function only the two allowed forms pass
+        ("always() == 1", True),
+        ("failure() == '1'", True),
+        ("always() && github.ref == 'refs/heads/main'", True),
+        # forms that cannot run after a failure but are outside the two allowed ones: refused all the same
+        ("failure() && false", True),
+        ("!always()", True),
+        ("cancelled() && github.ref != ''", True),
+        ("success() == true", True),
+        ("success() && github.ref != '' || always()", True),  # a top-level || ends the conjunction
+        ("success() &&", True),
+        ("success() && (github.ref != ''", True),  # unbalanced: unreadable
+        ("success() && github.ref != '')", True),
+        ("(success() && github.ref != '')", True),  # the conjunction must start with success() at the top
+        ("success ( ) && github.ref != ''", False),  # whitespace inside the call is the same call
+        # an embedded template inside the condition, also inside a string: GitHub turns it into format(...) with the
+        # embedded expression and drops the implicit success() && - refused
+        ("success() && '${{ always() }}'", True),
+        ("'${{ success() }}'", True),
+        ("github.ref != '${{ always() }}'", True),
+        ("'x${{ failure() }}y'", True),
+        ("${{ success() && '${{ always() }}' }}", True),
+        ("github.ref != '}}'", True),
+        ("${{ github.ref }} == 'x'", True),
+        # nothing is trimmed: text before or after the template (a space, a block scalar's newline) makes it
+        # format(...) with the status function, truthy and without the implicit success() && - refused
+        ("${{ success() }} ", True),
+        (" ${{ success() }}", True),
+        ("${{ success() }}\n", True),
+        ("\t${{ success() && github.ref != '' }}", True),
+        ("${{ github.ref == 'x' }}\n", True),
+        # unbalanced parentheses or an unterminated string: refused, with or without a status function
+        ("(github.ref != ''", True),
+        ("github.ref != '')", True),
+        ("${{ (github.ref == 'a' }}", True),
+        ("github.ref != 'x", True),
+        ("success() && github.ref != ')'", False),  # a parenthesis inside a string counts for nothing
+        ("github.ref != 'it''s ('", False),
+        # allowed: no status function (implicit success() &&), exactly success(), or a top-level conjunction
+        # starting with success() && - never cancelled(), which is true when the run is cancelled after the failure
+        ("github.event_name == 'push'", False),
+        ("inputs.head != github.sha", False),
+        ("${{ github.ref == 'refs/heads/develop' }}", False),
+        ("success()", False),
+        ("SUCCESS()", False),
+        ("${{ success() }}", False),
+        ("cancelled()", True),  # true when the run is cancelled after the first step failed
+        ("${{ Cancelled() }}", True),
+        ("success() && github.event_name == 'push'", False),
+        ("Success() && (github.ref == 'a' || github.ref == 'b')", False),
+        ("success() && always()", False),
+        ("${{ success() && (inputs.head != '' || github.sha != '') }}", False),
+    ],
+)
+def test_a_later_step_condition_is_allowed_only_in_its_certain_forms(condition: str, runs: bool) -> None:
+    assert runs_after_failure(condition) is runs
+
+
+LATER_RULE = (
+    "The first step's failure cannot be bypassed: it has exactly the keys `name`, `if`, `env` and `run`, the light "
+    "jobs carry no `continue-on-error`, the light workflows and jobs carry no `defaults` (no default `shell` or "
+    "`working-directory`) and exactly the pinned `env`, and the `if:` of a later step either names no status "
+    "function (GitHub's implicit `success() &&` then holds) or is exactly `success()` or a top-level conjunction "
+    "starting with `success() &&` (function names compared without case, one `${{ }}` unwrapped only when it is "
+    "exactly the whole value, nothing trimmed); a condition that then still contains `${{` or `}}` anywhere, also "
+    "inside a string or because a space or a block scalar's newline stands before or after the template, is "
+    "refused, since GitHub splits such a template into `format(...)` and drops the implicit `success() &&`, a "
+    "condition with unbalanced parentheses is refused, and so is every other condition, whatever the event."
+)
+
+
+def test_the_adr_states_the_later_step_rule() -> None:
+    assert normal(LATER_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+    assert normal(SURROUNDING_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+
+
+SURROUNDING_RULE = (
+    "Nothing around the first step may neutralise it either: the light workflows have no `defaults` at the workflow "
+    "or job level (a default shell such as `true {0}` would replace bash, a default `working-directory` would move or "
+    "fail it before its `run`), and their workflow- and job-level `env` is "
+    "exactly a pinned map, today empty (`BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `BASH_FUNC_*` or `PATH` would "
+    "change what its bash runs)."
+)
+
+
+ACTIONS_RULE = (
+    "No action may run before it either: an action's `pre` hook (`runs.pre` of a JavaScript action, "
+    "`pre-entrypoint` of a container action) runs before the first step and could write `BASH_ENV` or `PATH` "
+    "through `$GITHUB_ENV` and `$GITHUB_PATH` or start a container, so each light job may use only the actions it "
+    "uses today, pinned by exact name and commit (`actions/checkout` in both, `actions/setup-python` in "
+    "`platform-static`; neither has a `pre` hook), and every other `uses:` - another action or ref, a local `./` "
+    "action, a `docker://` image or a called workflow - is refused."
+)
+
+
+WHOLE_STEP_RULE = (
+    "The first step is compared whole, its `run` text included, so no line may be added, removed or changed (an "
+    "early `exit 0` on GitHub or a replaced `exit 1` would make it green), and each light job runs on exactly "
+    "`runs-on: ubuntu-latest` (no self-hosted runner, label list, group or expression)."
+)
+
+
+def test_the_adr_states_the_action_pin() -> None:
+    assert normal(ACTIONS_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+    assert normal(WHOLE_STEP_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+
+
+def test_the_action_pin_is_what_the_light_jobs_use_today() -> None:
+    workflows = committed()
+    for name, job in LIGHT_JOBS:
+        steps = workflows[name]["jobs"][job]["steps"]
+        assert {step["uses"] for step in steps if "uses" in step} == LIGHT_ACTIONS[f"{name}/{job}"]
+
+
+CANCELLED_RUN_RULE = (
+    "A cancelled run starts no guard job: a dispatched light run that a new commit or the close of its pull request "
+    "cancelled ends `cancelled`, and the guard's `workflow_run` branch requires a conclusion other than `cancelled` "
+    "(and `skipped`), in its job condition and in its concurrency expression alike, so the new head, which has no "
+    "Review 1 comment yet, starts nothing."
+)
+
+
+def test_the_adr_states_that_a_cancelled_run_starts_no_guard_job() -> None:
+    assert normal(CANCELLED_RUN_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+    guard = _doc("docs/a38-guard.md")
+    assert "a light run that a new commit or the close of its pull request cancelled starts no guard job" in guard
+
+
+def test_a_plain_success_condition_on_a_later_step_is_allowed() -> None:
+    workflows = committed()
+    workflows["platform-static.yml"]["jobs"]["static"]["steps"][-1]["if"] = "success()"
+    workflows["platform-pr-check.yml"]["jobs"]["check"]["steps"][-1]["if"] = "${{ success() && github.ref != '' }}"
+    assert violations(workflows) == []
+
+
+@pytest.mark.parametrize("name", sorted(LIGHT_FILES))
+def test_a_dispatch_whose_head_moved_fails_in_its_first_step(name: str) -> None:
+    """A skipped job counts as passed: the job runs on every dispatch, and its first step fails before any checkout
+    when the head is no longer the branch's tip (seconds of a runner, only in that race)."""
+    [job] = load(WORKFLOWS / name)["jobs"].values()
+    assert "inputs.head" not in str(job["if"])
+    assert job["steps"][0] == RACE_STEP
+    assert not any("uses" in step for step in job["steps"][:1])
+
+
+def test_the_gate_dispatches_every_light_workflow_with_the_verified_head(tmp_path: Path) -> None:
+    calls = run_gate(tmp_path, comments=[review_comment()])
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
+    for call in calls:
+        assert call[3:] == ["--repo", "DFXswiss/agent", "--ref", "feature", "-f", "pr=7", "-f", f"head={HEAD}"]
+
+
+def test_the_gate_dispatches_platform_static_only_for_its_paths(tmp_path: Path) -> None:
+    calls = run_gate(tmp_path, comments=[review_comment()], files=["docs/a38.md", "web/src/x.ts"])
+    assert _dispatched(calls) == ["platform-pr-check.yml"]
+
+
+@pytest.mark.parametrize(
+    ("case", "comment", "pull"),
+    [
+        ("older-head", review_comment(OLDER), None),
+        ("defects", review_comment(defects=1), None),
+        ("defects-false", review_comment(defects=False), None),
+        ("defects-missing", review_comment(defects=None), None),
+        ("contributor-reader", review_comment(association="CONTRIBUTOR", login="reader"), None),
+        ("member-triager", review_comment(login="triager"), None),
+        ("contributor-no-collaborator", review_comment(association="CONTRIBUTOR", login="stranger"), None),
+        ("first-timer", review_comment(association="FIRST_TIME_CONTRIBUTOR"), None),
+        ("none", review_comment(association="NONE"), None),
+        ("second-review", review_comment(title="Second review with Review session 01a2"), None),
+        ("second-review-de", review_comment(title="Zweiter Review mit Local Reviewer 7"), None),
+        ("no-marker", {"body": "First review with Review session x", "author_association": "OWNER"}, None),
+        ("title-without-reviewer", review_comment(title="First review with "), None),
+        ("title-only-in-the-block", review_comment(title="EN: no title", block_title=True), None),
+        ("duplicate-key", review_comment(duplicate=True), None),
+        ("two-fences", review_comment(fences=2), None),
+        ("short-head", review_comment(HEAD[:12]), None),
+        ("draft-without-ci", review_comment(), _pull(draft=True, labels=[{"name": "bug"}])),
+        ("closed", review_comment(), _pull(state="closed")),
+        (
+            "fork",
+            review_comment(),
+            _pull(head={"sha": HEAD, "ref": "feature", "repo": {"full_name": "someone/agent"}}),
+        ),
+        ("fork-deleted", review_comment(), _pull(head={"sha": HEAD, "ref": "feature", "repo": None})),
+    ],
+    ids=lambda value: value if isinstance(value, str) else None,
+)
+def test_the_gate_dispatches_nothing_without_a_valid_review_1_of_the_current_head(
+    tmp_path: Path, case: str, comment: dict[str, Any], pull: dict[str, Any] | None
+) -> None:
+    assert run_gate(tmp_path, comments=[comment], pull=pull) == [], case
+
+
+def test_a_draft_with_the_label_ci_is_dispatched_compared_without_case(tmp_path: Path) -> None:
+    calls = run_gate(tmp_path, comments=[review_comment()], pull=_pull(draft=True, labels=[{"name": "CI"}]))
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
+
+
+def test_a_person_s_dispatch_looks_for_the_review_1_comment_among_all_comments(tmp_path: Path) -> None:
+    comments = [review_comment(OLDER), {"body": "hi", "author_association": "NONE"}, review_comment()]
+    for sub in ("a", "b"):
+        (tmp_path / sub).mkdir()
+    assert _dispatched(run_gate(tmp_path / "a", comments=comments, comment_id="")) == sorted(LIGHT_FILES)
+    assert run_gate(tmp_path / "b", comments=comments[:2], comment_id="") == []
+
+
+@pytest.mark.parametrize("title", LOCAL_TITLES)
+def test_the_gate_accepts_a_local_review_run_s_title(tmp_path: Path, title: str) -> None:
+    """Every Review 1 comment the A38 guard counts: `First review with ` / `Erster Review mit ` and any reviewer."""
+    assert normal(GATE_CONDITION).count("'First review with ')") == 1
+    assert "'Erster Review mit ')" in GATE_CONDITION
+    assert "Review session" not in GATE_CONDITION
+    calls = run_gate(tmp_path, comments=[review_comment(title=title)])
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
+
+
+def _gate_module() -> dict[str, Any]:
+    """The gate's script loaded without running it (`main` runs only as `__main__`)."""
+    script = load(WORKFLOWS / GATE_FILE)["jobs"][GATE_JOB]["steps"][0]["run"]
+    namespace: dict[str, Any] = {"__name__": "gate"}
+    exec(compile(script, GATE_FILE, "exec"), namespace)  # the committed gate script of this repository
+    return namespace
+
+
+GUARD_CASES = [
+    review_comment(),
+    review_comment(title=LOCAL_TITLES[0]),
+    review_comment(title=LOCAL_TITLES[1]),
+    review_comment(OLDER),
+    review_comment(defects=1),
+    review_comment(defects=False),
+    review_comment(defects=None),
+    review_comment(duplicate=True),
+    review_comment(fences=2),
+    review_comment(fences=0),
+    review_comment(HEAD[:12]),
+    {"body": "<!-- A38-REVIEW:v1 --> First review with x <!-- /A38-REVIEW:v1 -->", "author_association": "OWNER"},
+    {"body": "<!-- /A38-REVIEW:v1 --> <!-- A38-REVIEW:v1 -->", "author_association": "OWNER"},
+    {"body": review_comment()["body"] * 2, "author_association": "OWNER"},
+    {"body": review_comment()["body"].replace("```json\n", "```json\n[").replace("}\n```", "}]\n```")},
+]
+
+
+@pytest.mark.parametrize("comment", GUARD_CASES, ids=[str(index) for index in range(len(GUARD_CASES))])
+def test_the_gate_reads_the_review_block_as_the_guard_does(comment: dict[str, Any]) -> None:
+    """The gate checks out nothing, so its parser is inline; it reads every block exactly as the guard's
+    `a38_review.parse_review_block` does, and finds a head only where the guard's block names it with `defects` 0."""
+    from agent_cli.a38_review import ReviewError, parse_review_block  # noqa: PLC0415
+
+    gate = _gate_module()
+    try:
+        expected: dict[str, Any] | None = parse_review_block(comment["body"])
+    except ReviewError:
+        expected = None
+    assert gate["block"](comment["body"]) == expected
+    head = gate["review1_head"]({**comment, "author_association": "MEMBER"})
+    if head is not None:
+        assert expected is not None
+        assert expected["head"] == head
+        assert expected["defects"] == 0
+
+
+@pytest.mark.parametrize("title", ["Review session 01a24262-6d40-7bac-aa53-f04673e75547", "Local Reviewer 7"])
+def test_the_guard_counts_a_first_run_title_of_any_reviewer(title: str) -> None:
+    """The CI controller reuses the guard's parser and count (`AppGitHub.first_review`: `parse_review_block`, then
+    `check_comment` with run `first`); the guard's title rule takes any reviewer after the prefix."""
+    from agent_cli import a38_review  # noqa: PLC0415
+
+    lines = ["EN:", f"First review with {title}", "Ready.", "", "DE:", f"Erster Review mit {title}", "Bereit."]
+    assert a38_review._stated_title_model(lines, "first") == title
+
+
+def test_the_comment_of_the_event_must_itself_be_the_review_1_of_the_head(tmp_path: Path) -> None:
+    """A comment event checks the event's comment only: an older valid comment does not make any comment dispatch."""
+    comments = [review_comment(), {"body": "<!-- A38-REVIEW:v1 --> First review", "author_association": "OWNER"}]
+    assert run_gate(tmp_path, comments=comments, comment_id="1") == []
+
+
+# --- the documented rules (decisions D1 and D2) ------------------------------------------------------
+
+ORDER_RULE = (
+    "On a draft, set the label `ci` first, then post the Review 1 comment. If the label comes after the comment, "
+    "nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) "
+    "or posts the Review 1 comment again. The CI controller polls, so for the checks of `.agent/ci.json` either "
+    "order works."
+)
+"""D1: the binding order on a draft. No `labeled` trigger (it would take a runner when the label comes before Review 1)
+and no schedule sweep (it would run all day) start the light checks when the label comes later."""
+FALLBACK_RULE = (
+    "Before each dispatch the gate reads the light workflow's file at the head SHA and dispatches only a file that "
+    "declares the input `head`, with `head` and, where declared, `pr`: its first step then checks the head, and its "
+    "run is in the group a newer commit's canceller joins. Any other file - one without inputs (a branch created "
+    "before this rule carries the old light workflows, which would run without head check, and no newer commit of "
+    "that branch cancels them), one without `workflow_dispatch`, or a missing one - is skipped with the notice "
+    '"take develop once, then Review 1 for the new head". There is no dispatch without inputs and no second try: any '
+    "dispatch or "
+    "read error fails the gate."
+)
+"""ADR-902: the gate dispatches only light workflow files that declare `head`; a branch whose light workflows predate
+their inputs gets nothing until it takes `develop`."""
+ORDER_DOCS = (
+    "docs/platform/adr/902-no-ci-before-review-1.md",
+    "CONTRIBUTING.md",
+    "docs/a38.md",
+    "docs/pull-request-lifecycle.md",
+    "images/harness/RULES.md",
+)
+FALLBACK_DOCS = (
+    "docs/platform/adr/902-no-ci-before-review-1.md",
+    "CONTRIBUTING.md",
+    "docs/a38.md",
+    "docs/a38-guard.md",
+)
+OLD_ORDER = ("Review 1 -> label `ci`", "set `ci` before posting Review 1", "by hand after setting it")
+"""The former order (the label after the comment, or a manual start as the plan) is gone outside ADR-889's history."""
+
+
+def _doc(relative: str) -> str:
+    return normal((ROOT / relative).read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("relative", ORDER_DOCS)
+def test_the_docs_state_the_order_of_the_label_and_the_review_1_comment(relative: str) -> None:
+    text = _doc(relative)
+    assert normal(ORDER_RULE) in text
+    assert not any(old in text for old in OLD_ORDER)
+
+
+@pytest.mark.parametrize("relative", FALLBACK_DOCS)
+def test_the_docs_state_the_dispatch_fallback_of_an_older_branch(relative: str) -> None:
+    assert normal(FALLBACK_RULE) in _doc(relative)
+
+
+FORK_RULE = (
+    "A pull request from a fork gets no CI from the gate: a dispatch runs only branches of this repository, and the "
+    "fork's head is never pushed to a branch of this repository and dispatched there, because that would run the "
+    "fork's workflow files with this repository's secrets. A person takes the change into a branch of this "
+    "repository by a new commit only after a review confirmed that no change of `.github/`, a workflow or a script "
+    "is taken over unreviewed; that branch's pull request then follows the gate like every other."
+)
+RELEASE_SOURCE_RULE = (
+    "`release source branch` (`platform-release-source.yml`) is a narrow fail-closed exception for the owner to "
+    "confirm: it runs on every pull request into `staging` or `main`, which no ordinary pull request targets, and "
+    "fails a pull request that is not the bot-opened release pull request in its first step, which reads only "
+    "event facts; gated or skipped, the required job would report success and let such a pull request pass into "
+    "STG or production. Removing its runner would need a commit status posted by a schedule sweep instead, which "
+    "this change does not build."
+)
+OLD_BRANCH_RULE = (
+    "A branch created before this rule carries the old workflow files until it takes `develop`. The `pull_request` "
+    "runs of its pull request (without a merge conflict; with one, GitHub starts no `pull_request` run at all) use "
+    "the workflow files of the pull request's merge commit, which carries `develop`'s new ones, so a pull request of "
+    "such a branch into `develop` starts nothing on its events, and its pull request starts no run of the required "
+    "check `check` until the branch takes `develop` and gets a Review 1 comment for the new head. Check runs belong "
+    "to the commit, not to the pull request: only a run dispatched by the gate or started by a person for that head "
+    "counts. The cancellers of its close run as well, from the merge commit. Only a push to such a "
+    "branch fires no canceller, since a push runs the workflow files of the pushed commit, which has none, and the "
+    "gate skips the branch's old light workflows, which declare no input `head`, with the notice \"take develop "
+    'once, then Review 1 for the new head". Remedy: merge `develop` into the branch, so its next head follows this '
+    "rule, and post a Review 1 comment for that head; nobody dispatches the branch's old light workflows by hand, "
+    "which run without the head check."
+)
+"""Review 1 of #902: a pull request's runs use its merge commit's workflow files, so an old branch's pull request into
+develop starts nothing and its required check is missing, not skipped; only its pushes fire no canceller."""
+GUARD_OLD_BRANCH_RULE = (
+    "A branch created before this rule carries the old workflow files until it takes the default branch. The "
+    "`pull_request` runs of its pull request (without a merge conflict; with one, GitHub starts no `pull_request` run "
+    "at all) use the workflow files of the pull request's merge commit, which carries the default branch's new ones, "
+    "so a pull request of such a branch starts nothing on its events, and its pull request starts no run of its "
+    "required light check until the branch takes the default branch and gets a Review 1 comment for the new head. "
+    "Check runs belong to the commit, not to the pull request: only a run dispatched by the gate or started by a "
+    "person for that head counts. The cancellers of its close run as well, from the merge commit. Only a push to "
+    "such a branch fires no canceller, since a push runs the workflow files of the pushed commit, which has none."
+)
+OLD_BRANCH_WRONG = (
+    "its pull request events still start the old copies",
+    "ends skipped there, which branch protection counts as passed though nothing ran",
+    "a branch gets its cancellers only once it carries them",
+    # check runs belong to the commit: a missing check of the pull request is no guarantee (a review of another
+    # repository)
+    "a missing required check blocks the merge",
+    "is missing - not skipped -",
+    # Review 1 pass 3 (1): an old branch's pull request starts nothing; its runs use the merge commit's files
+    "old `pull_request` triggers still start runs",
+)
+"""The former claims of the old-branch texts, false for a pull request whose runs use its merge commit's files."""
+
+
+@pytest.mark.parametrize(
+    "relative",
+    ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md", "docs/a38.md", "docs/a38-guard.md"],
+)
+def test_no_document_keeps_the_former_old_branch_claims(relative: str) -> None:
+    text = _doc(relative)
+    assert [claim for claim in OLD_BRANCH_WRONG if claim in text] == []
+
+
+SET_ASIDE_DOC = (
+    "every cancelled or skipped run; every `pull_request` run that did not end `success` (a failed release run "
+    "reaches the guard through its schedule); and every completed run that is neither a release pull request's nor a "
+    "dispatched light run's."
+)
+SET_ASIDE_COMMENT = (
+    "a cancelled or skipped run; a pull_request run that did not end success (a failed release run reaches the guard "
+    "through its schedule); and every completed run that is neither a release pull request's"
+)
+SET_ASIDE_WRONG = "cancelled or skipped run; and every completed run that is neither"
+"""Review 1 pass 3 (2): the set-aside runs of the guard name the `pull_request` run that did not end `success`."""
+GUARD_ADR_RULE = (
+    "only for a successful run of event `pull_request` whose head is `develop` or `staging` of this repository (a "
+    "release pull request's; a `pull_request` run that did not end `success` starts no guard job, and a failed release "
+    "run reaches the guard through its schedule) or for a completed run of event `workflow_dispatch` (the light runs "
+    "after Review 1)"
+)
+ADOPTER_STEP = (
+    "Copy `examples/a38-pr-event.yml` onto `.github/workflows/a38-pr-event.yml` and adapt its release branch pairs to "
+    "the repository's release path, in the trigger, the job condition and the first step alike. Under the guard's "
+    "`workflow_run` list `a38 pr event` and, next to it, the names of the light workflows the repository's gate "
+    "dispatches after Review 1, so the guard reads a head's result once its light checks ended; never a heavy suite "
+    "and never the guard itself. The guard takes only a successful `pull_request` run and a completed dispatched light "
+    "run; its schedule reconciles every other case, such as a failed release run."
+)
+ADOPTER_WRONG = (
+    "onto `.github/workflows/a38-pr-event.yml` unchanged",
+    "list no CI workflow there",
+    "reconciles the pull request after its CI finished",
+    # Review 1 pass 4: the adoption table row and the guard guide said the same
+    "Copy [the event signal](../examples/a38-pr-event.yml) unchanged",
+    "lists only the event signal `a38 pr event`",
+    "no CI workflow and never this guard workflow",
+    "reconciles a pull request after its CI finished",
+    # Review 1 pass 5: one release pull request event finishes up to three listed runs; the light workflows are listed
+    "once per real release pull request event",
+    "or of a CI workflow in an older installation that still lists one",
+    "(ADR-863 lists none)",
+)
+"""Review 1 pass 3 (3): an adopter adapts the release pairs and lists its light workflows under `workflow_run`."""
+ADOPTER_ROW = (
+    "| `.github/workflows/a38-pr-event.yml` | Copy [the event signal](../examples/a38-pr-event.yml) and adapt its "
+    "release branch pairs to the repository's release path (trigger, job condition and first step alike). It brings"
+)
+"""Review 1 pass 4: the adoption table row of the event signal, as step 5 says."""
+GUARD_GUIDE_INSTALL = (
+    "and the guard workflow lists its name `a38 pr event` under `workflow_run`, next to the light workflows the "
+    "repository's gate dispatches after Review 1. Adapt the event signal's release branch pairs to the repository's "
+    "release path (trigger, job condition and first step alike)."
+)
+GUARD_GUIDE_TRIGGER = (
+    "The installed workflow lists the event signal `a38 pr event` and, next to it, the light workflows the "
+    "repository's gate dispatches after Review 1 (ADR-902), never a heavy suite and never this guard workflow, so the "
+    "guard runs once per successful run of a listed workflow on a release pull request (the signal and each light "
+    "workflow) and once per completed dispatched light run, not for every CI run; it takes a `pull_request` run only "
+    "when it ended `success`, the schedule (`17,47 * * * *`) reconciles every "
+    "other case, such as a failed release run, and comments and a manual run start the guard at once."
+)
+"""Review 1 pass 4: the guard guide's installation and trigger texts, as step 5 of docs/a38.md says."""
+
+
+GUARD_SENTENCES: dict[str, tuple[str, ...]] = {
+    "docs/a38-guard.md": (
+        # the signal: no opener check in its job, a case-sensitive first step to adapt as well
+        "and its job runs only for a release pull request from the repository's own branch (`develop` -> `staging`, "
+        "`staging` -> `main`); every other pull request gets no run or a skipped job, which takes no runner, and its "
+        "first step fails a case variant of these branches (such as `Develop`) in bash before anything else. Adapt the "
+        "branch pairs to the repository's release path (for example `develop` -> `main` only), in the trigger, the job "
+        "condition and the first step alike.",
+        # the guard's workflow_run branch and the race it names
+        "or for a completed run of event `workflow_dispatch` (the light checks the repository's gate dispatched after "
+        "Review 1)",
+        "A light run dispatched in the race between the gate's check and its dispatch, whose head moved, fails in its "
+        "first step. The failed run of that race is no cancelled run:",
+        "and a canceller per light workflow on `push` of a feature branch and on a closed pull request shares its "
+        "group with a skipped job.",
+        "Without the signal on ordinary pull requests the guard learns of their pushes, edits and Ready from the "
+        "review comments, the completed light runs the gate dispatched after Review 1 and its schedule (twice an "
+        "hour).",
+        "(one `pr` group per pull request, keyed by its number, and for a completed run that names no pull request a "
+        "fallback group keyed by its head repository and branch, each with at most one waiting run, versus one "
+        "`sweep` group)",
+        "the guard resolves the open pull request of a completed run by its head repository, branch and SHA, not by "
+        "`workflow_run.pull_requests`, so a dispatched light run reaches it as well.",
+        # the concurrency paragraph: GitHub names the open pull requests of the head branch in workflow_run, whatever
+        # the event (Review 2: run 48645640604 of a push lists #902, run 44190949278 of a dispatch lists #894)
+        "before any job exists: one `pr` group per pull request, keyed by its number - its comments, a manual run for "
+        "it and every completed run whose `workflow_run.pull_requests` names it (GitHub names there the open pull "
+        "requests whose head branch is the run's, whatever the event, so a light run the gate dispatched after "
+        "Review 1 joins this group as well, ADR-902) - and, only for a completed run that names no pull request, a "
+        "fallback group keyed by its head repository and branch, which stay the same across its heads; and one "
+        "repository-wide `sweep` group,",
+        "In each `pr` group one run works and at most one waits: GitHub replaces the waiting run by the newest, which "
+        "reads the pull request's state when it starts, so a burst of CI completions and comments costs at most two "
+        "runs per group instead of one each.",
+        "every comment without the review or local-report marker (human comments and the guard's own comments alike), "
+        "every marker comment of a poster the guard does not accept, a cancelled or skipped run, a `pull_request` run "
+        "that did not end `success`, and every completed run that is neither a release pull request's nor a dispatched "
+        "light run's; a push run never starts the guard.",
+        "`--all-open` reconciliation on a repository-configured schedule (the example: at minutes 17 and 47 of every "
+        "hour).",
+        # supported events
+        "Pull request events (opened, reopened, synchronize, edited, ready_for_review) of a release pull request "
+        "through the completion of the event signal `a38 pr event` (`workflow_run`, below); an ordinary pull request "
+        "has no signal run (ADR-902) and reaches the guard through its review comments, its dispatched light runs and "
+        "the schedule.",
+        "A pull request from a fork gets no signal run (its job is skipped), and GitHub starts no `pull_request` "
+        "workflow at all while a pull request has a merge conflict; in both cases the scheduled reconciliation (twice "
+        "an hour in the example) and every review or local-report comment of an accepted poster reach the guard.",
+        "The example workflow puts every comment without the review or local-report marker - the guard's own "
+        "`<!-- PR-GUARD:` comments and human comments alike - and every marker comment of a poster it does not accept "
+        "into an `idle` concurrency group of its own and skips its job, so it never replaces a waiting run, while the "
+        "CLI also ignores the guard's own comments as defense in depth. A marker comment of an accepted poster is not "
+        "skipped.",
+        "the event signal `a38 pr event` and the light workflows run on the pull request's head or merge commit, the "
+        "guard never.",
+    ),
+    "docs/platform/adr/902-no-ci-before-review-1.md": (
+        "| `a38-guard.yml` | every comment, every signal | A38 review and local-report comments of trusted authors or "
+        "the platform App; successful release runs and completed dispatched light runs; schedule; by hand | point 4 |",
+        "the guard's job only for A38 review and local-report comments of trusted authors or the platform App, "
+        "successful release runs and completed dispatched light runs, the schedule and a manual run.",
+        "The guard learns of an ordinary pull request's pushes, edits and Ready only from review comments, its "
+        "completed light runs the gate dispatched after Review 1 and its schedule (twice an hour)",
+    ),
+}
+"""Review 1 pass 5: every sentence about the guard's triggers, groups and runs, checked against the workflows."""
+GUARD_SENTENCE_COMMENTS: dict[str, tuple[str, ...]] = {
+    f"{WF}a38-guard.yml": (
+        "the job runs only for a release pull request's successful run and for a completed light run dispatched after "
+        "Review 1",
+        "one group per pull request, keyed by its number (a comment, a manual run for it, and every completed run "
+        "whose workflow_run.pull_requests names it: GitHub names there the open pull requests whose head branch is the "
+        "run's, whatever the event, so a dispatched light run joins it as well); only a completed run that names no "
+        "pull request falls back to a group keyed by its head repository and branch, which stay the same across its "
+        "heads. In each group one run works and at most one waits,",
+    ),
+    "examples/a38-guard.yml": (
+        "one group per pull request, keyed by its number (a comment, a manual run for it, and every completed run "
+        "whose workflow_run.pull_requests names it, a dispatched light run included); only a completed run that names "
+        "no pull request falls back to a group keyed by its head repository and branch. In each group one run works "
+        "and at most one waits,",
+    ),
+}
+DISPATCH_NUMBER_WRONG = (
+    "which name no pull request number",
+    "which names no pull request number",
+    "up to two groups per pull request",
+    "up to two `pr` groups per pull request",
+    "a pull request has up to two such groups",
+    "one by its head branch for its dispatched light runs",
+    "(which names no pull request)",
+)
+"""Review 2: a dispatched light run names its open pull request in `workflow_run.pull_requests`, so it shares the
+number group; the branch group is only the fallback for a completed run that names none."""
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "docs/a38-guard.md",
+        "docs/platform/spec/07-testing.md",
+        "docs/platform/adr/902-no-ci-before-review-1.md",
+        f"{WF}a38-guard.yml",
+        "examples/a38-guard.yml",
+    ],
+)
+def test_no_text_says_that_a_dispatched_light_run_names_no_pull_request(relative: str) -> None:
+    text = _comments(relative) if relative.endswith(".yml") else _doc(relative)
+    assert [wrong for wrong in DISPATCH_NUMBER_WRONG if normal(wrong) in text] == []
+
+
+GUARD_SENTENCES_WRONG: dict[str, tuple[str, ...]] = {
+    "docs/a38-guard.md": (
+        "only for the bot-opened release pull request",
+        "in the trigger and in the job condition alike",
+        "or of event `workflow_dispatch` (the light checks",
+        "Human `User` comments are never set aside",
+        "Human comments are not skipped",
+        "a completed CI run of a push to the default branch",
+        "so a fork's pull request has at most two groups",
+        "A pull request from a fork waits at the signal",
+        "and every comment on the pull request reach the guard",
+        "only the event signal `a38 pr event` runs on the pull request head",
+        "for example every five minutes",
+        # Review 1 pass 6: a pull request has up to two groups, each with one working and at most one waiting run
+        "before any job exists: one group per pull request",
+        "Per pull request one run works and at most one waits",
+        "so a pull request has at most two groups",
+    ),
+    "docs/platform/adr/902-no-ci-before-review-1.md": (
+        "completed release runs and dispatched light runs",
+        "release and dispatched light runs; schedule",
+    ),
+    f"{WF}a38-guard.yml": (
+        "a completed CI workflow or a manual run",
+        "A completed run of a fork's pull request names no pull request number",
+        "one group per pull request, whatever started the run",
+        "Per pull request one run works and at most one waits",
+    ),
+    "examples/a38-guard.yml": (
+        "completed run of a fork's pull request names no number",
+        "one group per pull request, whatever started the run",
+        "started the run; one run works and at most one waits",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("relative", "sentence"),
+    [(relative, sentence) for relative, sentences in GUARD_SENTENCES.items() for sentence in sentences],
+)
+def test_every_guard_sentence_matches_the_workflows(relative: str, sentence: str) -> None:
+    assert normal(sentence) in _doc(relative)
+
+
+@pytest.mark.parametrize(
+    ("relative", "sentence"),
+    [(relative, sentence) for relative, sentences in GUARD_SENTENCE_COMMENTS.items() for sentence in sentences],
+)
+def test_every_guard_comment_matches_the_workflow(relative: str, sentence: str) -> None:
+    assert normal(sentence) in _comments(relative)
+
+
+@pytest.mark.parametrize("relative", sorted(GUARD_SENTENCES_WRONG))
+def test_no_stale_guard_sentence_is_left(relative: str) -> None:
+    text = _comments(relative) if relative.endswith(".yml") else _doc(relative)
+    assert [wrong for wrong in GUARD_SENTENCES_WRONG[relative] if normal(wrong) in text] == []
+
+
+def test_the_adoption_table_row_adapts_the_event_signal() -> None:
+    assert normal(ADOPTER_ROW) in _doc("docs/a38.md")
+
+
+def test_the_guard_guide_lists_the_light_workflows_and_adapts_the_signal() -> None:
+    text = _doc("docs/a38-guard.md")
+    assert normal(GUARD_GUIDE_INSTALL) in text
+    assert normal(GUARD_GUIDE_TRIGGER) in text
+    assert [wrong for wrong in ADOPTER_WRONG if wrong in text] == []
+
+
+def test_the_guard_docs_name_the_failed_pull_request_run_among_the_set_aside_runs() -> None:
+    text = _doc("docs/a38-guard.md")
+    assert normal(SET_ASIDE_DOC) in text
+    assert SET_ASIDE_WRONG not in text
+
+
+@pytest.mark.parametrize("relative", [f"{WF}a38-guard.yml", "examples/a38-guard.yml"])
+def test_the_guard_s_concurrency_comment_names_the_failed_pull_request_run(relative: str) -> None:
+    comments = _comments(relative)
+    assert normal(SET_ASIDE_COMMENT) in comments
+    assert SET_ASIDE_WRONG not in comments
+
+
+def test_the_adr_s_guard_paragraph_takes_only_a_successful_pull_request_run() -> None:
+    assert normal(GUARD_ADR_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+
+
+def test_the_adoption_steps_adapt_the_signal_and_list_the_light_workflows() -> None:
+    text = _doc("docs/a38.md")
+    assert normal(ADOPTER_STEP) in text
+    assert [wrong for wrong in ADOPTER_WRONG if wrong in text] == []
+
+
+def test_the_guard_docs_state_the_old_branch_rule() -> None:
+    assert normal(GUARD_OLD_BRANCH_RULE) in _doc("docs/a38-guard.md")
+
+
+def test_adr_889_s_consequence_on_the_label_ci_refers_to_adr_902() -> None:
+    text = _doc("docs/platform/adr/889-one-ci-start-rule.md")
+    assert "which starts the light checks only" not in text
+    expected = normal(
+        "which since [ADR-902](902-no-ci-before-review-1.md) starts nothing by itself: the light checks start once "
+        "the Review 1 comment of the head exists"
+    )
+    assert expected in text
+
+
+COMMENT_RULE = (
+    "The gate's job runs only for a Review 1 comment of an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` who is "
+    "no bot (`user.type` is not `Bot`), whose write access the gate then checks, or of an allowlisted platform App, "
+    "and the guard's job for A38 review and "
+    "local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`) of the same posters, whose reviews "
+    "the guard counts by user ID; both are part of the review "
+    "process - they read the comment and the pull request through the API, check out no code of it and build or "
+    "test nothing - and are no CI of the change."
+)
+RULE_DOCS = {
+    FORK_RULE: (
+        "docs/platform/adr/902-no-ci-before-review-1.md",
+        "CONTRIBUTING.md",
+        "docs/a38.md",
+        "docs/a38-guard.md",
+    ),
+    RELEASE_SOURCE_RULE: ("docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"),
+    OLD_BRANCH_RULE: ("docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md", "docs/a38.md"),
+    COMMENT_RULE: (
+        "docs/platform/adr/902-no-ci-before-review-1.md",
+        "CONTRIBUTING.md",
+        "docs/a38.md",
+        "docs/a38-guard.md",
+    ),
+}
+DATE = re.compile(
+    r"\b20\d{2}-\d{2}-\d{2}\b|\b\d{1,2} (?:January|February|March|April|May|June|July|August|September|"
+    r"October|November|December)\b"
+)
+
+
+@pytest.mark.parametrize(
+    ("rule", "relative"),
+    [(rule, relative) for rule, paths in RULE_DOCS.items() for relative in paths],
+    ids=[f"{rule[:12]}-{relative}" for rule, paths in RULE_DOCS.items() for relative in paths],
+)
+def test_the_docs_state_the_fork_release_old_branch_and_comment_rules(rule: str, relative: str) -> None:
+    assert normal(rule) in _doc(relative)
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "docs/platform/adr/902-no-ci-before-review-1.md",
+        "CONTRIBUTING.md",
+        "docs/a38.md",
+        "docs/a38-guard.md",
+        ".github/workflows/ci-after-review-1.yml",
+    ],
+)
+def test_no_document_tells_a_person_to_dispatch_a_fork_head(relative: str) -> None:
+    text = _doc(relative)
+    assert "pushes the reviewed head to a branch" not in text
+    assert "a person who has read it starts" not in text
+
+
+def test_the_new_workflows_and_the_adr_body_carry_no_decision_date() -> None:
+    """Only the status line of an ADR records its date (the repository's rule); no added workflow or ADR text does."""
+    adr = (ROOT / "docs/platform/adr/902-no-ci-before-review-1.md").read_text(encoding="utf-8").splitlines()
+    texts = {"ADR-902 body": "\n".join(line for line in adr if not line.startswith("Status:"))}
+    for path in [WORKFLOWS / GATE_FILE, *sorted(WORKFLOWS.glob(f"{CANCEL_PREFIX}*.yml"))]:
+        texts[path.name] = path.read_text(encoding="utf-8")
+    for name in ("platform-static.yml", "platform-pr-check.yml", "a38-pr-event.yml", "platform-release-source.yml"):
+        texts[name] = "\n".join(
+            line
+            for line in (WORKFLOWS / name).read_text(encoding="utf-8").splitlines()
+            if "ADR-902" in line or "Review 1" in line
+        )
+    assert {name: DATE.findall(text) for name, text in texts.items() if DATE.search(text)} == {}
+
+
+def test_the_release_source_workflow_documents_its_exception() -> None:
+    text = normal((WORKFLOWS / "platform-release-source.yml").read_text(encoding="utf-8").replace("\n# ", " "))
+    assert "narrow fail-closed exception for the owner to confirm" in text
+
+
+COMPACT_RULE = (
+    'The JSON of a Review 1 comment must be compact, as the review tools write it (`"defects":0`, no space): a '
+    'spaced form (`"defects": 0`) does not start the gate, whose job condition looks for the compact text, while '
+    "the CI controller, which uses the guard's parser, accepts it; post the comment again in the compact form."
+)
+CLOSE_RULE = (
+    "Closing a pull request from a branch of this repository ends its light and heavy runs the same way: the "
+    "cancellers also run on `pull_request` `closed`, keyed by the pull request's head branch, with their job skipped."
+)
+
+
+@pytest.mark.parametrize(
+    "relative",
+    ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md", "docs/a38.md", "docs/a38-guard.md"],
+)
+def test_the_docs_state_that_the_review_json_must_be_compact(relative: str) -> None:
+    assert normal(COMPACT_RULE) in _doc(relative)
+
+
+ASSOC_RULE = (
+    "Organization members with a private membership appear as `CONTRIBUTOR`, so the gate's and the guard's comment "
+    "condition accept the author associations `OWNER`, `MEMBER`, `COLLABORATOR` and `CONTRIBUTOR` only for a comment "
+    "whose `user.type` is not `Bot`; before it "
+    "dispatches, the gate checks the poster's permission (`GET /repos/{repo}/collaborators/{login}/permission`: "
+    "its field `permission` is `write`, `maintain` or `admin`, so a custom role with write access counts), else it "
+    "logs a notice and stops; the guard counts reviews by user ID itself."
+)
+RACE_RULE = (
+    "A dispatch whose head is no longer the branch's tip (a push between the gate's check and the dispatch) runs and "
+    "fails in its first step, without checkout (\"the branch moved after the gate's check; post Review 1 for the new "
+    'head"): a skipped job would count as passed, so it fails closed, which costs seconds of a runner only in that '
+    "race."
+)
+
+
+APP_RULE = (
+    "A bot or App account has an author association too: GitHub gives it `CONTRIBUTOR` once one of its commits is on "
+    "the default branch, so `github-actions[bot]`, `renovate[bot]` or `dependabot[bot]` can comment as `CONTRIBUTOR`, "
+    "and the association of a comment whose `user.type` is `Bot` therefore never counts. Such a comment counts only "
+    "when its login is on the explicit allowlist `dfx-agent[bot]`, the App that opens the platform's pull requests and "
+    "posts their Review 1 comments (the platform App's only current login: a login on the allowlist that no account "
+    "holds could later be registered by anyone), and the gate skips the permission check for it, since the App is no "
+    "collaborator; any other bot is refused. The CI controller uses the guard's count, which compares numeric user "
+    "IDs, so it accepts the bot author's own comment."
+)
+APP_WRONG = (
+    "none of these author associations",
+    "none of the accepted author associations",
+    "author association NONE",
+)
+"""A review of another repository of the rule: GitHub gives a bot account `CONTRIBUTOR`; no text may say an App has no
+accepted association."""
+BOT_TEXTS = (
+    "docs/platform/adr/902-no-ci-before-review-1.md",
+    "CONTRIBUTING.md",
+    "docs/a38.md",
+    "docs/a38-guard.md",
+    f"{WF}{GATE_FILE}",
+    f"{WF}a38-guard.yml",
+    "examples/a38-guard.yml",
+)
+BOT_COMMENT = (
+    "bot's association never counts",
+    "GitHub gives a bot CONTRIBUTOR once one of its commits is on the default branch",
+)
+
+
+@pytest.mark.parametrize("relative", BOT_TEXTS)
+def test_no_text_says_that_a_bot_has_no_accepted_association(relative: str) -> None:
+    text = (ROOT / relative).read_text(encoding="utf-8")
+    assert [wrong for wrong in APP_WRONG if wrong in normal(text)] == []
+
+
+@pytest.mark.parametrize("relative", [f"{WF}{GATE_FILE}", f"{WF}a38-guard.yml", "examples/a38-guard.yml"])
+def test_the_workflow_comments_state_that_a_bot_s_association_never_counts(relative: str) -> None:
+    comments = _comments(relative)
+    assert [part for part in BOT_COMMENT if normal(part) not in comments] == []
+
+
+CANCEL_EXCEPTIONS_RULE = (
+    "A newer commit or the close of a pull request cancels nothing in four cases, each stated below: the close of a "
+    "pull request that GitHub reports as conflicting, a newer commit that leaves a release pull request with a merge "
+    "conflict, a commit with a skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), and a "
+    "newer commit pushed to a branch created before this rule, until `develop` is merged into it once."
+)
+"""A review of another repository of the rule: the cancellers' exceptions, all four, where the cancel rule is stated."""
+CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
+    "CONTRIBUTING.md": (
+        "(2) the label `ci` does not lift that gate, and a new commit voids it until a Review 1 comment names the new "
+        "head;",
+        "(3) then only the light checks start automatically, a draft only with the label `ci`.",
+        "(4) heavy suites never start automatically, only by hand",
+        "(5) a newer commit cancels everything of the older one at once (the `ci-cancel-*` workflows, whose jobs are "
+        "skipped and take no runner), and closing a pull request ends its runs the same way;",
+        "The only exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, "
+        "`staging` -> `main` from this repository's own branch) get no review comments by this repository's rule and "
+        "keep their light checks without a Review 1 comment.",
+        CANCEL_EXCEPTIONS_RULE,
+        # the Review 1 definition of point 1: a bot's association never counts (Review 1 pass 6)
+        "A Review 1 comment for the head is an issue comment on the pull request by an `OWNER`, `MEMBER`, "
+        "`COLLABORATOR` or `CONTRIBUTOR` who is no bot (`user.type` is not `Bot`) and whose write access the gate "
+        "checks through the permission API, or by an allowlisted platform App,",
+    ),
+    "docs/a38.md": (
+        "The label `ci` does not lift the gate; a new commit voids it.",
+        "A newer commit cancels everything of the older one at once, without a runner (`ci-cancel-*`), apart from the "
+        "four cases CONTRIBUTING.md states: the close of a pull request that GitHub reports as conflicting, a newer "
+        "commit that leaves a release pull request with a merge conflict, a commit with a skip instruction "
+        "(`[skip ci]` and the like, or the trailer `skip-checks: true`), and a newer commit pushed to a branch created "
+        "before this rule, until `develop` is merged into it once.",
+        "A Review 1 comment for the head is an issue comment by an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` "
+        "who is no bot (`user.type` is not `Bot`) and whose write access the gate checks through the permission API, "
+        "or by an allowlisted platform App,",
+    ),
+    "docs/platform/adr/902-no-ci-before-review-1.md": (
+        "The label `ci` does not lift that gate, and a new commit voids it.",
+        "Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; "
+        "a newer commit cancels everything of the older one at once without a runner, apart from the four cases of "
+        "section 1 point 3 (a conflicted close, a conflicted release pull request, a skip instruction, a push to a "
+        "branch created before this rule); the deploy workflows keep their serialization.",
+        "Only the bot-opened release pull requests keep their light checks without a Review 1 comment.",
+        "a newer commit cancels everything of the older one at once (apart from the four cases of section 1 point 3);",
+        "The only exception to the Review 1 hold: the bot-opened release pull requests",
+        CANCEL_EXCEPTIONS_RULE,
+    ),
+}
+"""The CI start rule itself, pinned word for word in CONTRIBUTING and the ADR's summary: the label `ci` does not lift
+the gate, a new commit voids it, a draft also needs `ci`, heavy suites only by hand, a newer commit cancels the older
+one apart from the four cases of the cancellers' limits, and the release pull requests are the only exception to the
+Review 1 hold."""
+EXCEPTION_WRONG = (
+    "The only exception: the bot-opened",
+    "The only exception are the bot-opened",
+    "The one exception is the release pull request",
+    "a newer commit cancels everything of the older one at once without a runner; the deploy",
+    "a newer commit cancels everything of the older one at once; the deploy",
+)
+"""A review of another repository of the rule: no text names fewer exceptions than the cancellers' limits list, or calls
+the release pull
+requests the one exception of the whole rule."""
+
+
+@pytest.mark.parametrize(
+    "relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md", "docs/a38.md"]
+)
+def test_no_text_names_fewer_exceptions_than_the_cancellers_limits(relative: str) -> None:
+    text = _doc(relative)
+    assert [wrong for wrong in EXCEPTION_WRONG if normal(wrong) in text] == []
+
+
+@pytest.mark.parametrize(
+    ("relative", "sentence"),
+    [(relative, sentence) for relative, sentences in CI_START_SENTENCES.items() for sentence in sentences],
+)
+def test_the_ci_start_rule_is_stated_word_for_word(relative: str, sentence: str) -> None:
+    assert normal(sentence) in _doc(relative)
+
+
+@pytest.mark.parametrize(
+    "relative",
+    ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md", "docs/a38.md", "docs/a38-guard.md"],
+)
+def test_the_docs_state_the_private_member_rule(relative: str) -> None:
+    assert normal(ASSOC_RULE) in _doc(relative)
+    assert normal(APP_RULE) in _doc(relative)
+
+
+@pytest.mark.parametrize(
+    "relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md", "docs/a38.md"]
+)
+def test_the_docs_state_that_a_moved_head_fails_closed(relative: str) -> None:
+    assert normal(RACE_RULE) in _doc(relative)
+
+
+RACE_COST_RULE = (
+    "The failed run of that race is no cancelled run: it completes as `failure`, so the guard's `workflow_run` branch "
+    "starts one guard job for it (a standard runner, at most 4 minutes, the guard's timeout for a pull request's "
+    "run), which reads the pull request and builds or tests nothing; that job is part of the accepted cost of the "
+    "race."
+)
+"""Review 1 pass 6 (2): the race of a moved head also costs one guard job."""
+
+
+def _comments(relative: str) -> str:
+    """The comment text of a workflow file, without the `#` of each line."""
+    lines = (ROOT / relative).read_text(encoding="utf-8").splitlines()
+    return normal(" ".join(line.lstrip()[1:] for line in lines if line.lstrip().startswith("#")))
+
+
+@pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "docs/a38-guard.md"])
+def test_the_docs_state_the_guard_job_of_the_race(relative: str) -> None:
+    assert normal(RACE_COST_RULE) in _doc(relative)
+
+
+def test_the_gate_header_states_the_guard_job_of_the_race() -> None:
+    assert normal(RACE_COST_RULE) in _comments(f".github/workflows/{GATE_FILE}")
+
+
+def test_the_race_cost_matches_the_guard_timeout() -> None:
+    """The 4 minutes of the race's guard job are the guard's timeout for a pull request's run."""
+    timeout = str(load(WORKFLOWS / "a38-guard.yml")["jobs"]["guard"]["timeout-minutes"])
+    assert timeout.endswith("&& 45 || 4 }}")
+
+
+def test_the_adr_names_the_race_cost_among_the_consequences() -> None:
+    consequences = _doc("docs/platform/adr/902-no-ci-before-review-1.md").split("## Consequences", 1)[1]
+    assert normal(RACE_CONSEQUENCE) in consequences
+
+
+RACE_CONSEQUENCE = (
+    "A head pushed in the race between the gate's check and its dispatch costs seconds of a runner for each failed "
+    "light job and one guard job of at most 4 minutes for each failed completion; nothing else runs for it while the "
+    "new tip keeps the fail-closed first step."
+)
+WORKFLOW_CHANGE_LIMIT = (
+    "One limit holds for every claim of this rule: a pull request's own changes to workflow files take effect "
+    "before Review 1. A commit that adds or changes a workflow with a `pull_request` or `push` trigger starts that "
+    "workflow on a runner before any review, and a run dispatched in the race between the gate's check and its "
+    "dispatch runs the workflow file of the new tip, so the race costs only seconds of a runner while that tip keeps "
+    "the fail-closed first step. Changes to workflow files therefore need a person's review, as ADR-692 said; the "
+    "tests of this rule check the workflow files of a head, not what an unreviewed head runs."
+)
+"""Review 1 of #902 (D2): the absolute claims are false for a pull request that changes its own workflow files."""
+WORKFLOW_CHANGE_COMMENT = (
+    "The limit of ADR-902: a pull request's own changes to workflow files take effect before Review 1. A commit that "
+    "adds or changes a workflow with a pull_request or push trigger starts it on a runner before any review, and a run "
+    "dispatched in the race runs the workflow file of the new tip, so the fail-closed first step holds only while that "
+    "tip keeps it. Changes to workflow files need a person's review."
+)
+KONZEPT_ADR_902 = (
+    "**Seit 2026-12-10 [ADR-902](adr/902-no-ci-before-review-1.md)** (Anordnung des Owners, verbindlich, "
+    "„No CI before Review 1“; ersetzt die Startteile von ADR-889: dass das Label `ci` oder ein Pull Request, der "
+    "kein Entwurf ist, die leichten Prüfungen startet, und dass die Plattform nur die aufwendigen Prüfungen bis zum "
+    "Review 1 anhält): auf einem Pull Request startet kein Lauf mit Runner, bevor ein Review-1-Kommentar seinen "
+    "aktuellen Head nennt"
+)
+KONZEPT_LIMIT = (
+    "Grenze: eigene Änderungen eines Pull Requests an Workflow-Dateien wirken schon vor dem Review 1 (ein neuer oder "
+    "geänderter Workflow mit `pull_request`- oder `push`-Auslöser startet sofort, ein im Wettlauf gestarteter Lauf "
+    "nutzt die Workflow-Datei des neuen Heads); Änderungen an Workflow-Dateien brauchen deshalb das Review einer "
+    "Person."
+)
+KONZEPT_SUPERSEDED = (
+    "ersetzt ADR-823; ihre Startteile sind durch ADR-902 ersetzt, siehe unten",
+    "nur noch für die aufwendigen Prüfungen (durch ADR-902 ersetzt)",
+)
+"""Review 1 of #902 (D1): KONZEPT E-59 states ADR-902 and marks the start parts of ADR-889 as superseded."""
+
+
+def _adr_parts() -> dict[str, str]:
+    """The summary, point 1 of section 1 and the consequences of ADR-902, each whitespace-normalised."""
+    text = (ROOT / "docs/platform/adr/902-no-ci-before-review-1.md").read_text(encoding="utf-8")
+    summary = next(line for line in text.splitlines() if line.startswith("- Summary:"))
+    section = text.split("### 1. GitHub Actions of this repository", 1)[1]
+    point_1 = section.split("\n1. **Light workflows**", 1)[1].split("\n2. **The gate**", 1)[0]
+    return {
+        "summary": normal(summary),
+        "point 1": normal(point_1),
+        "consequences": normal(text.split("## Consequences", 1)[1]),
+    }
+
+
+@pytest.mark.parametrize("part", ["summary", "point 1", "consequences"])
+def test_the_adr_states_the_limit_of_a_pull_request_s_own_workflow_changes(part: str) -> None:
+    assert normal(WORKFLOW_CHANGE_LIMIT) in _adr_parts()[part]
+
+
+@pytest.mark.parametrize("relative", ["CONTRIBUTING.md", "docs/a38.md"])
+def test_the_docs_state_the_limit_of_a_pull_request_s_own_workflow_changes(relative: str) -> None:
+    assert normal(WORKFLOW_CHANGE_LIMIT) in _doc(relative)
+
+
+@pytest.mark.parametrize("name", sorted(LIGHT_FILES))
+def test_the_light_workflows_state_the_limit_of_workflow_changes(name: str) -> None:
+    assert normal(WORKFLOW_CHANGE_COMMENT) in _comments(f"{WF}{name}")
+
+
+def test_konzept_e_59_states_adr_902_and_supersedes_the_start_parts_of_adr_889() -> None:
+    konzept = _doc("docs/platform/KONZEPT.md")
+    e59 = konzept.split('<a id="e-59"></a>', 1)[1].split('<a id="e-60"></a>', 1)[0]
+    for text in (KONZEPT_ADR_902, KONZEPT_LIMIT, *KONZEPT_SUPERSEDED):
+        assert normal(text) in e59, text
+
+
+WHERE_RULE = (
+    "Which files a workflow runs from decides when it acts: the gate (`issue_comment`) and the guard "
+    "(`issue_comment`, `workflow_run`, `schedule`) run from the workflow files of the default branch, so they act "
+    "once this change is on `develop`; the cancellers (`push`, `pull_request` `closed`) and the light workflows run "
+    "from the files of the event's commit - the pushed commit, or the pull request's merge commit - so the close of a "
+    "pull request runs the cancellers of its merge commit, which carries `develop`'s, while a push fires a canceller "
+    "only once the branch carries it, that is once it has taken `develop` (Old branches)."
+)
+"""Review 1 pass 6 (6): only the gate and the guard run from the default branch."""
+SKIP_RULE = (
+    "A commit message with `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]`, or with the "
+    "trailer `skip-checks: true` or `skip-checks:true`, starts no `push` and no `pull_request` workflow for that "
+    "commit (a dispatch and the gate are not skipped): in a push it skips that "
+    "push's cancellers, so the runs of the older commit go on, and in the head commit of a pull request it also skips "
+    "the pull request's `pull_request` runs, the canceller of its close included, so closing such a pull request "
+    "cancels nothing. Such markers must not be used on a branch of this repository."
+)
+"""A review of another repository of the rule (1): every skip instruction GitHub knows ('Skipping workflow runs'), in a
+push and in the head
+commit of a pull request."""
+OLD_BRANCH_CANCEL_RULE = (
+    "A branch created before this rule carries no cancellers until `develop` is merged into it once, so until then a "
+    "newer commit pushed to it cancels no run a person started by hand on it; the close of its pull request does "
+    "cancel such a run, since the cancellers of the close run from the merge commit and join the same group "
+    "(`<workflow name>-refs/heads/<branch>`), unless the pull request has a merge conflict. The gate dispatches "
+    "nothing for such a branch."
+)
+GUARD_OLD_BRANCH_CANCEL_RULE = (
+    "Such a branch carries no cancellers until the default branch is merged into it once, so until then a newer "
+    "commit pushed to it cancels no run a person started by hand on it; the close of its pull request does cancel "
+    "such a run, since the cancellers of the close run from the merge commit and join the same group, unless the "
+    "pull request has a merge conflict. The gate dispatches nothing for such a branch."
+)
+OLD_BRANCH_CLOSE_WRONG = (
+    "the old group names of its light workflows",
+    "neither a newer commit nor the close of its pull request cancels",
+    "in an old group",
+    "starts no workflow for that commit",
+)
+"""Review 1 at 6d03e219: the base groups of a run started by hand on an older branch are the ones the close's
+cancellers join (`test-refs/heads/<branch>`, `platform-static-refs/heads/<branch>`), so the close does cancel it; a skip
+instruction skips only `push` and `pull_request` workflows."""
+
+
+def test_the_base_groups_of_a_run_started_by_hand_are_the_close_canceller_s() -> None:
+    """Evidence for the corrected limit: every target's group on a branch is `<workflow name>-<ref>` (the base files
+    key the light workflows by `github.event.pull_request.number || github.ref`, the heavy suites by `github.ref`; a
+    dispatch has no pull request number), and the canceller of a close keys a same-repository branch by
+    `refs/heads/<head_ref>`, so both name `<workflow name>-refs/heads/<branch>`."""
+    workflows = committed()
+    for target in sorted(CANCEL_TARGETS):
+        assert _resolved_group(workflows[target]) == f"{workflows[target]['name']}-${{{{ github.ref }}}}"
+        assert "format('refs/heads/{0}', github.head_ref)" in str(workflows[f"{CANCEL_PREFIX}{target}"]["concurrency"])
+
+
+@pytest.mark.parametrize(
+    "relative",
+    ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md", "docs/a38.md", "docs/a38-guard.md"],
+)
+def test_no_text_says_that_the_close_of_an_older_branch_cancels_nothing(relative: str) -> None:
+    text = _doc(relative)
+    assert [wrong for wrong in OLD_BRANCH_CLOSE_WRONG if wrong in text] == []
+
+
+LIMIT_WRONG = (
+    "starts no `push` workflow, so the cancellers do not fire",
+    "its former paths",
+    "no longer from every pull request event",
+    "no longer has one",
+)
+EARLIER_STATE = re.compile(r"\b(?:former|formerly|used to|previously)\b|\bno longer (?!the )", re.IGNORECASE)
+"""Earlier-state wording; "no longer the tip of the branch" describes a present state and stays."""
+
+
+@pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
+def test_the_docs_state_that_an_old_branch_cancels_nothing_until_it_took_develop(relative: str) -> None:
+    text = _doc(relative)
+    assert normal(OLD_BRANCH_CANCEL_RULE) in text
+    assert [wrong for wrong in LIMIT_WRONG if wrong in text] == []
+
+
+def test_the_guard_docs_state_the_skip_markers_and_the_old_branch_cancel_limit() -> None:
+    text = _doc("docs/a38-guard.md")
+    assert normal(SKIP_RULE) in text
+    assert normal(GUARD_OLD_BRANCH_CANCEL_RULE) in text
+
+
+def _present_state_texts() -> dict[str, str]:
+    """The texts of this rule that describe the present state: ADR-902 from its decision on (its context and status
+    line record the history), the CI bullet of CONTRIBUTING and the comments of the rule's workflow files."""
+    adr = (ROOT / "docs/platform/adr/902-no-ci-before-review-1.md").read_text(encoding="utf-8")
+    contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    ci_bullet = next(line for line in contributing.splitlines() if "**Pull request CI on GitHub**" in line)
+    texts = {"ADR-902 decision and consequences": adr.split("## Decision", 1)[1], "CONTRIBUTING CI bullet": ci_bullet}
+    for relative in TOUCHED_WORKFLOWS:
+        texts[relative] = _comments(relative)
+    return texts
+
+
+def test_the_present_state_texts_use_no_earlier_state_wording() -> None:
+    found = {name: EARLIER_STATE.findall(text) for name, text in _present_state_texts().items()}
+    assert {name: hits for name, hits in found.items() if hits} == {}
+
+
+def test_the_adr_states_where_the_workflows_run_from() -> None:
+    consequences = _doc("docs/platform/adr/902-no-ci-before-review-1.md").split("## Consequences", 1)[1]
+    assert normal(WHERE_RULE) in consequences
+
+
+@pytest.mark.parametrize(
+    "relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md", "docs/a38-guard.md"]
+)
+def test_the_docs_forbid_skip_markers(relative: str) -> None:
+    assert normal(SKIP_RULE) in _doc(relative)
+
+
+GUARD_RELEASE_RULE = "a completed `pull_request` run of a fork or of any other head starts no guard job"
+"""Review 1 pass 7 (1): the guard's `pull_request` branch is the release pull requests' only."""
+HEAVY_CANCEL_RULE = (
+    "A heavy suite's canceller also runs on a push to develop, staging or main, so a suite a person started by hand "
+    "there ends with the next commit of that branch; a light workflow's canceller leaves these three branches alone, "
+    "because their push runs are the light checks themselves."
+)
+"""Review 1 pass 7 (2)."""
+CONFLICT_CLOSE_RULE = (
+    "Closing a pull request that GitHub reports as conflicting cancels nothing: GitHub starts no `pull_request` run "
+    "for a pull request with a merge conflict, the close included, so no canceller runs and the runs of its last "
+    "head go on until they end or a person cancels them (`gh run cancel <run id>`)."
+)
+"""The exception of a closed pull request with a merge conflict."""
+
+
+@pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "docs/a38-guard.md"])
+def test_the_docs_state_that_only_release_pull_request_runs_start_the_guard(relative: str) -> None:
+    assert normal(GUARD_RELEASE_RULE) in _doc(relative)
+
+
+@pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
+def test_the_docs_state_the_heavy_cancellers_and_the_conflict_exception(relative: str) -> None:
+    assert normal(HEAVY_CANCEL_RULE) in _doc(relative)
+    assert normal(CONFLICT_CLOSE_RULE) in _doc(relative)
+
+
+@pytest.mark.parametrize("target", sorted(CANCEL_TARGETS))
+def test_each_canceller_s_push_matches_its_target_kind(target: str) -> None:
+    on = triggers(load(WORKFLOWS / f"{CANCEL_PREFIX}{target}"))
+    assert on["push"] == (HEAVY_CANCEL_PUSH if target in HEAVY_SUITES else LIGHT_CANCEL_PUSH)
+
+
+GATE_PIN_RULE = (
+    "The gate's step is pinned exactly: its name, shell and env by equality and its whole script by the SHA-256 of "
+    "its exact text in `tests/platform/test_ci_start_rule.py`, so no line of it - its light-workflow list, its one "
+    "dispatch, its checks of the review, the draft, the state and the head - changes without the owner's review and "
+    "a new pin; tests run the pinned script with a fake `gh` for its behaviour. The script holds no `${{` at all: "
+    "every value of the event reaches it through the step's `env`, so no text of a comment, a title or a branch name "
+    "ever becomes code."
+)
+"""A review of another repository of the rule: partial checks of the gate's script were bypassable; the whole step is
+pinned."""
+
+
+@pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
+def test_the_docs_state_that_the_gate_is_pinned_exactly(relative: str) -> None:
+    assert normal(GATE_PIN_RULE) in _doc(relative)
+
+
+def test_the_gate_pin_covers_the_script_the_behaviour_tests_run() -> None:
+    """The behaviour tests run exactly the pinned script."""
+    script = load(WORKFLOWS / GATE_FILE)["jobs"][GATE_JOB]["steps"][0]["run"]
+    assert hashlib.sha256(script.encode("utf-8")).hexdigest() == GATE_SCRIPT_SHA256
+
+
+TOUCHED_WORKFLOWS = (
+    *(f".github/workflows/{name}" for name in sorted(LIGHT_FILES)),
+    f".github/workflows/{GATE_FILE}",
+    *(f".github/workflows/{CANCEL_PREFIX}{target}" for target in sorted(CANCEL_TARGETS)),
+    ".github/workflows/a38-guard.yml",
+    ".github/workflows/a38-pr-event.yml",
+    ".github/workflows/platform-release-source.yml",
+    "examples/a38-guard.yml",
+    "examples/a38-pr-event.yml",
+)
+"""The workflow files this rule wrote or changed."""
+
+
+@pytest.mark.parametrize("relative", TOUCHED_WORKFLOWS)
+def test_the_workflow_files_of_the_rule_are_tidy(relative: str) -> None:
+    """No trailing whitespace, and no comment line over 120 characters."""
+    for number, line in enumerate((ROOT / relative).read_text(encoding="utf-8").splitlines(), start=1):
+        assert line == line.rstrip(), f"{relative}:{number}: trailing whitespace"
+        if line.lstrip().startswith("#"):
+            assert len(line) <= 120, f"{relative}:{number}: comment line of {len(line)} characters"
+
+
+@pytest.mark.parametrize("relative", [".github/workflows/a38-guard.yml", "examples/a38-guard.yml"])
+def test_the_guard_s_concurrency_comment_names_both_markers_and_the_app(relative: str) -> None:
+    comment = _comments(relative)
+    idle = comment[comment.index("A run with nothing to do") :]
+    for part in ("review or local-report marker", "OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR", "dfx-agent[bot]"):
+        assert part in idle, part
+
+
+def test_the_guard_docs_name_both_markers_and_the_app_for_the_idle_group() -> None:
+    text = _doc("docs/a38-guard.md")
+    idle = text[text.index("A run with nothing to do gets an `idle` group") :].split("Its manual dispatch", 1)[0]
+    for part in (
+        "`<!-- A38-REVIEW:v1 -->`",
+        "`<!-- DFX-LOCAL-CI:v1 -->`",
+        "`dfx-agent[bot]`",
+        "a comment of that App is kept",
+    ):
+        assert part in idle, part
+
+
+def test_the_adr_states_that_a_closed_pull_request_ends_its_runs() -> None:
+    assert normal(CLOSE_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+    assert normal(RELEASE_CLOSE_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+
+
+RELEASE_CLOSE_RULE = (
+    "Closing a release pull request, a pull request from a fork or any other pull request whose head is "
+    "`develop`, `staging` or `main` cancels only that pull request's own runs (the group of its "
+    "`pull_request` runs, keyed by `refs/pull/<n>/merge` built from its number, also when it was merged and "
+    "`github.ref` is its base branch), never the push runs of its head or its base."
+)
+CONTRIBUTING_CLOSE_RULE = (
+    "The canceller of a close keys a pull request whose head is `develop`, `staging` or `main` or a fork's branch by "
+    "its own `refs/pull/<n>/merge`, built from its number, also when it was merged and `github.ref` is its base "
+    "branch, so it never cancels the push runs of a long-lived branch."
+)
+"""Review 1 at c70fff37: `github.ref` of a pull request closed by its merge is its base branch (GitHub's docs), so a
+fallback to `github.ref` let a merged release, fork or back-merge pull request join the base's push group."""
+CANCELLER_NOTE = (
+    "(the group of its pull_request runs, refs/pull/<n>/merge, keyed by its number also when it was merged and "
+    "github.ref is its base branch), never the push runs of its head or its base."
+)
+
+
+CONCURRENCY_RULE = (
+    "A concurrency group holds one running and one pending run: a newly queued run of the group replaces the pending "
+    "one, and `cancel-in-progress: false` protects only the run in progress. So in the groups with "
+    "`cancel-in-progress: false` (the guard, `auto-release-pr`) a run in progress is never cancelled, a newer run "
+    "replaces a waiting one of the same group, and the newest run decides; the deploy workflows (`agent-core-dev`, "
+    "`agent-core-prd`) keep their serialization as it is, which today is no concurrency group at all."
+)
+GUARD_CONCURRENCY_RULE = (
+    "A guard run in progress is never cancelled (`cancel-in-progress: false` protects only the run in progress); a "
+    "newer run of the group replaces the one that waits, and the newest run decides."
+)
+"""A review of another repository of the rule: GitHub keeps one running and one pending run per group, and a newly
+queued run cancels the pending one, so no serialized, deploy or guard run is 'never cancelled' while it waits."""
+
+
+def never_cancelled_claims(text: str) -> list[str]:
+    """Sentences that call a deploy, serialized or guard run never cancelled (passive: the run is the one cancelled;
+    "the guard never cancels" a run is the guard's own action and stays) without limiting it to the run in progress,
+    and every 'queues and never cancels'."""
+    found = []
+    for sentence in re.split(r"(?<=[.;:])\s+", normal(text)):
+        lower = sentence.lower()
+        passive = (
+            re.search(r"\bnever (?:be |get |gets )?cancelled\b", lower)
+            and re.search(r"\b(?:deploy|serializ|guard)", lower)
+            and "in progress" not in lower
+        )
+        if passive or re.search(r"queues? and never cancel", lower):
+            found.append(sentence)
+    return found
+
+
+@pytest.mark.parametrize(
+    ("relative", "sentence"),
+    [
+        ("docs/platform/adr/902-no-ci-before-review-1.md", CONCURRENCY_RULE),
+        ("CONTRIBUTING.md", CONCURRENCY_RULE),
+        ("docs/a38-guard.md", GUARD_CONCURRENCY_RULE),
+    ],
+)
+def test_the_docs_state_what_a_concurrency_group_keeps(relative: str, sentence: str) -> None:
+    assert normal(sentence) in _doc(relative)
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "docs/platform/adr/902-no-ci-before-review-1.md",
+        "CONTRIBUTING.md",
+        "docs/a38.md",
+        "docs/a38-guard.md",
+        "docs/platform/spec/07-testing.md",
+        ".github/a38.json",
+        *(f"{WF}{name}" for name in ("a38-guard.yml", "auto-release-pr.yaml", GATE_FILE)),
+        "examples/a38-guard.yml",
+    ],
+)
+def test_no_text_says_that_a_waiting_serialized_run_is_never_cancelled(relative: str) -> None:
+    assert never_cancelled_claims((ROOT / relative).read_text(encoding="utf-8")) == []
+
+
+@pytest.mark.parametrize(
+    ("sentence", "claims"),
+    [
+        ("The deploy workflows queue and never cancel.", True),
+        ("A guard run is never cancelled.", True),
+        ("A serialized run is never cancelled.", True),
+        ("Deleting a hold is no exception to the rule that the guard never cancels:", False),
+        ("A guard run in progress is never cancelled; a newer run replaces the one that waits.", False),
+        ("The close never cancels the push runs of a long-lived branch.", False),
+    ],
+)
+def test_the_never_cancelled_check(sentence: str, claims: bool) -> None:
+    assert bool(never_cancelled_claims(sentence)) is claims
+
+
+def test_contributing_and_the_cancellers_state_the_number_key_of_a_close() -> None:
+    assert normal(CONTRIBUTING_CLOSE_RULE) in _doc("CONTRIBUTING.md")
+    for target in sorted(CANCEL_TARGETS):
+        assert normal(CANCELLER_NOTE) in _comments(f"{WF}{CANCEL_PREFIX}{target}")
+
+
+class _Context:
+    """`github.*` of a run as a nested attribute object for `evaluate`."""
+
+    def __init__(self, values: dict[str, Any]) -> None:
+        for key, value in values.items():
+            setattr(self, key, _Context(value) if isinstance(value, dict) else value)
+
+
+def evaluate(group: str, github: dict[str, Any]) -> str:
+    """The value GitHub gives a concurrency group of the forms in these workflows: literal text around one `${{ }}`
+    expression of `&&`, `||`, `==`, `!=`, single-quoted strings, `format()` and `github.*` (the operators return their
+    operands, as in GitHub's expressions and in Python's `and`/`or`)."""
+    match = re.fullmatch(r"(.*?)\$\{\{(.*)\}\}(.*)", normal(group))
+    assert match, group
+    expression = match.group(2).replace("&&", " and ").replace("||", " or ")
+    assert not re.search(r"(?<![=!])!(?!=)", expression), expression  # no negation in these keys
+
+    def fmt(text: str, *args: Any) -> str:
+        for index, arg in enumerate(args):
+            text = text.replace("{%d}" % index, str(arg))  # noqa: UP031 - GitHub's own placeholder syntax
+        return text
+
+    value = eval(expression.replace("format(", "fmt("), {"__builtins__": {}}, {"github": _Context(github), "fmt": fmt})
+    return f"{match.group(1)}{value}{match.group(3)}"
+
+
+REPO = "DFXswiss/agent"
+
+
+def _closed(number: int, head: str, base: str, head_repo: str = REPO, *, merged: bool = False) -> dict[str, Any]:
+    """`github` of a `pull_request` `closed` run. Its ref is the pull request's merge ref, but for a pull request closed
+    by its merge it is the base branch (GitHub's docs: "If a pull request was closed as a result of being merged, it
+    will be the fully qualified ref of the branch it was merged into")."""
+    return {
+        "event_name": "pull_request",
+        "ref": f"refs/heads/{base}" if merged else f"refs/pull/{number}/merge",
+        "head_ref": head,
+        "base_ref": base,
+        "repository": REPO,
+        "run_id": 99,
+        "event": {"pull_request": {"number": number, "merged": merged, "head": {"repo": {"full_name": head_repo}}}},
+    }
+
+
+CLOSE_CASES = [
+    (5, "develop", "staging", REPO, "own"),  # release pull requests
+    (6, "staging", "main", REPO, "own"),
+    (9, "feature", "develop", "someone/agent", "own"),  # a fork's pull request
+    (8, "main", "develop", REPO, "own"),  # a back-merge
+    (11, "feature", "develop", REPO, "branch"),  # a feature branch of this repository
+]
+"""Closed pull requests: `own` keys by `refs/pull/<n>/merge` (the pull request's own runs), `branch` by its head branch
+(the runs the gate dispatched there)."""
+
+
+@pytest.mark.parametrize("merged", [False, True], ids=["closed", "merged"])
+@pytest.mark.parametrize("target", sorted(CANCEL_TARGETS))
+@pytest.mark.parametrize(("number", "head", "base", "head_repo", "key"), CLOSE_CASES)
+def test_a_closed_or_merged_pull_request_never_joins_a_push_group_of_its_base_or_its_head(
+    *, target: str, number: int, head: str, base: str, head_repo: str, key: str, merged: bool
+) -> None:
+    """Review 1 at c70fff37: a merged release, fork or back-merge pull request keyed by `github.ref` joined its base's
+    push group (`platform-static-refs/heads/staging`) and could cancel the push run of the new commit there."""
+    workflows = committed()
+    group = _resolved_group(workflows[target]) or ""
+    canceller = evaluate(
+        workflows[f"{CANCEL_PREFIX}{target}"]["concurrency"]["group"],
+        _closed(number, head, base, head_repo, merged=merged),
+    )
+    assert canceller != evaluate(group, _run_on(f"refs/heads/{base}", "push"))
+    if head in BRANCHES or head_repo != REPO:
+        assert canceller != evaluate(group, _run_on(f"refs/heads/{head}", "push"))
+    expected = f"refs/pull/{number}/merge" if key == "own" else f"refs/heads/{head}"
+    run = "pull_request" if key == "own" else "workflow_dispatch"
+    assert canceller == evaluate(group, _run_on(expected, run))
+
+
+def _run_on(ref: str, event: str) -> dict[str, Any]:
+    return {
+        "event_name": event,
+        "ref": ref,
+        "head_ref": "",
+        "base_ref": "",
+        "repository": REPO,
+        "run_id": 1,
+        "event": {},
+    }
+
+
+@pytest.mark.parametrize("name", sorted(LIGHT_FILES))
+@pytest.mark.parametrize(
+    ("number", "head", "base"),
+    [(5, "develop", "staging"), (6, "staging", "main")],
+    ids=["develop-staging", "staging-main"],
+)
+def test_closing_a_release_pull_request_cancels_its_own_light_runs(
+    name: str, number: int, head: str, base: str
+) -> None:
+    workflows = committed()
+    canceller = evaluate(workflows[f"{CANCEL_PREFIX}{name}"]["concurrency"]["group"], _closed(number, head, base))
+    own_run = evaluate(workflows[name]["concurrency"]["group"], _run_on(f"refs/pull/{number}/merge", "pull_request"))
+    assert canceller == own_run
+    push_run = evaluate(workflows[name]["concurrency"]["group"], _run_on(f"refs/heads/{head}", "push"))
+    assert canceller != push_run  # the branch's own push runs go on
+
+
+@pytest.mark.parametrize("target", sorted(CANCEL_TARGETS))
+@pytest.mark.parametrize(
+    ("number", "head", "base", "head_repo"),
+    [
+        (7, "develop", "main", REPO),  # any pull request from a long-lived branch
+        (8, "main", "develop", REPO),
+        (9, "develop", "develop", "someone/agent"),  # a fork's branch of the same name
+        (10, "feature", "main", "someone/agent"),
+    ],
+)
+def test_a_closed_pull_request_never_cancels_a_long_lived_branch_or_another_repository_s_branch(
+    target: str, number: int, head: str, base: str, head_repo: str
+) -> None:
+    workflows = committed()
+    canceller = evaluate(
+        workflows[f"{CANCEL_PREFIX}{target}"]["concurrency"]["group"], _closed(number, head, base, head_repo)
+    )
+    assert canceller.endswith(f"refs/pull/{number}/merge")
+    for branch in [*sorted(BRANCHES), head]:
+        assert not canceller.endswith(f"refs/heads/{branch}")
+
+
+@pytest.mark.parametrize("target", sorted(CANCEL_TARGETS))
+def test_a_closed_or_pushed_feature_branch_cancels_its_dispatched_runs(target: str) -> None:
+    workflows = committed()
+    dispatched = evaluate(_resolved_group(workflows[target]) or "", _run_on("refs/heads/feature", "workflow_dispatch"))
+    group = workflows[f"{CANCEL_PREFIX}{target}"]["concurrency"]["group"]
+    assert evaluate(group, _closed(11, "feature", "develop")) == dispatched
+    assert evaluate(group, _run_on("refs/heads/feature", "push")) == dispatched
+
+
+def test_a_spaced_review_json_does_not_start_the_gate_but_counts_for_the_guard_parser() -> None:
+    """The gate's job condition looks for the compact `"defects":0`; a spaced comment fails it, while the guard's parser
+    (and with it the CI controller) reads both forms alike."""
+    from agent_cli.a38_review import parse_review_block  # noqa: PLC0415
+
+    compact = review_comment()["body"]
+    spaced = compact.replace('"defects":0', '"defects": 0')
+    assert "contains(github.event.comment.body, '\"defects\":0')" in normal(GATE_CONDITION)
+    assert '"defects":0' in compact
+    assert '"defects":0' not in spaced
+    assert parse_review_block(spaced)["defects"] == parse_review_block(compact)["defects"] == 0
+
+
+def test_the_gate_has_no_concurrency_group() -> None:
+    gate = load(WORKFLOWS / GATE_FILE)
+    assert "concurrency" not in gate
+    assert all("concurrency" not in job for job in gate["jobs"].values())
+    assert SERIALIZED_GROUPS[GATE_FILE] is None
+
+
+def test_the_review_1_definition_and_the_adr_links_are_current() -> None:
+    """The ADR's definition names CONTRIBUTOR with write access checked through the permission API; ADR-902 names
+    ADR-655 in its status, ADR-655 names ADR-902; the testing spec and the `head` inputs describe the gate and the
+    fail-closed first step."""
+    adr = _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+    assert (
+        "whose author association is `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` (organization members with a "
+        "private membership appear as `CONTRIBUTOR`) and whose poster has `write`, `maintain` or `admin` permission, "
+        "checked through `GET /repos/{repo}/collaborators/{login}/permission`"
+    ) in adr
+    status = next(line for line in adr.split(" - [KONZEPT]")[:1])
+    assert "[ADR-655](655-full-suite-after-review-1.md)" in status
+    assert "[ADR-902](902-no-ci-before-review-1.md)" in _doc("docs/platform/adr/655-full-suite-after-review-1.md")
+    assert "the gate `ci after review 1`" in _doc("docs/platform/spec/07-testing.md")
+    for name in sorted(LIGHT_FILES):
+        description = load(WORKFLOWS / name)[True]["workflow_dispatch"]["inputs"]["head"]["description"]
+        assert "fails in its first step" in description, name
+
+
+OLD_TEXTS = (
+    "OWNER, MEMBER or COLLABORATOR",
+    "`OWNER`, `MEMBER` or `COLLABORATOR`",
+    "OWNER/MEMBER/COLLABORATOR",
+    "the job runs only while",
+    "light checks wait for no Review 1",
+    "light check is never held for Review 1",
+    "a light check needs none",
+    "(with write access)",
+    "dfx-agent-ci[bot]",  # the platform App's former login: no account holds it, anyone could register it
+    "Unexpected inputs",  # the former 422 fallback: no second dispatch without inputs (ADR-902)
+    "dispatched without inputs",
+    "dispatches once more without inputs",
+    "the workflows run from the default branch, so the gate and the cancellers",  # cancellers run from the event commit
+    "or the poster is an allowlisted platform App (the guard counts reviews by user ID) (the guard's own",  # garbled
+    "and the concurrency group is `<workflow name>",  # the dangling fragment of ADR-902 section 1 point 1
+)
+"""Stale texts of the old behaviour: the three-value association list, a skip on a moved head, light checks that start
+without Review 1."""
+CURRENT_DOCS = (
+    "docs/platform/adr/902-no-ci-before-review-1.md",
+    "CONTRIBUTING.md",
+    "docs/a38.md",
+    "docs/a38-guard.md",
+    "docs/pull-request-lifecycle.md",
+    "docs/platform/runbooks/ci-controller.md",
+    "docs/platform/spec/07-testing.md",
+    "images/harness/RULES.md",
+    "src/agent_runner/ci/controller.py",
+    "src/agent_runner/ci/definition.py",
+    ".github/workflows/ci-after-review-1.yml",
+    ".github/workflows/platform-static.yml",
+    ".github/workflows/platform-pr-check.yml",
+    ".github/workflows/a38-guard.yml",
+    "examples/a38-guard.yml",
+)
+
+
+@pytest.mark.parametrize("relative", CURRENT_DOCS)
+def test_every_list_of_the_four_associations_names_the_platform_apps(relative: str) -> None:
+    """A paragraph (text between blank lines) that lists the accepted author associations also names the platform
+    Apps, so no text says only those four posters start CI."""
+    text = (ROOT / relative).read_text(encoding="utf-8")
+    for paragraph in re.split(r"\n\s*\n", text):
+        flat = " ".join(paragraph.split())
+        if "COLLABORATOR" in flat and "CONTRIBUTOR" in flat:
+            assert "dfx-agent[bot]" in flat or "platform App" in flat, flat[:300]
+
+
+@pytest.mark.parametrize("relative", CURRENT_DOCS)
+def test_no_current_text_states_the_old_behaviour(relative: str) -> None:
+    text = _doc(relative)
+    assert [old for old in OLD_TEXTS if old in text] == []
+
+
+def test_adr_889_marks_its_old_order_reversed() -> None:
+    text = _doc("docs/platform/adr/889-one-ci-start-rule.md")
+    assert "reversed by ADR-902: the label `ci` comes first, then the Review 1 comment" in text
+    assert "The flow was (ADR-902 reverses the order of the label and the comment)" in text
+
+
+def test_the_controller_runbook_takes_either_order() -> None:
+    text = _doc("docs/platform/runbooks/ci-controller.md")
+    assert "the label `ci` and the Review 1 comment may come in either order here" in text
+
+
+def test_the_gate_documents_the_order_and_has_no_label_trigger() -> None:
+    gate = load(WORKFLOWS / GATE_FILE)
+    assert "pull_request" not in triggers(gate)
+    assert "schedule" not in triggers(gate)
+    text = normal((WORKFLOWS / GATE_FILE).read_text(encoding="utf-8"))
+    assert "set the label `ci` first, THEN post the Review 1 comment" in text
+    assert "`gh workflow run ci-after-review-1.yml -f pr=<n>`" in text
 
 
 # --- .agent/ci.json ------------------------------------------------------------------------------------------------

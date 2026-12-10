@@ -58,26 +58,42 @@ def test_guard_docs_describe_attribution_patterns_generically() -> None:
     assert "A38_ATTRIBUTION_PATTERNS" in example
 
 
-IDLE = (
-    "(github.event_name == 'issue_comment' && github.event.comment.user.type == 'Bot'"
-    " && contains(github.event.comment.body, '<!-- PR-GUARD:'))"
-    " || (github.event_name == 'workflow_run' && (github.event.workflow_run.conclusion == 'cancelled'"
-    " || github.event.workflow_run.conclusion == 'skipped'"
-    " || (github.event.workflow_run.event == 'push'"
-    " && github.event.workflow_run.head_branch == github.event.repository.default_branch"
-    " && !github.event.workflow_run.pull_requests[0])))"
+RUN = (
+    "github.event_name == 'workflow_dispatch'"
+    " || (github.event_name == 'issue_comment' && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->')"
+    " || contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->'))"
+    " && ((github.event.comment.user.type != 'Bot'"
+    " && contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\",\"CONTRIBUTOR\"]'), "
+    "github.event.comment.author_association))"
+    " || (github.event.comment.user.type == 'Bot'"
+    " && contains(fromJSON('[\"dfx-agent[bot]\"]'), github.event.comment.user.login))))"
+    " || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled'"
+    " && github.event.workflow_run.conclusion != 'skipped'"
+    " && ((github.event.workflow_run.event == 'pull_request'"
+    " && github.event.workflow_run.conclusion == 'success'"
+    " && github.event.workflow_run.head_repository.full_name == github.repository"
+    " && (github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging'))"
+    " || github.event.workflow_run.event == 'workflow_dispatch'))"
 )
+"""The events of one pull request the guard's job runs for (ADR-902, No CI before Review 1): a manual run, an A38 review
+or local-report comment of an accepted author or platform App, a completed run of a release pull request or of a
+light run dispatched after Review 1."""
+SWEEP = "(github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open))"
 
 
-def test_example_guard_sets_its_own_comments_aside_before_they_enter_a_pull_request_group() -> None:
+def test_example_guard_runs_its_job_only_for_trusted_review_comments_and_runs_after_review_1() -> None:
+    """No CI before Review 1 (ADR-902): a comment starts a guard job only when it carries the review marker and its
+    author is OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR or the platform App dfx-agent[bot] - the guard's own marker
+    comments and every other comment are set aside."""
     path = Path(__file__).resolve().parents[1] / "examples" / "a38-guard.yml"
     workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
     guard = workflow["jobs"]["guard"]
     assert "concurrency" not in guard
     assert workflow["concurrency"]["cancel-in-progress"] is False
     condition = guard["if"]
-    assert "github.event.comment.user.type == 'Bot'" in condition
-    assert "<!-- PR-GUARD:" in condition
+    assert "contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->')" in condition
+    assert "github.event.comment.author_association" in condition
+    assert "github.event.workflow_run.event == 'push'" not in condition
 
 
 @pytest.mark.parametrize("relative", ["examples/a38-guard.yml", ".github/workflows/a38-guard.yml"])
@@ -100,7 +116,10 @@ def test_the_guard_keeps_one_group_per_pull_request(relative: str) -> None:
         "format('{0}:{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch)"
         in group
     )
-    # a run with nothing to do (own marker comment, cancelled or skipped CI run, CI run of a default-branch push)
-    # gets a group of its own, so it never replaces a waiting run, and its job is skipped
-    assert group.startswith("${{ (" + IDLE + ") && format('a38-pr-guard-idle-{0}', github.run_id) || ")
-    assert workflow["jobs"]["guard"]["if"] == "${{ !(" + IDLE + ") }}"
+    # a run with nothing to do (any other comment, a cancelled or skipped run, a push run) gets a group of its own,
+    # so it never replaces a waiting run, and its job is skipped
+    assert group.startswith(
+        "${{ " + SWEEP + " && format('a38-pr-guard-sweep-{0}', github.repository) || (" + RUN + ") && "
+    )
+    assert group.endswith(" || format('a38-pr-guard-idle-{0}', github.run_id) }}")
+    assert workflow["jobs"]["guard"]["if"] == "${{ github.event_name == 'schedule' || " + RUN + " }}"

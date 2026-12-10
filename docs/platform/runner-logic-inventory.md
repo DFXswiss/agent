@@ -9,7 +9,7 @@ ADR-433, the continuation after a model limit) were read and added as well
 ([additions-develop.md](runner-logic-inventory/additions-develop.md), AD-01 to AD-04); changes of `develop` to modules
 that existed before were checked by the guard's scan. The Telegram channel of the hosted orchestrator that `develop`
 added up to ffdd2a3 (#706, `src/agent_runner/telegram/`) was read completely and added
-([additions-telegram.md](runner-logic-inventory/additions-telegram.md), TG-01 to TG-14, package WP-34); the other device code it changed up to then is in [additions-develop-2.md](runner-logic-inventory/additions-develop-2.md) (DV-01 to DV-06, mostly the model binding of #791). The device code `develop` changed up to ceded4c (the GitHub webhooks of #808 and #838, the CI order of #817 and ten more pull requests) was read as well ([additions-develop-3.md](runner-logic-inventory/additions-develop-3.md), DW-01 to DW-05, and the existing items it extends), and so was the device code it changed up to 20cb08e (the subagent on another device of #675, #857 and #561; [additions-develop-4.md](runner-logic-inventory/additions-develop-4.md), DX-01) and up to 57c8c4a (the migration check and the merge lock of #855; [additions-develop-5.md](runner-logic-inventory/additions-develop-5.md), DY-01 and DY-02) and up to 35e617f (the handover of #674, the task wipe of #776, the approval gate of #871, the production logs of #775 and #874, the voice messages of #835 and six more pull requests; [additions-develop-6.md](runner-logic-inventory/additions-develop-6.md), EA-01 to EA-06, EB-01 to EB-07, EC-01 to EC-04), and up to e5d951d (the encrypted session folders and journal of #883, the wake of a waiting main session of #886, the in-VM CPU health and job memory of #384, the load measurement of #819 and the writer of a typed turn of #636; [additions-develop-7.md](runner-logic-inventory/additions-develop-7.md), ED-01 and ED-02). Owner's decision [E-74](KONZEPT.md#e-74) (2026-12-08):
+([additions-telegram.md](runner-logic-inventory/additions-telegram.md), TG-01 to TG-14, package WP-34); the other device code it changed up to then is in [additions-develop-2.md](runner-logic-inventory/additions-develop-2.md) (DV-01 to DV-06, mostly the model binding of #791). The device code `develop` changed up to ceded4c (the GitHub webhooks of #808 and #838, the CI order of #817 and ten more pull requests) was read as well ([additions-develop-3.md](runner-logic-inventory/additions-develop-3.md), DW-01 to DW-05, and the existing items it extends), and so was the device code it changed up to 20cb08e (the subagent on another device of #675, #857 and #561; [additions-develop-4.md](runner-logic-inventory/additions-develop-4.md), DX-01) and up to 57c8c4a (the migration check and the merge lock of #855; [additions-develop-5.md](runner-logic-inventory/additions-develop-5.md), DY-01 and DY-02) and up to 35e617f (the handover of #674, the task wipe of #776, the approval gate of #871, the production logs of #775 and #874, the voice messages of #835 and six more pull requests; [additions-develop-6.md](runner-logic-inventory/additions-develop-6.md), EA-01 to EA-06, EB-01 to EB-07, EC-01 to EC-04), and up to e5d951d (the encrypted session folders and journal of #883, the wake of a waiting main session of #886, the in-VM CPU health and job memory of #384, the load measurement of #819 and the image builds of #882; [additions-develop-7.md](runner-logic-inventory/additions-develop-7.md), ED-01 and ED-02). Owner's decision [E-76](KONZEPT.md#e-76) (2026-12-08):
 a device of the platform contains no logic beyond carrying out what the hub gives it. Every choice, ranking, estimate,
 fallback, retry policy, admission by a rule of its own, schedule, election and policy threshold is made centrally and
 sent as a result; the device measures and reports, executes and reports back
@@ -41,7 +41,8 @@ added what the first reading missed (the `additions-*` files):
   AS-03), each a small rule inside a module whose line named only its mechanics.
 - **Names the guard flags** ([additions-runner.md](runner-logic-inventory/additions-runner.md),
   [additions-guest.md](runner-logic-inventory/additions-guest.md)): every flagged name that no item named was judged
-  on its definition and every use; eight carried a decision no item covered (AR-01 to AR-04, AG-01 to AG-04).
+  on its definition and every use; nine carried a decision no item covered (AR-01 to AR-05, AG-01 to AG-04; AR-05,
+  the writer window of a typed turn of #636, was added after it, with line numbers of e5d951d).
 - **Settings** ([additions-settings.md](runner-logic-inventory/additions-settings.md)): the eight runner settings no
   item named (provider endpoints, login programs, the platform model key) are AM-01.
 
@@ -59,10 +60,10 @@ added what the first reading missed (the `additions-*` files):
 |---|---|---|---|---|
 | high | 138 | 10 | 4 | 152 |
 | medium | 197 | 22 | 13 | 232 |
-| low | 92 | 22 | 78 | 192 |
-| total | 427 | 54 | 95 | 576 |
+| low | 93 | 22 | 78 | 193 |
+| total | 428 | 54 | 95 | 577 |
 
-576 items in 805 modules; 338 modules decide nothing (their line in the module table names why).
+577 items in 810 modules; 342 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -88,7 +89,7 @@ are their own tasks already and only referenced here.
 | [WP-04](runner-logic-inventory/work-packages.md) | Browser VMs and screen connections: start, idle time, restart and record limits from the hub | 6 | WP-00, ADR-538 P7 (WV-33) | planned |
 | [WP-05](runner-logic-inventory/work-packages.md) | Dedicated Macs: the hub holds the stock, the queue and every release | 12 | WP-00, ADR-538 P4 (VM-48, VM-50, VM-55) | planned |
 | [WP-06](runner-logic-inventory/work-packages.md) | Session start, failure classes and recovery are decided by the hub | 15 | WP-00, WP-01, WP-SUB, ADR-538 P3 (SE-21), ADR-538 P4 (SE-11, MI-30), ADR-538 P7 (SE-22) | planned |
-| [WP-07](runner-logic-inventory/work-packages.md) | Prompt order, idle suspend, resume and subagents follow the hub's orders | 23 | WP-00, WP-01, WP-06, WP-SUB, ADR-538 P3 (SE-28), ADR-538 P7 (SE-32, SE-59, AS-01) | planned |
+| [WP-07](runner-logic-inventory/work-packages.md) | Prompt order, idle suspend, resume and subagents follow the hub's orders | 22 | WP-00, WP-01, WP-06, WP-SUB, ADR-538 P3 (SE-28), ADR-538 P7 (SE-32, SE-59, AS-01) | planned |
 | [WP-08](runner-logic-inventory/work-packages.md) | Operations: checks, settings, expiry and retry schedule arrive with the operation | 15 | WP-00, WP-07, ADR-538 P1 (SE-42, SE-64), ADR-538 P4 (SE-40, SE-43, SE-44, SE-46), ADR-538 P7 (SE-41, SE-50, CR-58) | planned |
 | [WP-09](runner-logic-inventory/work-packages.md) | Rights profiles: the hub sends the effective profile, a missing one fails closed | 3 | WP-00, ADR-538 P7 (MI-32) | planned |
 | [WP-10](runner-logic-inventory/work-packages.md) | The guest takes its tools, rights, limits and rules from the session start | 15 | WP-00, WP-06, WP-09, ADR-538 P4 (GU-22, GU-24), ADR-538 P7 (GU-06, GU-07, AG-01) | planned |
@@ -96,12 +97,12 @@ are their own tasks already and only referenced here.
 | [WP-12](runner-logic-inventory/work-packages.md) | Working-mode drivers and pings run at the hub | 7 | WP-00, WP-07, ADR-538 P4 (MI-26), ADR-538 P7 (MI-28) | planned |
 | [WP-13](runner-logic-inventory/work-packages.md) | Hosted orchestrator: the hub judges every relayed request and owns the pairing's exemptions | 7 | WP-00, ADR-538 P4 (MI-22, MI-24) | planned |
 | [WP-14](runner-logic-inventory/work-packages.md) | Billing: the hub attributes runtime and orders every credit stop | 5 | WP-00 | planned |
-| [WP-15](runner-logic-inventory/work-packages.md) | The acting person of a turn is stamped by the party that verifies the prompt | 4 | WP-00, ADR-538 P4 (CR-03, CR-04), ADR-538 P7 (the prompt is verified centrally) | planned |
+| [WP-15](runner-logic-inventory/work-packages.md) | The acting person of a turn is stamped by the party that verifies the prompt | 5 | WP-00, WP-07 (AR-05), ADR-538 P4 (CR-03, CR-04), ADR-538 P7 (the prompt is verified centrally) | planned |
 | [WP-16](runner-logic-inventory/work-packages.md) | Telemetry: the device reports raw measurements, the hub judges them | 6 | WP-00, ADR-538 P6 (CT-37) | planned |
 | [WP-17](runner-logic-inventory/work-packages.md) | Outbox and sync: the hub orders every repair; sealing remnants leave the device | 9 | WP-00, WP-11, ADR-538 P4 and P6 (CT-32), ADR-538 P7 (CT-10, CT-29, CT-30) | planned |
 | [WP-18](runner-logic-inventory/work-packages.md) | Platform read tools: scope, projection and limits are decided centrally | 7 | WP-00, ADR-538 P7 | planned |
 | [WP-19](runner-logic-inventory/work-packages.md) | Checks of work VM content: the declared size and the test-run holds are reported as metadata | 4 | WP-00, WP-03, ADR-538 P7 | planned |
-| [WP-20](runner-logic-inventory/work-packages.md) | CI: the central side holds the open heads and hands a device single jobs | 21 | WP-00, WP-LOAD, ADR-538 P4, ADR-538 P7 (MQ-03, MQ-04, MQ-05, MQ-07) | planned |
+| [WP-20](runner-logic-inventory/work-packages.md) | CI: the central side holds the open heads and hands a device single jobs | 22 | WP-00, WP-LOAD, ADR-538 P4, ADR-538 P7 (MQ-03, MQ-04, MQ-05, MQ-07) | planned |
 | [WP-21](runner-logic-inventory/work-packages.md) | Model relay: one central table of limits, exhaustion, budget, catalogue and prices | 23 | WP-25, WP-06, WP-00, WP-22, WP-SUB, WP-31, ADR-538 P3 | planned |
 | [WP-22](runner-logic-inventory/work-packages.md) | Pausing, continuing and retrying a session for model reasons is ordered by the hub | 4 | WP-00, WP-SUB, ADR-538 P3 (MQ-36), ADR-538 P7 (MQ-35) | planned |
 | [WP-23](runner-logic-inventory/work-packages.md) | DFX keys: no device elects itself issuer | 5 | WP-00, ADR-538 P3 | planned |
@@ -134,13 +135,13 @@ lowers that file's `ceiling` in the same pull request.
   derived from other names (`3 * POLL_S`) or holding a schedule of them (a tuple, list, set or dict, or the `len` or
   `sum` of a name); a `min`/`max` with
   `key=`; a call of `random`) and every runner setting is listed in one file of `tests/platform/runner_decisions/` -
-  758 names and every setting today: `not-decisions.json` with the reason why it decides nothing (`transport`,
+  759 names and every setting today: `not-decisions.json` with the reason why it decides nothing (`transport`,
   `bound`, `physics`, `format`, `crypto`, `test`), `stays.json` with an item of the verdict "stays", or the file of
   the work package of its item (`WP-00.json` ... `WP-SUB.json`) for the verdicts "moves" and "removed"; a runner
   setting of a moved or removed item is listed in `WP-00.json`, which removes it from `config.py`, or in `WP-32.json`
   for the credential settings ADR-538 refuses at the strip (the four settings of MI-02 stay with `WP-LOAD.json`);
 - a listed name the scan no longer finds fails (the lists shrink), and each package file holds exactly as many entries
-  as its `ceiling` (458 together today), which only goes down: against the merge base with `origin/develop` an
+  as its `ceiling` (449 together today), which only goes down: against the merge base with `origin/develop` an
   item may have no more entries in all package files together than before (a rename, a move between packages and a
   stricter verdict for a name of `stays.json` or `not-decisions.json` keep the count; a new package file counts too),
   except for a decision the inventory had missed (an entry whose item is new). Each package edits only its own file, so
@@ -469,7 +470,7 @@ covers that.
 | TG-03 | medium | moves | measure-decide, local-state, admit | `src/agent_runner/telegram/bridge.py` `_with_record` (211), `_checked_bot` (224), `_pass` (283), `_reportable` (652); `src/agent_runner/telegram/store.py` `set_record` (116) | that `getMe` is asked once per record version and daemon start, that another ID or a non-bot is `mismatch`, that `mismatch` and `token_revoked` end polling and sending until the record changes, that another bot resets offset, counters and update rows, and which states are withheld from the hub (`unchecked`, a state of another record, `ok` without a confirmed version). | WP-34 |
 | TG-08 | medium | moves | choose, admit, local-state | `src/agent_runner/telegram/inbound.py` `_resume` (437) | that a paused session is resumed for a waiting text, not during the device's backoff, not while a credit or model pause holds it, and a `resuming` session only while the resumer's in-memory count names a failed attempt. | WP-34 |
 | TG-12 | medium | moves | retry-policy, choose, fallback | `src/agent_runner/telegram/linking.py` `_send` (229), `_prepared` (244), `add_account` (277) | that the record's next version is sealed under the newest key epoch the device knows, that a `version_conflict` is read and written again a fixed number of times, that a write lost in transport is repeated on the delays of the request service, and that every failure is answered `upstream_error`. | WP-34 |
-| TG-14 | medium | moves | retry-policy, threshold, fallback | `src/agent_runner/telegram/mirror.py` `_gaps` (200), `_retry_at` (238), `send` (249); `src/agent_runner/telegram/store.py` `open_out` (351), `OUT_RETAIN_S` (371), `prune_out` (377) | that a server error or timeout is retried with backoff until the draft is gone, that a wrong-form answer or a conflict fails the message at the eighth attempt, that a `400` fails it at once and a `403` marks the chat blocked, that a message whose draft is gone becomes a gap with one gap text per chat, and that mirror rows and the read window end after seven days. | WP-34 |
+| TG-14 | medium | moves | retry-policy, threshold, fallback | `src/agent_runner/telegram/mirror.py` `_gaps` (200), `_retry_at` (238), `send` (249), `_deliver` (301); `src/agent_runner/telegram/store.py` `open_out` (351), `OUT_RETAIN_S` (371), `prune_out` (377) | that a server error or timeout is retried with backoff until the draft is gone, that a wrong-form answer or a conflict fails the message at the eighth attempt, that a `400` fails it at once (except Telegram's "can't parse entities", after which the part goes again as written, the owner's order of 2026-12-10) and a `403` marks the chat blocked, that a message whose draft is gone becomes a gap with one gap text per chat, and that mirror rows and the read window end after seven days. | WP-34 |
 | VM-02 | medium | moves | fallback, local-state, threshold | `src/agent_runner/vm/capacity.py` `measured_used_mib` (236), `plausible_used_mib` (252) | that a failed or implausible `vm_stat` reading is replaced by the last reading for 120 s and then by the promised memory. | WP-LOAD |
 | VM-04 | medium | moves | admit, measure-decide | `src/agent_runner/vm/lifecycle.py` `VmManager.report` (397-399), `VmManager._golden_awaited` (425) | that a device without ready golden reports `vm_slots_free: 0` (so nothing is placed), except an own device without demand, which reports its room to attract the placement. | WP-LOAD |
 | VM-11 | medium | moves | fallback | `src/agent_runner/vm/lifecycle.py` `VmManager._size_fallback` (696), `_closed_fallback` (708), `_stay` (733), `_choose_once` (796-809) | that after `capacity_exhausted` a VM of an older size, an older golden or a cordoned VM is taken after all. | WP-01 |
@@ -544,6 +545,7 @@ covers that.
 | AR-02 | low | moves | schedule | `src/agent_runner/sync/ws.py` `WsClient._next_beat` (286), `HEARTBEAT_S` (136) | that the heartbeat frame with the capacity, the sessions and the VMs is sent every 15 s, and earlier only when a VM changed its state. | WP-17 |
 | AR-03 | low | moves | schedule | `src/agent_runner/metrics/tasks.py` `run` (51), `INTERVAL_S` (30) | that one round of measurements is taken every 15 s, whatever the hub connection does, and with it how many samples reach the outbox and the hub. | WP-16 |
 | AR-04 | low | moves | threshold, local-state | `src/agent_runner/subagents/store.py` `children` (24), `RECENT_S` (20); `src/agent_runner/subagents/turns.py` `Turns.ping_earlier` (462); `src/agent_runner/subagents/controller.py` `Subagents._prune` (506) | that a subagent is watched for 3600 s after it ended (the finished ping, the settling of its final text, the pings of earlier turns) and that after this time the device forgets it and tells the parent nothing more about it. | WP-07 |
+| AR-05 | low | moves | threshold, local-state | `src/agent_runner/terminal/attached.py` `writer` (88), `GRACE_SECONDS` (50); `src/agent_runner/credentials/session_state.py` `observe` (22) | that the one person attached to write into a session's pane is still named as the writer of a typed turn for 120 s after their last write connection ended, so a turn the guest journals a moment after the keys is attributed to them (KONZEPT E-72, ADR-636 point 5). | WP-15 |
 | AS-02 | low | moves | fallback, local-state | `src/agent_runner/sessions/stop.py` `_control_stop` (23), `stop_session` (65), `_stopped` (53) | that a session whose VM row is not `running`, or whose guest answers `not_found`, becomes `stopped` at once; that a guest which refuses or cannot be reached leaves it `stopping` until a later round tries again, with no limit of rounds. | WP-06 |
 | AS-03 | low | moves | policy-check | `src/agent_runner/session_api/journal.py` `parse_refused` (79), `platform_refused` (120), `_audit` (97) | that a refused call of a read tool is audited as `read.session.<tool>` with result `rejected` and count 0, while every other refusal (a refused `request_operation`, a protocol error, an unknown tool or method, a body over the limit) gets only a line in the device log and no audit row and no event. | WP-18 |
 | CR-10 | low | moves | local-state, measure-decide | `src/agent_runner/credentials/identities.py` `generation` (371), `GENERATION_SQL` (359) | when a held operation's refused check is repeated (whenever a hash over the device's local GitHub tables changes). | WP-26 |
@@ -574,7 +576,7 @@ covers that.
 | EC-02 | low | moves | threshold, measure-decide | `src/agent_guest/transcribe.py` `TIMEOUT_SECONDS` (92), `THREADS` (105), `CPU_MAX_PERCENT` (107), `LinuxTranscriber.argv` (334), `LinuxTranscriber.transcribe` (400, `ran_out` 447) | that a transcription may take 420 s and 2 of the VM's CPUs, and that a unit that ran its whole time is final (`untranscribable`, the person is asked to send again) while an earlier failure is `transcriber_unavailable` and the runner hands the message over again. | WP-13 |
 | EC-04 | low | moves | local-state, threshold | `src/agent_guest/orchestrator.py` `TRANSCRIPTS_MAX` (120), `TRANSCRIPT_KEEP_MAX_S` (125), `SETTLING_REFUSALS` (138), `Orchestrator._telegram_voice` (626), `_kept_transcript` (668), `_keep_transcript` (676), `_expire_transcripts` (690), `_forget_transcripts` (827) | that a transcript is reused for a repeat of the same `prompt_id` and audio for 3600 s, at most 8 are kept (oldest dropped first), and one is dropped after `id_conflict` or `request_invalid` or when the orchestrator ends or is replaced. | WP-13 |
 | ED-01 | low | moves | schedule, threshold, policy-check | `src/agent_runner/pings/wake.py` `WINDOW_S` (59), `_CANDIDATES` (84), `hand_over` (156), `run_once` (187); `src/agent_runner/pings/note.py` `ASK` (37), `noted` (41); `src/agent_runner/prompts/wake.py` `instruction_waits` (23), `wake_vm` (36) | that a stored `subagent.finished` or `operation.finished` ping wakes its idle or suspended main session with a prompt of the platform, never a subagent and never for an operation of the class `ask` or one a working mode's driver wakes; that the wake gives way to a waiting instruction and to a credit or model pause; that each reconcile run tries it again only while the ping is younger than 3600 s; and that the waiting answers carry the wake note only where a wake follows. | WP-12 |
-| ED-02 | low | moves | threshold, local-state | `src/agent_runner/terminal/attached.py` `GRACE_SECONDS` (50), `LEFT` (48), `writing` (73), `writer` (88) | that the one person attached to write into a session's pane, or who left it less than 120 s ago, is named as the person who typed a turn, and nobody when two people are or were; the counts live in the daemon's memory. | WP-07 |
+| ED-02 | low | moves | threshold, policy-check | `src/agent_runner/ci/repos.py` `BUILD_TIMEOUT_DEFAULT`, `BUILD_TIMEOUT_MIN`, `BUILD_TIMEOUT_MAX` (115), `build_timeout_seconds` (185, 302) | that an image build of a build rule may take 3600 s unless the repository's configuration on the device sets 60 to 21600 s, and that a value outside refuses the configuration. | WP-20 |
 | GA-03 | low | moves | threshold, choose | `src/agent_runner/github/actions.py` `get_job_logs` (233), `_failed` (195), constants (75-80); `src/agent_runner/github/joblogs.py` `MARKERS` (64), `Excerpt` (161), constants (38-46) | which runs, jobs and log lines are shown (failure markers, window sizes, byte budgets, which jobs are skipped). | WP-27 |
 | GA-08 | low | moves | retry-policy, fallback | `src/agent_runner/github/branches.py` `create_branch` (54), `resolve` (36) | that `branch_exists` becomes success when this is attempt > 1 and the branch points at the resolved commit; how `from` is read (full SHA as is, short SHA, branch name); creation in the fork with a sync first. | WP-27 |
 | GA-09 | low | moves | fallback | `src/agent_runner/github/checkout.py` `check` (66-74); `src/agent_runner/github/bundle.py` `check` (76-84) | that an absent `ref` means the repository's default branch, and resolves branch, tag or short SHA to one commit that becomes the dedupe field. | WP-27 |
@@ -750,11 +752,11 @@ covers that.
 | additions for device code develop changed up to 20cb08e | [additions-develop-4.md](runner-logic-inventory/additions-develop-4.md) | 1 |
 | additions for device code develop changed up to 57c8c4a | [additions-develop-5.md](runner-logic-inventory/additions-develop-5.md) | 2 |
 | additions for device code develop changed up to 35e617f | [additions-develop-6.md](runner-logic-inventory/additions-develop-6.md) | 17 |
-| additions for device code develop changed up to e5d951d | [additions-develop-7.md](runner-logic-inventory/additions-develop-7.md) | 2 |
+| additions for device code develop changed up to bfd6583 | [additions-develop-7.md](runner-logic-inventory/additions-develop-7.md) | 2 |
 | additions for device code develop brought after the inventory | [additions-develop.md](runner-logic-inventory/additions-develop.md) | 4 |
 | additions for the names the guard flags (guest) | [additions-guest.md](runner-logic-inventory/additions-guest.md) | 4 |
 | additions of Review 2 | [additions-review.md](runner-logic-inventory/additions-review.md) | 12 |
-| additions for the names the guard flags (runner) | [additions-runner.md](runner-logic-inventory/additions-runner.md) | 4 |
+| additions for the names the guard flags (runner) | [additions-runner.md](runner-logic-inventory/additions-runner.md) | 5 |
 | additions of the sample check | [additions-sample.md](runner-logic-inventory/additions-sample.md) | 3 |
 | additions for the runner settings | [additions-settings.md](runner-logic-inventory/additions-settings.md) | 1 |
 | additions for the Telegram bridge | [additions-telegram.md](runner-logic-inventory/additions-telegram.md) | 14 |
@@ -945,6 +947,7 @@ covers that.
 | `src/agent_runner/ci/area.py` | EA-03, MQ-04, MQ-07, MQ-08, MQ-09, MQ-10, MQ-15, MQ-16, MQ-17 |
 | `src/agent_runner/ci/attribution.py` | MQ-03 |
 | `src/agent_runner/ci/bounds.py` | MQ-05 |
+| `src/agent_runner/ci/build.py` | none - the one build command of the platform (format) |
 | `src/agent_runner/ci/controller.py` | DW-01, MQ-01, MQ-03, MQ-05, MQ-06, MQ-07, MQ-08, MQ-09, MQ-11, MQ-12, MQ-13, MQ-18 |
 | `src/agent_runner/ci/definition.py` | MQ-06 |
 | `src/agent_runner/ci/github.py` | DW-01, MQ-01, MQ-07, MQ-13 |
@@ -952,7 +955,8 @@ covers that.
 | `src/agent_runner/ci/link.py` | none - local socket transport |
 | `src/agent_runner/ci/links.py` | MQ-04 |
 | `src/agent_runner/ci/migrations.py` | MQ-14 |
-| `src/agent_runner/ci/repos.py` | MQ-01, MQ-02 |
+| `src/agent_runner/ci/publish.py` | none - checks the image archive and pushes it to the configured registry (format, transport) |
+| `src/agent_runner/ci/repos.py` | ED-02, MQ-01, MQ-02 |
 | `src/agent_runner/ci/setup.py` | MQ-17 |
 | `src/agent_runner/ci/tasks.py` | MQ-15, MQ-16 |
 | `src/agent_runner/cli.py` | MI-10 |
@@ -1500,6 +1504,7 @@ covers that.
 | `src/agent_runner/telegram/forms.py` | TG-04, TG-11 |
 | `src/agent_runner/telegram/inbound.py` | EC-03, TG-06, TG-07, TG-08, TG-09 |
 | `src/agent_runner/telegram/linking.py` | TG-11, TG-12 |
+| `src/agent_runner/telegram/markup.py` | none - a format: Markdown as Telegram HTML and its parts within Telegram's bound of a message, no rule of its own |
 | `src/agent_runner/telegram/media.py` | EC-01, TG-06 |
 | `src/agent_runner/telegram/mirror.py` | TG-13, TG-14 |
 | `src/agent_runner/telegram/reconcile.py` | TG-01 |
@@ -1508,7 +1513,7 @@ covers that.
 | `src/agent_runner/telegram/tasks.py` | TG-02 |
 | `src/agent_runner/telegram/texts.py` | TG-09 |
 | `src/agent_runner/terminal/__init__.py` | none - docstring only |
-| `src/agent_runner/terminal/attached.py` | ED-02, SE-27, SE-33 |
+| `src/agent_runner/terminal/attached.py` | AR-05, SE-27, SE-33 |
 | `src/agent_runner/terminal/requests.py` | SE-14, SE-39 |
 | `src/agent_runner/threads.py` | VM-57 |
 | `src/agent_runner/vm/__init__.py` | none - empty file |

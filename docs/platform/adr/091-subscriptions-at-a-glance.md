@@ -11,7 +11,9 @@ the hub's summary (§3e); §3d changed 2026-12-07 (the switch is called "Preview
 (2026-12-08, rule E-73): §3b - the hub decides on the figure of this page, no runner limit and no pool choice; amended by ADR-796
 (2026-12-08): §3 - the presentation of the page: `/subscriptions` opens with the hub's figures and the ten least free
 subscriptions, the three levels with every (i) are its full list `/subscriptions/all` (with a search over the names;
-"Sorted by" is its control "Sort by"), the charts stand behind a disclosure; every figure stays the hub's
+"Sorted by" is its control "Sort by"), the charts stand behind a disclosure; every figure stays the hub's; amended by
+[ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10): §5 - every member of a workspace sees
+the whole use of its subscriptions, and the bar chart "Token use per hour" counts everybody's use per category
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -59,7 +61,9 @@ subscriptions of the operator, records measured by the central executor, and end
 3. **Figures: what is left, by one rule.** Nothing is computed a second time: every share and figure of the page is
    the hub's (`free_percent` and `account_free` of `agent_hub.subscriptions.summary`, §3e, 2026-12-04; until then the
    page and its card put `freePercent` of `web/src/core/credentials/quotas.ts` together in the browser). The browser
-   keeps `freePercent` only for "Model access and quotas", by the same rule (since
+   kept `freePercent` only for "Model access and quotas", by the same rule, until 2026-12-10 (owner rule "Das Frontend
+   zeigt an, was in der Datenbank steht."): since then that section shows the hub's `free_percent` and `release_at`
+   of each token file, and `freePercent` is gone (since
    [ADR-642](642-every-view-in-one-place.md), 2026-12-04, the card and "My own subscription" are gone):
    - **What is left**: E-30 asks for the remaining quota, so
      every figure – shares, bars, the table – is what is LEFT of a window ("82% free"): 100 % less the used share, never
@@ -345,6 +349,11 @@ subscriptions of the operator, records measured by the central executor, and end
      only one who has token files; nobody else sends a key, so the hub learns no guessable name for nothing. The names
      stay sealed: the hub learns a name only by guessing it. The category comes from the plaintext mirror of the use
      the hub already keeps (ADR-090 §3).
+     *Amended 2026-12-10 (owner rule: "Das Frontend zeigt an, was in der Datenbank steht. Punkt. Nichts anderes."):*
+     `skip` and `unloaded` are gone from the query. The hub decides itself from the stored record and keys which
+     records verify (`agent_hub.subscriptions.verdict`); what a client could open or load changes no figure, and the
+     hub ignores both parameters of older clients. `names` stays until the owner decides how a token file is matched
+     to a record without the sealed name (pull request 898).
    - **Sorted by** (2026-12-04: "Wir brauchen einen Filter, also sortiert nach und dann kann man auswählen zwischen am
      wenigsten frei, wieder nutzbar … und natürlich noch eine Version alphabetisch"): the switch "least free first"
      becomes one control "Sorted by" – "alphabetical" (the default, the page's former order: the own subscription
@@ -374,6 +383,10 @@ subscriptions of the operator, records measured by the central executor, and end
    its owner and nothing of other people's use; the caller's own use and tasks on it are on "Who used how much"
    (rule E-61). Amended by [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md): one shared with an
    organization names its owner, as that organization's member list names the member; the pool's names nobody.
+   Amended by [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10): "nothing of other
+   people's use" no longer holds - every member of a workspace sees the whole use of its subscriptions by the sessions
+   of the member's organizations, with every person by name ("Who used how much"), and the bar chart "Token use per
+   hour" counts it.
 6. **One presentation, two categories, (i)** (2026-12-02). The page showed every subscription twice – in the levels
    and again in the table. The table is removed (rule 06-web.md §12.3b: every piece of information once on a page);
    what only it showed (status, note, use, listed, plan, changed) is on the third level, "Log in now" in the line of

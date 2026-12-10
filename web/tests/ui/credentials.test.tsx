@@ -19,6 +19,7 @@ import { loadTask } from '../../src/core/tasks/send';
 import { section as credentialsSection, CredentialsSection } from '../../src/ui/settings/sections/credentials';
 import { section as modelSection, ModelSection } from '../../src/ui/settings/sections/model';
 import { CredentialRotationToasts, headerItem, TOAST_MS } from '../../src/ui/shell/header/credentials';
+import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { UsageSlot } from '../../src/ui/task-tabs/chat/UsageSlot';
 import { UsageStrip } from '../../src/ui/task-tabs/chat/usage-strip';
 import { taskRow } from '../core/tasks/world';
@@ -180,6 +181,55 @@ describe('credentials list', () => {
     fail = false;
     fireEvent.click(screen.getByTestId('credentials.reload'));
     expect(await screen.findByTestId('credentials.empty')).toHaveTextContent('No credentials are stored.');
+  });
+
+  it('reads again while open; a failed re-read keeps the section and says so until the next answer', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const t = await world();
+      let fail = false;
+      t.client.on('GET /v1/me/credentials', () => {
+        if (fail) throw new HubError('unavailable', 503);
+        return t.hub.list();
+      });
+      credentialsPage(t);
+      expect(await screen.findByTestId('credentials.empty')).toBeVisible();
+      const reads = () => t.client.of('GET /v1/me/credentials').length;
+      const before = reads();
+      // owner rule 2026-12-10: the section reads the hub again while it is open, never only on mount
+      act(() => vi.advanceTimersByTime(SUBSCRIPTIONS_REFRESH_MS));
+      await waitFor(() => expect(reads()).toBe(before + 1));
+      fail = true;
+      act(() => vi.advanceTimersByTime(SUBSCRIPTIONS_REFRESH_MS));
+      expect(await screen.findByTestId('credentials.refresh-failed')).toHaveAttribute('data-code', 'unavailable');
+      // the section stays (a login, the key field or the mailbox in work is never closed by a background read)
+      expect(screen.getByTestId('credentials.section')).toBeVisible();
+      fail = false;
+      act(() => vi.advanceTimersByTime(SUBSCRIPTIONS_REFRESH_MS));
+      await waitFor(() => expect(screen.queryByTestId('credentials.refresh-failed')).toBeNull());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows the section after a failed first read once a re-read answers', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const t = await world();
+      let fail = true;
+      t.client.on('GET /v1/me/credentials', () => {
+        if (fail) throw new HubError('unavailable', 503);
+        return t.hub.list();
+      });
+      credentialsPage(t);
+      expect(await screen.findByTestId('credentials.load-failed')).toBeVisible();
+      fail = false;
+      act(() => vi.advanceTimersByTime(SUBSCRIPTIONS_REFRESH_MS));
+      expect(await screen.findByTestId('credentials.empty')).toBeVisible();
+      expect(screen.queryByTestId('credentials.load-failed')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('lists every kind with its summary, version and codes, never a secret', async () => {

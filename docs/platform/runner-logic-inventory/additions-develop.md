@@ -42,7 +42,7 @@ section 6, the exception for a decision the inventory missed). Line numbers refe
 - hub knows today: the outcome per start (`session.skills` audit row: outcome, origin, SHA, number of skills, error).
 - two devices differ: the same start succeeds on one device and fails `source_unreachable` on another with other limits or an older version; a device with a kept set answers from its cache while another reads GitHub; a different version accepts a different set.
 - verdict: moves
-- why: the read with a person's GitHub connection is a credential function that ADR-538 P4 moves to the central executor; rule E-74 adds that the central executor pins and checks the set once for the session and hands it sealed to the guest, with the time limits and the retry of the platform, instead of each device deciding them.
+- why: the read with a person's GitHub connection is a credential function that ADR-538 P4 moves to the central executor; rule E-76 adds that the central executor pins and checks the set once for the session and hands it sealed to the guest, with the time limits and the retry of the platform, instead of each device deciding them.
 - adr538: P4
 - risk: medium
 

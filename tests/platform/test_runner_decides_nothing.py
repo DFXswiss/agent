@@ -152,6 +152,7 @@ ALLOWED: dict[str, str] = {
     "assignments/teardown.py::revoke": "the workgroups of the live VMs in a stable order for the teardown",
     "ci/controller.py::Controller._advance": "the heads of the CI controller in the order of their checks, no access",
     "ci/controller.py::Controller._orders": "the manual CI commands of a repository in the order they were written",
+    "ci/install.py::_registry_target": "the images of a registry in name order, for the operator's `registry set`",
     "cfpages/files.py::_assets": "the files of a Cloudflare Pages upload in path order",
     "cfpages/files.py::_functions": "the unknown function files of a Pages upload, listed in an error",
     "cfpages/files.py::digest_of": "the digest of a Pages upload over its files in path order",
