@@ -192,7 +192,7 @@ After the inventory was read, `develop` added the Telegram channel of the hosted
 - risk: high
 
 ### TG-14  The device retries, abandons and forgets mirrored messages by its own counts and ages
-- where: `src/agent_runner/telegram/mirror.py` `_gaps` (200), `_retry_at` (238), `send` (249), `_deliver` (301); `src/agent_runner/telegram/receipts.py` `mark`, `clear`; `src/agent_runner/telegram/store.py` `open_out` (351), `OUT_RETAIN_S` (371), `prune_out` (377)
+- where: `src/agent_runner/telegram/mirror.py` `_gaps` (200), `_retry_at` (238), `send` (249), `_deliver` (301); `src/agent_runner/telegram/receipts.py` `mark`, `answered`, `clear_owed`; `src/agent_runner/telegram/store.py` `open_out` (351), `OUT_RETAIN_S` (371), `prune_out` (377)
 - names: `agent_runner.telegram.mirror:MAX_ATTEMPTS`, `agent_runner.telegram.mirror:_retry_at`, `agent_runner.telegram.mirror:KEEP_PENDING`, `agent_runner.telegram.mirror:_gaps`, `agent_runner.telegram.store:OUT_RETAIN_S`, `agent_runner.telegram.store:OPEN_LIMIT`
 - kind: retry-policy, threshold, fallback
 - decides: that a server error or timeout is retried with backoff until the draft is gone, that a wrong-form answer or a conflict fails the message at the eighth attempt, that a `400` fails it at once (except Telegram's "can't parse entities", after which the part goes again as written, the owner's order of 2026-12-10, ADR-706 §11) and a `403` marks the chat blocked, that a message whose draft is gone becomes a gap with one gap text per chat, that the receipt reaction of a prompt is set once and taken off after the next answer without a retry of its own (ADR-706 §12), and that mirror rows and the read window end after seven days.

@@ -304,7 +304,8 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   (`runner.telegram_notice`), after its first link.
 
 ### 6. Errors and status (metadata only)
-- Fixed texts (English, then German, in one message; the only texts the platform itself sends to a chat): only text
+- Fixed texts (English, then German, in one message; with the `/help` and `/status` texts of §12 the only texts the
+  platform itself sends to a chat): only text
   and voice messages the user writes or speaks reach the orchestrator (for a sticker, a location, an edit, a forwarded
   message, a video, an animation or any other message without text of a linked account, §1); the five texts of
   ADR-835 for files and voice messages (files are not accepted yet, the voice message is too large, too long, could
@@ -494,7 +495,7 @@ inventory of pull request #907). This section takes over the parts that need no 
 - **Reply context** (nanobot's `_extract_reply_context`, OpenClaw's quoted context): a prompt that replies to a message
   carries the part the person quoted, else that message's text or caption, in one line `[Reply to …: …]` before its
   text (line breaks made spaces, cut at 4096 characters; `[Reply to the orchestrator: …]` for the bot's message,
-  `[Reply to the bridge: …]` for one of the fixed texts of §6). A reply to a forwarded message (`forward_origin`)
+  `[Reply to the bridge: …]` for one of the bridge's fixed texts, those of §6 and of this section). A reply to a forwarded message (`forward_origin`)
   carries no context: another person wrote it, and §1 keeps it out. So nothing of another person reaches the
   orchestrator.
 - The client's methods grow by `setMessageReaction` and `setMyCommands`; no hub contract, migration or record
