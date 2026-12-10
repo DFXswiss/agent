@@ -155,6 +155,25 @@ def test_requests_the_hub_refuses(ops: Ops, who: str) -> None:
     assert ops.state(str(body["operation_id"])) == "rejected"
 
 
+def test_the_asker_is_the_task_owner_whoever_instructs(ops: Ops) -> None:
+    """KONZEPT E-72, ADR-636: the session asks as the agent of its task, so the captured task belongs to the task
+    owner even when another member gave the instruction (`triggered_by`; for a typed turn only a guess); that member
+    may be the person asked, the owner may not."""
+    scene = ops.scene
+    _task, session = ops.session()
+    body, task = _body(ops, session, scene.admin.id)
+    body["triggered_by"] = scene.admin.id  # the admin instructed the writer's task
+    response = ops.register(body)
+    assert response.json() == {"state": "accepted", "request_task_id": task}, response.text
+    assert ops.desk.rows("SELECT owner_id::text, assignee_id::text FROM hub.task WHERE id = %s", task) == [
+        (scene.writer.id, scene.admin.id)
+    ]
+    refused, other = _body(ops, session, scene.writer.id)  # the owner asks the owner: refused
+    refused["triggered_by"] = scene.admin.id
+    assert ops.register(refused).json() == {"state": "rejected", "error_code": "params_invalid"}
+    assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", other) == [(0,)]
+
+
 def test_a_member_without_access_to_the_workgroup_is_refused(ops: Ops) -> None:
     """The person must read the workgroup of the asking task: a member of the organization is not enough."""
     asking, session = ops.session()

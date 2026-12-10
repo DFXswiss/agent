@@ -16,8 +16,9 @@ Effects: the operation row (`state`, `error_code`, `retryable`, `result_event_id
 `executing`, `finished_at` = receive time of a final state), an `operation_transition` row (`at` = device clock,
 `by_id` = device), the release of the operation's dedupe slot on `failed` and `expired` (02-data-model.md section 2.5),
 the audit row `operation.<state>` (actor: the operation's session as `main_agent`/`subagent` on behalf of the
-operation's stored `triggered_by`, `device_id` the device, ADR-095 section 4; with the operation's `github_identity`
-and `triggered_by`), the refresh of the
+operation's stored `triggered_by` while it names an active member of the org, else nobody - `steps.on_behalf_of`,
+ADR-095 section 4, ADR-636; `device_id` the device; with the operation's `github_identity` and `triggered_by`), the
+refresh of the
 task's attention record (`agent_hub.attention.store`, ADR-076)
 and the `operation` frame for the org's browsers after the commit. Pings to the
 requesting session and other reactions are added by later areas as handlers of the same kind (ADR-030).
@@ -35,7 +36,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.handover import runs
-from agent_hub.operations.steps import identity_detail
+from agent_hub.operations.steps import identity_detail, on_behalf_of
 from agent_hub.outbox.base import Connection, ItemContext, moment
 from agent_hub.outbox.bodies import OperationTransitionBody
 
@@ -197,7 +198,7 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
                 "local_check": None,
                 **identity_detail(github_identity, triggered_by),
             },
-            on_behalf_of=triggered_by,
+            on_behalf_of=on_behalf_of(connection, org, triggered_by),
         ),
     )
     item.effects.org_frame(org, "operation", operation_row(connection, operation))

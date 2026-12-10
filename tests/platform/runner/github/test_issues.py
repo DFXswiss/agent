@@ -523,7 +523,7 @@ def test_the_new_types_check_the_connection_and_the_repository(store_dsn: str, g
             found = await PRECHECKS[op_type](precheck_request(env, op_type, {"repo": REPO}))
             assert (found.dedupe, found.data) == ({}, await own(env))
             assert await refused(env, op_type, {"repo": "octo-org/nothing"}) == "repo_not_accessible"
-            assert await refused(env, op_type, {"repo": REPO}, owner=None) == "github_not_connected"
+            assert await refused(env, op_type, {"repo": REPO}, owner=None) == "identity_forbidden"
         assert {
             "github.list_issues": issues.execute_list,
             "github.get_issue": issues.execute_get,

@@ -1,10 +1,10 @@
 // E2E-19 (07-testing.md section 2.1; 03-api.md sections 8, 8.1, 10; ADR-089): session platform reads. The session calls
 // every MCP read tool; the answers match what the user sees in the web (workgroups, members, the task and its prompt,
-// its own operation). A task of another workgroup of the same org is read by its ID: the session reads what its owner
-// and the instructing person may both read (ADR-089), here the same person, the org's only member and an admin, who
-// may read every workgroup, and the device serves that workgroup (the task ran there), so its task, messages and task
-// whiteboard are answered and `list_workgroups` names it `read`. This org cannot express a workgroup the owner may not
-// read; the `not_found` case (a member without the right instructs the session) is E2E-68. Every read is audited at the
+// its own operation). A task of another workgroup of the same org is asked for by its ID: a session reads only its own
+// workgroup and the organization level, whoever instructs it (ADR-089 as amended by ADR-636, KONZEPT E-72 point 2C), so
+// its task, messages and task whiteboard are refused `not_found` and `list_workgroups` names it with `my_access` null -
+// although the owner, the org's only member and an admin, may read every workgroup and the device serves that one
+// (the task ran there). The refusals are audited `denied` with that workgroup. Every read is audited at the
 // hub (`read.session.<tool>`, naming the workgroup read) and written as an encrypted `platform.read` event of the task
 // (tool, arguments, result count). Runs on T1.
 import { readFileSync } from 'node:fs';
@@ -106,7 +106,7 @@ async function platformAnswers(orchestrator: Parameters<typeof hubOperations>[0]
 
 test.describe.configure({ mode: 'serial' });
 
-test('@E2E-19 @R-8.7 @R-8.8 @R-8.9 @R-P.5 @needs-vm the session reads what its owner may see, other readable workgroups included, and every read is logged', async ({
+test('@E2E-19 @R-8.7 @R-8.8 @R-8.9 @R-P.5 @needs-vm the session reads its own workgroup and the organization level, never another workgroup, and every read is logged', async ({
   page,
   orchestrator,
   authenticator,
@@ -171,7 +171,11 @@ test('@E2E-19 @R-8.7 @R-8.8 @R-8.9 @R-P.5 @needs-vm the session reads what its o
     ...READS.slice(11),
   ]);
   const value = (index: number) => answers[index]!.value as Record<string, unknown>;
-  expect(answers.filter((answer) => answer.error)).toEqual([]);
+  expect(answers.filter((answer) => answer.error).map((answer) => answer.name)).toEqual([
+    'get_task',
+    'get_task_messages',
+    'get_whiteboard',
+  ]);
   expect(value(0)).toMatchObject({
     workgroup: { id: own!.wg_id, name: defaultLabel, is_default: true },
     task: { id: task, owner: { id: own!.owner_id, display_name: NAME } },
@@ -189,7 +193,7 @@ test('@E2E-19 @R-8.7 @R-8.8 @R-8.9 @R-P.5 @needs-vm the session reads what its o
   expect(workgroups.find((wg) => wg.name === WG_NAME)).toMatchObject({
     id: research,
     is_default: false,
-    my_access: 'read',
+    my_access: null,
   });
   expect(Object.keys(workgroups.find((wg) => wg.name === WG_NAME)!).sort()).toEqual([
     'id',
@@ -225,13 +229,9 @@ test('@E2E-19 @R-8.7 @R-8.8 @R-8.9 @R-P.5 @needs-vm the session reads what its o
     timeout: 30_000,
   });
 
-  // The other workgroup, readable for the owner (ADR-089): its task, its messages and its (empty) task whiteboard.
-  expect(value(14)).toMatchObject({ id: foreign, owner_id: own!.owner_id });
-  expect((value(15).messages as { kind: string; text: string }[])[0]).toMatchObject({
-    kind: 'prompt',
-    text: 'E2E19-FOREIGN kz19-prompt-f-k1m5x8: hello',
-  });
-  expect(value(16)).toEqual({ entries: [] });
+  // The other workgroup, readable for the owner, is no workgroup the session reads (E-72 point 2C): nothing of it.
+  for (const index of [14, 15, 16])
+    expect(value(index)).toEqual({ error: 'not_found', message: 'There is no such task you can read.' });
 
   // Every read is audited and written as a platform.read event of the task (03-api.md section 8), get_notifications
   // too: the guest answers it from the session's own pings and journals the read (platform.read, KOR-07).
@@ -245,13 +245,15 @@ test('@E2E-19 @R-8.7 @R-8.8 @R-8.9 @R-P.5 @needs-vm the session reads what its o
   );
   expect(audit.map((row) => row.action).sort()).toEqual(READS.map((tool) => `read.session.${tool}`).sort());
   expect(audit.every((row) => row.session_id === session!.id)).toBe(true);
-  expect(audit.every((row) => row.result === 'ok')).toBe(true);
-  // the last three reads are those of the other workgroup's task (ADR-089 section 4), on the owner's instruction
-  const foreignReads = audit.slice(-3).map((row) => [row.action, row.detail.read_wg_id, row.detail.triggered_by]);
+  expect(audit.slice(0, -3).every((row) => row.result === 'ok')).toBe(true);
+  // the last three reads are those of the other workgroup's task, refused; the audit names the person of the turn
+  const foreignReads = audit
+    .slice(-3)
+    .map((row) => [row.action, row.result, row.detail.read_wg_id, row.detail.triggered_by]);
   expect(foreignReads.sort()).toEqual([
-    ['read.session.get_task', research, own!.owner_id],
-    ['read.session.get_task_messages', research, own!.owner_id],
-    ['read.session.get_whiteboard', research, own!.owner_id],
+    ['read.session.get_task', 'denied', research, own!.owner_id],
+    ['read.session.get_task_messages', 'denied', research, own!.owner_id],
+    ['read.session.get_whiteboard', 'denied', research, own!.owner_id],
   ]);
   const events = await taskBodies(page, orchestrator, onboarded, task, 'platform.read');
   expect(events.map((body) => body.tool).sort()).toEqual([...READS].sort());

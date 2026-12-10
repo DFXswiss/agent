@@ -3,15 +3,15 @@
 The inbox already checked E1-E5 with the author's right `wg:write` at `lh` and decrypted the event with a held scope
 key; the consumer additionally requires that the prompt addresses a task (header `session` and `ref` empty, 03-api.md
 section 10; `prompt_misrouted`) and that its author still has that right in the verified head (`check_right_at_head`,
-E5 at receipt like the hub; `author_not_writer`: the author chose `lh`, and the runner acts as the author) - otherwise
-it is refused and audited like every other failed inbound check, while the read projection (`queries`) keeps it as
-history and a delivery row adopted for it from the hub's delivered list still gets its task and place (`queue.place`:
-it was delivered while its author had the right, and an older prompt of its task stays stale) - and keeps the event
-as received with the author's signing key from the verified log at `lh`, so it is
-opened again only into memory when it is delivered. Its acting author (`author_id`, HOT-14) is the author's user when
-a user's agent wrote it (ADR-082: `OrgState.acting`), so the agent's prompt uses its user's personal connections; a
-support person's prompt (ADR-096) is kept with the key of its root certification and acts as that person (no personal
-connection of it in this organization). A new prompt wakes the delivery.
+E5 at receipt like the hub; `author_not_writer`: the author chose `lh`, and the author's prompt starts a turn of the
+task) - otherwise it is refused and audited like every other failed inbound check, while the read projection
+(`queries`) keeps it as history and a delivery row adopted for it from the hub's delivered list still gets its task and
+place (`queue.place`: it was delivered while its author had the right, and an older prompt of its task stays stale) -
+and keeps the event as received with the author's signing key from the verified log at `lh`, so it is opened again only
+into memory when it is delivered. Its acting author (`author_id`, HOT-14) is the author's user when a user's agent wrote
+it (ADR-082: `OrgState.acting`), so the audit names that user for the agent's prompt; a support person's prompt
+(ADR-096) is kept with the key of its root certification and names that person. Either way the turn's connections
+follow the task, not the author (KONZEPT E-72, ADR-636). A new prompt wakes the delivery.
 """
 
 from __future__ import annotations

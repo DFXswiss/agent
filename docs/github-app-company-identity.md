@@ -4,7 +4,8 @@ A team organization on agent.dfx.swiss acts at GitHub through its own GitHub App
 its people ([ADR-681](platform/adr/681-github-app-company-identity.md)). In the workgroups where an admin enables the
 App and makes it the default, every GitHub step of a task - reads, branches, commits, pushes, pull requests, comments,
 reviews - acts as the App's bot user `<slug>[bot]`. GitHub signs the App's commits, and the person who gave the
-instruction is named in a `Co-authored-by` trailer.
+instruction is named in a `Co-authored-by` trailer - the task owner for a turn typed into the window and for the
+platform's own merge commits ([ADR-636](platform/adr/636-the-agent-acts-as-the-agent-of-its-task.md)).
 
 > Target of [ADR-538](platform/adr/538-a-runner-is-only-hardware.md) (rule E-62): for sessions on platform devices the
 > central executor of the platform holds the App's private key and mints the installation tokens, never a runner
@@ -16,8 +17,9 @@ one of its GitHub App managers). The examples use placeholders: `example-org` fo
 `example-agent` for the App's slug, `<org_id>`, `<wg_id>` and `<identity_id>` for IDs of the platform.
 
 A private organization on agent.dfx.swiss never uses a company identity: every GitHub step there acts with the own
-account of the task owner ([ADR-628](platform/adr/628-github-identity-of-the-task-owner.md);
-[ADR-113](platform/adr/113-github-account-private-org-and-company.md) section 1). The hub refuses the App there
+account of the task owner, where the owner released it to the workgroup
+([ADR-113](platform/adr/113-github-account-private-org-and-company.md) section 1,
+[ADR-636](platform/adr/636-the-agent-acts-as-the-agent-of-its-task.md)). The hub refuses the App there
 (`identity_forbidden`).
 
 ## 1. Create the App at GitHub
@@ -134,7 +136,8 @@ Only an explicit choice of the task, session or operation acts otherwise.
    `signing` is true.
 2. Let the task commit and push a test change to a branch of an installed repository: at GitHub the commit shows
    **Verified**, author and committer are `example-agent[bot]`, and the trailer names the person who gave the
-   instruction (when that person has an own GitHub account connected on the platform).
+   instruction, or the task owner for a turn typed into the window (when that person has an own GitHub account
+   connected on the platform).
 3. The pull request of the task is opened by `example-agent[bot]`.
 
 A repository that runs the A38 guard lists the bot login in `company_accounts` of its trusted `.github/pr-guard.json`
@@ -162,8 +165,8 @@ is deleted at GitHub.
 agent-platform github remove --identity <identity_id>
 ```
 
-removes the record, its enablement and every default that names it; tasks of those workgroups act with the person's own
-account again. At GitHub, uninstall the App (organization → Settings → GitHub Apps → Configure → Uninstall) or delete it
+removes the record, its enablement and every default that names it; tasks of those workgroups act with the task owner's
+own account again, where the owner released it to the workgroup. At GitHub, uninstall the App (organization → Settings → GitHub Apps → Configure → Uninstall) or delete it
 (App page → Advanced → Delete GitHub App).
 
 ## 9. Probe against the real service

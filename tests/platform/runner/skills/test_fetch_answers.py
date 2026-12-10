@@ -32,6 +32,8 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 
 SHA = "c" * 40
 SOURCE = Source("example-org/team-skills", "main", "skills.json")
+SCOPE = ("org", "wg")
+"""The organization and workgroup of the session that starts (the owner's release names the workgroup)."""
 REPO = "/repos/example-org/team-skills"
 SKILL_MD = b"---\nname: review-rules\ndescription: How we review.\n---\n\nRead the diff.\n"
 FILES = {
@@ -118,7 +120,7 @@ def context(tmp_path: Path) -> Any:
 
 def serve(monkeypatch: pytest.MonkeyPatch, hub: Hub) -> None:
     @asynccontextmanager
-    async def opened(_context: Any, _owner: str) -> AsyncIterator[GitHubClient]:
+    async def opened(_context: Any, _owner: str, _org: str, _wg: str) -> AsyncIterator[GitHubClient]:
         async with client(hub) as github:
             yield github
 
@@ -127,7 +129,7 @@ def serve(monkeypatch: pytest.MonkeyPatch, hub: Hub) -> None:
 
 def load(tmp_path: Path, source: Source = SOURCE, timeout: float = fetch.LOAD_TIMEOUT_S) -> SkillSet:
     """One attempt (`delays=()`); the retries have their own tests."""
-    return asyncio.run(fetch.load(context(tmp_path), "owner", source, timeout, delays=()))
+    return asyncio.run(fetch.load(context(tmp_path), "owner", source, timeout, scope=SCOPE, delays=()))
 
 
 def failed(tmp_path: Path, source: Source = SOURCE, timeout: float = fetch.LOAD_TIMEOUT_S) -> fetch.Failed:
@@ -167,11 +169,11 @@ def test_a_set_that_cannot_be_kept_still_starts_the_session(
 
     monkeypatch.setattr(fetch, "_keep", refuse)
     lines: list[str] = []
-    found = asyncio.run(fetch.load(context(tmp_path), "owner", SOURCE, delays=(), note=lines.append))
+    found = asyncio.run(fetch.load(context(tmp_path), "owner", SOURCE, scope=SCOPE, delays=(), note=lines.append))
     assert found.sha == SHA
     assert lines == [f"skills keep_failed sha={SHA} error={type(error).__name__}"]
     # without a note the failure is still no failure
-    assert asyncio.run(fetch.load(context(tmp_path), "owner", SOURCE, delays=())).sha == SHA
+    assert asyncio.run(fetch.load(context(tmp_path), "owner", SOURCE, scope=SCOPE, delays=())).sha == SHA
 
 
 def test_a_failed_write_leaves_no_partial_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -300,7 +302,7 @@ def test_a_skill_outside_the_rules_names_its_code(tmp_path: Path, monkeypatch: p
 
 def test_a_load_that_takes_too_long_is_unreachable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     @asynccontextmanager
-    async def slow(_context: Any, _owner: str) -> AsyncIterator[GitHubClient]:
+    async def slow(_context: Any, _owner: str, _org: str, _wg: str) -> AsyncIterator[GitHubClient]:
         await asyncio.sleep(1)
         async with client(Hub()) as github:
             yield github
@@ -336,7 +338,7 @@ class SlowHub(Hub):
 
 def serve_slow(monkeypatch: pytest.MonkeyPatch, hub: SlowHub) -> None:
     @asynccontextmanager
-    async def opened(_context: Any, _owner: str) -> AsyncIterator[GitHubClient]:
+    async def opened(_context: Any, _owner: str, _org: str, _wg: str) -> AsyncIterator[GitHubClient]:
         async with client_for(httpx.MockTransport(hub.answer)) as github:
             yield github
 
@@ -407,7 +409,7 @@ def test_the_owner_connection_fails_with_its_error(
     entered: list[bool] = []
 
     async def main() -> None:
-        async with fetch.owner_client(SimpleNamespace(), "owner"):
+        async with fetch.owner_client(SimpleNamespace(), "owner", *SCOPE):
             entered.append(True)
 
     with pytest.raises(SkillError) as raised:
@@ -428,38 +430,58 @@ def test_the_owner_connection_gives_a_client_of_the_owner(monkeypatch: pytest.Mo
     monkeypatch.setattr(ops, "client_of", client_of)
 
     async def main() -> object:
-        async with fetch.owner_client(SimpleNamespace(), "owner") as github:
+        async with fetch.owner_client(SimpleNamespace(), "owner", *SCOPE) as github:
             return github
 
     assert asyncio.run(main()) == "client"
     assert used == [({"token": "t"}, "owner")]
 
 
-@pytest.mark.parametrize("foreign", [True, False])
-def test_the_start_opens_the_owner_connection_through_the_one_place_and_never_a_foreign_copy(
-    monkeypatch: pytest.MonkeyPatch, foreign: bool
+@pytest.mark.parametrize(
+    ("body", "foreign", "writes", "expected"),
+    [
+        ({"token": "t", "use": {"wgs": ["wg"]}}, False, True, None),  # released to the session's workgroup
+        ({"token": "t", "use": {"wgs": ["other"]}}, False, True, "not_released"),  # released elsewhere only
+        ({"token": "t"}, False, True, "not_released"),  # never released
+        ({"token": "t", "use": {"wgs": ["wg"]}}, False, False, "owner_left"),  # the owner no longer writes there
+        ({"token": "t", "source": "operator"}, False, False, None),  # a copy of the operator's account: no release
+        ({"token": "operator-copy", "use": {"wgs": ["wg"]}}, True, True, "shared"),  # a foreign copy never opens
+    ],
+)
+def test_the_start_opens_the_owner_connection_only_where_released_and_never_a_foreign_copy(
+    monkeypatch: pytest.MonkeyPatch, body: dict[str, Any], foreign: bool, writes: bool, expected: str | None
 ) -> None:
+    """ADR-433 section 2 as amended by ADR-636 (KONZEPT E-72 point 1B): the start's read uses the owner's own connection
+    through the one place of personal connections, only while the owner writes in the session's workgroup and released
+    the connection to it."""
     opened: list[tuple[str, str]] = []
+    asked: list[tuple[str, str, str]] = []
 
     @asynccontextmanager
     async def cached(_context: Any, owner: str, kind: str) -> AsyncIterator[dict[str, Any]]:
         opened.append((owner, kind))
-        yield {"token": "operator-copy"}
+        yield dict(body)
+
+    async def owner_writes(_context: Any, org_id: str, wg_id: str, owner: str) -> bool:
+        asked.append((org_id, wg_id, owner))
+        return writes
 
     monkeypatch.setattr(cache, "opened", cached)
     monkeypatch.setattr(operator, "foreign_copy", lambda _context, _owner, token: foreign and bool(token))
+    monkeypatch.setattr(acting, "_owner_writes_in", owner_writes)
 
     async def main() -> dict[str, Any]:
-        async with acting.opened_for_start(SimpleNamespace(), "owner") as body:
-            return body
+        async with acting.opened_for_start(SimpleNamespace(), "owner", *SCOPE) as found:
+            return found
 
-    if foreign:
+    if expected is None:
+        assert asyncio.run(main()) == body
+    else:
         with pytest.raises(CredentialUnavailable) as refused:
             asyncio.run(main())
-        assert refused.value.reason == "shared"
-    else:
-        assert asyncio.run(main()) == {"token": "operator-copy"}
+        assert refused.value.reason == expected
     assert opened == [("owner", "github")]
+    assert asked == ([] if foreign or body.get("source") == "operator" else [("org", "wg", "owner")])
 
 
 @pytest.mark.parametrize(
@@ -481,11 +503,13 @@ def test_only_an_unreachable_source_is_tried_again(
     waits: list[float] = []
     real = fetch._attempt
 
-    async def attempt(context: Any, owner: str, source: Source, timeout: float, note: fetch.Note) -> SkillSet:
+    async def attempt(
+        context: Any, owner: str, source: Source, timeout: float, note: fetch.Note, *, scope: tuple[str, str]
+    ) -> SkillSet:
         calls.append(timeout)
         if len(calls) <= len(codes):
             raise fetch.Failed(codes[len(calls) - 1], None)
-        return await real(context, owner, source, timeout, note)
+        return await real(context, owner, source, timeout, note, scope=scope)
 
     async def sleep(seconds: float) -> None:
         waits.append(seconds)
@@ -494,7 +518,7 @@ def test_only_an_unreachable_source_is_tried_again(
     monkeypatch.setattr(asyncio, "sleep", sleep)
 
     async def main() -> SkillSet:
-        return await fetch.load(context(tmp_path), "owner", SOURCE)
+        return await fetch.load(context(tmp_path), "owner", SOURCE, scope=SCOPE)
 
     if expected is None:
         assert asyncio.run(main()).sha == SHA
@@ -520,7 +544,10 @@ def test_a_failing_load_ends_before_the_watchdog_ends_the_start(
     now = [0.0]
     calls: list[float] = []
 
-    async def attempt(_context: Any, _owner: str, _source: Source, timeout: float, _note: fetch.Note) -> SkillSet:
+    async def attempt(
+        _context: Any, _owner: str, _source: Source, timeout: float, _note: fetch.Note, *, scope: tuple[str, str]
+    ) -> SkillSet:
+        assert scope == SCOPE
         calls.append(timeout)
         now[0] += timeout  # every attempt runs out its time
         raise fetch.Failed("source_unreachable", SHA)
@@ -532,7 +559,7 @@ def test_a_failing_load_ends_before_the_watchdog_ends_the_start(
     monkeypatch.setattr(asyncio, "sleep", sleep)
 
     async def main() -> SkillSet:
-        return await fetch.load(context(tmp_path), "owner", SOURCE, clock=lambda: now[0])
+        return await fetch.load(context(tmp_path), "owner", SOURCE, scope=SCOPE, clock=lambda: now[0])
 
     with pytest.raises(fetch.Failed) as raised:
         asyncio.run(main())

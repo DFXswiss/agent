@@ -55,16 +55,16 @@ Each run first repeats the quota reads of the `429` checks the usage endpoint di
 run.
 
 **Refused access** (HOT-26, `renew`; ADR-092 section 5, ADR-081 section 4 point 7): a main session whose access the
-provider refused (`401` after a renewal revoked the former token, `model.revocation`) holds its prompts from that
-record on. Once its turn has ended (`idle`) and the credit allows it, the run renews its provisioning
+provider refused (`401` after a renewal revoked the former token, `model.revocation`) holds its prompts from that record
+on. Once its turn has ended (`idle`) and the credit allows it, the run renews its provisioning
 (`model.gateways.refresh`: the renewed record or file of the same subscription, else another usable file of the
 operator's pool by the rules of ADR-052) and, as soon as a valid access is there (`revocation.renewed`), hands it the
 renewal sentence (`RENEWED`) - no person needs to write anything; the held prompts follow it in their order. The
-sentence has the platform's sender line (`LINE`) and is recorded first with the person of the interrupted turn
-(`acting.turn_actor`, `acting.continuation`, audit `session.continued`; HOT-51 point 7): the continued turn acts for
-that person, so a GitHub operation of that person's instruction is not refused for want of an acting user. Towards a
-hub with `model_fallback.api >= 2` the audit `session.model_switched` with the cause `renewed` (metadata only) gives
-the task its quiet line. After `revocation.MAX_TRIES` continuations without a successful answer, without a valid access
+sentence has the platform's sender line (`LINE`) and is recorded first with the person of the interrupted turn and its
+typed flag (`acting.continue_turn`, audit `session.continued`; HOT-51 point 7): the continued turn names that person in
+the audit only, its connections follow the task (the owner's released records, KONZEPT E-72, ADR-636). Towards a hub
+with `model_fallback.api >= 2` the audit `session.model_switched` with the cause `renewed` (metadata only) gives the
+task its quiet line. After `revocation.MAX_TRIES` continuations without a successful answer, without a valid access
 within `revocation.WAIT_S`, or when the session ended, the refusal is given up: the error stays visible as before and
 the held prompts are delivered. The session is never suspended for it and no `runner.model_pause` row is written.
 
@@ -84,9 +84,10 @@ prompt for the guest; they carry no user text. The sentences of a pause have the
 ADR-083; an older guest gets them without). **The person of the interrupted turn** (HOT-28): the pause records the
 acting user of the session's turn (`runner.model_pause.actor_id`); the sentence is stored with that person before it
 is handed over (`acting.continuation`), so the continued turn - on the new access, also after a restart of the daemon -
-acts for the same person; a turn without acting user stays without one, and so does a turn whose person no longer
-writes in the session's workgroup (`acting.still_acting`, checked in the transaction that stores the sentence). The
-audit `session.continued` names the person the continued turn acts for.
+is attributed to the same person for the audit only; its access follows the task (ADR-636, `credentials.acting`). A
+turn without acting user stays without one, and so does a turn whose person no longer writes in the session's
+workgroup (`acting.still_acting`, checked in the transaction that stores the sentence). The audit `session.continued`
+names the person the continued turn is attributed to.
 """
 
 from __future__ import annotations
@@ -328,7 +329,14 @@ async def _continue(deliverer: Any, session_id: str, pause: pauses.Pause) -> boo
             continued = prompt_id(session_id, pause.paused_at)
             async with env.transaction() as conn:
                 actor = await acting.still_acting(env.context, conn, session_id, pause.actor_id)
-                await acting.continuation(conn, session_id=session_id, prompt_id=continued, actor_id=actor, cause=CAUSE)
+                await acting.continuation(
+                    conn,
+                    session_id=session_id,
+                    prompt_id=continued,
+                    actor_id=actor,
+                    cause=CAUSE,
+                    actor_typed=pause.actor_typed,
+                )
             try:
                 async with await env.client(row) as guest:
                     await speaker.register(
@@ -488,8 +496,8 @@ async def _renewed(deliverer: Any, session_id: str, refused: revocation.Refusal,
     """Continue the refused session on its valid access: the renewal sentence (or, for a model the former access did
     not cover, the model sentence; its prompt ID stable per refusal and try) with the platform's sender line, recorded
     first with the person of the interrupted turn (`acting.turn_actor`, HOT-51 point 7: the continued turn keeps that
-    person's GitHub connection), then the audit lines; True while it must be tried again (it is no longer idle, its VM
-    or guest cannot be reached now)."""
+    person for the audit; its access follows the task, KONZEPT E-72), then the audit lines; True while it must be
+    tried again (it is no longer idle, its VM or guest cannot be reached now)."""
     env: SessionEnv = deliverer.env
     async with deliverer.lock(session_id):
         async with env.transaction() as conn:
@@ -501,8 +509,7 @@ async def _renewed(deliverer: Any, session_id: str, refused: revocation.Refusal,
         target, _key = await label_of(env, current)
         prompt = prompt_id(f"{session_id}:renewed:{tries}", refused.paused_at)
         async with env.transaction() as conn:
-            actor = await acting.still_acting(env.context, conn, session_id, await acting.turn_actor(conn, session_id))
-            await acting.continuation(conn, session_id=session_id, prompt_id=prompt, actor_id=actor, cause=CAUSE)
+            actor = await acting.continue_turn(env.context, conn, session_id=session_id, prompt_id=prompt, cause=CAUSE)
         try:
             async with await env.client(row) as guest:
                 text = RENEWED if refused.model is None else MODEL_SERVED.format(model=refused.model)

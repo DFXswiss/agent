@@ -7,8 +7,10 @@ a commit of a company record has it as author and committer, is signed with its 
 `Co-authored-by`; amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05): a company record may hold a
 GitHub App of the organization instead of a token, it acts as `<slug>[bot]` with short-lived installation tokens, and
 its commits carry no author, committer or own signature, so that GitHub signs them (sections 1, 4, 5 and the
-addendum). Amended by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): the human H of section 2 is
-the task owner, not the person who gave the instruction; another person's own record is never used.
+addendum); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05,
+[E-72](../KONZEPT.md#e-72) point 1B): the human H of section 2 is the task owner, whose own records act only while
+released to the workgroup.
+Amended before that by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): the human H of section 2 is the task owner, not the person who gave the instruction; another person's own record is never used.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §7: the operator's token file is replaced by a GitHub identity record of the operator; and the device that opens identity records, holds their signing keys and signs commits is the central executor for sessions on platform devices, never a runner device of the platform (ADR-538 §2, §4, P4; devices of an organization keep this decision until D-538-1).
 
 - [KONZEPT](../KONZEPT.md): [Idee 31](../KONZEPT.md#k-idee-31), [Idee 37](../KONZEPT.md#k-idee-37), [Idee 42](../KONZEPT.md#k-idee-42), [§16 Punkt 7](../KONZEPT.md#k-16-b7)

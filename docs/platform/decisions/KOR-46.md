@@ -52,6 +52,13 @@ visible. Architecture in [ADR-083](../adr/083-who-speaks-in-a-shared-session.md)
 10. **Interface for KOR-45.** `triggered_by` of `hub.operation`/`hub.session` (and the runner's `acting.stamp`) is
     the person whose rights KOR-45 intersects with the task owner's ([A11](../KONZEPT.md#a-11)); null means the
     task owner's rights alone.
+
+    Later change to decisions 9 and 10 ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md),
+    [KONZEPT E-72](../KONZEPT.md#e-72)): an operation no longer runs with the instructing person's connection; it
+    uses the task owner's own connection where the owner released it to the workgroup, a company account enabled for
+    the workgroup or the operator's account, and a held operation's card asks the task owner. `triggered_by` names
+    the person of the turn for the audit only; rights are the task owner's and the workgroup's, never intersected
+    with that person's (A11 decided so).
 11. **E2E-64 in T1.** Two people, one device; the offline case cuts the runner's link to the hub.
 12. **Independent review of the diff** (fresh context): no high finding. Fixed: a withdrawal report counts only while
     the reporting device still holds the prompt undelivered; the KOR-45 interface never reads null as "the owner

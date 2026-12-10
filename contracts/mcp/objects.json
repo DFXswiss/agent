@@ -22,7 +22,7 @@
         },
         "workgroup_id": {
           "$ref": "../common.json#/$defs/uuid",
-          "description": "another workgroup the session may read (ADR-089); only for scope workgroup, default: the session's workgroup"
+          "description": "the session's own workgroup; another one is refused (ADR-089 as amended by ADR-636); only for scope workgroup, default: the session's workgroup"
         }
       },
       "required": [
@@ -49,7 +49,7 @@
         },
         "workgroup_id": {
           "$ref": "../common.json#/$defs/uuid",
-          "description": "another workgroup the session may read (ADR-089); default: the session's workgroup"
+          "description": "the session's own workgroup; another one is refused (ADR-089 as amended by ADR-636); default: the session's workgroup"
         }
       },
       "required": [],
@@ -104,7 +104,7 @@
         },
         "workgroup_id": {
           "$ref": "../common.json#/$defs/uuid",
-          "description": "another workgroup the session may read (ADR-089); only for level workgroup, default: the session's workgroup"
+          "description": "the session's own workgroup; another one is refused (ADR-089 as amended by ADR-636); only for level workgroup, default: the session's workgroup"
         }
       },
       "required": [
@@ -516,7 +516,7 @@
     },
     "output_list_workgroups": {
       "type": "object",
-      "description": "my_access null: the task owner has no access to that workgroup",
+      "description": "my_access null: the session does not read that workgroup (a session reads only its own, ADR-636)",
       "properties": {
         "workgroups": {
           "type": "array",

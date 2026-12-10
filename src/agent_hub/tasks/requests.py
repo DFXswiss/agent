@@ -5,14 +5,15 @@ the plaintext `person_request` of the registration: the new task's ID, the perso
 task's title and text as a `task.meta` it sealed and signed itself (a device-authored `task.meta` of the workgroup,
 04-crypto.md section 4.3), which the registration stores with the `operation.params` (`check_meta`; a refused request
 leaves it without a task, which no reader lists). The hub decides it like `human.question` (only a main session, H4)
-and refuses it `params_invalid` when the registration carries no request, names the session's own person (that one
-is asked with `human.question`), or a person who is no active member of the organization or does not read the workgroup.
+and refuses it `params_invalid` when the registration carries no request, names the task owner (that one is asked
+with `human.question`; the session asks as the agent of its task, ADR-636), or a person who is no active member of the
+organization or does not read the workgroup.
 
 When the hub accepts it (`create`, in the registration's transaction) it captures the task exactly as `POST /v1/tasks`
 with one `task.meta` does (ADR-107): state `idle`, status `todo`, no session, the person as `assignee_id`; its owner is
-the person the session acts for (the registration's `triggered_by` while that is an active member, else the task
-owner), and `request_operation_id` names the operation, so a reply finds the asking session (`asking_session`). Audit
-`task.create {origin: device, captured: true}` with the initial urgency and person (ADR-455 section 1) by the
+the task owner (ADR-636: the registration's `triggered_by`, the person of the turn, decides nothing here and is named in
+the audit only), and `request_operation_id` names the operation, so a reply finds the asking session (`asking_session`).
+Audit `task.create {origin: device, captured: true}` with the initial urgency and person (ADR-455 section 1) by the
 session on behalf of the owner. Its attention record is
 `needs_decision/assigned`, which tells the person at once (`task.attention`). The decision answers the task's ID
 (`request_task_id`), a repetition the same ID (`request_task`).

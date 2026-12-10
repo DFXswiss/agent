@@ -30,7 +30,7 @@ async def list_workgroup_operations(call: QueryCall) -> QueryOutcome:
         limit = common.integer(found, "limit", 1, analysis_api.MAX_LIMIT, analysis_api.DEFAULT_LIMIT)
         scope = common.scope_of(call)
         scope.require_workgroup()
-        wg_id = await common.workgroup(call, scope, found, figures=True)
+        wg_id = await common.workgroup(call, scope, found)
         result = await analysis_api.operations(call.context, wg_id, query=query, grouped=grouped, limit=limit)
         rows = result["groups"] if grouped else result["operations"]
         async with common.store(call.context) as (conn, _key):

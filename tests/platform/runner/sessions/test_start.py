@@ -600,7 +600,10 @@ def test_the_context_names_the_owners_github_connection(rig: Rig) -> None:
         report = await starter.start(desired())
         assert report.started
         context = call(found, "create_session")["harness"]["context_markdown"]
-        assert context.splitlines()[-1] == "- GitHub of the task owner: connected as octo-user"
+        assert context.splitlines()[-1] == (
+            "- GitHub of the task owner: connected as octo-user; it acts only in the workgroups the owner released it"
+            " to"
+        )
         # a login that is not one, and a record that does not open: not connected
         async with session(env.pool) as conn:
             await _store(conn, OWNER, "github", 2, make_record({**github_body(), "login": "a b"}, version=2))
@@ -628,7 +631,9 @@ def test_without_github_the_context_tells_the_session_to_request_the_operation_a
         limits=(5, 50, 0, 0),
         github="x`\ny",
     )
-    assert named.splitlines()[-1] == "- GitHub of the task owner: connected as x' y"
+    assert named.splitlines()[-1] == (
+        "- GitHub of the task owner: connected as x' y; it acts only in the workgroups the owner released it to"
+    )
 
 
 def test_rights_and_default_flag_without_state() -> None:

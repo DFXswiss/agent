@@ -1,6 +1,6 @@
 {
   "name": "e2e-73-process-analysis",
-  "description": "E2E-73 (KOR-53, ADR-097). (1) A task in workgroup B renames itself (task.set_title succeeded) and answers, so B has usage, operations and audit. (2) The analysis task's main session (fixed prompt `Optimize processes: analyse the organization from <since> to <until> ...`, brief in the system prompt, the four new tools offered, no web search) takes the period from the prompt and reads: list_workgroups, get_usage and list_workgroup_operations (group_by type) of its own workgroup; get_usage by session, list_workgroup_operations (group_by and rows) of B (its ID captured by its name) and get_usage of workgroup C of another organization (`wg_c`, set by the spec), which is `not_found`; list_audit page 1 and get_metrics of its own session; list_audit page 2 with the cursor `next_before` of page 1 and list_audit group_by action. (3) It requests task.set_title, which its profile `analysis` refuses (`rights_denied`). (4) It answers the report with the six sections.",
+  "description": "E2E-73 (KOR-53, ADR-097). (1) A task in workgroup B renames itself (task.set_title succeeded) and answers, so B has usage, operations and audit. (2) The analysis task's main session (fixed prompt `Optimize processes: analyse the organization from <since> to <until> ...`, brief in the system prompt, the four new tools offered, no web search) takes the period from the prompt and reads: list_workgroups, get_usage and list_workgroup_operations (group_by type) of its own workgroup; get_usage by session of B (its ID captured by its name) and get_usage of workgroup C of another organization (`wg_c`, set by the spec), both refused `forbidden` (a session reads only its own workgroup and the organization level, ADR-636, KONZEPT E-72 point 2C); list_audit page 1 and get_metrics of its own session; list_audit page 2 with the cursor `next_before` of page 1 and list_audit group_by action. (3) It requests task.set_title, which its profile `analysis` refuses (`rights_denied`). (4) It answers the report with the six sections.",
   "variables": {
     "wg_c": "01900000-0000-7000-8000-000000000000"
   },
@@ -96,16 +96,6 @@
           },
           {
             "type": "tool_use",
-            "name": "mcp__platform__list_workgroup_operations",
-            "input": { "workgroup_id": "${wg_b}", "since": "${since}", "until": "${until}", "group_by": "type" }
-          },
-          {
-            "type": "tool_use",
-            "name": "mcp__platform__list_workgroup_operations",
-            "input": { "workgroup_id": "${wg_b}", "since": "${since}", "until": "${until}" }
-          },
-          {
-            "type": "tool_use",
             "name": "mcp__platform__get_usage",
             "input": { "workgroup_id": "${wg_c}", "since": "${since}", "until": "${until}" }
           }
@@ -115,7 +105,7 @@
     {
       "id": "analysis-audit-page-1",
       "expect": {
-        "tool_result_contains": "\"error\":\"not_found\""
+        "tool_result_contains": "\"error\":\"forbidden\""
       },
       "reply": {
         "content": [
@@ -190,7 +180,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Process analysis kz71-report-h5d2\n\n## Efficiency\n\nWorkgroup B finished its only task with one operation; no operation failed (list_workgroup_operations).\n\n## Token usage\n\nOne session in workgroup B used the tokens of the period (get_usage); no change is needed.\n\n## Repetitions\n\nThe task list of the default workgroup was read many times in a row (list_audit); a saved filter would save these reads.\n\n## Subagents\n\nNo subagent ran in the period (get_usage by session).\n\n## Workflows\n\nTask titles are set by the sessions themselves; keep it so.\n\n## Resources\n\nNo metric of the period is above its limit (get_metrics); data of other organizations were not readable."
+            "text": "Process analysis kz71-report-h5d2\n\n## Efficiency\n\nNo operation of the default workgroup failed in the period (list_workgroup_operations).\n\n## Token usage\n\nThe sessions of the default workgroup used the tokens of the period (get_usage); no change is needed.\n\n## Repetitions\n\nThe task list of the default workgroup was read many times in a row (list_audit); a saved filter would save these reads.\n\n## Subagents\n\nNo subagent ran in the period (get_usage by session).\n\n## Workflows\n\nTask titles are set by the sessions themselves; keep it so.\n\n## Resources\n\nNo metric of the period is above its limit (get_metrics); other workgroups were not readable and are analysed by a task in each of them."
           }
         ]
       }

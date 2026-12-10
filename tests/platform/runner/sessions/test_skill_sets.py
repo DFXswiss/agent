@@ -71,8 +71,11 @@ def run(rig: Rig, monkeypatch: pytest.MonkeyPatch, loaded: SkillSet | fetch.Fail
             setting = await keep_source(k)
             monkeypatch.setattr(session_request, "_env", lambda _context: k.session_env)
 
-            async def load(_context: object, owner: str, source: Source, note: object = None) -> SkillSet:
+            async def load(
+                _context: object, owner: str, source: Source, *, scope: tuple[str, str], note: object = None
+            ) -> SkillSet:
                 assert (owner, source, note) == (OWNER, Source(**SOURCE), k.session_env.line)
+                assert len(scope) == 2  # the session's organization and workgroup
                 if isinstance(loaded, fetch.Failed):
                     raise loaded
                 return loaded

@@ -5,9 +5,9 @@ The hub sends, per session, the session's own identity (`github_identity`) and i
 and the defaults of the organizations and workgroups the device is assigned to (`github_defaults[{scope, scope_id,
 identity_id}]`). `store(conn, desired)` keeps the last answer: one row per listed session (rows of sessions the
 answer no longer lists are deleted) and the complete default list. A missing field (a hub from before KOR-47) counts
-as none. The values are only IDs; whether the acting human may use an identity is decided by the runner from its
-verified logs at every operation (`identity.usable`), so a hub that swaps a choice can only pick an identity that human
-may use anyway. A malformed value fails the reconcile step (`wire.ResponseInvalid`).
+as none. The values are only IDs; whether the task owner may use an identity is decided by the runner from its
+verified logs at every operation (`identity.usable`, ADR-636), so a hub that swaps a choice can only pick an identity
+the owner may use anyway. A malformed value fails the reconcile step (`wire.ResponseInvalid`).
 
 The answer also names, per company record, the workgroups it is enabled for (`github_enablement[{identity_id,
 wg_id}]`, ADR-113). `store` replaces the stored list and marks it known; an answer without the field (a hub before

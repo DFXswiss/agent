@@ -500,9 +500,13 @@ def test_parent_answers_outside_the_git_format(store_dsn: str, tmp_path: Path) -
 def executor_ctx(r: R10, found: Any, data: dict[str, Any], op_id: str | None = None) -> OperationContext:
     return OperationContext(
         context=r.ok.env.context,
-        operation=SimpleNamespace(  # type: ignore[arg-type]
-            id=op_id or uuid7(), type="github.commit", actor_id=found.owner_id, owner_id=found.owner_id
-        ),
+        operation=SimpleNamespace(
+            id=op_id or uuid7(),
+            type="github.commit",
+            actor_id=found.owner_id,
+            owner_id=found.owner_id,
+            wg_id=found.wg_id,
+        ),  # type: ignore[arg-type]
         session=found,
         params={"repo": REPO, "branch": "work", "message": "M."},
         data=data,

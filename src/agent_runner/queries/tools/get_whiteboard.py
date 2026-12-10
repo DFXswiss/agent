@@ -1,10 +1,10 @@
 """`get_whiteboard {level, task_id?, workgroup_id?}` (03-api.md section 8.1, ADR-089): the live entries of the org
-whiteboard (organization level), of the session's workgroup or of another workgroup the session may read
-(`workgroup_id`, level `workgroup`), or of a task of a readable workgroup (level `task`; the hub's task row names its
-workgroup), newest first, from the kept verified whiteboard events sealed in that scope (`projection.entries`).
-`task_id` is required exactly for level `task` and `workgroup_id` is allowed only for level `workgroup` (the tool
-schema cannot say so, contract change GST-07; the guest checks it too). A task of any other workgroup is `not_found`.
-The org whiteboard needs the organization level of the read scope (`ReadScope.require_org`).
+whiteboard (organization level), of the session's workgroup (`workgroup_id` names only that one, `ReadScope.readable`,
+ADR-636), or of a task of it (level `task`; the hub's task row names its workgroup), newest first, from the kept
+verified whiteboard events sealed in that scope (`projection.entries`). `task_id` is required exactly for level `task`
+and `workgroup_id` is allowed only for level `workgroup` (the tool schema cannot say so, contract change GST-07; the
+guest checks it too). A task of any other workgroup is `not_found`. The org whiteboard needs the organization level of
+the read scope (`ReadScope.require_org`).
 The whiteboard of a task this device wiped (ADR-776) is read from the hub again, only into memory (`queries.refetch`).
 """
 

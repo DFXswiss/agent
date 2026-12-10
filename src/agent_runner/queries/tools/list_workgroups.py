@@ -1,13 +1,12 @@
 """`list_workgroups {}` (03-api.md section 8.1, ADR-089): the names of all workgroups of the organization - also of
 workgroups the session cannot read (names are organization metadata every member sees) - with `my_access`, the
-**session's** access: the task owner's explicit `read`/`write` for the session's own workgroup, `read` for another
-workgroup the session may read (`ReadScope.readable`: owner and instructing human, served by this device), null
-otherwise (no new field, so older guests keep validating the result). Names are figures: a process analysis
-(`rights.FiguresOnly`) sees the same access.
+**session's** access: the task owner's explicit `read`/`write` for the session's own workgroup, null for every other
+one (`ReadScope.readable`: a session reads only its own workgroup, ADR-636, KONZEPT E-72 point 2C; no new field, so
+older guests keep validating the result).
 
-Organization level (`ReadScope.require_org`): the owner must be an active member, and so must a known instructing
-human (a support person of a released workgroup is not, ADR-096). Archived workgroups are left out (they take no
-tasks; one is still readable by its ID). The default workgroup comes first, the others by name. Names come from the
+Organization level (`ReadScope.require_org`): the owner must be an active member, and the session's workgroup must not
+be released to support now (ADR-096). Archived workgroups are left out (they take no tasks; the session's own one is
+still readable by its ID, ADR-636). The default workgroup comes first, the others by name. Names come from the
 verified `wg.profile` events.
 """
 
@@ -22,7 +21,7 @@ from agent_runner.subagents.extensions import QueryCall, QueryOutcome
 def my_access(scope: ReadScope, wg_id: str) -> str | None:
     """The session's access to the workgroup, None when it may not read it."""
     try:
-        return scope.readable(wg_id, figures=True)
+        return scope.readable(wg_id)
     except ReadRefused:
         return None
 

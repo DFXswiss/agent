@@ -21,8 +21,8 @@ hands it a prompt when the thing it waits for is done:
    ping) and no credit or model pause holds it (`billing.pause.deferred`), a suspended session is resumed
    (`prompts.wake.wake_vm`); right before the guest gets `TEXTS[kind]` with the sender line `speaker.PLATFORM_WAIT`,
    the wake is stored as a prompt of the platform (`runner.platform_prompt`, cause `wait`, a stable ID per ping,
-   `wake_id`) with the person of the session's last turn while that person still writes in its workgroup
-   (`acting.turn_actor`, `acting.still_acting`). So a row exists only for a wake whose hand-over was attempted, and its
+   `wake_id`) with the person of the session's last turn while that person still writes in its workgroup, and its
+   typed flag (`acting.continue_turn`, ADR-636). So a row exists only for a wake whose hand-over was attempted, and its
    turn is reported as the platform's. A repeated attempt is the same prompt. One reconcile run wakes a session once.
 3. **Bounds**: a wake that cannot be handed over now is tried again by the reconcile runs only while its ping is younger
    than `WINDOW_S`; after that the ping stays the fallback (the session sees it with its next prompt). An accepted wake
@@ -113,11 +113,11 @@ async def _held(conn: AsyncConnection[Any], ping_id: str, kind: str, ref: str) -
     return bool(found and found[0]) or (kind == OPERATION and await _driven(conn, ref))
 
 
-async def _store(context: Any, conn: AsyncConnection[Any], session_id: str, ping_id: str, person: str | None) -> None:
-    """The wake of the ping as a prompt of the platform, with `person` while that person still writes in the session's
-    workgroup (module docstring, step 2)."""
-    actor = await acting.still_acting(context, conn, session_id, person)
-    await acting.continuation(conn, session_id=session_id, prompt_id=wake_id(ping_id), actor_id=actor, cause=CAUSE)
+async def _store(context: Any, conn: AsyncConnection[Any], session_id: str, ping_id: str) -> None:
+    """The wake of the ping as a prompt of the platform, with the person of the session's last turn while that person
+    still writes in the session's workgroup, and its typed flag: the wake of a typed turn is a typed turn again, whose
+    writer is never named as a co-author or passed on (module docstring, step 2; `acting.continue_turn`, ADR-636)."""
+    await acting.continue_turn(context, conn, session_id=session_id, prompt_id=wake_id(ping_id), cause=CAUSE)
 
 
 async def expect(context: Any, session_id: str, ping_id: str, kind: str, ref: str) -> bool:
@@ -165,7 +165,7 @@ async def hand_over(deliverer: Any, session_id: str, ping_id: str, kind: str, re
         if row is None:
             return False
         async with env.transaction() as conn:
-            await _store(env.context, conn, session_id, ping_id, await acting.turn_actor(conn, session_id))
+            await _store(env.context, conn, session_id, ping_id)
         try:
             async with await env.client(row) as guest:
                 await speaker.register(

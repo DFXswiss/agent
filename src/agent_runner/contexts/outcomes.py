@@ -13,15 +13,13 @@ this device, also of tasks that ended long ago - the one-time catch-up the owner
    yet (`runner.pr_outcome`);
 2. **reads**, sparing GitHub (HOT-52): a pull request already `merged` or `closed` is never read again; an open or
    unread one at most every `RECHECK`, never while a session of its task works on this device, and at most
-   `READS_PER_ROUND` per round (oldest check first). One `GET /repos/{repo}/pulls/{number}` with the identity the
-   task's operations would use (ADR-078 resolution for the task owner, ADR-628, with a stand-in read of the
-   operation's acting user, or of the person of the session's last turn for an operation without one, within the
-   workgroup's repository list), only while that person still writes in the session's workgroup
-   (`credentials.acting.still_acting`; else the read is `actor_gone`) and the task owner does too (else `owner_gone`);
-   in both cases nobody's connection is used. The reads are background work of type `outcomes` (ADR-798: they never
-   use the last 30 % of the account's budget; below it the read fails `rate_limited` and is retried). `merged` with
-   `merged_at`, `closed` with `closed_at`, else `open`; a refused or failed read is retried after `RECHECK` (logged
-   with its kind, never with repository or number);
+   `READS_PER_ROUND` per round (oldest check first). One `GET /repos/{repo}/pulls/{number}` with the identity the task's
+   operations use (ADR-078 resolution with a stand-in read of the task, whose owner's released records it may open while
+   the owner still writes in the session's workgroup - KONZEPT E-72, ADR-636, `credentials.acting.writing_owner`; else
+   the read is `owner_gone` and nobody's connection is used -, within the workgroup's repository list). The reads are
+   background work of type `outcomes` (ADR-798: they never use the last 30 % of the account's budget; below it the read
+   fails `rate_limited` and is retried). `merged` with `merged_at`, `closed` with `closed_at`, else `open`; a refused or
+   failed read is retried after `RECHECK` (logged with its kind, never with repository or number);
 3. **report**: the pull requests that ended, as `{session_id, epoch, tag, outcome, at}` in pages of `PAGE` items. A
    link registered before the runner kept its epoch and tag is named under every epoch of the workgroup the device
    holds; the hub answers `found` for the one it knows, which is kept. The hub's answer per task is stored for every
@@ -66,7 +64,6 @@ WORKING = (*records.START_CHAIN, "resuming", "working")
 WORK = (
     "SELECT o.id::text AS operation_id, o.session_id::text AS session_id, o.task_id::text AS task_id,"
     " o.wg_id::text AS wg_id, o.params->>'repo' AS repo, (o.result->>'number')::bigint AS number,"
-    " COALESCE(o.actor_id, (SELECT t.turn_actor FROM runner.session t WHERE t.id = o.session_id))::text AS actor_id,"
     " p.outcome, p.outcome_at, p.checked_at,"
     " COALESCE(p.epoch, l.epoch) AS epoch, COALESCE(p.tag, l.tag) AS tag,"
     " EXISTS (SELECT 1 FROM runner.session s WHERE s.task_id = o.task_id AND s.state = ANY(%s)) AS busy"
@@ -88,7 +85,6 @@ class Pull:
     wg_id: str
     repo: str
     number: int
-    actor_id: str | None
     outcome: str | None
     outcome_at: datetime | None
     checked_at: datetime | None
@@ -99,13 +95,13 @@ class Pull:
 
 @dataclass(frozen=True)
 class Reader:
-    """The stand-in operation of the identity resolution: a read of pull requests by the person who opened it, with
-    an identity of the task owner (`owner_id`, ADR-628)."""
+    """The stand-in operation of the identity resolution: a read of pull requests of the task in its workgroup
+    (`credentials.acting.Acting`)."""
 
-    actor_id: str | None
+    owner_id: str | None
+    wg_id: str
     type: str = READ_TYPE
     id: str = NIL
-    owner_id: str | None = None
     task_id: str | None = None
     session_id: str | None = None
     """The session of the pull request (named by the alarm line, `identity.foreign`)."""
@@ -145,18 +141,14 @@ async def _read(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
     async with sessions.transaction() as conn:
         session = await records.get(conn, pull.session_id)
         settings = await workgroup_settings.load(conn, sessions.storage_key, pull.wg_id)
-        actor = await acting.still_acting(sessions.context, conn, pull.session_id, pull.actor_id)
-        owner = None if session is None else session.owner_id
-        owner_acts = await acting.still_acting(sessions.context, conn, pull.session_id, owner)
+        owner = None if session is None else await acting.writing_owner(sessions.context, conn, session)
     if session is None:
         raise Unread("session")
     if not settings.allows(pull.repo):
         raise Unread("repo_not_allowed")
-    if actor is None and pull.actor_id is not None:
-        raise Unread("actor_gone")  # that person no longer writes in the session's workgroup
-    if owner_acts is None and owner is not None:
-        raise Unread("owner_gone")  # the task owner, whose identities the read uses, no longer writes there (ADR-628)
-    operation = cast(Any, Reader(actor, owner_id=session.owner_id, task_id=session.task_id, session_id=session.id))
+    if owner is None and session.owner_id is not None:
+        raise Unread("owner_gone")  # the task owner no longer writes in the session's workgroup
+    operation = cast(Any, Reader(owner, session.wg_id, task_id=session.task_id, session_id=session.id))
     caller = quota.CALLER.set(("outcomes", session.id))  # background work: never the last 30 % (ADR-798)
     try:
         found = await identity.resolve(PrecheckRequest(sessions.context, operation, session, settings, {}))

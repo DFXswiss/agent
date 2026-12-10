@@ -1,8 +1,8 @@
-"""U-RUN-github (ADR-070, ADR-089): the branch keeper and the moved-target check act for the person of the session's
-last turn only while that person still writes in the session's workgroup (`credentials.acting.still_acting`); a person
+"""U-RUN-github (ADR-070, ADR-089, ADR-636): the branch keeper and the moved-target check act with the task owner's
+records only while the owner still writes in the session's workgroup (`credentials.acting.writing_owner`); an owner
 removed from the organization, or one who lost the write right on the workgroup, is nobody - no round, no personal
-connection, and a notice of the platform is stored without a person. Against the GitHub double and the real verified
-log of the rig.
+connection, and a notice of the platform is stored without a person (`still_acting` for the person of the last turn,
+here the owner as well). Against the GitHub double and the real verified log of the rig.
 
 Red on the state before: in both cases the keeper merged the base with that person's token and signing key, moved the
 pull request's branch and stored its notice with that person as the acting user.
@@ -62,7 +62,7 @@ def test_the_keeper_acts_for_nobody_once_the_person_no_longer_writes_in_the_work
         await verify_world(env)
         async with env.pool.connection() as conn:
             assert await acting.turn_actor(conn, sid) == ALICE  # remembered from her last turn
-        with pytest.raises(keeper.Skip, match="actor_gone"):
+        with pytest.raises(keeper.Skip, match="owner_gone"):
             await keeper.keep(deliverer, item(sid))
         assert repo(github).refs["refs/heads/feature"] == head  # the branch did not move
         async with env.pool.connection() as conn:
