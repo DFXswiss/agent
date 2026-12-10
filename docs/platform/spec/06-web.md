@@ -1843,7 +1843,7 @@ parts in `ui/work/`, state in `core/work/`. Each route is the one place of its v
 | `/o/:org/p/:topic/timeline/all` | every epic | org:member | WM-22 |
 | `/o/:org/p/:topic/reports` | one key figure per report | org:member | WM-13 |
 | `/o/:org/p/:topic/reports/:report` (`burndown`, `burnup`, `velocity`, `flow`, `created-resolved`) | one report with its chart | org:member | WM-13 |
-| `/o/:org/p/:topic/settings` | key, workflow in use, link to the fields of the topic | org:member (edit: admin) | WM-19 |
+| `/o/:org/p/:topic/settings` | key, workflow in use and whether a change of it is pending (the hub's `GET /v1/orgs/{org}/topics/{topic}/work`), link to the fields of the topic | org:member (edit: admin) | WM-19 |
 | `/o/:org/p/:topic/settings/types`, `…/settings/board` | which of the organization's and the built-in types the project offers (the types themselves are edited at `/o/:org/issue-types`); the board configuration | org:member (edit: admin) | WM-19 |
 | `/o/:org/p/:topic/settings/automation`, `…/automation/all` | the rules of this project: ten, every rule; a link "{n} rules of the organization also apply" to `/o/:org/automation` | org:member (edit: admin) | WM-15 |
 | `/o/:org/p/:topic/settings/automation/runs`, `…/automation/runs/all` | the runs of this project's rules: the ten newest, the full list (search, order, filters by rule and result) | org:admin | WM-15 |
@@ -1887,7 +1887,9 @@ description, children (the hub's `GET /v1/tasks/{task}/children`: ten by rank wi
 tab's sub-view `?show=children`), links, the custom fields of the topic. Right, the detail column: the status
 button – the lozenge with a menu of the hub's transitions (`GET /v1/tasks/{task}/transitions`); choosing one is the
 fields route with `status_id`; a blocked transition is listed with its reason and the control that lifts it (assign,
-set points, set the due date); entering a `completed` status with more than one resolution asks for it –, assignee,
+set points, set the due date; where the hub names `children_completed` or `blockers_completed` and every child or
+blocker the person reads is completed, the reason reads "A sub-task you cannot read is still open" or "A blocking
+task you cannot read is still open" – the hub names the condition only, 03-api.md §4.18); entering a `completed` status with more than one resolution asks for it –, assignee,
 reporter (the owner), type, priority, labels, project, sprint, epic or parent (a picker over the task list with
 `where`), start and due date, points, time tracking (original, remaining, logged as a bar; "Log work"), watchers
 ("Watch" / "Stop watching", the count, the list on request), then the blocks "Model", "Details" (workgroup, created
@@ -1898,9 +1900,13 @@ is working on this task. Start one?" with "Start agent" and "Not now" (WM-15). *
 detail column:** WM-08 the column with the status button, assignee, reporter, type, priority, labels, project and
 epic or parent and the blocks "Model", "Details" and "Consumption"; WM-21 sprint and points; WM-22 start and due
 date; WM-17 time tracking and watchers. **No activity on this tab:** the tab
-"History" (§5.2d) stays the one place of the task's changes, with the runs of rules on the task as its entries; the
-Details tab links to it. Changing the project of a task asks, where the target project uses another workflow, for
-the status there (the statuses of the same category) and says that the sprint is left and a new key is given.
+"History" (§5.2d) stays the one place of the task's changes; WM-25 adds the entries of the new fields, WM-15 the
+runs of rules on the task and the mark "by rule {name}" on a change a rule made; the Details tab links to it.
+Changing the project of a task asks, where the target project uses another workflow, for
+the status there (the statuses of the same category) and says that the sprint is left and a new key is given; its
+sub-tasks move with it, and when the hub refuses because one of them cannot be written by the person
+(`subtasks_not_writable`) the dialog says "A sub-task of this task cannot be moved by you" and changes nothing.
+Giving a sub-task a parent of another project is the same move of that sub-task and asks the same.
 **Inventory.** WM-08 converts this tab, so its pull request lists every piece of information and every control of
 §5.2b – "About this task", "Consumption", "Fields", "Model", "Custom fields and labels", "Links", "Pull requests",
 the "being unlocked" line – with its place afterwards; the plan is the table of ADR-906 §10 item 5, and nothing of
@@ -1927,8 +1933,11 @@ active sprint as one line (name, days left, points, link "Open board"); the next
 sprints as disclosures; the backlog with ten rows and "Show all {n}" to `…/backlog/all`. A row: key, type, title,
 epic badge, assignee, points, status lozenge. Rows are ranked and moved between the lists by drag or "Move to …";
 "Create sprint", "Start sprint" (goal, start, end), "Complete sprint" (what is completed, what is open, where the
-open tasks go) are dialogs. After completing, the dialog says how many open tasks moved and, when the hub left some
-because the person may not write them, how many stay for others to plan (the hub's `moved` and `left`). A drop
+open tasks go) are dialogs. After completing, the dialog says how many open tasks moved into the next sprint, how
+many went to the backlog and, when the hub left some because the person may not write them, how many stay for others
+to plan (the hub's `moved`, `to_backlog` and `left`, each over the tasks the person reads). "Archive sprint" is
+offered for a future sprint only; its tasks go back to the backlog, and the dialog names the same two numbers
+(`to_backlog`, `left`). A drop
 between the lists is one request of the fields route per task (`sprint_id`, `rank`). A board in kanban mode shows
 the backlog only with `backlog_split`.
 
@@ -1941,7 +1950,10 @@ list of the rows with their dates and a bar scaled to the window.
 
 **Reports (WM-13).** `…/reports` shows one figure per report with its label (for example "Burndown: 12 of 30 points
 left, 4 days"), each a link to `…/reports/:report`, where the chart (the shared chart of `ui/charts/`), its data
-table and the choice of sprint or range stand. All series are the hub's.
+table and the choice of sprint or range stand. All series are the hub's. With several boards the page takes the
+board of `?board=`, else the project's first board by position; the sprint figures are of that board's active
+sprint, else its last closed one, else the figure reads "No sprint yet". In the unit time the burndown is the
+remaining estimate, which logged work lowers.
 
 **Query (WM-11).** The task overview of §5.1a gets "Filters | Query". The query field completes fields, operators,
 values of the field at the cursor and functions, marks an error at its position with a sentence, and shows whether
@@ -1969,9 +1981,12 @@ A rule shows whose rights it acts with ("acts as {name}") and, where runs were `
 its author may not write those tasks. The workflow editor lists the statuses in three groups by
 category (add, rename, reorder, initial, default of the category, archive with "move tasks to"), the transitions as
 a table (from, to, name, conditions) and the resolutions; "Assign to project" asks for the mapping of every status in
-use. The board settings map statuses to columns and set limits, swimlane, estimate and mode. A rule is edited in
+use. The board settings map statuses to columns and set limits, swimlane, estimate and mode; "Archive board" is
+refused while the board has an active sprint ("Complete the active sprint first"), archives its future sprints with
+it and leaves every task on the project's other boards or its default board. A rule is edited in
 three steps – when (trigger), if (conditions), then (actions) – with the three templates of ADR-906 §8; the runs
-list shows time, task, result and what each action did.
+list shows time, task, result and what each action did, for the runs on tasks the person reads; other runs are
+neither listed nor counted.
 
 **Keyboard and bulk (WM-23).** The shortcuts of ADR-906 §10 item 8 through one registry (`core/shortcuts/`),
 inactive while a text input, the terminal or a dialog's text field has the focus, listed by `?`, switched off in
@@ -1982,7 +1997,10 @@ There is no bulk route: the client sends the existing request of each change onc
 the hub's rate limit and can be stopped between two tasks.
 
 **Notifications (WM-17).** The new kinds of 03-api.md §4.18 are sentences of the catalogs composed from IDs ("{name}
-assigned {key} to you", "{key} moved to {status}"); "Preferences" gets the switches per kind. A mention is picked
+assigned {key} to you", "{key} moved to {status}"); "Preferences" gets the switches per kind. WM-17 builds every
+sentence but two: `task.agent_offer` and `automation.notice` are WM-15's, with the rules. The sentence of `task.due`
+names the date ("{key} is due on {date}"): the hub counts its days in UTC and writes it after 00:00 UTC, so "today"
+is never claimed for a reader in another time zone. A mention is picked
 with `@` among the members who read the task, in the texts of one task only: its chat prompts and its task-level
 whiteboard entries. The whiteboards of a workgroup and of the organization offer no mention.
 
@@ -1995,7 +2013,9 @@ polite live region; `prefers-reduced-motion` removes the drag and drop animation
 **Test IDs** follow the pattern `work.<page>.<part>` (`work.board`, `work.board.column` with `data-column`,
 `data-over-limit`, `work.card` with `data-task`, `work.lozenge` with `data-category`, `work.backlog.sprint`,
 `work.timeline.bar`, `work.query.input`, `work.query.error`, `work.rule.step`); the view types of the UI health
-report are `work.board`, `work.backlog`, `work.timeline`, `work.reports`, `work.dashboard`, `work.settings`.
+report, each added to `enums/ui-views.json` by the package that builds its pages, are `work.projects` (WM-18),
+`work.settings` (WM-19), `work.board` (WM-20), `work.backlog` (WM-21), `work.timeline` (WM-22), `work.reports`
+(WM-13), `work.automation` (WM-15) and `work.dashboard` (WM-24).
 
 ## 6. Whiteboards and notifications
 

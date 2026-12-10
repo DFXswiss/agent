@@ -62,10 +62,11 @@ Terms: a **topic** is what Jira calls a project (the user interface term is deci
 one thing** (C10): the new page of gadgets (section 7). The page of all tasks, `/o/:org/tasks`, which ADR-108 calls
 the task dashboard and Home links as "Dashboard of all tasks", is called the **task overview** here and "All tasks"
 in the client – the name of its navigation entry; the package that builds the dashboards changes the label of that
-Home link to "All tasks" in both catalogs, so no label of the client says "dashboard" for two things. The **category** of a
-status is one of the three existing status codes `todo`, `inProgress`, `completed`. The **work-management switch** is
-the feature switch of section 11; while it is off the hub answers every route of this ADR `404 not_found` and refuses
-the new fields of existing routes with `400 request_invalid`.
+Home link to "All tasks" in both catalogs, so no label of the client says "dashboard" for two things. The
+**category** of a status is one of the three existing status codes `todo`, `inProgress`, `completed`. The
+**work-management switch** is the feature switch of section 11; while it is off the hub answers every new route of
+this ADR `404 not_found` and refuses the new fields of existing routes with `400 request_invalid` (what it keeps
+doing whatever the switch says is section 11 item 2).
 
 Rights used below: `org:member`, `org:admin`, `wg:read`, `task:read`, `task:write` as in 03-api.md §3. Three rules hold
 in every section:
@@ -75,7 +76,9 @@ in every section:
 2. **A task is changed only with `task:write` on that task.** Planning (sprints, rank, the fields of a task) needs
    `org:member` for the sprint or board and `task:write` on every task it changes. Where one act concerns several
    tasks – completing a sprint, a rule, a change of several tasks at once – the hub changes the tasks the acting
-   person may write and leaves the others as they are; the answer gives the number left, never which. No section
+   person may write and leaves the others as they are; the answer's `left` is the number of tasks the person
+   **reads** but may not write, never which; a task the person cannot read is left as well and counted nowhere. No
+   section
    lets a person, or a rule a person wrote, change a task that person may not write – with two exceptions, both
    configuration by an admin that would otherwise leave tasks in a state that cannot exist: (a) when an admin
    archives a status in use or gives a topic another workflow, the hub maps the status of every task concerned to a
@@ -90,7 +93,23 @@ in every section:
 3. **Nothing reveals a task to a person who cannot read it.** A list, a count, a figure of a board, a sprint or a
    report counts only tasks of workgroups the caller reads. The hub writes a notification about a task only for a
    recipient who reads that task at that moment; anyone else named as a recipient is skipped. A run of a rule is
-   listed only to a person who reads its task.
+   listed only to a person who reads its task; runs on other tasks are not listed and not counted. Every `left`,
+   `moved` and `to_backlog` of an answer counts only tasks the caller reads.
+
+   **Three recorded exceptions**, where the hub must judge by tasks the caller may not read because the state of the
+   caller's own task depends on them. Each reveals one bare fact – never an ID, a number, a name or a text:
+   - *A transition condition over other tasks.* `children_completed` and `blockers_completed` are checked over every
+     child and every blocking task, also unreadable ones: a workflow that lets a parent close only when its children
+     are closed would mean nothing if a person who reads fewer children could close it. A failed condition is
+     answered with its code alone (`blocked_by`, `409 condition_failed`), so a caller whose readable children are all
+     completed learns that some child they cannot read is open; the client says "a sub-task you cannot read is still
+     open". The progress figures stay over the readable children (section 2 item 4).
+   - *A move to another topic of a task with a sub-task the caller may not write.* A sub-task always has its
+     parent's topic (section 2 item 3), so the move is all or nothing: it is refused with `403 forbidden` and
+     `detail.reason` `subtasks_not_writable`, whether the caller reads that sub-task or not, and reveals that such
+     a sub-task exists. Moving the sub-task without the right would break rule 2.
+   - *A bound.* `413 quota_exceeded` for the 500 children of a parent or the 1 000 tasks of a sprint is counted over
+     all tasks; the refusal says that the bound is reached, which a caller who reads fewer can tell from it.
 
 **Per-reader figures are never part of the shared task row.** The hub sends one `task_row` per task as a live frame
 to every browser that reads the task (`src/agent_hub/tasks/fields.py`, `src/agent_hub/sessions/effects.py`), so a
@@ -103,7 +122,10 @@ answers of the task list, the board view and its column pages, the backlog, the 
 and never in a frame. A client keeps the `task_reader` it was answered and reads it again, with `GET
 /v1/tasks/{task}`, when a frame arrives for a task it shows in detail or for a child of a parent it shows (at most
 once per task in two seconds); a list refreshes its readers with its next read. So each reader's figures are the
-hub's and right for that reader, and no frame tells a reader of a child they cannot read.
+hub's and right for that reader, and no frame tells a reader of a child they cannot read. The object and the answer
+fields come with the first package (the switch and the extension points, WM-01), empty but for `task_id` and filled
+through a discovered extension point; `children`, `watching` and `time_children` are each added by the package of
+their data, so none of the three waits for another.
 
 **Storage of every table** (02-data-model.md §2.10; the catalog test of that section and the planned test
 WM-HUB-nodelete read this list):
@@ -125,15 +147,15 @@ its audit row on the task it changes – one row per task, also where one act ch
 | a field set by the fields route, by a person or a rule | `task.fields` with the new values (the old ones are in `row_history`); a rule's row names the rule and the run |
 | a status change of the hub itself; the job of a workflow change; a status archived with `move_to` | `task.fields` with `system: true`, `reason: workflow_change` or `reason: status_archived` |
 | a move to another topic, for the task and for each sub-task that moves with it | `task.fields` with the topic and every field the move changed; `task.key` for the ended and the new key |
-| a sprint completed: each open task moved to the backlog or to another sprint | `task.fields` with `sprint_id` and `reason: sprint_complete` |
+| a sprint completed or a future sprint archived: each open task moved to the backlog or to another sprint | `task.fields` with `sprint_id` and `reason: sprint_complete` or `reason: sprint_archived` |
 | a parent planned into or out of a sprint: each sub-task that follows | `task.fields` with `sprint_id` and `reason: parent_sprint` |
 | a rank set by a person (one task or several) | `task.rank` with the rank before and after |
 | a spread of ranks | no audit row per task – nobody acted and no order changes; the overwritten rank of each of the up to 200 tasks is kept in `row_history` by the watched column |
 | logged work that changes the remaining estimate; a voided log whose request sets it | `task.worklog` / `task.worklog_void` with `remaining_before` and `remaining_after` |
 | the start of a topic's keys; a key given to a new task | `task.key` with the number |
 
-The projections of section 7 are rebuilt from exactly these rows, which is why a change of several tasks is never one
-row for all.
+The projections of section 7 are rebuilt from exactly these rows (the status and sprint rows, the rows of points and
+of the time estimates, and the two work-log rows), which is why a change of several tasks is never one row for all.
 
 ## Decision
 
@@ -154,10 +176,11 @@ resolution.
    - `workflow_status` (`id`, `workflow_id`, `org_id`, `category`, `position`, `initial`, `category_default`,
      `archived_at`): exactly one live status is `initial`; in each category that has a live status exactly one is
      `category_default`; a workflow has at least one live status in each of the three categories;
-   - `workflow_transition` (`id`, `workflow_id`, `from_status_id` NULL = from every status, `to_status_id`,
+   - `workflow_transition` (`id`, `workflow_id`, `org_id`, `from_status_id` NULL = from every status, `to_status_id`,
      `conditions`, `position`, `archived_at`): one live transition per pair;
-   - `workflow_resolution` (`id`, `workflow_id`, `position`, `is_default`, `archived_at`): exactly one live
-     resolution of a workflow is the default (a partial unique index);
+   - `workflow_resolution` (`id`, `workflow_id`, `org_id`, `position`, `is_default`, `archived_at`): exactly one
+     live resolution of a workflow is the default (a partial unique index); `workflow_transition` carries `org_id`
+     as well, so every row of a workflow is exported with its organization by its own column;
    - `topic_workflow` (`topic_id`, `org_id`, `workflow_id` NULL, `change_pending`, `updated_by`, `updated_at`): the
      workflow of a topic, and `workflow_change` (`id`, `org_id`, `topic_id`, `from_workflow_id`, `to_workflow_id`,
      `mapping`, `requested_by`, `requested_at`, `done_at`): every change of it (item 13); how many tasks a change
@@ -172,7 +195,10 @@ resolution.
    `status_id` is NULL stands in the workflow's `category_default` status of its `status`. So code that writes only
    `status` – the previous hub release during a rollout, the trigger, an older client – always leaves a valid state:
    the trigger `task_status_sync` sets `status_id` to NULL whenever `status` changes in a statement that does not
-   set a `status_id` of the same category, and refuses a `status_id` whose category differs from `status`.
+   set a `status_id` of the same category, and refuses a `status_id` whose category differs from `status`. The same
+   trigger sets `status_at` to the time of the statement whenever `status` or `status_id` changes – also when the
+   category changes while `status_id` stays NULL. `status_at` holds only the last such time; the earlier ones are
+   the times of the task's `task.fields` and `task.close` audit rows.
 5. **Sealed names**: org-scope event kind **`workflow.profile`** (header `ref` = the workflow ID, `wg` and `task`
    empty, author a user, right org admin, `device_pull: false`), body `{name, statuses: {<status id>: <name>},
    transitions: {<transition id>: <name>}, resolutions: {<resolution id>: <name>}}`; names 1–60 characters on one
@@ -192,7 +218,8 @@ resolution.
    `assignee_required`, `resolution_required`, `points_required`, `due_date_required`, `children_completed` (every
    child is in a `completed` status), `blockers_completed` (no task that `blocks` this one is open), `no_agent_working`
    (the task's attention category is not `working`) and `actor_in` with a list of `assignee`, `owner`, `admin`. A
-   transition holds at most 8 conditions.
+   transition holds at most 8 conditions. The two conditions over other tasks count every child and every blocking
+   task, also those the caller cannot read, and answer their code alone (Context, rule 3, first exception).
 8. **Resolution.** Entering a `completed` status sets `resolution_id`: the one the request names, else the workflow's
    default; leaving `completed` clears it. Closed ⇔ `completed` stays: entering a `completed` status closes the task as
    `PUT …/fields {status: "completed"}` does today, leaving it reopens the task without an agent.
@@ -231,7 +258,10 @@ resolution.
     tasks: it maps the status of every task of the topic, in every workgroup, because a task cannot stay in a status
     of a workflow its topic no longer has; it changes nothing else of a task and keeps each task's category, and the
     answer and the audit rows a person can read name only tasks that person reads. The same holds for `move_to` of
-    item 12.
+    item 12. **With the feature switch off** nothing of this stops half-way: the transition checks of item 6, the
+    refusal while a change is pending and the job `work.workflow_change` are integrity of data that exists, not
+    features, and work whatever the switch says (section 11 item 2); the switch only keeps an admin from starting a
+    new change.
 14. **Moving a task to another topic** (`PUT /v1/tasks/{task}/fields` `{topic_id}`, as today; `null` takes the
     topic away) keeps the task's category and changes, in the same transaction:
     - **status:** when the target topic uses another workflow, the request may name a `status_id` of the target
@@ -247,10 +277,12 @@ resolution.
     - **key:** section 2 item 6;
     - **type and parent:** a type the target topic does not offer is `400 request_invalid` (`/issue_type`) unless the
       request names one it offers; the parent stays (an epic may hold children of other topics, section 2 item
-      3); a sub-task has its parent's topic, so the sub-tasks of the moved
-      task move with it, each by the same rules and with its own audit row, as far as the caller may write them
-      (a sub-task the caller may not write blocks the move: `403 forbidden`, nothing is changed); a sub-task is never
-      moved alone (`409 hierarchy_invalid`).
+      3); a sub-task has its parent's topic, so the sub-tasks of the moved task move with it, each by the same
+      rules and with its own audit row; the move is all or nothing, and one sub-task the caller may not write –
+      readable or not – refuses it with `403 forbidden` (`detail.reason` `subtasks_not_writable`) and nothing is
+      changed (Context, rule 3, second exception); a sub-task is never moved alone (`409 hierarchy_invalid`).
+      **Giving a sub-task a parent of another topic** is such a move of that sub-task: its topic becomes the new
+      parent's and this item applies to it (status, resolution, sprint, key, type).
 
     One audit row `task.fields` names the topic and every field the move changed. A topic itself is never removed
     (ADR-107 §3) and this design adds no archiving of a topic: its workflow assignment, keys, boards and sprints stay
@@ -278,6 +310,16 @@ resolution.
     - **Transitions** to or from an archived status are archived with it; the hub refuses to archive a status that
       would leave a category without a live status, or the workflow without its `initial` status, unless the same
       request names the replacement.
+16. **Reading the configuration of a topic.** What the hub holds about a topic is read with one route: `GET
+    /v1/orgs/{org}/topics/work` (org member) answers `{topics: [topic_work]}` for every topic that has a row, and
+    `GET /v1/orgs/{org}/topics/{topic}/work` one of them (a topic without any row: the defaults), with `topic_work`
+    `{topic_id, workflow_id | null, change_pending, keys {started, last} }` – the workflow in use (null: the default
+    workflow), whether a change of it is still being worked off, and whether the topic's keys were started with the
+    last number given (section 2; the field is added by the package of the keys). The project settings, the dialog
+    of a move to another topic, the resolver of the query language (which statuses a topic has), the notice of a
+    pending change and the agent tool (`topic work --org [--topic]`) read it. No existing route does this: a topic
+    exists at the hub only as the `ref` of its sealed events (`GET /v1/scopes/{org}/events?kinds=topic.profile`
+    answers names the hub cannot read, nothing the hub holds), so the read is new (section 12).
 
 **Zero knowledge.**
 
@@ -288,7 +330,8 @@ resolution.
 | names of workflows, statuses, transitions and resolutions | `workflow.profile`, sealed (org key) | members |
 
 **Contracts.** `api/workflows.*`, `api/workflow-put.*`, `api/workflow-archive.*`, `api/topic-workflow-put.*`,
-`api/task-transitions.*` (the read of item 6); `api/objects.json` (`workflow`, `workflow_status`,
+`api/topics-work.*` and `api/topic-work.*` with the object `topic_work` (item 16), `api/task-transitions.*` (the read
+of item 6); `api/objects.json` (`workflow`, `workflow_status`,
 `workflow_transition`, `workflow_resolution`; `task_row` gains `status_id`, `resolution_id`, `status_at`);
 `api/task-fields-put.request.json` (optional `status_id`, `resolution_id`); `common.json` (`workflow_condition`);
 `events/workflow.profile.json`; `enums/error-codes.json` (`transition_not_allowed`, `condition_failed`);
@@ -301,8 +344,9 @@ workflow; beyond `413 quota_exceeded`.
 
 **Routes and commands.** `GET /v1/orgs/{org}/workflows` and `GET /v1/orgs/{org}/workflows/{workflow}` (org member);
 the routes above. Agent tool: `workflow list|show|create|edit|archive|unarchive --org`, `topic workflow set --org
---topic --workflow [--map OLD=NEW]`, `task transition --task --to <status> [--resolution]` (a name for the fields route with `status_id`), `task
-transitions --task`; `task edit --status` keeps its meaning (item 9); `task edit --topic` moves a task (item 14).
+--topic --workflow [--map OLD=NEW]`, `topic work --org [--topic]` (item 16), `task transition --task --to <status>
+[--resolution]` (a name for the fields route with `status_id`), `task transitions --task`; `task edit --status`
+keeps its meaning (item 9); `task edit --topic` moves a task (item 14).
 
 **Alternatives.** *Status names as hub columns:* hub-side filters by name, but the first plaintext names at the hub.
 *Seeded default rows per organization:* every organization and every old task would need rows and a data migration;
@@ -323,7 +367,8 @@ key such as `SEC-012` exists only as a unique text field of a topic, checked by 
    `archived_at`). The five built-in types have fixed levels (`epic`: epic; `story`, `task`, `bug`: standard;
    `subtask`: subtask), fixed icons and names from the catalogs. The name of an own type is sealed in the org-scope
    kind **`type.profile`** (`ref` = the type ID, org admin) `{name}`.
-2. **Types of a topic.** `topic_type` (`id`, `topic_id`, `issue_type`, `type_id` NULL, `position`, `hidden_at`) lists
+2. **Types of a topic.** `topic_type` (`id`, `topic_id`, `org_id`, `issue_type`, `type_id` NULL, `position`,
+   `hidden_at`) lists
    the types a topic offers; a topic without rows offers the five built-in ones. A hidden type stays on the tasks
    that hold it and is offered no more.
 3. **Hierarchy.** `task.parent_id` NULL → `task`. The hub enforces: parent and child are tasks of one organization;
@@ -335,7 +380,8 @@ key such as `SEC-012` exists only as a unique text field of a topic, checked by 
    **Topics in the hierarchy:**
    - **A sub-task always has the topic of its parent.** The hub sets it when the sub-task is created or gets its
      parent (a `topic_id` in the request that differs is `400 request_invalid` `/topic_id`), a sub-task's topic is
-     never changed on its own (`409 hierarchy_invalid`), and it changes with the parent's (section 1 item 14). So a
+     never set on its own (`409 hierarchy_invalid`), and it changes only with its parent's topic or with its parent:
+     a sub-task that gets a parent of another topic moves to that topic by section 1 item 14. So a
      sub-task has a key of its parent's topic, stands on that topic's boards and can take its parent's sprint
      (section 4 item 2), and no rule of topics, boards and sprints meets a sub-task of another topic.
    - **An epic may hold children of other topics** (a story of topic B under an epic of topic A). Each child keeps
@@ -405,8 +451,8 @@ key such as `SEC-012` exists only as a unique text field of a topic, checked by 
 **Contracts.** `api/task-fields-put.request.json` and `api/tasks-create.request.json` (optional `issue_type`,
 `type_id`, `parent_id`, `color`); `api/task-children.*`, `api/issue-types.*`, `api/issue-type-put.*`,
 `api/topic-types-put.*`, `api/topic-key.*`, `api/topic-keys-start.*`; `api/objects.json` (`task_row` gains
-`issue_type`, `type_id`, `parent_id`, `color`, `key`; the new object `task_reader` with `children`); `common.json` (`issue_type`, `issue_level`,
-`work_icon`); `events/type.profile.json`, `events/topic.work.json`; `enums/error-codes.json` (`hierarchy_invalid`);
+`issue_type`, `type_id`, `parent_id`, `color`, `key`; `task_reader` gains `children`; `topic_work` gains `keys`);
+`common.json` (`issue_type`, `issue_level`, `work_icon`); `events/type.profile.json`, `events/topic.work.json`; `enums/error-codes.json` (`hierarchy_invalid`);
 `audit/task.fields.json` and `audit/task.create.json` (the new fields), `audit/task.key.json`,
 `audit/issue_type.put.json`, `audit/topic.types.json`; `changes/WM-03.md`.
 
@@ -414,8 +460,9 @@ key such as `SEC-012` exists only as a unique text field of a topic, checked by 
 
 **Routes and commands.** `GET /v1/orgs/{org}/issue-types`, `PUT /v1/orgs/{org}/issue-types/{type}`, `POST
 …/issue-types/{type}/archive|unarchive` (org admin); `GET|PUT /v1/orgs/{org}/topics/{topic}/types`; the routes above.
-Agent tool: `type list|create|edit|archive --org`, `topic types --org --topic [--set …]`, `topic key set [--adopt-field]`,
-`task capture|edit --type --parent --color`, `task children --task`.
+Whether a topic's keys were started, and its last number, is read with the topic's configuration (`keys` of
+`topic_work`, section 1 item 16). Agent tool: `type list|create|edit|archive --org`, `topic types --org --topic
+[--set …]`, `topic key set [--adopt-field]`, `task capture|edit --type --parent --color`, `task children --task`.
 
 **Alternatives.** *A plaintext prefix at the hub:* one request resolves a key, but the hub would hold a word people
 chose for a topic whose name is sealed; the token check of ADR-046 would not catch it, and 04-crypto.md §7 lists no
@@ -436,11 +483,12 @@ columns and no order a person sets.
    a task are all sorted by it. The hub computes it (`agent_hub.work.rank`): a new task gets a rank after the
    organization's last; a move gets the midpoint string between its new neighbours. The migration ranks the existing
    tasks of each organization by `created_at`, `id` with evenly spaced ranks of eight characters, and from then on
-   every new task gets its rank from the trigger `task_rank_assign`, whatever the state of the feature switch (section 11).
-   **Two tasks created at once:** the trigger computes "after the last" under the row lock of the organization's
-   `task_counter` row, which the existing trigger `task_number` takes for every insert of a task anyway, so two
-   inserts of one organization are ranked one after the other and never get the same rank; the unique index is the
-   backstop.
+   every new task gets its rank from the trigger `task_rank_assign`, whatever the state of the feature switch
+   (section 11). **Two tasks created at once:** `task_rank_assign` itself takes the row lock of the organization's
+   `task_counter` row (`SELECT … FOR UPDATE`) before it reads the last rank. It does not rely on the existing
+   trigger `task_number`, which takes that lock only when an insert names no number (migration
+   `0037_main_agents`). So two inserts of one organization are ranked one after the other and never get the same
+   rank; the unique constraint is the backstop.
 2. **Moving.** A single task is placed by the fields route: `PUT /v1/tasks/{task}/fields` takes `rank
    {before_task_id | after_task_id}` alone or together with `status_id` or `sprint_id`, so a drop on a board or in
    the backlog is one request and one transaction. Several tasks are ordered by `POST /v1/tasks/rank` `{task_ids
@@ -449,7 +497,7 @@ columns and no order a person sets.
    `{ranks: [{task_id, rank}]}`. The fields route sets values of one task; this route sets nothing but the order of
    up to 100 tasks relative to an anchor, in one transaction, which the fields route cannot express (section 12).
    Audit `task.rank` on each moved task with the rank before and after. When a midpoint would exceed 40 characters
-   the hub spreads the ranks of up to 200 neighbours evenly in the same transaction; a spread changes no order and is
+   the hub spreads the ranks of up to 200 neighbours evenly in the same transaction; a spread changes no order and
    needs no audit row – nobody acted –, while the rank each task had before is kept in `row_history` by the watched
    column (Context, "Who changed what"). The uniqueness of the rank per organization is a **deferrable** unique
    constraint (`task_rank_unique`, checked at the end of the statement's transaction), because a spread passes
@@ -467,7 +515,13 @@ columns and no order a person sets.
 4. **The default board is computed.** A topic without a board row has one board all the same: `GET
    /v1/orgs/{org}/topics/{topic}/boards` answers it with `board_id` null – mode `kanban`, one column per live status
    of the topic's workflow in its order, named after the status, no limits. Saving its configuration creates the row
-   (`PUT /v1/orgs/{org}/boards/{board}` with a client-chosen UUIDv7, org admin, `expected_version`).
+   (`PUT /v1/orgs/{org}/boards/{board}` with a client-chosen UUIDv7, org admin, `expected_version`). `GET
+   /v1/orgs/{org}/boards/{board}` answers one stored board.
+   **Archiving a board** (`POST …/boards/{board}/archive`, org admin) strands no task, because a task belongs to its
+   topic and not to a board: the tasks stay on the topic's other boards, and a topic whose last stored board is
+   archived has the computed default board again. A board with an active sprint is not archived (`409 conflict`,
+   `detail.reason` `sprint_active` – every member sees a board's sprints, so nothing is revealed): the sprint is
+   completed first. The board's `future` sprints are archived with it by the rule of section 4 item 3.
 5. **The board view is computed by the hub.** `GET /v1/orgs/{org}/boards/{board}/view` `?lane=<key>&where=<hub
    predicate>` (org member; over the tasks of the board's topic in the workgroups the caller reads) answers
    `{columns: [{column_id, status_ids, count, wip_max, over_limit, cards}], lanes: [{key, count}], summary:
@@ -478,8 +532,8 @@ columns and no order a person sets.
    the view has neither. This is a new route beside the task list of a workgroup (`GET /v1/workgroups/{wg}/tasks`):
    that route pages the tasks of one workgroup in one order; the view answers, for one topic across the readable
    workgroups, the columns with their counts, limits and first ten cards, which a client could only build by reading
-   every page of every workgroup and computing the figures itself (E-58). `GET …/boards/{board}/columns/{column}/cards` `?lane=&cursor=`
-   pages a column by rank. A `completed` column shows the tasks completed in the last `completed_days` days (default
+   every page of every workgroup and computing the figures itself (E-58). `GET
+   …/boards/{board}/columns/{column}/cards` `?lane=&where=&cursor=` pages a column by rank. A `completed` column shows the tasks completed in the last `completed_days` days (default
    14) in kanban mode and the sprint's tasks in scrum mode.
 6. **Swimlanes** group the cards of every column by assignee, by epic (the parent of level epic, or the parent's
    parent), by urgency or not at all; `lanes` names each lane with its count (IDs and codes; the client shows names).
@@ -516,9 +570,10 @@ columns and no order a person sets.
 
 **Contracts.** `api/task-rank.*`, `api/boards.*`, `api/board-put.*`, `api/board-archive.*`, `api/board-view.*`,
 `api/board-column-cards.*`; `api/objects.json` (`board` with `unmapped_status_ids`, `board_column`; a card is a
-`task_row`, the per-reader figures of the cards come as `readers`; `task_row` gains `rank`); `api/workgroup-tasks.request.json` gains `order=rank`; `api/task-fields-put.request.json` gains the
-write-only `rank`; `events/board.profile.json`; `audit/task.rank.json`, `audit/board.put.json`, `audit/board.archive.json`; `vectors/rank.json` (midpoints, ends, the spread);
-`changes/WM-05.md`.
+`task_row`, the per-reader figures of the cards come as `readers`; `task_row` gains `rank`);
+`api/workgroup-tasks.request.json` gains `order=rank`; `api/task-fields-put.request.json` gains the write-only
+`rank`; `events/board.profile.json`; `audit/task.rank.json`, `audit/board.put.json`, `audit/board.archive.json`;
+`vectors/rank.json` (midpoints, ends, the spread); `changes/WM-05.md`.
 
 **Bounds.** 20 live boards per topic, 20 live columns per board, 100 tasks per rank request, 10 quick filters.
 
@@ -539,13 +594,17 @@ refuse:* a second, hidden workflow rule per board.
    `created_at`, `archived_at`); `number` counts per board and gives the default name "Sprint 7". Name and goal are
    sealed in the org-scope kind **`sprint.profile`** (`ref` = the sprint ID, org member) `{name, goal}` (name 1–60
    characters on one line, goal at most 500). A board has at most one active sprint; only a board of mode `scrum`
-   has sprints.
+   has sprints. `GET /v1/orgs/{org}/boards/{board}/sprints` lists the sprints of a board and `GET
+   /v1/orgs/{org}/sprints/{sprint}` answers one; `PUT /v1/orgs/{org}/sprints/{sprint}` (org member) creates or
+   edits one – a new sprint names its board in `board_id` (required when the sprint does not exist, and never
+   changed afterwards: another `board_id` for a stored sprint is `400 request_invalid`), and the hub gives it the
+   board's next `number`.
 2. **A task is in at most one sprint**: `task.sprint_id` NULL → `sprint`, set with `PUT /v1/tasks/{task}/fields`
    `{sprint_id, rank?}` (`task:write`); several tasks are planned by one such request each, and there is no second
    route that writes the field. Only a `future` or `active` sprint of a board of the task's topic takes tasks.
    Sub-tasks follow their parent (the hub sets their `sprint_id` with the parent's, as far as the caller may write
-   them; one the caller may not write keeps its value and is counted in the answer's `left`) and are never planned on
-   their own; an epic is in no sprint. A task moved to another topic leaves its sprint (section 1 item 14).
+   them; one the caller may not write keeps its value, and the answer's `left` counts those of them the caller
+   reads) and are never planned on their own; an epic is in no sprint. A task moved to another topic leaves its sprint (section 1 item 14).
 3. **Start and complete.** `POST …/sprints/{sprint}/start` `{start_date, end_date}` (org member; `409 conflict` while
    the board has an active sprint, `400` for an `end_date` before `start_date`) changes no task. A sprint may be
    started empty: refusing an empty one would tell a caller who sees no task in it whether it holds tasks that
@@ -554,19 +613,23 @@ refuse:* a second, hidden workflow rule per board.
    moves its tasks that are not in a `completed` status to the backlog (`sprint_id` NULL) or to the named `future`
    sprint, in the same transaction – **those the caller may write**. An open task the caller may not write is not
    changed: it keeps the ID of the now closed sprint and counts as backlog (item 5) until a person who may write it
-   plans it again (`left` in the answer, a number and no task); the completed tasks stay in the closed sprint for
-   good. **The bound of the target sprint:** the tasks move by rank while the named sprint
+   plans it again; the answer's `left` is the number of such tasks the caller reads, and one the caller cannot read
+   is counted nowhere (Context, rule 2 and 3); the completed tasks stay in the closed sprint for good. **The bound of the target sprint:** the tasks move by rank while the named sprint
    holds fewer than its 1 000 tasks; those that no longer fit go to the backlog instead, and the answer counts them
    apart: `{sprint, moved, to_backlog, left}` (with `move_open_to: "backlog"`, `moved` is 0 and `to_backlog` the
-   number moved). Each moved task gets its own audit row (Context, "Who changed what"). A sprint that was never
-   started is archived (`POST …/archive`); a closed one never changes.
+   number moved). Each moved task gets its own audit row (Context, "Who changed what"). All three numbers count only
+   tasks the caller reads. **Archiving** (`POST …/archive`, org member) is for a `future` sprint that was never
+   started; an active sprint is completed, a closed one never changes (both `409 conflict`). Archiving strands no task and refuses
+   nothing: the tasks of the sprint that the caller may write go to the backlog (`sprint_id` NULL, audit `task.fields`
+   with `reason: sprint_archived`), and one the caller may not write keeps the ID of the archived sprint and counts
+   as backlog exactly like an open task of a closed sprint; the answer is `{sprint, to_backlog, left}`.
 4. **Story points.** `task.points` is a number from 0 to 9999.5 in steps of 0.5, NULL without an estimate, set with
    the fields route. What a board counts is its `estimate`: points, the time estimate of section 9 or the number of
    tasks.
 5. **The backlog** of a board is computed by the hub: `GET /v1/orgs/{org}/boards/{board}/backlog` answers `{sprints:
    [{sprint, count, points, completed_points, cards}], backlog: {count, points, cards}}` – the active and the future
    sprints in their order and, as the backlog, the tasks of the topic that are in no `completed` status and in no
-   sprint or in a closed one, without epics and sub-tasks, each list with its first ten rows by rank, over the
+   sprint or in a closed or archived one, without epics and sub-tasks, each list with its first ten rows by rank, over the
    workgroups the caller reads; `GET …/backlog/tasks?sprint=<id>|none&cursor=` pages one list. Dragging a row between
    the lists sets `sprint_id` and the rank in one request of the fields route (`sprint_id: null` for the backlog).
    The same package adds the sprint choice and the sprint and points figures to the board view (section 3 item 5).
@@ -582,7 +645,8 @@ refuse:* a second, hidden workflow rule per board.
 | sprint ID, board, number, state, dates, who started and completed it; a task's sprint ID and points | hub tables | the hub |
 | sprint name and goal | `sprint.profile`, sealed (org key) | members |
 
-**Contracts.** `api/sprints.*`, `api/sprint-put.*`, `api/sprint-start.*`, `api/sprint-complete.*`,
+**Contracts.** `api/sprints.*`, `api/sprint.*` (one sprint), `api/sprint-put.*`, `api/sprint-start.*`,
+`api/sprint-complete.*`,
 `api/sprint-archive.*`, `api/board-backlog.*`, `api/board-backlog-tasks.*`; `api/board-view.*` (`sprint`, the
 sprint and points summary); `task_row` and the fields request gain `sprint_id`, `points`;
 `events/sprint.profile.json`; `audit/sprint.create.json`, `audit/sprint.edit.json`,
@@ -591,7 +655,8 @@ sprint and points summary); `task_row` and the fields request gain `sprint_id`, 
 **Bounds.** 50 `future` sprints per board; a sprint holds at most 1 000 tasks; `end_date` at most 90 days after
 `start_date`.
 
-**Commands.** `sprint list|show|create|edit|start|complete|archive --board`, `sprint add|remove --sprint --task …`
+**Commands.** `sprint list --board`, `sprint create --board`, `sprint show|edit|start|complete|archive --sprint`
+(`show` is the read of one sprint of item 1), `sprint add|remove --sprint --task …`
 (one request of the fields route per task), `backlog show --board`, `task edit --points --sprint`.
 
 **Alternatives.** *Sprints as labels or a custom field:* sealed, so the hub could neither keep one active sprint nor
@@ -645,9 +710,9 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
    adds its file), and the files of `contracts/vectors/query/` hold the shared cases: text → syntax tree, tree and
    names → hub predicate and client rest, every error with its code and position, and the completions at a cursor.
    A parser knows exactly the fields the files name, so a field exists in both clients and at the hub from the
-   package that adds its file, and a query that names a field no file has is `field_unknown`. The web client (`web/src/core/query/`, TypeScript) and the agent tool
-   (`src/agent_platform/query/`, Python) each implement parser, resolver, splitter and completion and are tested
-   against the same file, as the crypto vectors are.
+   package that adds its file, and a query that names a field no file has is `field_unknown`. The web client
+   (`web/src/core/query/`, TypeScript) and the agent tool (`src/agent_platform/query/`, Python) each implement
+   parser, resolver, splitter and completion and are tested against the same files, as the crypto vectors are.
 
    ```ebnf
    query      = [ or_expr ] [ order_by ] ;
@@ -708,8 +773,8 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
    limit of the hub's HTTP server to at least that value in the hub's own start code, states the same minimum for a
    proxy in front of the hub in `runbooks/hub-operation.md`, and tests that a request with a `where` of 6 000
    characters is answered and one beyond is `400 request_invalid`, never a bare `414`. It never holds a name or a
-   text, so it may stand in a query string. The hub validates the tree and compiles it into the statement of the list or the count
-   (`agent_hub.work.where`).
+   text, so it may stand in a query string. The hub validates the tree and compiles it into the statement of the
+   list or the count (`agent_hub.work.where`).
 5. **Splitting.** The client splits the resolved tree at the top-level `AND`: a conjunct that names only hub fields
    goes to the hub; every other conjunct (a sealed field, or an `OR`/`NOT` that mixes sealed and hub fields) is the
    **client rest**, evaluated over the opened `task.meta` and `task.fields` of the rows the hub answers, with the
@@ -717,8 +782,8 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
    exact and counted by the hub; one with a rest shows the count of searched tasks. `ORDER BY` whose first field is
    an order of the list route (`updated`, `created`, `priority`, `rank`, `due`) is the hub's order; every other
    order sorts the loaded rows and offers "load all", as the table does (ADR-455 §5).
-6. **Where it is used.** The task overview (`/o/:org/tasks`) gets one switch "Filters | Query" above its filter bar: the query field with
-   completion (fields, operators, values of the field at the cursor, functions) and inline errors; the simple filters
+6. **Where it is used.** The task overview (`/o/:org/tasks`) gets one switch "Filters | Query" above its filter bar:
+   the query field with completion (fields, operators, values of the field at the cursor, functions) and inline errors; the simple filters
    translate to a query one way ("Show as query"). A query is kept in a **saved filter**: org-scope kind
    **`filter.profile`** (`ref` = the filter ID, org member, owned by its author as a view is, ADR-455 §6) `{name,
    shared, query, deleted?}`, listed with the saved views; `view.profile` stays unchanged, so an older client keeps
@@ -780,13 +845,23 @@ and show wrong rows without notice.
 **Decision.**
 
 1. **Source: projections of the audit rows.** Every change a report needs is already an audit row of the hub's
-   chain (`task.create`, `task.fields` with status, sprint, points and topic, `task.close`, `sprint.start`,
-   `sprint.complete`). Two projections [P] are written in the transaction of the audit row and rebuilt from the audit
-   rows by `agent-hub rebuild-projections` (test: the rebuild equals the incremental state):
+   chain: `task.create`; `task.fields` with status, sprint, topic, points, `estimate_seconds` and
+   `remaining_seconds`; `task.close`; `task.worklog` and `task.worklog_void` with the remaining estimate before and
+   after (logging work is the usual way the remaining time changes); `sprint.start`, `sprint.complete`. Two
+   projections [P] are written in the transaction of the audit row and rebuilt from the audit rows by `agent-hub
+   rebuild-projections` (test: the rebuild equals the incremental state):
    - `work_status_change` (`org_id`, `wg_id`, `topic_id`, `task_id`, `at`, `kind` `created` | `moved` | `topic`,
      `from_status_id`, `from_category`, `to_status_id`, `to_category`);
    - `work_sprint_change` (`org_id`, `wg_id`, `sprint_id`, `task_id`, `at`, `kind` `added` | `removed` | `completed`
      | `reopened` | `estimate`, `points_delta`, `seconds_delta`).
+
+   **Which estimate a delta follows.** `points_delta` is the change of the task's `points`. `seconds_delta` is the
+   change of its **remaining** estimate (`remaining_seconds`; a task without one counts with its original estimate
+   until a remaining one is set, and with 0 once it is completed) – the burndown in time is the work that is left,
+   as the remaining estimate says it. A row of kind `added`, `removed`, `completed` or `reopened` carries the
+   task's points and remaining seconds at that moment as its deltas; a row of kind `estimate` carries a change of
+   either while the task is in the sprint, whatever caused it: the fields route, a work log (`task.worklog`) or the
+   voiding of one (`task.worklog_void`). The original estimate is no series of a report.
 
    The rebuild covers the rows written before this ADR, so the status reports work for existing tasks. A reader
    counts only rows of workgroups the reader reads.
@@ -801,8 +876,15 @@ and show wrong rows without notice.
    - created against resolved: `GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved` `?from=&to=&tz=
      &bucket=day|week` → `{buckets: [{start, created, resolved}], totals}`;
    - sprint health (the gadget): `GET /v1/orgs/{org}/sprints/{sprint}/health` → `{days_left, days_total, scope,
-     completed, in_progress, todo, scope_change}` (`scope_change`: the estimate added minus removed since the
-     start; every value from the projection and the sprint's dates).
+     completed, in_progress, todo, scope_change}`: `days_left` and `days_total` from the sprint's dates; `scope`,
+     `completed` and `scope_change` (the estimate added minus removed since the start) from `work_sprint_change`;
+     `in_progress` and `todo` from the current rows – the estimate of the sprint's tasks the caller reads that
+     stand in that category now.
+
+   The reports page of a project shows one figure per report (section 10). Where a project has several boards, the
+   sprint and velocity figures are those of the board the address names (`?board=`), else of the project's first
+   board by position; the sprint is that board's active sprint, else its last closed one, and without any the
+   figure says "no sprint yet".
 3. **Dashboards with gadgets.** A dashboard is the org-scope kind **`dashboard.profile`** (`ref` = the dashboard ID,
    org member, owned by its author like a view) `{name, shared, figures: [gadget], panels: [gadget], deleted?}` with
    a gadget `{id, type, title?, filter_id? | query?, group_by?, board_id?, sprint?, report?}`. A dashboard is a calm
@@ -872,8 +954,8 @@ a sealed profile needs no table.
    fail with `sprint_missing`, recorded in the run), `add_watcher`, `notify` (assignee, owner, watchers or
    named users; a content-free notification `automation.notice` whose reference is the rule; a named recipient who
    does not read the task at the time of the run gets nothing and is recorded in the run as `skipped`, rule 3 of the
-   Context) and **`offer_agent`**. No action writes a text: a title, a comment or a prompt is a signed, sealed event of a person
-   or a device, which the hub cannot write.
+   Context) and **`offer_agent`**. No action writes a text: a title, a comment or a prompt is a signed, sealed event
+   of a person or a device, which the hub cannot write.
 5. **"Offer to start an agent."** The hub never starts an agent from a rule. `offer_agent` records an offer
    (`task_offer`: `id`, `task_id`, `rule_id`, `run_id`, `offered_at`, `answered_at`, `answer` `started` |
    `dismissed`, `answered_by`) and notifies the assignee, else the owner, when that person may write the task
@@ -901,8 +983,10 @@ a sealed profile needs no table.
    `error_code`, `actions` – per action its code, target IDs and outcome –, `depth`, `cause_run_id`). `GET
    /v1/orgs/{org}/automation/rules/{rule}/runs` and `GET /v1/orgs/{org}/automation/runs?topic=<id>|none` (org admin;
    the runs of one rule, and of the rules of one project or of the organization-wide rules) page the runs on tasks
-   the caller reads and answer the number of the others as `hidden`, without their tasks; `GET /v1/tasks/{task}/automation-runs` (`task:read`) pages
-   the runs of one task; the task history shows a change of a rule as "by rule <name>".
+   the caller reads, and the runs without a task; a run on a task the caller does not read is neither listed nor
+   counted (Context, rule 3) – an admin who needs every run of a rule reads the workgroups concerned. `GET
+   /v1/tasks/{task}/automation-runs` (`task:read`) pages the runs of one task; the task history shows a change of a
+   rule as "by rule <name>".
 8. **Loop protection.** An event caused by a run carries that run and `depth + 1`; at depth 6 the run is
    `loop_stopped`. A rule does not run on a task again within one chain of causes. At most 100 runs per rule and
    1 000 per organization in an hour (`throttled`, recorded). A rule whose last 20 runs all failed is disabled by the
@@ -928,14 +1012,14 @@ archive), `api/automation-runs.*`, `api/task-automation-runs.*`, `api/task-offer
 (`automation_trigger`, `automation_action`, `automation_result`); `events/automation.profile.json`; audit
 `automation.put`, `automation.enable`, `automation.disable`, `automation.archive`, `task.offer`, `task.offer_answer`
 and the actor kind `automation` of an audit row (`common.json`, beside `main_agent` and `subagent`); notification
-kinds `automation.notice`,
-`task.agent_offer`; `changes/WM-14.md`.
+kinds `automation.notice`, `task.agent_offer`; `changes/WM-14.md`.
 
 **Bounds.** 200 live rules per organization and 50 per topic; 5 conditions and 10 actions per rule; the limits of
 item 8.
 
 **Commands.** `automation list|show|create|edit|enable|disable|archive --org [--topic]` (a rule as flags or as a JSON
-file `--file`), `automation runs --rule | --task`, `task offer answer --task --offer --start|--dismiss`.
+file `--file`), `automation runs --rule | --topic | --org | --task`, `task offer answer --task --offer
+--start|--dismiss`.
 
 **Alternatives.** *Rules run by a client or by a device:* nothing runs while no browser is open, and a device
 decides nothing (E-71). *Rules that start an agent:* the hub cannot write the prompt, and an automatic start spends
@@ -961,7 +1045,9 @@ is no write; the run table alone records it.
 2. **Notifications** stay content-free rows of `hub.notification` (recipient, kind, IDs). New kinds:
    `task.assigned` (to the new assignee), `task.status` and `task.changed` (to the watchers: a transition; a change of
    assignee, sprint, parent, dates or urgency), `task.mentioned`, `task.due` (to the assignee on the day before and
-   on the due day, the hub's daily job), `task.agent_offer`, `automation.notice` and `sprint.state` (to the assignees
+   on the due day, the hub's daily job; the hub knows no person's time zone, so these days are UTC days – the job
+   runs once after 00:00 UTC – and the client's sentence names the due date itself, never "today" or "tomorrow"),
+   `task.agent_offer`, `automation.notice` and `sprint.state` (to the assignees
    of its tasks when a sprint starts or completes; its reference is the sprint). **A notification never reveals a
    task:** the hub writes one about a task only for a recipient who reads that task at that moment – an assignee,
    watcher, mentioned or named person who does not is skipped, and a `sprint.state` goes only to people who read at
@@ -974,11 +1060,11 @@ is no write; the run table alone records it.
 4. **Mentions.** Mentions exist in the texts of one task: its prompts in the chat and the whiteboard entries of the
    task level. A whiteboard of a workgroup or of the organization gets no mentions in this design: there is no task
    whose readers would bound the recipients, and the route below is a task's. A mention is written in the sealed
-   text as `@[<name>](user:<user id>)` and rendered as the
-   person's current name. The hub cannot read the text, so the writer's client names the people: `POST
-   /v1/tasks/{task}/mentions` `{event_id, user_ids (1–20)}` (`task:write`; `event_id` an event of this task the caller
-   wrote; a user who does not read the task is answered in `skipped` and not notified); `task_mention` (`id`, `org_id`,
-   `task_id`, `event_id`, `user_id`, `by_id`, `at`) keeps each once, so a repetition notifies nobody twice. The
+   text as `@[<name>](user:<user id>)` and rendered as the person's current name. The hub cannot read the text, so
+   the writer's client names the people: `POST /v1/tasks/{task}/mentions` `{event_id, user_ids (1–20)}`
+   (`task:write`; `event_id` an event of this task the caller wrote; a user who does not read the task is answered
+   in `skipped` and not notified – the caller named that person, so nothing is revealed); `task_mention` (`id`,
+   `org_id`, `task_id`, `event_id`, `user_id`, `by_id`, `at`) keeps each once, so a repetition notifies nobody twice. The
    mention picker offers the members who read the task. (`web/src/core/github/mention.ts` has another job: GitHub
    logins in pull-request texts.)
 5. **Time logging.** `work_log` (`id`, `org_id`, `wg_id`, `task_id`, `user_id`, `started_at`, `seconds` 60–604 800,
@@ -1119,7 +1205,8 @@ no burndown by time.
    introduces the theme for the whole client, not for the new pages alone: the neutral and blue scales of §12.3a
    become CSS variables with a light and a dark set, surfaces use the semantic tokens `surface`, `surface-raised`,
    `border`, `text`, `text-muted`, and the theme is `system` (default, `prefers-color-scheme`), `light` or `dark` –
-   a setting of the person stored at the hub (`PUT /v1/me/settings` `theme`). New tokens:
+   a setting of the person stored at the hub (`PUT /v1/me/settings` `theme`). That is all of WM-04. The tokens of
+   the work management itself are added, on top of that theme, by the package of the work kit (WM-06):
 
    | Token | Light (background / text) | Dark (background / text) |
    |---|---|---|
@@ -1143,8 +1230,8 @@ no burndown by time.
    on one of the eight label colours. Priority for the four urgencies is a signal of one to four bars (low to
    urgent) in `gray-600`, the fourth level in `red-600`, never arrows in traffic-light colours. Each icon has an
    accessible name and stands beside or in place of a word that says the same; the design acceptance of WM-06 checks
-   the set against this rule. An avatar is the person's initials on one of the eight colours, chosen by the user ID; there
-   is no picture upload.
+   the set against this rule. An avatar is the person's initials on one of the eight colours, chosen by the user ID;
+   there is no picture upload.
 8. **Keyboard shortcuts** (`web/src/core/shortcuts/`, one registry): `c` create, `/` search, `j` / `k` next and
    previous row or card, `o` or Enter open, `.` the command palette (also Ctrl+K / ⌘K), `e` edit, `a` assign, `i`
    assign to me, `w` watch, `g` then `b` / `l` / `t` / `r` board, backlog, timeline, reports, `?` the list of
@@ -1153,8 +1240,8 @@ no burndown by time.
 9. **Command palette.** Lists the actions for the focused or open task (the hub's transitions, assign, sprint,
    watch, log work, copy key, copy link), the places of the tree and a jump to a key; it is a dialog with a filtered
    list of at most ten entries.
-10. **Bulk edit.** The table of the task overview and the full backlog list get row checkboxes and a bar for the chosen
-    rows (at most 100): status, assignee, sprint, urgency, parent, points, watch, labels and custom fields. There is
+10. **Bulk edit.** The table of the task overview and the full backlog list get row checkboxes and a bar for the
+    chosen rows (at most 100): status, assignee, sprint, urgency, parent, points, watch, labels and custom fields. There is
     no bulk route: the client sends the existing request of each change once per task, one task at a time – `PUT
     /v1/tasks/{task}/fields`, the watch route, a new `task.fields` event –, as the inline edit of the table and the
     import do (ADR-455 §2, §7), waits out the hub's rate limit as the import does, and can be stopped between two
@@ -1178,8 +1265,8 @@ no burndown by time.
     summary and at most ten lines. A board with more columns than fit scrolls inside its own box, marked
     `data-scroll-ok` with the reason "board columns" (C12 allows a box marked on purpose); the document never scrolls
     sideways. Filters follow C5 on every page; for the board section 3 item 8a names the three visible controls and
-    what stands behind "More filters". Names stand instead of
-    IDs (C9), statuses are words (C8), times are relative (C7). Dragging works within the shown rows and on the
+    what stands behind "More filters". Names stand instead of IDs (C9), statuses are words (C8), times are relative
+    (C7). Dragging works within the shown rows and on the
     full-list sub-pages; a card dropped on a column beyond its tenth row is placed by rank and counted.
 12. **One place.** Every route of item 1, with each of its sub-pages, is added to `web/tests/ui/one-place.test.tsx`
     as the one place of its view by the package that builds it: the projects and their full list; a project's board
@@ -1196,8 +1283,10 @@ no burndown by time.
     least 44 px, `prefers-reduced-motion` respected (no drag or drop animation), no function on hover only.
 
 **Contracts.** `api/me-settings-put.request.json` and `api/me-settings-put.response.json` (`theme`, `shortcuts`);
-`enums/ui-views.json` (the view types of the new pages for
-the UI health counters); `changes/WM-04.md`, `changes/WM-23.md`.
+`enums/ui-views.json` (the view types of the new pages for the UI health counters: each web package adds the view
+type of the pages it builds – `work.projects` WM-18, `work.settings` WM-19, `work.board` WM-20, `work.backlog`
+WM-21, `work.timeline` WM-22, `work.reports` WM-13, `work.automation` WM-15, `work.dashboard` WM-24 – in its own
+contract commit); `changes/WM-04.md`, `changes/WM-23.md`.
 
 **Alternatives.** *Dark mode for the new pages only:* two looks in one app. *An icon package as a dependency:* the
 client's pattern is path data in the shell chunk; a package adds weight for some thirty icons. *The allow-list for the
@@ -1228,12 +1317,18 @@ calm. *A second header row for the project:* navigation in the header, which ADR
      refuses the new fields and parameters of existing routes (`POST /v1/tasks`, `PUT /v1/tasks/{task}/fields`, `PUT
      /v1/me/settings`, `where`, `group_by` and the new filters and orders of the list and count routes) with `400
      request_invalid`, and leaves the new fields out of its answers; it refuses the new event kinds with
-     `kind_not_allowed`; it writes no automation event, runs no rule and none of the jobs `work.*`, and writes no
-     notification of a new kind.
+     `kind_not_allowed`; it writes no automation event, runs no rule, runs neither `work.automation` nor
+     `work.due`, and writes no notification of a new kind.
+   - **Integrity that never switches off**, because it protects data that exists once the switch has been on: the
+     transition checks and conditions of a task in a topic with an own workflow (a `PUT …/fields {status}` of any
+     client is checked as section 1 item 9 says, also with the switch off); the refusal of a status change while a
+     workflow change of the topic is pending; the job `work.workflow_change`, which finishes a change that was
+     started – a pending change never stops half-way because the switch turned; the rule that a sub-task has its
+     parent's topic; closed ⇔ `completed`.
    - **Maintained whatever the switch says**, because the migrations run in every environment and a task must be
      complete the moment the switch turns: every task has a `rank` (the migration ranks the existing tasks, the
-     trigger `task_rank_assign` every new one); `status_at` is set by the migration for existing tasks and by the trigger
-     `task_status_sync` on every change of `status`; `status_id` stays NULL, which is the valid status of every task
+     trigger `task_rank_assign` every new one); `status_at` is set by the migration for existing tasks and by the
+     trigger `task_status_sync` on every change of `status` or `status_id`; `status_id` stays NULL, which is the valid status of every task
      in the default workflow; the two projections of section 7 are written with every audit row and were rebuilt
      from the rows of the past. The new columns `issue_type` (default `task`), `parent_id`, `sprint_id`, `points`,
      the dates and the estimates keep their defaults, since nothing can set them. **Keys:** a topic whose keys
@@ -1243,11 +1338,11 @@ calm. *A second header row for the project:* navigation in the header, which ADR
      off and on again no task of a started topic is without its number.
 
    So the tables of configuration (workflows, boards, sprints, rules, own types, key counters) and of use (watchers,
-   work logs, offers, runs, key rows) are empty while the switch has never been on, the task columns and the projections are
-   filled, and **switching on needs no data step**. Switching off again later hides everything and keeps every row;
-   tasks keep the status IDs, types, parents, sprints and keys they were given, the hub keeps enforcing closed ⇔
-   `completed` through the category, and `PUT …/fields {status}` from any client then moves a task to the default
-   status of the category, as section 1 item 4 defines.
+   work logs, offers, runs, key rows) are empty while the switch has never been on, the task columns and the
+   projections are filled, and **switching on needs no data step**. Switching off again later hides everything and
+   keeps every row; tasks keep the status IDs, types, parents, sprints and keys they were given, and the integrity
+   above goes on: `PUT …/fields {status}` from any client moves a task to the default status of the category, checked
+   against its workflow.
 3. **Clients read it from the hub.** `GET /v1/config` gains `features {work_management: bool}`. The web client hides
    the navigation entries, header actions and routes of this ADR while it is false (a route then shows the not-found
    page); the agent tool's commands end with the sentence that this hub has work management switched off, in
@@ -1300,6 +1395,8 @@ from the migration on, the step has run in DEV and STG long before.
 | `GET /v1/tasks/{task}/transitions` | `GET /v1/tasks/{task}` (the task row) | the row says where a task is; this read says where it may go now and what blocks each way for the caller, computed by the hub |
 | `GET /v1/orgs/{org}/boards/{board}/view`, `…/columns/{column}/cards`, `…/backlog`, `…/backlog/tasks`, `GET /v1/orgs/{org}/topics/{topic}/timeline` | `GET /v1/workgroups/{wg}/tasks`, `src/agent_hub/tasks/routes.py:295` | the list pages the tasks of one workgroup in one order; these answer, for one topic over the readable workgroups, columns, sprints or epics with their counts, limits, sums, spans and first ten rows, which a client could only compute itself from every page of every workgroup (E-58) |
 | `GET /v1/tasks/{task}/children` | the list with the filter `parent` | the list gives the rows; this adds the hub's progress over the children |
+| `GET /v1/orgs/{org}/topics/work`, `GET /v1/orgs/{org}/topics/{topic}/work` | `GET /v1/scopes/{org}/events?kinds=topic.profile` (the only read of topics today) | the events answer sealed names of topics the hub cannot read; this answers what the hub itself holds about a topic in IDs and codes (workflow, pending change, keys started), which no event carries |
+| `task_reader` beside the rows | `task_row`, `contracts/api/objects.json` | the row is one object for every reader and is sent as a frame; the reader object holds what differs per caller and is never sent as a frame |
 | `PUT`, `DELETE /v1/tasks/{task}/watch` and the watcher routes | the pin of a task, `hub.task_pin` (ADR-715) | a pin orders the start tree for one person; a watcher is notified of changes |
 | `POST /v1/tasks/{task}/mentions` | `POST /v1/events` (the event that holds the text) | the event is sealed; this names to the hub, in IDs, whom the sealed text mentions |
 | the work-log routes | – | no existing element records time |
