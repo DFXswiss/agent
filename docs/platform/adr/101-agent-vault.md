@@ -1,7 +1,7 @@
 # ADR-101: Agent vault – a vault of agent.dfx.swiss only for agents: they use secrets without seeing them
 
 Status: Proposed (2026-11-26, DOC-11; concept only – **not commissioned**: nothing is built until the owner decides,
-[E-38](../KONZEPT.md#e-38)); **commissioned by [E-74](../KONZEPT.md#e-74) (2026-12-10)** as stage S1 of
+[E-38](../KONZEPT.md#e-38)); **stage 1 and the SSH forwarding of stage 2 commissioned by [E-74](../KONZEPT.md#e-74) (2026-12-10)** as stage S1 of
 [ADR-904](904-hosted-session-with-the-owners-full-capabilities.md); decision 1 amended by ADR-904 decision 2 (personal
 collections sealed under the user's credential key `CK`), decision 2 and its rejected alternative "Secrets as files in
 work VMs" amended by ADR-904 decision 3 (masked environment and per-item plain values in a work VM, per item, off by

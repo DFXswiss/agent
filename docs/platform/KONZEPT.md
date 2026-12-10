@@ -2410,7 +2410,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ([ADR-101](adr/101-agent-vault.md)) mit persönlichen Sammlungen unter dem Schlüssel `CK` des Nutzers und ändert
   ADR-101 Entscheide 1 und 2 (Entscheide 2 und 3). Ändert [ADR-098](adr/098-working-modes.md) §5 für Nachrichten,
   die Sessions des Auftraggebers in seinem Namen senden (Entscheid 8). Hält [E-11](#e-11) (jede Bestätigung
-  ist eine freiwillige Einstellung), [E-62](#e-62) (Zugangsdaten nur beim zentralen Ausführungsdienst) und
+  ist eine freiwillige Einstellung), [E-62](#e-62) (der zentrale Ausführungsdienst öffnet die Zugangsdaten und setzt sie ein; kein Runner-Gerät hält
+  sie) und
   [E-72](#e-72) (persönliche Fähigkeiten nur in Workgroups, für die der Auftraggeber sie freigibt, Entscheid 13).
 - **Umsetzung:** offen – [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md), Stufen S1 bis S4
   (§6), je ein Pull Request; die Laptop-Brücke zuletzt.

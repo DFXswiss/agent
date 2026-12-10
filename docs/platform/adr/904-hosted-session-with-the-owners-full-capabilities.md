@@ -200,16 +200,17 @@ devices" are the operator's runner devices and the central executor ([ADR-538](5
 | Admins of the private organization | Every workgroup of the organization, history included ([ADR-058](058-admins-read-every-workgroup.md)). If the owner is the only member and admin: nobody else. | Items of a collection of the private organization or its workgroups: **yes**, they hold the scope key (section 3). Items of a personal collection under the owner's `CK` and the owner's credential records (mailbox, GitHub): no. If the owner is the only admin: nobody else. |
 | Admins of the DFX organization | Nothing of the private organization. Business sessions in DFX: every DFX admin reads them (ADR-058). | Items of DFX collections: yes (scope key). Nothing of the private organization or of a personal collection. |
 | Administrators of an own device (if private sessions run there) | Everything the device runs, also afterwards ([ADR-074](074-own-device-without-terminal.md) §4). On the owner's own hardware that is the owner. | What the device holds under the recorded exception of ADR-538 §6 (until D-538-1). |
-| Writers of a workgroup the owner released personal capabilities to | The task's chat, results and files. | The values of items in that workgroup's collection (members hold its scope key); of personal items, not the values, except a plain value allowed under question 3 for an item the task uses: a writer can have the session print it. Otherwise they can **act** with them by prompting the owner's task: use the released vault items, send as the owner, drive the laptop through the bridge ([E-72](../KONZEPT.md#e-72), question 13). |
+| Writers of a workgroup the owner released personal capabilities to | The task's chat, results and files. | The values of items in that workgroup's collection (members hold its scope key); of personal items, not the values (a plain value in a work VM, which a writer could have the session print, is allowed only in workgroups without another writer, decisions 3 and 13). They can **act** with them by prompting the owner's task: use the released vault items, send as the owner, drive the laptop through the bridge ([E-72](../KONZEPT.md#e-72), question 13). |
 | Other members of the workgroup | The task's chat, results and files. | The values of items in that workgroup's collection (scope key); nothing of personal collections or of the owner's credential records. |
 | Model provider | The model requests, as with the local session. | Plain values a session reads (question 3) and any secret that appears in a tool or command output. |
 | GitHub, mailbox and Telegram providers | What the session writes there, as with the local session. | Their own credentials. |
 
 The difference to the local session: there only the model provider and the laptop's administrator (the owner) see the
-content. A private session on platform devices adds **the operator of the platform devices**. The owner's
-alternative is question 1: run private sessions on an own device of the owner's private organization
-([ADR-074](074-own-device-without-terminal.md)), where its administrator is the owner - with the open point that the
-model traffic of such a device may pass the central relay depending on D-538-1 of ADR-538.
+content. A private session on platform devices adds **the operator of the platform devices**. Decision 1 therefore
+runs private content on an own device of the owner's private organization
+([ADR-074](074-own-device-without-terminal.md)), where its administrator is the owner, and on platform devices only
+private work the owner does not mind the operator reading - with the open point that the model traffic of such an own
+device may pass the central relay depending on D-538-1 of ADR-538.
 
 ### 6. Stages (each only after its decisions)
 
@@ -279,8 +280,9 @@ Decided 2026-12-10: every recommendation below is accepted as written ("ja, star
   answers each stage builds on.
 - Not reachable even with every change: own hooks and status line and the bypass mode inside a session (sandbox), the
   staff password manager (by design), the hardware key itself, and any laptop action while the laptop is off.
-- Private content on platform devices is readable by the operator of the platform devices; the owner accepts that per
-  question 1, or keeps private sessions on own hardware.
+- Private content on platform devices is readable by the operator of the platform devices; by decision 1 private
+  content runs on the owner's own device, and on platform devices only private work the owner does not mind the operator
+  reading.
 - The owner's earlier rule ("private matters never on agent.dfx.swiss") is replaced by the rule of 2026-12-10,
   [E-74](../KONZEPT.md#e-74); the amendments of E-32, E-50, E-37 and E-08 named in the status are noted at those
   entries, and E-38 (ADR-101) is commissioned.
