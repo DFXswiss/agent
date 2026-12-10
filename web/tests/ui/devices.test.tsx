@@ -2,16 +2,19 @@
 // "Add org device" with the code and the enrollment command shown once and the enrollment followed live, the open
 // device invitations, assigning a platform device (only verified candidates) or an org device, the platform-access
 // hint (ADR-026), unassign, unpair and rename – in jsdom against the org world of tests/core/org/world.ts.
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import figures from '../../../contracts/fixtures/api/org-devices.response/valid/capacity-figures.json';
 import m6Fixture from '../../../contracts/fixtures/api/org-devices.response/valid/capacity-reasons.json';
+import { createI18n } from '../../src/core/i18n';
 import type { Entry } from '../../src/core/log/entries';
 import { VerifiedPlatformLog } from '../../src/core/log/platform';
 import { HubError } from '../../src/core/net/signedFetch';
 import type { HubDevice } from '../../src/core/org/devices';
 import { putEvents } from '../../src/core/store/slices/events';
 import { orgEntry, setLog, setPlatform } from '../../src/core/store/slices/orgs';
+import { I18nProvider } from '../../src/ui/i18n';
+import { CapacityBars } from '../../src/ui/screens/devices/Capacity';
 import { deviceListRows, DevicesScreen, POLL_MS, sameListRow } from '../../src/ui/screens/devices/DevicesScreen';
 import { idOf } from '../core/log/world';
 import { orgWorld, type OrgWorld } from '../core/org/world';
@@ -913,7 +916,7 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
     const meter = within(cpu).getByRole('meter');
     expect(meter).toHaveAttribute('aria-valuenow', '100');
     expect(meter).toHaveAttribute('aria-valuemax', '100');
-    // a percent sign keeps its number on the same line (a no-break space)
+    // English writes the percent sign directly after its number (`Intl`): no space, so nothing can wrap
     expect(meter).toHaveAccessibleName('CPU 100% in use');
     const ram = within(row).getByTestId('devices.item.ram');
     expect(ram).toHaveTextContent(/^Memory of the device 47% in use$/);
@@ -947,6 +950,30 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
     expect(within(row).queryByTestId('devices.item.capacity-low')).toBeNull();
     expect(within(row).queryByTestId('devices.item.capacity-low.why')).toBeNull();
     expect(within(row).getAllByTestId('devices.item.load')).toHaveLength(1);
+  });
+
+  it('writes the three percentages for the German locale, each sign kept on the line of its number', () => {
+    const bars = (load: Load) =>
+      render(
+        <I18nProvider value={createI18n('de')}>
+          <CapacityBars hub={hubRow('d1', { capacity: BUSY, ...BUSY_SERVED, load })} />
+        </I18nProvider>,
+      );
+    bars(loadOf(100, 47));
+    // a percent sign keeps its number on the same line (a no-break space, U+00A0, written by `Intl`); the exact
+    // characters are compared, so a plain space fails
+    const NBSP = String.fromCharCode(0xa0);
+    expect(screen.getByTestId('devices.item.load').textContent).toBe(`Auslastung 100${NBSP}%`);
+    const cpu = screen.getByTestId('devices.item.cpu');
+    expect(cpu.textContent).toBe(`CPU zu 100${NBSP}% ausgelastet`);
+    expect(within(cpu).getByRole('meter').getAttribute('aria-label')).toBe(`CPU zu 100${NBSP}% ausgelastet`);
+    expect(screen.getByTestId('devices.item.ram').textContent).toBe(`Arbeitsspeicher des Geräts zu 47${NBSP}% belegt`);
+    cleanup();
+    bars(loadOf(63, 47));
+    expect(screen.getByTestId('devices.item.load').textContent).toBe(`Auslastung 63${NBSP}%`);
+    cleanup();
+    bars(loadOf(63, 47, false));
+    expect(screen.getByTestId('devices.item.load').textContent).toBe(`Auslastung 63${NBSP}% · keine aktuelle Messung`);
   });
 
   it('greys a score the hub does not count as fresh and says that there is no current measurement', async () => {
