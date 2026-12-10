@@ -20,19 +20,20 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    is never held for Review 1.
 
    **The CI start rule** (ADR-889) comes before this step: a pull request that is a draft without the label `ci`
-   (`light_allowed`; the label compared without case) is not even attributed - no audit, no status, no archive, no
-   VM - unless a person's manual command names its head (step 2a) or the ledger names checks of exactly that head
-   that were open at a restart (`_orphaned`, "The ledger" below). Once accepted, a head gets runs only for what it
-   may start (`_grow`): its **light** checks (`definition.Check.kind`) while its pull request is not a draft or carries
-   the label `ci`, also a release rule's head; a **heavy** check never by itself - no pull request event, no label, no
-   ready for review, no Review 1 comment and no release rule starts one. A head whose checks are all heavy and that
-   no command named stays followed without a run and without a status. A light check that is still queued when its
-   pull request becomes a draft without the label again waits ("waiting for the label ci or ready for review"); one
-   that runs then is stopped in the runner, so it keeps no VM, and waits the same way (`_pause`). The
-   label `ci` set or the draft marked ready later starts the light checks of the current head on the next poll, once
-   per head: a head that ran them under the label keeps those runs when it leaves draft, so the lifecycle guard's own
-   Ready starts nothing again. A heavy check that no command ordered gets no run, so it posts no status and the
-   aggregate does not wait for it.
+   (`light_allowed`; the label compared without case) is not even attributed - no audit, no status, no archive, no VM -
+   unless a person's manual command names its head (step 2a) or the ledger names checks of exactly that head that were
+   open at a restart (`_orphaned`, "The ledger" below). Once accepted, a head gets runs only for what it may start
+   (`_grow`): its **light** checks (`definition.Check.kind`) while its pull request is not a draft or carries the label
+   `ci`, also a release rule's head - queued, they start only once the head's Review 1 comment exists ("held" below,
+   ADR-902); a **heavy** check never by itself - no pull request event, no label, no ready for review, no Review 1
+   comment and no release rule starts one. A head whose checks are all heavy and that no command named stays followed
+   without a run and without a status. A light check that is still queued when its pull request becomes a draft without
+   the label again waits ("waiting for the label ci or ready for review"); one that runs then is stopped in the runner,
+   so it keeps no VM, and waits the same way (`_pause`). The label `ci` set or the draft marked ready later queues the
+   light checks of the current head on the next poll (they start once its Review 1 comment exists), once per head: a
+   head that ran them under the label keeps those runs when it leaves draft, so the lifecycle guard's own Ready starts
+   nothing again. A heavy check that no command ordered gets no run, so it posts no status and the aggregate does not
+   wait for it.
 2a. **Manual start** (`_orders`, ADR-889): the newest comments of the repository (`AppGitHub.orders`) are read once
    per poll; a comment `/agent-ci run <head sha> [<check> ...]` of a person's account with write access starts, for
    exactly that head of an open pull request, the named checks (without names: every heavy check of the base's
@@ -101,8 +102,10 @@ Log lines of builds name the rule's index, never the image or the tag.
 Every `TICK_S` seconds (`advance`), the controller first names its app to the runner (`announce`, op `app`: the slug
 read once with `GET /app`), so the merge gate counts only the statuses of `<slug>[bot]`; then, for every check:
 
-- **held** (ADR-655, since ADR-889 for heavy checks only; a light check is never held for Review 1): a heavy check of
-  a head starts only once the defect-free Review 1 comment of that head exists: the
+- **held** (ADR-655; ADR-902, "No CI before Review 1": light and heavy checks alike, so on a pull request nothing
+  starts before it, also not under the label `ci`; this replaces the light-check parts of step 2 above, which now only
+  decide which checks are queued): a check of a head starts only once the defect-free Review 1 comment of that head
+  exists: the
   runner's record of a `github.comment` of this device (`review`, asked once per tick while a check of the head is
   queued and the answer was no), else - a comment posted on another device - the pull request's comments at GitHub
   that the A38 guard's own check counts as the first run on that head (`AppGitHub.first_review`, at most once per
@@ -429,8 +432,8 @@ class Head:
     definition: bytes | None = None
     """The base's `.agent/ci.json` the checks come from (None: the base has none)."""
     reviewed: bool = False
-    """The defect-free Review 1 comment of this head was posted (`Controller._reviewed`); its heavy checks start only
-    then (ADR-655 as amended by ADR-889: the hold applies to heavy checks only)."""
+    """The defect-free Review 1 comment of this head was posted (`Controller._reviewed`); its checks, light and heavy,
+    start only then (ADR-655, ADR-902)."""
     review_read_at: float | None = None
     """When GitHub's comments of the pull request were last read for the head's Review 1 comment."""
     summary_posted: tuple[str, str] | None = None
@@ -458,8 +461,9 @@ class Head:
         return self.priority, self.accepted_at
 
     def held(self, run: Run) -> bool:
-        """A queued heavy check waits for the head's Review 1 comment (ADR-655, ADR-889)."""
-        return run.state == "queued" and run.check.heavy and not self.reviewed
+        """A queued check waits for the head's Review 1 comment (ADR-655, ADR-902: no CI before Review 1, light checks
+        included; a release rule's head counts as reviewed from its acceptance)."""
+        return run.state == "queued" and not self.reviewed
 
     def paused(self, run: Run) -> bool:
         """A queued light check of a pull request that is a draft without the label `ci` again (ADR-889 rule 1); one a
@@ -727,15 +731,15 @@ class Metrics:
         runs = [run for head in heads for run in head.runs]
         waiting = [run for run in runs if run.state == "queued"]
         oldest = max((now - run.queued_at for run in waiting), default=0.0)
-        # ADR-817: only checks that may start wait for room - a heavy check once its head's Review 1 comment was found,
-        # counted from the later of its queueing and the finding; a light check from its queueing (ADR-889). A held or
-        # paused check waits for the review or the label, not for the platform.
+        # ADR-817: only checks that may start wait for room - every check, light or heavy, once its head's Review 1
+        # comment was found (ADR-902), counted from the later of its queueing and the finding. A held or paused check
+        # waits for the review or the label, not for the platform.
         room = max(
             (
                 now
                 - max(
                     run.queued_at,
-                    head.reviewed_at if run.check.heavy and head.reviewed_at is not None else run.queued_at,
+                    head.reviewed_at if head.reviewed_at is not None else run.queued_at,
                 )
                 for head in heads
                 for run in head.runs
@@ -1571,8 +1575,9 @@ class Controller:
             self.log(f"ci.head_without_started_checks number={pull.number} heavy={heavy} light={int(head.light)}")
 
     async def _grow(self, head: Head) -> bool:
-        """Start what the head may run now (ADR-889): its light checks while its pull request is not a draft or carries
-        the label `ci` (`Head.light`), and the checks a person's manual command ordered (`Head.orders`; a heavy check
+        """Queue what the head may run now (ADR-889): its light checks while its pull request is not a draft or carries
+        the label `ci` (`Head.light`), held until the head's Review 1 comment (ADR-902), and the checks a person's
+        manual command ordered (`Head.orders`; a heavy check
         has no other way in). A check already in `runs` is not added again. The head's archive is fetched when a check
         is added, or a check queued again after a restart (`_resume`) waits, and the head has none (its checks had
         ended, or a restart); False when that failed (asked again on the next poll). The head's first run audits it
@@ -1925,8 +1930,8 @@ class Controller:
 
     @staticmethod
     def shown(head: Head, run: Run) -> str:
-        """The state of a check as its page shows it: `held` while a heavy check waits for its head's Review 1 comment
-        (ADR-655, ADR-889), `superseded` when a newer head cancelled it, else its own state."""
+        """The state of a check as its page shows it: `held` while a check, light or heavy, waits for its head's
+        Review 1 comment (ADR-655, ADR-902), `superseded` when a newer head cancelled it, else its own state."""
         if head.held(run):
             return "held"
         if run.state == "cancelled" and run.reason == "superseded":

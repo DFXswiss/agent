@@ -91,9 +91,10 @@ release time, or when only an own record that does not open could be waited for,
 `choose`). Candidates are the further subscriptions the one rule releases for the organization
 (`agent_hub.subscriptions.shared.released_in`) and, when the verified platform log grants the organization the
 operator's subscriptions, the token files the session's device reports (`hub.operator_quota`). Each excluded one keeps
-its reason: `not_eligible` (the device may not open the owner's records), `token` (the measuring device reported the
-record's token expired or refused, `hub.subscription_need`; the device cannot read the file, or a file the session ran
-on is gone), `blocked` and `deferred` (a central limit, or the device's state of a file), `used_up`
+its reason: `not_eligible` (the device may not open the owner's records, or the record does not verify by the hub's
+verdict, `agent_hub.subscriptions.verdict`, so "My subscriptions" shows no figure of it), `token` (the measuring device
+reported the record's token expired or refused, `hub.subscription_need`; the device cannot read the file, or a file the
+session ran on is gone), `blocked` and `deferred` (a central limit, or the device's state of a file), `used_up`
 (`quotas.subscription_state` with the family of the session's model, or a central limit, names a release),
 `not_released` (a subscription the session ran on that the rule no longer releases), and - for this session only,
 `limits.marks` - `refuses_model` (the access refused its model) and `runner_refused` (the runner of its device
@@ -558,7 +559,8 @@ def _shared(connection: Connection, scope: Scope) -> list[Draft]:
     held = limits.states(connection, [str(release.id) for release in releases], scope.now)
     stale = {row[0] for row in connection.execute(NEEDS_LOGIN, ([release.id for release in releases],)).fetchall()}
     found = []
-    for release, row in zip(releases, summary.shared_rows(connection, usable, scope.now), strict=True):
+    rows = summary.shared_rows(connection, usable, scope.now, scope.platform)
+    for release, row in zip(releases, rows, strict=True):
         key = str(release.id)
         reading = reading_of(connection, release.id, release.owner, False)
         windows = [] if reading is None else reading["windows"]
@@ -568,7 +570,8 @@ def _shared(connection: Connection, scope: Scope) -> list[Draft]:
             windows, scope.now, limited=exhausted, until=end if exhausted else None, family=scope.family
         )
         reason = _first(
-            (not is_eligible(connection, scope.device, release.owner), NOT_ELIGIBLE),
+            # a record the hub's verdict does not verify is in no figure of "My subscriptions", nor here
+            (row.verdict != summary.VERIFIED or not is_eligible(connection, scope.device, release.owner), NOT_ELIGIBLE),
             (key in stale, TOKEN),
             (kind == limits.BLOCKED, BLOCKED),
             (until is not None, USED_UP),

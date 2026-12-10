@@ -5,11 +5,14 @@ amended by ADR-703 (2026-12-03): §3 and §5 - a subscription of another owner t
 caller's sessions may use is shown apart and named by its ID, never by its owner; amended by ADR-754 (2026-12-07):
 the note of ADR-703 - "My subscriptions" names the owner of an organization share, this page keeps the ID;
 amended by ADR-796 (2026-12-08): §4 and §5 - the presentation of the page: a calm landing page with a full list and a
-page per subscription instead of one table per subscription, the ID behind a copy control; what is shown is unchanged
+page per subscription instead of one table per subscription, the ID behind a copy control; what is shown is unchanged;
+amended by [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10): §3 - every member of a
+workspace sees the whole use of the workspace's subscriptions by the sessions of its organizations, with the total and
+every person
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
-- Summary: Who used how much of my subscriptions: the runner names the subscription record of each `usage` item, the hub keeps tokens per subscription, person, session and five minutes; the sub-page "Who used how much" of "My subscriptions" (`/subscriptions/usage`) and `subscriptions usage` show tokens, sessions and an estimated share of the quota per person for the running 5-hour window, the week or a chosen span; the owner sees everybody, everybody else their own use; since 2026-12-04 also which subscription served each session, with every detail (section 5)
+- Summary: Who used how much of my subscriptions: the runner names the subscription record of each `usage` item, the hub keeps tokens per subscription, person, session and five minutes; the sub-page "Who used how much" of "My subscriptions" (`/subscriptions/usage`) and `subscriptions usage` show tokens, sessions and an estimated share of the quota per person for the running 5-hour window, the week or a chosen span; the owner sees everybody, everybody else their own use (amended by ADR-896: a member of a workspace sees everybody of the member's organizations on the workspace's subscriptions, with the total); since 2026-12-04 also which subscription served each session, with every detail (section 5)
 
 Builds on [ADR-090](090-every-subscription-logged-in-centrally.md) (subscriptions as records, `use.orgs`, the
 readings), [ADR-091](091-subscriptions-at-a-glance.md) (the page "My subscriptions") and
@@ -84,6 +87,12 @@ The provider measures the quota per subscription only; nobody measures it per pe
   owner; on this page it stays named by its ID), nothing of other people's use; the caller's own use of it and the
   caller's sessions with their tasks stay here, on "Who used how much" (rule E-61; `subscriptions list` gives them
   per subscription as well).
+- Amended by [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10, the owner: "alle workspace
+  mitglieder müssen alles aus diesem workspace sehen. alles, auch den namen"): a subscription of another owner the
+  caller's sessions may use through one of the caller's organizations (the scope of `shared`, ADR-703 §1) is one of the
+  caller's workspace. The caller sees it like an own one - the total and every person with their sessions - for the use
+  by the sessions of those organizations and the caller's own; the clients name the people by the organization's
+  member list. Every other subscription of another owner keeps the rule above (the caller's row only, no total).
 
 ### 4. Where
 

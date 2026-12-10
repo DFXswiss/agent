@@ -376,11 +376,11 @@ describe('audit view', () => {
   it('works for an org whose log is not verified yet', async () => {
     const { w } = await world();
     w.client.on('GET /v1/orgs/other-org/audit', () => ({ rows: [], next_before: null }));
-    // the own agents are known already: not read again
+    // the own agents are known already: read again all the same on the view's open (owner rule 2026-12-10)
     setAgents(w.store, []);
     mount(w, [{ path: '/o/:org/audit', element: <AuditScreen /> }], '/o/other-org/audit');
     expect(await screen.findByTestId('audit.empty')).toBeInTheDocument();
-    expect(w.client.of('GET /v1/me/agents')).toHaveLength(0);
+    await waitFor(() => expect(w.client.of('GET /v1/me/agents')).toHaveLength(1));
     expect(within(screen.getByTestId('audit.filter.actor')).getAllByRole('option')).toHaveLength(1);
     expect(screen.queryByTestId('audit.verify')).toBeNull();
   });

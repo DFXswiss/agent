@@ -793,7 +793,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Gesamtstand aller Konten, nicht das vollste Konto (2026-11-26). Dazu sieht ein Nutzer jedes Abo eines anderen
   Inhabers, das seine Sessions verwenden dürfen (Pool des Operators, Freigaben seiner Organisationen), getrennt von den
   eigenen und in seinem Gesamtstand mitgezählt: dessen gemessenen Stand, seinen eigenen Verbrauch und seine Tasks darauf,
-  nie den Inhaber und nichts vom Verbrauch anderer (2026-12-03).
+  nie den Inhaber und nichts vom Verbrauch anderer (2026-12-03; für die Abos seines Workspace geändert durch
+  [E-75](#e-75), 2026-12-10: jedes Mitglied sieht dort den ganzen Verbrauch mit Namen).
 - **Wortlaut:** „ich will das auf agent.dfx.swiss sehen können“ (zu einer Tabelle mit dem verbleibenden
   Wochenkontingent aller seiner Claude-Abos) · „nein, ich will es im agent dashboard“ · „wir haben im agent repo
   einmal ein schönes dashboard gebaut extra dafür, das will ich! und zwar zentral, und zwar für alle meine abos! ich
@@ -1833,17 +1834,32 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   startet nur die schnellen Prüfungen (`platform-static`, `platform-web`) des aktuellen Heads neu. Ein Pull Request
   wird allein mit den schnellen Prüfungen bereit; Pflicht ist dafür nur noch die kleine Prüfung `platform-pr-check`. Der
   Guard startet nur noch auf das Pull-Request-Ereignis, nicht auf jeden fertigen CI-Lauf. Seit 2026-12-10
-  [ADR-889](adr/889-one-ci-start-rule.md) (Anordnung des Owners, verbindlich, ersetzt ADR-823): eine CI-Startregel für
+  [ADR-889](adr/889-one-ci-start-rule.md) (Anordnung des Owners, verbindlich, ersetzt ADR-823; ihre Startteile sind
+  durch ADR-902 ersetzt, siehe unten): eine CI-Startregel für
   GitHub Actions und die Plattform-Prüfungen auf agent.dfx.swiss - ein Entwurf ohne das Label `ci` startet keinen
   CI-Job; das Label `ci` oder ein Pull Request, der kein Entwurf ist, startet nur die leichten Prüfungen
   (`platform-static`, `platform-pr-check`; auf der Plattform `static`); aufwendige Prüfungen (auch `platform-web` und
   die Plattform-Prüfungen `platform`, `legacy`, `web`) starten nie automatisch, nur von Hand (`workflow_dispatch` oder
   der Kommentar `/agent-ci run <Head-SHA>` einer Person mit Schreibrecht); ein neuer Commit bricht die CI des älteren
-  sofort ab. Der Halt bis zum Review-1-Kommentar gilt auf der Plattform nur noch für die aufwendigen Prüfungen. Das
+  sofort ab. Der Halt bis zum Review-1-Kommentar gilt auf der Plattform nur noch für die aufwendigen Prüfungen (durch
+  ADR-902 ersetzt). Das
   Verlassen des Entwurfs („Ready for review“) startet auf GitHub nichts (gemeinsame CI-Startregel): die leichten
   Prüfungen eines Entwurfs startet das Label `ci`. Wo ein Guard Ready mit dem Token einer GitHub-App setzt, schickte ein
   davon gestarteter Lauf Pull Requests von Triage- und Fork-Autoren ohne Ende zurück in den Entwurf; der Guard dieses
   Repositories nutzt `GITHUB_TOKEN`, dessen Ereignisse keinen Lauf starten.
+- **Seit 2026-12-10 [ADR-902](adr/902-no-ci-before-review-1.md)** (Anordnung des Owners, verbindlich, „No CI before
+  Review 1“; ersetzt die Startteile von ADR-889: dass das Label `ci` oder ein Pull Request, der kein Entwurf ist, die
+  leichten Prüfungen startet, und dass die Plattform nur die aufwendigen Prüfungen bis zum Review 1 anhält): auf einem
+  Pull Request startet kein Lauf mit Runner, bevor ein Review-1-Kommentar seinen aktuellen Head nennt - keine leichte
+  Prüfung, kein Signal- oder Guard-Job, keine Prüfung der Plattform. Das Label `ci` hebt diese Sperre nicht auf, ein
+  neuer Commit setzt sie wieder, bis ein Review-1-Kommentar den neuen Head nennt. Danach startet der Workflow `ci after
+  review 1` die leichten Prüfungen (`platform-static`, `platform-pr-check`) für genau diesen Head, ein Entwurf nur mit
+  dem Label `ci`; der CI-Controller hält jede Prüfung eines Heads, leichte wie aufwendige, bis zu dessen
+  Review-1-Kommentar. Aufwendige Prüfungen starten weiter nur von Hand, und ein neuer Commit bricht alles des älteren
+  sofort ab. Ausgenommen sind nur die vom Bot eröffneten Release-Pull-Requests. Grenze: eigene Änderungen eines Pull
+  Requests an Workflow-Dateien wirken schon vor dem Review 1 (ein neuer oder geänderter Workflow mit `pull_request`-
+  oder `push`-Auslöser startet sofort, ein im Wettlauf gestarteter Lauf nutzt die Workflow-Datei des neuen Heads);
+  Änderungen an Workflow-Dateien brauchen deshalb das Review einer Person.
 - **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum
   Release-Pull-Request eines konfigurierten Repositories; Erweiterung von D-12,
   [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer
@@ -2418,7 +2434,28 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-75"></a>
 
-### E-75 – Arbeitsmanagement wie in Jira: wer Jira kennt, findet sich auf agent.dfx.swiss sofort zurecht
+### E-75 – Jedes Mitglied eines Workspace sieht den ganzen Verbrauch seiner Abos, mit Namen
+
+- **Datum:** 2026-12-10
+- **Regel:** Ein Abo eines anderen Inhabers, das die Sessions eines Nutzers über eine seiner Organisationen verwenden
+  dürfen (Freigabe seiner Organisation, Pool des Operators für sie), gehört zu seinem Workspace. Jedes Mitglied sieht
+  alles vom Verbrauch der Abos seines Workspace durch die Sessions seiner Organisationen: den Gesamtverbrauch, den
+  Verbrauch je Person mit ihrem Namen und ihre Sessions. Das Diagramm „Tokenverbrauch pro Stunde“ zählt den Verbrauch
+  aller auf den Abos, die die Seite zeigt, je Kategorie. Für Abos ausserhalb seines Workspace bleibt es beim eigenen
+  Verbrauch; der Verbrauch der Sessions einer fremden Organisation auf einem Pool-Abo bleibt verborgen.
+- **Wortlaut:** „dass die Tabelle mit dem Diagramm, mit dem Verbrauch nur meinen eigenen Verbrauch anzeigt und gar
+  nicht den Gesamtverbrauch vom DFX Workspace.“ · auf die Frage, ob die Regeln dafür geändert werden: „alle workspace
+  mitglieder müssen alles aus diesem workspace sehen. alles, auch den namen“
+- **Bezug:** ändert [E-30](#e-30) („nichts vom Verbrauch anderer“, 2026-12-03) für die Abos des Workspace; ergänzt
+  [E-31](#e-31) und [E-61](#e-61) (der Verbrauch steht an einem Ort, „Wer hat wie viel genutzt“).
+- **Umsetzung:** umgesetzt – [ADR-896](adr/896-workspace-members-see-the-use-of-the-workspace.md)
+  (`agent_hub.subscriptions.usage`, `hours`; Seite „Wer hat wie viel genutzt“, Diagramm auf „Meine Abos“,
+  `agent-platform subscriptions usage` und `hours`). Die Token-Dateien des Operators haben keine Zeilen des Verbrauchs
+  und zählen nicht mit.
+
+<a id="e-76"></a>
+
+### E-76 – Arbeitsmanagement wie in Jira: wer Jira kennt, findet sich auf agent.dfx.swiss sofort zurecht
 
 - **Datum:** 2026-12-10
 - **Regel:** Wer Jira kennt, findet sich auf agent.dfx.swiss sofort zurecht: dieselben Konzepte, dieselben Orte,
@@ -2638,7 +2675,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   der Entscheide von [E-55](#e-55) die Namen von Repositories anderer Produkte.
 - Die Zitate von [E-70](#e-70), [E-71](#e-71) und [E-73](#e-73) sind Auszüge aus längeren gesprochenen Anweisungen; jede Auslassung
   ist mit „[…]“ gekennzeichnet.
-- Das Zitat von [E-75](#e-75) ist ein Auszug aus einem längeren schriftlichen Auftrag in englischer Sprache; jede
+- Das Zitat von [E-76](#e-76) ist ein Auszug aus einem längeren schriftlichen Auftrag in englischer Sprache; jede
   Auslassung ist mit „[…]“ gekennzeichnet. Ausgelassen sind die Rolle des beauftragten Agenten, die Arbeitsregeln für
   Pakete, Reviews und Merges, Einzelheiten der Punkte 3 bis 6 und die Abnahme, keine Namen, Adressen, Konten oder
   Personen.
@@ -2678,5 +2715,5 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 | [E-70](#e-70) Ruhige Seiten | Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut. Elf Routen bestehen die Prüfung der Kriterien C2, C3, C7, C8, C9 und C12 schon heute (`*`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/o/:org/workgroups`, `/o/:org/skills`, `/o/:org/monitoring`, `/settings/preferences`, `/settings/connections`); ihre übrigen Kriterien gehören zu ihren Arbeitspaketen. Bei den anderen (Stand 2026-12-08, gemessen mit einer grossen echten Organisation bei 1470 × 923 px): Seiten sind beim Aufruf viele Bildschirmhöhen lang (Pull Requests 15, Einträge ohne Gerät im Monitoring 13, Audit 11, Konto und Sicherheit 9, Session 8,5, Task-Tabelle 7, Start 5,8, Benachrichtigungen 4,2, Workgroup-Einstellungen 3,5); die Task-Tabelle beginnt unter 16 Zählern und 11 Auswahlfeldern; Zeiten stehen mit Millisekunden; Zustände, Operationstypen und Audit-Aktionen stehen als roher Code; IDs stehen statt Namen; ein Befehl ist an mehreren Stellen der einzige Weg; Anrede, Begriffe und Schreibweise wechseln. Jede Route, die die Prüfung noch nicht besteht, steht in der Ausnahmeliste `web/e2e/volume/calm-allow.ts` mit ihrem Arbeitspaket; eine Route, die sie besteht, steht nicht darin (sonst schlägt der Lauf fehl), und die Liste wird nur kürzer. Die Telefongrösse und die drei Support-Seiten sind im Browser noch nicht angesehen | Arbeitspakete WP-1 … WP-8 in [calm-pages-work-packages.md](calm-pages-work-packages.md) (WP-1 nach dem Umbau der Task-Übersicht im Design „DFX Work“); für Anrede und Begriffe (WP-7, WP-8) vorher die Entscheide D-796-1 und D-796-2 des Auftraggebers ([ADR-796](adr/796-calm-pages.md)) |
 | [E-71](#e-71) Eine Auslastung je Gerät | Die Regel ist umgesetzt. Als einzige alte Form nimmt der Hub in einem Heartbeat noch die beiden entfernten Zähler `cpu_load_pct` und `cpu_load_max_pct` an und verwirft sie (nicht gespeichert, nicht gelesen, nicht ausgeliefert), damit ein Gerät mit dem Runner vor E-71 verbunden bleibt; ein solches Gerät meldet keine Messung und bekommt bis zu seiner Aktualisierung keine neue Session. Die Auslegungen der Umsetzung (unter anderem: der grössere der beiden Werte als Auslastung) stehen als offene Entscheidungen des Auftraggebers in [ADR-819](adr/819-one-load-score-per-device.md) | Folgeschritt, sobald jedes Gerät eine Auslastung meldet: die beiden Zähler entfallen aus Vertrag und Hub ([ADR-819](adr/819-one-load-score-per-device.md), Abschnitt 9, Schritt 2) |
 | [E-71](#e-71) Ein Gerät entscheidet nichts | Runner und Gast-Agent entscheiden heute noch an vielen Stellen selbst: Wahl und Rangfolge (VM, Konto, Golden, Grösse; das Modell auf dem vom Hub vorgegebenen Zugang), Zulassung nach eigener Regel, Ausweich- und Wiederholungsregeln, Zeitpläne, die Wahl des messenden Geräts und Fristen und Schwellen aus Konstanten und Einstellungen des Geräts (Liste mit Stelle, Urteil und Risiko in [runner-logic-inventory.md](runner-logic-inventory.md)) | Die Arbeitspakete in runner-logic-inventory.md ([ADR-820](adr/820-a-device-decides-nothing.md)); gebaut sind die Wahl des Abos durch den Hub ([E-73](#e-73), [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)) und ein Lastwert je Gerät ([ADR-819](adr/819-one-load-score-per-device.md)) |
-| [E-75](#e-75) Arbeitsmanagement wie in Jira | Gebaut ist der Stand von [E-41](#e-41): erfasste Tasks mit drei festen Status, Dringlichkeit, Person, Thema, Labels, eigenen Feldern, Verknüpfungen, Liste, Tabelle, Board der Agenten-Situationen, gespeicherten Ansichten, Verlauf und Import ([ADR-107](adr/107-captured-tasks.md), [ADR-108](adr/108-task-dashboard.md), [ADR-455](adr/455-jira-like-tickets.md)). Es fehlen: eigene Status und Workflows, Vorgangstypen, Hierarchie und Schlüssel, Rang und Statusboard, Sprints und Backlog, Start- und Fälligkeitsdatum mit Zeitachse, Abfragesprache, Berichte und Dashboards, Automatisierungsregeln, Beobachter, Zeiterfassung, Sammelbearbeitung, Tastenkürzel, der dunkle Modus. Entworfen und spezifiziert, nicht gebaut | Pakete WM-01 … WM-26 in [work-management-work-packages.md](work-management-work-packages.md) ([ADR-906](adr/906-work-management.md)); vorher die Entscheide D-906-1 … D-906-10 des Auftraggebers (ADR-906 Abschnitt 13), je mit Empfehlung, nach der gebaut wird, solange er nichts anderes entscheidet; darunter D-906-6: die Bestätigung des Eintrags E-75 selbst, die angefragt ist |
+| [E-76](#e-76) Arbeitsmanagement wie in Jira | Gebaut ist der Stand von [E-41](#e-41): erfasste Tasks mit drei festen Status, Dringlichkeit, Person, Thema, Labels, eigenen Feldern, Verknüpfungen, Liste, Tabelle, Board der Agenten-Situationen, gespeicherten Ansichten, Verlauf und Import ([ADR-107](adr/107-captured-tasks.md), [ADR-108](adr/108-task-dashboard.md), [ADR-455](adr/455-jira-like-tickets.md)). Es fehlen: eigene Status und Workflows, Vorgangstypen, Hierarchie und Schlüssel, Rang und Statusboard, Sprints und Backlog, Start- und Fälligkeitsdatum mit Zeitachse, Abfragesprache, Berichte und Dashboards, Automatisierungsregeln, Beobachter, Zeiterfassung, Sammelbearbeitung, Tastenkürzel, der dunkle Modus. Entworfen und spezifiziert, nicht gebaut | Pakete WM-01 … WM-26 in [work-management-work-packages.md](work-management-work-packages.md) ([ADR-906](adr/906-work-management.md)); vorher die Entscheide D-906-1 … D-906-10 des Auftraggebers (ADR-906 Abschnitt 13), je mit Empfehlung, nach der gebaut wird, solange er nichts anderes entscheidet; darunter D-906-6: die Bestätigung des Eintrags E-76 selbst, die angefragt ist |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

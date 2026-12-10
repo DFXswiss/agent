@@ -229,9 +229,15 @@ def test_the_event_signal_has_no_permission_and_runs_no_pull_request_code(prefix
     path = f"{prefix}/a38-pr-event.yml"
     workflow = yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))
     assert workflow["name"] == EVENT_SIGNAL
-    assert _triggers(path) == {"pull_request": {"types": PR_ACTIONS}}
+    # No CI before Review 1 (ADR-902): the signal runs only for the bot-opened release pull requests
+    assert _triggers(path) == {"pull_request": {"branches": ["staging", "main"], "types": PR_ACTIONS}}
     assert workflow["permissions"] == {}
     [job] = workflow["jobs"].values()
+    assert " ".join(job["if"].split()) == (
+        "github.event.pull_request.head.repo.full_name == github.repository && "
+        "((github.head_ref == 'develop' && github.base_ref == 'staging') || "
+        "(github.head_ref == 'staging' && github.base_ref == 'main'))"
+    )
     assert "permissions" not in job
     assert job["runs-on"] == "ubuntu-latest"
     assert job["timeout-minutes"] == 1

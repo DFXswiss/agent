@@ -12,9 +12,10 @@
 // the measurement the hub kept is the chart's newest point at the top of the page – tooltip, data table, ranges and
 // "Fable" – checked as text only (E-46); with the preview as long as the range (ADR-091 §3d, "now" in the middle of the
 // axis): its switch, its sentence, its milestones of the next 7 days, its marked values in the tooltip, the legend and
-// the data table, and its value at now equal to the figure of the list. The token use per hour (SUB-HOURS): below the
-// course, the bar of the hour of the reported tokens with its exact value under the mouse, on the keyboard and in the
-// data table, the hours without use, and the range of the course's switch.
+// the data table, and its value at now equal to the figure of the list. The token use per hour (SUB-HOURS, ADR-896):
+// below the course, one stacked part per line of the course – the reported tokens on the user's own subscription in
+// the line "DFX Workspace" – with its exact value under the mouse, on the keyboard and in the data table (a column per
+// line), the hours without use, and the range of the course's switch.
 import { expect, test } from '../fixtures/test.ts';
 import { addAuthenticator } from '../helpers/authenticator.ts';
 import { answer, reportQuotas } from '../helpers/credentials.ts';
@@ -214,19 +215,21 @@ test('the token use per hour: a bar per hour below "net free", its value under t
     const box = (await over.boundingBox())!;
     const tooltip = hours.getByTestId('monitoring.chart.tooltip');
     await page.mouse.move(box.x + box.width - 3, box.y + box.height - 3);
-    await expect(tooltip).toContainText('Tokens: 17,000');
+    await expect(tooltip).toContainText('DFX Workspace · Claude: 17,000');
     await page.mouse.move(box.x - 20, box.y - 20);
     await canvas.focus();
-    await expect(hours.getByTestId('monitoring.chart.live')).toContainText('Tokens: 17,000');
+    await expect(hours.getByTestId('monitoring.chart.live')).toContainText('DFX Workspace · Claude: 17,000');
     await page.keyboard.press('ArrowLeft');
-    await expect(hours.getByTestId('monitoring.chart.live')).toContainText('Tokens: 0');
+    await expect(hours.getByTestId('monitoring.chart.live')).toContainText('DFX Workspace · Claude: 0');
     await page.screenshot({ path: info.outputPath('hours.png'), fullPage: true });
   } else {
-    await expect(hours.getByTestId('monitoring.chart.sparkline')).toContainText('Tokens: 17,000');
+    await expect(hours.getByTestId('monitoring.chart.sparkline')).toContainText('DFX Workspace · Claude: 17,000');
   }
   // the data table: 25 hours (24 when now is a full hour), newest first, the hour that holds now with the tokens, the
   // hours before without use
   await hours.getByTestId('monitoring.chart.table-toggle').click();
+  // one column per line of the course, named as the course names it
+  await expect(hours.getByRole('columnheader').nth(1)).toHaveText('DFX Workspace · Claude');
   const rows = hours.getByTestId('monitoring.chart.table.row');
   await expect(rows.first()).toContainText('17,000');
   expect([24, 25]).toContain(await rows.count());

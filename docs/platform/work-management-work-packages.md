@@ -1,6 +1,6 @@
 # Work management: the work packages WM-01 … WM-26
 
-Rule [E-75](KONZEPT.md#e-75), design [ADR-906](adr/906-work-management.md). This document lists the packages that
+Rule [E-76](KONZEPT.md#e-76), design [ADR-906](adr/906-work-management.md). This document lists the packages that
 build the design: what each does, the section of ADR-906 it implements, what it depends on, the areas it touches, its
 database changes, the tests it owes, and which packages run in parallel. WM-00 was the design itself (ADR-906 and the
 specification sections it names).
@@ -134,7 +134,7 @@ specification sections it names).
    against a local hub in the package's work VM) write the images, the session brings them into its workspace
    outside the checkout and attaches them to the pull request in a comment (uploaded with the platform browser).
    They are not CI artefacts: no package starts a heavy suite for them (ADR-889), and they are not committed. The
-   reviewers check them against ADR-906 §10 and the design section of E-75: structure familiar to a Jira user, no
+   reviewers check them against ADR-906 §10 and the design section of E-76: structure familiar to a Jira user, no
    Atlassian name, logo, icon or font and not that tracker's pairing of type icons and colours, consistent spacing
    and type, contrast, focus, the phone layout.
 10. **Specification.** A package turns the "planned" marks of the sections it builds into the built state (the
@@ -1132,7 +1132,7 @@ Shared files and how the parallel packages avoid each other:
 
 ### WM-26 – Acceptance
 
-- **Scope:** one Playwright test per flow of E-75, each at the desktop and the phone size, each with its screenshots
+- **Scope:** one Playwright test per flow of E-76, each at the desktop and the phone size, each with its screenshots
   in both themes: (1) create an epic with stories and sub-tasks; (2) plan a sprint from the backlog; (3) start it;
   (4) move cards on the board through a custom workflow; (5) see the burndown; (6) find tasks with a query; (7) see
   the epics on the timeline; (8) set up one automation rule and see it run. A ninth test runs an existing
@@ -1144,7 +1144,7 @@ Shared files and how the parallel packages avoid each other:
   command that can meet it and finds its part lifted – a reason, the failed conditions, the allowed transitions,
   the stored version, the quota, the pointers. It does not ask the audit page for a word of an action (that page shows
   the action code, `web/src/ui/screens/audit/AuditView.tsx`, unchanged by this project), nor the History tab or
-  `task history` for the configuration actions (they read `task.*` only). The package marks the specification sections as built, sets rule E-75 to built and removes its row of
+  `task history` for the configuration actions (they read `task.*` only). The package marks the specification sections as built, sets rule E-76 to built and removes its row of
   open deviations.
 - **Tests:** `web/e2e/work/acceptance-0N-<slug>.spec.ts`; the agent tool's twin of each flow as one scripted test
   against the real hub (parity).

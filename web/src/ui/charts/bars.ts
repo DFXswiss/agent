@@ -1,7 +1,24 @@
 // The parts of a bar chart (`ChartProps.bars`, SUB-HOURS: the token use per hour on "My subscriptions") that every
 // presentation of the chart shares: every point is a bar from its time for `bars` seconds, so the time axis reaches
 // the end of the last bar, the cursor stands on the bar it is in, the keyboard moves from bar to bar, and the phone's
-// sparkline draws a rectangle per bar.
+// sparkline draws a rectangle per bar. Several series are stacked (ADR-896: one part per line of the course): the bar
+// of a point is as high as the sum of its series, the first series on top (`stacked`).
+
+/** The tops of the stacked bars: per series and point the sum of its value and the values of every later series (a
+ *  missing value counts 0). Drawn in the order of the series, each over the ones before, the first series is the top
+ *  part of the bar and its full height the sum of all; a single series keeps its values. */
+export function stacked(series: readonly (readonly (number | null)[])[]): number[][] {
+  const tops: number[][] = series.map(() => []);
+  const length = Math.max(0, ...series.map((values) => values.length));
+  for (let point = 0; point < length; point += 1) {
+    let sum = 0;
+    for (let index = series.length - 1; index >= 0; index -= 1) {
+      sum += series[index]![point] ?? 0;
+      tops[index]![point] = sum;
+    }
+  }
+  return tops;
+}
 
 /** The time axis of a bar chart: from the first bar's start to the last bar's end. */
 export const barRange = (min: number, max: number, bars: number): [number, number] => [min, max + bars];
