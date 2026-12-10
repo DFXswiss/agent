@@ -1,5 +1,5 @@
 {
-  "ceiling": 8,
+  "ceiling": 12,
   "names": {
     "agent_cli.a38_review": {
       "_decision_marker": "GU-31",
@@ -9,6 +9,12 @@
     },
     "agent_runner.github.a38": {
       "CALL_TIMEOUT_S": "GA-01"
+    },
+    "agent_runner.github.approval_gate": {
+      "EVENT_MIN_S": "EB-03",
+      "QUIET_S": "EB-03",
+      "REJUDGE_S": "EB-03",
+      "SWEEP_S": "EB-03"
     },
     "agent_runner.github.merge": {
       "LOCK_WAIT_S": "DY-02",

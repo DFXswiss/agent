@@ -88,6 +88,12 @@
     "agent_guest.tmux": {
       "TIMEOUT": "physics"
     },
+    "agent_guest.transcribe": {
+      "GRACE_SECONDS": "transport",
+      "LEFTOVER_STOP_SECONDS": "transport",
+      "OOM_SCORE_ADJUST": "physics",
+      "STOP_SECONDS": "transport"
+    },
     "agent_guest.transcript": {
       "ACTIVE_SECONDS": "transport",
       "POLL_SECONDS": "transport",
@@ -154,7 +160,10 @@
       "PROFILE_MARGIN_S": "transport",
       "RESTORE_CREATE_TIMEOUT_S": "transport",
       "TELEGRAM_MARGIN_S": "transport",
-      "TELEGRAM_TIMEOUT_S": "transport"
+      "TELEGRAM_TIMEOUT_S": "transport",
+      "TRANSCRIBE_GRACE_S": "transport",
+      "TRANSCRIBE_TIMEOUT_S": "transport",
+      "VOICE_TIMEOUT_S": "transport"
     },
     "agent_runner.hardware": {
       "PROFILER_TIMEOUT_S": "transport"
@@ -250,6 +259,9 @@
     "agent_runner.profiling.host": {
       "STOP_SECONDS": "transport"
     },
+    "agent_runner.queries.refetch": {
+      "latest_name": "format"
+    },
     "agent_runner.quota.operator": {
       "MAX_WINDOWS": "bound",
       "REPORT_S": "bound"
@@ -344,6 +356,8 @@
       "POLL_TIMEOUT_S": "transport"
     },
     "agent_runner.telegram.client": {
+      "DOWNLOAD_MAX_S": "transport",
+      "DOWNLOAD_TIMEOUT_S": "transport",
       "MAX_POLL_TIMEOUT_S": "bound",
       "POLL_MARGIN_S": "transport",
       "TIMEOUT_S": "transport"

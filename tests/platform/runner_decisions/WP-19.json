@@ -1,5 +1,5 @@
 {
-  "ceiling": 4,
+  "ceiling": 5,
   "names": {
     "agent_runner.workvm.manager": {
       "UNCLAIMED_SECONDS": "WV-42"
@@ -11,7 +11,8 @@
       "choose": "WV-03"
     },
     "agent_runner.workvm.testrun": {
-      "TestRuns._choice": "WV-03"
+      "TestRuns._choice": "WV-03",
+      "TestRuns.choose": "WV-03"
     }
   },
   "settings": {}

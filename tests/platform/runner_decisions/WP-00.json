@@ -1,7 +1,8 @@
 {
-  "ceiling": 29,
+  "ceiling": 30,
   "names": {},
   "settings": {
+    "APPROVAL_GATE": "EB-02",
     "BROWSER_IDLE_SECONDS": "MI-03",
     "BROWSER_LIVE_MAX_KBPS": "MI-08",
     "BROWSER_SEARCH_URL": "MI-08",

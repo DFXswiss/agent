@@ -1,5 +1,5 @@
 {
-  "ceiling": 9,
+  "ceiling": 11,
   "names": {
     "agent_runner.rules.session_request": {
       "FETCH_TIMEOUT_S": "MI-30"
@@ -12,6 +12,8 @@
       "REPEAT_S": "SE-23"
     },
     "agent_runner.sessions.start": {
+      "CLAIM_ATTEMPTS": "EB-07",
+      "CLAIM_PAUSE_S": "EB-07",
       "HEALTH_TIMEOUT_S": "SE-13",
       "REFRESH_TIMEOUT_S": "SE-11"
     },
