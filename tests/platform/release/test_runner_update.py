@@ -1533,13 +1533,15 @@ def test_the_runner_commands_get_the_runner_accounts_home(device: FakeDevice) ->
     doctor found no `~/.lima` (`lima=fail lima_missing`, `vz=fail vz_unavailable`) and the preflight went red. Every
     runner command (and `workvm install` as root) gets the runner account's home; a `HOME` the plist names wins."""
     assert main(device, "preflight", "--commit", NEW) == 0
-    assert device.homes and set(device.homes) == {"/Users/runner"}
+    assert device.homes
+    assert set(device.homes) == {"/Users/runner"}
     data = plistlib.loads(device.plist.read_bytes())
     data["EnvironmentVariables"]["HOME"] = "/Users/elsewhere"
     device.plist.write_bytes(plistlib.dumps(data))
     device.homes.clear()
     assert main(device, "preflight", "--commit", NEW) == 0
-    assert device.homes and set(device.homes) == {"/Users/elsewhere"}
+    assert device.homes
+    assert set(device.homes) == {"/Users/elsewhere"}
 
 
 def test_a_runner_account_without_a_home_is_red(device: FakeDevice) -> None:

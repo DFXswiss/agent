@@ -125,7 +125,7 @@ NEXT: dict[str, str] = {
     "bot_in_use": (
         "This Telegram bot is connected to another account of the platform, and a bot serves one account only: a bot "
         "of the account's own is created with @BotFather (`/newbot`); connect its token with `agent-platform telegram "
-        "connect` (token on stdin) or in the web (settings \"Telegram\")."
+        'connect` (token on stdin) or in the web (settings "Telegram").'
     ),
     "invalid_argument": "Check the command line (`agent-platform <command> --help`).",
     "state_damaged": ("The state directory has a wrong mode, owner or a symlink; fix it or remove it and pair again."),

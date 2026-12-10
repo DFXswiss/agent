@@ -52,11 +52,15 @@ def test_the_org_log_cache_keeps_one_log_per_org_so_a_sweep_never_evicts_itself(
     next sweep needed it - not one hit for a sweep over 257 orgs -, so every request verified every log again. One log
     per org: the second sweep over any number of orgs hits every one."""
     lru = logs.LogCache(size=256)
-    keys = list(range(257))
-    for _ in range(2):
-        assert [lru.get(key) for key in keys] == [None] * 257
-        for key in keys:
-            lru.put(key, key)
+    hits = []
+    for _ in range(3):
+        hits.append(0)
+        for key in range(257):  # each org: read, and verified and put on a miss
+            if lru.get(key) is None:
+                lru.put(key, key)
+            else:
+                hits[-1] += 1
+    assert hits == [0, 0, 0]
     cache = logs.OrgLogs()
     orgs = sorted(uuid.uuid4() for _ in range(5000))
     assert (sweep(cache, orgs), sweep(cache, orgs)) == (0, 5000)
