@@ -3768,8 +3768,79 @@ def test_the_adr_names_the_race_cost_among_the_consequences() -> None:
 
 RACE_CONSEQUENCE = (
     "A head pushed in the race between the gate's check and its dispatch costs seconds of a runner for each failed "
-    "light job and one guard job of at most 4 minutes for each failed completion; nothing else runs for it."
+    "light job and one guard job of at most 4 minutes for each failed completion; nothing else runs for it while the "
+    "new tip keeps the fail-closed first step."
 )
+WORKFLOW_CHANGE_LIMIT = (
+    "One limit holds for every claim of this rule: a pull request's own changes to workflow files take effect "
+    "before Review 1. A commit that adds or changes a workflow with a `pull_request` or `push` trigger starts that "
+    "workflow on a runner before any review, and a run dispatched in the race between the gate's check and its "
+    "dispatch runs the workflow file of the new tip, so the race costs only seconds of a runner while that tip keeps "
+    "the fail-closed first step. Changes to workflow files therefore need a person's review, as ADR-692 said; the "
+    "tests of this rule check the workflow files of a head, not what an unreviewed head runs."
+)
+"""Review 1 of #902 (D2): the absolute claims are false for a pull request that changes its own workflow files."""
+WORKFLOW_CHANGE_COMMENT = (
+    "The limit of ADR-902: a pull request's own changes to workflow files take effect before Review 1. A commit that "
+    "adds or changes a workflow with a pull_request or push trigger starts it on a runner before any review, and a run "
+    "dispatched in the race runs the workflow file of the new tip, so the fail-closed first step holds only while that "
+    "tip keeps it. Changes to workflow files need a person's review."
+)
+KONZEPT_ADR_902 = (
+    "**Seit 2026-12-10 [ADR-902](adr/902-no-ci-before-review-1.md)** (Anordnung des Owners, verbindlich, "
+    "„No CI before Review 1“; ersetzt die Startteile von ADR-889: dass das Label `ci` oder ein Pull Request, der "
+    "kein Entwurf ist, die leichten Prüfungen startet, und dass die Plattform nur die aufwendigen Prüfungen bis zum "
+    "Review 1 anhält): auf einem Pull Request startet kein Lauf mit Runner, bevor ein Review-1-Kommentar seinen "
+    "aktuellen Head nennt"
+)
+KONZEPT_LIMIT = (
+    "Grenze: eigene Änderungen eines Pull Requests an Workflow-Dateien wirken schon vor dem Review 1 (ein neuer oder "
+    "geänderter Workflow mit `pull_request`- oder `push`-Auslöser startet sofort, ein im Wettlauf gestarteter Lauf "
+    "nutzt die Workflow-Datei des neuen Heads); Änderungen an Workflow-Dateien brauchen deshalb das Review einer "
+    "Person."
+)
+KONZEPT_SUPERSEDED = (
+    "ersetzt ADR-823; ihre Startteile sind durch ADR-902 ersetzt, siehe unten",
+    "nur noch für die aufwendigen Prüfungen (durch ADR-902 ersetzt)",
+)
+"""Review 1 of #902 (D1): KONZEPT E-59 states ADR-902 and marks the start parts of ADR-889 as superseded."""
+
+
+def _adr_parts() -> dict[str, str]:
+    """The summary, point 1 of section 1 and the consequences of ADR-902, each whitespace-normalised."""
+    text = (ROOT / "docs/platform/adr/902-no-ci-before-review-1.md").read_text(encoding="utf-8")
+    summary = next(line for line in text.splitlines() if line.startswith("- Summary:"))
+    section = text.split("### 1. GitHub Actions of this repository", 1)[1]
+    point_1 = section.split("\n1. **Light workflows**", 1)[1].split("\n2. **The gate**", 1)[0]
+    return {
+        "summary": normal(summary),
+        "point 1": normal(point_1),
+        "consequences": normal(text.split("## Consequences", 1)[1]),
+    }
+
+
+@pytest.mark.parametrize("part", ["summary", "point 1", "consequences"])
+def test_the_adr_states_the_limit_of_a_pull_request_s_own_workflow_changes(part: str) -> None:
+    assert normal(WORKFLOW_CHANGE_LIMIT) in _adr_parts()[part]
+
+
+@pytest.mark.parametrize("relative", ["CONTRIBUTING.md", "docs/a38.md"])
+def test_the_docs_state_the_limit_of_a_pull_request_s_own_workflow_changes(relative: str) -> None:
+    assert normal(WORKFLOW_CHANGE_LIMIT) in _doc(relative)
+
+
+@pytest.mark.parametrize("name", sorted(LIGHT_FILES))
+def test_the_light_workflows_state_the_limit_of_workflow_changes(name: str) -> None:
+    assert normal(WORKFLOW_CHANGE_COMMENT) in _comments(f"{WF}{name}")
+
+
+def test_konzept_e_59_states_adr_902_and_supersedes_the_start_parts_of_adr_889() -> None:
+    konzept = _doc("docs/platform/KONZEPT.md")
+    e59 = konzept.split('<a id="e-59"></a>', 1)[1].split('<a id="e-60"></a>', 1)[0]
+    for text in (KONZEPT_ADR_902, KONZEPT_LIMIT, *KONZEPT_SUPERSEDED):
+        assert normal(text) in e59, text
+
+
 WHERE_RULE = (
     "Which files a workflow runs from decides when it acts: the gate (`issue_comment`) and the guard "
     "(`issue_comment`, `workflow_run`, `schedule`) run from the workflow files of the default branch, so they act "

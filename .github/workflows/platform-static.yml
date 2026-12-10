@@ -16,6 +16,11 @@
 # the repository's rule; when it touches the paths below). A newer commit on a branch cancels a dispatched run at once
 # (ci-cancel-platform-static.yml, the same group). No label starts it; the heavy suites run only on an explicit manual
 # start. staging and main are the branches of the STG and production environments (ADR-758).
+#
+# The limit of ADR-902: a pull request's own changes to workflow files take effect before Review 1. A commit that adds
+# or changes a workflow with a pull_request or push trigger starts it on a runner before any review, and a run
+# dispatched in the race runs the workflow file of the new tip, so the fail-closed first step holds only while that tip
+# keeps it. Changes to workflow files need a person's review.
 name: platform-static
 
 on:
