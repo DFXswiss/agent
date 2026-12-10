@@ -60,7 +60,7 @@ MEMORY_GAUGES = (
     "mem_psi_some_avg60",
     "mem_psi_full_avg60",
 )
-"""The memory inside a VM or work VM kept as series (08-monitoring.md section 1.1, migration `0106_cpu_health`); its
+"""The memory inside a VM or work VM kept as series (08-monitoring.md section 1.1, migration `0108_cpu_health`); its
 counter `oom_kills` is one of `LAST_VALUES`."""
 GAUGES = (
     "cpu_ratio",

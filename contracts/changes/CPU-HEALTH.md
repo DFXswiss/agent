@@ -1,7 +1,7 @@
 # CPU-HEALTH – contract changes
 
 ADR-027 section 3 (additive), `docs/platform/spec/08-monitoring.md` sections 1 and 6. Delivered in the same pull
-request as JOB-TIMELINE (`JOB-TIMELINE.md`). Storage: hub migration `0106_cpu_health.sql` (the CPU columns of
+request as JOB-TIMELINE (`JOB-TIMELINE.md`). Storage: hub migration `0108_cpu_health.sql` (the CPU columns of
 `metric_sample` and the CPU rollups; additive). Names, units and states follow the memory inside VMs (the platform
 overview's change): the pressure in percent 0..100 like the kernel reports it, the light `ok`/`tight`/`full`, and no
 vCPU column of its own (the platform overview's change carries the configured vCPUs).
@@ -33,7 +33,7 @@ a `metrics` item that carries them (`request_invalid`), so the hub is rolled out
 
 The memory inside a VM or work VM that the platform overview's change (`FLEET.md`, hub migration
 `0072_sample_vm_values`) stores per sample becomes a series with the rollups' retention (90 days; hub migration
-`0106_cpu_health` adds the rollup columns): `api/monitoring-series.request.json`, `api/device-workgroup-metrics.*`, the
+`0108_cpu_health` adds the rollup columns): `api/monitoring-series.request.json`, `api/device-workgroup-metrics.*`, the
 sessions' `get_metrics` (`mcp/objects.json`) and `agent-platform monitoring --metric` accept `guest_mem_total_bytes`,
 `guest_mem_available_bytes`, `swap_total_bytes`, `mem_psi_some_avg10`, `mem_psi_full_avg10`, `mem_psi_some_avg60`,
 `mem_psi_full_avg60` (gauges: average per bucket) and `oom_kills` (counter: newest value per bucket). The reserve, the

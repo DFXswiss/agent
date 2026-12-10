@@ -96,7 +96,7 @@ value only as an extra.
 Storage as series with retention, work VMs included (the client's requirement for the memory inside VMs): the hub
 keeps `guest_mem_total_bytes`, `guest_mem_available_bytes`, `swap_total_bytes` and the four memory pressures as gauges
 and `oom_kills` as a counter in the raw samples (7 h) and in the 5-minute rollups (90 days, §4; hub migration
-`0106_cpu_health`), selectable like every other series in `GET /v1/monitoring/series`, the device's
+`0108_cpu_health`), selectable like every other series in `GET /v1/monitoring/series`, the device's
 `GET /v1/device/workgroups/{wg}/metrics`, the sessions' `get_metrics` and `agent-platform monitoring --metric`. The
 reserve, the light and the alarms are judgements of one sample and stay in the raw samples. The chart
 "Memory in the VM" of a VM and a work VM (§6) shows `MemAvailable` against `MemTotal` over the chosen range.

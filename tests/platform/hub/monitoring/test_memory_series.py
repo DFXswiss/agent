@@ -1,5 +1,5 @@
 """U-HUB-monitoring: the memory inside a VM or work VM as series with retention - raw samples and 5-minute rollups
-(agent docs/platform/spec/08-monitoring.md sections 1.1 and 4, hub migration `0106_cpu_health`)."""
+(agent docs/platform/spec/08-monitoring.md sections 1.1 and 4, hub migration `0108_cpu_health`)."""
 
 from __future__ import annotations
 
