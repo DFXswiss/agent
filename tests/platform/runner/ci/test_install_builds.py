@@ -42,7 +42,7 @@ def test_build_rules_as_options() -> None:
     ):
         with pytest.raises(InstallFailed, match="repository_invalid"):
             repository_option(bad)
-    for branch in ("main", "master"):
+    for branch in ("main", "master", "refs/heads/main", "heads/MASTER", "HEAD"):
         with pytest.raises(InstallFailed, match="build_branch_production"):
             repository_option(REPOSITORY + f",build={branch}>example-org/example-api:prod")
 

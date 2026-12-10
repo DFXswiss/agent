@@ -119,11 +119,15 @@ def test_build_rules_that_do_not_fit_are_refused(changes: dict[str, Any], pointe
 
 
 def test_a_rule_on_production_is_refused_with_its_code() -> None:
-    for branch in ("main", "master", "Main"):
+    refused_forms = ("refs/heads/main", "REFS/heads/MASTER", "heads/main", "Heads/develop", "tags/v1")
+    symbolic = ("remotes/origin/main", "HEAD", "fetch_head", "ORIG_HEAD", "cherry_pick_head")
+    for branch in ("main", "master", "Main", *refused_forms, *symbolic):
         with pytest.raises(ConfigError) as refused:
             build_of({**RULES[0], "branch": branch}, "/x")
         assert (refused.value.pointer, refused.value.code) == ("/x/branch", PRODUCTION_CODE)
         assert str(refused.value) == f"ci configuration invalid at /x/branch ({PRODUCTION_CODE})"
+    for branch in ("feature/main", "ahead", "release/heads", "staging"):  # plain branch names that only look alike
+        assert build_of({**RULES[0], "branch": branch}, "/x").branch == branch
     assert builds_of([], "/x") == ()
 
 

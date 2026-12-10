@@ -182,7 +182,8 @@ carries the new permission.
 
 A build rule makes the controller build the image of every new head of a branch in a fresh CI VM and publish it at
 Docker Hub under the full commit SHA and a channel tag that the DEV or STG host follows (spec 16 §18.8). Production
-is never built this way: a rule on `main` or `master` is refused (`build_branch_production`).
+is never built this way: a rule on `main` or `master` is refused (`build_branch_production`), as is any name that is
+not the plain branch name (`refs/heads/main`, `heads/main`, `HEAD`, any case): write `build=develop>...`, never a ref.
 
 **Legacy path until ADR-538 P4**, like the App key: the registry token lies on the pool device, in the controller's
 own account, under the recorded exception of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6, "Registry token of the CI controller" (rule

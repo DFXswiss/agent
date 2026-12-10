@@ -1986,8 +1986,10 @@ their own, outside this repository.
 
 1. **Build rules** (`repos.py`, operator configuration only): `builds: [{"branch", "image", "tag"}]` of a repository
    entry (`--repository ...,build=develop>example-org/example-api:beta`, repeatable), with `build_size` (default
-   `large`), `build_max_bytes` (default 8 GiB) and `build_timeout_seconds` (default 3600). A rule on `main` or `master`
-   is refused (`build_branch_production`); each branch and each image tag once per repository; an image belongs to
+   `large`), `build_max_bytes` (default 8 GiB) and `build_timeout_seconds` (default 3600). A rule on `main` or `master`,
+   or on a name that is not the plain branch name (first segment `refs`, `heads`, `tags` or `remotes`, or a symbolic
+   ref such as `HEAD`; any case), is refused (`build_branch_production`), and a head is taken only when GitHub's answer
+   names exactly the configured branch; each branch and each image tag once per repository; an image belongs to
    one repository; a tag of 40 hexadecimal digits is refused (those are the commit tags). Every rule's image is at
    Docker Hub (`registry-1.docker.io`), whose entry in `registries` names the token file and the token service's host
    (`auth.docker.io`). No file of the repository decides any of this.

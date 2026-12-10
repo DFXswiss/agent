@@ -547,7 +547,9 @@ class AppGitHub:
         return opened
 
     async def branch_head(self, repository: Repository, branch: str) -> str | None:
-        """The SHA of the head commit of `branch`, None when the branch does not exist (module docstring)."""
+        """The SHA of the head commit of `branch`, None when the branch does not exist (module docstring). GitHub
+        resolves ref forms (`refs/heads/main`) and answers the branch it found as `name`: an answer that names another
+        branch than `branch` is `invalid_response` (ADR-865 section 1)."""
 
         async def read(client: GitHubClient) -> str | None:
             try:
@@ -559,6 +561,8 @@ class AppGitHub:
             commit = answer.data.get("commit") if isinstance(answer.data, dict) else None
             sha = commit.get("sha") if isinstance(commit, dict) else None
             if not isinstance(sha, str) or SHA.fullmatch(sha) is None:
+                raise GitHubError("invalid_response", status=answer.status)
+            if answer.data.get("name") != branch:
                 raise GitHubError("invalid_response", status=answer.status)
             return sha
 

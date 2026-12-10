@@ -48,7 +48,11 @@ ADR-538.
   3).
 - **No rule on production.** A rule whose `branch` is `main` or `master` (compared without regard to case) is refused
   (`build_branch_production`): the image of production is built and deployed by stage R5 (signed pull deployment),
-  never by this feature.
+  never by this feature. A rule names the plain branch name only: Git and GitHub resolve `refs/heads/main` and
+  `heads/main` (and `HEAD`, the default branch) to `main`, so a name whose first segment is `refs`, `heads`, `tags` or
+  `remotes`, or a symbolic ref such as `HEAD` or `FETCH_HEAD` (any case), is refused with the same code. The controller
+  also takes a branch head only when GitHub's answer names exactly the configured branch (`name`), else the poll is
+  `invalid_response` and nothing is built.
 - **The registry.** Every rule's image is at Docker Hub (`registry-1.docker.io`). The configuration names it in
   `registries: {"registry-1.docker.io": {"credential_file": "<base>/registry/registry-1.docker.io.json", "token_host":
   "auth.docker.io"}}` (`agent-ci install` writes this entry once a repository has build rules): the file of section 5

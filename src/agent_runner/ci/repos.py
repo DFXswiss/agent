@@ -50,8 +50,10 @@ only (it names the key file of the GitHub App, never the key itself).
   controller builds every new head of `branch` and publishes it as `<image>:<40-hex head SHA>` and `<image>:<tag>`.
   `branch` as a release rule's (`branch_name`), each once per repository; `image` a Docker Hub repository (`IMAGE`, at
   most 255 characters); `tag` (`TAG`) never 40 hexadecimal digits (the commit tags); one image and tag once per
-  repository, and an image named by the rules of one repository only. A rule on `main` or `master` (any case) is refused
-  with the code `build_branch_production`: production is never built by this feature. `build_size` (default `large`),
+  repository, and an image named by the rules of one repository only. A rule on `main` or `master` (any case), or on a
+  name that is not the plain branch name and may resolve to another branch (first segment `refs`, `heads`, `tags` or
+  `remotes`, as in `refs/heads/main`; a symbolic ref such as `HEAD`; any case), is refused with the code
+  `build_branch_production`: production is never built by this feature. `build_size` (default `large`),
   `build_max_bytes` (the bound of the image archive, default 8 GiB, `BUILD_MAX_BYTES_RANGE`) and
   `build_timeout_seconds` (default 3600, the bounds of a check's `timeout_seconds`) apply to every rule of the entry.
 - `registries` (required when an entry has build rules): `{"<host>": {"credential_file": "<absolute path>",
@@ -94,6 +96,12 @@ COMMIT_TAG = re.compile(r"[0-9A-Fa-f]{40}")
 """A tag of 40 hexadecimal digits: the commit tags the controller writes, never a channel tag."""
 PRODUCTION = frozenset({"main", "master"})
 """The branches of production, never built by a build rule (compared case-insensitively)."""
+REF_FORMS = frozenset({"refs", "heads", "tags", "remotes"})
+"""First segments of a name that Git and GitHub resolve as a ref rather than as the plain branch name (`refs/heads/main`
+and `heads/main` both name `main`): never a build rule's branch (compared case-insensitively)."""
+SYMBOLIC = re.compile(r"(?:[a-z]+_)*head")
+"""Symbolic refs (`HEAD`, `FETCH_HEAD`, `ORIG_HEAD`, ...; `HEAD` names the default branch, which is production):
+never a build rule's branch (compared case-insensitively)."""
 PRODUCTION_CODE = "build_branch_production"
 REGISTRY = "registry-1.docker.io"
 """The registry of every build rule's image: Docker Hub's API host (ADR-865, Docker Hub only)."""
@@ -318,13 +326,15 @@ def _bounded(data: Mapping[str, Any], key: str, default: int, bounds: tuple[int,
 
 
 def build_of(rule: object, pointer: str) -> Build:
-    """One build rule (module docstring, `builds`); a rule on production is refused with `PRODUCTION_CODE`."""
+    """One build rule (module docstring, `builds`); a rule on production, or on a name that is not the plain branch name
+    (`REF_FORMS`, `SYMBOLIC`), is refused with `PRODUCTION_CODE`."""
     if not isinstance(rule, dict) or set(rule) != {"branch", "image", "tag"}:
         raise ConfigError(pointer)
     branch, image, tag = branch_name(rule["branch"]), rule["image"], rule["tag"]
     if branch is None:
         raise ConfigError(f"{pointer}/branch")
-    if branch.lower() in PRODUCTION:
+    folded = branch.casefold()
+    if folded in PRODUCTION or folded.split("/")[0] in REF_FORMS or SYMBOLIC.fullmatch(folded) is not None:
         raise ConfigError(f"{pointer}/branch", PRODUCTION_CODE)
     if not isinstance(image, str) or len(image) > IMAGE_MAX or IMAGE.fullmatch(image) is None:
         raise ConfigError(f"{pointer}/image")

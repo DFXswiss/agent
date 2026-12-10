@@ -522,13 +522,23 @@ def test_the_head_of_a_branch_of_a_build_rule() -> None:
     assert asyncio.run(app.branch_head(repository, "release/2026.12")) == "d" * 40
     assert asyncio.run(app.branch_head(repository, "gone")) is None
     assert ("GET", f"/repos/{REPO}/branches/develop") in double.journal
+    # GitHub resolves a ref form to the branch and answers its name: the head of another branch than the one asked for
+    double.branches[(REPO, "main")] = ["e" * 40]
+    double.tokens["t11"] = 11
+    for form in ("refs/heads/main", "heads/main"):
+        answer = double.handle("GET", f"/repos/{REPO}/branches/{form}", {"authorization": "Bearer t11"})
+        assert json.loads(answer[2])["name"] == "main"
+        with pytest.raises(GitHubUnavailable, match="invalid_response"):
+            asyncio.run(app.branch_head(repository, form))
     double.faults["branch"] = [
         (200, {"commit": {"sha": "short"}}),
         (200, {"commit": "x"}),
         (200, "[1]"),
+        (200, {"name": "main", "commit": {"sha": SHA}}),
+        (200, {"commit": {"sha": SHA}}),
         (500, {"message": "down"}),
     ]
-    for kind in ("invalid_response", "invalid_response", "invalid_response", "server_error"):
+    for kind in ("invalid_response",) * 5 + ("server_error",):
         with pytest.raises(GitHubUnavailable, match=kind):
             asyncio.run(app.branch_head(repository, "develop"))
     with pytest.raises(GitHubUnavailable, match="forbidden"):
