@@ -79,8 +79,10 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
 Every `TICK_S` seconds (`advance`), the controller first names its app to the runner (`announce`, op `app`: the slug
 read once with `GET /app`), so the merge gate counts only the statuses of `<slug>[bot]`; then, for every check:
 
-- **held** (ADR-655, since ADR-889 for heavy checks only; a light check is never held for Review 1): a heavy check of
-  a head starts only once the defect-free Review 1 comment of that head exists: the
+- **held** (ADR-655; ADR-902, "No CI before Review 1": light and heavy checks alike, so on a pull request nothing
+  starts before it, also not under the label `ci`; this replaces the light-check parts of step 2 above, which now only
+  decide which checks are queued): a check of a head starts only once the defect-free Review 1 comment of that head
+  exists: the
   runner's record of a `github.comment` of this device (`review`, asked once per tick while a check of the head is
   queued and the answer was no), else - a comment posted on another device - the pull request's comments at GitHub
   that the A38 guard's own check counts as the first run on that head (`AppGitHub.first_review`, at most once per
@@ -402,8 +404,9 @@ class Head:
         return self.priority, self.accepted_at
 
     def held(self, run: Run) -> bool:
-        """A queued heavy check waits for the head's Review 1 comment (ADR-655, ADR-889)."""
-        return run.state == "queued" and run.check.heavy and not self.reviewed
+        """A queued check waits for the head's Review 1 comment (ADR-655, ADR-902: no CI before Review 1, light checks
+        included; a release rule's head counts as reviewed from its acceptance)."""
+        return run.state == "queued" and not self.reviewed
 
     def paused(self, run: Run) -> bool:
         """A queued light check of a pull request that is a draft without the label `ci` again (ADR-889 rule 1); one a

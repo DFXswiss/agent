@@ -1,44 +1,56 @@
 # The required check of every pull request (.github/pr-guard.json, ADR-863): the pull-request lifecycle marks a pull
-# request ready only when each of its required workflows has a green run for the head, and a workflow with a `paths`
-# filter has no run for a pull request outside its paths - so the required workflow is this one, which runs for every
-# pull request into every branch in seconds. It checks out the head without credentials and checks that the
-# repository's JSON configuration files parse; the light check of the change itself is platform-static.yml (its
-# paths), which the lifecycle waits for as well when it runs. The heavy suites (test.yml, platform-runner.yml,
-# platform-web.yml, platform-web-e2e.yml) run only on an explicit manual start.
+# request ready only when each of its required workflows has a green run for the head. It checks out the head without
+# credentials and checks that the repository's JSON configuration files parse, in seconds; the light check of the
+# change itself is platform-static.yml (its paths), which the lifecycle waits for as well when it runs. The heavy suites
+# (test.yml, platform-runner.yml, platform-web.yml, platform-web-e2e.yml) run only on an explicit manual start.
 #
-# CI start rule (CONTRIBUTING.md, ADR-889): a light check, so on a pull request it runs only while the pull request is
-# not a draft or carries the label `ci`. A draft gets its green run once its author sets the label `ci` (after the
-# defect-free Review 1 comment); the guard then marks it ready, and it stays ready. Leaving draft (`ready_for_review`)
-# starts nothing: the shared CI start rule (ADR-889). Where a guard marks Ready with a GitHub App token, a run started
-# by its Ready would return Triage and fork pull requests to draft without end; this repository's guard uses
-# GITHUB_TOKEN, which starts no run. A pull request marked ready without `ci` keeps its skipped draft run; the guard's
-# write hold may keep it ready, and back in draft only `ci` helps (a push there gives another skipped run), so it is
-# not merged before a real run. Every push to develop, staging and main runs it too. A release pull request (a draft of the
-# release workflow) gets a skipped pull_request run, newer than that push run, which is no evidence: a person sets `ci`,
-# which starts the real run that decides the merge. Every `labeled` event runs it again on a pull request that is not a
-# draft or carries `ci`, so a skipped run never becomes the newest suite of a pull request that carries `ci` (GitHub
-# counts only the newest suite, and a skipped job reports success).
+# No CI before Review 1 (ADR-902, CONTRIBUTING.md): an ordinary pull request never starts it by an event of its own.
+# The gate ci-after-review-1.yml dispatches it for every pull request once a Review 1 comment names its current head (a
+# draft also needs the label `ci`); the job runs only while that head is still the branch's tip, and its check run
+# lands on exactly that commit, where the lifecycle and branch protection find it. Every push to develop, staging and
+# main runs it, and so does the release pull request develop -> staging or staging -> main from this repository's own
+# branch (no review comments by the repository's rule). A newer commit on a branch cancels a dispatched run at once
+# (ci-cancel-platform-pr-check.yml, the same group). No label starts it.
 name: platform-pr-check
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number (empty for a branch)
+        required: false
+        type: string
+      head:
+        description: The head SHA to check; the job runs only while it is the tip of the chosen branch
+        required: true
+        type: string
   push:
     branches: [develop, staging, main]
-  workflow_dispatch:
+  pull_request:
+    # only the release pull requests: the job's condition checks their branches and repository
+    branches: [staging, main]
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
 
 concurrency:
-  # One group per pull request (or pushed ref): a newer commit cancels the run of the older one at once.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # One group per branch (a dispatched run and the canceller of a push share it) or release pull request: a newer
+  # commit cancels the run of the older one at once.
+  group: platform-pr-check-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   check:
-    # CI start rule (CONTRIBUTING.md): on a pull request only when it is not a draft or carries the label `ci`.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')
+    # No CI before Review 1 (ADR-902): a push to develop, staging or main; the release pull request; or the dispatch of
+    # the gate (or a person) whose head is still the branch's tip.
+    if: >-
+      (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' ||
+      github.ref == 'refs/heads/main')) ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+      ((github.head_ref == 'develop' && github.base_ref == 'staging') ||
+      (github.head_ref == 'staging' && github.base_ref == 'main'))) ||
+      (github.event_name == 'workflow_dispatch' && inputs.head == github.sha)
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

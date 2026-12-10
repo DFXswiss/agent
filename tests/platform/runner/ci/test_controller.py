@@ -283,7 +283,7 @@ def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp
     assert _statuses(github, "agent/lint")[-1] == ("failure", "failed in 2m05s: 1 passed, 2 failed")
     assert not archive.exists()  # every check ended
     assert _statuses(github, "agent/ci") == [  # the aggregate of the transition default `both`
-        ("pending", "0 of 2 running, 2 queued"),  # light checks wait for no Review 1 comment (ADR-889)
+        ("pending", HELD),  # no check starts before the head's Review 1 comment, light ones included (ADR-902)
         ("pending", "2 of 2 running"),
         ("failure", "1 of 2 not passed: lint (failed)"),
     ]
@@ -1946,8 +1946,8 @@ def test_a_runner_that_is_away_is_asked_again_and_a_refused_report_is_not_repeat
 
 def test_a_running_check_is_reported_again_once_its_vm_is_ready(tmp_path: Path) -> None:
     control, link, _github, _clock, _logs = _controller(tmp_path)
-    _tick(control)  # started: running as far as the controller knows
-    assert [state for _check, state, *_ in _reports(link)] == ["queued", "queued", "running", "running"]
+    _tick(control)  # held for Review 1 at the poll (ADR-902), then started: running as far as the controller knows
+    assert [state for _check, state, *_ in _reports(link)] == ["held", "held", "running", "running"]
     _tick(control, poll=False)  # the runner answers `running`: the VM is ready, the page gets the start
     assert [state for _check, state, *_ in _reports(link)][4:] == ["running", "running"]
     _tick(control, poll=False)

@@ -2,7 +2,10 @@
 
 Status: Accepted (2026-12-10); supersedes [ADR-823](823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md);
 amends [ADR-854](854-only-lean-checks-run-automatically.md), [ADR-863](863-heavy-suites-only-by-manual-start.md),
-[ADR-655](655-full-suite-after-review-1.md) and [ADR-817](817-ci-never-queues-for-hours.md)
+[ADR-655](655-full-suite-after-review-1.md) and [ADR-817](817-ci-never-queues-for-hours.md); its start parts (rules 1 to
+3, the label and draft conditions of the light checks, the exemption of the control workflows) are superseded by
+[ADR-902](902-no-ci-before-review-1.md) (2026-12-10): no run that takes a runner and no platform check starts on a pull
+request before a Review 1 comment names its current head; the label `ci` no longer starts anything by itself
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

@@ -223,8 +223,9 @@ def test_a_heavy_check_ordered_by_hand_still_waits_for_review_1(tmp_path: Path) 
     orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
     _tick(control)
     _tick(control)
-    assert _started(link) == [(7, SHA, "lint")]  # the light check is never held for Review 1
+    assert _started(link) == []  # ADR-902: the light check waits for Review 1 as well
     assert ("pending", "waiting for the defect-free Review 1 comment of this head") in _statuses(github, "agent/suite")
+    assert ("pending", HELD) in _statuses(github, "agent/lint")
     link.first = {SHA: True}
     _tick(control)
     assert _started(link) == [(7, SHA, "lint"), (7, SHA, "suite")]

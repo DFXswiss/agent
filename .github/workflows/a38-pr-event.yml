@@ -1,13 +1,20 @@
-# Pull-request event signal for the A38 guard (docs/a38-guard.md, "Installation without pull_request_target").
-# GitHub restricts pull_request_target on public repositories, so the guard no longer runs on it. This workflow runs on
-# pull_request with no permissions at all, checks out nothing and runs no code of the pull request: it only exists so
-# that its completion starts the guard workflow through workflow_run, where the guard runs from the default branch with
-# its write token and reads every fact from the API. A pull request from a fork waits here for the repository's
-# approval; the guard's schedule and every comment on the pull request reach it in the meantime.
+# Pull-request event signal for the A38 guard (docs/a38-guard.md, "Installation without pull_request_target"), only for
+# the release pull requests. GitHub restricts pull_request_target on public repositories, so the guard no longer runs
+# on it. This workflow runs on pull_request with no permissions at all, checks out nothing and runs no code of the pull
+# request: it only exists so that its completion starts the guard workflow through workflow_run, where the guard runs
+# from the default branch with its write token and reads every fact from the API.
+#
+# No CI before Review 1 (ADR-902): an ordinary pull request starts no run before a Review 1 comment names its head, not
+# even this signal (it ran twice per commit on #900 before). Its trigger names only the release bases, and its job runs
+# only for the release pull request develop -> staging or staging -> main from this repository's own branch; every
+# other pull request into staging or main gets a skipped job, which takes no runner. The guard learns of an ordinary
+# pull request from the review comments (issue_comment), from the completion of its light runs after Review 1
+# (workflow_run) and from its schedule.
 name: a38 pr event
 
 on:
   pull_request:
+    branches: [staging, main]
     types: [opened, reopened, synchronize, edited, ready_for_review]
 
 permissions: {}
@@ -19,6 +26,10 @@ concurrency:
 
 jobs:
   event:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      ((github.head_ref == 'develop' && github.base_ref == 'staging') ||
+      (github.head_ref == 'staging' && github.base_ref == 'main'))
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:

@@ -1,20 +1,29 @@
-"""The CI start rule (CONTRIBUTING.md "CI start rule", ADR-889) in this repository's GitHub workflows and
-`.agent/ci.json`.
+"""No CI before Review 1 (ADR-902, the owner rule of 2026-12-10, CONTRIBUTING.md "CI start rule") in this
+repository's GitHub workflows and `.agent/ci.json`.
 
-A draft without the label `ci` starts no CI job - only the pure control workflows of `CONTROL` (the A38 signal, the
-guard, the release steps) run there too, by the owner's exemption, and they build and test nothing; the label `ci` or a
-pull request that is not a draft starts only the light checks; leaving draft starts nothing; a heavy suite starts only
-by hand (`workflow_dispatch`, or `workflow_call` from a manual run); a newer commit cancels the run of the older one.
+On a pull request no run that takes a runner starts before a Review 1 comment names its current head: no light check,
+no control or signal workflow. The only way the light checks of an ordinary pull request start is the gate
+`ci-after-review-1.yml` (`issue_comment`, its job only for a trusted author's first-review comment), which checks the
+comment against the current head through the API and dispatches every light workflow with that head; a light job runs
+only for that head (`inputs.head == github.sha`), for a push to develop, staging or main, or for the release pull
+request develop -> staging or staging -> main from this repository's own branch (no review comments by the repository's
+rule). A newer commit cancels everything of the older one at once without a runner (`ci-cancel-*.yml`: a push enters the
+group of each light workflow and heavy suite of the branch, its job skipped by `if: false`). A heavy suite starts only
+by hand; the deploy workflows keep their serialization.
+
 The allowlists below are explicit: a new workflow or job has to be named in one of them before it may start on an
-automatic trigger, and what a light, control or deploy job may run is pinned (a control workflow's triggers and jobs
-exactly, `CONTROL_PINS`).
+automatic trigger, and what a light, control, gate or deploy job may run is pinned (a control workflow's triggers and
+jobs exactly, `CONTROL_PINS`; the gate's, the guard's and the light jobs' conditions exactly).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -29,19 +38,25 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 LIGHT_JOBS = frozenset({("platform-static.yml", "static"), ("platform-pr-check.yml", "check")})
 """Light jobs: format, lint, types, build, unit tests without services; under about five minutes on the runner."""
 LIGHT_FILES = frozenset(name for name, _job in LIGHT_JOBS)
+HEAVY_SUITES = frozenset({"test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml"})
+"""The heavy suites a person starts by hand on a branch; a newer commit of that branch cancels them as well."""
+GATE_FILE = "ci-after-review-1.yml"
+GATE_JOB = "dispatch"
+CANCEL_PREFIX = "ci-cancel-"
+"""`ci-cancel-<file>` cancels the runs of `<file>` on a branch when a newer commit is pushed (no runner)."""
+CANCEL_TARGETS = LIGHT_FILES | HEAVY_SUITES
 CONTROL = frozenset({"a38-guard.yml", "a38-pr-event.yml", "platform-release-source.yml", "auto-release-pr.yaml"})
-"""Control workflows (ADR-889, "Control workflows are exempt from rule 1"): no build and no test; they run also on a
-draft without `ci`, so their triggers and jobs are pinned exactly (`CONTROL_PINS`)."""
+"""Control workflows: no build and no test; their triggers and jobs are pinned exactly (`CONTROL_PINS`)."""
 CONTROL_PINS = {
-    "a38-guard.yml": "0e70049fd26731c49afb4933be4efad2db2bd80d660cf80ae42912a019f52896",
-    "a38-pr-event.yml": "5015cb550abaa4f384179188f17fd26224ce9ad285fb783117e4c4d5a4016413",
+    "a38-guard.yml": "15ed99e3f498d9d23fac61119fe6bba961e771e96f15031e2e4d165ef49b081a",
+    "a38-pr-event.yml": "6d64170716f23054f4d73eef26034737eab01b4ab5875ff3a70eab00a0f9d417",
     "auto-release-pr.yaml": "13bc03d7de1ec3e827c324588ae5da6dd31eede6a76f787bd19ac3efbb95d72b",
     "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
 }
-"""SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger (the guard's included), a new
-step, command, action, runner or job fails until the owner's exemption covers it and the pin is updated here."""
+"""SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
+runner or job fails until the owner's rule covers it and the pin is updated here."""
 RUNNERS = frozenset({"ubuntu-latest"})
-"""The only runner of an automatically started light or control job: a standard GitHub runner, no larger size."""
+"""The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
 CONTROL_USES = {
     "a38-guard.yml": ("DFXswiss/agent/.github/actions/a38-guard@",),
     "auto-release-pr.yaml": ("actions/checkout@",),
@@ -51,48 +66,96 @@ CONTROL_USES = {
 """The only actions a control job may use (pinned per file; any other `uses` fails)."""
 DEPLOY = frozenset({"agent-core-dev.yaml", "agent-core-prd.yaml"})
 """Deploy workflows: unchanged, with their own serialization (today: no concurrency group)."""
+GUARD_CONDITION = (
+    "${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == "
+    "'issue_comment' && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && "
+    'contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR"]\'), github.event.comment.author_association)) || '
+    "(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled' && "
+    "github.event.workflow_run.conclusion != 'skipped' && (github.event.workflow_run.event == 'pull_request' || "
+    "github.event.workflow_run.event == 'workflow_dispatch')) }}"
+)
+"""The exact condition of the guard's job: a trusted author's A38 review comment, a completed run of a release pull
+request (`pull_request`, only release pull requests have such runs) or of a light run dispatched after Review 1
+(`workflow_dispatch`), the schedule and a manual run. Never a cancelled or skipped run, never a push run."""
+GUARD_FOLLOWS = ["a38 pr event", "platform-pr-check", "platform-static"]
+"""The workflows whose completion starts the guard (`workflow_run`): the release signal and the light workflows."""
 SERIALIZED_GROUPS: dict[str, str | None] = {
     "a38-guard.yml": (
-        "${{ ((github.event_name == 'issue_comment' && github.event.comment.user.type == 'Bot' && "
-        "contains(github.event.comment.body, '<!-- PR-GUARD:')) || (github.event_name == 'workflow_run' && "
-        "(github.event.workflow_run.conclusion == 'cancelled' || github.event.workflow_run.conclusion == 'skipped' || "
-        "(github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == "
-        "github.event.repository.default_branch && !github.event.workflow_run.pull_requests[0])))) && "
-        "format('a38-pr-guard-idle-{0}', github.run_id) || (github.event_name == 'schedule' || "
-        "(github.event_name == 'workflow_dispatch' && inputs.all_open)) && format('a38-pr-guard-sweep-{0}', "
-        "github.repository) || format('a38-pr-guard-pr-{0}-{1}', github.repository, github.event.issue.number || "
-        "github.event.workflow_run.pull_requests[0].number || github.event.inputs.pr || "
-        "(github.event.workflow_run.head_repository.full_name && format('{0}:{1}', "
+        "${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && "
+        "format('a38-pr-guard-sweep-{0}', github.repository) || (github.event_name == 'workflow_dispatch' || "
+        "(github.event_name == 'issue_comment' && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && "
+        'contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR"]\'), github.event.comment.author_association)) || '
+        "(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled' && "
+        "github.event.workflow_run.conclusion != 'skipped' && (github.event.workflow_run.event == 'pull_request' || "
+        "github.event.workflow_run.event == 'workflow_dispatch'))) && format('a38-pr-guard-pr-{0}-{1}', "
+        "github.repository, github.event.issue.number || github.event.workflow_run.pull_requests[0].number || "
+        "github.event.inputs.pr || (github.event.workflow_run.head_repository.full_name && format('{0}:{1}', "
         "github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch)) || "
-        "github.run_id) }}"
+        "github.run_id) || format('a38-pr-guard-idle-{0}', github.run_id) }}"
     ),
     "auto-release-pr.yaml": "auto-release-pr",
     "agent-core-dev.yaml": None,
     "agent-core-prd.yaml": None,
+    # the gate is never cancelled: a skipped run of an ordinary comment must not replace a waiting gate run
+    GATE_FILE: None,
 }
-"""Workflows serialized on purpose and today's group (None: no concurrency at all): a guard run, a release step and a
-deploy must finish, so none of them may get `cancel-in-progress: true` or another group."""
+"""Workflows serialized on purpose and today's group (None: no concurrency at all): a guard run, a release step, a
+deploy and the gate must finish, so none of them may get `cancel-in-progress: true` or another group."""
 MANUAL = frozenset({"workflow_dispatch", "workflow_call"})
-LIGHT_TRIGGERS = frozenset({"pull_request", "push", "workflow_dispatch", "workflow_call"})
+LIGHT_TRIGGERS = frozenset({"pull_request", "push", "workflow_dispatch"})
 BRANCHES = frozenset({"develop", "staging", "main"})
-TYPES = ["opened", "synchronize", "reopened", "labeled"]
-"""The exact `pull_request` types of every non-control workflow. No `ready_for_review` - the shared CI start rule
-(ADR-889): leaving draft starts no CI, the light run of a draft comes from the label `ci`. Where a guard marks Ready
-with a GitHub App token, a run started by its Ready would return Triage and fork pull requests to draft without end;
-this repository's guard uses `GITHUB_TOKEN`, whose events start no run. The control signal `a38-pr-event.yml` keeps
-the type."""
-GATE = (
-    "github.event_name != 'pull_request' || !github.event.pull_request.draft || "
-    "contains(github.event.pull_request.labels.*.name, 'ci')"
+RELEASE_BASES = frozenset({"staging", "main"})
+"""The bases of the release pull requests: the only `pull_request` branch filter a workflow may have."""
+RELEASE_TYPES = ["opened", "synchronize", "reopened"]
+"""The exact `pull_request` types of a light workflow (the release pull requests only). No `labeled`: the label `ci`
+does not lift the gate; no `ready_for_review`: leaving draft starts nothing."""
+LIGHT_GATE = (
+    "(github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || "
+    "github.ref == 'refs/heads/main')) || "
+    "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && "
+    "((github.head_ref == 'develop' && github.base_ref == 'staging') || "
+    "(github.head_ref == 'staging' && github.base_ref == 'main'))) || "
+    "(github.event_name == 'workflow_dispatch' && inputs.head == github.sha)"
 )
-"""The exact job condition of a light job of a pull-request workflow (whitespace-normalised). It has no clause on the
-event's label: every `labeled` event of a non-draft pull request (or of a draft with `ci`) runs the light checks again,
-so a skipped run never becomes the newest suite of a mergeable head - GitHub counts only the newest suite of a workflow
-for required checks, and a job skipped by `if:` reports success."""
+"""The exact job condition of a light job (whitespace-normalised): a push to develop, staging or main; the release
+pull request from this repository's own branch; a dispatch whose head is still the branch's tip."""
+RELEASE_GATE = (
+    "github.event.pull_request.head.repo.full_name == github.repository && "
+    "((github.head_ref == 'develop' && github.base_ref == 'staging') || "
+    "(github.head_ref == 'staging' && github.base_ref == 'main'))"
+)
+"""The exact job condition of the release signal `a38-pr-event.yml`."""
+RELEASE_GATED = {("a38-pr-event.yml", "event"): RELEASE_GATE} | dict.fromkeys(LIGHT_JOBS, LIGHT_GATE)
+"""Every job that may take a runner on `pull_request`, with its exact condition."""
+REFUSAL = frozenset({("platform-release-source.yml", "source")})
+"""Stated deviation: the refusal of a pull request into staging or main that is no release pull request runs on every
+pull request into those bases (never on one into develop). A skipped required job reports success, so gating it would
+open a path into the STG and production environments (ADR-902, "Deviations")."""
+GATE_CONDITION = (
+    "github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && "
+    "github.event.issue.pull_request && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && "
+    "(contains(github.event.comment.body, 'First review with Review session') || "
+    "contains(github.event.comment.body, 'Erster Review mit Review session')) && "
+    'contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR"]\'), github.event.comment.author_association))'
+)
+"""The exact condition of the gate's job: every other comment gives a skipped job, which takes no runner."""
+GATE_PERMISSIONS = {"actions": "write", "contents": "read", "issues": "read", "pull-requests": "read"}
+PR_EVENTS = frozenset(
+    {
+        "pull_request",
+        "pull_request_target",
+        "pull_request_review",
+        "pull_request_review_comment",
+        "issue_comment",
+        "workflow_run",
+    }
+)
+"""The events of a pull request (a comment, a review, a run of a pull request) on which a run may start."""
+FORBIDDEN_EVENTS = frozenset({"pull_request_target", "pull_request_review", "pull_request_review_comment"})
 GROUP = "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
-"""The exact concurrency group of every non-serialized workflow with a pull request trigger."""
+"""The exact concurrency group of the release signal and the release refusal (pull request triggers only)."""
 REF_GROUP = "${{ github.workflow }}-${{ github.ref }}"
-"""The exact concurrency group of every non-serialized workflow without one (push-only, or a manual heavy suite)."""
+"""The exact concurrency group of every other workflow that is not serialized (a heavy suite: by branch)."""
 DOCKER = re.compile(r"\bdocker(?:-compose|\s+(?:build|compose|buildx|run))\b")
 DOCKER_USES = re.compile(r"^docker(?:/|://)")
 """A Docker action or a container image as a step (`docker/build-push-action`, `docker://postgres:16`)."""
@@ -131,26 +194,69 @@ def triggers(data: dict[Any, Any]) -> dict[str, Any]:
     return dict(on)
 
 
+def required_names() -> frozenset[str]:
+    """The check names branch protection or the lifecycle may require: the light jobs, the release refusal and the
+    `required_checks` of `.github/pr-guard.json`. No skipped or cancelling job may carry one of them."""
+    config = json.loads((ROOT / ".github" / "pr-guard.json").read_text(encoding="utf-8"))
+    names = {job for _file, job in LIGHT_JOBS} | {"release source branch"}
+    for listed in config["lifecycle"]["required_checks"].values():
+        names |= set(listed)
+    return frozenset(names)
+
+
+def _job_name(job_name: str, job: dict[str, Any]) -> str:
+    return str(job.get("name") or job_name)
+
+
+def _group(data: dict[Any, Any]) -> str | None:
+    concurrency = data.get("concurrency")
+    return normal(str(concurrency.get("group"))) if isinstance(concurrency, dict) else None
+
+
+def _resolved_group(data: dict[Any, Any]) -> str | None:
+    """The group as GitHub evaluates it on a branch: `${{ github.workflow }}` is the workflow's name."""
+    group = _group(data)
+    return None if group is None else group.replace("${{ github.workflow }}", str(data.get("name")))
+
+
+def light_group(data: dict[Any, Any]) -> str:
+    """The exact group of a light workflow: its name and the ref, so the canceller of a push to the same branch joins
+    it (a workflow's own `github.workflow` is not the canceller's)."""
+    return f"{data.get('name')}-${{{{ github.ref }}}}"
+
+
 def _light_trigger_breaches(name: str, on: dict[str, Any]) -> list[str]:
-    """D and H: a light workflow has exactly the shared triggers."""
+    """A light workflow has exactly the shared triggers: a dispatch with the inputs `pr` and `head`, a push to exactly
+    develop, staging and main, and `pull_request` only into the release bases with the release types."""
     found = [f"{name}: trigger {event} not allowed in a light workflow" for event in sorted(set(on) - LIGHT_TRIGGERS)]
+    dispatch = on.get("workflow_dispatch")
+    inputs = dispatch.get("inputs") if isinstance(dispatch, dict) else None
+    inputs = inputs if isinstance(inputs, dict) else {}
     if "workflow_dispatch" not in on:
         found.append(f"{name}: light workflow without workflow_dispatch")
+    elif not isinstance(inputs.get("head"), dict) or inputs["head"].get("required") is not True or "pr" not in inputs:
+        found.append(f"{name}: light workflow_dispatch without the input head (required) and pr")
     push = on.get("push") if "push" in on else None
     branches = (push or {}).get("branches") if isinstance(push, dict) else None
     if "push" not in on:
         found.append(f"{name}: light workflow without push")
     elif not isinstance(branches, list) or set(branches) != BRANCHES:
         found.append(f"{name}: push of a light workflow must name exactly the branches {sorted(BRANCHES)}")
+    if "pull_request" in on:
+        types = (on.get("pull_request") or {}).get("types")
+        if not (isinstance(types, list) and len(types) == len(RELEASE_TYPES) and set(types) == set(RELEASE_TYPES)):
+            found.append(f"{name}: pull_request types {types} are not {RELEASE_TYPES}")
     return found
 
 
 def _concurrency_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) -> list[str]:
-    """E and K: the group and the cancel of every workflow."""
+    """K and E: the group and the cancel of every workflow."""
     concurrency = data.get("concurrency")
-    group = normal(str(concurrency.get("group"))) if isinstance(concurrency, dict) else None
+    group = _group(data)
     cancel = concurrency.get("cancel-in-progress") if isinstance(concurrency, dict) else None
     found: list[str] = []
+    if name.startswith(CANCEL_PREFIX):
+        return found  # `_canceller_breaches`
     if name in SERIALIZED_GROUPS:
         pinned = SERIALIZED_GROUPS[name]
         if pinned is None and concurrency is not None:
@@ -161,8 +267,13 @@ def _concurrency_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) -
             found.append(f"{name}: serialized workflow must keep cancel-in-progress: false")
     elif not ("workflow_call" in on and not set(on) - MANUAL):  # only a workflow run by hand or called by one runs
         # in its caller's group; one with an automatic trigger next to `workflow_call` needs its own
-        want = GROUP if ("pull_request" in on or "pull_request_target" in on) else REF_GROUP
-        if group != want:
+        if name in LIGHT_FILES:
+            want = light_group(data)
+        elif "pull_request" in on or "pull_request_target" in on:
+            want = GROUP
+        else:
+            want = REF_GROUP
+        if group != normal(want):
             found.append(f"{name}: concurrency group is not {want}")
         elif cancel is not True:
             found.append(f"{name}: concurrency without cancel-in-progress: true")
@@ -186,30 +297,159 @@ def pin(data: dict[Any, Any]) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def _workflow_breaches(name: str, data: dict[Any, Any]) -> list[str]:
-    """The rules c, D, E, H, K and e on the workflow level."""
+def _pull_request_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) -> list[str]:
+    """R, the owner rule itself: no job takes a runner on an event of an ordinary pull request (a `pull_request*`
+    event, a review, a comment, a completed run of a pull request) unless it is the gate's exactly, and a push of a
+    feature branch takes no runner. A `pull_request` trigger names only the release bases, and its jobs carry the
+    exact release condition (`RELEASE_GATED`) or are the stated refusal (`REFUSAL`)."""
+    found = [
+        f"{name}: {event} starts a run on an ordinary pull request (ADR-902)"
+        for event in sorted(set(on) & FORBIDDEN_EVENTS)
+    ]
+    jobs = data.get("jobs") or {}
+    if "pull_request" in on:
+        found += _release_breaches(name, jobs, on.get("pull_request"))
+    found += _comment_and_run_breaches(name, jobs, on)
+    if "push" in on:
+        push = on.get("push")
+        branches = push.get("branches") if isinstance(push, dict) else None
+        if not (isinstance(branches, list) and set(branches) <= BRANCHES and "branches-ignore" not in (push or {})):
+            for job_name, job in jobs.items():
+                if job.get("if") is not False:
+                    found.append(f"{name}/{job_name}: a push of a feature branch takes a runner")
+    return found
+
+
+def _release_breaches(name: str, jobs: dict[str, Any], filters: Any) -> list[str]:
+    """`pull_request` only into the release bases, each job with its exact release condition or the stated refusal."""
+    found: list[str] = []
+    filters = filters if isinstance(filters, dict) else {}
+    branches = filters.get("branches")
+    if not isinstance(branches, list) or not set(branches) <= RELEASE_BASES or "branches-ignore" in filters:
+        found.append(f"{name}: pull_request reaches an ordinary pull request (branches {branches})")
+    for job_name, job in jobs.items():
+        want = RELEASE_GATED.get((name, job_name))
+        if (name, job_name) in REFUSAL:
+            continue
+        if want is None or normal(str(job.get("if") or "")) != normal(want):
+            found.append(f"{name}/{job_name}: takes a runner on pull_request of an ordinary pull request")
+    return found
+
+
+def _comment_and_run_breaches(name: str, jobs: dict[str, Any], on: dict[str, Any]) -> list[str]:
+    """`issue_comment` only for the gate's and the guard's exact condition, `workflow_run` only for the guard's."""
+    found: list[str] = []
+    if "issue_comment" in on:
+        allowed = {(GATE_FILE, GATE_JOB): GATE_CONDITION, ("a38-guard.yml", "guard"): GUARD_CONDITION}
+        for job_name, job in jobs.items():
+            want = allowed.get((name, job_name))
+            if want is None or normal(str(job.get("if") or "")) != normal(want):
+                found.append(f"{name}/{job_name}: takes a runner on issue_comment of an ordinary pull request")
+    if "workflow_run" in on:
+        follows = (on.get("workflow_run") or {}).get("workflows")
+        if name != "a38-guard.yml" or follows != GUARD_FOLLOWS:
+            found.append(f"{name}: workflow_run follows {follows}, not the guard's {GUARD_FOLLOWS}")
+        for job_name, job in jobs.items():
+            if name != "a38-guard.yml" or normal(str(job.get("if") or "")) != normal(GUARD_CONDITION):
+                found.append(f"{name}/{job_name}: takes a runner on workflow_run of an ordinary pull request")
+    return found
+
+
+def _gate_breaches(data: dict[Any, Any]) -> list[str]:
+    """The gate: a new comment or a person's dispatch; one job with the exact condition and permissions; no checkout,
+    no action, no code of the pull request; it dispatches every light workflow with the verified head."""
+    name = GATE_FILE
     found: list[str] = []
     on = triggers(data)
-    # e) schedule, workflow_run and pull_request_target only in control workflows
-    for event in ("schedule", "workflow_run", "pull_request_target"):
+    if set(on) != {"issue_comment", "workflow_dispatch"}:
+        found.append(f"{name}: gate triggers {sorted(on)} are not issue_comment and workflow_dispatch")
+    if (on.get("issue_comment") or {}).get("types") != ["created"]:
+        found.append(f"{name}: gate must run on created comments only")
+    if data.get("permissions") != GATE_PERMISSIONS:
+        found.append(f"{name}: gate permissions are not {GATE_PERMISSIONS}")
+    jobs = data.get("jobs") or {}
+    if set(jobs) != {GATE_JOB}:
+        found.append(f"{name}: gate jobs {sorted(jobs)} are not [{GATE_JOB!r}]")
+    job = jobs.get(GATE_JOB) or {}
+    if normal(str(job.get("if") or "")) != normal(GATE_CONDITION):
+        found.append(f"{name}: the gate condition changed")
+    steps = job.get("steps") or []
+    if any("uses" in step for step in steps) or "services" in job or "container" in job or "uses" in job:
+        found.append(f"{name}: the gate checks out or uses something")
+    script = "\n".join(str(step.get("run") or "") for step in steps)
+    if '"-f", f"head={head}"' not in script or "if head not in [review1_head(" not in script:
+        found.append(f"{name}: the dispatch head check changed")
+    for light in sorted(LIGHT_FILES):
+        if f'"{light}"' not in script:
+            found.append(f"{name}: does not dispatch {light}")
+    return found
+
+
+def _canceller_breaches(name: str, data: dict[Any, Any], workflows: dict[str, dict[Any, Any]]) -> list[str]:
+    """X: a canceller runs on a push of a feature branch, joins exactly its target's group on that branch, cancels, and
+    its job never runs and never carries a required check name."""
+    found: list[str] = []
+    target = name[len(CANCEL_PREFIX) :]
+    if target not in CANCEL_TARGETS:
+        found.append(f"{name}: cancels {target}, which is no light workflow or heavy suite")
+    on = triggers(data)
+    push = on.get("push")
+    ignored = push.get("branches-ignore") if isinstance(push, dict) else None
+    if (
+        set(on) != {"push"}
+        or not isinstance(push, dict)
+        or not isinstance(ignored, list)
+        or set(push) != {"branches-ignore"}
+        or set(ignored) != BRANCHES
+    ):
+        found.append(f"{name}: canceller trigger is not a push of every branch but {sorted(BRANCHES)}")
+    if data.get("permissions") != {}:
+        found.append(f"{name}: canceller with permissions")
+    concurrency = data.get("concurrency") or {}
+    target_data = workflows.get(target)
+    if target_data is not None and _group(data) != _resolved_group(target_data):
+        found.append(f"{name}: canceller group {_group(data)} is not {_resolved_group(target_data)}")
+    if not isinstance(concurrency, dict) or concurrency.get("cancel-in-progress") is not True:
+        found.append(f"{name}: canceller without cancel-in-progress: true")
+    for job_name, job in (data.get("jobs") or {}).items():
+        if job.get("if") is not False:
+            found.append(f"{name}/{job_name}: canceller job runs")
+    return found
+
+
+def _required_name_breaches(name: str, data: dict[Any, Any]) -> list[str]:
+    """No canceller or gate job carries a required check name (a skipped job reports success)."""
+    if not (name.startswith(CANCEL_PREFIX) or name == GATE_FILE):
+        return []
+    required = required_names()
+    return [
+        f"{name}/{job_name}: carries the required check name {_job_name(job_name, job)!r}"
+        for job_name, job in (data.get("jobs") or {}).items()
+        if _job_name(job_name, job) in required
+    ]
+
+
+def _workflow_breaches(name: str, data: dict[Any, Any]) -> list[str]:
+    """The rules D, E, H, K, R and e on the workflow level."""
+    found: list[str] = []
+    on = triggers(data)
+    # e) schedule and workflow_run only in control workflows
+    for event in ("schedule", "workflow_run"):
         if event in on and name not in CONTROL:
             found.append(f"{name}: {event} outside CONTROL")
-    # c) the pull_request types: exactly the four of TYPES, in any order, none twice
-    types = (on.get("pull_request") or {}).get("types")
-    exact = isinstance(types, list) and len(types) == len(TYPES) and set(types) == set(TYPES)
-    if "pull_request" in on and name not in CONTROL and not exact:
-        found.append(f"{name}: pull_request types {types} are not {TYPES}")
     if name in LIGHT_FILES:
         found += _light_trigger_breaches(name, on)
-    # the exemption of the control workflows from rule 1 is closed: their triggers and jobs are pinned exactly
+    # the control workflows' triggers and jobs are pinned exactly
     if name in CONTROL and pin(data) != CONTROL_PINS.get(name):
         found.append(f"{name}: control workflow changed its triggers or jobs (pin {pin(data)})")
+    found += _pull_request_breaches(name, data, on)
     found += _concurrency_breaches(name, data, on)
+    found += _required_name_breaches(name, data)
     return found
 
 
 def _step_breaches(where: str, step: dict[str, Any], *, kind: str, name: str, automatic: set[str]) -> list[str]:
-    """b, G, J and L for one step of an automatically started job of `kind` light, control or deploy."""
+    """b, G, J and L for one step of an automatically started job of `kind` light, control, gate or deploy."""
     found: list[str] = []
     run, uses = str(step.get("run") or ""), str(step.get("uses") or "")
     manual_only = normal(str(step.get("if") or "")) in (
@@ -245,17 +485,19 @@ def _job_breaches(name: str, job_name: str, job: dict[str, Any], on: dict[str, A
     light = (name, job_name) in LIGHT_JOBS
     automatic = set(on) - MANUAL
     condition = str(job.get("if") or "")
+    canceller = name.startswith(CANCEL_PREFIX)
+    gate = name == GATE_FILE
     # a) only allowlisted jobs start on an automatic trigger
-    if automatic and not light and name not in CONTROL | DEPLOY:
-        found.append(f"{where}: starts on {sorted(automatic)} but is not LIGHT, CONTROL or DEPLOY")
-    if automatic:
+    if automatic and not (light or canceller or gate) and name not in CONTROL | DEPLOY:
+        found.append(f"{where}: starts on {sorted(automatic)} but is not LIGHT, CONTROL, GATE or DEPLOY")
+    if automatic and not canceller:
         # b, J) no service or container in any automatically started job
         if "services" in job or "container" in job:
             found.append(f"{where}: automatic job with services or a container")
         uses = str(job.get("uses") or "")
         if uses and not _light_workflow(uses):
             found.append(f"{where}: an automatic job calls the workflow {uses}")
-        kind = "light" if light else "control" if name in CONTROL else "deploy"
+        kind = "light" if light else "gate" if gate else "control" if name in CONTROL else "deploy"
         if kind == "deploy" and "pull_request" in on:
             kind = "control"  # a deploy job on a pull request is held to the control rules
         # one standard runner per job: no matrix of parallel runners and no larger runner size
@@ -268,9 +510,9 @@ def _job_breaches(name: str, job_name: str, job: dict[str, Any], on: dict[str, A
     # K) the workflow's group decides what a newer commit cancels: a job's own group would keep the older run
     if "concurrency" in job:
         found.append(f"{where}: job-level concurrency")
-    # c) the exact gate on every job of a pull-request workflow outside CONTROL
-    if "pull_request" in on and name not in CONTROL and normal(condition) != normal(GATE):
-        found.append(f"{where}: lacks the CI start rule gate")
+    # c) the exact light gate on every light job
+    if light and normal(condition) != normal(LIGHT_GATE):
+        found.append(f"{where}: lacks the light gate of ADR-902")
     # e) no label other than `ci` in a job condition
     for match in LABEL_LITERAL.finditer(condition):
         label = match.group(1) if match.group(1) is not None else match.group(2)
@@ -282,8 +524,17 @@ def _job_breaches(name: str, job_name: str, job: dict[str, Any], on: dict[str, A
 def violations(workflows: dict[str, dict[Any, Any]]) -> list[str]:
     """Every breach of the rule in `workflows` (file name -> parsed workflow), as `<file>[/<job>]: <rule>`."""
     found: list[str] = []
+    for target in sorted(CANCEL_TARGETS):
+        if f"{CANCEL_PREFIX}{target}" not in workflows:
+            found.append(f"{target}: has no canceller {CANCEL_PREFIX}{target}")
+    if GATE_FILE not in workflows:
+        found.append(f"{GATE_FILE}: the gate is missing")
     for name, data in sorted(workflows.items()):
         found += _workflow_breaches(name, data)
+        if name == GATE_FILE:
+            found += _gate_breaches(data)
+        if name.startswith(CANCEL_PREFIX):
+            found += _canceller_breaches(name, data, workflows)
         for job_name, job in (data.get("jobs") or {}).items():
             found += _job_breaches(name, job_name, job, triggers(data))
     return found
@@ -293,19 +544,29 @@ def committed() -> dict[str, dict[Any, Any]]:
     return {path.name: load(path) for path in sorted(WORKFLOWS.glob("*.y*ml"))}
 
 
-def test_the_committed_workflows_keep_the_ci_start_rule() -> None:
+def test_the_committed_workflows_keep_the_rule() -> None:
     assert violations(committed()) == []
 
 
 def test_every_allowlisted_workflow_exists() -> None:
     names = set(committed())
-    assert LIGHT_FILES | CONTROL | DEPLOY | set(SERIALIZED_GROUPS) <= names
+    cancellers = {f"{CANCEL_PREFIX}{target}" for target in CANCEL_TARGETS}
+    assert LIGHT_FILES | HEAVY_SUITES | CONTROL | DEPLOY | set(SERIALIZED_GROUPS) | cancellers | {GATE_FILE} <= names
 
 
 def test_the_heavy_suites_start_only_by_hand() -> None:
-    for name in ("test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml"):
+    for name in sorted(HEAVY_SUITES):
         assert set(triggers(load(WORKFLOWS / name))) == {"workflow_dispatch"}, name
     assert set(triggers(load(WORKFLOWS / "platform-guest-linux.yml"))) == MANUAL
+
+
+def test_the_guard_ignores_the_runs_of_the_gate_and_the_cancellers() -> None:
+    """Their skipped runs land on a pull request's head (a canceller) or the default branch's tip (the gate): the
+    lifecycle must not count them as the pull request's CI."""
+    config = json.loads((ROOT / ".github" / "pr-guard.json").read_text(encoding="utf-8"))
+    ignored = set(config["lifecycle"]["ignored_workflows"])
+    for name in [GATE_FILE, *(f"{CANCEL_PREFIX}{target}" for target in CANCEL_TARGETS)]:
+        assert f".github/workflows/{name}" in ignored, name
 
 
 # --- each rule fails on a breach (the mutations of the committed workflows) --------------------------------------
@@ -319,122 +580,312 @@ def _rename_trigger(data: dict[Any, Any], old: str, new: str) -> None:
     data[True] = {new if key == old else key: value for key, value in data[True].items()}
 
 
-OLD_LABEL_GROUP = "${{ github.event.action == 'labeled' && format('-label-{0}', github.run_id) || '' }}"
-"""The former group of its own for a label event (ADR-863), which let a skipped suite hide a red one."""
+def _gate_script(data: dict[Any, Any], old: str, new: str) -> None:
+    step = data["jobs"][GATE_JOB]["steps"][0]
+    step["run"] = step["run"].replace(old, new)
+
+
+OLD_GATE = (
+    "github.event_name != 'pull_request' || !github.event.pull_request.draft || "
+    "contains(github.event.pull_request.labels.*.name, 'ci')"
+)
+"""The light condition of ADR-889, which let every pull request that is no draft start before Review 1."""
+OLD_GUARD = (
+    "${{ !((github.event_name == 'issue_comment' && github.event.comment.user.type == 'Bot' && "
+    "contains(github.event.comment.body, '<!-- PR-GUARD:')) || (github.event_name == 'workflow_run' && "
+    "(github.event.workflow_run.conclusion == 'cancelled' || github.event.workflow_run.conclusion == 'skipped'))) }}"
+)
+"""The guard condition before ADR-902: every human comment started a guard job."""
 
 BREACHES: list[tuple[str, str, Any, str]] = [
-    # a) a heavy job on a pull request or a push
-    ("a-heavy-on-pr", "test.yml", lambda d: d.update({True: {"pull_request": {"types": TYPES}}}), "is not LIGHT"),
-    ("a-heavy-on-push", "platform-runner.yml", lambda d: d.update({True: {"push": None}}), "is not LIGHT"),
-    # b) a service, a Docker build or a browser in a light job
-    ("b-service", "platform-static.yml", lambda d: d["jobs"]["static"].update({"services": {"db": {}}}), "services"),
-    ("b-docker", "platform-static.yml", lambda d: _step(d["jobs"]["static"], {"run": "docker build ."}), "Docker"),
+    # R) the owner rule: no runner on an event of an ordinary pull request
     (
-        "L-playwright",
+        "R-light-pr-into-develop",
         "platform-static.yml",
-        lambda d: _step(d["jobs"]["static"], {"run": "npx playwright install --with-deps chromium"}),
-        "browser",
+        lambda d: d[True]["pull_request"].update({"branches": ["develop", "staging", "main"]}),
+        "reaches an ordinary pull request",
     ),
-    # c) the gate and the exact pull request types
-    ("c-gate-removed", "platform-static.yml", lambda d: d["jobs"]["static"].pop("if"), "lacks the CI start rule"),
     (
-        "c-old-label-clause",
+        "R-light-pr-without-branches",
         "platform-pr-check.yml",
-        lambda d: d["jobs"]["check"].update(
-            {"if": f"({GATE}) && (github.event.action != 'labeled' || github.event.label.name == 'ci')"}
+        lambda d: d[True]["pull_request"].pop("branches"),
+        "reaches an ordinary pull request",
+    ),
+    (
+        "R-light-old-draft-gate",
+        "platform-pr-check.yml",
+        lambda d: d["jobs"]["check"].update({"if": OLD_GATE}),
+        "takes a runner on pull_request",
+    ),
+    (
+        "R-signal-for-every-pr",
+        "a38-pr-event.yml",
+        lambda d: d[True]["pull_request"].pop("branches"),
+        "reaches an ordinary pull request",
+    ),
+    (
+        "R-signal-job-ungated",
+        "a38-pr-event.yml",
+        lambda d: d["jobs"]["event"].pop("if"),
+        "takes a runner on pull_request",
+    ),
+    (
+        "R-signal-no-repo-check",
+        "a38-pr-event.yml",
+        lambda d: d["jobs"]["event"].update({"if": RELEASE_GATE.split(" && ", 1)[1]}),
+        "takes a runner on pull_request",
+    ),
+    (
+        "R-release-source-into-develop",
+        "platform-release-source.yml",
+        lambda d: d[True]["pull_request"].update({"branches": ["develop", "staging", "main"]}),
+        "reaches an ordinary pull request",
+    ),
+    (
+        "R-guard-every-comment",
+        "a38-guard.yml",
+        lambda d: d["jobs"]["guard"].update({"if": OLD_GUARD}),
+        "takes a runner on issue_comment",
+    ),
+    (
+        "R-guard-any-author",
+        "a38-guard.yml",
+        lambda d: d["jobs"]["guard"].update(
+            {
+                "if": GUARD_CONDITION.replace(
+                    ' && contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR"]\'), '
+                    "github.event.comment.author_association)",
+                    "",
+                )
+            }
         ),
-        "lacks the CI start rule",
+        "takes a runner on issue_comment",
     ),
     (
-        "C-drop-labeled",
+        "R-guard-push-runs",
+        "a38-guard.yml",
+        lambda d: d["jobs"]["guard"].update(
+            {"if": GUARD_CONDITION.replace("github.event.workflow_run.event == 'pull_request' ||", "true ||")}
+        ),
+        "takes a runner on workflow_run",
+    ),
+    (
+        "R-guard-follows-a-heavy-suite",
+        "a38-guard.yml",
+        lambda d: d[True]["workflow_run"].update({"workflows": [*GUARD_FOLLOWS, "test"]}),
+        "workflow_run follows",
+    ),
+    (
+        "R-review-trigger",
         "platform-static.yml",
-        lambda d: d[True]["pull_request"].update({"types": ["opened", "synchronize", "reopened"]}),
-        "types",
+        lambda d: d[True].update({"pull_request_review": {"types": ["submitted"]}}),
+        "pull_request_review starts a run",
     ),
     (
-        "C-drop-labeled-pr-check",
-        "platform-pr-check.yml",
-        lambda d: d[True]["pull_request"].update({"types": ["opened", "synchronize", "reopened"]}),
-        "types",
-    ),
-    # leaving draft must start no light run: the shared CI start rule (ADR-889; with an App-token guard it would loop)
-    (
-        "C-readd-ready_for_review",
-        "platform-pr-check.yml",
-        lambda d: d[True]["pull_request"].update({"types": [*TYPES, "ready_for_review"]}),
-        "types",
+        "R-review-comment-trigger",
+        "a38-guard.yml",
+        lambda d: d[True].update({"pull_request_review_comment": None}),
+        "pull_request_review_comment starts a run",
     ),
     (
-        "C-readd-ready_for_review-static",
+        "R-pull-request-target",
         "platform-static.yml",
-        lambda d: d[True]["pull_request"].update({"types": [*TYPES, "ready_for_review"]}),
-        "types",
+        lambda d: _rename_trigger(d, "pull_request", "pull_request_target"),
+        "pull_request_target starts a run",
     ),
+    ("R-issue-comment-light", "platform-pr-check.yml", lambda d: d[True].update({"issue_comment": None}), "comment"),
     (
-        "C-ready_for_review-instead-of-labeled",
-        "platform-static.yml",
-        lambda d: d[True]["pull_request"].update({"types": ["opened", "synchronize", "reopened", "ready_for_review"]}),
-        "types",
-    ),
-    (
-        "c-duplicate-type",
-        "platform-static.yml",
-        lambda d: d[True]["pull_request"].update({"types": [*TYPES, "opened"]}),
-        "types",
-    ),
-    (
-        "c-extra-type",
-        "platform-pr-check.yml",
-        lambda d: d[True]["pull_request"].update({"types": [*TYPES, "edited"]}),
-        "types",
-    ),
-    # D) only the shared triggers in a light workflow
-    (
-        "D-push-without-branches",
+        "R-push-every-branch",
         "platform-static.yml",
         lambda d: d[True].update({"push": None}),
-        "must name exactly the branches",
+        "a push of a feature branch takes a runner",
     ),
     (
-        "f-push-main-only",
+        "R-push-branches-ignore",
+        "platform-pr-check.yml",
+        lambda d: d[True].update({"push": {"branches-ignore": ["main"]}}),
+        "a push of a feature branch takes a runner",
+    ),
+    # L) the light gate and the light triggers
+    ("L-gate-removed", "platform-static.yml", lambda d: d["jobs"]["static"].pop("if"), "lacks the light gate"),
+    (
+        "L-dispatch-without-head-check",
+        "platform-static.yml",
+        lambda d: d["jobs"]["static"].update({"if": LIGHT_GATE.replace(" && inputs.head == github.sha", "")}),
+        "lacks the light gate",
+    ),
+    (
+        "L-dispatch-any-head",
+        "platform-pr-check.yml",
+        lambda d: d["jobs"]["check"].update({"if": LIGHT_GATE.replace("inputs.head == github.sha", "true")}),
+        "lacks the light gate",
+    ),
+    (
+        "L-release-without-repo-check",
+        "platform-pr-check.yml",
+        lambda d: d["jobs"]["check"].update(
+            {"if": LIGHT_GATE.replace(" && github.event.pull_request.head.repo.full_name == github.repository", "")}
+        ),
+        "lacks the light gate",
+    ),
+    (
+        "L-labeled-back",
+        "platform-static.yml",
+        lambda d: d[True]["pull_request"].update({"types": [*RELEASE_TYPES, "labeled"]}),
+        "types",
+    ),
+    (
+        "L-ready_for_review",
+        "platform-pr-check.yml",
+        lambda d: d[True]["pull_request"].update({"types": [*RELEASE_TYPES, "ready_for_review"]}),
+        "types",
+    ),
+    (
+        "L-dispatch-without-head-input",
+        "platform-pr-check.yml",
+        lambda d: d[True]["workflow_dispatch"]["inputs"].pop("head"),
+        "without the input head",
+    ),
+    (
+        "L-head-input-optional",
+        "platform-static.yml",
+        lambda d: d[True]["workflow_dispatch"]["inputs"]["head"].update({"required": False}),
+        "without the input head",
+    ),
+    ("L-no-dispatch", "platform-static.yml", lambda d: d[True].pop("workflow_dispatch"), "without workflow_dispatch"),
+    ("L-no-push", "platform-pr-check.yml", lambda d: d[True].pop("push"), "without push"),
+    (
+        "L-push-main-only",
         "platform-static.yml",
         lambda d: d[True].update({"push": {"branches": ["main"]}}),
         "must name exactly the branches",
     ),
+    # G1) the gate
     (
-        "f-push-develop-only",
-        "platform-pr-check.yml",
-        lambda d: d[True].update({"push": {"branches": ["develop"]}}),
-        "must name exactly the branches",
+        "G1-condition-any-author",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update(
+            {
+                "if": GATE_CONDITION.replace(
+                    ' && contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR"]\'), '
+                    "github.event.comment.author_association)",
+                    "",
+                )
+            }
+        ),
+        "the gate condition changed",
     ),
     (
-        "M2-docker-image-step",
-        "platform-static.yml",
-        lambda d: _step(d["jobs"]["static"], {"uses": "docker://postgres:16"}),
-        "Docker",
+        "G1-condition-no-marker",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update(
+            {"if": GATE_CONDITION.replace(" && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->')", "")}
+        ),
+        "the gate condition changed",
     ),
     (
-        "M2-systemctl-start",
-        "platform-pr-check.yml",
-        lambda d: _step(d["jobs"]["check"], {"run": "sudo systemctl start postgresql"}),
-        "starts a service",
+        "G1-condition-any-review",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update({"if": GATE_CONDITION.replace("First review", "review")}),
+        "the gate condition changed",
     ),
     (
-        "M2-initdb",
-        "platform-static.yml",
-        lambda d: _step(d["jobs"]["static"], {"run": "initdb -D /tmp/pg && pg_ctl -D /tmp/pg start"}),
-        "starts a service",
+        "G1-edited-comments",
+        GATE_FILE,
+        lambda d: d[True]["issue_comment"].update({"types": ["created", "edited"]}),
+        "created comments only",
     ),
-    ("D-issue-comment", "platform-pr-check.yml", lambda d: d[True].update({"issue_comment": None}), "issue_comment"),
     (
-        "D-pull-request-target",
-        "platform-static.yml",
-        lambda d: _rename_trigger(d, "pull_request", "pull_request_target"),
-        "pull_request_target outside CONTROL",
+        "G1-checks-out",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB]["steps"].insert(0, {"uses": "actions/checkout@v7"}),
+        "checks out or uses",
     ),
-    # H) the shared triggers are required
-    ("H-no-dispatch", "platform-static.yml", lambda d: d[True].pop("workflow_dispatch"), "without workflow_dispatch"),
-    ("H-no-push", "platform-pr-check.yml", lambda d: d[True].pop("push"), "without push"),
+    (
+        "G1-write-token",
+        GATE_FILE,
+        lambda d: d["permissions"].update({"contents": "write"}),
+        "gate permissions",
+    ),
+    (
+        "G1-dispatch-without-head",
+        GATE_FILE,
+        lambda d: _gate_script(d, '"-f", f"head={head}"', '"-f", "head="'),
+        "dispatch head check",
+    ),
+    (
+        "G1-no-review-check",
+        GATE_FILE,
+        lambda d: _gate_script(d, "if head not in [review1_head(", "if False and head not in [review1_head("),
+        "dispatch head check",
+    ),
+    (
+        "G1-misses-a-light-workflow",
+        GATE_FILE,
+        lambda d: _gate_script(d, '"platform-static.yml": (', '"platform-lint.yml": ('),
+        "does not dispatch platform-static.yml",
+    ),
+    (
+        "G1-required-name",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update({"name": "check"}),
+        "carries the required check name",
+    ),
+    (
+        "G1-cancelled-by-a-group",
+        GATE_FILE,
+        lambda d: d.update({"concurrency": {"group": "gate", "cancel-in-progress": True}}),
+        "serialized workflow got a concurrency group",
+    ),
+    # X) the cancellers
+    (
+        "X-group-differs",
+        "ci-cancel-platform-static.yml",
+        lambda d: d["concurrency"].update({"group": "platform-static-${{ github.sha }}"}),
+        "canceller group",
+    ),
+    (
+        "X-heavy-group-differs",
+        "ci-cancel-test.yml",
+        lambda d: d["concurrency"].update({"group": "tests-${{ github.ref }}"}),
+        "canceller group",
+    ),
+    (
+        "X-no-cancel",
+        "ci-cancel-platform-pr-check.yml",
+        lambda d: d["concurrency"].update({"cancel-in-progress": False}),
+        "without cancel-in-progress",
+    ),
+    (
+        "X-job-runs",
+        "ci-cancel-platform-pr-check.yml",
+        lambda d: d["jobs"]["cancel"].update({"if": True}),
+        "canceller job runs",
+    ),
+    (
+        "X-job-condition-string",
+        "ci-cancel-platform-static.yml",
+        lambda d: d["jobs"]["cancel"].update({"if": "false"}),
+        "canceller job runs",
+    ),
+    (
+        "X-required-name",
+        "ci-cancel-platform-static.yml",
+        lambda d: d["jobs"]["cancel"].update({"name": "static"}),
+        "carries the required check name",
+    ),
+    (
+        "X-on-develop",
+        "ci-cancel-platform-pr-check.yml",
+        lambda d: d[True].update({"push": {"branches-ignore": ["staging", "main"]}}),
+        "canceller trigger",
+    ),
+    (
+        "X-on-pull-request",
+        "ci-cancel-platform-web.yml",
+        lambda d: d[True].update({"pull_request": None}),
+        "canceller trigger",
+    ),
     # E) serialized workflows keep their group and never cancel
     (
         "E-release-cancels",
@@ -453,6 +904,47 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "agent-core-dev.yaml",
         lambda d: d.update({"concurrency": {"group": REF_GROUP, "cancel-in-progress": True}}),
         "got a concurrency group",
+    ),
+    # a) a heavy job on a pull request or a push
+    (
+        "a-heavy-on-pr",
+        "test.yml",
+        lambda d: d.update({True: {"pull_request": {"branches": ["main"], "types": RELEASE_TYPES}}}),
+        "is not LIGHT",
+    ),
+    ("a-heavy-on-push", "platform-runner.yml", lambda d: d.update({True: {"push": None}}), "is not LIGHT"),
+    # b) a service, a Docker build or a browser in a light job
+    ("b-service", "platform-static.yml", lambda d: d["jobs"]["static"].update({"services": {"db": {}}}), "services"),
+    ("b-docker", "platform-static.yml", lambda d: _step(d["jobs"]["static"], {"run": "docker build ."}), "Docker"),
+    (
+        "b-playwright",
+        "platform-static.yml",
+        lambda d: _step(d["jobs"]["static"], {"run": "npx playwright install --with-deps chromium"}),
+        "browser",
+    ),
+    (
+        "b-docker-image-step",
+        "platform-static.yml",
+        lambda d: _step(d["jobs"]["static"], {"uses": "docker://postgres:16"}),
+        "Docker",
+    ),
+    (
+        "b-systemctl-start",
+        "platform-pr-check.yml",
+        lambda d: _step(d["jobs"]["check"], {"run": "sudo systemctl start postgresql"}),
+        "starts a service",
+    ),
+    (
+        "b-initdb",
+        "platform-static.yml",
+        lambda d: _step(d["jobs"]["static"], {"run": "initdb -D /tmp/pg && pg_ctl -D /tmp/pg start"}),
+        "starts a service",
+    ),
+    (
+        "b-gate-docker",
+        GATE_FILE,
+        lambda d: _step(d["jobs"][GATE_JOB], {"run": "docker run alpine"}),
+        "Docker",
     ),
     # G) control jobs run no build, test or container
     (
@@ -479,7 +971,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: _step(d["jobs"]["event"], {"uses": "actions/setup-node@v4"}),
         "control job uses",
     ),
-    # J) no automatic job starts a workflow or a heavy suite
+    # J) no automatic job but the gate starts a workflow or a heavy suite
     (
         "J-guard-dispatches",
         "a38-guard.yml",
@@ -497,6 +989,18 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "auto-release-pr.yaml",
         lambda d: _step(d["jobs"]["create-release-pr"], {"run": "gh run rerun 1"}),
         "starts another workflow run",
+    ),
+    (
+        "J-light-dispatches",
+        "platform-static.yml",
+        lambda d: _step(d["jobs"]["static"], {"run": "gh workflow run test.yml"}),
+        "starts another workflow run",
+    ),
+    (
+        "J-gate-runs-pytest",
+        GATE_FILE,
+        lambda d: _step(d["jobs"][GATE_JOB], {"run": "python3 -m pytest"}),
+        "heavy suite's command",
     ),
     (
         "J-full-pytest-in-light",
@@ -530,7 +1034,9 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     (
         "J-calls-heavy-workflow",
         "platform-pr-check.yml",
-        lambda d: d["jobs"].update({"guest": {"if": GATE, "uses": "./.github/workflows/platform-guest-linux.yml"}}),
+        lambda d: d["jobs"].update(
+            {"guest": {"if": LIGHT_GATE, "uses": "./.github/workflows/platform-guest-linux.yml"}}
+        ),
         "calls the workflow",
     ),
     # K) exact groups
@@ -541,9 +1047,15 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "concurrency group is not",
     ),
     (
-        "K-old-label-group",
+        "K-light-workflow-group",
         "platform-static.yml",
-        lambda d: d["concurrency"].update({"group": GROUP + OLD_LABEL_GROUP}),
+        lambda d: d["concurrency"].update({"group": REF_GROUP}),
+        "concurrency group is not",
+    ),
+    (
+        "K-light-pr-group",
+        "platform-pr-check.yml",
+        lambda d: d["concurrency"].update({"group": GROUP}),
         "concurrency group is not",
     ),
     (
@@ -553,18 +1065,23 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "concurrency group is not",
     ),
     ("K-no-cancel", "platform-static.yml", lambda d: d["concurrency"].update({"cancel-in-progress": False}), "cancel"),
-    # Review 2 of #889, finding 2.8: the gaps of these rules
-    # - the control exemption is closed: triggers (the guard's too) and jobs are pinned, not checked by a tool list
+    (
+        "K-light-with-workflow-call",
+        "platform-static.yml",
+        lambda d: (d[True].update({"workflow_call": None}), d["concurrency"].update({"group": "static"})),
+        "concurrency group is not",
+    ),
+    (
+        "K-job-concurrency",
+        "platform-static.yml",
+        lambda d: d["jobs"]["static"].update({"concurrency": {"group": "static", "cancel-in-progress": False}}),
+        "job-level concurrency",
+    ),
+    # P) the control workflows are pinned
     (
         "P-guard-new-trigger",
         "a38-guard.yml",
-        lambda d: d[True].update({"pull_request": {"types": ["ready_for_review"]}}),
-        "control workflow changed",
-    ),
-    (
-        "P-guard-follows-a-light-workflow",
-        "a38-guard.yml",
-        lambda d: d[True]["workflow_run"].update({"workflows": ["a38 pr event", "platform static"]}),
+        lambda d: d[True].update({"pull_request": {"branches": ["main"], "types": ["ready_for_review"]}}),
         "control workflow changed",
     ),
     (
@@ -579,26 +1096,12 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: _step(d["jobs"]["source"], {"run": "bash scripts/ci.sh"}),
         "control workflow changed",
     ),
-    # - a light workflow that may also be called keeps the group of rule K
-    (
-        "K-light-with-workflow-call",
-        "platform-static.yml",
-        lambda d: (d[True].update({"workflow_call": None}), d["concurrency"].update({"group": "static"})),
-        "concurrency group is not",
-    ),
-    # - no group of a job's own
-    (
-        "K-job-concurrency",
-        "platform-static.yml",
-        lambda d: d["jobs"]["static"].update({"concurrency": {"group": "static", "cancel-in-progress": False}}),
-        "job-level concurrency",
-    ),
     # - a remote reusable workflow is no light workflow, whatever its file name
     (
         "J-remote-reusable-job",
         "platform-pr-check.yml",
         lambda d: d["jobs"].update(
-            {"remote": {"if": GATE, "uses": "example-org/other/.github/workflows/platform-static.yml@main"}}
+            {"remote": {"if": LIGHT_GATE, "uses": "example-org/other/.github/workflows/platform-static.yml@main"}}
         ),
         "calls the workflow",
     ),
@@ -608,7 +1111,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: _step(d["jobs"]["static"], {"uses": "example-org/other/.github/workflows/platform-static.yml@v1"}),
         "a step uses the workflow",
     ),
-    # - one standard runner: no matrix, no larger runner
+    # M) one standard runner: no matrix, no larger runner
     (
         "M-matrix",
         "platform-static.yml",
@@ -619,6 +1122,12 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "M-larger-runner",
         "platform-pr-check.yml",
         lambda d: d["jobs"]["check"].update({"runs-on": "ubuntu-latest-16-cores"}),
+        "runs on",
+    ),
+    (
+        "M-larger-runner-gate",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update({"runs-on": "ubuntu-latest-16-cores"}),
         "runs on",
     ),
     (
@@ -646,20 +1155,37 @@ def test_a_breach_is_found(case: str, name: str, change: Any, expected: str) -> 
     assert any(expected in line and line.startswith(name) for line in found), (case, found)
 
 
+@pytest.mark.parametrize("name", sorted([GATE_FILE, *(f"{CANCEL_PREFIX}{target}" for target in CANCEL_TARGETS)]))
+def test_a_missing_gate_or_canceller_is_a_breach(name: str) -> None:
+    workflows = committed()
+    del workflows[name]
+    assert any("is missing" in line or "has no canceller" in line for line in violations(workflows))
+
+
+def test_a_new_workflow_on_any_pull_request_event_is_a_breach() -> None:
+    job = {"runs-on": "ubuntu-latest", "steps": [{"run": "echo hi"}]}
+    for on in (
+        {"pull_request": {"types": RELEASE_TYPES}},
+        {"pull_request": {"branches": ["main"]}},
+        {"issue_comment": {"types": ["created"]}},
+        {"workflow_run": {"workflows": ["platform-static"], "types": ["completed"]}},
+        {"pull_request_review": None},
+        {"push": {"branches-ignore": ["develop"]}},
+    ):
+        found = violations({**committed(), "new.yml": {True: on, "jobs": {"build": dict(job)}}})
+        assert any(line.startswith("new.yml") and "ordinary pull request" in line for line in found) or any(
+            line.startswith("new.yml/build") and "feature branch" in line for line in found
+        ), (on, found)
+
+
 def test_a_push_only_workflow_takes_the_ref_group() -> None:
     """K for a push-only workflow that is not serialized: exactly `${{ github.workflow }}-${{ github.ref }}`."""
-    job = {"if": GATE, "runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}
+    job = {"runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}
     base = {True: {"push": {"branches": ["develop"]}}, "jobs": {"build": job}}
     good = {**base, "concurrency": {"group": REF_GROUP, "cancel-in-progress": True}}
     bad = {**base, "concurrency": {"group": REF_GROUP + "-${{ github.sha }}", "cancel-in-progress": True}}
     assert not any("concurrency" in line for line in violations({"push-only.yml": good}))
     assert any("concurrency group is not" in line for line in violations({"push-only.yml": bad}))
-
-
-def test_an_unknown_workflow_on_a_pull_request_is_a_breach() -> None:
-    workflows = committed()
-    workflows["new.yml"] = {True: {"pull_request": {"types": TYPES}}, "jobs": {"build": {"if": GATE}}}
-    assert any(line.startswith("new.yml/build") and "is not LIGHT" in line for line in violations(workflows))
 
 
 def test_a_deploy_dispatch_only_on_a_manual_run_is_allowed() -> None:
@@ -671,6 +1197,163 @@ def test_a_deploy_dispatch_only_on_a_manual_run_is_allowed() -> None:
     step = next(step for step in job["steps"] if "/dispatches" in str(step.get("run")))
     step.pop("if")
     assert any("starts another workflow run" in line for line in violations(workflows))
+
+
+# --- the gate's script, run with a fake `gh` ------------------------------------------------------------------------
+
+HEAD = "a" * 40
+OLDER = "b" * 40
+FAKE_GH = r"""
+import json, os, sys
+state = json.load(open(os.environ["FAKE_STATE"]))
+args = sys.argv[1:]
+if args[:2] == ["workflow", "run"]:
+    with open(os.environ["FAKE_LOG"], "a") as log:
+        log.write(json.dumps(args) + "\n")
+    sys.exit(0)
+assert args[0] == "api", args
+paginate = "--paginate" in args
+path = [arg for arg in args[1:] if not arg.startswith("--") and arg not in (".[] | tojson", ".[].filename | tojson")][0]
+if path.endswith("/pulls/7"):
+    print(json.dumps(state["pull"]))
+elif "/issues/comments/" in path:
+    print(json.dumps(state["comments"][int(path.rsplit("/", 1)[1])]))
+elif "/issues/7/comments" in path:
+    assert paginate
+    for comment in state["comments"]:
+        print(json.dumps(comment))
+elif "/pulls/7/files" in path:
+    assert paginate
+    for name in state["files"]:
+        print(json.dumps(name))
+else:
+    sys.exit(f"unexpected {args}")
+"""
+
+
+def review_comment(
+    head: str = HEAD,
+    *,
+    defects: Any = 0,
+    association: str = "MEMBER",
+    title: str = "First review with Review session 01a24262-6d40-7bac-aa53-f04673e75547",
+) -> dict[str, Any]:
+    block = json.dumps({"schema": "a38-review/v2", "head": head, "passes": 2, "defects": defects})
+    body = (
+        f"EN:\n{title}\nReady after 2 review passes.\n\n<details>\n\n<!-- A38-REVIEW:v1 -->\n```json\n{block}\n```\n"
+        "<!-- /A38-REVIEW:v1 -->\n\n</details>"
+    )
+    return {"body": body, "author_association": association}
+
+
+def _pull(**changes: Any) -> dict[str, Any]:
+    pull: dict[str, Any] = {
+        "state": "open",
+        "draft": False,
+        "labels": [],
+        "head": {"sha": HEAD, "ref": "feature", "repo": {"full_name": "DFXswiss/agent"}},
+    }
+    pull.update(changes)
+    return pull
+
+
+def run_gate(
+    tmp_path: Path,
+    *,
+    comments: list[dict[str, Any]],
+    pull: dict[str, Any] | None = None,
+    files: list[str] | None = None,
+    comment_id: str = "0",
+) -> list[list[str]]:
+    """The gate's step as GitHub runs it (`python3 -I <file>`), its `gh` a fake that serves the pull request, the
+    comments and the files and records each `gh workflow run`."""
+    script = load(WORKFLOWS / GATE_FILE)["jobs"][GATE_JOB]["steps"][0]
+    assert script["shell"] == "python3 -I {0}"
+    (tmp_path / "gate.py").write_text(script["run"], encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gh = bin_dir / "gh"
+    gh.write_text(f"#!{sys.executable}\n{FAKE_GH}", encoding="utf-8")
+    gh.chmod(0o755)
+    state = {"pull": pull or _pull(), "comments": comments, "files": files or ["src/agent_runner/ci/controller.py"]}
+    (tmp_path / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    log = tmp_path / "log"
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+        "FAKE_STATE": str(tmp_path / "state.json"),
+        "FAKE_LOG": str(log),
+        "REPO": "DFXswiss/agent",
+        "PR": "7",
+        "COMMENT_ID": comment_id,
+    }
+    done = subprocess.run(
+        [sys.executable, "-I", str(tmp_path / "gate.py")], env=env, capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stderr
+    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+
+def _dispatched(calls: list[list[str]]) -> list[str]:
+    return sorted(call[2] for call in calls)
+
+
+def test_the_gate_dispatches_every_light_workflow_with_the_verified_head(tmp_path: Path) -> None:
+    calls = run_gate(tmp_path, comments=[review_comment()])
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
+    for call in calls:
+        assert call[3:] == ["--repo", "DFXswiss/agent", "--ref", "feature", "-f", "pr=7", "-f", f"head={HEAD}"]
+
+
+def test_the_gate_dispatches_platform_static_only_for_its_paths(tmp_path: Path) -> None:
+    calls = run_gate(tmp_path, comments=[review_comment()], files=["docs/a38.md", "web/src/x.ts"])
+    assert _dispatched(calls) == ["platform-pr-check.yml"]
+
+
+@pytest.mark.parametrize(
+    ("case", "comment", "pull"),
+    [
+        ("older-head", review_comment(OLDER), None),
+        ("defects", review_comment(defects=1), None),
+        ("defects-false", review_comment(defects=False), None),
+        ("defects-missing", review_comment(defects=None), None),
+        ("contributor", review_comment(association="CONTRIBUTOR"), None),
+        ("none", review_comment(association="NONE"), None),
+        ("second-review", review_comment(title="Second review with Review session 01a2"), None),
+        ("no-marker", {"body": "First review with Review session x", "author_association": "OWNER"}, None),
+        ("draft-without-ci", review_comment(), _pull(draft=True, labels=[{"name": "bug"}])),
+        ("closed", review_comment(), _pull(state="closed")),
+        (
+            "fork",
+            review_comment(),
+            _pull(head={"sha": HEAD, "ref": "feature", "repo": {"full_name": "someone/agent"}}),
+        ),
+        ("fork-deleted", review_comment(), _pull(head={"sha": HEAD, "ref": "feature", "repo": None})),
+    ],
+    ids=lambda value: value if isinstance(value, str) else None,
+)
+def test_the_gate_dispatches_nothing_without_a_valid_review_1_of_the_current_head(
+    tmp_path: Path, case: str, comment: dict[str, Any], pull: dict[str, Any] | None
+) -> None:
+    assert run_gate(tmp_path, comments=[comment], pull=pull) == [], case
+
+
+def test_a_draft_with_the_label_ci_is_dispatched_compared_without_case(tmp_path: Path) -> None:
+    calls = run_gate(tmp_path, comments=[review_comment()], pull=_pull(draft=True, labels=[{"name": "CI"}]))
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
+
+
+def test_a_person_s_dispatch_looks_for_the_review_1_comment_among_all_comments(tmp_path: Path) -> None:
+    comments = [review_comment(OLDER), {"body": "hi", "author_association": "NONE"}, review_comment()]
+    for sub in ("a", "b"):
+        (tmp_path / sub).mkdir()
+    assert _dispatched(run_gate(tmp_path / "a", comments=comments, comment_id="")) == sorted(LIGHT_FILES)
+    assert run_gate(tmp_path / "b", comments=comments[:2], comment_id="") == []
+
+
+def test_the_comment_of_the_event_must_itself_be_the_review_1_of_the_head(tmp_path: Path) -> None:
+    """A comment event checks the event's comment only: an older valid comment does not make any comment dispatch."""
+    comments = [review_comment(), {"body": "<!-- A38-REVIEW:v1 --> First review", "author_association": "OWNER"}]
+    assert run_gate(tmp_path, comments=comments, comment_id="1") == []
 
 
 # --- .agent/ci.json ------------------------------------------------------------------------------------------------

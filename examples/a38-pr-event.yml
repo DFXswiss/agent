@@ -1,12 +1,17 @@
 # Example pull-request event signal for dfx pr guard (docs/a38-guard.md, "Installation without
-# pull_request_target"). Install it unchanged next to examples/a38-guard.yml; the guard lists its
-# name "a38 pr event" under workflow_run. It runs on pull_request with no permissions, checks out
+# pull_request_target"). Install it next to examples/a38-guard.yml; the guard lists its name
+# "a38 pr event" under workflow_run. It runs on pull_request with no permissions, checks out
 # nothing and runs no pull-request code; its completion starts the guard on the default branch.
+# No CI before Review 1 (ADR-902): it runs only for the bot-opened release pull requests from the
+# repository's own branch. Adapt the release bases and the branch pairs to the repository's
+# release path, in the trigger and in the job condition alike; every other pull request gets no
+# run or a skipped job, which takes no runner.
 
 name: a38 pr event
 
 on:
   pull_request:
+    branches: [staging, main]
     types: [opened, reopened, synchronize, edited, ready_for_review]
 
 permissions: {}
@@ -18,6 +23,10 @@ concurrency:
 
 jobs:
   event:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      ((github.head_ref == 'develop' && github.base_ref == 'staging') ||
+      (github.head_ref == 'staging' && github.base_ref == 'main'))
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:

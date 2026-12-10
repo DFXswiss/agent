@@ -1,34 +1,40 @@
-# Platform static gate of the pull requests to develop, staging and main that touch its paths (below) and of every
-# push to these branches:
+# Platform static gate of the release pull requests, of every push to develop, staging and main, and of every pull
+# request whose Review 1 comment names its head:
 # ruff (lint and format) and mypy over the platform paths and the migration series without a database
 # (scripts/check_migrations.py), `make platform-lint platform-types`
 # (docs/platform/spec/07-testing.md section 8). It is the required A38 job
 # `platform-static` of .github/a38.json, so every local CI report (`agent a38 run`) of a private adopter runs it on the
 # head it reports; here, a public repository, it runs on a GitHub-hosted runner (ADR-552). The platform tests run in
 # platform-runner.yml, the web client in platform-web.yml. The execution of every run stays under ten minutes.
-# It is a light check (lint, format, types, no service, no database) under the CI start rule of CONTRIBUTING.md
-# (ADR-889): on a pull request it runs only while the pull request is not a draft or carries the label `ci`; the label
-# `ci` starts it on the current head. No label starts a heavy suite; those run only on an explicit manual start.
+#
+# It is a light check (lint, format, types, no service, no database) under the rule "No CI before Review 1" (ADR-902,
+# CONTRIBUTING.md): an ordinary pull request never starts it by an event of its own. The gate ci-after-review-1.yml
+# dispatches it once a Review 1 comment names the pull request's current head (a draft also needs the label `ci`, and
+# the gate dispatches it only when the change touches the paths below); the job runs only while that head is still the
+# branch's tip. Every push to develop, staging and main runs it, and so does the release pull request develop ->
+# staging or staging -> main from this repository's own branch (no review comments by the repository's rule; when it
+# touches the paths below). A newer commit on a branch cancels a dispatched run at once (ci-cancel-platform-static.yml,
+# the same group). No label starts it; the heavy suites run only on an explicit manual start. staging and main are the
+# branches of the STG and production environments (ADR-758).
 name: platform-static
 
-# A pull request runs it only when it touches what ruff, mypy and the migration series check read (the platform paths
-# of the Makefile's PY_PATHS, their configuration and the series declaration; the migrations are under src/**);
-# develop always runs it. staging and main are the branches of the STG and production environments (ADR-758): every
-# push to them runs the same gate. Their release pull requests are drafts: their pull_request run is skipped and, newer
-# than the push run, is the check GitHub counts - no evidence - and the label `ci` starts the real run that decides the
-# merge. Leaving draft (`ready_for_review`) starts nothing: the shared CI start rule (ADR-889) - a draft gets its light
-# run from the label `ci`. (Where a guard marks Ready with a GitHub App token, a run started by its Ready would return
-# Triage and fork pull requests to draft without end; this repository's guard uses GITHUB_TOKEN, which starts no run.)
-# One marked ready without `ci` keeps its skipped run; the guard's write hold may keep it ready, and back in draft only
-# `ci` helps (a push there gives another skipped run), so it is not merged before a real run (ADR-889). Every
-# `labeled` event runs it again on a pull request that is not a draft or carries `ci`
-# (light, so allowed): it is never skipped there, so no skipped run can become the newest suite of a pull request that
-# carries `ci` and hide a red one from branch protection (GitHub counts only the newest suite of a workflow, and a
-# skipped job reports success).
 on:
-  pull_request:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number (empty for a branch)
+        required: false
+        type: string
+      head:
+        description: The head SHA to check; the job runs only while it is the tip of the chosen branch
+        required: true
+        type: string
+  push:
     branches: [develop, staging, main]
-    types: [opened, synchronize, reopened, labeled]
+  pull_request:
+    # only the release pull requests: the job's condition checks their branches and repository
+    branches: [staging, main]
+    types: [opened, synchronize, reopened]
     paths:
       - "src/**"
       - "scripts/**"
@@ -40,22 +46,27 @@ on:
       - "Makefile"
       - ".agent/migrations.json"
       - ".github/workflows/platform-static.yml"
-  push:
-    branches: [develop, staging, main]
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  # One group per pull request (or pushed ref): a newer commit cancels the run of the older one at once.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # One group per branch (a dispatched run and the canceller of a push share it) or release pull request: a newer
+  # commit cancels the run of the older one at once.
+  group: platform-static-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   static:
-    # CI start rule (CONTRIBUTING.md): on a pull request only when it is not a draft or carries the label `ci`.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')
+    # No CI before Review 1 (ADR-902): a push to develop, staging or main; the release pull request; or the dispatch of
+    # the gate (or a person) whose head is still the branch's tip.
+    if: >-
+      (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' ||
+      github.ref == 'refs/heads/main')) ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+      ((github.head_ref == 'develop' && github.base_ref == 'staging') ||
+      (github.head_ref == 'staging' && github.base_ref == 'main'))) ||
+      (github.event_name == 'workflow_dispatch' && inputs.head == github.sha)
     runs-on: ubuntu-latest
     timeout-minutes: 9
     steps:
