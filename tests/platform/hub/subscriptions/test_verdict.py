@@ -13,6 +13,8 @@ from agent_hub.credentials.eligibility import eligible_device_ids
 from agent_hub.credentials.records import load_identity
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.crypto.ids import uuid7
+from agent_hub.log.wraps import cred_readers
+from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import verdict
 from tests.platform.hub.agents.own import own_agent
 from tests.platform.hub.credentials.support import Desk, Json
@@ -50,7 +52,8 @@ def _verdict(desk: Desk, record_id: UUID) -> str:
     with desk.hub.pool.connection() as connection:
         identity = load_identity(connection, record_id, KIND)
         assert identity is not None
-        return verdict.verdicts(connection, identity.owner.id, [identity])[record_id]
+        platform = platform_state(connection, desk.hub.config.platform_root_key)
+        return verdict.verdicts(connection, identity.owner.id, [identity], platform)[record_id]
 
 
 def _sealed(desk: Desk, owner: Actor, **options: Any) -> Json:
@@ -64,24 +67,46 @@ def test_the_hub_verifies_a_record_from_the_stored_record_and_keys(desk: Desk) -
     assert _verdict(desk, _store(desk, writer, _sealed(desk, writer, author=desk.scene.device))) == verdict.VERIFIED
 
 
+def _counted_readers(monkeypatch: Any, drop: frozenset[str] = frozenset()) -> list[str]:
+    """Counts the reads of the `cred` readers by the verdict; `drop`: readers the logs are made not to name."""
+    reads: list[str] = []
+
+    def counted(states: Any, owner: str, excluded: Any = ()) -> frozenset[str]:
+        reads.append(owner)
+        return cred_readers(states, owner, excluded) - drop
+
+    monkeypatch.setattr("agent_hub.subscriptions.verdict.cred_readers", counted)
+    return reads
+
+
+def _verdicts(desk: Desk, owner: Actor, records: list[UUID]) -> dict[UUID, str]:
+    with desk.hub.pool.connection() as connection:
+        identities = [load_identity(connection, record, KIND) for record in records]
+        platform = platform_state(connection, desk.hub.config.platform_root_key)
+        return verdict.verdicts(connection, UUID(owner.id), [found for found in identities if found], platform)
+
+
 def test_the_writers_are_looked_up_once_per_read(desk: Desk, monkeypatch: Any) -> None:
-    """Records of one owner by two eligible devices (and one author twice) in one read: all verify, the eligible
-    devices are read once, every author once (`verdict.Writers`)."""
+    """Records of one owner by two devices that read the owner's `CK` (and one author twice) in one read: all verify,
+    the readers come from the verified logs once, every author once (`verdict.Writers`)."""
     writer = desk.scene.writer
     authors = (desk.scene.device, desk.scene.other_device, desk.scene.device)
     records = [_store(desk, writer, _sealed(desk, writer, author=author)) for author in authors]
-    reads: list[object] = []
+    reads = _counted_readers(monkeypatch)
+    assert _verdicts(desk, writer, records) == dict.fromkeys(records, verdict.VERIFIED)
+    assert reads == [writer.id]
 
-    def counted(connection: Any, owner: Any) -> set[UUID]:
-        reads.append(owner)
-        return eligible_device_ids(connection, owner)
 
-    monkeypatch.setattr("agent_hub.subscriptions.verdict.eligible_device_ids", counted)
+def test_a_device_writes_only_while_the_verified_logs_name_it_a_reader(desk: Desk, monkeypatch: Any) -> None:
+    """A device is a writer by the `cred` reader rule of the verified logs, as the clients judge it - not by the
+    eligibility of the projections: one the logs do not name (a membership that is not anchored, a platform device the
+    platform log excludes) is no writer, also while the projections still call it eligible."""
+    writer, device = desk.scene.writer, desk.scene.device
+    record = _store(desk, writer, _sealed(desk, writer, author=device))
     with desk.hub.pool.connection() as connection:
-        identities = [load_identity(connection, record, KIND) for record in records]
-        found = verdict.verdicts(connection, UUID(writer.id), [identity for identity in identities if identity])
-    assert found == dict.fromkeys(records, verdict.VERIFIED)
-    assert reads == [UUID(writer.id)]
+        assert device.id in {str(found) for found in eligible_device_ids(connection, writer.id)}
+    _counted_readers(monkeypatch, drop=frozenset({device.id}))
+    assert _verdicts(desk, writer, [record]) == {record: verdict.UNVERIFIABLE}
 
 
 def test_an_active_own_identity_agent_is_a_writer_and_a_revoked_one_is_not(desk: Desk) -> None:

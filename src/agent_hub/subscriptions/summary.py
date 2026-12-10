@@ -1015,14 +1015,16 @@ def _granted(connection: Connection, user: UUID, platform: PlatformState | None)
     return [org.id for org in member_orgs(connection, user) if platform.operator_subscribed(str(org.id))]
 
 
-def _records(connection: Connection, user: UUID, query: Query, now: datetime) -> list[Row]:
+def _records(
+    connection: Connection, user: UUID, query: Query, now: datetime, platform: PlatformState | None
+) -> list[Row]:
     shared = {
         str(row[0])
         for row in connection.execute("SELECT credential_id FROM hub.subscription_use WHERE owner_id = %s", (user,))
     }
     # the hub's own verdict from the stored records and keys (`verdict_rule`), never what the client could open
     stored = owner_records(connection, user)
-    verdicts = {str(key): found for key, found in verdict_rule.verdicts(connection, user, stored).items()}
+    verdicts = {str(key): found for key, found in verdict_rule.verdicts(connection, user, stored, platform).items()}
     rows = []
     for item in rows_for(connection, user, now, stored):
         record = item["id"]
@@ -1229,7 +1231,9 @@ def read(connection: Connection, user: UUID, query: Query, platform: PlatformSta
     orgs = _granted(connection, user, platform)
     usable = usable_by(connection, user, platform)
     rows = subscription_rows(
-        _records(connection, user, query, now), _files(connection, orgs, now), _shared(connection, usable, now)
+        _records(connection, user, query, now, platform),
+        _files(connection, orgs, now),
+        _shared(connection, usable, now),
     )
     if query.span is None:
         return Inputs(rows)
@@ -1248,7 +1252,7 @@ def owner_requests(connection: Connection, user: UUID, platform: PlatformState |
     platform logs in itself has none), and for the holder of the role `operator` every token file of a granted
     organization that cannot be read (its operator logs it in)."""
     stored = owner_records(connection, user)
-    verdicts = verdict_rule.verdicts(connection, user, stored)
+    verdicts = verdict_rule.verdicts(connection, user, stored, platform)
     # the need as `GET /v1/me/subscriptions` names it (`store.need_of`), so the tile and the list agree
     records = sum(
         1

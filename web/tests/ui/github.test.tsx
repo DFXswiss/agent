@@ -14,6 +14,7 @@ import { setGithub } from '../../src/core/store/slices/github';
 import { Composer } from '../../src/ui/composer/Composer';
 import { section, GithubSection } from '../../src/ui/settings/sections/github';
 import { remaining } from '../../src/ui/countdown/CodeExpiry';
+import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { actor, type Actor } from '../core/log/world';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
@@ -222,6 +223,29 @@ describe('GitHub section', () => {
     fail = false;
     fireEvent.click(screen.getByTestId('github.reload'));
     expect(await screen.findByTestId('github.disconnected')).toBeVisible();
+  });
+
+  it('reads again while open; a failed re-read keeps the open dialog and says so until the next answer', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const t = await world();
+    connected(t, await record(t));
+    page(t);
+    fireEvent.click(await screen.findByTestId('github.disconnect'));
+    const reads = () => t.client.of('GET /v1/me/credentials').length;
+    const before = reads();
+    // owner rule 2026-12-10: the section reads the hub again while it is open, never only on mount
+    act(() => vi.advanceTimersByTime(SUBSCRIPTIONS_REFRESH_MS));
+    await waitFor(() => expect(reads()).toBe(before + 1));
+    t.client.on('GET /v1/me/credentials', () => {
+      throw new HubError('unavailable', 503);
+    });
+    act(() => vi.advanceTimersByTime(SUBSCRIPTIONS_REFRESH_MS));
+    expect(await screen.findByTestId('github.refresh-failed')).toHaveAttribute('data-code', 'unavailable');
+    // the confirmation the user is in stays open; the section is not replaced by the failure
+    expect(screen.getByTestId('github.disconnect.dialog')).toBeVisible();
+    connected(t, await record(t));
+    act(() => vi.advanceTimersByTime(SUBSCRIPTIONS_REFRESH_MS));
+    await waitFor(() => expect(screen.queryByTestId('github.refresh-failed')).toBeNull());
   });
 
   it('connects through the device code flow', async () => {

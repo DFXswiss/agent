@@ -26,8 +26,12 @@ export function CredentialsSection() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [logging, setLogging] = useState(false);
   const [connected, setConnected] = useState<{ readonly email: string | null } | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const load = useCallback(() => {
-    loadCredentials(app.tasks).catch((error: unknown) => setLoadError(requestErrorCode(error)));
+    loadCredentials(app.tasks).then(
+      () => setLoadError(null),
+      (error: unknown) => setLoadError(requestErrorCode(error)),
+    );
   }, [app]);
   useEffect(load, [load]);
   const reload = () => {
@@ -35,8 +39,15 @@ export function CredentialsSection() {
     load();
   };
   // read again while the section is open, never only on mount (owner rule 2026-12-10): as often as the subscription
-  // list reads the user's records
-  useFreshReload(app.store, load, SUBSCRIPTIONS_REFRESH_MS);
+  // list reads the user's records. A failed re-read says so above the section and clears with the next answer; it
+  // never closes a login, the key field or the mailbox the user is working in
+  const refresh = useCallback(() => {
+    loadCredentials(app.tasks).then(
+      () => setRefreshError(null),
+      (error: unknown) => setRefreshError(requestErrorCode(error)),
+    );
+  }, [app]);
+  useFreshReload(app.store, refresh, SUBSCRIPTIONS_REFRESH_MS);
   const done = useCallback(
     (email: string | null) => {
       setLogging(false);
@@ -60,6 +71,11 @@ export function CredentialsSection() {
   const stored = (kind: string) => entries.some((entry) => entry.kind === kind && entry.status === 'verified');
   return (
     <div className="flex flex-col gap-6" data-testid="credentials.section">
+      {refreshError !== null && (
+        <p role="alert" data-testid="credentials.refresh-failed" data-code={refreshError}>
+          {t('credentials.load-failed', { reason: reason(refreshError) })}
+        </p>
+      )}
       <CredentialList entries={entries} onChanged={load} />
       <ApiKey stored={stored('anthropic_api_key')} onSaved={load} />
       <div className="flex flex-col gap-2" data-testid="claude">

@@ -38,8 +38,12 @@ export function GithubSection() {
   const [busy, setBusy] = useState(false);
   const [disconnectError, setDisconnectError] = useState<string | null>(null);
   const [disconnected, setDisconnected] = useState<'revoked' | 'kept' | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const load = useCallback(() => {
-    loadGithub(app.tasks).catch((error: unknown) => setLoadError(requestErrorCode(error)));
+    loadGithub(app.tasks).then(
+      () => setLoadError(null),
+      (error: unknown) => setLoadError(requestErrorCode(error)),
+    );
   }, [app]);
   useEffect(load, [load]);
   const reload = () => {
@@ -47,8 +51,15 @@ export function GithubSection() {
     load();
   };
   // read again while the section is open, never only on mount (owner rule 2026-12-10): as often as the subscription
-  // list reads the user's records
-  useFreshReload(app.store, load, SUBSCRIPTIONS_REFRESH_MS);
+  // list reads the user's records. A failed re-read says so above the section and clears with the next answer; it
+  // never closes a connection flow or the confirmation of a disconnect
+  const refresh = useCallback(() => {
+    loadGithub(app.tasks).then(
+      () => setRefreshError(null),
+      (error: unknown) => setRefreshError(requestErrorCode(error)),
+    );
+  }, [app]);
+  useFreshReload(app.store, refresh, SUBSCRIPTIONS_REFRESH_MS);
   const connected = useCallback(() => {
     setDisconnected(null);
     load();
@@ -84,6 +95,11 @@ export function GithubSection() {
   const canConnect = connection.status !== 'connected';
   return (
     <div className="flex flex-col gap-3" data-testid="github.state" data-status={connection.status}>
+      {refreshError !== null && (
+        <p role="alert" data-testid="github.refresh-failed" data-code={refreshError}>
+          {t('github.load-failed', { reason: reason(refreshError) })}
+        </p>
+      )}
       {connection.status === 'connected' && (
         <div className="flex flex-col gap-1">
           <p data-testid="github.connected">{t('github.connected', { login: connection.login })}</p>

@@ -22,8 +22,9 @@
 // - Last the link "Go to your AI subscriptions": the subscriptions are shown in one place only, the overview of the
 //   category "AI subscriptions" (rule E-61, ADR-642; until then the card "My subscriptions" repeated it here).
 // Live `attention` frames update the entries and the counters (batched in the store, counters at most once a second).
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { refreshAcross } from '../../../core/attention/load';
 import { FIRST_TILE, isTile, type Tile, tileList, tileSplit } from '../../../core/attention/tiles';
 import { selectNoTask } from '../../../core/attention/view';
 import { formatNumber } from '../../../core/i18n';
@@ -71,6 +72,11 @@ export function HomeScreen() {
     () => (subscriptions.rows === null ? null : withFiles(subscriptions.rows, summary.summary)),
     [subscriptions.rows, summary.summary],
   );
+  // the tile's count of them is the hub's (`subscription_requests` of the counters over every org): read it again
+  // whenever the list reloads, so tile and list follow the same reads (owner rule 2026-12-10)
+  useEffect(() => {
+    if (subscriptions.rows !== null) refreshAcross(app.tasks);
+  }, [app, subscriptions.rows]);
   const [chosen, setChosen] = useState<string | null>(null);
   const [chips, setChips] = useState(false);
   const [search, setSearch] = useSearchParams();
