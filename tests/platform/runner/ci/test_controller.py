@@ -925,9 +925,10 @@ def test_the_setting_aggregate_reports_one_status_per_head_until_every_check_pas
     _by_hand(control, github)
     link.first[SHA] = False
     _tick(control)
-    assert _contexts(github) == {"agent/ci"}
+    # a heavy check gets its own status in every setting (ADR-889), so the merge gate finds it after a restart
+    assert _contexts(github) == {"agent/ci", "agent/unit", "agent/lint"}
     head = control.heads[(REPO, 7)]
-    assert github.statuses[0][4] == f"https://agent.test/tasks/{PR_TASK}?tab=ci&run={head.run}"  # the head's page
+    assert {status[4] for status in github.statuses} == {f"https://agent.test/tasks/{PR_TASK}?tab=ci&run={head.run}"}
     assert _statuses(github, "agent/ci") == [("pending", HELD)]
     link.first[SHA] = True
     _tick(control, poll=False)
@@ -944,7 +945,7 @@ def test_the_setting_aggregate_reports_one_status_per_head_until_every_check_pas
         ("pending", "1 of 2 running, 1 passed"),
         ("success", "2 of 2 passed"),
     ]
-    assert _contexts(github) == {"agent/ci"}
+    assert _statuses(github, "agent/unit")[-1][0] == "success"
 
 
 def test_one_red_check_turns_the_aggregate_red_at_once_and_it_stays_red(tmp_path: Path) -> None:

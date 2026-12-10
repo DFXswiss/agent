@@ -370,7 +370,7 @@ on the platform. Per repository of the configuration, `statuses` decides what Gi
 |---|---|
 | `checks` | one status per check, `agent/<name>` (the behaviour before the aggregate) |
 | `both` (default) | `agent/ci` and one status per check |
-| `aggregate` | only `agent/ci` |
+| `aggregate` | `agent/ci`, and `agent/<name>` of each heavy check that has a run on the head (ADR-889, §11) |
 
 `both` is the default so that nothing that requires an `agent/<name>` context breaks when this version is deployed: it
 adds one status (`agent/ci`) and removes none.
@@ -404,8 +404,8 @@ Then switch a repository to `aggregate` in this order:
    (preconditions above).
 3. Set `"statuses": "aggregate"` on the repository's entry in `/var/agent-ci/config.json` - or run install again with
    `--repository ...,statuses=aggregate` (install writes the whole entry from its options) - and restart the
-   controller (`sudo launchctl kickstart -k system/swiss.dfx.agent-ci`). New heads get `agent/ci` only; statuses
-   already on a commit stay there.
+   controller (`sudo launchctl kickstart -k system/swiss.dfx.agent-ci`). New heads get `agent/ci` and, for each heavy
+   check started by hand, its `agent/<name>` (§11); statuses already on a commit stay there.
 
 ## 10. A public repository whose suites run on the platform CI (ADR-817, ADR-863)
 
@@ -459,15 +459,25 @@ so the checks start within `poll_seconds`; a heavy check then waits for the defe
 (ADR-655) unless the pull request is a release rule's. A check that already ran on the head is not started again
 (push a new commit to run it again).
 
-**After a restart of the controller** (an update, `launchctl kickstart`): the heads live in memory only, so the
-controller applies again every command among the newest 100 comments of the repository that names a current head
-(`ci.order number=<n> ...` once more). The heavy check comes back into the head's runs and into `agent/ci` under the
-same key, and the runner joins the check it still knows: a heavy check that ran and failed keeps `agent/ci` at
-`failure` (it never turns into a `success` of the light checks alone), and one that ran during the restart gets its
-final status. A command for an older head is dropped as before. If the runner restarted as well, it no longer knows the
-check, and the heavy check runs again for the same head. A command posted while the controller was stopped takes
-effect at its next poll if it is still among the newest 100 comments; otherwise post it again. GitHub Actions' heavy suites start separately with `gh workflow run <workflow>.yml --ref <branch>`
-(CONTRIBUTING.md, "Heavy test suites").
+Every heavy check that has a run on a head gets its own status `agent/<name>` on GitHub, in every setting of `statuses`
+(§9), also `aggregate`.
 
-**The merge gate** (spec 16 §18.1 step 7) requires every light check, and a heavy check only when it ran for the head;
-a heavy check that ran and failed blocks the merge.
+**After a restart of the controller** (an update, `launchctl kickstart`): the heads live in memory only. The controller
+applies again every command among the newest 100 comments of the repository that names a current head
+(`ci.order number=<n> ...` once more): the heavy check comes back into the head's runs and into `agent/ci` under the
+same key, the runner joins the check it still knows, and one that ran during the restart gets its final status. A
+command that is no longer among the newest 100 comments (on a busy repository a few hours) is not read again: the
+restarted controller then starts the head's light checks alone, and `agent/ci` reports them alone - after they passed a
+`success` ("1 of 1 passed") under the same digest. The heavy check's own `agent/<name>` from before the restart stays on
+the commit, and that is what blocks: the merge gate finds it (a heavy check with a status of the app under the base's
+digest ran) and a `failure`, `error` or `pending` there refuses the merge whatever `agent/ci` says. A repository that
+requires only `agent/ci` in its GitHub branch protection does not see that `agent/<name>`; there only the merge gate of
+`github.merge` holds it. To run the heavy check again, post the command again. A command for an older head is dropped as
+before. If the runner restarted as well, it no longer knows the check, and the heavy check runs again for the same head.
+A command posted while the controller was stopped takes effect at its next poll if it is still among the newest 100
+comments; otherwise post it again. GitHub Actions' heavy suites start separately with
+`gh workflow run <workflow>.yml --ref <branch>` (CONTRIBUTING.md, "Heavy test suites").
+
+**The merge gate** (spec 16 §18.1 step 7) requires every light check, and a heavy check only when it ran for the head
+(the app posted a status `agent/<name>` under the base's digest); a heavy check that ran and failed blocks the merge,
+also behind a green `agent/ci`.

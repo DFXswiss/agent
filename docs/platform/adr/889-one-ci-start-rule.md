@@ -133,14 +133,21 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    100 comments of each repository once per poll with the app's token (one request, answered from the response cache
    while nothing changed) and the permission of each commenting account once per read. A command for another head is
    dropped (`ci.order_dropped reason=not_the_head`), and a check that already has a run on the head is not started
-   twice (push a new commit to run it again). **Restart:** the controller keeps its heads in memory only, so a
-   restarted controller applies again every command among the newest 100 comments that names a current head. The heavy
-   check comes back into the head's runs and into the aggregate `agent/ci` under the same key (repository, number,
-   head, digest, name); the runner joins it while it still knows it (running, or ended and kept), so a heavy check that
-   ran and failed keeps `agent/ci` at `failure` and keeps blocking the merge, and one that ran during the restart gets
-   its final status instead of staying `pending`. Without the replay the restarted controller would post an `agent/ci`
-   of the light checks alone (`success` "1 of 1 passed") under the same digest, which the merge gate would accept. A
-   runner that restarted too forgets its checks: the heavy check then runs again for the same head. A session posts such a comment only on a person's explicit order, with its
+   twice (push a new commit to run it again). Every heavy check that has a run on a head gets its own status
+   `agent/<name>`, in every setting of the repository's `statuses`, also `aggregate` (`controller.posts_check`).
+   **Restart:** the controller keeps its heads in memory only. A restarted controller applies again every command
+   among the newest 100 comments that names a current head: the heavy check comes back into the head's runs and into
+   the aggregate `agent/ci` under the same key (repository, number, head, digest, name), and the runner joins it while
+   it still knows it (running, or ended and kept), so one that ran during the restart gets its final status instead of
+   staying `pending`. A command that is no longer among the newest 100 comments (on a busy repository a few hours) is
+   not read again: the restarted controller then starts the light checks alone and posts an `agent/ci` of them alone
+   (`success` "1 of 1 passed") under the same digest. The heavy check's own `agent/<name>` from before the restart
+   stays on the commit, so the merge gate (point 9) still finds that it ran, and a `failure`, `error` or `pending`
+   there refuses the merge whatever `agent/ci` says (`test_start_rule.py`
+   `test_a_failed_heavy_check_keeps_blocking_after_a_restart_that_lost_its_command`, `test_merge.py`
+   `test_a_green_aggregate_does_not_hide_a_failed_heavy_check`). GitHub's branch protection, where it requires only
+   `agent/ci`, does not see that status; there the merge gate of `github.merge` is what holds. A runner that restarted
+   too forgets its checks: the heavy check then runs again for the same head. A session posts such a comment only on a person's explicit order, with its
    `github.comment`; the comment is content of the pull request, as the comment rules of the harness ask.
    Alternatives: a hub or runner operation would need a new operation type, its schema, rights and an executor on
    every device; a command line of `agent-ci` would need a shell on the pool device. The comment needs neither, uses
@@ -157,7 +164,8 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    the head whose Review 1 comment came first, which light checks no longer wait for).
 9. **Merge gate** (`github/merge.py`): it requires the status of every light check of the base's definition, and of a
    heavy check only when the app posted any status of it under the base's digest for the head (it ran or was
-   started). A heavy suite that did not run is no missing check; one that ran and failed blocks. A base whose checks
+   started). A heavy suite that did not run is no missing check; one that ran and failed blocks, also behind an
+   `agent/ci` `success` (the state of the head's checks counts every context's newest status). A base whose checks
    are all heavy and none ran requires nothing from agent CI.
 
 ### 3. Other repositories with `.agent/ci.json`

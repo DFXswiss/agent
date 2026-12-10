@@ -438,6 +438,29 @@ def test_the_merge_gate_requires_a_heavy_check_only_when_it_ran(
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_a_green_aggregate_does_not_hide_a_failed_heavy_check(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """ADR-889: a restarted CI controller that lost the manual command posts `agent/ci` `success` for the light checks
+    alone under the same digest; the heavy check's own red `agent/suite` from before the restart still blocks."""
+    github = start_github(world=with_base_checks(MIXED_CHECKS))
+    head = feature(github)
+    version = version_of(MIXED_CHECKS.encode())
+    statuses = repo(github).statuses
+    statuses.append(CommitStatus(900, head, "agent/suite", "failure", BOT, stamped(version, "failed")))
+    statuses.append(CommitStatus(901, head, "agent/lint", "success", BOT, stamped(version, "passed")))
+    statuses.append(CommitStatus(902, head, "agent/ci", "success", BOT, stamped(version, "1 of 1 passed")))
+
+    async def body(r: R10) -> None:
+        sid = await gated_on(r, tmp_path)
+        op = await r.run(sid, "github.merge", merge(head))
+        assert refused(op) == "rights_denied"
+        assert "they are failure" in message(op)
+        assert repo(github).pulls[1].state == "open"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 def test_the_merge_gate_without_a_light_check_and_without_a_run_merges(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:

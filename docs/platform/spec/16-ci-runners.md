@@ -1444,9 +1444,13 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    person or on a person's explicit order. The controller reads the newest 100 comments of the repository once per poll
    (`AppGitHub.orders`, Metadata read for the permission); the command queues the named checks (without names: every
    heavy check) for exactly that head of an open pull request; a command for another head starts nothing; a check
-   already run on the head is not started twice. A restarted controller applies the commands of current heads again,
-   so a heavy check that ran comes back into the head's runs and `agent/ci` (the runner joins it under the same key)
-   and a failed one keeps blocking the merge. A newer head of the pull
+   already run on the head is not started twice. A heavy check that has a run on a head always gets its own status
+   `agent/<name>`, also with `statuses` `aggregate` (step 6, `controller.posts_check`). A restarted controller applies
+   the commands among the newest 100 comments that name current heads again, so such a heavy check comes back into the
+   head's runs and `agent/ci` (the runner joins it under the same key). A command beyond those 100 comments is not read
+   again: the restarted controller's `agent/ci` then counts the light checks alone and may turn `success` under the
+   same digest, and what keeps a failed heavy check blocking the merge is its own `agent/<name>` from before the
+   restart, which the merge gate counts (step 7). A newer head of the pull
    request ends every check of the older head in the same poll (`superseded`, step 6).
 5. **Run** (`area.py`, op `check`). A heavy check starts only once the defect-free Review 1 comment of its head exists
    (a light check needs none, ADR-889)
@@ -1548,7 +1552,8 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    every status of a check. A check may not be named `ci` (`definition.RESERVED`). The
    repository's setting `statuses` of the controller's configuration (`repos.py`) chooses `checks` (per check only),
    `both` (default: the aggregate and per check, so a branch rule that requires `agent/<name>` keeps working) or
-   `aggregate` (only `agent/ci`); the runbook ci-controller.md §9 names the switch.
+   `aggregate` (`agent/ci`, and `agent/<name>` only for a heavy check that has a run on the head, ADR-889); the
+   runbook ci-controller.md §9 names the switch.
 7. **Merge gate** (`github/merge.py`, `ci/tasks.py`): per repository in `<HOME>/ci/area.json`, key `merge_gate` (list
    of repositories, default empty). The app's account is no setting: the controller reads the app's slug at GitHub
    once (`GET /app` with the app's JWT) and names it to the runner on every tick (op `app` of the CI area), which
@@ -1567,7 +1572,9 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    neither does a `success` of an earlier definition the controller has not checked again yet, nor one of the app
    without a digest. The aggregate `agent/ci` that the app's account created `success` under that digest stands for
    every required check (it is `success` only when every check of that definition passed), so a repository whose
-   setting `statuses` is `aggregate` passes the gate as well. `github.get_checks` keeps GitHub's combined state (its contract is unchanged), so a status an
+   setting `statuses` is `aggregate` passes the gate as well; it never hides a red status, since the state of the
+   head's checks above counts every context's newest status (a heavy check's `failure` behind an `agent/ci` `success`
+   of a restarted controller still refuses, step 4). `github.get_checks` keeps GitHub's combined state (its contract is unchanged), so a status an
    earlier definition left on the head shows there until the next head; the gate's refusal names the state the gate
    read. A base without a
    valid definition, or a runner whose CI area the controller has named no app to yet (also right after a restart of

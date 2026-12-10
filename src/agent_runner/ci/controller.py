@@ -33,12 +33,15 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    exactly that head of an open pull request, the named checks (without names: every heavy check of the base's
    definition). It is how a person - or a session on a person's explicit order - starts a heavy check; a command for
    another head (an older one, or one of another pull request) is dropped (`ci.order_dropped reason=not_the_head`), and
-   a check that already has a run on the head is not started twice. The heads live in memory only, so a restarted
-   controller applies again every command among the newest comments that names a current head: the heavy check comes
-   back into the head's runs and its aggregate under the same key (repository, number, head, digest, name), so the
-   runner joins it while it still knows it, and a heavy check that ran and failed keeps blocking the merge instead of
-   an aggregate of the light checks alone. A heavy check started so waits for the head's Review 1 comment like before
-   (ADR-655, below); the head of a release rule's pull request does not.
+   a check that already has a run on the head is not started twice. A heavy check that ran always gets its own status
+   `agent/<name>`, also when the repository's `statuses` is `aggregate` (`posts_check`). The heads live in memory
+   only: a restarted controller applies again every command among the newest comments it reads (`AppGitHub.orders`)
+   that names a current head, and the heavy check comes back into the head's runs and its aggregate under the same
+   key (repository, number, head, digest, name), so the runner joins it while it still knows it. A command older than
+   those comments is not read again: the head's aggregate then counts its light checks alone, but the heavy check's
+   own status from before the restart stays on the commit, so the merge gate still requires it and a red one keeps
+   blocking the merge (`merge.ran_of`, `merge.checks_state`). A heavy check started so waits for the head's Review 1
+   comment like before (ADR-655, below); the head of a release rule's pull request does not.
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
@@ -98,7 +101,8 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
 
 Which of these statuses reach GitHub is the repository's setting `statuses` (`repos.py`, `aggregate.py`): the
 statuses per check above on `agent/<name>` (`checks`), the aggregate of all checks of the head on `agent/ci` alone
-(`aggregate`), or both (`both`, the default of the transition). The aggregate is `pending` while a check waits for
+(`aggregate`; a heavy check gets its `agent/<name>` here as well, step 2a), or both (`both`, the default of the
+transition). The aggregate is `pending` while a check waits for
 Review 1, is queued or runs, `failure`/`error` as soon as one check ended other than `passed` (naming it), `success`
 only when every check passed, and `error` "superseded by a newer head" when its head is superseded while a check was
 open (a superseded head whose checks had ended gets its final aggregate if GitHub had not taken it). That last word of
@@ -206,6 +210,14 @@ def light_allowed(pull: Pull) -> bool:
     """Whether the light checks of the pull request's head may start (ADR-889 rules 1-3): it is not a draft, or it
     carries the label `ci`. No pull request event, label or state ever starts a heavy check."""
     return not pull.draft or any(label.lower() == CI_LABEL for label in pull.labels)
+
+
+def posts_check(repository: Repository, run: Run) -> bool:
+    """Whether the check's own status `agent/<name>` goes to GitHub: while the repository's `statuses` names the
+    checks, and for a heavy check always, also with `statuses` = `aggregate` (ADR-889). The heads live in memory only,
+    so a restarted controller that no longer knows a manual command leaves a heavy check out of the head's aggregate;
+    its own status stays on the commit and the merge gate counts it (`merge.ran_of`, `merge.checks_state`)."""
+    return repository.per_check or run.check.heavy
 
 
 def priority_of(pull: Pull, release: bool) -> int:
@@ -765,7 +777,7 @@ class Controller:
                     await self.link.call("cancel", check_id=run.check_id, reason=reason)
             run.state, run.reason = "cancelled", reason
             self.metrics.ended["cancelled"] += 1
-            if superseded and repository.per_check:
+            if superseded and posts_check(repository, run):
                 with contextlib.suppress(GitHubUnavailable):
                     await self.github.status(
                         repository,
@@ -1177,7 +1189,8 @@ class Controller:
 
     async def _post(self, head: Head) -> None:
         """Report the head's checks for its page (`_report`) first, then post every status of the head that GitHub does
-        not have yet (module docstring): per check while the repository's `statuses` names them, the aggregate
+        not have yet (module docstring): per check while the repository's `statuses` names them and for a heavy check
+        always (`posts_check`), the aggregate
         `agent/ci` while it names that. So the run's first event is normally on its way before a status can name its
         page; a runner that is away or refuses the report does not hold the statuses back (ADR-691 section 3). The
         statuses of the checks - `agent/<name>` and the aggregate - link to the head's page (`target`); a status of a
@@ -1188,12 +1201,11 @@ class Controller:
             if await self._status(head, context, state, description, link):
                 head.extra.remove((context, state, description))
         page = self.target(head)
-        if head.repository.per_check:
-            for run in head.runs:
-                if run.want is not None and run.want != run.posted:
-                    state, description = run.want
-                    if await self._status(head, run.check.context, state, stamped(head.version, description), page):
-                        run.posted = run.want
+        for run in head.runs:
+            if posts_check(head.repository, run) and run.want is not None and run.want != run.posted:
+                state, description = run.want
+                if await self._status(head, run.check.context, state, stamped(head.version, description), page):
+                    run.posted = run.want
         if head.repository.aggregated and head.runs:
             summary = head.summary()
             if summary != head.summary_posted and await self._status(

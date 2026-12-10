@@ -30,6 +30,8 @@ CONTROL = frozenset({"a38-guard.yml", "a38-pr-event.yml", "platform-release-sour
 CONTROL_USES = {
     "a38-guard.yml": ("DFXswiss/agent/.github/actions/a38-guard@",),
     "auto-release-pr.yaml": ("actions/checkout@",),
+    # the release ancestry check reads the history of a release pull request's head (git only, no build or test)
+    "platform-release-source.yml": ("actions/checkout@",),
 }
 """The only actions a control job may use (pinned per file; any other `uses` fails)."""
 DEPLOY = frozenset({"agent-core-dev.yaml", "agent-core-prd.yaml"})

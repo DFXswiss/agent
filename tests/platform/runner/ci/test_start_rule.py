@@ -255,6 +255,64 @@ def test_a_restart_brings_a_failed_heavy_check_back_into_the_aggregate(tmp_path:
     assert [run.check.name for run in restarted.heads[(REPO, 7)].runs] == ["lint", "suite"]
 
 
+def _gate(github: Any, version: str) -> str | None:
+    """Why the merge gate (`github.merge`) refuses the head with the base's `MIXED`, from the head's statuses at GitHub:
+    the state of the head's checks (the newest status of each context) when it is not `success`, else the required
+    checks that are not green; None: it merges."""
+    from agent_runner.github.merge import Status, checks_state, green_of, ran_of  # noqa: PLC0415
+
+    login = "agent-ci[bot]"
+    found = tuple(
+        Status(context, state, description, login)
+        for sha, context, state, description, _url in reversed(github.statuses)
+        if sha == SHA
+    )
+    newest: dict[str, str] = {}
+    for status in found:
+        newest.setdefault(status.context, status.state)
+    state = checks_state([], [{"context": context, "state": value} for context, value in newest.items()])
+    heavy = frozenset({"agent/suite", "agent/e2e"})
+    required = frozenset({"agent/lint"}) | (heavy & ran_of(found, login, version))
+    green = green_of(found, login, version)
+    missing = [] if "agent/ci" in green else sorted(required - green)
+    if state != "success":
+        return f"they are {state}"
+    return f"missing {', '.join(missing)}" if missing else None
+
+
+@pytest.mark.parametrize("statuses", ["aggregate", "both"])
+def test_a_failed_heavy_check_keeps_blocking_after_a_restart_that_lost_its_command(
+    tmp_path: Path, statuses: str
+) -> None:
+    """The restarted controller no longer reads the command (it fell out of the newest comments of the repository): it
+    starts the light check alone and posts `agent/ci` `success` "1 of 1 passed" under the same digest. The heavy check's
+    own red status `agent/suite` from before the restart - posted also with `statuses` = `aggregate` - stays on the
+    commit, so the merge gate still finds the check that ran and refuses the merge."""
+    control, _link, github, _clock, _logs, orders = _mixed(tmp_path, repositories=[_repository(statuses)])
+    link = JoiningLink()
+    control.link = link
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    ids = {body["check"]["name"]: f"ck-{index:012x}" for index, body in enumerate(link.ops("check"), start=1)}
+    link.finish(ids["lint"])
+    link.finish(ids["suite"], "failed")
+    _tick(control, poll=False)
+    version = control.heads[(REPO, 7)].version
+    assert _gate(github, version) == "they are failure"
+    orders.clear()  # the command is no longer among the comments the restarted controller reads
+    restarted = _restart(control)
+    for _ in range(3):
+        _tick(restarted)
+    assert [run.check.name for run in restarted.heads[(REPO, 7)].runs] == ["lint"]
+    assert restarted.heads[(REPO, 7)].version == version
+    assert _aggregates(github)[-1] == ("success", "1 of 1 passed")  # the aggregate knows the light check alone
+    # the merge gate refuses: the failed heavy check's own status from before the restart still counts
+    assert _gate(github, version) == "they are failure"
+    assert _statuses(github, "agent/suite")[-1][0] == "failure"
+
+
 def test_a_heavy_check_running_at_a_restart_gets_its_final_status(tmp_path: Path) -> None:
     """Per check: a heavy check that runs while the controller restarts is followed again and ends with its result,
     instead of staying `pending`."""
