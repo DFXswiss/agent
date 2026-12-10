@@ -5,7 +5,6 @@ import { marketPrices } from '../../src/core/consumption/prices';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { routes as billingRoutes } from '../../src/ui/screens/billing/routes';
-import { FRESH_MS } from '../../src/ui/hooks/useFreshReload';
 import { BillingSection, section } from '../../src/ui/settings/sections/billing';
 import { CreditBadge, headerItem, REFRESH_MS } from '../../src/ui/shell/header/billing';
 import { ChargesTab } from '../../src/ui/task-tabs/charges/ChargesTab';
@@ -230,7 +229,7 @@ describe('the market prices of the USD equivalent (ADR-477 section 7)', () => {
       await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/billing`)).toHaveLength(1));
       // the balance changes with every booking: read again on the interval, never only on mount (owner rule 2026-12-10)
       await act(async () => {
-        vi.advanceTimersByTime(FRESH_MS);
+        vi.advanceTimersByTime(REFRESH_MS);
       });
       await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/billing`)).toHaveLength(2));
       act(() => {
@@ -242,7 +241,7 @@ describe('the market prices of the USD equivalent (ADR-477 section 7)', () => {
         throw new HubError('unavailable', 503);
       });
       await act(async () => {
-        vi.advanceTimersByTime(FRESH_MS);
+        vi.advanceTimersByTime(REFRESH_MS);
       });
       expect(await screen.findByTestId('billing.load-failed')).toHaveAttribute('data-code', 'unavailable');
     } finally {

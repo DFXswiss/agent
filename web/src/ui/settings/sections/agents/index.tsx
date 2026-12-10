@@ -21,6 +21,7 @@ import { requestErrorCode } from '../../../../core/requests/client';
 import { activeOrchestrators, type AgentEntry, LIVE_STATES } from '../../../../core/store/slices/agents';
 import { useNow } from '../../../countdown/useNow';
 import { useFreshReload } from '../../../hooks/useFreshReload';
+import { PRESENCE_REFRESH_MS } from '../../../screens/devices/presence';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import type { SettingsSection } from '../../../registries/settings-sections';
@@ -127,8 +128,9 @@ export function AgentsSection() {
   const [failure, setFailure] = useState<string | null>(null);
   const load = useCallback(() => void loadAgents(app.tasks), [app]);
   useEffect(load, [load]);
-  // the agents' state and last use change without a frame: read again while the section is open (owner rule 2026-12-10)
-  useFreshReload(app.store, load);
+  // the agents' state and last use change without a frame: read again while the section is open, as often as the
+  // presence of devices is read (owner rule 2026-12-10)
+  useFreshReload(app.store, load, PRESENCE_REFRESH_MS);
   const close = () => {
     setTarget(null);
     setFailure(null);

@@ -11,24 +11,31 @@ A record is `verified` when every check below passes, else `unverifiable`:
 2. its author is a writer of the owner's records, with the signing key the database holds now: the owner (registered
    identity, `hub.user_identity`), an active own-identity agent of the owner whose certificate verifies under that
    identity (`agent_hub.agents.store.agent_author_key`, ADR-082 section 9.5) or a device eligible for the owner's `CK`
-   (`agent_hub.credentials.eligibility.is_eligible`, the `cred` reader rule W2 of the verified membership logs);
+   (`agent_hub.credentials.eligibility.eligible_device_ids`, the `cred` reader rule W2 of the verified membership
+   logs);
 3. the stored signature verifies under that key (`agent_hub.crypto.credential.verify_credential`);
 4. the record's epoch is an epoch of the owner's `CK` the hub holds (`hub.scope_epoch`, scope `cred`).
 
 These are the checks a client makes before it opens the record (`openSubscription` of the web), as far as they need
-no secret key; whether the client holds the key of the epoch is not asked: that is the client's display.
+no secret key; whether the client holds the key of the epoch is not asked: that is the client's display. One narrow
+difference stays: a platform device that joined an organization by itself stays eligible at the hub
+(`eligible_device_ids`, the projections) after that organization lost platform access, until its assignment ends,
+while the web client already leaves it out by the verified platform log (`PlatformState.excluded`, ADR-471); its
+records count here until then. The writers are looked up once per read (`verdicts`): the eligible devices of the
+owner in one query, every other author once.
 """
 
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
 from agent_hub.agents.store import agent_author_key
-from agent_hub.credentials.eligibility import is_eligible
+from agent_hub.credentials.eligibility import eligible_device_ids
 from agent_hub.credentials.records import SUBSCRIPTION, Identity, identity_key, record_json
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.errors import CryptoError
@@ -46,10 +53,8 @@ def _epochs(connection: Connection, owner: UUID) -> set[int]:
     return {int(row[0]) for row in rows}
 
 
-def _author_key(connection: Connection, owner: UUID, author: object) -> bytes | None:
+def _author_key(connection: Connection, owner: UUID, author: str, writers: Writers) -> bytes | None:
     """The signing key of a writer of the owner's records (module docstring, step 2), None for anyone else."""
-    if not isinstance(author, str):
-        return None
     try:
         author_id = UUID(author)
     except ValueError:
@@ -58,28 +63,43 @@ def _author_key(connection: Connection, owner: UUID, author: object) -> bytes | 
         return identity_key(connection, owner)
     device = connection.execute("SELECT sig_pub FROM hub.device WHERE id = %s", (author_id,)).fetchone()
     if device is not None:
-        return bytes(device[0]) if is_eligible(connection, author_id, owner) else None
+        return bytes(device[0]) if author_id in writers.eligible() else None
     try:
         return agent_author_key(connection, owner, author_id)
     except HubError:
         return None
 
 
-def verdict(
-    connection: Connection,
-    identity: Identity,
-    epochs: set[int],
-    keys: dict[object, bytes | None] | None = None,
-) -> str:
-    """`verified` or `unverifiable` for one stored record of the owner (module docstring); `epochs`: `_epochs`; `keys`:
-    the writers' keys already looked up in this read, by author (one lookup per author, not per record)."""
+@dataclass
+class Writers:
+    """The writers of one owner's records as one read looks them up (module docstring): every author once, the
+    eligible devices in one query when the first device author comes."""
+
+    connection: Connection
+    owner: UUID
+    keys: dict[str, bytes | None] = field(default_factory=dict)
+    devices: set[UUID] | None = None
+
+    def key(self, author: str) -> bytes | None:
+        """The signing key of `author` when it is a writer of the owner's records, else None (`_author_key`)."""
+        if author not in self.keys:
+            self.keys[author] = _author_key(self.connection, self.owner, author, self)
+        return self.keys[author]
+
+    def eligible(self) -> set[UUID]:
+        """The devices eligible for the owner's `CK`, read once."""
+        if self.devices is None:
+            self.devices = eligible_device_ids(self.connection, self.owner)
+        return self.devices
+
+
+def verdict(connection: Connection, identity: Identity, epochs: set[int], writers: Writers | None = None) -> str:
+    """`verified` or `unverifiable` for one stored record of the owner (module docstring); `epochs`: `_epochs`;
+    `writers`: the writers looked up in this read so far (a new lookup without)."""
     author = _author(identity)
     if author is None:
         return UNVERIFIABLE
-    known = {} if keys is None else keys
-    if author not in known:
-        known[author] = _author_key(connection, identity.owner.id, author)
-    key = known[author]
+    key = (writers or Writers(connection, identity.owner.id)).key(author)
     if key is None:
         return UNVERIFIABLE
     try:
@@ -108,5 +128,5 @@ def _author(identity: Identity) -> str | None:
 def verdicts(connection: Connection, owner: UUID, identities: list[Identity]) -> dict[UUID, str]:
     """The verdict of every given record of the owner, by record ID."""
     epochs = _epochs(connection, owner)
-    keys: dict[object, bytes | None] = {}
-    return {identity.id: verdict(connection, identity, epochs, keys) for identity in identities}
+    writers = Writers(connection, owner)
+    return {identity.id: verdict(connection, identity, epochs, writers) for identity in identities}

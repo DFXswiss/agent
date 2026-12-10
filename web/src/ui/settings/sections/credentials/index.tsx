@@ -7,6 +7,7 @@ import { loadCredentials } from '../../../../core/credentials/records';
 import { requestErrorCode } from '../../../../core/requests/client';
 import type { SettingsSection } from '../../../registries/settings-sections';
 import { useFreshReload } from '../../../hooks/useFreshReload';
+import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../../subscriptions/useSubscriptions';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
@@ -33,8 +34,9 @@ export function CredentialsSection() {
     setLoadError(null);
     load();
   };
-  // read again while the section is open, never only on mount (owner rule 2026-12-10)
-  useFreshReload(app.store, load);
+  // read again while the section is open, never only on mount (owner rule 2026-12-10): as often as the subscription
+  // list reads the user's records
+  useFreshReload(app.store, load, SUBSCRIPTIONS_REFRESH_MS);
   const done = useCallback(
     (email: string | null) => {
       setLogging(false);

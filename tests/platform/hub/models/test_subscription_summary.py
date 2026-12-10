@@ -276,6 +276,27 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
     assert audit_rows(keys.bill.meter.desk, "read.me.subscriptions.summary")
 
 
+def test_an_unreadable_token_file_asks_the_operator_in_the_decision_tile(keys: Keys) -> None:
+    """`subscription_requests` of `GET /v1/me/attention/summary` counts, for the holder of the role `operator`, every
+    token file of a granted organization that cannot be read (owner rule 2026-12-10: the hub counts it)."""
+    writer = keys.bill.meter.scene.writer
+    _scene(keys)
+
+    def requests() -> int:
+        response = writer.browser.get("/v1/me/attention/summary")
+        assert response.status_code == 200, response.text
+        return int(response.json()["subscription_requests"])
+
+    # the scene's token files can be read, and without the role nobody is shown a token file
+    assert requests() == 0
+    at = keys.bill.meter.time()
+    unreadable = [_subscription("seat-c", "exhausted", readable=False, limited_at=at, fetched_at=at)]
+    assert keys.status("operator_quota", {"at": at, "subscriptions": unreadable}) == ("ok", None)
+    assert requests() == 0
+    _operator(keys, writer.id)
+    assert requests() == 1
+
+
 def test_the_summary_is_the_callers_own_and_needs_the_role_for_token_files(keys: Keys) -> None:
     meter = keys.bill.meter
     writer = meter.scene.writer

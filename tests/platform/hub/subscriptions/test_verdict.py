@@ -13,6 +13,7 @@ from agent_hub.credentials.records import load_identity
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.crypto.ids import uuid7
 from agent_hub.subscriptions import verdict
+from tests.platform.hub.agents.own import own_agent
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor
 
@@ -58,6 +59,18 @@ def test_the_hub_verifies_a_record_from_the_stored_record_and_keys(desk: Desk) -
     # the owner's identity and a device eligible for the owner's CK are writers
     assert _verdict(desk, _store(desk, writer, _sealed(desk, writer))) == verdict.VERIFIED
     assert _verdict(desk, _store(desk, writer, _sealed(desk, writer, author=desk.scene.device))) == verdict.VERIFIED
+
+
+def test_an_active_own_identity_agent_is_a_writer_and_a_revoked_one_is_not(desk: Desk) -> None:
+    # a user without an organization and `CK` yet: the agent is confirmed before the user's first `CK` epoch
+    writer = desk.world.user()
+    own = own_agent(desk.hub, writer, [])
+    desk.ck(writer, 1)
+    record = _store(desk, writer, _sealed(desk, writer, author=own.actor))
+    assert _verdict(desk, record) == verdict.VERIFIED
+    # revoked: its records no longer verify (the web client refuses the author as well)
+    assert writer.browser.delete(f"/v1/me/agents/{own.agent.agent_id}").status_code == 200
+    assert _verdict(desk, record) == verdict.UNVERIFIABLE
 
 
 def test_a_record_that_does_not_verify_is_unverifiable(desk: Desk) -> None:

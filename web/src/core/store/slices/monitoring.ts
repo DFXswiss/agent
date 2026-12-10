@@ -157,7 +157,7 @@ const loading = new WeakMap<Store, Map<string, Promise<void>>>();
 /**
  * Reads one series (`GET /v1/monitoring/series`) into the slice under `seriesKey(request)`: by its range, or with
  * `window` (a further metric of a chart, `loadChart`). A key that is loaded already is read again only with `again`
- * (an open chart's re-read, `CHART_POLL_MS`: a range relative to now moves on, owner rule 2026-12-10) - the loaded
+ * (an open chart's re-read, `pollCharts`: a range relative to now moves on, owner rule 2026-12-10) - the loaded
  * points stay shown until the answer replaces them, a failed re-read shows its failure; one that is loading is waited
  * for.
  */
@@ -221,23 +221,21 @@ export async function loadChart(
   await Promise.all(rest.map((request) => loadSeries(context, request, entry.window, again)));
 }
 
-/** How often an open chart reads its series again: its range is relative to now (the monitoring overview's
- *  interval). */
-export const CHART_POLL_MS = 60_000;
-
 const pageVisible = (): boolean => globalThis.document?.visibilityState !== 'hidden';
 
-/** Reads the open `charts` again every `CHART_POLL_MS` while the page is `visible` (owner rule 2026-12-10: a chart
- *  never stays at the time it opened); returns the stop. */
+/** Reads the open `charts` again every `every` ms - the interval of the monitoring overview (`POLL_MS` of
+ *  `ui/screens/monitoring/view.tsx`): a chart's range is relative to now - while the page is `visible` (owner rule
+ *  2026-12-10: a chart never stays at the time it opened); returns the stop. */
 export function pollCharts(
   context: MonitoringContext,
   charts: readonly (readonly SeriesRequest[])[],
+  every: number,
   visible: () => boolean = pageVisible,
 ): () => void {
   const timer = setInterval(() => {
     if (!visible()) return;
     for (const requests of charts) void loadChart(context, requests, true);
-  }, CHART_POLL_MS);
+  }, every);
   return () => clearInterval(timer);
 }
 

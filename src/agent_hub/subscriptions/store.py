@@ -162,13 +162,16 @@ def need_of(stored: dict[str, Any] | None, reading: dict[str, Any] | None) -> di
     return {"cause": "unreadable", "blocker": "manual", "since": reading["fetched_at"]}
 
 
-def rows_for(connection: Connection, user: UUID, now: datetime) -> list[dict[str, Any]]:
-    """`GET /v1/me/subscriptions` (module docstring)."""
+def rows_for(
+    connection: Connection, user: UUID, now: datetime, identities: list[Identity] | None = None
+) -> list[dict[str, Any]]:
+    """`GET /v1/me/subscriptions` (module docstring); `identities`: the user's records when the caller read them
+    already (`owner_records`), so they are read once."""
     readings = _further_readings(connection, "owner_id = %s", user)
     duplicate = bool(duplicate_owners(connection, [user]))
     needs = need.of_owner(connection, user)
     found = []
-    for identity in owner_records(connection, user):
+    for identity in owner_records(connection, user) if identities is None else identities:
         if identity.primary:
             reading = _primary_reading(connection, user)
             state = None if reading is None else own_usage(connection, user, reading["windows"], now)
@@ -178,7 +181,9 @@ def rows_for(connection: Connection, user: UUID, now: datetime) -> list[dict[str
             state = None if reading is None else subscription_usage(reading["windows"], now)
             fable = None if reading is None else subscription_usage(reading["windows"], now, fable=True)
         row = {**subscription_meta(identity), "reading": reading, "state": state, "fable_state": fable}
-        found.append({**row, "duplicate": duplicate and identity.primary, "need": need_of(needs.get(identity.id), reading)})
+        found.append(
+            {**row, "duplicate": duplicate and identity.primary, "need": need_of(needs.get(identity.id), reading)}
+        )
     return found
 
 

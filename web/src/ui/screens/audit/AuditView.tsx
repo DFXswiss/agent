@@ -608,8 +608,7 @@ export function AuditView({
     );
     if (people.length === 0) return;
     void ensureMarks(app.store, people);
-    if (app.store.getState().support.orgs[org] === undefined) void loadOrgSupport(app.tasks, org);
-  }, [app, org, rows, platform]);
+  }, [app, rows, platform]);
   const loading = view.status === 'loading';
   const paging: ListPaging = {
     hasMore: view.next !== null,

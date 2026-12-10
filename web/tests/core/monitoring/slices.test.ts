@@ -10,7 +10,6 @@ import { createStore } from '../../../src/core/store';
 import { setActiveOrg } from '../../../src/core/store/slices/session';
 import { auditView, loadAudit, verifyAudit, verifyState, viewKey } from '../../../src/core/store/slices/audit';
 import {
-  CHART_POLL_MS,
   dropSeries,
   frames,
   loadChart,
@@ -375,18 +374,29 @@ describe('monitoring slice', () => {
       const request = { kind: 'device' as const, id: DEV, metric: 'cpu_ratio' as const, range: '1h' };
       t.client.on('GET /v1/monitoring/series', () => ({ points: [[iso(T0), 0.5]], ...WINDOW }));
       await loadChart(t.context, [request]);
+      const every = 60_000;
       let visible = true;
-      const stop = pollCharts(t.context, [[request]], () => visible);
+      const stop = pollCharts(t.context, [[request]], every, () => visible);
       const reads = () => t.client.of('GET /v1/monitoring/series').length;
-      vi.advanceTimersByTime(CHART_POLL_MS);
+      vi.advanceTimersByTime(every);
       await vi.waitFor(() => expect(reads()).toBe(2));
+      // the re-read ends (its answer applied) before the next tick
+      await vi.waitFor(() =>
+        expect(t.store.getState().monitoring.series[seriesKey(request)]?.points).toEqual([[T0, 0.5]]),
+      );
+      for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
       // a hidden page reads nothing; a stopped poll neither
       visible = false;
-      vi.advanceTimersByTime(CHART_POLL_MS);
+      vi.advanceTimersByTime(every);
       visible = true;
       stop();
-      vi.advanceTimersByTime(CHART_POLL_MS);
+      vi.advanceTimersByTime(every);
       expect(reads()).toBe(2);
+      // without a page (no document) the poll reads as on a visible one
+      const plain = pollCharts(t.context, [[request]], every);
+      vi.advanceTimersByTime(every);
+      await vi.waitFor(() => expect(reads()).toBe(3));
+      plain();
     } finally {
       vi.useRealTimers();
     }

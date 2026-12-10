@@ -1024,7 +1024,7 @@ def _records(connection: Connection, user: UUID, query: Query, now: datetime) ->
     stored = owner_records(connection, user)
     verdicts = {str(key): found for key, found in verdict_rule.verdicts(connection, user, stored).items()}
     rows = []
-    for item in rows_for(connection, user, now):
+    for item in rows_for(connection, user, now, stored):
         record = item["id"]
         verdict = verdicts.get(record, UNVERIFIABLE)
         known = verdict == VERIFIED
@@ -1247,11 +1247,12 @@ def owner_requests(connection: Connection, user: UUID, platform: PlatformState |
     the hub verifies (`verdict_rule`) whose need names a blocker (a login or the provider's check for humans; one the
     platform logs in itself has none), and for the holder of the role `operator` every token file of a granted
     organization that cannot be read (its operator logs it in)."""
-    verdicts = verdict_rule.verdicts(connection, user, owner_records(connection, user))
+    stored = owner_records(connection, user)
+    verdicts = verdict_rule.verdicts(connection, user, stored)
     # the need as `GET /v1/me/subscriptions` names it (`store.need_of`), so the tile and the list agree
     records = sum(
         1
-        for row in rows_for(connection, user, now)
+        for row in rows_for(connection, user, now, stored)
         if verdicts.get(UUID(row["id"])) == VERIFIED and row["need"] is not None and row["need"]["blocker"] is not None
     )
     files = sum(1 for entry in _files(connection, _granted(connection, user, platform), now) if not entry["readable"])

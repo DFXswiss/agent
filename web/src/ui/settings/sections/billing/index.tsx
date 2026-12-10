@@ -20,6 +20,7 @@ import { useNow } from '../../../countdown/useNow';
 import { requestErrorCode } from '../../../../core/requests/client';
 import type { SettingsSection } from '../../../registries/settings-sections';
 import { useFreshReload } from '../../../hooks/useFreshReload';
+import { REFRESH_MS as CREDIT_REFRESH_MS } from '../../../shell/header/billing';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
@@ -254,9 +255,9 @@ export function BillingSection() {
     setLoadError(null);
     refresh();
   };
-  // the balance changes with every booking (`billing.settle`): read again while the page is open (owner rule
-  // 2026-12-10, `useFreshReload`), never only on mount and "Reload"
-  useFreshReload(app.store, refresh);
+  // the balance changes with every booking (`billing.settle`): read again while the page is open, as often as the
+  // credit badge reads it (owner rule 2026-12-10, `useFreshReload`), never only on mount and "Reload"
+  useFreshReload(app.store, refresh, CREDIT_REFRESH_MS);
   return (
     <div className="flex flex-col gap-3" data-testid="billing.section">
       <ActiveOrg testId="billing.org" />

@@ -21,6 +21,7 @@ import { formatPercent } from '../../../../core/monitoring/units';
 import { requestErrorCode } from '../../../../core/requests/client';
 import type { SettingsSection } from '../../../registries/settings-sections';
 import { useFreshReload } from '../../../hooks/useFreshReload';
+import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../../subscriptions/useSubscriptions';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
@@ -166,8 +167,9 @@ export function ModelQuotasSection() {
     setLoadError(null);
     load();
   };
-  // quotas change with every reading of a device: read again while the page is open (owner rule 2026-12-10)
-  useFreshReload(app.store, load);
+  // quotas change with every reading of a device: read again while the page is open, as often as the subscription list
+  // reads its readings (owner rule 2026-12-10)
+  useFreshReload(app.store, load, SUBSCRIPTIONS_REFRESH_MS);
   return (
     <div className="flex flex-col gap-3" data-testid="model-quotas.section">
       <p className="text-sm text-gray-600">{t('model.org.intro')}</p>

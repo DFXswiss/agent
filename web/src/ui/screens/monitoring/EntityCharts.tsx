@@ -18,6 +18,7 @@ import {
   type SeriesRequest,
 } from '../../../core/monitoring/series';
 import { dropSeries, loadChart, pollCharts, selectChart } from '../../../core/store/slices/monitoring';
+import { POLL_MS } from './view';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
@@ -103,6 +104,7 @@ export function EntityCharts(props: { readonly kind: EntityKind; readonly id: st
     const stop = pollCharts(
       app.tasks,
       requests.map((chart) => chart.requests),
+      POLL_MS,
     );
     return () => {
       stop();
