@@ -49,7 +49,7 @@ CANCEL_TARGETS = LIGHT_FILES | HEAVY_SUITES
 CONTROL = frozenset({"a38-guard.yml", "a38-pr-event.yml", "platform-release-source.yml", "auto-release-pr.yaml"})
 """Control workflows: no build and no test; their triggers and jobs are pinned exactly (`CONTROL_PINS`)."""
 CONTROL_PINS = {
-    "a38-guard.yml": "b37aca23a2401e18f9ff30623dca8adb455c9bf63a5f2d1df577461fecd8b522",
+    "a38-guard.yml": "78de8a23a2f40f1e38043d671712bb3177727f1f8871ee3d3b358ab42d472f0f",
     "a38-pr-event.yml": "1126c3080e67e9ada7668ab31f258ebfaaff6f55ee535cc30e66cb6f9b692117",
     "auto-release-pr.yaml": "13bc03d7de1ec3e827c324588ae5da6dd31eede6a76f787bd19ac3efbb95d72b",
     "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
@@ -58,17 +58,17 @@ CONTROL_PINS = {
 runner or job fails until the owner's rule covers it and the pin is updated here."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "80db8f40d1bfba5cd626dbf3a9a21ab85d4c9c0cc80c776c847854e2966af8f8",
+    f"{WF}ci-after-review-1.yml": "011a5bc09e15b7f06eb05a1a4a77dcb4f7d68bd67f8541b7d41c15c6bc83a477",
     f"{WF}ci-cancel-platform-pr-check.yml": "b703759721ee17f03e49b6708926f7e459c77b2a0582a0c54c236bede39915ea",
     f"{WF}ci-cancel-platform-runner.yml": "203c6d65136d3a98c9bf05221c204e768358e43eb0964e7b83130b192df3803b",
     f"{WF}ci-cancel-platform-static.yml": "8d19cb7ca4cfd0b3553b610e421046afa283e29b78a3374890aa816df8049e53",
     f"{WF}ci-cancel-platform-web.yml": "0d267634f970a358150248f0f81b58bc8b17ca6001a923997ebc820de2522c15",
     f"{WF}ci-cancel-platform-web-e2e.yml": "4a64e63c8a6064f3299dc0cb8f81e5e68f6d545bc354faf9c5358f02bac2f750",
     f"{WF}ci-cancel-test.yml": "bc8221495431f61385d17e8fdd95dece4cd8881a77a5a382937a469f1feb0935",
-    f"{WF}a38-guard.yml": "83fbd1d23cff30f7d77c263101133558280c868fa93a38075b5bb70416881f2f",
+    f"{WF}a38-guard.yml": "c29d63b0a8ff4d5b69b086caa9b801c68e200f8df1e53fa476f92837fe4af12c",
     f"{WF}a38-pr-event.yml": "7d9b1a61dcfbb7883243e6f3ef86ac347ec8735edb4945b5f74e4aa39605f713",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
-    "examples/a38-guard.yml": "2d819a3b605c792c23eaf3b282158681c16e67e7301fad5c5d4c00b8f52cc85d",
+    "examples/a38-guard.yml": "f601f50080cf3130eefc2af6d055a5646072c4b7e003066583adc3462a6d313d",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
 """Extends `CONTROL_PINS`: the stable control workflow files of this rule, each pinned whole by the SHA-256 of its
@@ -78,7 +78,7 @@ pin here is updated, so every change shows as a visible pin update in the pull r
 `platform-static` and `platform-pr-check` are not pinned whole; their structural checks stay."""
 RUNNERS = frozenset({"ubuntu-latest"})
 """The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
-GATE_SCRIPT_SHA256 = "df657b49b682bbb9130579edd86b4da62c4777b0b72d6d0d4a79df611c36ae8f"
+GATE_SCRIPT_SHA256 = "6c2f67bb5cb49742761b8a2d5dcb521f302a66921b34594347d9ef74ad8804b2"
 """SHA-256 of the exact text of the gate step's script (`run`, ADR-902): the whole script is pinned, so no part of it
 - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - can change
 without the owner's review and a new pin here. Its behaviour is tested by running it with a fake `gh`."""
@@ -111,14 +111,18 @@ CONTROL_USES = {
 DEPLOY = frozenset({"agent-core-dev.yaml", "agent-core-prd.yaml"})
 """Deploy workflows: unchanged, with their own serialization (today: no concurrency group)."""
 TRUSTED_ASSOCIATION = (
-    'contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]\'), github.event.comment.author_association)'
+    "(github.event.comment.user.type != 'Bot' && "
+    'contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]\'), github.event.comment.author_association))'
 )
+"""A person's accepted association. A bot's association never counts: GitHub gives a bot account `CONTRIBUTOR` once one
+of its commits is on the default branch (`github-actions[bot]`, `renovate[bot]`, `dependabot[bot]`), so the type check
+keeps every bot but the allowlisted platform App out (app#1872 Review 2)."""
 PLATFORM_APP_CLAUSE = (
     "(github.event.comment.user.type == 'Bot' && "
     "contains(fromJSON('[\"dfx-agent[bot]\"]'), github.event.comment.user.login))"
 )
 """The platform App whose comments count (ADR-902): a pull request it opened gets its Review 1 comment from
-that App, which has none of the accepted author associations and is no collaborator. Any other bot is refused."""
+that App, which is no collaborator. Any other bot is refused, whatever its association."""
 TRUSTED_POSTER = f"({TRUSTED_ASSOCIATION} || {PLATFORM_APP_CLAUSE})"
 RELEASE_RUN = (
     "(github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && "
@@ -1547,6 +1551,36 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: d["jobs"][GATE_JOB]["steps"].insert(0, {"uses": "actions/checkout@v7"}),
         "checks out or uses",
     ),
+    # a bot's association never counts: dropping the type check lets github-actions[bot], renovate[bot] or
+    # dependabot[bot] (CONTRIBUTOR once one of their commits is on the default branch) start the gate or the guard
+    (
+        "A-bot-type-check-dropped-gate",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update(
+            {"if": d["jobs"][GATE_JOB]["if"].replace("github.event.comment.user.type != 'Bot' && ", "")}
+        ),
+        "the gate condition changed",
+    ),
+    (
+        "A-bot-type-check-dropped-guard",
+        "a38-guard.yml",
+        lambda d: _guard_replace(d, "if", "github.event.comment.user.type != 'Bot' && ", ""),
+        "takes a runner on issue_comment",
+    ),
+    (
+        "A-bot-type-check-dropped-guard-group",
+        "a38-guard.yml",
+        lambda d: _guard_replace(d, "group", "github.event.comment.user.type != 'Bot' && ", ""),
+        "serialized workflow's group changed",
+    ),
+    (
+        "A-bot-type-check-inverted-gate",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update(
+            {"if": d["jobs"][GATE_JOB]["if"].replace("user.type != 'Bot' &&", "user.type != 'User' &&")}
+        ),
+        "the gate condition changed",
+    ),
     (
         "G1-write-token",
         GATE_FILE,
@@ -2787,14 +2821,15 @@ def run_gate(
     permissions: dict[str, Any] | None = None,
     ok: bool = True,
     output: list[str] | None = None,
+    script: str | None = None,
 ) -> list[list[str]]:
     """The gate's step as GitHub runs it (`python3 -I <file>`), its `gh` a fake that serves the pull request, the
     comments and the files and records each `gh workflow run` it accepts; `refuse` makes it refuse a dispatch (with
     inputs only, unless `inputs_only` is False) with `message`; `ok` is whether the gate must succeed, `output`
-    collects its stdout and stderr."""
-    script = load(WORKFLOWS / GATE_FILE)["jobs"][GATE_JOB]["steps"][0]
-    assert script["shell"] == "python3 -I {0}"
-    (tmp_path / "gate.py").write_text(script["run"], encoding="utf-8")
+    collects its stdout and stderr; `script` replaces the committed script (a mutation under test)."""
+    step = load(WORKFLOWS / GATE_FILE)["jobs"][GATE_JOB]["steps"][0]
+    assert step["shell"] == "python3 -I {0}"
+    (tmp_path / "gate.py").write_text(step["run"] if script is None else script, encoding="utf-8")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     gh = bin_dir / "gh"
@@ -2984,15 +3019,17 @@ def test_a_poster_with_write_access_starts_the_gate_also_as_a_private_member(
     assert _dispatched(calls) == sorted(LIGHT_FILES)
 
 
+@pytest.mark.parametrize("association", ["NONE", "CONTRIBUTOR"])
 @pytest.mark.parametrize("login", ["dfx-agent[bot]"])
 def test_a_platform_app_s_review_1_comment_starts_the_gate_without_a_permission_check(
-    tmp_path: Path, login: str
+    tmp_path: Path, login: str, association: str
 ) -> None:
-    """A pull request a platform App opened gets its Review 1 comment from that App: author association NONE, no
-    collaborator (the fake answers 404 for it), yet the allowlisted login with `user.type` Bot dispatches."""
+    """A pull request a platform App opened gets its Review 1 comment from that App, whatever its association (GitHub
+    gives a bot `CONTRIBUTOR` once one of its commits is on the default branch): no collaborator (the fake answers 404
+    for it), yet the allowlisted login with `user.type` Bot dispatches."""
     assert normal(PLATFORM_APP_CLAUSE) in normal(GATE_CONDITION)
     assert normal(PLATFORM_APP_CLAUSE) in normal(GUARD_CONDITION)
-    comment = review_comment(association="NONE", login=login, user_type="Bot")
+    comment = review_comment(association=association, login=login, user_type="Bot")
     assert login not in PERMISSIONS
     assert _dispatched(run_gate(tmp_path, comments=[comment])) == sorted(LIGHT_FILES)
 
@@ -3005,6 +3042,75 @@ def test_a_platform_app_s_review_1_comment_starts_the_gate_without_a_permission_
 def test_any_other_bot_is_refused(tmp_path: Path, login: str, user_type: str) -> None:
     comment = review_comment(association="NONE", login=login, user_type=user_type)
     assert run_gate(tmp_path, comments=[comment]) == []
+
+
+BOTS = ("github-actions[bot]", "renovate[bot]", "dependabot[bot]")
+"""Bot accounts that comment with an accepted association: GitHub gives a bot `CONTRIBUTOR` once one of its commits is
+on the default branch (live in DFXswiss/app), and an App installed in the organization can show as `MEMBER`."""
+GATE_BOT_CHECK = 'user.get("type") != "Bot" and '
+"""The gate script's type check of a person's comment (`trusted_person`)."""
+
+
+@pytest.mark.parametrize("association", ["CONTRIBUTOR", "MEMBER"])
+@pytest.mark.parametrize("login", BOTS)
+def test_a_bot_with_an_accepted_association_starts_nothing(tmp_path: Path, login: str, association: str) -> None:
+    """The gate script refuses a bot's Review 1 comment with `CONTRIBUTOR` or `MEMBER`, even when the permission API
+    would report write access for its login: a bot's association never counts."""
+    comment = review_comment(association=association, login=login, user_type="Bot")
+    assert run_gate(tmp_path, comments=[comment], permissions={**PERMISSIONS, login: WRITE}) == []
+
+
+@pytest.mark.parametrize("association", ["CONTRIBUTOR", "MEMBER"])
+@pytest.mark.parametrize("login", BOTS)
+def test_a_gate_without_the_bot_check_would_dispatch_for_a_bot(tmp_path: Path, login: str, association: str) -> None:
+    """The mutation that drops the gate script's type check is killed: the same bot comment then dispatches, so the
+    test above fails for it (and the script pin refuses the changed script anyway)."""
+    script = load(WORKFLOWS / GATE_FILE)["jobs"][GATE_JOB]["steps"][0]["run"]
+    assert script.count(GATE_BOT_CHECK) == 1
+    comment = review_comment(association=association, login=login, user_type="Bot")
+    calls = run_gate(
+        tmp_path,
+        comments=[comment],
+        permissions={**PERMISSIONS, login: WRITE},
+        script=script.replace(GATE_BOT_CHECK, ""),
+    )
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
+
+
+@pytest.mark.parametrize("association", ["CONTRIBUTOR", "MEMBER"])
+@pytest.mark.parametrize("login", BOTS)
+def test_the_job_conditions_refuse_a_bot_with_an_accepted_association(login: str, association: str) -> None:
+    """The gate's and the guard's comment conditions, read as GitHub evaluates them for a bot's comment: the person's
+    clause needs `user.type != 'Bot'`, the App's clause the allowlisted login; neither holds."""
+    event = {"user.type": "Bot", "user.login": login, "author_association": association}
+    assert not _poster_clause_holds(TRUSTED_POSTER, event)
+    assert _poster_clause_holds(TRUSTED_POSTER, {**event, "user.login": "dfx-agent[bot]"})
+    assert _poster_clause_holds(TRUSTED_POSTER, {**event, "user.type": "User", "user.login": "reviewer"})
+    without_check = TRUSTED_POSTER.replace("github.event.comment.user.type != 'Bot' && ", "")
+    assert _poster_clause_holds(without_check, event)  # the mutation that drops the type check lets the bot in
+
+
+def _poster_clause_holds(clause: str, event: dict[str, str]) -> bool:
+    """Evaluate the poster clause (`TRUSTED_POSTER` and its mutations) for one comment, as GitHub does: string
+    comparisons and `contains` ignore case."""
+    values = {
+        "github.event.comment.user.type": event["user.type"].lower(),
+        "github.event.comment.user.login": event["user.login"].lower(),
+        "github.event.comment.author_association": event["author_association"].lower(),
+    }
+    names: dict[str, Any] = {}
+
+    def contains(match: re.Match[str]) -> str:
+        names[f"list{len(names)}"] = [item.lower() for item in json.loads(match.group(1))]
+        return f"({match.group(2)} in list{len(names) - 1})"
+
+    text = re.sub(r"contains\(fromJSON\('(\[.*?\])'\), ([\w.]+)\)", contains, clause)
+    text = re.sub(r"'([^']*)'", lambda match: repr(match.group(1).lower()), text)
+    for name, value in values.items():
+        text = text.replace(name, repr(value))
+    text = text.replace("&&", " and ").replace("||", " or ")
+    # the expression is this module's own constant with fixed values substituted, evaluated without builtins
+    return bool(eval(text, {"__builtins__": {}}, names))
 
 
 def test_the_permission_decides_on_the_base_permission_not_the_role_name(tmp_path: Path) -> None:
@@ -4027,8 +4133,9 @@ def test_adr_889_s_consequence_on_the_label_ci_refers_to_adr_902() -> None:
 
 
 COMMENT_RULE = (
-    "The gate's job runs only for a Review 1 comment of an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`, whose "
-    "write access the gate then checks, or of an allowlisted platform App, and the guard's job for A38 review and "
+    "The gate's job runs only for a Review 1 comment of an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` who is "
+    "no bot (`user.type` is not `Bot`), whose write access the gate then checks, or of an allowlisted platform App, "
+    "and the guard's job for A38 review and "
     "local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`) of the same posters, whose reviews "
     "the guard counts by user ID; both are part of the review "
     "process - they read the comment and the pull request through the API, check out no code of it and build or "
@@ -4122,7 +4229,8 @@ def test_the_docs_state_that_the_review_json_must_be_compact(relative: str) -> N
 
 ASSOC_RULE = (
     "Organization members with a private membership appear as `CONTRIBUTOR`, so the gate's and the guard's comment "
-    "condition accept the author associations `OWNER`, `MEMBER`, `COLLABORATOR` and `CONTRIBUTOR`; before it "
+    "condition accept the author associations `OWNER`, `MEMBER`, `COLLABORATOR` and `CONTRIBUTOR` only for a comment "
+    "whose `user.type` is not `Bot`; before it "
     "dispatches, the gate checks the poster's permission (`GET /repos/{repo}/collaborators/{login}/permission`: "
     "its field `permission` is `write`, `maintain` or `admin`, so a custom role with write access counts), else it "
     "logs a notice and stops; the guard counts reviews by user ID itself."
@@ -4136,13 +4244,79 @@ RACE_RULE = (
 
 
 APP_RULE = (
-    "A pull request a platform App opened gets its Review 1 comment from that App, whose account has none of these "
-    "author associations and is no collaborator, so the gate's and the guard's comment condition also accept a "
-    "comment whose `user.type` is `Bot` and whose login is on the explicit allowlist `dfx-agent[bot]` "
-    "(the platform App's only current login: a login on the allowlist that no account holds could later be "
-    "registered by anyone), and the gate skips the permission check for it; any other bot is refused. The CI "
-    "controller uses the guard's count, which compares numeric user IDs, so it accepts the bot author's own comment."
+    "A bot or App account has an author association too: GitHub gives it `CONTRIBUTOR` once one of its commits is on "
+    "the default branch, so `github-actions[bot]`, `renovate[bot]` or `dependabot[bot]` can comment as `CONTRIBUTOR`, "
+    "and the association of a comment whose `user.type` is `Bot` therefore never counts. Such a comment counts only "
+    "when its login is on the explicit allowlist `dfx-agent[bot]`, the App that opens the platform's pull requests and "
+    "posts their Review 1 comments (the platform App's only current login: a login on the allowlist that no account "
+    "holds could later be registered by anyone), and the gate skips the permission check for it, since the App is no "
+    "collaborator; any other bot is refused. The CI controller uses the guard's count, which compares numeric user "
+    "IDs, so it accepts the bot author's own comment."
 )
+APP_WRONG = (
+    "none of these author associations",
+    "none of the accepted author associations",
+    "author association NONE",
+)
+"""app#1872 Review 2: GitHub gives a bot account `CONTRIBUTOR`; no text may say an App has no accepted association."""
+BOT_TEXTS = (
+    "docs/platform/adr/902-no-ci-before-review-1.md",
+    "CONTRIBUTING.md",
+    "docs/a38.md",
+    "docs/a38-guard.md",
+    f"{WF}{GATE_FILE}",
+    f"{WF}a38-guard.yml",
+    "examples/a38-guard.yml",
+)
+BOT_COMMENT = (
+    "bot's association never counts",
+    "GitHub gives a bot CONTRIBUTOR once one of its commits is on the default branch",
+)
+
+
+@pytest.mark.parametrize("relative", BOT_TEXTS)
+def test_no_text_says_that_a_bot_has_no_accepted_association(relative: str) -> None:
+    text = (ROOT / relative).read_text(encoding="utf-8")
+    assert [wrong for wrong in APP_WRONG if wrong in normal(text)] == []
+
+
+@pytest.mark.parametrize("relative", [f"{WF}{GATE_FILE}", f"{WF}a38-guard.yml", "examples/a38-guard.yml"])
+def test_the_workflow_comments_state_that_a_bot_s_association_never_counts(relative: str) -> None:
+    comments = _comments(relative)
+    assert [part for part in BOT_COMMENT if normal(part) not in comments] == []
+
+
+CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
+    "CONTRIBUTING.md": (
+        "(2) the label `ci` does not lift that gate, and a new commit voids it until a Review 1 comment names the new "
+        "head;",
+        "(3) then only the light checks start automatically, a draft only with the label `ci`.",
+        "(4) heavy suites never start automatically, only by hand",
+        "(5) a newer commit cancels everything of the older one at once (the `ci-cancel-*` workflows, whose jobs are "
+        "skipped and take no runner), and closing a pull request ends its runs the same way;",
+        "The only exception: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from "
+        "this repository's own branch) get no review comments by this repository's rule and keep their light checks "
+        "without a Review 1 comment.",
+    ),
+    "docs/platform/adr/902-no-ci-before-review-1.md": (
+        "The label `ci` does not lift that gate, and a new commit voids it.",
+        "Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; "
+        "a newer commit cancels everything of the older one at once without a runner; the deploy workflows keep their "
+        "serialization.",
+        "Only the bot-opened release pull requests keep their light checks without a Review 1 comment.",
+    ),
+}
+"""The CI start rule itself, pinned word for word in CONTRIBUTING and the ADR's summary: the label `ci` does not lift
+the gate, a new commit voids it, a draft also needs `ci`, heavy suites only by hand, a newer commit cancels the older
+one, and the release pull requests are the one exception."""
+
+
+@pytest.mark.parametrize(
+    ("relative", "sentence"),
+    [(relative, sentence) for relative, sentences in CI_START_SENTENCES.items() for sentence in sentences],
+)
+def test_the_ci_start_rule_is_stated_word_for_word(relative: str, sentence: str) -> None:
+    assert normal(sentence) in _doc(relative)
 
 
 @pytest.mark.parametrize(

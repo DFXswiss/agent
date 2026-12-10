@@ -7,9 +7,11 @@
 # guard through that workflow's completion (workflow_run), never through pull_request_target,
 # which GitHub restricts on public repositories.
 # No CI before Review 1 (ADR-902, docs/a38-guard.md): the job runs for a comment only when it
-# carries the review or local-report marker and its author association is OWNER, MEMBER,
-# COLLABORATOR or CONTRIBUTOR (a private organization member), or its author is the
-# platform App dfx-agent[bot] (user type Bot); no write-access check
+# carries the review or local-report marker and its author is no bot (user type not Bot)
+# with the association OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR (a private organization
+# member), or its author is the platform App dfx-agent[bot] (user type Bot); a bot's
+# association never counts, since GitHub gives a bot CONTRIBUTOR once one of its commits
+# is on the default branch, so any other bot is refused; no write-access check
 # here, the guard counts reviews by user ID; part of the review process, no CI of the change. For a
 # completed run only for a release pull request's successful run (event pull_request: a failed
 # one, such as that of a case variant of a release branch, starts no guard job; the schedule
@@ -58,19 +60,19 @@ permissions:
 # dispatched light run names no pull request number; its head repository and branch, which stay the same across its
 # heads, key the group. A run with nothing to do gets a group of its own and its job is skipped: every comment
 # without the review or local-report marker (the guard's own marker comments included); every comment with a marker
-# whose author association is not OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR and whose poster is not the allowlisted
-# platform App dfx-agent[bot] (user.type Bot; its comments are kept, since a pull request it opened gets its Review 1
-# from it); a cancelled or skipped run; a pull_request run that did not end success (a failed release run reaches the
-# guard through its schedule); and every completed run that is neither a release pull request's nor a dispatched light
-# run's.
+# of a bot other than the allowlisted platform App dfx-agent[bot] (user.type Bot), whatever its association, or of a
+# person whose association is not OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR (the App's comments are kept, since a pull
+# request it opened gets its Review 1 from it); a cancelled or skipped run; a pull_request run that did not end success
+# (a failed release run reaches the guard through its schedule); and every completed run that is neither a release pull
+# request's nor a dispatched light run's.
 concurrency:
-  group: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && format('a38-pr-guard-sweep-{0}', github.repository) || (github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association) || (github.event.comment.user.type == 'Bot' && contains(fromJSON('["dfx-agent[bot]"]'), github.event.comment.user.login)))) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'skipped' && ((github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging')) || github.event.workflow_run.event == 'workflow_dispatch'))) && format('a38-pr-guard-pr-{0}-{1}', github.repository, github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.event.inputs.pr || (github.event.workflow_run.head_repository.full_name && format('{0}:{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch)) || github.run_id) || format('a38-pr-guard-idle-{0}', github.run_id) }}
+  group: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && format('a38-pr-guard-sweep-{0}', github.repository) || (github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && ((github.event.comment.user.type != 'Bot' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)) || (github.event.comment.user.type == 'Bot' && contains(fromJSON('["dfx-agent[bot]"]'), github.event.comment.user.login)))) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'skipped' && ((github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging')) || github.event.workflow_run.event == 'workflow_dispatch'))) && format('a38-pr-guard-pr-{0}-{1}', github.repository, github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.event.inputs.pr || (github.event.workflow_run.head_repository.full_name && format('{0}:{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch)) || github.run_id) || format('a38-pr-guard-idle-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
   guard:
     # Only the runs the concurrency group above does not set aside (ADR-902).
-    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association) || (github.event.comment.user.type == 'Bot' && contains(fromJSON('["dfx-agent[bot]"]'), github.event.comment.user.login)))) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'skipped' && ((github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging')) || github.event.workflow_run.event == 'workflow_dispatch')) }}
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && ((github.event.comment.user.type != 'Bot' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)) || (github.event.comment.user.type == 'Bot' && contains(fromJSON('["dfx-agent[bot]"]'), github.event.comment.user.login)))) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'skipped' && ((github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging')) || github.event.workflow_run.event == 'workflow_dispatch')) }}
     runs-on: ubuntu-latest
     # An event run may wait for the run of the same pull request before it (cancel-in-progress false):
     # wait and run together stay under ten minutes. The sweep is no pull request or push run.

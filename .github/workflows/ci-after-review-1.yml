@@ -4,41 +4,42 @@
 #
 # It runs on a new comment. Its job runs only for a comment on a pull request that holds the review marker
 # `<!-- A38-REVIEW:v1 -->` and a first-review title - `First review with ` or `Erster Review mit ` followed by any
-# reviewer: `Review session <ID>` on the platform, the reviewer's name in a local review run, as the A38 guard counts
-# it - with `"defects":0` in its JSON (written without spaces, as the review comments are) and whose author is
-# OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR (a private organization member) and whose poster has write, maintain or
-# admin permission (checked in the job), or the platform App `dfx-agent[bot]` (`user.type` Bot, no permission check;
-# any other bot is refused); every other comment gives a skipped job, which takes no runner. A spaced
-# `"defects": 0` does not match, so it starts nothing here (the CI controller, which uses the guard's parser, accepts
-# it); post the comment again in the compact form. This run is part of the review process: it reads the comment and
-# builds or tests nothing. It checks out nothing and runs no code of the pull request: with the workflow token it reads
-# the pull request and the comment through the API, parses the comment's review block as the guard's
+# reviewer: `Review session <ID>` on the platform, the reviewer's name in a local review run, as the A38 guard counts it
+# - with `"defects":0` in its JSON (written without spaces, as the review comments are) and whose author is no bot
+# (`user.type` not Bot) with the association OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR (a private organization member)
+# and write, maintain or admin permission (checked in the job), or the platform App `dfx-agent[bot]` (`user.type` Bot,
+# no permission check). A bot's association never counts: GitHub gives a bot CONTRIBUTOR once one of its commits is on
+# the default branch, so any other bot is refused; every other comment gives a skipped job, which takes no runner. A
+# spaced `"defects": 0` does not match, so it starts nothing here (the CI controller, which uses the guard's parser,
+# accepts it); post the comment again in the compact form. This run is part of the review process: it reads the comment
+# and builds or tests nothing. It checks out nothing and runs no code of the pull request: with the workflow token it
+# reads the pull request and the comment through the API, parses the comment's review block as the guard's
 # `a38_review.parse_review_block` does (each marker once and in order, exactly one JSON fence, strict JSON) and checks
-# that it names the current head with `defects` 0, that the pull request is open, comes from this repository and
-# targets develop (any other base: a notice and nothing), that its head is no long-lived branch (`develop`, `staging`,
-# `main`, compared without case: a back-merge pull request gets a notice and nothing, since its dispatch would run on
-# that branch's ref, join its push group and outlive the pull request's close), and that a draft carries the label `ci`
-# (compared without case). Then it dispatches every light workflow on the head branch with the pull request and the
-# head (`gh workflow run <file> --ref <branch> -f pr=<n> -f head=<sha>`); a light
-# job whose head is no longer the branch's tip fails in its first step, without checkout (fail closed; seconds of a
-# runner, only in that race). The failed run of that race is no cancelled run: it completes as `failure`, so the guard's
-# `workflow_run` branch starts one guard job for it (a standard runner, at most 4 minutes, the guard's timeout for a
-# pull request's run), which reads the pull request and builds or tests nothing; that job is part of the accepted cost
-# of the race. Before each dispatch it reads the light workflow's file at the head SHA and dispatches only a file that
-# declares the input `head` (so its first step checks the head and its group is the new one): a branch created before
-# ADR-902 carries the old light workflows, whose workflow_dispatch declares no inputs, and such a copy - like a file
-# without workflow_dispatch or a missing one - is skipped with the notice "take develop once, then Review 1 for the new
-# head". There is no dispatch without inputs and no second try: any dispatch or read error fails the gate. The order on
-# a draft is binding: set the label `ci` first, THEN post the Review 1 comment. A draft without `ci` gets nothing, and
-# setting `ci` later starts nothing (there is no `labeled` trigger and no sweep, which would take runners); then a
-# person starts this gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`; it looks for a Review 1 comment of
-# the current head among all comments of the pull request) or the Review 1 comment is posted again. A fork's pull
-# request is refused: a dispatch runs only branches of this repository, and a fork's head is never pushed to one and
-# dispatched (that would run the fork's workflow files with this repository's secrets); a person takes the change into a
-# branch by a new commit after a review confirmed that no change of `.github/`, a workflow or a script is taken over
-# unreviewed (docs/a38.md, "No CI before Review 1"). A newer commit cancels the dispatched runs at once
-# (ci-cancel-*.yml). The parser is inline because the gate checks out nothing; tests/platform/test_ci_start_rule.py
-# holds it equal to the guard's parser on every case it names.
+# that it names the current head with `defects` 0, that the pull request is open, comes from this repository and targets
+# develop (any other base: a notice and nothing), that its head is no long-lived branch (`develop`, `staging`, `main`,
+# compared without case: a back-merge pull request gets a notice and nothing, since its dispatch would run on that
+# branch's ref, join its push group and outlive the pull request's close), and that a draft carries the label `ci`
+# (compared without case). Then it dispatches every light workflow on the head branch with the pull request and the head
+# (`gh workflow run <file> --ref <branch> -f pr=<n> -f head=<sha>`); a light job whose head is no longer the branch's
+# tip fails in its first step, without checkout (fail closed; seconds of a runner, only in that race). The failed run of
+# that race is no cancelled run: it completes as `failure`, so the guard's `workflow_run` branch starts one guard job
+# for it (a standard runner, at most 4 minutes, the guard's timeout for a pull request's run), which reads the pull
+# request and builds or tests nothing; that job is part of the accepted cost of the race. Before each dispatch it reads
+# the light workflow's file at the head SHA and dispatches only a file that declares the input `head` (so its first step
+# checks the head and its group is the new one): a branch created before ADR-902 carries the old light workflows, whose
+# workflow_dispatch declares no inputs, and such a copy - like a file without workflow_dispatch or a missing one - is
+# skipped with the notice "take develop once, then Review 1 for the new head". There is no dispatch without inputs and
+# no second try: any dispatch or read error fails the gate. The order on a draft is binding:
+# set the label `ci` first, THEN post the Review 1 comment. A draft without `ci` gets nothing, and setting `ci` later
+# starts nothing (there is no `labeled` trigger and no sweep, which would take runners); then a person starts this gate
+# by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`; it looks for a Review 1 comment of the current head among
+# all comments of the pull request) or the Review 1 comment is posted again. A fork's pull request is refused: a
+# dispatch runs only branches of this repository, and a fork's head is never pushed to one and dispatched (that would
+# run the fork's workflow files with this repository's secrets); a person takes the change into a branch by a new commit
+# after a review confirmed that no change of `.github/`, a workflow or a script is taken over unreviewed (docs/a38.md,
+# "No CI before Review 1"). A newer commit cancels the dispatched runs at once (ci-cancel-*.yml). The parser is inline
+# because the gate checks out nothing; tests/platform/test_ci_start_rule.py holds it equal to the guard's parser on
+# every case it names.
 name: ci after review 1
 
 on:
@@ -70,7 +71,7 @@ jobs:
       (contains(github.event.comment.body, 'First review with ') ||
       contains(github.event.comment.body, 'Erster Review mit ')) &&
       contains(github.event.comment.body, '"defects":0') &&
-      (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association) || (github.event.comment.user.type == 'Bot' && contains(fromJSON('["dfx-agent[bot]"]'), github.event.comment.user.login))))
+      ((github.event.comment.user.type != 'Bot' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)) || (github.event.comment.user.type == 'Bot' && contains(fromJSON('["dfx-agent[bot]"]'), github.event.comment.user.login))))
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -86,8 +87,9 @@ jobs:
 
           TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR"}
           WRITERS = {"write", "maintain", "admin"}
-          # The platform App: a pull request it opened gets its Review 1 comment from that App, whose account
-          # has none of the accepted author associations and is no collaborator (ADR-902); any other bot is refused.
+          # The platform App: a pull request it opened gets its Review 1 comment from that App, which is no
+          # collaborator. A bot's author association never counts - GitHub gives a bot CONTRIBUTOR once one of its
+          # commits is on the default branch - so any other bot is refused, whatever its association (ADR-902).
           PLATFORM_APPS = {"dfx-agent[bot]"}
           BEGIN, END = "<!-- A38-REVIEW:v1 -->", "<!-- /A38-REVIEW:v1 -->"
           TITLES = ("First review with ", "Erster Review mit ")
@@ -140,11 +142,18 @@ jobs:
               return user.get("type") == "Bot" and user.get("login") in PLATFORM_APPS
 
 
+          def trusted_person(comment):
+              """A comment of a person (`user.type` not Bot) with an accepted author association; a bot's association
+              never counts, since GitHub gives a bot CONTRIBUTOR once one of its commits is on the default branch."""
+              user = comment.get("user") or {}
+              return user.get("type") != "Bot" and comment.get("author_association") in TRUSTED
+
+
           def review1_head(comment):
               """The head a defect-free Review 1 comment of a trusted author names, else None: the review marker, a
               first-review title (any reviewer) in the visible text before the block, `defects` 0 and a full SHA."""
               body = comment.get("body")
-              if not isinstance(body, str) or (comment.get("author_association") not in TRUSTED and not platform_app(comment)):
+              if not isinstance(body, str) or not (trusted_person(comment) or platform_app(comment)):
                   return None
               data = block(body)
               if data is None:
