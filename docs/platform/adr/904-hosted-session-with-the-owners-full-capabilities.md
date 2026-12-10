@@ -1,8 +1,8 @@
 # ADR-904: A hosted session with the capabilities of the owner's local session – what exists, what changes, what stays impossible
 
-Status: Proposed (2026-12-10; design only – nothing is built until the owner answers the questions of section 7 and
-orders a stage of section 6). On acceptance it records the owner's rule of 2026-12-10 as a new entry of part B of
-KONZEPT (its entry is pending the owner's word, as ADR-344 did for E-48) and amends, each only with the answer named:
+Status: Accepted (2026-12-10, decision of the owner: "ja, starte die Umsetzung" - every recommendation of section 7
+is accepted as written; the stages of section 6 are ordered, the laptop bridge last). The owner's rule of 2026-12-10 is
+[E-74](../KONZEPT.md#e-74). With the answers of section 7 this decision amends:
 [E-32](../KONZEPT.md#e-32) twice - its last clause ("Dienste auf dem Rechner, die nicht aus dem Repository agent
 stammen, … werden weder aufgenommen noch umgezogen") for the owner's mailbox, tracker, Telegram and browser tools
 (section 2, questions 2 and 8), and its first sentence for the laptop bridge (section 4, question 5);
@@ -14,9 +14,9 @@ work VMs" - and with it [E-37](../KONZEPT.md#e-37), on which that rejection rest
 a work VM (section 3, question 3); and [ADR-098](098-working-modes.md) §5 for messages the owner's sessions send as the
 owner (question 8).
 
-- [KONZEPT](../KONZEPT.md): [E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-38](../KONZEPT.md#e-38), [E-37](../KONZEPT.md#e-37), [E-08](../KONZEPT.md#e-08), [E-11](../KONZEPT.md#e-11), [E-72](../KONZEPT.md#e-72), [§5 Punkt 4](../KONZEPT.md#k-5-b4), [A7](../KONZEPT.md#a-7), [§2 Punkt 3](../KONZEPT.md#k-2-b3)
+- [KONZEPT](../KONZEPT.md): [E-74](../KONZEPT.md#e-74), [E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-38](../KONZEPT.md#e-38), [E-37](../KONZEPT.md#e-37), [E-08](../KONZEPT.md#e-08), [E-11](../KONZEPT.md#e-11), [E-72](../KONZEPT.md#e-72), [§5 Punkt 4](../KONZEPT.md#k-5-b4), [A7](../KONZEPT.md#a-7), [§2 Punkt 3](../KONZEPT.md#k-2-b3)
 - Deviates from DESIGN.md: no
-- Summary: Design for a session the owner starts on agent.dfx.swiss that can do what the owner's local Claude Code session on the laptop does, business and private alike: every capability of the local session is mapped to "possible today", "possible with a named change" or "not possible"; the credentials move into the agent vault of ADR-101, sealed under the scope key of a collection of the owner's private organization or of a DFX workgroup (readable by that scope's key holders) or, for items only the owner should read, of a proposed personal collection under the owner's credential key, and put in place by the central executor (secrets under the hardware key are re-issued, never exported); acting on the laptop needs a new, opt-in laptop bridge of the owner's agent tool, and a laptop that is off answers at once; the owner's personal capabilities reach a task only where the owner released them (E-72); who can read private content is stated per party; thirteen numbered decisions of the owner, each with a recommendation; nothing is built before them
+- Summary: Design for a session the owner starts on agent.dfx.swiss that can do what the owner's local Claude Code session on the laptop does, business and private alike: every capability of the local session is mapped to "possible today", "possible with a named change" or "not possible"; the credentials move into the agent vault of ADR-101, sealed under the scope key of a collection of the owner's private organization or of a DFX workgroup (readable by that scope's key holders) or, for items only the owner should read, of a proposed personal collection under the owner's credential key, and put in place by the central executor (secrets under the hardware key are re-issued, never exported); acting on the laptop needs a new, opt-in laptop bridge of the owner's agent tool, and a laptop that is off answers at once; the owner's personal capabilities reach a task only where the owner released them (E-72); who can read private content is stated per party; thirteen numbered decisions of the owner, each with a recommendation, all accepted on 2026-12-10 (E-74); built stage by stage, the laptop bridge last
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -59,7 +59,7 @@ This decision keeps that model. "100 %" is therefore reached as **the same outco
 the same mechanism: the session keeps its sandbox and does its work through operations and its work VM. Where an
 outcome cannot be reached that way, section 2 says so.
 
-## Decision (proposed)
+## Decision
 
 ### 1. Kept as they are
 
@@ -139,7 +139,7 @@ that lists the row, or the question the row names); **no** – not possible, wit
 - **The hardware key** keeps the secrets that must never leave the owner's hands (for example recovery material).
   Those stay laptop-only and are not available to a hosted session, unless the owner answers question 4 with (b).
 
-### 4. Laptop bridge (only if question 5 is yes)
+### 4. Laptop bridge (question 5: yes, stage S4, last)
 
 - **What.** A part of the owner's agent tool on the laptop (the paired agent of [ADR-056](056-delegated-agent-access.md)
   with its own identity, [ADR-082](082-agent-own-identity.md)), run as a LaunchAgent in the owner's login session -
@@ -223,7 +223,9 @@ model traffic of such a device may pass the central relay depending on D-538-1 o
 Each stage is its own pull request with its own ADR changes and tests. A new working mode or profile is added only if
 question 11 asks for one.
 
-### 7. Open decisions of the owner
+### 7. Decisions of the owner
+
+Decided 2026-12-10: every recommendation below is accepted as written ("ja, starte die Umsetzung").
 
 1. **Where private sessions run.** (a) Platform devices, readable by the operator of the platform devices (section 5);
    (b) an own device of the private organization (ADR-074), readable only by its administrator; (c) private sessions
@@ -273,13 +275,15 @@ question 11 asks for one.
 
 ## Consequences
 
-- The owner decides stage by stage; section 6 names which answers each stage needs.
+- Each stage of section 6 is its own pull request, built in that order with the laptop bridge last; section 6 names the
+  answers each stage builds on.
 - Not reachable even with every change: own hooks and status line and the bypass mode inside a session (sandbox), the
   staff password manager (by design), the hardware key itself, and any laptop action while the laptop is off.
 - Private content on platform devices is readable by the operator of the platform devices; the owner accepts that per
   question 1, or keeps private sessions on own hardware.
-- The owner's earlier rule ("private matters never on agent.dfx.swiss") is replaced by the rule of 2026-12-10; its
-  KONZEPT entry follows the owner's word, together with the amendments of E-32, E-50, E-37 and E-08 named in the status.
+- The owner's earlier rule ("private matters never on agent.dfx.swiss") is replaced by the rule of 2026-12-10,
+  [E-74](../KONZEPT.md#e-74); the amendments of E-32, E-50, E-37 and E-08 named in the status are noted at those
+  entries, and E-38 (ADR-101) is commissioned.
 
 ## Alternatives considered
 
