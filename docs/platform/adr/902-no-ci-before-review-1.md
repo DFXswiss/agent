@@ -126,7 +126,7 @@ and the pull request through the API, check out no code of it and build or test 
 | `ci-after-review-1.yml` | - | gate on a trusted first-review comment, or by hand | point 2 |
 | `ci-cancel-*.yml` (6) | - | push of a feature branch (heavy suites: of every branch) and close of a pull request, job skipped | point 3 |
 | `a38-pr-event.yml` | every pull request event | release pull requests only | point 4 |
-| `a38-guard.yml` | every comment, every signal | A38 review comments of trusted authors; release and dispatched light runs; schedule; by hand | point 4 |
+| `a38-guard.yml` | every comment, every signal | A38 review and local-report comments of trusted authors or the platform App; successful release runs and completed dispatched light runs; schedule; by hand | point 4 |
 | `platform-release-source.yml` | every pull request into staging or main | unchanged | deviation 1 |
 | `auto-release-pr.yaml` | push to develop/staging, by hand | unchanged | no pull request event |
 | `test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml` | by hand | by hand; a newer commit of the branch cancels them | point 3 |
@@ -170,8 +170,9 @@ no change: it already requires every light check's `success` under the base's di
 ### 3. Consumer repositories of the A38 guard
 
 The installation example (`examples/a38-guard.yml`, `examples/a38-pr-event.yml`, `docs/a38-guard.md`) follows section
-1: the event signal runs only for the release pull requests, the guard's job only for A38 review comments of trusted
-authors, completed release runs and dispatched light runs, the schedule and a manual run. The composite action needs no
+1: the event signal runs only for the release pull requests, the guard's job only for A38 review and local-report
+comments of trusted authors or the platform App, successful release runs and completed dispatched light runs, the
+schedule and a manual run. The composite action needs no
 change: consumer repositories keep their pin (at least 3528240c62d72e8f50f8ec5ddda0c4d213f0f04a, which resolves a run's
 open pull request by head repository, branch and SHA) and change only their two workflow files.
 
@@ -188,7 +189,7 @@ open pull request by head repository, branch and SHA) and change only their two 
 - On a draft, set the label `ci` first, then post the Review 1 comment. If the label comes after the comment, nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment again. The CI controller polls, so for the checks of `.agent/ci.json` either order works. Posting the comment starts the light checks.
   A head pushed after Review 1 needs a new Review 1 comment before anything runs again.
 - The guard learns of an ordinary pull request's pushes, edits and Ready only from review comments, its completed light
-  runs and its schedule (twice an hour), no longer from every pull request event.
+  runs the gate dispatched after Review 1 and its schedule (twice an hour), no longer from every pull request event.
 - A head pushed in the race between the gate's check and its dispatch costs seconds of a runner for each failed light
   job and one guard job of at most 4 minutes for each failed completion; nothing else runs for it while the new tip
   keeps the fail-closed first step.

@@ -65,10 +65,10 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-web.yml": "0d267634f970a358150248f0f81b58bc8b17ca6001a923997ebc820de2522c15",
     f"{WF}ci-cancel-platform-web-e2e.yml": "4a64e63c8a6064f3299dc0cb8f81e5e68f6d545bc354faf9c5358f02bac2f750",
     f"{WF}ci-cancel-test.yml": "bc8221495431f61385d17e8fdd95dece4cd8881a77a5a382937a469f1feb0935",
-    f"{WF}a38-guard.yml": "54efcd4d5786726fa24ff7e6e7bd13cc92c1f0c46e505c5eeb35acbd20470cd0",
+    f"{WF}a38-guard.yml": "83fbd1d23cff30f7d77c263101133558280c868fa93a38075b5bb70416881f2f",
     f"{WF}a38-pr-event.yml": "7d9b1a61dcfbb7883243e6f3ef86ac347ec8735edb4945b5f74e4aa39605f713",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
-    "examples/a38-guard.yml": "0e7e995407b59d8d6e9138250e3a20c1886be9abf5d200f60188e922f6f82bcb",
+    "examples/a38-guard.yml": "2d819a3b605c792c23eaf3b282158681c16e67e7301fad5c5d4c00b8f52cc85d",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
 """Extends `CONTROL_PINS`: the stable control workflow files of this rule, each pinned whole by the SHA-256 of its
@@ -3833,6 +3833,10 @@ ADOPTER_WRONG = (
     "lists only the event signal `a38 pr event`",
     "no CI workflow and never this guard workflow",
     "reconciles a pull request after its CI finished",
+    # Review 1 pass 5: one release pull request event finishes up to three listed runs; the light workflows are listed
+    "once per real release pull request event",
+    "or of a CI workflow in an older installation that still lists one",
+    "(ADR-863 lists none)",
 )
 """Review 1 pass 3 (3): an adopter adapts the release pairs and lists its light workflows under `workflow_run`."""
 ADOPTER_ROW = (
@@ -3848,11 +3852,130 @@ GUARD_GUIDE_INSTALL = (
 GUARD_GUIDE_TRIGGER = (
     "The installed workflow lists the event signal `a38 pr event` and, next to it, the light workflows the "
     "repository's gate dispatches after Review 1 (ADR-902), never a heavy suite and never this guard workflow, so the "
-    "guard runs once per real release pull request event and once per finished dispatched light run, not for every CI "
-    "run; it takes a `pull_request` run only when it ended `success`, the schedule (`17,47 * * * *`) reconciles every "
+    "guard runs once per successful run of a listed workflow on a release pull request (the signal and each light "
+    "workflow) and once per completed dispatched light run, not for every CI run; it takes a `pull_request` run only "
+    "when it ended `success`, the schedule (`17,47 * * * *`) reconciles every "
     "other case, such as a failed release run, and comments and a manual run start the guard at once."
 )
 """Review 1 pass 4: the guard guide's installation and trigger texts, as step 5 of docs/a38.md says."""
+
+
+GUARD_SENTENCES: dict[str, tuple[str, ...]] = {
+    "docs/a38-guard.md": (
+        # the signal: no opener check in its job, a case-sensitive first step to adapt as well
+        "and its job runs only for a release pull request from the repository's own branch (`develop` -> `staging`, "
+        "`staging` -> `main`); every other pull request gets no run or a skipped job, which takes no runner, and its "
+        "first step fails a case variant of these branches (such as `Develop`) in bash before anything else. Adapt the "
+        "branch pairs to the repository's release path (for example `develop` -> `main` only), in the trigger, the job "
+        "condition and the first step alike.",
+        # the guard's workflow_run branch and the race it names
+        "or for a completed run of event `workflow_dispatch` (the light checks the repository's gate dispatched after "
+        "Review 1)",
+        "A light run dispatched in the race between the gate's check and its dispatch, whose head moved, fails in its "
+        "first step. The failed run of that race is no cancelled run:",
+        "and a canceller per light workflow on `push` of a feature branch and on a closed pull request shares its "
+        "group with a skipped job.",
+        "Without the signal on ordinary pull requests the guard learns of their pushes, edits and Ready from the "
+        "review comments, the completed light runs the gate dispatched after Review 1 and its schedule (twice an "
+        "hour).",
+        "(`pr` groups per pull request - one by its number, one by its head branch for its dispatched light runs - "
+        "each with at most one waiting run, versus one `sweep` group)",
+        # the concurrency paragraph
+        "manual run or the completion of its event signal or of a listed light workflow's run (a release pull "
+        "request's run or a light run the gate dispatched after Review 1, ADR-902); a dispatched light run, which "
+        "names no pull request number, by its head repository and branch, which stay the same across its heads, so a "
+        "pull request has at most two groups)",
+        "every comment without the review or local-report marker (human comments and the guard's own comments alike), "
+        "every marker comment of a poster the guard does not accept, a cancelled or skipped run, a `pull_request` run "
+        "that did not end `success`, and every completed run that is neither a release pull request's nor a dispatched "
+        "light run's; a push run never starts the guard.",
+        "`--all-open` reconciliation on a repository-configured schedule (the example: at minutes 17 and 47 of every "
+        "hour).",
+        # supported events
+        "Pull request events (opened, reopened, synchronize, edited, ready_for_review) of a release pull request "
+        "through the completion of the event signal `a38 pr event` (`workflow_run`, below); an ordinary pull request "
+        "has no signal run (ADR-902) and reaches the guard through its review comments, its dispatched light runs and "
+        "the schedule.",
+        "A pull request from a fork gets no signal run (its job is skipped), and GitHub starts no `pull_request` "
+        "workflow at all while a pull request has a merge conflict; in both cases the scheduled reconciliation (twice "
+        "an hour in the example) and every review or local-report comment of an accepted poster reach the guard.",
+        "The example workflow puts every comment without the review or local-report marker - the guard's own "
+        "`<!-- PR-GUARD:` comments and human comments alike - and every marker comment of a poster it does not accept "
+        "into an `idle` concurrency group of its own and skips its job, so it never replaces a waiting run, while the "
+        "CLI also ignores the guard's own comments as defense in depth. A marker comment of an accepted poster is not "
+        "skipped.",
+        "the event signal `a38 pr event` and the light workflows run on the pull request's head or merge commit, the "
+        "guard never.",
+    ),
+    "docs/platform/adr/902-no-ci-before-review-1.md": (
+        "| `a38-guard.yml` | every comment, every signal | A38 review and local-report comments of trusted authors or "
+        "the platform App; successful release runs and completed dispatched light runs; schedule; by hand | point 4 |",
+        "the guard's job only for A38 review and local-report comments of trusted authors or the platform App, "
+        "successful release runs and completed dispatched light runs, the schedule and a manual run.",
+        "The guard learns of an ordinary pull request's pushes, edits and Ready only from review comments, its "
+        "completed light runs the gate dispatched after Review 1 and its schedule (twice an hour)",
+    ),
+}
+"""Review 1 pass 5: every sentence about the guard's triggers, groups and runs, checked against the workflows."""
+GUARD_SENTENCE_COMMENTS: dict[str, tuple[str, ...]] = {
+    f"{WF}a38-guard.yml": (
+        "the job runs only for a release pull request's successful run and for a completed light run dispatched after "
+        "Review 1",
+        "(its event signal, a comment, a completed run of a listed light workflow or a manual run for it)",
+        "A dispatched light run names no pull request number; its head repository and branch, which stay the same "
+        "across its heads, key the group.",
+    ),
+    "examples/a38-guard.yml": (
+        "A dispatched light run names no pull request number; its head repository and branch, which stay the same "
+        "across its heads, key the group.",
+    ),
+}
+GUARD_SENTENCES_WRONG: dict[str, tuple[str, ...]] = {
+    "docs/a38-guard.md": (
+        "only for the bot-opened release pull request",
+        "in the trigger and in the job condition alike",
+        "or of event `workflow_dispatch` (the light checks",
+        "Human `User` comments are never set aside",
+        "Human comments are not skipped",
+        "a completed CI run of a push to the default branch",
+        "so a fork's pull request has at most two groups",
+        "A pull request from a fork waits at the signal",
+        "and every comment on the pull request reach the guard",
+        "only the event signal `a38 pr event` runs on the pull request head",
+        "for example every five minutes",
+    ),
+    "docs/platform/adr/902-no-ci-before-review-1.md": (
+        "completed release runs and dispatched light runs",
+        "release and dispatched light runs; schedule",
+    ),
+    f"{WF}a38-guard.yml": (
+        "a completed CI workflow or a manual run",
+        "A completed run of a fork's pull request names no pull request number",
+    ),
+    "examples/a38-guard.yml": ("completed run of a fork's pull request names no number",),
+}
+
+
+@pytest.mark.parametrize(
+    ("relative", "sentence"),
+    [(relative, sentence) for relative, sentences in GUARD_SENTENCES.items() for sentence in sentences],
+)
+def test_every_guard_sentence_matches_the_workflows(relative: str, sentence: str) -> None:
+    assert normal(sentence) in _doc(relative)
+
+
+@pytest.mark.parametrize(
+    ("relative", "sentence"),
+    [(relative, sentence) for relative, sentences in GUARD_SENTENCE_COMMENTS.items() for sentence in sentences],
+)
+def test_every_guard_comment_matches_the_workflow(relative: str, sentence: str) -> None:
+    assert normal(sentence) in _comments(relative)
+
+
+@pytest.mark.parametrize("relative", sorted(GUARD_SENTENCES_WRONG))
+def test_no_stale_guard_sentence_is_left(relative: str) -> None:
+    text = _comments(relative) if relative.endswith(".yml") else _doc(relative)
+    assert [wrong for wrong in GUARD_SENTENCES_WRONG[relative] if normal(wrong) in text] == []
 
 
 def test_the_adoption_table_row_adapts_the_event_signal() -> None:

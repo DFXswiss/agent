@@ -43,8 +43,9 @@ on:
         default: false
   workflow_run:
     # The event signal of the release pull requests and the light workflows (ADR-902):
-    # the job runs only for a release pull request's run and for a light run dispatched
-    # after Review 1, so the guard reads the head's result once its light checks ended.
+    # the job runs only for a release pull request's successful run and for a completed light
+    # run dispatched after Review 1, so the guard reads the head's result once its light
+    # checks ended.
     # The schedule above reconciles every other case. Never include this guard workflow
     # itself or the job loops.
     workflows: ["a38 pr event", "platform-pr-check", "platform-static"]
@@ -59,10 +60,10 @@ permissions:
   checks: read
 
 # Workflow-level concurrency, so waiting runs collapse before any job is created: one group per pull request, whatever
-# started the run (its event signal, a comment, a completed CI workflow or a manual run for it); one run works and at
-# most one waits, and GitHub replaces the waiting run by the newest one, which reads the state of the pull request when
-# it starts, so a burst of completions and comments costs two runs, not one each. A completed run of a fork's pull
-# request names no pull request number; its head repository and branch, which stay the same across its heads, key the
+# started the run (its event signal, a comment, a completed run of a listed light workflow or a manual run for it); one
+# run works and at most one waits, and GitHub replaces the waiting run by the newest one, which reads the state of the
+# pull request when it starts, so a burst of completions and comments costs two runs, not one each. A dispatched light
+# run names no pull request number; its head repository and branch, which stay the same across its heads, key the
 # group. A run with nothing to do gets a group of its own, so it never replaces a waiting run, and its job is skipped (a
 # skipped job takes no runner): every comment without the review or local-report marker (the guard's own marker comments
 # included); every comment with a marker whose author association is not OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR and
