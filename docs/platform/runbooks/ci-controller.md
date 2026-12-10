@@ -295,6 +295,42 @@ no live log. Who may read the task reads the page; nobody else.
   draws a new key of the audit targets: the `ci.job` rows the controller writes for a head after the restart carry
   other `ci:` targets than its rows before it; only the `ci.audit` and `ci.audit_failed` lines of `agent-ci.log` tie
   the targets of before and after the restart to the same pull request number.
+- **An outdated head keeps no CI capacity, also across a restart** (owner rule of 2026-12-10): the controller writes
+  its ledger `<spool>/open-heads.json` (mode 0600, the controller's account) after every poll and tick when it changed:
+  every head with an open check (repository, number, head SHA, digest of the definition, each open check's name with
+  the runner's check ID once it started, the link of its statuses) and every cancel the runner has not taken yet. A
+  restarted controller logs `ci.ledger_loaded heads=<n> cancels=<n> dropped=<n>`, sends the cancels again and decides on
+  each head of the ledger with the next complete list of its repository's open pull requests: a newer head cancels its
+  checks in the runner and posts `error` "superseded by a newer head" on the statuses of its open checks (a check that
+  ended keeps its result), a head refused now cancels them and posts `error` "stopped: the head is no longer checked",
+  a closed pull request only cancels them, and the same head takes its running checks back
+  (`ci.orphan_resumed number=<n>`), so they keep their VMs and do not run twice; the others log `ci.orphan_ended number=<n> reason=<reason>`. A cancel the
+  runner did not take (it was away or restarting) is sent again every tick until it is taken. Every poll first reads
+  the open pull requests of all repositories and releases the outdated heads, and only then accepts new heads (a
+  tarball each, so the first poll after a restart takes minutes); while it does, the 10 s ticks go on between its heads,
+  also in the first poll of a start, so checks start, end and are cancelled during a long poll. Do not delete the ledger
+  while the controller is stopped: without it a restart forgets the heads of the earlier start, whose checks then keep
+  their VMs until they end and whose statuses stay `pending`.
+- **Heads an older controller forgot** (a version before the ledger, restarted while a head was queued or running): their
+  statuses stay `pending` ("queued") although a newer head exists. Stop the controller, write each such head into the
+  ledger as the controller's account, then start it; its first poll supersedes them and cancels their started checks:
+  ```sh
+  sudo launchctl bootout system/swiss.dfx.agent-ci
+  sudo -u agentci tee /var/agent-ci/spool/open-heads.json >/dev/null <<'EOF'
+  {"cancels": {}, "heads": [{"repo": "<owner>/<name>", "number": <n>, "sha": "<head sha>", "version": "<digest>",
+    "checks": {"<name>": null, "<started name>": "<check id>"}, "link": null}]}
+  EOF
+  sudo launchctl bootstrap system /Library/LaunchDaemons/swiss.dfx.agent-ci.plist
+  ```
+  `<digest>` is the 12 hexadecimal characters in brackets in front of the head's status descriptions (`[<digest>]
+  queued`), the names those of the head's `agent/<name>` statuses that are still `pending`; the spool is `spool` of the
+  configuration. A check that had started (its status said "running") takes its check ID `ck-<12 hex>` from the line
+  `ci.check_started number=<n> check=<name> check_id=<id>` of `/var/agent-ci/log/agent-ci.log`, written by the start
+  that followed that head - with `null` its check would keep its VM until it ends. `null` stays only for a check that
+  never started ("queued"). Never write a check ID of the pull request's current head: after the restart the same head
+  joins that check again, so the cancel would stop the current head's check. Verify: `ci.orphan_ended number=<n>
+  reason=superseded` in the log, no `ci.cancel_refused` line, for each listed ID that had its VM the runner's log line
+  `runner.ci check_ended check_id=<id> ... state=cancelled`, and `error` "superseded by a newer head" on the head.
 - **The link of the commit statuses:** every status of a check - the aggregate `agent/ci` (§9) and each `agent/<name>`,
   in every setting of `statuses` - links to the head's page; the controller computes the address with `CiConfig.page`
   (`page_of`, `target`). Two exceptions link to the task (`<task_url>` alone): the `error` of a definition that does
@@ -471,7 +507,9 @@ Every heavy check that has a run on a head gets its own status `agent/<name>` on
 applies again every command among the newest 100 comments of the repository that names a current head
 (`ci.order number=<n> ...` once more): the heavy check comes back into the head's runs and into `agent/ci` under the
 same key, the runner joins the check it still knows, and one that ran during the restart gets its final status. A
-command that is no longer among the newest 100 comments (on a busy repository a few hours) is not read again: the
+command that is no longer among the newest 100 comments (on a busy repository a few hours) is not read again. A heavy
+check that was still running then comes back from the ledger (`open-heads.json` in the spool, the heads with open checks): the
+restarted controller follows it again and it ends with its result. One that had ended is not in the ledger: the
 restarted controller then starts the head's light checks alone, and `agent/ci` reports them alone - after they passed a
 `success` ("1 of 1 passed") under the same digest. The heavy check's own `agent/<name>` from before the restart stays on
 the commit, and that is what blocks: the merge gate finds it (a heavy check with a status of the app under the base's

@@ -180,7 +180,9 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    the aggregate `agent/ci` under the same key (repository, number, head, digest, name), and the runner joins it while
    it still knows it (running, or ended and kept), so one that ran during the restart gets its final status instead of
    staying `pending`. A command that is no longer among the newest 100 comments (on a busy repository a few hours) is
-   not read again: the restarted controller then starts the light checks alone and posts an `agent/ci` of them alone
+   not read again. A heavy check that was still running comes back from the controller's restart ledger
+   (`open-heads.json` of #888, `Controller._resume`) and ends with its result. For one that had ended, the restarted
+   controller starts the light checks alone and posts an `agent/ci` of them alone
    (`success` "1 of 1 passed") under the same digest. The heavy check's own `agent/<name>` from before the restart
    stays on the commit, so the merge gate (point 9) still finds that it ran, and a `failure`, `error` or `pending`
    there refuses the merge whatever `agent/ci` says (`test_start_rule.py`

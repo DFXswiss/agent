@@ -1450,7 +1450,8 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    `agent/<name>`, also with `statuses` `aggregate` (step 6, `controller.posts_check`). A restarted controller applies
    the commands among the newest 100 comments that name current heads again, so such a heavy check comes back into the
    head's runs and `agent/ci` (the runner joins it under the same key). A command beyond those 100 comments is not read
-   again: the restarted controller's `agent/ci` then counts the light checks alone and may turn `success` under the
+   again: a heavy check still running then comes back from the controller's ledger (`open-heads.json`,
+   `Controller._resume`); for one that had ended, the restarted controller's `agent/ci` counts the light checks alone and may turn `success` under the
    same digest, and what keeps a failed heavy check blocking the merge is its own `agent/<name>` from before the
    restart, which the merge gate counts (step 7). A newer head of the pull
    request ends every check of the older head in the same poll (`superseded`, step 6).

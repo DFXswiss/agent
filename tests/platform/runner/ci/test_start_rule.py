@@ -370,6 +370,31 @@ def test_a_failed_heavy_check_keeps_blocking_after_a_restart_that_lost_its_comma
     assert _statuses(github, "agent/suite")[-1][0] == "failure"
 
 
+def test_a_heavy_check_running_at_a_restart_comes_back_from_the_ledger_without_its_command(tmp_path: Path) -> None:
+    """The restarted controller no longer reads the command, but the ledger names the heavy check the earlier start
+    had started: it is followed again and ends with its result, so neither `agent/suite` nor `agent/ci` stays
+    `pending`."""
+    control, _link, github, _clock, _logs, orders = _mixed(tmp_path, repositories=[_repository("aggregate")])
+    link = JoiningLink()
+    control.link = link
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    suite = next(
+        f"ck-{index:012x}" for index, body in enumerate(link.ops("check"), 1) if body["check"]["name"] == "suite"
+    )
+    assert _statuses(github, "agent/suite")[-1] == ("pending", "running")
+    orders.clear()
+    restarted = _restart(control)
+    _tick(restarted)
+    assert sorted(run.check.name for run in restarted.heads[(REPO, 7)].runs) == ["lint", "suite"]
+    link.finish(suite, "failed")
+    _tick(restarted, poll=False)
+    assert _statuses(github, "agent/suite")[-1][0] == "failure"
+    assert _aggregates(github)[-1][0] == "failure"
+
+
 def test_a_heavy_check_running_at_a_restart_gets_its_final_status(tmp_path: Path) -> None:
     """Per check: a heavy check that runs while the controller restarts is followed again and ends with its result,
     instead of staying `pending`."""

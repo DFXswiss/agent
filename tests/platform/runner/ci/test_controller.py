@@ -26,8 +26,10 @@ from agent_runner.ci.controller import (
     ARCHIVE_KEEP_S,
     ENDING_KEEP_S,
     HELD,
+    LEDGER,
     LEFTOVER_KEEP_S,
     LEFTOVER_MAX,
+    NOT_CHECKED,
     PRIORITY_OTHER,
     PRIORITY_RELEASE,
     PRIORITY_UNBLOCKS,
@@ -35,6 +37,7 @@ from agent_runner.ci.controller import (
     Head,
     Leftover,
     Metrics,
+    Orphan,
     Run,
     describe,
     main,
@@ -1134,11 +1137,333 @@ def test_a_closed_pull_request_ends_its_checks_without_a_status(tmp_path: Path) 
     before = len(github.statuses)
     github.open = []
     link.fail["cancel"] = [LinkDown("x")]
-    _tick(control)
+    asyncio.run(control.poll())
     assert [body["reason"] for body in link.ops("cancel")] == ["closed", "closed"]
+    assert control.cancels == {"ck-000000000001": "closed"}  # the runner was away: not taken yet
     assert len(github.statuses) == before
     assert control.heads == {}
     assert "ci.head_ended number=7 reason=closed" in logs
+    asyncio.run(control.advance())  # the next tick sends it again: the check must not keep its VM
+    resent = ["ck-000000000001", "ck-000000000002", "ck-000000000001"]
+    assert [body["check_id"] for body in link.ops("cancel")] == resent
+    assert control.cancels == {}
+    asyncio.run(control.advance())
+    assert len(link.ops("cancel")) == 3  # taken: not sent again
+
+
+def test_a_cancel_ends_when_the_runner_forgot_the_check_or_refuses_it_for_good(tmp_path: Path) -> None:
+    control, link, _github, _clock, logs = _controller(tmp_path)
+    control.cancels = {"ck-000000000001": "closed", "ck-000000000002": "superseded"}
+    link.fail["cancel"] = [LinkRefused("not_found"), LinkRefused("request_invalid")]
+    asyncio.run(control._send_cancels())
+    assert control.cancels == {}
+    assert "ci.cancel_refused check_id=ck-000000000002 code=request_invalid" in logs
+    assert not any("ck-000000000001" in line for line in logs)  # forgotten by the runner: nothing of it runs
+
+
+def _restarted(
+    tmp_path: Path, before: Controller, **changes: Any
+) -> tuple[Controller, FakeLink, FakeGitHub, list[float], list[str]]:
+    """A new start of the controller on the same spool (`before` wrote its ledger there)."""
+    assert before.ledger.exists()
+    return _controller(tmp_path, **changes)
+
+
+def _ledger(control: Controller) -> dict[str, Any]:
+    data: dict[str, Any] = json.loads(control.ledger.read_text(encoding="utf-8"))
+    return data
+
+
+def test_a_restart_supersedes_the_running_checks_of_a_head_that_is_no_longer_the_head(tmp_path: Path) -> None:
+    """Owner rule of 2026-12-10: an outdated head keeps no CI capacity, also when the controller that started its checks
+    restarted in between - its running checks are cancelled in the runner and its statuses end superseded."""
+    before, _link, _github, _clock, _logs = _controller(tmp_path)
+    _tick(before)
+    page = before.page_of(before.heads[(REPO, 7)])
+    assert _ledger(before)["heads"] == [
+        {
+            "repo": REPO,
+            "number": 7,
+            "sha": SHA,
+            "version": VERSION,
+            "checks": {"unit": "ck-000000000001", "lint": "ck-000000000002"},
+            "link": page,
+        }
+    ]
+    assert os.stat(before.ledger).st_mode & 0o777 == 0o600
+    control, link, github, _clock, logs = _restarted(tmp_path, before)
+    github.open = [Pull(7, NEW, "develop")]
+    _tick(control)
+    cancelled = sorted((body["check_id"], body["reason"]) for body in link.ops("cancel"))
+    assert cancelled == [("ck-000000000001", "superseded"), ("ck-000000000002", "superseded")]
+    old = {
+        (context, state, description, url) for sha, context, state, description, url in github.statuses if sha == SHA
+    }
+    assert old == {(context, "error", SUPERSEDED, page) for context in ("agent/unit", "agent/lint", "agent/ci")}
+    assert "ci.ledger_loaded heads=1 cancels=0 dropped=0" in logs
+    assert "ci.orphan_ended number=7 reason=superseded" in logs
+    assert control.orphans == []
+    assert [entry["sha"] for entry in _ledger(control)["heads"]] == [NEW]  # only the current head
+
+
+def test_a_restart_supersedes_a_queued_head_it_forgot_without_a_cancel(tmp_path: Path) -> None:
+    """A head whose checks were only queued (no room) holds no slot in the runner; after a restart its statuses still
+    end superseded instead of staying `pending` for ever."""
+    before, link_before, _github, _clock, _logs = _controller(tmp_path)
+    link_before.fits = {"standard": False, "large": False}
+    _tick(before)
+    assert link_before.ops("check") == []
+    control, link, github, _clock, _logs = _restarted(tmp_path, before, repositories=[_statuses_entry("aggregate")])
+    github.open = [Pull(7, NEW, "develop")]
+    _tick(control)
+    assert link.ops("cancel") == []
+    old = [(context, state, description) for sha, context, state, description, _url in github.statuses if sha == SHA]
+    assert old == [("agent/ci", "error", SUPERSEDED)]  # the setting `aggregate`: no status per check
+
+
+def test_a_restart_cancels_the_checks_of_a_closed_pull_request_without_a_status(tmp_path: Path) -> None:
+    before, _link, _github, _clock, _logs = _controller(tmp_path)
+    _tick(before)
+    control, link, github, _clock, logs = _restarted(tmp_path, before, repositories=[_statuses_entry("checks")])
+    github.open = []
+    _tick(control)
+    assert sorted((body["check_id"], body["reason"]) for body in link.ops("cancel")) == [
+        ("ck-000000000001", "closed"),
+        ("ck-000000000002", "closed"),
+    ]
+    assert github.statuses == []
+    assert "ci.orphan_ended number=7 reason=closed" in logs
+
+
+def test_a_restart_takes_back_the_running_checks_of_the_same_head(tmp_path: Path) -> None:
+    """The head is still the head: its checks keep their VMs and are not run twice."""
+    before, _link, _github, _clock, _logs = _controller(tmp_path)
+    _tick(before)
+    control, link, github, _clock, logs = _restarted(tmp_path, before)
+    link.results = {"ck-000000000001": {"state": "running"}, "ck-000000000002": {"state": "running"}}
+    github.fail["archive"] = ["server_error"]  # not followed yet: the orphan waits for the next poll
+    _tick(control)
+    assert [orphan.sha for orphan in control.orphans] == [SHA]
+    assert [entry["checks"] for entry in _ledger(control)["heads"]] == [
+        {"unit": "ck-000000000001", "lint": "ck-000000000002"}
+    ]
+    _tick(control)
+    assert control.orphans == []
+    assert link.ops("check") == []
+    assert link.ops("cancel") == []
+    head = control.heads[(REPO, 7)]
+    assert [(run.state, run.check_id) for run in head.runs] == [
+        ("running", "ck-000000000001"),
+        ("running", "ck-000000000002"),
+    ]
+    assert sorted(body["check_id"] for body in link.ops("result")) == ["ck-000000000001", "ck-000000000002"]
+    assert "ci.orphan_resumed number=7 checks=2" in logs
+    link.finish("ck-000000000001")
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1] == ("success", "passed in 2m05s: 3 passed, 0 failed")
+
+
+def test_a_restart_resumes_only_the_checks_that_had_started(tmp_path: Path) -> None:
+    before, link_before, _github, _clock, _logs = _controller(tmp_path)
+    link_before.fits = {"large": False}
+    _tick(before)
+    control, link, _github, _clock, _logs = _restarted(tmp_path, before)
+    link.fits = {"large": False}
+    link.results = {"ck-000000000001": {"state": "running"}}
+    asyncio.run(control.poll())
+    assert [(run.state, run.check_id) for run in control.heads[(REPO, 7)].runs] == [
+        ("running", "ck-000000000001"),
+        ("queued", None),
+    ]
+
+
+def test_a_restart_stops_the_checks_of_a_head_refused_now(tmp_path: Path) -> None:
+    before, _link, _github, _clock, _logs = _controller(tmp_path)
+    _tick(before)
+    control, link, github, _clock, logs = _restarted(tmp_path, before)
+    link.pulls = {}  # no session created the pull request (any more): refused
+    _tick(control)
+    assert [body["reason"] for body in link.ops("cancel")] == ["stopped", "stopped"]
+    assert "ci.orphan_ended number=7 reason=stopped" in logs
+    stopped = f"{STAMP}{NOT_CHECKED}"  # its checks are gone: no status of the head stays pending
+    assert {status[1:4] for status in github.statuses if status[0] == SHA} == {
+        (context, "error", stopped) for context in ("agent/unit", "agent/lint", "agent/ci")
+    }
+
+
+def test_a_restart_keeps_the_final_status_of_a_check_that_had_ended(tmp_path: Path) -> None:
+    before, link_before, _github, _clock, _logs = _controller(tmp_path)
+    _tick(before)
+    link_before.finish("ck-000000000001")
+    _tick(before, poll=False)
+    assert [entry["checks"] for entry in _ledger(before)["heads"]] == [{"lint": "ck-000000000002"}]  # open only
+    control, link, github, _clock, _logs = _restarted(tmp_path, before)
+    github.open = [Pull(7, NEW, "develop")]
+    _tick(control)
+    assert link.ops("cancel") == [{"check_id": "ck-000000000002", "reason": "superseded"}]
+    old = {status[1] for status in github.statuses if status[0] == SHA}
+    assert old == {"agent/lint", "agent/ci"}  # agent/unit keeps its success
+
+
+def test_a_restart_supersedes_the_checks_of_an_earlier_definition(tmp_path: Path) -> None:
+    before, _link, _github, _clock, _logs = _controller(tmp_path)
+    _tick(before)
+    control, link, github, _clock, _logs = _restarted(tmp_path, before)
+    github.files["develop"] = json.dumps({"checks": [{"name": "unit", "command": "pytest -q"}]}).encode()
+    _tick(control)
+    assert [body["reason"] for body in link.ops("cancel")] == ["superseded", "superseded"]
+    changed = f"{STAMP}superseded by a changed .agent/ci.json on the base"
+    assert (SHA, "agent/lint", "error", changed) in [status[:4] for status in github.statuses]
+
+
+def test_orphans_of_another_repository_wait_for_its_poll(tmp_path: Path) -> None:
+    first = config_data()["repositories"][0]
+    second = {**first, "repo": "example-org/second", "installation_id": 12}
+    before, _link, _github, _clock, _logs = _controller(tmp_path, repositories=[first, second])
+    _tick(before)
+    assert len(_ledger(before)["heads"]) == 2
+    control, _link, github, _clock, logs = _restarted(tmp_path, before, repositories=[second, first])
+    listed = github.open_pulls
+
+    async def open_pulls(repository: Repository) -> list[Pull]:
+        if repository.repo == REPO:
+            raise GitHubUnavailable("server_error")  # the first repository's list is missing in this poll
+        return await listed(repository)
+
+    github.open_pulls = open_pulls  # type: ignore[method-assign]
+    asyncio.run(control.poll())
+    assert [orphan.repo for orphan in control.orphans] == [REPO]  # it waits for a complete list of its repository
+    assert "ci.orphan_resumed number=7 checks=2" in logs  # the second repository's head is followed again
+
+
+def test_a_poll_releases_outdated_heads_before_it_accepts_new_ones(tmp_path: Path) -> None:
+    """The acceptance of many heads is slow (a tarball each; after a restart every head is new): a superseded head
+    releases its checks before the first new head of the poll is accepted, wherever its pull request is listed."""
+    control, link, github, _clock, _logs = _controller(tmp_path)
+    _tick(control)
+    fetch = github.archive
+
+    async def archive(repository: Repository, sha: str, target: Path) -> int:
+        link.calls.append(("github.archive", {"sha": sha}))
+        return await fetch(repository, sha, target)
+
+    github.archive = archive  # type: ignore[method-assign]
+    newer = "c" * 40
+    github.open = [Pull(8, newer, "develop"), Pull(7, NEW, "develop")]  # the new pull request is listed first
+    asyncio.run(control.poll())
+    order = [op if op != "github.archive" else f"archive {body['sha'][:1]}" for op, body in link.calls]
+    assert order.index("cancel") < order.index("archive c") < order.index("archive b")
+
+
+def test_a_long_poll_ticks_between_its_heads(tmp_path: Path) -> None:
+    """While a poll accepts heads for longer than a tick, the ticks go on between them: a check of a head accepted early
+    starts before the poll ends."""
+    control, link, github, clock, _logs = _controller(tmp_path)
+    fetch = github.archive
+
+    async def slow(repository: Repository, sha: str, target: Path) -> int:
+        clock[0] += 6.0  # every tarball takes six seconds
+        return await fetch(repository, sha, target)
+
+    github.archive = slow  # type: ignore[method-assign]
+    github.open = [Pull(7, SHA, "develop"), Pull(8, NEW, "develop"), Pull(9, "f" * 40, "develop")]
+    link.pulls[9] = PR_OWNER
+    asyncio.run(control.poll())  # the first poll of a start (the longest): it ticks too
+    first = [body["key"] for body in link.ops("check")]
+    assert any("@" + SHA in key for key in first)
+    assert not any("@" + "f" * 40 in key for key in first)  # accepted after the last tick of the poll
+    asyncio.run(control.advance())
+    started = len(link.ops("check"))
+    github.open = [Pull(7, "c" * 40, "develop"), Pull(8, "d" * 40, "develop"), Pull(9, "e" * 40, "develop")]
+    link.pulls[9] = PR_OWNER
+    asyncio.run(control.poll())
+    keys = [body["key"] for body in link.ops("check")[started:]]
+    assert any("@" + "c" * 40 in key for key in keys)  # pull request 7's new head started within the poll
+    assert not any("@" + "e" * 40 in key for key in keys)  # the last head was accepted after the last tick
+
+
+def _statuses_entry(statuses: str) -> dict[str, Any]:
+    return {**config_data()["repositories"][0], "statuses": statuses}
+
+
+def test_the_ledger_leaves_out_what_does_not_fit_and_sends_its_cancels_again(tmp_path: Path) -> None:
+    control, link, _github, _clock, logs = _controller(tmp_path)
+    good = {"repo": REPO, "number": 9, "sha": NEW, "version": VERSION, "checks": {"unit": None}, "link": None}
+    entries = [
+        good,
+        {**good, "repo": "example-org/unknown"},
+        "not an object",
+        {**good, "number": True},
+        {**good, "number": 0},
+        {**good, "sha": "x"},
+        {**good, "version": "zz"},
+        {**good, "checks": {}},
+        {**good, "checks": []},
+        {**good, "link": 5},
+        {**good, "checks": {"Bad Name": None}},
+        {**good, "checks": {"unit": "ck-1"}},
+        {**good, "checks": {"unit": 3}},
+    ]
+    cancels = {
+        "ck-00000000000a": "superseded",
+        "ck-1": "closed",
+        "ck-00000000000b": "other",
+        "ck-00000000000c": ["closed"],  # written by hand: a reason that is no text is left out, not a failed tick
+    }
+    control.ledger.write_text(json.dumps({"heads": entries, "cancels": cancels}), encoding="utf-8")
+    asyncio.run(control.advance())
+    assert link.ops("cancel") == [{"check_id": "ck-00000000000a", "reason": "superseded"}]
+    assert [orphan.number for orphan in control.orphans] == [9]
+    assert f"ci.ledger_loaded heads=1 cancels=1 dropped={len(entries) - 1}" in logs
+    asyncio.run(control.advance())
+    assert len(link.ops("cancel")) == 1  # the ledger is read once per start
+
+
+@pytest.mark.parametrize("text", ["{", json.dumps([]), json.dumps({"heads": {}, "cancels": {}})])
+def test_a_ledger_that_does_not_fit_is_logged_and_overwritten(tmp_path: Path, text: str) -> None:
+    control, _link, _github, _clock, logs = _controller(tmp_path)
+    control.ledger.write_text(text, encoding="utf-8")
+    _tick(control)
+    assert "ci.ledger_invalid" in logs
+    assert control.orphans == []
+    assert [entry["sha"] for entry in _ledger(control)["heads"]] == [SHA]
+
+
+def test_an_unwritable_ledger_is_logged_and_written_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    control, _link, _github, _clock, logs = _controller(tmp_path)
+    real = os.replace
+
+    def refuse(_source: Any, _target: Any) -> None:
+        raise OSError("read-only")
+
+    monkeypatch.setattr(os, "replace", refuse)
+    _tick(control)
+    assert "ci.ledger_unwritable error=OSError" in logs
+    assert not control.ledger.exists()
+    assert [path.name for path in control.config.spool.iterdir() if path.name.startswith(".")] == []
+    monkeypatch.setattr(os, "replace", real)
+    _tick(control)
+    assert control.ledger.exists()
+    written = control.ledger.stat().st_mtime_ns
+    _tick(control)
+    assert control.ledger.stat().st_mtime_ns == written  # unchanged: not written again
+
+
+def test_an_orphan_superseded_beside_a_full_list_of_leftovers_drops_the_oldest(tmp_path: Path) -> None:
+    control, _link, github, _clock, logs = _mode_controller(tmp_path, "aggregate")
+    repository = control.config.repositories[0]
+    other = "c" * 40
+    waiting = [
+        Leftover(repository, other, "agent/ci", "error", f"waiting {index}", None, 100.0)
+        for index in range(LEFTOVER_MAX)
+    ]
+    control.leftovers = list(waiting)
+    control.ledger_loaded = True
+    control.orphans = [Orphan(REPO, 7, SHA, VERSION, (("unit", None),))]
+    github.open = [Pull(7, NEW, "develop")]
+    asyncio.run(control.poll())
+    assert "ci.leftover_dropped reason=full" in logs
+    assert (SHA, "agent/ci", "error", SUPERSEDED, None) in github.statuses
 
 
 def test_a_check_the_runner_refuses_or_forgot_ends_with_error(tmp_path: Path) -> None:
@@ -1335,7 +1660,8 @@ def test_the_spool_keeps_held_and_young_archives(tmp_path: Path) -> None:
     for path in (old, other, held):
         os.utime(path, (stale, stale))
     control.sweep_spool()
-    assert sorted(path.name for path in spool.iterdir()) == sorted([held.name, "young.tar.gz", "notes.txt"])
+    # the sweep takes archives only: the ledger stays
+    assert sorted(path.name for path in spool.iterdir()) == sorted([held.name, "young.tar.gz", "notes.txt", LEDGER])
     missing, _link2, _github2, _clock2, _logs2 = _controller(tmp_path / "x", spool="/nonexistent/spool")
     missing.sweep_spool()
 
