@@ -1860,7 +1860,7 @@ parts in `ui/work/`, state in `core/work/`. Each route is the one place of its v
 | `/o/:org/workflows/resolutions` | the resolutions of the organization, offered by every workflow: add, rename, order, archive, restore (at most 20; the built-in "Done" is shown first and cannot be changed) | org:member (edit: admin) | WM-19 |
 | `/o/:org/t/:task/watchers` | the full list of the task's watchers (the task page shows the count and the first ten), with "Add watcher" | task:read (add: task:write) | WM-17 |
 | `/o/:org/t/:task/worklogs` | the work logs of the task: who, when, how long, the note; "Log work", "Edit" and "Remove" for one's own log and for an admin | task:read (write: task:write) | WM-17 |
-| `/o/:org/issue-types`, `/o/:org/issue-types/all` | the organization's own issue types: create, name, level, icon, colour, archive (category "Organization") | org:member (edit: admin) | WM-19 |
+| `/o/:org/issue-types`, `/o/:org/issue-types/all` | the organization's own issue types: create, name, level, icon, colour, archive, and restore on the full list behind the filter "Archived" (category "Organization") | org:member (edit: admin) | WM-19 |
 | `/o/:org/automation`, `/o/:org/automation/all` | the rules for every project (`topic_id` NULL) (category "Organization") | org:member (edit: admin) | WM-15 |
 | `/o/:org/automation/runs`, `/o/:org/automation/runs/all` | the runs of the organization's rules: the ten newest, the full list | org:admin | WM-15 |
 

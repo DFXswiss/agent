@@ -152,18 +152,23 @@ specification sections it names).
     kinds, the error codes and the values of `detail.reason`, the bounds, the pages and their routes, the
     commands and their options, the package boundaries and dependencies. **Settled by the owning package in its
     own pull request** – which writes the result into ADR-906 and `agent-parity.md` there (REVIEW.md, "A changed
-    rule, an old text") and gets its own two reviews: the names of the entry fields of the History tab and of
-    `task history` for its new audit details; which parts of a refusal's `detail` its commands lift into which
-    field of their JSON object (by the pattern of `src/agent_platform/tickets.py:552` and
+    rule, an old text") and gets its own two reviews – five things, the same list wherever this rule is cited: (1) the
+    entry field names of the two history readers (the History tab and `task history`); (2) the names of the JSON
+    fields into which a command lifts a part of a refusal's `detail`; (3) the field names of a dry run's answer
+    and of a tool error object (for example `topic key set`, `topic workflow set`); (4) further audit detail
+    property names beyond those ADR-906 §11 lists; (5) the wording of the catalogs. **The parts that are lifted
+    are fixed, only the field names are the package's:** the list "Refusals a command opens" of `agent-parity.md`
+    names, per refusal, the part of its `detail` a user needs, and every command that can meet such a refusal
+    lifts that part (by the pattern of `src/agent_platform/tickets.py:552` and
     `src/agent_platform/tasklinks.py:120`; a refusal is otherwise the tool's existing `hub_refused` with
-    `hub_error`); the exact names of the properties it adds to an audit detail beyond those ADR-906 §11 lists;
-    and the wording of the catalogs. **Who owns an entry or a lifted field:** the package that adds the audit
-    detail or the refusal builds it for every command and reader that exists when it merges; a package that
-    later adds a command or a reader builds it for its own. (So the history entries of the new task fields and
-    actions, which need the web's reader extended, are WM-25's for everything merged before it, and a package
-    merged after WM-25 adds its own.) **WM-26 checks completeness at the end:** every audit action of ADR-906 §11
-    has its entry wherever the base's readers show that kind of row, and every refusal with a `detail.reason` is
-    lifted by every command that can meet it.
+    `hub_error`). **Who builds what** – as the table "Every function has one owner" of section 2 states it: the
+    history entries (History tab and `task history`) of the new task fields and actions are WM-25's; the entries
+    of an offer and the presentation of a rule's rows are WM-15's (web) and WM-14's (`task history`); a row of a
+    kind another package adds later is built and tested by whichever of the two merges later; the lifting of a
+    refusal's detail part is built by the package that adds the refusal for every command that exists when it
+    merges, and by a later package for the commands it adds. **WM-26 checks completeness at the end:** every
+    audit action of ADR-906 §11 has its entry wherever the base's readers show that kind of row, and every part
+    of the list "Refusals a command opens" is lifted by every command that can meet its refusal.
 
 ## 2. The packages
 
@@ -228,7 +233,7 @@ WM-16 of the first draft is two packages, WM-16a and WM-16b, so that the part ev
 | WM-15 | WM-14; WM-08; WM-19; WM-11 | rules and runs; the offer on the task page, the runs and the mark of a rule in its History tab (the mark is the actor of an audit row, kind `automation`, on the kinds of row the tab shows when this package merges, so it needs no entry of WM-25; a rule's row of a kind WM-25 adds is covered by whichever of the two merges later, rule 16); the organization pages of WM-19; a rule's condition is edited as a query |
 | WM-23 | WM-08, WM-18; WM-17, WM-21, WM-22; WM-13, WM-20 | shortcuts act on the task page and the lists; the palette and the bulk bar offer status, assignee, sprint, points, watch and log work, whose controls and hub fields come with WM-17 and WM-21 (and through them WM-07, WM-16a, WM-16b); `g` then `b`, `l`, `t`, `r` lead to the board, the backlog, the timeline and the reports |
 | WM-24 | WM-11; WM-13; WM-18; WM-20 | gadgets are saved filters and queries; report panels and figures; the navigation, to which it adds the entry "Dashboards"; the gadgets of sprint health link to the board, its one place (the hub's `sprint_health` is WM-07's, reached through WM-20) |
-| WM-25 | WM-02, WM-03, WM-07, WM-09, WM-16a, WM-16b; WM-06; WM-11 | the columns, filters, groups, history entries and import columns of their fields (the status name is WM-02's); the type icon, the key link and the lozenge of the table's new columns are the kit's; the table's filters for the fields that have no plain filter of the list route (points, start date, the estimates, the status by name) are sent as `where`, built with the web query module of WM-11 – the hub filters, never the client (E-58); it builds and checks nothing of the rules – the rows of a rule are shown and checked by WM-15 (web) and WM-14 (tool) –, so it does not need WM-14 or WM-15 |
+| WM-25 | WM-02, WM-03, WM-07, WM-09, WM-16a, WM-16b; WM-06; WM-11 | the columns, filters, groups, history entries and import columns of their fields (the status name is WM-02's); the type icon, the key link and the lozenge of the table's new columns are the kit's; the table's filters for the fields that have no plain filter of the list route (points, start date, the estimates, the status by name) are sent as `where`, built with the web query module of WM-11 – the hub filters, never the client (E-58); the rows of a rule are WM-15's (web) and WM-14's (tool); WM-25 covers a rule's row of a kind it adds when it merges later than WM-14 (in `task history`) or WM-15 (in the History tab), and it needs no dependency for that, because by then that package is merged (rule 16) |
 
 Switching the feature on in STG and then in production is not a package: each is a one-line change of
 `src/agent_hub/features.json` in a pull request of its own, after WM-26 (ADR-906 §11 item 5).
@@ -303,10 +308,10 @@ it:
 | the notifications `sprint.state` (WM-07), `task.due` (WM-09), `task.agent_offer` and `automation.notice` (WM-14), through WM-16a's function | as named |
 | the status, key, type, sub-tasks and sprint of a task that moves to another topic | WM-02 (status; the resolution stays), WM-03 (key, type, sub-tasks), WM-07 (sprint) |
 | the history entries of the new fields and of `task.rank`, `task.key`, `task.worklog`, `task.worklog_void`, `task.watch`, `task.unwatch`, `task.mention`; table columns, groups, import | WM-25 |
-| the history entries of an offer (`task.offer`, `task.offer_answer`) | WM-15, with the runs |
+| the history entries of an offer (`task.offer`, `task.offer_answer`) | WM-15 (web History tab), WM-14 (`task history`) |
 | a rule's changes in the history: the mark of a rule on an entry and the runs of rules in the History tab | WM-15 (web); the entry of `task history` of the agent tool identifies the rule and the run with WM-14 |
 | the rows of a rule in the readers, for the kinds of row the readers show when each merges (`task.fields`, `task.close` with `by: "rule"`, WM-14's `task.offer` and `task.offer_answer`): the History tab and the actor's word on the audit page WM-15 (the key `audit.actor.automation`, an own branch in `web/src/core/tasks/history.ts` and `web/src/ui/task-tabs/history/HistoryTab.tsx`); `task history` WM-14 (an own branch in `src/agent_platform/taskhistory.py`, `by_agent` false) | as named; a rule's row of a kind WM-25's entries show (a rule's `task.watch`) is built and tested by whichever of WM-25 and WM-14 / WM-15 merges later (rule 16) |
-| completeness of the readers and of the lifted refusals (rule 16): every audit action of ADR-906 §11 has its entry wherever the base's readers show that kind of row – the History tab and `task history` for the `task.*` actions, the actor's word on the audit page, which keeps showing the action as its code (`web/src/ui/screens/audit/AuditView.tsx`, lines 379–380; no change of that page) –, and every refusal with a `detail.reason` is lifted by every command that can meet it | WM-26 (the acceptance, when every package is merged) |
+| completeness of the readers and of the lifted refusals (rule 16): every audit action of ADR-906 §11 has its entry wherever the base's readers show that kind of row – the History tab and `task history` for the `task.*` actions, the actor's word on the audit page, which keeps showing the action as its code (`web/src/ui/screens/audit/AuditView.tsx`, lines 379–380; no change of that page) –, and every part of the list "Refusals a command opens" (a reason, the failed conditions, the allowed transitions, the stored version, the pointers) is lifted by every command that can meet its refusal | WM-26 (the acceptance, when every package is merged) |
 
 Shared files and how the parallel packages avoid each other:
 
@@ -1026,8 +1031,9 @@ Shared files and how the parallel packages avoid each other:
   rules of its reader; the names of the entry fields, and what an entry shows where a name cannot be opened (a
   parent whose title is locked), are this package's to settle and to write into ADR-906, rule 16. The mark of a
   rule's change, the runs and the entries of an offer are WM-15's (web) and WM-14's (tool); **a rule's row of a
-  kind this package adds** – a rule's `task.watch` – is built and tested by this package when WM-14 or WM-15
-  is merged before it, and by WM-14 or WM-15 otherwise, rule 16); `task import` and `task list|show|overview` with the new columns; saved views that name the new columns.
+  kind this package adds** – a rule's `task.watch` – is decided per reader: in `task history` this package
+  builds and tests it when WM-14 is merged before it, else WM-14 does; in the History tab this package builds
+  and tests it when WM-15 is merged before it, else WM-15 does (rule 16)); `task import` and `task list|show|overview` with the new columns; saved views that name the new columns.
 - **Tests:** web unit; end-to-end (an existing saved view and an import file from before the feature behave
   unchanged; a file with the new columns imports; the History tab with a row of each action listed in the scope);
   agent tool (import dry run, apply, re-run; `task history` with a row of each action listed in the scope).
@@ -1042,8 +1048,9 @@ Shared files and how the parallel packages avoid each other:
   unchanged. **Completeness of rule 16** (WM-E2E-complete): with every package merged, a test writes one
   row of every `task.*` action of ADR-906 §11 and of every actor kind, `automation` included – also a rule's row
   of every kind – and finds an entry for each in the History tab and in `task history`, and the actor of each row
-  in words on the audit page; and it meets every refusal with a `detail.reason` through every command that can
-  meet it and finds the reason lifted. It does not ask the audit page for a word of an action (that page shows
+  in words on the audit page; and it meets every refusal of the list "Refusals a command opens" through every
+  command that can meet it and finds its part lifted – a reason, the failed conditions, the allowed transitions,
+  the stored version, the pointers. It does not ask the audit page for a word of an action (that page shows
   the action code, `web/src/ui/screens/audit/AuditView.tsx`, unchanged by this project), nor the History tab or
   `task history` for the configuration actions (they read `task.*` only). The package marks the specification sections as built, sets rule E-74 to built and removes its row of
   open deviations.

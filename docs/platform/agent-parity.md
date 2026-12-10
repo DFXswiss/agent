@@ -560,9 +560,13 @@ What holds for every command below:
   opens" below names every such part of this design; every other refusal is the plain `hub_refused` with
   `hub_error`. Where a row says a command "prints the hub's refusal", it is this object.
 - **What is fixed here and what a package settles** (work-management-work-packages.md, rule 16): the commands and
-  their options below are fixed. The names of the fields a command lifts a refusal's `detail` into, the names of
-  the entry fields of `task history` for the new audit details, and the fields of a dry run are settled by the
-  owning package in its own pull request, which writes them into this section.
+  their options below are fixed, and so are the parts of a refusal's `detail` that are lifted (the list "Refusals
+  a command opens" below). Settled by the owning package in its own pull request, which writes the result into
+  ADR-906 and this section, are five things: (1) the entry field names of the two history readers (the History
+  tab and `task history`); (2) the names of the JSON fields into which a command lifts a part of a refusal's
+  `detail`; (3) the field names of a dry run's answer and of a tool error object (for example `topic key set`,
+  `topic workflow set`); (4) further audit detail property names beyond those ADR-906 §11 lists; (5) the wording
+  of the catalogs.
 - **It names its organization and its object.** A command on a route of an organization takes `--org` (required, the
   tool's convention: `src/agent_platform/customfields.py:1039`) and names its object by its own option (`--workflow`,
   `--resolution`, `--type`, `--board`, `--sprint`, `--rule`, `--dashboard`, `--filter`, `--topic`). A command on a
@@ -588,7 +592,7 @@ What holds for every command below:
 | `PUT /v1/orgs/{org}/topics/{topic}/workflow` | `topic workflow set --org --topic --workflow <workflow>\|default --map OLD=NEW …` (one `--map` for every live non-default status of the old workflow, in use or not; an incomplete mapping is refused by the tool before any request, and its error object names the statuses still missing) | WM-02 |
 | `GET /v1/orgs/{org}/topics/work`; `GET …/topics/{topic}/work` | `topic work --org [--topic]` (without `--topic` it reads every page of the list – `cursor`, `limit`, `next_cursor` – and answers one list in its JSON object) | WM-02 (`keys`: WM-03) |
 | `GET /v1/tasks/{task}/transitions` | `task transitions --task` | WM-02 |
-| `PUT /v1/tasks/{task}/fields` (the new fields) | `task transition --task --to <status> [--transition <transition>] [--resolution <resolution>]` (the fields `status_id`, `transition_id` – needed where a transition from every status and a specific one lead to the same target –, `resolution_id`; there is no transition route); `task edit --task [--status <category>] [--topic <topic> [--status <status of the target workflow>]] [--type] [--parent <task>\|none] [--color] [--sprint <sprint>\|none] [--points] [--start] [--due] [--estimate] [--remaining]`; `task rank --task <one task> --before\|--after <task>` (the field `rank`); a move to another topic answers the hub's task row after the move, with its status, sprint and key; `--sprint` for a sub-task or an epic is the hub's `400 request_invalid`, reported with `pointers: ["/sprint_id"]` (the table "Refusals a command opens") – a sub-task follows its parent's sprint, and `task show` answers the sprint the hub gave it; an epic is in no sprint | WM-02 (status, topic), WM-03 (type, parent, colour), WM-05 (rank), WM-07 (sprint, points), WM-09 (dates), WM-16b (estimates) |
+| `PUT /v1/tasks/{task}/fields` (the new fields) | `task transition --task --to <status> [--transition <transition>] [--resolution <resolution>]` (the fields `status_id`, `transition_id` – needed where a transition from every status and a specific one lead to the same target –, `resolution_id`; there is no transition route); `task edit --task [--status <category>] [--topic <topic> [--status <status of the target workflow>]] [--type] [--parent <task>\|none] [--color] [--sprint <sprint>\|none] [--points] [--start] [--due] [--estimate] [--remaining]`; `task rank --task <one task> --before\|--after <task>` (the field `rank`); a move to another topic answers the hub's task row after the move, with its status, sprint and key; `--sprint` for a sub-task or an epic is the hub's `400 request_invalid`, reported with the refused field's pointer lifted (the list "Refusals a command opens") – a sub-task follows its parent's sprint, and `task show` answers the sprint the hub gave it; an epic is in no sprint | WM-02 (status, topic), WM-03 (type, parent, colour), WM-05 (rank), WM-07 (sprint, points), WM-09 (dates), WM-16b (estimates) |
 | `POST /v1/tasks` (the new fields) | `task capture … [--type] [--parent] [--color] [--sprint] [--points] [--start] [--due] [--estimate]` – exactly the creation fields of ADR-906 §10 item 4 (`issue_type` and `type_id`, `parent_id`, `color`, `sprint_id`, `points`, `start_date`, `due_date`, `estimate_seconds`); no status, transition, resolution, rank or remaining estimate at creation | `--type`, `--parent`, `--color` WM-03; `--sprint`, `--points` WM-07; `--start`, `--due` WM-09; `--estimate` WM-16b |
 | `GET /v1/orgs/{org}/issue-types`; `PUT …/issue-types/{type}`; `POST …/archive`, `…/unarchive` | `type list --org [--archived]`; `type create --org --name --level epic\|standard\|subtask --icon --color`; `type edit --org --type [--name] [--icon] [--color]`; `type archive --org --type`; `type unarchive --org --type` | WM-03 |
 | `GET`, `PUT /v1/orgs/{org}/topics/{topic}/types` | `topic types --org --topic [--set TYPE,… (the full ordered list)] [--hide TYPE] [--show TYPE]` | WM-03 |
@@ -621,10 +625,9 @@ What holds for every command below:
 | `PUT /v1/me/settings` (the new settings) | `settings set --theme system\|light\|dark`; `settings set --shortcuts on\|off`; `notifications settings [--set KIND=on\|off]` (the eight keys of `work_notifications`, `rule` among them) | WM-04; WM-23; WM-16a |
 
 **Refusals a command opens** – the refusals of this design whose `detail` holds a part a user needs. Every command
-that can meet one lifts that part into a field of its JSON object beside `hub_error`. Who builds and tests it, and
-under which field name, follows rule 16 of the package list: the package that adds the refusal, for every command
-that exists when it merges; a package that later adds a command, for its own (`task bulk` answers the same parts
-per task in its result of each task).
+that can meet one lifts that part into a field of its JSON object beside `hub_error` (`task bulk` answers the same
+parts in its result of each task). The parts are fixed by this list; who builds and tests the lifting, and under
+which field name, is rule 16 of the package list.
 
 | Hub refusal | The part of `detail` a user needs |
 |---|---|

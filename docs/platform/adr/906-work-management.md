@@ -60,10 +60,13 @@ The rules every section keeps:
 - **What this design fixes and what a package settles** (work-management-work-packages.md, rule 16): fixed here
   are the data model, the routes with their request and answer fields, the rights, the audit actions, the event
   kinds, the error codes and the values of `detail.reason`, the bounds, the pages and their routes, the commands
-  and their options, the package boundaries and dependencies. Presentation detail that only one package builds –
-  the names of the history entries for its new audit details, the fields its commands lift a refusal's `detail`
-  into, the exact names of further audit detail properties, the wording of the catalogs – is settled by that
-  package in its own pull request, which writes the result into this ADR.
+  and their options, the package boundaries and dependencies. Settled by the owning package in its own pull request, which writes the result
+  into this ADR and agent-parity.md, are five things: (1) the entry field names of the two history readers (the
+  History tab and `task history`); (2) the names of the JSON fields into which a command lifts a part of a
+  refusal's `detail`; (3) the field names of a dry run's answer and of a tool error object (for example `topic
+  key set`, `topic workflow set`); (4) further audit detail property names beyond those section 11 lists; (5)
+  the wording of the catalogs. The parts of a refusal's `detail` that are lifted are fixed by the list "Refusals
+  a command opens" of agent-parity.md; only the field names are the package's.
 
 Terms: a **topic** is what Jira calls a project (the user interface term is decision D-906-1). **"Dashboard" names
 one thing** (C10): the new page of gadgets (section 7). The page of all tasks, `/o/:org/tasks`, which ADR-108 calls
@@ -209,7 +212,7 @@ changes a task column that is not in it):
 | a sprint completed, a sprint archived, a board archived with its future sprints | `sprint_id` | tasks the caller may write; the others keep their value | `task.fields` with `reason` per task |
 | a parent's sprint set | `sprint_id` of its sub-tasks, by the one rule of section 4 item 2 (the parent's sprint while that is `future` or `active`, else NULL; a completed sub-task in a closed sprint is not touched) | as far as the caller may write them | `task.fields` with `reason: parent_sprint` |
 | a sub-task created, or given another parent | `sprint_id` of that sub-task, by the same rule (a completed sub-task in a closed sprint keeps it) | the sub-task of the request | the `task.create` or `task.fields` row of the request, naming `sprint_id` |
-| an automatic watcher (creator, assignee, mention, a rule's `add_watcher`); an offer ended by a start | none (rows of `task_watcher`, `task_offer`) | – | `task.watch` with its `source`; `task.offer_answer` |
+| an automatic watcher (creator, assignee, mention, a rule's `add_watcher`); an offer ended by a start | none (rows of `task_watcher`, `task_offer`) | – | `task.watch` with its `source` and the watcher's `user_id`; `task.offer_answer` |
 | a task moved to another topic by the route | `topic_id`, `status_id`, `sprint_id` of the task and its sub-tasks; their keys (rows of `task_key`) | all or none, the caller writes all | `task.fields`, `task.key` per task |
 | the start of a topic's keys | none (rows of `task_key`) – rule 2, exception (b) | every task of the topic | `task.key` |
 | logging or voiding work | `remaining_seconds` | the task of the log | `task.worklog`, `task.worklog_void` |
@@ -345,8 +348,9 @@ resolution.
    "hub_refused", "hub_error": <the hub's code>, "status": …, "next": …}`; the refusal's `detail` is kept on the
    error and never printed, and a command that needs a part of it lifts that part into a named field, as
    `tickets.py:552` and `tasklinks.py:120` do – the refusals of this design whose `detail` a user needs are the
-   list "Refusals a command opens" of agent-parity.md, "Work management (planned)"; which command lifts a part
-   into which field is settled by the owning package (package rule 16). The three new codes are
+   list "Refusals a command opens" of agent-parity.md, "Work management (planned)": the parts are fixed there, and every
+   command that can meet such a refusal lifts its part; only the names of the fields are the owning package's
+   (package rule 16). The three new codes are
    added to the tool's closed list `HUB_ERROR_CODES` (`src/agent_runner/sync/codes.py`) by the package of each
    (WM-02, WM-03). **An older agent tool** has none of this: a verified refusal with a code outside its closed
    list is to it an answer it cannot use (`src/agent_runner/sync/http.py`), printed as `hub_refused` with
@@ -793,7 +797,8 @@ columns and no order a person sets.
    answer names those in `unmapped_status_ids`, as after a workflow change (section 1 item 15). **Archiving a
    column is final:** a column is a position, a name and a limit, and a new column does everything a restored one
    would; `archived: false` for an archived column is `400`, no client offers it, and the archived row stays
-   (E-66). This is the one archive of the design without a way back, said here on purpose. `GET
+   (E-66). This is the one archive of the design without a way back, said here on purpose. (The void of a work log
+   has no way back either, section 9 item 5; it is no archive – a voided log is replaced by a new one.) `GET
    /v1/orgs/{org}/boards/{board}` answers one stored board. **The computed default board has an address too:**
    wherever a route names `{board}`, the value `default-<topic id>` names the computed default board of that topic
    while the topic has no stored board (`404` once it has one), so its view, its column pages and its backlog are
@@ -1406,13 +1411,13 @@ a sealed profile needs no table.
    `who` of `web/src/ui/task-tabs/history/HistoryTab.tsx` (line 149). **A rule is no agent in any of them:**
    - the agent tool (WM-14): the output of the tool and the entry of `task history` are what
      `src/agent_platform/guide.md` ("Output"), `src/agent_platform/taskhistory.py` and ADR-455 §1 define; this
-     design changes neither. For an agent's row `audit_actor` of `taskhistory.py` (lines 134–142) answers
+     design changes neither, except that the entry of a rule's row also identifies the rule and its run (keys
+     named by WM-14, package rule 16), as the status note of ADR-455 records. For an agent's row `audit_actor` of `taskhistory.py` (lines 134–142) answers
      `actor` = the name of the person of `on_behalf_of`, and `by_agent` true. **Decided here:** a rule's row
      keeps that shape for its author – `actor` is the name of the person of `on_behalf_of`, the rule's author,
      so "`actor` is the name of the person" of ADR-455 §1 holds unchanged –; `by_agent` is false, because the
      kind gets a branch of its own and is **not** added to the tuple `AGENT_ACTORS`, which also sets `by_agent`
-     (line 141); and the entry of such a row identifies the rule and the run. The names of the keys that do so
-     are WM-14's to settle in its pull request, which also amends the status note of ADR-455 (package rule 16).
+     (line 141); and the entry of such a row identifies the rule and the run, as said above.
      `inbox.py` lists what agents did for a person and stays as it is;
    - the web client (WM-15): the catalog key `audit.actor.automation`, and a branch of its own for the kind in
      `history.ts` and `HistoryTab.tsx` (the author named, the entry marked as a rule's and not as an agent's),
@@ -1426,12 +1431,11 @@ a sealed profile needs no table.
    show `task.create`, `task.fields`, `task.close`, `task.link` and `task.unlink`; the configuration actions of
    this ADR never appear there. How a new audit detail or a new `task.*` action appears as an entry – in the
    History tab in words, in `task history` by the existing rules of its module – is presentation that its
-   owning package settles (package rule 16). The boundaries fixed here: WM-14 (tool) and WM-15 (web) build and
-   test the rows of a rule for the kinds of row the readers show when each merges – `task.fields`, `task.close`,
-   and WM-14's own `task.offer` and `task.offer_answer` –; the entries of the other new `task.*` actions and
-   fields are WM-25's; a rule's row of a kind another package's entry shows (a rule's `task.watch`) is built and
-   tested by whichever of the two packages merges later; and the acceptance (WM-26) checks the whole once all
-   packages are merged.
+   owning package settles, and who builds and tests which entry is package rule 16: the entries of the new task
+   fields and actions WM-25; the entries of an offer and the presentation of a rule's rows WM-15 (web) and WM-14
+   (`task history`), for the kinds of row the readers show when each merges; a rule's row of a kind another
+   package adds later (a rule's `task.watch`) whichever of the two merges later; the acceptance (WM-26) the
+   whole once all packages are merged.
 
    **Every audit row a rule can cause – the complete list.** A rule's action runs through the function of the
    fields route (`agent_hub.tasks.fields.update`) and the watch and offer functions, so it writes what those
@@ -1546,7 +1550,7 @@ is no write; the run table alone records it.
    `assignee` | `mention` | `rule`, `ended_at` NULL, `ended_by`); one open row per task and user; unwatching sets
    `ended_at` and keeps the row (as `task_pin` does); watching again adds a row. The creator, each assignee and each
    mentioned person start watching automatically, as far as they read the task; a person who unwatched is not
-   re-added by `creator` or `assignee`. Every watcher row has its audit row `task.watch` with its `source`, an
+   re-added by `creator` or `assignee`. Every watcher row has its audit row `task.watch` with its `source` and the watcher's `user_id`, an
    automatic one too: it is written in the transaction of the act that caused it (the creation, the assignment,
    the mention, a rule's run) with that act's actor. Automatic watching is part of the feature: while the work-management switch
    is off the hub writes no watcher row for anyone (section 11 item 2), so a task created then has no watchers
