@@ -445,6 +445,11 @@ scope, dependencies, database changes, tests, design acceptance and parallel gro
 |---|---|
 | WM-01 | 03-api.md §4.18 "The switch" and the object `task_reader` of "Per-reader figures" |
 | WM-02, WM-03, WM-05, WM-07, WM-09, WM-10, WM-12, WM-14, WM-16a, WM-16b | 02-data-model.md §2.4.6, 03-api.md §4.18, 04-crypto.md §4.3 and §7 (the rows marked planned), the commands of `agent-parity.md` "Work management" |
-| WM-04, WM-06 | 06-web.md §12.3a (theme, tokens, icons), §5.7 "Shared parts" |
-| WM-08, WM-11, WM-13, WM-15, WM-17 … WM-25 | 06-web.md §5.7 and the planned notes of §2.4, §5.1a, §5.2b and §12.1 |
+| WM-04 | 06-web.md §12.3a (the theme and the surface tokens); `user_settings.theme` of 02-data-model.md §2.4.6; `theme` of `PUT /v1/me/settings` in 03-api.md §4.18; `settings set --theme` in `agent-parity.md` |
+| WM-06 | 06-web.md §12.3a (the tokens and icons of the work kit), §5.7 "Shared parts" |
+| WM-08, WM-13, WM-15, WM-17 … WM-22 | 06-web.md §5.7 and the planned notes of §2.4, §5.1a, §5.2b, §5.2d and §12.1, each for the pages and parts the table "Every function has one owner" of the package list gives it |
+| WM-11 | 06-web.md §5.7 "Query" and the planned note of §5.1a (the switch "Filters \| Query", saved filters, the query in the header search) |
+| WM-23 | 06-web.md §5.7 "Keyboard and bulk"; `user_settings.shortcuts` of 02-data-model.md §2.4.6; `shortcuts` of `PUT /v1/me/settings` in 03-api.md §4.18; `task bulk` and `settings set --shortcuts` in `agent-parity.md` |
+| WM-24 | 06-web.md §5.7 "Dashboards" and its routes of §2.4; the kind `dashboard.profile` in 04-crypto.md §4.3 and §7; the `dashboard` commands of `agent-parity.md` |
+| WM-25 | 06-web.md §5.1a (the table's new columns, groups and filters) and §5.2d (the history entries); the values `view_column` and `view_group_by` gain (04-crypto.md §4.3, `view.profile`); `task import`, `task list\|overview\|show` and `task history` in `agent-parity.md` |
 | WM-26 | 07-testing.md §2.6 WM-E2E-01 … WM-E2E-09 and WM-E2E-complete; the marks "planned" of all sections above become the built state |

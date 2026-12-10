@@ -1119,13 +1119,16 @@ hub's `attention.overview` values waiting, working and no agent, plus closed for
 not classified by the browser. The stored situation choice and grouping remain unchanged while board mode suppresses
 them, and apply again after another mode is chosen. The board and list cards share the bounded `WindowedList`.
 
-**Planned (ADR-906 §3 item 9, §6, §10; built by WM-11, WM-20, WM-23, WM-25).** This board of the agent situations
+**Planned (ADR-906 §3 item 9, §6, §10; built by WM-08, WM-11, WM-18, WM-20, WM-23, WM-24, WM-25).** This board of the agent situations
 stays the third mode of the task overview's switch, with its code `board` in saved views; its label becomes
 "Situations" / "Situationen" with the package that builds the status board of a project (WM-20), because only then
 does "Board" name a second thing (§5.7; the note in ADR-108). The task overview
 gains the switch
-"Filters | Query" with saved filters, bulk edit in the table (the one list of §5.7: status, assignee, sprint,
-urgency, parent, points, labels, a custom field, watch), and columns, filters and groups for the new fields.
+"Filters | Query" with saved filters (WM-11), the address parameters `?topic=` (WM-18) and `?parent=` (WM-08),
+bulk edit in the table (WM-23; the one list of §5.7: status, assignee, sprint,
+urgency, parent, points, labels, a custom field, watch), and columns, filters and groups for the new fields
+(WM-25; a saved view may name a new column or group, and a client from before reads it without them and never writes it over, ADR-906 §6 item 6); the label of Home's link to this page
+becomes "All tasks" (WM-24).
 
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)
 
@@ -1283,9 +1286,9 @@ the session) are said in words from the error catalog.
 
 ### 5.2b Details (`/o/:org/t/:task`, default and first tab, also `?tab=details`)
 
-**Planned (ADR-906 §10 item 5; built by WM-08, WM-17).** From `lg` the tab gets two columns – the content on the left,
-a detail column on the right with the status button and its transitions, type, parent, sprint, dates, points, time
-tracking and watchers – and the status choice described below becomes that status button (§5.7 "The task page"). Until
+**Planned (ADR-906 §10 item 5; built by WM-08, WM-21, WM-22, WM-17).** From `lg` the tab gets two columns – the content on the left,
+a detail column on the right with the status button and its transitions, type and parent (WM-08), sprint and points
+(WM-21), the dates (WM-22), time tracking and watchers (WM-17) – and the status choice described below becomes that status button (§5.7 "The task page"). Until
 then, and while the feature switch is off, this section is the built state.
 
 The task itself as a ticket: everything the platform knows about the task as an object, not its terminal, chat or
@@ -1861,8 +1864,8 @@ parts in `ui/work/`, state in `core/work/`. Each route is the one place of its v
 | `/o/:org/dashboards`, `/o/:org/dashboards/all`, `/o/:org/dashboards/:dashboard` | dashboards and one dashboard with its gadgets | org:member | WM-24 |
 | `/o/:org/workflows`, `/o/:org/workflows/all` | the workflows of the organization (category "Organization") | org:member (edit: admin) | WM-19 |
 | `/o/:org/workflows/:workflow` | one workflow as a calm page: summary (statuses, transitions, projects that use it), its first ten statuses in the order to do, in progress, completed and its first ten transitions, each list with "Show all {n}"; rename, archive, "Assign to project" | org:member (edit: admin) | WM-19 |
-| `/o/:org/workflows/:workflow/statuses`, `…/:workflow/transitions` | the full lists and the editing: up to 30 statuses grouped by category (add, rename, order, archive with "move tasks to", restore; a default status only renamed); up to 200 transitions as a table with search and the filters from and to (add, name, conditions, archive, restore behind the filter "Archived"; a restore while a live transition exists for the same two statuses is refused by the hub, `transition_exists`: "A transition between these statuses exists already", with the link to it) | org:member (edit: admin) | WM-19 |
-| `/o/:org/workflows/resolutions` | the resolutions of the organization, offered by every workflow: add, rename, order, archive, restore (at most 20; the built-in "Done" is shown first and cannot be changed) | org:member (edit: admin) | WM-19 |
+| `/o/:org/workflows/:workflow/statuses`, `…/:workflow/transitions` | the full lists and the editing, each with what C4 asks of a full list: the statuses with a search by name and the filter "Archived", in their fixed order (category, then position – the order is the workflow's, so there is no other sort); up to 30 statuses grouped by category (add, rename, order, archive with "move tasks to", restore; a default status only renamed); up to 200 transitions as a table with search and the filters from and to (add, name, conditions, archive, restore behind the filter "Archived"; a restore while a live transition exists for the same two statuses is refused by the hub, `transition_exists`: "A transition between these statuses exists already", with the link to it) | org:member (edit: admin) | WM-19 |
+| `/o/:org/workflows/resolutions` | the resolutions of the organization, offered by every workflow, as a full list with a search by name and the filter "Archived", in their order (`position`, which is the order every workflow offers them in – no other sort): add, rename, order, archive, restore (at most 20; the built-in "Done" is shown first and cannot be changed) | org:member (edit: admin) | WM-19 |
 | `/o/:org/t/:task/watchers` | the full list of the task's watchers (the task page shows the count and the first ten), with "Add watcher" | task:read (add: task:write) | WM-17 |
 | `/o/:org/t/:task/worklogs` | the work logs of the task: who, when, how long, the note; "Log work", "Edit" and "Remove" for one's own log and for an admin | task:read (write: task:write) | WM-17 |
 | `/o/:org/issue-types`, `/o/:org/issue-types/all` | the organization's own issue types: create, name, level, icon, colour, archive, and restore on the full list behind the filter "Archived" (category "Organization") | org:member (edit: admin) | WM-19 |
@@ -2970,7 +2973,7 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
   "Account", reached from the one account entry of the header (an icon named "Account and settings", on every width);
   the header holds no other navigation ([ADR-765](../adr/765-header-without-navigation.md)); the tree with every page
   is ADR-642 §2.
-- **Planned (ADR-906 §10 items 1–3; built by WM-18, WM-24, WM-19, WM-15):** the category "Tasks" gains the pages
+- **Planned (ADR-906 §10 items 1–3; built by WM-18, WM-24, WM-19, WM-15 and, for the entries of a project's views, WM-20, WM-21, WM-22, WM-13):** the category "Tasks" gains the pages
   "Projects" (the word from the catalogs: "Themen / Topics" until decision D-906-1; WM-18) and "Dashboards" (the
   entry comes with its page, WM-24), the category
   "Organization" the pages "Workflows" and "Issue types" (WM-19) and "Automation" (WM-15) – each entry with the

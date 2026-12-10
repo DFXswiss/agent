@@ -1149,8 +1149,21 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
    the query field with completion (fields, operators, values of the field at the cursor, functions) and inline errors; the simple filters
    translate to a query one way ("Show as query"). A query is kept in a **saved filter**: org-scope kind
    **`filter.profile`** (`ref` = the filter ID, org member, owned by its author as a view is, ADR-455 §6) `{name,
-   shared, query, deleted?}`, listed with the saved views; `view.profile` stays unchanged, so an older client keeps
-   every view. Quick filters of a board, gadgets (section 7) and rule conditions (section 8) use the same language.
+   shared, query, deleted?}`, listed with the saved views. **`view.profile` gets no query and no new filter; it gains only values for the new
+   columns and groups** (WM-25, with the table's columns): in `contracts/events/objects.json`, `view_column` gains
+   `key`, `type`, `parent`, `sprint`, `points`, `start`, `due`, `estimate`, `remaining` and `workflow_status`
+   (the status name), `view_group_by` gains `type`, `sprint`, `epic` and `workflow_status`, and `view_group_key`
+   gains the five built-in type codes (the keys of a group by type; the other new groups have UUID keys or
+   `none`, which the pattern takes today); `view_filters` and every other part of `body_view_profile` stay as
+   they are – a filter over a new field is a saved filter, never a view. **What a client from before does with a
+   view that names a new value** (the base, `parseView` of `web/src/core/tasks/views.ts` and the agent tool's
+   `viewcheck.py` / `taskviews.py`): it reads the view and applies it without the parts it does not know – a
+   column it does not know is left out, a `group_by` it does not know groups nothing, as an unknown mode is read
+   as `list` – so it shows the same rows in a plainer layout; and it never writes such a view over: a change is
+   refused with `view_locked`, because the stored body does not fit its contract whole (`viewBodyProblem`,
+   `body_problem`) and a new version would drop what it holds. A view that names no new value stays readable and
+   writable by every client. That is why columns and groups may go into the view and a filter may not: a
+   left-out column changes no row, a left-out filter would. Quick filters of a board, gadgets (section 7) and rule conditions (section 8) use the same language.
    Agent tool (agent-parity.md, "Routes and commands"): `task search`, `task filter
    save|list|show|rename|share|delete`. **A task ID inside `where`** (`parent = <id>`, `childrenOf(<id>)`,
    `linkedTasks(<id>)`) that names a task the caller cannot read is treated exactly like an unknown ID: the
@@ -1186,7 +1199,9 @@ only in the client and sealed in `filter.profile`, `board.profile` and `dashboar
 and `api/orgs-tasks-counts.request.json` (`where`; the counts also `group_by`), `api/orgs-tasks-counts.response.json`
 (`groups`); `api/device-workgroup-tasks.request.json` and the session tool `list_tasks` in `mcp/objects.json` gain
 only the plain filters of the packages that add the columns (item 6a), no `where` and no `query`; `common.json`
-(`task_where`, `query_field`, `query_op`, `query_group`); `events/filter.profile.json`; error codes of the parsers
+(`task_where`, `query_field`, `query_op`, `query_group`); `events/filter.profile.json`; `events/objects.json`
+(`view_column`, `view_group_by` and `view_group_key` gain the values of item 6; with the table's columns,
+`changes/WM-25.md`); error codes of the parsers
 in `query/errors.json` (`syntax`, `field_unknown`, `op_invalid`, `value_unknown`, `value_ambiguous`,
 `value_archived`, `value_type`, `function_unknown`, `too_long`, `too_deep`); `changes/WM-10.md`. The fields and the
 vectors are directories, so that the packages that add a column add a file and edit no shared list (ADR-027 §4):
@@ -1206,8 +1221,9 @@ that rejection for the task lists only; it says nothing against a route over the
 and this design adds such routes where the hub must compute something a list cannot give – the board view, the
 backlog, the timeline, section 12. A plain filtered list is not such a case.) *Everything evaluated in the client:*
 no exact counts and a scan for every query. *Extending
-`view.profile` with a query:* its schema is closed; an older client would drop the view or apply it without its query
-and show wrong rows without notice.
+`view.profile` with a query or a new filter:* an older client reads a view without the parts it does not know
+(item 6), so it would apply the view without its query and show wrong rows without notice. (A new column or
+group is different: left out, it changes no row.)
 
 ### 7. Reports and dashboards
 
@@ -2056,7 +2072,23 @@ of each is `contracts/audit/<action>.json`, added by the package of the route): 
 `issue_type.archive`, `issue_type.unarchive`, `topic.types`, `topic.keys_start`, `board.put`, `board.archive`,
 `board.unarchive`, `sprint.create`, `sprint.edit`, `sprint.start`, `sprint.complete`, `sprint.archive`,
 `sprint.unarchive`, `automation.put`, `automation.enable`, `automation.disable`, `automation.archive`,
-`automation.unarchive` (configuration and planning). **Existing actions a new function writes through an
+`automation.unarchive` (configuration and planning). **The read log of the new `GET` routes** (every
+authenticated `GET` declares a `read_resource` and writes `read.<resource>`, 03-api.md §1 and
+`src/agent_hub/http/routing.py`; one row per request with the target and an empty detail, also for a route that
+answers many tasks, as `read.workgroup.tasks` does it): `read.org.workflows`, `read.org.workflow`,
+`read.org.resolutions`, `read.org.topics.work`, `read.org.topic.work`, `read.task.transitions` (WM-02);
+`read.org.issue_types`, `read.org.topic.types`, `read.org.topic.key` (WM-03); `read.org.topic.boards`,
+`read.org.board`, `read.org.board.view`, `read.org.board.column.cards` (WM-05); `read.org.board.sprints`,
+`read.org.sprint`, `read.org.sprint.health`, `read.org.board.backlog`, `read.org.board.backlog.tasks` (WM-07);
+`read.org.topic.timeline` (WM-09); `read.org.sprint.report`, `read.org.board.reports.velocity`,
+`read.org.topic.reports.flow`, `read.org.topic.reports.created_resolved` (WM-12); `read.org.automation.rules`,
+`read.org.automation.rule.runs`, `read.org.automation.runs`, `read.task.automation_runs` (WM-14);
+`read.task.watchers` (WM-16a); `read.task.worklogs` (WM-16b) – twenty-nine, one per new `GET` route of 03-api.md
+§4.18, which names each beside its route. **By rule, for every action of this list:** its package adds the
+action to `contracts/enums/audit-actions.json` and its detail contract `contracts/audit/<action>.json` (a
+`read.*` contract is the base's empty detail, `common.json#/$defs/empty`) and regenerates
+`src/agent_hub/audit/detail_schemas.py`; the "Contracts" lists of the sections name the write actions and do not
+repeat the read actions. **Existing actions a new function writes through an
 existing code path** – no new action, each named where it arises: `task.close` and `session.stopping` /
 `session.stopped` when a change into a `completed` status closes a task (by a person as today; by a rule with
 `by: "rule"` and `rule_run`, section 8 item 6); `task.fields` for a topic move, an assignment and a reopening, as
@@ -2118,7 +2150,7 @@ is named with its function or route, which is what a later reader looks for:
 | the work-log routes | – | no existing element records time |
 | the report routes | `GET /v1/orgs/{org}/audit` | the audit lists rows a member reads; a report is a series the hub computes from the projections |
 | the notification kinds of section 9 | `task.reply`, `task.attention` and the other kinds of `hub.notification` | those tell of an agent's state or a reply; the new ones of a person's change of a ticket |
-| the saved filter `filter.profile` | the saved view `view.profile` (ADR-455 §6) | a view holds the simple filters, columns and mode in a closed schema older clients read; a filter holds a query text (section 6, Alternatives) |
+| the saved filter `filter.profile` | the saved view `view.profile` (ADR-455 §6) | a view holds the simple filters, columns, groups and mode in a closed schema; it gains only the values of the new columns and groups (section 6 item 6: a client from before reads such a view without them and never writes it over), and a filter holds a query text, which a view must not (section 6, Alternatives) |
 | "Create" in the header and the status lozenge | `CaptureForm` and `StateLabel` | none: both are the existing elements, extended |
 
 **Added** (nothing existing does the job) – the complete list by kind:

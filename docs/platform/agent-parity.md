@@ -636,6 +636,7 @@ which field name, is rule 16 of the package list.
 | `409 conflict` with `detail.reason` | the reason: `workflow_change`, `transition_exists`, `board_not_scrum`, `sprints_exist`, `sprint_active` |
 | `409 conflict` with `detail.version` | `version`: the stored version |
 | `403 forbidden` with `detail.reason` | the reason: `subtasks_not_writable` |
+| `413 quota_exceeded` with `detail.quota` | `quota`: the scope, the limit and what is used (the 500 children of a parent, the 1 000 tasks of a sprint, the watchers and work logs of a task, the bounds of the scopes `workflow`, `board`, `sprint`, `automation`) – as the base tool already opens the link quota of a task (`refused_link` of `src/agent_platform/tasklinks.py`, `detail.quota.scope`) |
 | `400 request_invalid` with `detail.pointers` | `pointers`: where the refused field stands (for example `/sprint_id`, `/parent_id`, `/status_id`, `/where`) |
 | `400 request_invalid` with `detail.reason` | the reason: `feature_off` (a field of a switched-off feature; the tool reads the switch first, so this reaches it only when the switch turns during a command) |
 

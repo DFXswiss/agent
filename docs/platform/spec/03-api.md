@@ -1254,6 +1254,48 @@ tasks) and `task.key` per numbered task; the rank route `task.rank` per moved ta
 `task.mention`; the work-log routes `task.worklog` and `task.worklog_void`; the fields route `task.fields` and
 `POST /v1/tasks` `task.create` as today.
 
+**Each `GET` route has its read-log action** (§1 "Read log"; 02-data-model.md §2.9). An authenticated `GET` must
+declare a `read_resource`, and `read.<resource>` must be an audit action (`make_spec` of
+`src/agent_hub/http/routing.py`); the name follows the base's form – the path without `/v1` and without the IDs,
+`orgs/{org}` as `org`, `tasks/{task}` as `task`, a named object in the singular, a list in the plural, a hyphen as
+`_` (as `read.org.tasks.counts`, `read.task.links`). The row is written once per request, with the target in
+`target_kind` / `target_id` and the empty detail every `read.*` contract has (`common.json#/$defs/empty`), also for
+a route that answers many tasks – as `read.workgroup.tasks` and `read.org.tasks.counts` do it: the read is logged,
+not the tasks it answered. This table is part of the route table below; the existing routes this section extends
+keep their read actions.
+
+| `GET` route | Read action | Package |
+|---|---|---|
+| `/v1/orgs/{org}/workflows` | `read.org.workflows` | WM-02 |
+| `/v1/orgs/{org}/workflows/{workflow}` | `read.org.workflow` | WM-02 |
+| `/v1/orgs/{org}/resolutions` | `read.org.resolutions` | WM-02 |
+| `/v1/orgs/{org}/topics/work` | `read.org.topics.work` | WM-02 |
+| `/v1/orgs/{org}/topics/{topic}/work` | `read.org.topic.work` | WM-02 |
+| `/v1/tasks/{task}/transitions` | `read.task.transitions` | WM-02 |
+| `/v1/orgs/{org}/issue-types` | `read.org.issue_types` | WM-03 |
+| `/v1/orgs/{org}/topics/{topic}/types` | `read.org.topic.types` | WM-03 |
+| `/v1/orgs/{org}/topics/{topic}/keys/{number}` | `read.org.topic.key` | WM-03 |
+| `/v1/orgs/{org}/topics/{topic}/boards` | `read.org.topic.boards` | WM-05 |
+| `/v1/orgs/{org}/boards/{board}` | `read.org.board` | WM-05 |
+| `/v1/orgs/{org}/boards/{board}/view` | `read.org.board.view` | WM-05 |
+| `/v1/orgs/{org}/boards/{board}/columns/{column}/cards` | `read.org.board.column.cards` | WM-05 |
+| `/v1/orgs/{org}/boards/{board}/sprints` | `read.org.board.sprints` | WM-07 |
+| `/v1/orgs/{org}/sprints/{sprint}` | `read.org.sprint` | WM-07 |
+| `/v1/orgs/{org}/sprints/{sprint}/health` | `read.org.sprint.health` | WM-07 |
+| `/v1/orgs/{org}/boards/{board}/backlog` | `read.org.board.backlog` | WM-07 |
+| `/v1/orgs/{org}/boards/{board}/backlog/tasks` | `read.org.board.backlog.tasks` | WM-07 |
+| `/v1/orgs/{org}/topics/{topic}/timeline` | `read.org.topic.timeline` | WM-09 |
+| `/v1/orgs/{org}/sprints/{sprint}/report` | `read.org.sprint.report` | WM-12 |
+| `/v1/orgs/{org}/boards/{board}/reports/velocity` | `read.org.board.reports.velocity` | WM-12 |
+| `/v1/orgs/{org}/topics/{topic}/reports/flow` | `read.org.topic.reports.flow` | WM-12 |
+| `/v1/orgs/{org}/topics/{topic}/reports/created-resolved` | `read.org.topic.reports.created_resolved` | WM-12 |
+| `/v1/orgs/{org}/automation/rules` | `read.org.automation.rules` | WM-14 |
+| `/v1/orgs/{org}/automation/rules/{rule}/runs` | `read.org.automation.rule.runs` | WM-14 |
+| `/v1/orgs/{org}/automation/runs` | `read.org.automation.runs` | WM-14 |
+| `/v1/tasks/{task}/automation-runs` | `read.task.automation_runs` | WM-14 |
+| `/v1/tasks/{task}/watchers` | `read.task.watchers` | WM-16a |
+| `/v1/tasks/{task}/worklogs` | `read.task.worklogs` | WM-16b |
+
 | Method and path | Right | Request → answer | Package |
 |---|---|---|---|
 | `GET /v1/orgs/{org}/workflows`, `GET …/workflows/{workflow}` | member | → `{workflows: [workflow]}` / `{workflow}` with statuses and transitions (IDs, categories, positions, `category_default`, condition codes). **Archived objects, one rule for every list of this section:** a list answers the live objects and with `?archived=true` the archived ones as well, each with `archived_at` (workflows, resolutions, own issue types, the boards of a topic, rules; sprints by `?state=`); the read of one workflow answers its archived statuses and transitions with `archived_at` | WM-02 |
@@ -1268,7 +1310,7 @@ tasks) and `task.key` per numbered task; the rank route `task.rank` per moved ta
 | `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` | member | → `{task_id}` of a readable task, by its current or an ended key, else `404` – the same for a number never given and for one of a task the caller cannot read (recorded exception 2) | WM-03 |
 | `POST /v1/orgs/{org}/topics/{topic}/keys/start` | admin | `{items?: [{task_id, number}]}` (at most 2 000; tasks of the topic the caller reads, each number positive and named once, else `400` and nothing is written) → `{adopted}` (the number of the caller's items; no last number): creates the topic's counter and numbers every task of the topic, in every workgroup – the named ones as named, the others by `created_at`, `id` after the highest; once per topic (a repetition with the same items answers the stored result, other items `409 conflict`). The start takes the row lock of the organization's `task_counter` row first – the lock every insert of a task and the trigger `task_key_assign` take –, so a task inserted or moved at the same moment is numbered either by the start or by the trigger, never by neither | WM-03 |
 | `POST /v1/tasks/rank` | `task:write` on each (a task the caller reads but may not write: `403 forbidden`; a task or anchor the caller cannot read: `404 not_found` like an unknown one; nothing is moved), `task:read` on the anchor | `{task_ids (1–100), before_task_id \| after_task_id}` → `{ranks: [{task_id, rank}]}`; nothing but the order of several tasks relative to an anchor in one transaction (one task: the fields route's `rank`) | WM-05 |
-| `GET /v1/orgs/{org}/topics/{topic}/boards`; `GET …/boards/{board}` | member | the boards of a topic (`?archived=true` includes the archived ones), the computed default with `board_id: null` when none is stored – wherever a route names `{board}`, `default-<topic id>` names that computed board while the topic has no stored one (`404` once it has), so its view, columns and backlog are read like any board's; each with `unmapped_status_ids`, the live statuses of the topic's workflow that stand in no column (after a workflow change or an archived status the columns of the default statuses stay as they are – they are mapped by category – and the hub maps the other columns with the tasks' mapping and names here what no mapping reached) | WM-05 |
+| `GET /v1/orgs/{org}/topics/{topic}/boards`; `GET …/boards/{board}` | member | the boards of a topic (`?archived=true` includes the archived ones; the live boards are bounded at ten and answered whole, and with `?archived=true` the list pages in the one form of this section, `cursor`, `limit`, `next_cursor`, because archived boards have no bound), the computed default with `board_id: null` when none is stored – wherever a route names `{board}`, `default-<topic id>` names that computed board while the topic has no stored one (`404` once it has), so its view, columns and backlog are read like any board's; each with `unmapped_status_ids`, the live statuses of the topic's workflow that stand in no column (after a workflow change or an archived status the columns of the default statuses stay as they are – they are mapped by category – and the hub maps the other columns with the tasks' mapping and names here what no mapping reached) | WM-05 |
 | `PUT /v1/orgs/{org}/boards/{board}`; `POST …/boards/{board}/archive`, `…/unarchive` | admin | the full configuration (mode, swimlane, estimate, at most ten live columns with client-chosen IDs, status map, limits) and `expected_version` → `{board}`; the map names statuses by ID, and the hub stores a default status as its category (`board_column_status.category`), so the map of the default statuses survives a workflow change and a board made under the built-in workflow keeps its columns when the topic gets an own one; **a new board names `topic_id`** (required on creation, `400` `/topic_id` without it; never changed afterwards, another one is `400`), and the hub gives it the topic's next `position`. A change of `mode` from `scrum` to `kanban` while the board has an active or a future sprint is `409 conflict` (`detail.reason: sprints_exist`; WM-07). A stored column the body omits is `400`; a column is archived by `archived: true` in the body, its statuses then stand in the column the same body maps them to or in none (named in `unmapped_status_ids`); archiving a column is final (`archived: false` for it is `400`): a new column does what a restored one would. At most ten live boards per topic. `…/unarchive` takes an archive back with the board's columns and map (the sprints archived with it stay archived). Archiving strands no task (the tasks of a topic are on every board of it): it is refused with `409 conflict` (`detail.reason: sprint_active`) while the board has an active sprint, archives the board's future sprints with it by the rule of the sprint archive below, and after the last stored board the topic has the computed default board again | WM-05 (the routes); WM-07 (the refusal while a sprint is active, the future sprints) |
 | `GET /v1/orgs/{org}/boards/{board}/view` | member | `?lane=&where=` → `{columns: [{column_id, status_ids, count, wip_max, over_limit, cards}], lanes, summary {by_category}, transitions}` (ten cards per column by rank; a lane of the swimlane `epic` is an epic the caller reads, found through the card's own parents; `status_ids` name a default status by its ID, which the hub stores as the category); WM-07 adds `?sprint=active\|<id>\|none` and `summary.sprint` – the object `sprint_health` `{sprint_id, unit, days_left, days_total, total, completed, in_progress, todo}` of the chosen sprint, in the unit the board counts by (`points`, `time` in seconds of the remaining estimate, `count`), the one place of sprint health – or, without a sprint, `summary.estimate {unit, total, completed}` | WM-05, WM-07 |
 | `GET /v1/orgs/{org}/sprints/{sprint}/health` | member | → `{sprint_health}`, the same object as `summary.sprint` of the board view, alone: from the sprint's dates and the current rows of its tasks the caller reads; no projection | WM-07 |

@@ -3,7 +3,10 @@
 Status: Accepted (2026-12-02); extended by [ADR-906](906-work-management.md) (2026-12-10, planned, not built): keys
 per topic with a hub counter beside the unique text field of §2, which a topic can adopt once (ADR-906 §2 item 8); the
 `blocks` link of §4 becomes the dependency of the timeline; the board of §5 keeps its mode `board` and gets the label
-"Situations"; saved filters with a query stand beside the saved views of §6, whose kind `view.profile` is unchanged;
+"Situations"; saved filters with a query stand beside the saved views of §6, whose kind `view.profile` keeps its body and gains
+only values: `view_column`, `view_group_by` and `view_group_key` of `contracts/events/objects.json` take the new
+columns and groups (ADR-906 §6 item 6) – a client from before reads such a view without the parts it does not know
+and refuses to write it over (`view_locked`), as this ADR's clients do for a body that does not fit whole;
 `task import` of §7 gains columns; the history of §1 gains entries for the new fields and actions, each by the rules of that
 section; the entry of `task history` – `{at, actor_id, actor_kind, actor, by_agent, field, field_id, old, new,
 source}` – is unchanged for every existing row, and for a row a rule wrote (`actor_kind` `automation`) `actor`

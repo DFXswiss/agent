@@ -146,7 +146,12 @@ specification sections it names).
     document. ADR-906 names commands without options.
 15. **Every write has its audit action.** A package gives each write route it adds its action of the list "Audit
     actions of this ADR" (ADR-906 §11) with its contract `contracts/audit/<action>.json` – archive and unarchive
-    included.
+    included. **Every `GET` has its read action:** a package gives each `GET` route it adds its `read_resource`
+    and the action `read.<resource>` of the same list (the table "Each `GET` route has its read-log action" of
+    03-api.md §4.18) – the entry in `contracts/enums/audit-actions.json`, the contract
+    `contracts/audit/read.<resource>.json` in the base's form (the empty detail) and the regenerated
+    `src/agent_hub/audit/detail_schemas.py`; without them the route's declaration fails at import
+    (`make_spec` of `src/agent_hub/http/routing.py`).
 16. **What this design fixes and what a package settles.** **Fixed here** (a change is a change of this design):
     the data model, the routes with their request and answer fields, the rights, the audit *actions*, the event
     kinds, the error codes and the values of `detail.reason`, the bounds, the pages and their routes, the
@@ -311,7 +316,7 @@ it:
 | the history entries of an offer (`task.offer`, `task.offer_answer`) | WM-15 (web History tab), WM-14 (`task history`) |
 | a rule's changes in the history: the mark of a rule on an entry and the runs of rules in the History tab | WM-15 (web); the entry of `task history` of the agent tool identifies the rule and the run with WM-14 – each for the kinds of row its reader shows when it merges; a rule's row of a kind WM-25's entries show (a rule's `task.watch`) is built and tested by whichever of WM-25 and WM-14 / WM-15 merges later (rule 16) |
 | the rows of a rule in the readers, for the kinds of row the readers show when each merges (`task.fields`, `task.close` with `by: "rule"`, WM-14's `task.offer` and `task.offer_answer`): the History tab and the actor's word on the audit page WM-15 (the key `audit.actor.automation`, an own branch in `web/src/core/tasks/history.ts` and `web/src/ui/task-tabs/history/HistoryTab.tsx`); `task history` WM-14 (an own branch in `src/agent_platform/taskhistory.py`, `by_agent` false) | as named; a rule's row of a kind WM-25's entries show (a rule's `task.watch`) is built and tested by whichever of WM-25 and WM-14 / WM-15 merges later (rule 16) |
-| completeness of the readers and of the lifted refusals (rule 16): every audit action of ADR-906 §11 has its entry wherever the base's readers show that kind of row – the History tab and `task history` for the `task.*` actions, the actor's word on the audit page, which keeps showing the action as its code (`web/src/ui/screens/audit/AuditView.tsx`, lines 379–380; no change of that page) –, and every part of the list "Refusals a command opens" (a reason, the failed conditions, the allowed transitions, the stored version, the pointers) is lifted by every command that can meet its refusal | WM-26 (the acceptance, when every package is merged) |
+| completeness of the readers and of the lifted refusals (rule 16): every audit action of ADR-906 §11 has its entry wherever the base's readers show that kind of row – the History tab and `task history` for the `task.*` actions, the actor's word on the audit page, which keeps showing the action as its code (`web/src/ui/screens/audit/AuditView.tsx`, lines 379–380; no change of that page) –, and every part of the list "Refusals a command opens" (a reason, the failed conditions, the allowed transitions, the stored version, the quota, the pointers) is lifted by every command that can meet its refusal | WM-26 (the acceptance, when every package is merged) |
 
 Shared files and how the parallel packages avoid each other:
 
@@ -1038,9 +1043,14 @@ Shared files and how the parallel packages avoid each other:
   rule's change, the runs and the entries of an offer are WM-15's (web) and WM-14's (tool); **a rule's row of a
   kind this package adds** – a rule's `task.watch` – is decided per reader: in `task history` this package
   builds and tests it when WM-14 is merged before it, else WM-14 does; in the History tab this package builds
-  and tests it when WM-15 is merged before it, else WM-15 does (rule 16)); `task import` and `task list|show|overview` with the new columns; saved views that name the new columns.
+  and tests it when WM-15 is merged before it, else WM-15 does (rule 16)); `task import` and `task list|show|overview` with the new columns; **saved views that name the new columns and groups** – this package extends the contract `contracts/events/objects.json` (`view_column`, `view_group_by` and `view_group_key` gain exactly the values of ADR-906 §6 item 6; `view_filters` and the rest of `body_view_profile` unchanged) with both clients' copies of it (`web/src/core/tasks/viewcheck.ts`, `src/agent_platform/viewcheck.py`); a filter over a new field is a saved filter (WM-11), never a view.
 - **Tests:** web unit; end-to-end (an existing saved view and an import file from before the feature behave
-  unchanged; a file with the new columns imports; the History tab with a row of each action listed in the scope);
+  unchanged; a file with the new columns imports; the History tab with a row of each action listed in the scope;
+  a view with a new column and a new group saved and read back); contract (`view.profile` bodies with each new
+  value, and old bodies unchanged); **a client from before** – the reader and the write check of the previous
+  release run against a view with a new column and a new group: the view is listed and applied without them, and
+  a change of it is refused with `view_locked`, in the web client and in the agent tool; a view without a new
+  value is read and written as before;
   agent tool (import dry run, apply, re-run; `task history` with a row of each action listed in the scope).
 
 ### WM-26 – Acceptance
@@ -1055,7 +1065,7 @@ Shared files and how the parallel packages avoid each other:
   of every kind – and finds an entry for each in the History tab and in `task history`, and the actor of each row
   in words on the audit page; and it meets every refusal of the list "Refusals a command opens" through every
   command that can meet it and finds its part lifted – a reason, the failed conditions, the allowed transitions,
-  the stored version, the pointers. It does not ask the audit page for a word of an action (that page shows
+  the stored version, the quota, the pointers. It does not ask the audit page for a word of an action (that page shows
   the action code, `web/src/ui/screens/audit/AuditView.tsx`, unchanged by this project), nor the History tab or
   `task history` for the configuration actions (they read `task.*` only). The package marks the specification sections as built, sets rule E-74 to built and removes its row of
   open deviations.
