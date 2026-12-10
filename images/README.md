@@ -82,7 +82,19 @@ The guest runs the script in a transient unit whose root is an empty directory o
 `/bin`, `/lib` (and `/usr/lib64`, `/lib64` where they exist), the script, `/opt/agent-transcribe` and
 `/opt/agent-guest/agent_guest/ogg.py` - not `/etc`, `/var`, `/home`, `/usr/local`, `/usr/share` or the rest of
 `/opt/agent-guest`. A program the script needs lives in `/usr/bin` and its libraries in `/usr/lib`; anything elsewhere
-must be added to `transcribe.SYSTEM_PATHS` or `LinuxTranscriber.visible` (ADR-835 section 3).
+must be added to `transcribe.SYSTEM_PATHS` or `LinuxTranscriber.visible` (ADR-835 section 3). A program of `/usr/bin`
+that is a link through `/etc/alternatives` (`awk`, `editor`, ...) does not run in the unit, since it sees no `/etc`; the
+script uses none, and a Linux test checks that each of its programs resolves without such a link. The script and the
+Ogg reader are bound as required: without the reader the unit does not start, a failed call (`transcriber_unavailable`,
+the voice message is handed over again), never the final `untranscribable`.
+
+The unit writes only what is its own and gone with it: its work directory in RAM and the fresh `/run` that
+`MountAPIVFS` mounts in its root (a file system in RAM of mode 1777 without a size of its own; private - the guest's
+`/run` is not in it -, every file bound by `LimitFSIZE`), both counted to the unit's `MemoryMax`. The `/tmp` and
+`/var/tmp` of `PrivateTmp`, which `DynamicUser` forces on the disk without a total size, are made inaccessible
+(`InaccessiblePaths=/tmp /var/tmp`: not there in the unit's fresh root, an empty, read-only `tmpfs` where a mount point
+is left), so the unit cannot fill the guest's disk. The script writes neither `/tmp`, `/var/tmp` nor `/run`. Its root,
+`/etc`, `/var` and the bound system are read-only.
 
 `install.sh` fails the build when `whisper-cli --help` does not run or `opusdec` is missing. Measured with this step in a
 clean `ubuntu:24.04` on aarch64: the image grows by 492.2 MB - the model 487.6 MB, the engine 2.8 MB, `opus-tools` and
