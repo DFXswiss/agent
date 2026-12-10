@@ -627,7 +627,7 @@ def test_usage_shows_who_used_how_much(tool: Tool, hub: HubFake, account: User) 
 
 
 def test_usage_names_the_people_of_the_workspace(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
-    """ADR-896, rule E-74: a subscription of the workspace lists everybody of the user's organizations with the total;
+    """ADR-896, rule E-75: a subscription of the workspace lists everybody of the user's organizations with the total;
     every person is named by the verified member names of the user's organizations, the names read once."""
     hub.anchor_user(account)
     acme = team(tool, "Acme")

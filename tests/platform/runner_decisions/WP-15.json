@@ -1,5 +1,9 @@
 {
-  "ceiling": 0,
-  "names": {},
+  "ceiling": 1,
+  "names": {
+    "agent_runner.terminal.attached": {
+      "GRACE_SECONDS": "AR-05"
+    }
+  },
   "settings": {}
 }

@@ -44,6 +44,8 @@ written anywhere and never leave the controller.
   pair does not exist);
 - `open_release`: `POST /repos/{repo}/pulls` with `title`, `head`, `base` and `body` -> the number of the new pull
   request (Pull requests: write; GitHub refuses a second open pull request of the same head and base with `422`);
+- `branch_head` (ADR-865, the build rules): `GET /repos/{repo}/branches/{branch}` -> the SHA of the branch's head
+  commit (`commit.sha`, Contents: read); None when GitHub answers `404` (the branch does not exist).
 - `orders` (ADR-889, the manual start of checks): `GET /repos/{repo}/issues/comments?sort=created&direction=desc`
   (the newest `ORDER_PAGE` comments of the repository, one request per poll, answered from the response cache while
   nothing changed) -> every comment with a line `/agent-ci run <40-hex head sha> [<check> ...]` (`COMMAND`) whose
@@ -599,6 +601,29 @@ class AppGitHub:
 
         opened: int = await self._call(repository, post)
         return opened
+
+    async def branch_head(self, repository: Repository, branch: str) -> str | None:
+        """The SHA of the head commit of `branch`, None when the branch does not exist (module docstring). GitHub
+        resolves ref forms (`refs/heads/main`) and answers the branch it found as `name`: an answer that names another
+        branch than `branch` is `invalid_response` (ADR-865 section 1)."""
+
+        async def read(client: GitHubClient) -> str | None:
+            try:
+                answer = await client.request("GET", f"/repos/{repository.repo}/branches/{branch}")
+            except GitHubError as error:
+                if error.kind == "not_found":
+                    return None
+                raise
+            commit = answer.data.get("commit") if isinstance(answer.data, dict) else None
+            sha = commit.get("sha") if isinstance(commit, dict) else None
+            if not isinstance(sha, str) or SHA.fullmatch(sha) is None:
+                raise GitHubError("invalid_response", status=answer.status)
+            if answer.data.get("name") != branch:
+                raise GitHubError("invalid_response", status=answer.status)
+            return sha
+
+        found: str | None = await self._call(repository, read)
+        return found
 
     async def orders(self, repository: Repository) -> list[Order]:
         """The manual starts of checks among the newest comments of the repository (module docstring, `orders`)."""

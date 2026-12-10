@@ -17,7 +17,8 @@ import {
   seriesKey,
   type SeriesRequest,
 } from '../../../core/monitoring/series';
-import { dropSeries, loadChart, selectChart } from '../../../core/store/slices/monitoring';
+import { dropSeries, loadChart, pollCharts, selectChart } from '../../../core/store/slices/monitoring';
+import { POLL_MS } from './view';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
@@ -98,7 +99,17 @@ export function EntityCharts(props: { readonly kind: EntityKind; readonly id: st
     const all = requests.flatMap((chart) => chart.requests);
     // per chart the first metric by range, the others with the window the hub answered for it (same buckets)
     for (const chart of requests) void loadChart(app.tasks, chart.requests);
-    return () => dropSeries(app.store, all.map(seriesKey));
+    // a range is relative to now: an open chart reads again while the page is visible (owner rule 2026-12-10), never
+    // stays at the time it opened
+    const stop = pollCharts(
+      app.tasks,
+      requests.map((chart) => chart.requests),
+      POLL_MS,
+    );
+    return () => {
+      stop();
+      dropSeries(app.store, all.map(seriesKey));
+    };
   }, [app, requests]);
   return (
     <div className="flex flex-col gap-3" data-testid="monitoring.charts" data-range={range.id}>

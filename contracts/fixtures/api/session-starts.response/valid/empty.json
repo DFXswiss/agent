@@ -3,5 +3,9 @@
   "tasks": [],
   "more": 0,
   "sessions": [],
-  "sessions_cut": false
+  "sessions_cut": false,
+  "totals": {
+    "sessions": 0,
+    "models": []
+  }
 }

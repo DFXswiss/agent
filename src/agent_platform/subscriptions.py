@@ -1492,7 +1492,7 @@ def _by_session_valid(rows: object) -> bool:
 
 
 class PeopleNames:
-    """The member names of the people of `usage` (ADR-896 section 3, rule E-74): a person by the first organization of
+    """The member names of the people of `usage` (ADR-896 section 3, rule E-75): a person by the first organization of
     the user (by ID) whose verified names name them, None when none does; the names are read once, and only when a
     person is asked for (`_org_names`: an organization whose names cannot be read names nobody)."""
 

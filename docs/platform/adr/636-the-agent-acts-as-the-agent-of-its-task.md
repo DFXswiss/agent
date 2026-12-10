@@ -101,7 +101,7 @@ Decision for [E-72](../KONZEPT.md#e-72). (Numbered after its pull request, `adr/
    attribution only: what the turn may do follows from the task (points 1-4). One thing needs a person's verified
    words and so stays closed to a typed turn: switching a working mode on (`task.mode`, ADR-098 section 3) quotes the
    instruction of the turn, and typed text is stored nowhere (E-46). `prompt_accepted` marks such a turn
-   (`runner.session.turn_typed`, runner migration `20261210131326_session_turn_typed`; set for the open turn until `idle`), its
+   (`runner.session.turn_typed`, runner migration `20261210131326_session_turn_typed`; set when the turn's text is accepted and kept after `idle` until the next accepted prompt, so a continuation of the turn reads it), its
    operations carry the mark from their receipt (`runner.operation.actor_typed`, below), and `modes.quote.instructed`
    refuses a `task.mode` whose own stamp is typed `mode_not_instructed` - the stamp, never the session's current flag,
    which a later turn may have changed before the pre-check runs.

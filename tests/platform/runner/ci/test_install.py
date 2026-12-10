@@ -327,6 +327,8 @@ def test_install_creates_the_controller_and_switches_the_runner_area_on() -> Non
     assert host.dirs[BASE / "spool"] == (0o750, 601, 601)
     assert host.dirs[BASE / "run"] == (0o750, 600, 601)
     assert host.dirs[BASE / "metrics"] == (0o755, 601, 601)
+    assert host.dirs[BASE / "images"] == (0o770, 600, 601)  # the runner writes, the controller reads and deletes
+    assert host.dirs[BASE / "registry"] == (0o700, 601, 601)  # the registry tokens: the controller's account only
     assert host.dirs[RUNNER_HOME / "ci"] == (0o750, 600, 20)
     data, mode, uid, gid = host.files[CONFIG]
     assert (mode, uid, gid) == (0o600, 601, 601)
@@ -334,10 +336,17 @@ def test_install_creates_the_controller_and_switches_the_runner_area_on() -> Non
     assert not config.ready  # `agent-ci setup` writes the app
     assert config.socket == BASE / "run" / "ci.sock"
     assert config.spool == BASE / "spool"
+    assert config.images == BASE / "images"
+    assert config.registries == {}  # no build rule: no registry
     assert config.key_file == BASE / "app.pem"
     assert (config.poll_seconds, config.task_url) == (30, "https://agent.example/o/x/t/{task_id}")
     assert config.repositories[0].task_id == FIXED_TASK
-    assert host.json(AREA) == {"socket": str(BASE / "run" / "ci.sock"), "gid": 601, "spool": str(BASE / "spool")}
+    assert host.json(AREA) == {
+        "socket": str(BASE / "run" / "ci.sock"),
+        "gid": 601,
+        "spool": str(BASE / "spool"),
+        "images": str(BASE / "images"),
+    }
     assert host.files[AREA][1:] == (0o640, 600, 20)
     service = plistlib.loads(host.files[PLIST][0])
     assert service["ProgramArguments"] == [
@@ -690,8 +699,15 @@ def test_install_and_uninstall_on_a_fresh_tree_with_the_real_host(
     assert json.loads((record_dir / "install.json").read_text())["created"]["user"] is True
     assert parse(json.loads((base / "config.json").read_text())).socket == base / "run" / "ci.sock"
     area = json.loads((runner_home / "ci" / "area.json").read_text())
-    assert area == {"socket": str(base / "run" / "ci.sock"), "gid": 601, "spool": str(base / "spool")}
+    assert area == {
+        "socket": str(base / "run" / "ci.sock"),
+        "gid": 601,
+        "spool": str(base / "spool"),
+        "images": str(base / "images"),
+    }
     assert stat.S_IMODE((runner_home / "ci" / "area.json").stat().st_mode) == 0o640
+    assert stat.S_IMODE((base / "images").stat().st_mode) == 0o770
+    assert stat.S_IMODE((base / "registry").stat().st_mode) == 0o700
     assert (601, 601) in owners
     assert (0, 0) in owners
     assert install.install(options, lines.append, host) == 0  # a second run on the real tree
