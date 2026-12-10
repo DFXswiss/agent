@@ -122,7 +122,9 @@ The user decided (2026-12-03):
 
 - ADR-091 §5 ("Only the owner") is narrowed: the owner alone sees name, address, note, use and the people of an own
   subscription; a person whose sessions may use it sees its ID, its quota and their own use (amended by ADR-754: of
-  one shared with an organization also its owner's member name; the pool names nobody).
+  one shared with an organization also its owner's member name; the pool names nobody; amended by
+  [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md): on "Who used how much" also the use of every
+  person of the person's organizations on it, with the total).
 - A user who is a member of an organization learns how many subscriptions the operator's pool and the shares of the
   organization hold and how full they are. That is the information the decision asks for; it names no person
   (amended by ADR-754: a share of the organization names its owner to the organization's members).

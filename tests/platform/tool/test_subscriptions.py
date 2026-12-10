@@ -601,9 +601,9 @@ def test_usage_shows_who_used_how_much(tool: Tool, hub: HubFake, account: User) 
     assert "status" not in first
     assert "status" not in second
     assert (third["name"], third["status"], third["code"]) == (None, "unverifiable", "author_not_writer")
-    assert [(p["user_id"], p["you"], p["estimated_percent"]) for p in first["people"]] == [
-        (account.id, True, 30.0),
-        (colleague, False, 10.0),
+    assert [(p["user_id"], p["you"], p["estimated_percent"], p["name"]) for p in first["people"]] == [
+        (account.id, True, 30.0, "Ada"),
+        (colleague, False, 10.0, None),
     ]
     assert "estimate" in found["estimate"]
     assert found["dfx_access"].startswith("agent-platform billing")
@@ -624,6 +624,31 @@ def test_usage_shows_who_used_how_much(tool: Tool, hub: HubFake, account: User) 
     for broken in ({"period": "week"}, {"period": "week", "subscriptions": [{"subscription_id": own}]}):
         state_of(hub).usage = broken
         assert tool.run("subscriptions", "usage", "--period", "week")[1]["reason"] == "response_invalid"
+
+
+def test_usage_names_the_people_of_the_workspace(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    """ADR-896, rule E-73: a subscription of the workspace lists everybody of the user's organizations with the total;
+    every person is named by the verified member names of the user's organizations, the names read once."""
+    hub.anchor_user(account)
+    acme = team(tool, "Acme")
+    bob, _bob_tool = paired(hub, tmp_path, "Bob")
+    code, admitted = tool.run("org", "admit", "--org", acme, "--user", bob.id, "--name", "Bob")
+    assert code == 0, admitted
+    stranger = uuid7()  # named by no organization of the user
+    span = {"since": "2026-11-26T10:00:00.000Z", "until": "2026-11-26T13:00:00.000Z"}
+    people = [_person(bob.id, 20, 0.5, None), _person(stranger, 10, 0.25, None), _person(account.id, 10, 0.25, None)]
+    workspace = {"subscription_id": uuid7(), "owner_id": bob.id, "primary": False, "own": False, "workspace": True,
+                 **span, "measured": None, "total": {}, "people": people}  # fmt: skip
+    state_of(hub).usage = {"period": "week", "subscriptions": [workspace]}
+    code, found = tool.run("subscriptions", "usage", "--period", "week")
+    assert code == 0, found
+    [entry] = found["subscriptions"]
+    assert (entry["workspace"], entry["total"]) == (True, {})
+    assert [(p["user_id"], p["name"], p["you"]) for p in entry["people"]] == [
+        (bob.id, "Bob", False),
+        (stranger, None, False),
+        (account.id, "Ada", True),
+    ]
 
 
 def test_usage_names_a_shared_subscription_by_its_label(tool: Tool, hub: HubFake, account: User) -> None:
