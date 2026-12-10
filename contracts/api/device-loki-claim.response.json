@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-loki-claim.response.json",
+  "title": "POST /v1/device/loki/claim response",
+  "description": "Body of a successful response to POST /v1/device/loki/claim (03-api.md section 6.1, ADR-775 section 3): granted true - the hub recorded the claim and runs no log query of the task until it has received a report of the session; granted false - a log query of the task answered or is open, so the session stays on the permitted access.",
+  "type": "object",
+  "properties": {
+    "granted": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "granted"
+  ],
+  "additionalProperties": false
+}

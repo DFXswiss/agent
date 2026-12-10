@@ -190,6 +190,12 @@ operation row (`operation.handed_to`, `handed_object`, `handed_mib`) and a hande
 (migration `0105_handed_runs`, implementation step 5); a child placed on another device keeps its instructions in
 `child_prompt` and each run of its jobs in `child_jobs` (migration `0104_child_prompts`, §2.5, implementation step 4);
 the hub accepts the outbox item `child_prompt` from migration `0086_child_prompt_item` (the contracts).
+`session.outside_claimed_at` (timestamptz NULL) and `session.outside_claim_position` (bigint NULL, ≥ 0; migration
+`0108_outside_claims`, ADR-775 section 3, LOKI-02): the hub's time of the newest claim of a start or resume of the
+session outside the permitted model access (`POST /v1/device/loki/claim`) and, while that claim is open, the
+position of the device's outbox at it; the admission of a log query counts the session as outside while the
+position is set, and the hub clears it when it applies a transition of the session that changes its state, other than
+`resuming`, from a higher position.
 
 Platform recovery (HOT-51, ADR-371, migration `0059_session_recovery`): `session.recovery_of` (the failed main session
 the hub's automatic next attempt continues), `recovery_cause` (its failure reason, a session failure reason),
@@ -317,7 +323,7 @@ children numbered by `created_at`, `id`); the partial index `task_open_owner` (`
 | `dfx_key_cost` | (`device_id`,`session_id`) PK, `org_id`, `cost_micro_usd` | provider cost the sessions of an org device reported on its key since the last booking (weights of the split) |
 | `ui_health_daily` | (`day` date,`version`,`view`) PK; `reports`, `blocks`, `blocked_ms` bigint; `max_bucket` smallint | anonymous UI health counters of the web clients (`POST /v1/telemetry/ui`, ADR-086 §5, KOR-35): per UTC day, client version and view type (closed list `contracts/enums/ui-views.json`); no user, org, device, address or object ID; only the version the hub serves by name, others count as `other`; kept 90 days (job `telemetry.ui_health_purge`); not exported with an org (hub-wide, `08-monitoring.md` §6.1) |
 
-CPU health (CPU-HEALTH, hub migration `0108_cpu_health`): `metric_sample` also holds, for a workgroup VM and a work
+CPU health (CPU-HEALTH, hub migration `20261210090918_cpu_health`): `metric_sample` also holds, for a workgroup VM and a work
 VM, what the runner measured inside the guest - `cpu_busy_ratio` (real, 0..1), for a work VM `cpu_job_busy_ratio` (real,
 0..1: the busy share of its job limit, vCPUs - 1), `cpu_psi_some_avg10` (real, percent 0..100), `cpu_psi_some_total_usec`
 (counter), `load1` (real) and `cpu_probe` (`ok`, `unavailable`: no value at all; NULL for the other kinds and older

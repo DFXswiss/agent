@@ -85,6 +85,7 @@ from typing import Any
 from agent_runner.billing import state as billing
 from agent_runner.credentials import cache
 from agent_runner.errors import RunnerError
+from agent_runner.loki import claims as log_claims
 from agent_runner.loki import reads as log_reads
 from agent_runner.model import (
     dfxkey,
@@ -127,6 +128,19 @@ class AccessRefused(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+class ClaimUnanswered(AccessRefused):
+    """The hub did not answer the claim of a start outside Anthropic (`loki.claims`, ADR-775 section 3): a start or
+    resume tries again (`CLAIM_UNANSWERED`); every other caller sees no access (`UNAVAILABLE`)."""
+
+    def __init__(self) -> None:
+        super().__init__(UNAVAILABLE)
+
+
+CLAIM_UNANSWERED = "claim_unanswered"
+"""The internal reason of a start or resume whose claim the hub did not answer: retried, never reported; the session
+fails `UNAVAILABLE` only once its attempts are used up."""
 
 
 @dataclass(frozen=True)
@@ -574,6 +588,21 @@ def kept(found: Walk, step: str, *, logs: bool) -> bool:
     return True
 
 
+async def _claimed(env: Any, desired: Desired, found: Walk) -> bool:
+    """A start or resume on the `platform` step - the only step outside Anthropic (`anthropic`) - is claimed at the hub
+    first while the hub asks for it (`loki.claims`, ADR-775 section 3: a log query on another device this device has
+    not heard of yet); a refusal because the task read production logs leaves the step out as `kept` does. A claim
+    the hub does not answer ends the walk with `ClaimUnanswered`: the start or resume is tried again, never moved
+    outside on a guess."""
+    answer = await log_claims.claim(env.context, env.desired, desired.session_id)
+    if answer == log_claims.UNANSWERED:
+        raise ClaimUnanswered
+    if answer == log_claims.READ:
+        found.logs = True
+        return False
+    return True
+
+
 def serves(env: Any, desired: Desired, step: str) -> bool:
     """The access of `step` may run the session's model: never when the step is of another provider family than the
     one the session is bound to (`Desired.bound_family`, ADR-791); else always, unless the model is required
@@ -697,6 +726,8 @@ async def _steps(
             pool_used_up = await _operator_step(env, desired, base, found, probe=probe)
         else:
             if pool_used_up and not settings.operator_to_platform:
+                continue
+            if not probe and not await _claimed(env, desired, found):
                 continue
             found.fitting.append(step)
             await _platform_step(env, desired, base, found, probe=probe)

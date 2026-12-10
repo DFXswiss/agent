@@ -1,0 +1,19 @@
+{
+  "description": "Endpoints added by LOKI-02 (ADR-775 section 3): the device claims a start or resume of its session outside the permitted model access before it makes it (03-api.md section 6.1).",
+  "rights": [
+    "device:session"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/device/loki/claim",
+      "rights": [
+        "device:session"
+      ],
+      "section": "6.1"
+    }
+  ]
+}
