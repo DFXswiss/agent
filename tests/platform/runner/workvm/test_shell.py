@@ -11,7 +11,7 @@ import asyncio
 import os
 import stat
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import pytest
 
@@ -59,7 +59,7 @@ def call(
     stdin: bytes | Path | None = None,
     timeout: float = 20.0,
     limit: int = 1 << 20,
-    out: Path | None = None,
+    out: Path | BinaryIO | None = None,
 ) -> ShellResult:
     return asyncio.run(target(argv, stdin=stdin, timeout=timeout, limit=limit, out=out))
 
