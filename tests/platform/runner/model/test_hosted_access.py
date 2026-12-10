@@ -23,6 +23,7 @@ from agent_runner.billing import state as billing_state
 from agent_runner.model import access, fallback, gateways, hosted, limits, operator
 from agent_runner.orgs.book import ATTRIBUTE as BOOK
 from agent_runner.profiles import state as profiles
+from agent_runner.profiles.model import ORCHESTRATOR_OPERATIONS
 
 from ..sessions.kit import ORG, OWNER, desired, session_id
 from .fallback_kit import AT, HOUR, FKit, entry, state
@@ -32,7 +33,8 @@ from .test_operator import token
 
 POOL_ORG = "01930001-0000-7000-8000-00000000f001"
 OTHER_ORG = "01930001-0000-7000-8000-00000000f000"
-ORCHESTRATOR = {"name": "orchestrator", "operations": [], "reads": "all"}
+ORCHESTRATOR = {"name": "orchestrator", "operations": sorted(ORCHESTRATOR_OPERATIONS), "reads": "all"}
+"""The built-in snapshot since ADR-912 (its read-only lookups)."""
 LABEL = "SELECT model_label FROM runner.session WHERE id = %s"
 
 
@@ -212,7 +214,8 @@ def test_only_the_hosted_orchestrator_of_a_private_organization_takes_the_pool_o
         profile: dict[str, Any] | None = {
             "no_profile": None,
             "other_profile": {**ORCHESTRATOR, "name": "read_only"},
-            "with_operations": {**ORCHESTRATOR, "operations": ["github.get_checks"]},
+            # a type beyond the read-only lookups of ADR-912: no longer the hosted orchestrator
+            "with_operations": {**ORCHESTRATOR, "operations": [*ORCHESTRATOR["operations"], "github.push"]},
         }.get(change, ORCHESTRATOR)
         book = await setup(found, profile)
         if change == "no_book":
@@ -270,5 +273,18 @@ def test_the_pool_organization_is_the_first_one_the_pool_serves(
             )
             is None
         )
+
+    run(store_dsn, tmp_path, body, desired_state=state(entry(1)))
+
+
+@pytest.mark.parametrize("operations", [[], ["github.get_issue"], sorted(ORCHESTRATOR_OPERATIONS)])
+def test_an_older_or_a_narrower_orchestrator_snapshot_still_takes_the_pool(
+    store_dsn: str, tmp_path: Path, operations: list[str]
+) -> None:
+    """ADR-912 section 3: the snapshot before the migration (no type) and any part of the lookups keep the marker."""
+
+    async def body(found: FKit) -> None:
+        await setup(found, {**ORCHESTRATOR, "operations": operations})
+        assert await hosted.pool_org(found.kit.session_env, desired()) == POOL_ORG
 
     run(store_dsn, tmp_path, body, desired_state=state(entry(1)))

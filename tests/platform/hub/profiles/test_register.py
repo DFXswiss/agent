@@ -10,7 +10,7 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from agent_hub.operations.types import OPERATION_TYPES
-from agent_hub.profiles.model import BUILTIN
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, ORCHESTRATOR_OPERATIONS
 from tests.platform.hub.operations.support import Ops
 
 SUBAGENT = "subagent.request"
@@ -89,6 +89,20 @@ def test_narrowing_the_task_reaches_a_child_started_before(ops: Ops) -> None:
     _task_profile(ops, task, "read_only")
     assert ops.decide(child, "github.push")[1] == {"state": "denied", "error_code": "rights_denied"}
     assert ops.decide(session, SUBAGENT)[1]["state"] == "accepted"
+
+
+def test_the_orchestrator_registers_only_its_read_only_lookups(ops: Ops) -> None:
+    """ADR-912 sections 1 and 2 at H2b: a session of a task with the built-in `orchestrator` gets every lookup accepted
+    and every other type denied (`rights_denied`, audited) - GitHub writes, merges, verdicts, work VMs, tests, mail,
+    `dfx.debug`, subagents, questions and the task's own writes alike."""
+    task, session = ops.session()
+    _task_profile(ops, task, ORCHESTRATOR)
+    for op_type in sorted(ORCHESTRATOR_OPERATIONS):
+        assert ops.decide(session, op_type)[1] == {"state": "accepted"}, op_type
+    for op_type in sorted(OPERATION_TYPES - ORCHESTRATOR_OPERATIONS):
+        operation, answer = ops.decide(session, op_type)
+        assert answer == {"state": "denied", "error_code": "rights_denied"}, op_type
+        assert ops.audit(operation)[0][:2] == ("operation.denied", "denied"), op_type
 
 
 def test_the_builtin_orchestrator_is_never_a_child_profile(ops: Ops) -> None:

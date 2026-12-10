@@ -992,7 +992,9 @@ the operation types it may request and the reach of its reads (`task` ⊂ `workg
 (A1, E-11); nothing assigns one by default. Built-in roles `read_only`, `development`, `security`, `review`, `merge` are
 derived from the class of every type (`contracts/ops/classes.json`), and `analysis` (KOR-53, ADR-097 §2: the classes of
 `read_only`; an analysis task gets it at creation, and the harness names the analysis brief to a main session with it), and
-`orchestrator` (ADR-320 §3: no operation type at all - it only captures tasks and manages other sessions through its
+`orchestrator` (ADR-320 §3, ADR-912: only the read-only lookups of `profiles.model.ORCHESTRATOR_OPERATIONS` - GitHub
+reads, `github.checkout`, `browser.open`, `browser.close`, the browser input tools refused by runner and guest - besides
+capturing tasks and managing other sessions through its
 agent tool, whose hub writes are limited to `agents/scope.ORCHESTRATION_WRITES`; the hosted orchestrator's task gets it
 at creation and keeps it, and no task with it changes or clears it); own profiles belong to an organization or a
 workgroup and resolve in the order workgroup, organization, built-in (built-in names are reserved).

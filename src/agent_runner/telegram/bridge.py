@@ -15,7 +15,8 @@ transcribes it offline; the transcript becomes the prompt.
 **Which owners** (`targets`): an owner is served on the device that runs the main session the hub names - the newest
 main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed).
 Its candidates here are the local main sessions (`depth` 0)
-whose effective rights profile is the built-in `orchestrator` (no operation type) in the private organization of their
+whose effective rights profile is the built-in `orchestrator` (no operation type beyond its read-only lookups, ADR-912)
+in the private organization of their
 owner in the verified log (`orgs.book.private_refusal`), the test of `model.hosted` (`candidates`, newest first). The
 newest one is remembered in `runner.telegram_poll` and stays there after it ended (so the fixed "not running" text can
 answer) until a newer one replaces it. The hub decides whether this device serves the owner with that session: right

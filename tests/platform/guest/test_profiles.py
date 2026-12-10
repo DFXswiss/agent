@@ -15,7 +15,8 @@ from agent_guest import profiles, sessions
 from agent_guest.control import ControlContext
 from agent_guest.policy import PLATFORM_TOOLS
 from agent_guest.state import Session
-from agent_runner.profiles.model import tool_type
+from agent_runner.profiles import model as runner_profiles
+from agent_runner.profiles.model import ORCHESTRATOR_OPERATIONS, tool_type
 from tests.platform.contracts.harness import CONTRACTS
 from tests.platform.guest.conftest import SESSION_ID
 from tests.platform.guest.test_control import OPERATION
@@ -52,21 +53,60 @@ def test_the_analysis_is_not_offered_web_search() -> None:
     assert profiles.disallowed_tools({"operations": []}) == profiles.disallowed_tools({**analysis, "name": "x"})
 
 
-def test_the_orchestrator_is_offered_only_the_reads_of_tasks() -> None:
-    """ADR-320 section 3 (the owner's decision of 2026-12-01): no file tool, no question tool, no web search and of the
-    platform tools only the reads of tasks; every other profile keeps the file tools."""
-    orchestrator = {"name": "orchestrator", "operations": [], "reads": "all"}
+BROWSER_INPUT = (
+    "browser_click",
+    "browser_dialog",
+    "browser_download",
+    "browser_evaluate",
+    "browser_hover",
+    "browser_press",
+    "browser_select",
+    "browser_type",
+    "browser_upload",
+)
+"""The browser tools beyond reading a page (ADR-912 section 2)."""
+
+
+def test_the_orchestrator_is_offered_the_reads_of_tasks_and_its_read_only_lookups() -> None:
+    """ADR-320 section 3 (the owner's decision of 2026-12-01) and ADR-912 (2026-12-10): no file tool that writes, no
+    question tool; of the platform tools the reads of tasks, the operation tools of its lookups and the browser tools
+    that open and read a page; the file reads and web search stay; every other profile keeps the file tools."""
+    orchestrator = {"name": "orchestrator", "operations": sorted(ORCHESTRATOR_OPERATIONS), "reads": "all"}
     hidden = set(profiles.disallowed_tools(orchestrator))
-    assert {"Read", "Glob", "Grep", "Edit", "Write", "NotebookEdit", "AskUserQuestion", "WebSearch"} <= hidden
+    assert {"Edit", "Write", "NotebookEdit", "AskUserQuestion"} <= hidden
+    assert not {"Read", "Glob", "Grep", "WebSearch"} & hidden
     offered = {tool for tool in PLATFORM_TOOLS if f"mcp__platform__{tool}" not in hidden}
-    assert offered == profiles.ORCHESTRATOR_READS
-    for withheld in ("request_operation", "workvm_exec", "browser_navigate", "dfx_debug", "get_whiteboard"):
+    assert offered == profiles.ORCHESTRATOR_TOOLS
+    assert offered == profiles.ORCHESTRATOR_READS | profiles.ORCHESTRATOR_LOOKUPS | profiles.ORCHESTRATOR_BROWSER_READS
+    assert {"request_operation", "get_operation", "browser_navigate", "browser_snapshot"} <= offered
+    for withheld in ("workvm_exec", "workvm_browse", "dfx_debug", "get_whiteboard", *BROWSER_INPUT):
+        assert f"mcp__platform__{withheld}" in hidden, withheld
+    for withheld in ("list_members", "list_workgroups", "get_usage", "get_subagent_result", "list_audit"):
         assert f"mcp__platform__{withheld}" in hidden
-    for withheld in ("list_members", "list_workgroups", "get_usage", "get_subagent_result"):
-        assert f"mcp__platform__{withheld}" in hidden
+    # every browser tool is either a read of a page or an input tool, and only the reads are offered
+    browser = {tool for tool in PLATFORM_TOOLS if tool.startswith("browser_")}
+    assert browser == profiles.ORCHESTRATOR_BROWSER_READS | set(BROWSER_INPUT)
+    assert not profiles.ORCHESTRATOR_BROWSER_READS & set(BROWSER_INPUT)
     assert not {"Edit", "Write", "Read"} & set(profiles.disallowed_tools({**orchestrator, "name": "merge"}))
-    # every operation type is refused locally as well, one of every forbidden group
-    for op_type in ("github.merge", "github.commit", "test.run", "mail.find", "dfx.debug", "subagent.request"):
+    # the browser input tools stay offered to another profile with browser.open
+    assert not {f"mcp__platform__{tool}" for tool in BROWSER_INPUT} & set(
+        profiles.disallowed_tools({**orchestrator, "name": "read_only"})
+    )
+    # the lookups are allowed; every other operation type is refused locally, one of every forbidden group
+    assert all(profiles.refusal(orchestrator, op_type) is None for op_type in ORCHESTRATOR_OPERATIONS)
+    for op_type in (
+        "github.merge",
+        "github.commit",
+        "github.comment",
+        "github.create_pull_request",
+        "review.verdict",
+        "test.run",
+        "workvm.request",
+        "mail.find",
+        "dfx.debug",
+        "subagent.request",
+        "human.question",
+    ):
         assert profiles.refusal(orchestrator, op_type) == {
             "code": "rights_denied",
             "message": "This session works with the rights profile orchestrator, which does not allow this operation "
@@ -75,6 +115,20 @@ def test_the_orchestrator_is_offered_only_the_reads_of_tasks() -> None:
     assert profiles.writes_files(None)
     assert profiles.writes_files(READ_ONLY)
     assert not profiles.writes_files(orchestrator)
+
+
+def test_the_guest_and_the_runner_offer_the_orchestrator_the_same_browser_tools() -> None:
+    """The guest withholds and the runner refuses the same browser input tools (ADR-912 section 2)."""
+    assert profiles.ORCHESTRATOR_BROWSER_READS == runner_profiles.ORCHESTRATOR_BROWSER_READS
+    assert profiles.ORCHESTRATOR == runner_profiles.ORCHESTRATOR
+
+
+def test_an_old_orchestrator_snapshot_is_not_offered_the_browser() -> None:
+    """A session that still runs with the old snapshot (no operation type, ADR-912 section 4): the browser tools follow
+    `browser.open` like for every profile, so none is offered; everything it requests is refused."""
+    hidden = set(profiles.disallowed_tools({"name": "orchestrator", "operations": [], "reads": "all"}))
+    assert {f"mcp__platform__{tool}" for tool in PLATFORM_TOOLS if tool.startswith("browser_")} <= hidden
+    assert profiles.refusal({"name": "orchestrator", "operations": []}, "github.get_issue") is not None
 
 
 def test_refusal() -> None:

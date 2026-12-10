@@ -100,9 +100,33 @@ ANALYSIS = "analysis"
 
 ORCHESTRATOR = "orchestrator"
 """The built-in profile of the user's hosted orchestrator (ADR-320 section 3, the owner's decision of 2026-12-01): it
-captures tasks and manages other sessions through its agent tool and does nothing else, so it allows **no** operation
-type at all - no GitHub operation, no work VM, browser or test run, no mail, no `dfx.debug`, no subagent and no question
-as an operation (it asks in its own chat)."""
+captures tasks and manages other sessions through its agent tool and does no work itself. Since the owner's decision of
+2026-12-10 (ADR-912) it may look things up itself, read only: exactly the types of `ORCHESTRATOR_OPERATIONS`."""
+
+ORCHESTRATOR_OPERATIONS = frozenset(
+    {
+        "browser.close",
+        "browser.open",
+        "github.checkout",
+        "github.get_checks",
+        "github.get_issue",
+        "github.get_job_logs",
+        "github.get_pull_request",
+        "github.list_commits",
+        "github.list_issues",
+        "github.list_pull_requests",
+        "github.list_repositories",
+        "github.list_reviews",
+    }
+)
+"""The operation types of the built-in `orchestrator` (ADR-912, the owner's decision of 2026-12-10: „Du musst zwingend
+auch selber code lesen können oder eine gezielte website aufrufen und lesen können"): the GitHub reads of the class
+`read` that read code, pull requests, issues, commits, checks and reviews of the repositories the owner's GitHub
+connection may read, the checkout of a repository into its own workspace (read there with `Read`, `Grep`, `Glob`), and
+the platform browser (`browser.open`, `browser.close`), whose input tools the runner and the guest still refuse it
+(`agent_runner.profiles.model.ORCHESTRATOR_BROWSER_READS`). Every other type stays refused: no GitHub write, merge,
+review verdict, work VM, test run, scan, mail, `dfx.debug`, `loki.query`, subagent, question as an operation, task title
+or working mode."""
 
 NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 SCOPE_BUILTIN, SCOPE_ORG, SCOPE_WG = "builtin", "org", "wg"
@@ -133,7 +157,7 @@ def of_classes(classes: Iterable[str]) -> frozenset[str]:
 BUILTIN: Mapping[str, Profile] = MappingProxyType(
     {
         **{name: Profile(name, of_classes(classes), REACH_ALL) for name, classes in ROLE_CLASSES.items()},
-        ORCHESTRATOR: Profile(ORCHESTRATOR, frozenset(), REACH_ALL),
+        ORCHESTRATOR: Profile(ORCHESTRATOR, ORCHESTRATOR_OPERATIONS, REACH_ALL),
     }
 )
 

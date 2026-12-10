@@ -15,7 +15,7 @@ from psycopg_pool import AsyncConnectionPool
 from agent_runner.profiles import check, model, session_request
 from agent_runner.queries.rights import ReadRefused, ReadScope
 from agent_runner.sessions.records import LocalSession
-from agent_runner.workvm.journal import Calls
+from agent_runner.workvm.journal import BROWSER_RULES, Calls
 
 from .test_state import MAIN, NARROW, READ_ONLY, WG, _session, section
 
@@ -82,6 +82,75 @@ def test_work_vm_and_browser_tools(store_dsn: str) -> None:
         assert await check.reach(pool, MAIN, None) == "workgroup"
 
     with_pool(store_dsn, body)
+
+
+ORCHESTRATOR = {"name": "orchestrator", "operations": sorted(model.ORCHESTRATOR_OPERATIONS), "reads": "all"}
+BROWSER_INPUT = (
+    "browser_click",
+    "browser_dialog",
+    "browser_download",
+    "browser_evaluate",
+    "browser_hover",
+    "browser_press",
+    "browser_select",
+    "browser_type",
+    "browser_upload",
+)
+
+
+def test_the_orchestrator_only_opens_and_reads_web_pages(store_dsn: str) -> None:
+    """ADR-912 section 2: the profile `orchestrator` allows `browser.open`, yet the runner refuses every browser tool
+    beyond reading a page (the third check besides hub and guest); the read tools pass, and so do the input tools of
+    any other profile with `browser.open`. The work VM tools stay refused."""
+
+    async def body(pool: Any) -> None:
+        await _store(pool, ORCHESTRATOR)
+        async with pool.connection() as conn:
+            for tool in sorted(model.ORCHESTRATOR_BROWSER_READS):
+                assert await check.tool(conn, local(), tool) is None, tool
+            for tool in BROWSER_INPUT:
+                refused = await check.tool(conn, local(), tool)
+                assert refused == (
+                    f"This session works with the profile orchestrator, which does not allow {tool} (it only opens"
+                    " and reads web pages). A person can change the task's profile."
+                ), tool
+            refused = await check.tool(conn, local(), "workvm_exec")
+            assert refused is not None
+            assert "workvm_exec (it needs workvm.request)" in refused
+            assert await check.tool(conn, local(), "get_task") is None
+        await _store(pool, {**ORCHESTRATOR, "name": "browsing"})
+        async with pool.connection() as conn:
+            for tool in BROWSER_INPUT:
+                assert await check.tool(conn, local(), tool) is None, tool
+        # the old snapshot without browser.open: every browser tool needs the type, the read tools as well
+        await _store(pool, {**ORCHESTRATOR, "operations": []})
+        async with pool.connection() as conn:
+            refused = await check.tool(conn, local(), "browser_navigate")
+            assert refused is not None
+            assert "browser_navigate (it needs browser.open)" in refused
+
+    with_pool(store_dsn, body)
+
+
+def test_the_orchestrator_markers() -> None:
+    """`browser_input` and `hosted_orchestrator` (ADR-912 sections 2 and 3), every branch."""
+    orchestrator = model.Profile(model.ORCHESTRATOR, model.ORCHESTRATOR_OPERATIONS, "all")
+    other = model.Profile("read_only", model.ORCHESTRATOR_OPERATIONS, "all")
+    assert model.browser_input(orchestrator, "browser_click")
+    assert not model.browser_input(orchestrator, "browser_navigate")
+    assert not model.browser_input(orchestrator, "workvm_exec")
+    assert not model.browser_input(other, "browser_click")
+    assert not model.browser_input(None, "browser_click")
+    assert model.hosted_orchestrator(orchestrator)
+    assert model.hosted_orchestrator(model.Profile(model.ORCHESTRATOR, frozenset(), "all"))
+    assert model.hosted_orchestrator(model.Profile(model.ORCHESTRATOR, frozenset({"github.get_issue"}), "all"))
+    wider = model.Profile(model.ORCHESTRATOR, model.ORCHESTRATOR_OPERATIONS | {"github.push"}, "all")
+    assert not model.hosted_orchestrator(wider)
+    assert not model.hosted_orchestrator(other)
+    assert not model.hosted_orchestrator(None)
+    # every browser tool the runner knows is either a read of a page or an input tool
+    assert set(BROWSER_RULES) == model.ORCHESTRATOR_BROWSER_READS | set(BROWSER_INPUT)
+    assert not model.ORCHESTRATOR_BROWSER_READS & set(BROWSER_INPUT)
 
 
 def test_a_refused_tool_is_answered_forbidden() -> None:

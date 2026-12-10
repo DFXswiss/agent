@@ -1,0 +1,86 @@
+"""MIG-01 for migration 20261210170003_orchestrator_read_only_lookups (ADR-912 section 4): it applies on the previous
+schema with data. Every task and session whose snapshot is the old built-in `orchestrator` (the name and no operation
+type) gets the read-only lookups of the new built-in profile and keeps its read reach; a snapshot of that name with
+other operation types, every other profile and a missing snapshot stay as they are; a second run changes nothing."""
+
+from __future__ import annotations
+
+import shutil
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+from agent_hub.db import migrate
+from agent_hub.db.migrate import load_migrations, run_migrate
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, ORCHESTRATOR_OPERATIONS
+from tests.platform.hub.conftest import HubDatabase, uuid7
+
+MIGRATIONS = Path(migrate.__file__).with_name("migrations")
+NAME = "orchestrator_read_only_lookups"
+AT = datetime(2026, 12, 10, 17, 0, tzinfo=UTC)
+ORG, WG, OWNER = uuid7(), uuid7(), uuid7()
+BEFORE = {"name": ORCHESTRATOR, "operations": [], "reads": "all"}
+AFTER = BUILTIN[ORCHESTRATOR].as_json()
+REVIEW = BUILTIN["review"].as_json()
+
+
+def _task(writer: psycopg.Connection[Any], profile: dict[str, Any] | None) -> UUID:
+    task = uuid7()
+    writer.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at,"
+        " agent_profile) VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s, %s)",
+        (task, ORG, WG, OWNER, AT, AT, AT, None if profile is None else Jsonb(profile)),
+    )
+    return task
+
+
+def _session(writer: psycopg.Connection[Any], task: UUID, profile: dict[str, Any] | None) -> UUID:
+    session = uuid7()
+    writer.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state,"
+        " created_at, agent_profile) VALUES (%s, %s, %s, %s, %s, NULL, 0, 'stopped', %s, %s)",
+        (session, task, ORG, WG, OWNER, AT, None if profile is None else Jsonb(profile)),
+    )
+    return session
+
+
+def test_the_migration_gives_the_old_orchestrator_snapshots_the_read_only_lookups(
+    hub_db: HubDatabase, tmp_path: Path
+) -> None:
+    assert {"name": ORCHESTRATOR, "operations": sorted(ORCHESTRATOR_OPERATIONS), "reads": "all"} == AFTER
+    previous = tmp_path / "previous"
+    previous.mkdir()
+    own = next(path.name for path in MIGRATIONS.glob("*.sql") if NAME in path.name)
+    files = [path for path in sorted(MIGRATIONS.glob("*.sql")) if path.name < own]
+    for path in files:
+        shutil.copy(path, previous / path.name)
+    assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(files)}", 0)
+    narrow_snapshot = {**BEFORE, "reads": "workgroup"}
+    other_types = {**BEFORE, "operations": ["github.get_issue"]}
+    assigned = {**BEFORE, "name": "orchestrator_assigned"}
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        hosted = _task(writer, BEFORE)
+        narrow = _task(writer, narrow_snapshot)
+        partial = _task(writer, other_types)
+        renamed = _task(writer, assigned)
+        review = _task(writer, REVIEW)
+        plain = _task(writer, None)
+        tasks = {hosted: AFTER, narrow: {**AFTER, "reads": "workgroup"}, partial: other_types}
+        tasks.update({renamed: assigned, review: REVIEW, plain: None})
+        sessions = {
+            _session(writer, hosted, BEFORE): AFTER,
+            _session(writer, partial, other_types): other_types,
+            _session(writer, review, REVIEW): REVIEW,
+            _session(writer, plain, None): None,
+        }
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        found_tasks = dict(writer.execute("SELECT id, agent_profile FROM hub.task").fetchall())
+        found_sessions = dict(writer.execute("SELECT id, agent_profile FROM hub.session").fetchall())
+    assert found_tasks == tasks
+    assert found_sessions == sessions
+    assert run_migrate(hub_db.migrate_env()) == (f"unchanged {len(load_migrations())}", 0)
