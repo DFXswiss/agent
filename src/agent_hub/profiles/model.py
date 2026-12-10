@@ -8,6 +8,12 @@ Every operation type has exactly one **class** (`CLASSES`, a copy of `contracts/
 equal and refuses a type without a class). The built-in profiles (`BUILTIN`, the roles of Idee 42) are derived from the
 classes, so a new type falls into the roles by its class without a list being edited.
 
+A profile also lists **rights** (`RIGHTS`, `contracts/ops/classes.json` `rights`): entries that no session requests as
+an operation but that a platform tool needs (the contract's `tools` map). `browser.input` (ADR-912) is the right to act
+in the platform browser - click, hover, type, select, press, evaluate, upload, download, answer a dialog - next to
+`browser.open`, which opens and reads pages. A right has a class like a type, so the roles get it by their classes;
+the hub decides it, and runner and guest only apply the profile they are sent (E-71).
+
 A profile is resolved into a `Profile` **when it is assigned** and stored as a snapshot (`as_json`): a later change of a
 definition never widens or narrows a running assignment. `within(child, parent)` is the one rule "a child never has
 more than its parent".
@@ -79,6 +85,13 @@ CLASSES: Mapping[str, str] = MappingProxyType(
 )
 """The class of every operation type (`contracts/ops/classes.json`)."""
 
+BROWSER_INPUT, BROWSER_OPEN = "browser.input", "browser.open"
+RIGHTS: Mapping[str, str] = MappingProxyType({BROWSER_INPUT: RUN})
+"""The class of every right that is no operation type (`contracts/ops/classes.json` `rights`, ADR-912)."""
+RIGHT_NEEDS: Mapping[str, str] = MappingProxyType({BROWSER_INPUT: BROWSER_OPEN})
+"""The type a right is useless without: acting in the browser needs the browser (a profile with the right but not the
+type is refused, `invalid_operations`)."""
+
 REACH_ALL, REACH_WORKGROUP, REACH_TASK = "all", "workgroup", "task"
 REACHES = (REACH_TASK, REACH_WORKGROUP, REACH_ALL)
 """The reaches of the read tools, narrowest first (`task` ⊂ `workgroup` ⊂ `all`)."""
@@ -123,10 +136,10 @@ ORCHESTRATOR_OPERATIONS = frozenset(
 auch selber code lesen können oder eine gezielte website aufrufen und lesen können"): the GitHub reads of the class
 `read` that read code, pull requests, issues, commits, checks and reviews of the repositories the owner's GitHub
 connection may read, the checkout of a repository into its own workspace (read there with `Read`, `Grep`, `Glob`), and
-the platform browser (`browser.open`, `browser.close`), whose input tools the runner and the guest still refuse it
-(`agent_runner.profiles.model.ORCHESTRATOR_BROWSER_READS`). Every other type stays refused: no GitHub write, merge,
-review verdict, work VM, test run, scan, mail, `dfx.debug`, `loki.query`, subagent, question as an operation, task title
-or working mode."""
+the platform browser to open and read pages (`browser.open`, `browser.close`) - without the right `browser.input`, so
+runner and guest refuse it every browser tool that acts in a page (the contract's `tools` map). Every other type stays
+refused: no GitHub write, merge, review verdict, work VM, test run, scan, mail, `dfx.debug`, `loki.query`, subagent,
+question as an operation, task title or working mode."""
 
 NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 SCOPE_BUILTIN, SCOPE_ORG, SCOPE_WG = "builtin", "org", "wg"
@@ -149,9 +162,9 @@ class Profile:
 
 
 def of_classes(classes: Iterable[str]) -> frozenset[str]:
-    """Every operation type whose class is one of `classes`."""
+    """Every operation type and every right whose class is one of `classes`."""
     wanted = frozenset(classes)
-    return frozenset(op_type for op_type, found in CLASSES.items() if found in wanted)
+    return frozenset(name for name, found in {**CLASSES, **RIGHTS}.items() if found in wanted)
 
 
 BUILTIN: Mapping[str, Profile] = MappingProxyType(
@@ -188,5 +201,11 @@ def within(child: Profile, parent: Profile | None) -> bool:
 
 
 def invalid_operations(operations: Iterable[str]) -> list[int]:
-    """The indexes of entries that are no known operation type."""
-    return [index for index, item in enumerate(operations) if item not in CLASSES]
+    """The indexes of entries that are no known operation type or right, and of a right whose type the list lacks
+    (`RIGHT_NEEDS`: `browser.input` without `browser.open`)."""
+    items = list(operations)
+    return [
+        index
+        for index, item in enumerate(items)
+        if (item not in CLASSES and item not in RIGHTS) or RIGHT_NEEDS.get(item, item) not in items
+    ]

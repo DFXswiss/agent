@@ -6,9 +6,8 @@
   the session's effective profile (`rights_denied`); the checked name is returned for the registration
   (`child_profile`). Without a profile (no section from the hub, or none for the session) nothing is refused.
 - `tool(conn, session, tool, target)`: a work VM or browser tool (`model.tool_type`) needs the type it stands for
-  (`mac.request` for a work VM tool with `target: "mac"`); a browser tool beyond reading a page is refused to the
-  profile `orchestrator` although it allows `browser.open` (`model.browser_input`, ADR-912); the sentence of a
-  refusal, None when allowed.
+  (`mac.request` for a work VM tool with `target: "mac"`; the right `browser.input` for a browser tool that acts in a
+  page, ADR-912); the sentence of a refusal, None when allowed.
 - `reach(db, session_id, parent_id)`: the reach of the session's reads (`all` without a profile); the read tools apply
   it to every workgroup and task they read (`queries.rights.ReadScope.outside_reach`). `read_refusal(reach, tool,
   arguments)` refuses at once what reads beyond the reach as a whole: the members of the whole organization for reach
@@ -66,8 +65,6 @@ async def tool(conn: AsyncConnection[Any], session: Any, name: str, target: str 
     if needed is None:
         return None
     profile = await state.effective(conn, session.id, session.parent_id)
-    if profile is not None and model.browser_input(profile, name):
-        return refusal(profile, f"{name} (it only opens and reads web pages)", session.depth)
     if profile is None or model.allows(profile, needed):
         return None
     return refusal(profile, f"{name} (it needs {needed})", session.depth)

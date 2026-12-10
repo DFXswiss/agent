@@ -12,8 +12,8 @@ for model quota from 2026-12-02 on). Now the walk takes, for such a session, the
 owner** instead:
 
 - `pool_org(env, desired)` names that organization for a **main session** (depth 0) whose effective rights profile is
-  the built-in `orchestrator` (no operation type beyond its read-only lookups of ADR-912: `profiles.state.effective`,
-  `profiles.model.hosted_orchestrator`) in **the private organization of its
+  the built-in `orchestrator` (by the name the hub sends, `profiles.state.effective`; ADR-912 section 3) in **the
+  private organization of its
   owner** in the verified log (`orgs.book.private_refusal`: private, the owner its only active user member - the test of
   the main orchestrator's keys, ADR-082 section 9.6): the first organization (by ID) of the verified logs this device
   acts in where the owner is an active user member (`orgs.book.user_member`) and that the pool serves
@@ -32,9 +32,9 @@ the hub lists - no verified record of this device marks the task. Everything els
 logs: the private organization with the owner as its only user, the owner's membership in the pool organization and
 the pool's grant. So a hub that marks another main session of that private organization as `orchestrator` moves only
 a session **of a member of the pool organization**, whose own sessions there the pool serves anyway, and that session
-then runs with the profile `orchestrator` - no operation type but the read-only lookups of ADR-912, no file tool that
-writes, no browser input (the runner and the guest apply that profile themselves): the most it gains is a session that
-can do nothing but orchestrate and look things up.
+then runs with the profile the hub sends under that name. The runner takes the name as the hub's decision and keeps
+no list of types of its own (ADR-912 section 3, E-71); the hub decides profiles for every session anyway, and the
+guest still withholds the writing file tools of that name and the relay its writes.
 """
 
 from __future__ import annotations
@@ -48,9 +48,11 @@ from agent_runner.orgs.book import ATTRIBUTE as BOOK
 from agent_runner.orgs.book import OrgBook, book_for, private_refusal, user_member
 from agent_runner.orgs.db import session as store_session
 from agent_runner.profiles import state as profiles
-from agent_runner.profiles.model import hosted_orchestrator
 from agent_runner.sessions.desired import Desired
 from agent_runner.sessions.records import LocalSession
+
+ORCHESTRATOR = "orchestrator"
+"""The name of the built-in profile of the hosted orchestrator's task (`agent_hub.profiles.model.ORCHESTRATOR`)."""
 
 
 def _book(context: Any) -> OrgBook | None:
@@ -63,10 +65,12 @@ def _book(context: Any) -> OrgBook | None:
 
 
 async def orchestrator_profile(conn: AsyncConnection[Any], session_id: str, parent_id: str | None) -> bool:
-    """The session's effective profile is the built-in `orchestrator` (no operation type beyond its read-only lookups,
-    `profiles.model.hosted_orchestrator`, ADR-912): the test of this module and of the Telegram bridge
+    """The session's effective profile is the built-in `orchestrator` - the name the hub gives only to the tasks it
+    created as hosted orchestrators and locks there (ADR-320 section 3); the runner takes the hub's value as it is and
+    holds no list of types of its own (ADR-912 section 3, E-71): the test of this module and of the Telegram bridge
     (`telegram.bridge.hosted`)."""
-    return hosted_orchestrator(await profiles.effective(conn, session_id, parent_id))
+    profile = await profiles.effective(conn, session_id, parent_id)
+    return profile is not None and profile.name == ORCHESTRATOR
 
 
 async def _orchestrator(context: Any, session_id: str, parent_id: str | None) -> bool:

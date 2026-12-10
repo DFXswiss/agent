@@ -1,21 +1,47 @@
 -- 20261210170003_orchestrator_read_only_lookups: the built-in orchestrator profile gets its read-only lookups (ADR-912)
+-- requires: 0092_orchestrator_profile_hosted_only
+-- requires: 20261210092540_row_history
 --
 -- The owner's decision of 2026-12-10, verbatim: „Du musst zwingend auch selber code lesen können oder eine gezielte
--- website aufrufen und lesen können oder so." The built-in profile `orchestrator` (`agent_hub.profiles.model.BUILTIN`)
--- now allows the read-only types of `ORCHESTRATOR_OPERATIONS` instead of none. A profile is stored as a snapshot when
--- it is assigned (ADR-094), so the hosted orchestrators that exist keep the empty set until their snapshots are
--- brought to the new built-in profile here:
+-- website aufrufen und lesen können oder so." A profile is stored as a snapshot when it is assigned (ADR-094), so the
+-- stored profiles are brought to the new rules here, in two steps:
 --
--- * every task whose snapshot is the old built-in `orchestrator` (the name and no operation type) gets the new one;
---   since `0092_orchestrator_profile_hosted_only` only a task created as a hosted orchestrator carries that name, and
---   its profile is locked (ADR-320 section 3);
--- * every session of such a snapshot (the main session of a hosted orchestrator; the profile starts no subagent) gets
---   the same operation types. A session's effective profile stays the intersection along its chain (ADR-094 section
---   1), so no session gains more than its task's snapshot.
+-- 1. The new right `browser.input` (`agent_hub.profiles.model.RIGHTS`): the browser tools that act in a page (click,
+--    hover, type, select, press, evaluate, upload, download, dialog) need it next to `browser.open` from now on
+--    (`contracts/ops/classes.json` `tools`). Every stored profile that allows `browser.open` - the snapshots of tasks
+--    and sessions and the definitions of organizations and workgroups (`hub.agent_profile`) - gets it, so no session
+--    and no definition loses a tool it had; the built-in roles get it by its class `run`. The snapshots of the
+--    built-in `orchestrator` are left out: it opens and reads pages only.
+-- 2. Every task and session whose snapshot is the old built-in `orchestrator` (the name and no operation type) gets the
+--    read-only lookups of the new built-in profile (`ORCHESTRATOR_OPERATIONS`) and keeps its read reach. Since
+--    0092_orchestrator_profile_hosted_only only a task created as a hosted orchestrator carries that name, and its
+--    profile is locked (ADR-320 section 3). A session's effective profile stays the intersection along its chain
+--    (ADR-094 section 1). A snapshot of that name with other operation types is left as it is.
 --
--- A snapshot of the name with any other operation types is left as it is. The runner and the guest still refuse the
--- browser input tools to this profile (ADR-912). No row is deleted (E-66); the row history keeps the old snapshots. No
--- audit row is written here: the audit hash chain cannot be written from SQL; the change is recorded in ADR-912.
+-- Operation lists stay sorted (`Profile.as_json`, byte order). No row is deleted (E-66); the row history keeps the old
+-- snapshots (20261210092540_row_history). No audit row is written here: the audit hash chain cannot be written from
+-- SQL; the change is recorded in ADR-912.
+
+UPDATE hub.task
+   SET agent_profile = jsonb_set(agent_profile, '{{operations}}', (
+         SELECT jsonb_agg(item ORDER BY item COLLATE "C")
+           FROM (SELECT jsonb_array_elements_text(agent_profile->'operations') UNION SELECT 'browser.input') AS i (item)))
+ WHERE agent_profile->'operations' @> '["browser.open"]'::jsonb
+   AND NOT agent_profile->'operations' @> '["browser.input"]'::jsonb
+   AND agent_profile->>'name' IS DISTINCT FROM 'orchestrator';
+
+UPDATE hub.session
+   SET agent_profile = jsonb_set(agent_profile, '{{operations}}', (
+         SELECT jsonb_agg(item ORDER BY item COLLATE "C")
+           FROM (SELECT jsonb_array_elements_text(agent_profile->'operations') UNION SELECT 'browser.input') AS i (item)))
+ WHERE agent_profile->'operations' @> '["browser.open"]'::jsonb
+   AND NOT agent_profile->'operations' @> '["browser.input"]'::jsonb
+   AND agent_profile->>'name' IS DISTINCT FROM 'orchestrator';
+
+UPDATE hub.agent_profile
+   SET operations = ARRAY(SELECT item FROM unnest(operations || 'browser.input'::text) AS item ORDER BY item COLLATE "C")
+ WHERE 'browser.open' = ANY (operations)
+   AND NOT 'browser.input' = ANY (operations);
 
 UPDATE hub.task
    SET agent_profile = jsonb_build_object(

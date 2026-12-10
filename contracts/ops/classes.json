@@ -1,5 +1,5 @@
 {
-  "description": "The class of every operation type (ADR-094 section 2). Built-in profiles (roles) are derived from the classes: read_only = read, delegate, ask; development = read, write, run, delegate, ask; security = read, run, scan, delegate, ask; review = read, review, run, delegate, ask; merge = read, merge, delegate, ask. Every type of ops/INDEX.json has exactly one class. `tools`: every platform MCP tool with what a profile must allow for it - `read` (a read tool, bounded by the profile's read reach), `operation` (each requested type is checked) or the operation type it stands for (work VM and browser tools). `head_changing`: the types that make or move a commit (separation of duties). The built-in profile orchestrator (ADR-320) allows no type at all.",
+  "description": "The class of every operation type (ADR-094 section 2). Built-in profiles (roles) are derived from the classes: read_only = read, delegate, ask; development = read, write, run, delegate, ask; security = read, run, scan, delegate, ask; review = read, review, run, delegate, ask; merge = read, merge, delegate, ask. Every type of ops/INDEX.json has exactly one class. `tools`: every platform MCP tool with what a profile must allow for it - `read` (a read tool, bounded by the profile's read reach), `operation` (each requested type is checked) or the operation type or right it stands for (work VM and browser tools). `rights`: entries of a profile that are no operation type (never requested, refused as `unknown_type`) but that tools need, with their class like a type: `browser.input` acts in the platform browser and is valid only next to `browser.open` (ADR-912). `head_changing`: the types that make or move a commit (separation of duties). The built-in profile orchestrator (ADR-320, ADR-912) allows only its read-only lookups and not `browser.input`.",
   "classes": [
     "read",
     "write",
@@ -60,21 +60,24 @@
     "workvm.release": "run",
     "workvm.request": "run"
   },
+  "rights": {
+    "browser.input": "run"
+  },
   "tools": {
-    "browser_click": "browser.open",
-    "browser_dialog": "browser.open",
-    "browser_download": "browser.open",
-    "browser_evaluate": "browser.open",
-    "browser_hover": "browser.open",
+    "browser_click": "browser.input",
+    "browser_dialog": "browser.input",
+    "browser_download": "browser.input",
+    "browser_evaluate": "browser.input",
+    "browser_hover": "browser.input",
     "browser_navigate": "browser.open",
-    "browser_press": "browser.open",
+    "browser_press": "browser.input",
     "browser_screenshot": "browser.open",
     "browser_scroll": "browser.open",
-    "browser_select": "browser.open",
+    "browser_select": "browser.input",
     "browser_snapshot": "browser.open",
     "browser_tabs": "browser.open",
-    "browser_type": "browser.open",
-    "browser_upload": "browser.open",
+    "browser_type": "browser.input",
+    "browser_upload": "browser.input",
     "browser_wait": "browser.open",
     "get_context": "read",
     "get_notifications": "read",

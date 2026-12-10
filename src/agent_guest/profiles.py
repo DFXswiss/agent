@@ -4,13 +4,14 @@ The runner sends the session's effective profile ``{name, operations, reads}`` w
 absent: no profile, every right). The guest is the third of three checks (hub, runner, guest) and never the only one:
 
 * ``disallowed_tools(profile)``: the tools the agent is not offered at all (``--disallowedTools``): the work VM tools
-  without ``workvm.request`` and the browser tools without ``browser.open`` among the allowed types, and the model's
-  own ``WebSearch`` for the profile ``analysis`` (ADR-097 section 2: it holds metadata of several workgroups and needs
-  no outside source); for the profile ``orchestrator`` (ADR-320 section 3, ADR-912) also every file tool that writes,
-  ``AskUserQuestion`` and every platform tool but its reads of tasks, its read-only lookups and the browser tools that
-  open and read a page (``ORCHESTRATOR_TOOLS``) - it works through the tools of its MCP server ``orchestrator`` and
-  looks things up read only (the PreToolUse policy denies ``Write`` and ``Edit`` of such a session with its own
-  sentence, ``writes_files``). The PreToolUse hook denies every tool listed here, not only the file-writing ones
+  without ``workvm.request``, the browser tools without ``browser.open`` and those that act in a page also without the
+  right ``browser.input`` (ADR-912) among the allowed entries, and the model's own ``WebSearch`` for the profile
+  ``analysis`` (ADR-097 section 2: it holds metadata of several workgroups and needs no outside source); for the
+  profile ``orchestrator`` (ADR-320 section 3, ADR-912) also every file tool that writes, ``AskUserQuestion`` and every
+  platform tool without a type of its own but its reads of tasks and its lookups (``ORCHESTRATOR_TOOLS``) - it works
+  through the tools of its MCP server ``orchestrator`` and looks things up read only with what the hub's profile
+  allows (the PreToolUse policy denies ``Write`` and ``Edit`` of such a session with its own sentence,
+  ``writes_files``). The PreToolUse hook denies every tool listed here, not only the file-writing ones
   (``control_routes/hooks.py``);
 * ``refusal(profile, op_type)``: the local error of an operation the profile does not allow (``rights_denied``); the
   control process marks such a request ``local_check: "rejected"`` when it records it (``control_routes/pending.py``),
@@ -26,8 +27,29 @@ from typing import Any
 
 from agent_guest.policy import PLATFORM_PREFIX, PLATFORM_TOOLS, WEB_SEARCH_TOOL
 
-TOOL_TYPES: Mapping[str, str] = {"workvm_": "workvm.request", "browser_": "browser.open", "dfx_debug": "dfx.debug"}
-"""Name prefixes of the platform tools that stand for an operation type (`contracts/ops/classes.json` `tools`)."""
+BROWSER_INPUT = "browser.input"
+TOOL_TYPES: Mapping[str, str] = {
+    "workvm_": "workvm.request",
+    "browser_": "browser.open",
+    "dfx_debug": "dfx.debug",
+    **{
+        tool: BROWSER_INPUT
+        for tool in (
+            "browser_click",
+            "browser_dialog",
+            "browser_download",
+            "browser_evaluate",
+            "browser_hover",
+            "browser_press",
+            "browser_select",
+            "browser_type",
+            "browser_upload",
+        )
+    },
+}
+"""Name prefixes of the platform tools that stand for an operation type or right (`contracts/ops/classes.json`
+`tools`); a tool needs every entry it starts with, so the browser tools that act in a page need the right
+`browser.input` next to `browser.open` (ADR-912)."""
 ORCHESTRATOR = "orchestrator"
 """The profile of the hosted orchestrator (ADR-320 section 3, the owner's decision of 2026-12-01): it captures tasks and
 manages other sessions through the tools of its MCP server ``orchestrator`` and does no work itself; since ADR-912 (the
@@ -44,17 +66,17 @@ reads a repository it checked out into its own workspace (ADR-912), within the w
 ORCHESTRATOR_READS = frozenset({"get_context", "get_notifications", "get_task", "get_task_messages", "list_tasks"})
 """The platform tools the orchestrator keeps for its own work: reading the state and messages of tasks."""
 ORCHESTRATOR_LOOKUPS = frozenset({"get_operation", "list_operations", "request_operation"})
-"""The platform tools of its read-only lookups (ADR-912): requesting one of the types its profile allows (the GitHub
-reads, ``github.checkout``, ``browser.open``, ``browser.close``; every other type is refused by hub, runner and guest)
-and reading their results."""
-ORCHESTRATOR_BROWSER_READS = frozenset(
-    {"browser_navigate", "browser_screenshot", "browser_scroll", "browser_snapshot", "browser_tabs", "browser_wait"}
-)
-"""The platform browser tools it keeps (ADR-912): open a page and read it. Click, hover, type, select, press, evaluate,
-upload, download and dialog stay withheld (the runner's copy ``agent_runner.profiles.model.ORCHESTRATOR_BROWSER_READS``
-refuses them as well; a test holds both equal)."""
-ORCHESTRATOR_TOOLS = ORCHESTRATOR_READS | ORCHESTRATOR_LOOKUPS | ORCHESTRATOR_BROWSER_READS
-"""Every platform tool the orchestrator is offered; every other one is withheld."""
+"""The platform tools of its read-only lookups (ADR-912): requesting one of the types the hub's profile allows it and
+reading their results; every other type is refused by hub, runner and guest."""
+ORCHESTRATOR_TOOLS = ORCHESTRATOR_READS | ORCHESTRATOR_LOOKUPS
+"""The platform tools without a type of their own the orchestrator is offered; every other one is withheld. The tools
+that stand for a type or right (``TOOL_TYPES``: work VM, browser, ``dfx_debug``) follow the profile the hub sends, as
+for every session: the browser tools that open and read a page with ``browser.open``, those that act in a page only
+with ``browser.input``, which the built-in profile ``orchestrator`` does not have (ADR-912)."""
+
+
+def _typed(tool: str) -> bool:
+    return any(tool.startswith(prefix) for prefix in TOOL_TYPES)
 
 
 def writes_files(profile: Mapping[str, Any] | None) -> bool:
@@ -84,7 +106,9 @@ def disallowed_tools(profile: Mapping[str, Any] | None) -> tuple[str, ...]:
         hidden.add(WEB_SEARCH_TOOL)
     if not writes_files(profile):
         hidden.update(ORCHESTRATOR_WITHHELD)
-        hidden.update(PLATFORM_PREFIX + tool for tool in PLATFORM_TOOLS if tool not in ORCHESTRATOR_TOOLS)
+        hidden.update(
+            PLATFORM_PREFIX + tool for tool in PLATFORM_TOOLS if not _typed(tool) and tool not in ORCHESTRATOR_TOOLS
+        )
     return tuple(sorted(hidden))
 
 
