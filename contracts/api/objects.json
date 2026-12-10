@@ -455,6 +455,19 @@
       ],
       "additionalProperties": false
     },
+    "task_reader": {
+      "type": "object",
+      "description": "what a task answer holds for the caller alone (ADR-906, Context \"Per-reader figures\"; contracts/changes/WM-01.md): answered beside the task row, never inside it and never in a frame, because the row is the same for every reader. The packages of the data add its fields",
+      "properties": {
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "additionalProperties": false
+    },
     "runtime_ms": {
       "anyOf": [
         {
