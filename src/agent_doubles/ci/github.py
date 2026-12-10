@@ -38,9 +38,11 @@
     `repo_id`, the app's bot as `user`) and answered `201`. As GitHub does, `422 Validation Failed` when a branch does
     not exist, when an open pull request of the same head label and base exists ("A pull request already exists for
     <owner>:<head>.") or when the head has no commit the base lacks ("No commits between <base> and <head>").
+  - `GET /repos/{owner}/{repo}/branches/{branch}` (`contents: read`) of a branch of `branches`: `{name, commit: {sha}}`
+    with the newest commit of the branch, `404` when the branch does not exist (ADR-865, the build rules).
 
 `faults` lists one-shot answers by route key (`token`, `pulls`, `comments`, `pull`, `commits`, `contents`, `blobs`,
-`tarball`, `statuses`, `check_runs`, `check_run`, `compare`, `open`, or a path):
+`tarball`, `statuses`, `check_runs`, `check_run`, `compare`, `open`, `branch`, or a path):
 `(status, body)` returned once instead of the normal answer (e.g. `(500, {...})`, `(200, "not json")`). Every request
 is journaled as `(method, path)`.
 """
@@ -69,6 +71,7 @@ STATUSES = re.compile(REPO + r"/statuses/([0-9a-f]{40}|[0-9a-f]{64})")
 CHECK_RUNS = re.compile(REPO + r"/check-runs")
 CHECK_RUN = re.compile(REPO + r"/check-runs/(\d+)")
 COMPARE = re.compile(REPO + r"/compare/(.+?)\.\.\.(.+)")
+BRANCH = re.compile(REPO + r"/branches/(.+)")
 BOT = {"login": "agent-ci[bot]", "id": 9000, "type": "Bot"}
 CODELOAD = re.compile(r"/codeload/([^/]+/[^/]+)/legacy\.tar\.gz/([0-9a-f]{40}|[0-9a-f]{64})")
 NOT_ACCESSIBLE = {"message": "Resource not accessible by integration"}
@@ -264,6 +267,7 @@ class CiGitHub:
             ("PATCH", CHECK_RUN, "check_run", "checks", "write"),
             ("GET", COMPARE, "compare", "contents", "read"),
             ("POST", PULLS, "open", "pull_requests", "write"),
+            ("GET", BRANCH, "branch", "contents", "read"),
         ]
         for verb, pattern, key, permission, level in routes:
             match = pattern.fullmatch(path)
@@ -317,6 +321,11 @@ class CiGitHub:
                 return self._open(repo, body)
             if key in ("check_runs", "check_run"):
                 return self._check_run(repo, key, match, json.loads(body))
+            if key == "branch":
+                commits = self.branches.get((repo, match.group(2)))
+                if not commits:
+                    return self._json(404, {"message": "Branch not found"})
+                return self._json(200, {"name": match.group(2), "commit": {"sha": commits[-1]}})
             self.statuses.append((repo, match.group(2), json.loads(body)))
             return self._json(201, {"state": json.loads(body).get("state")})
         return None

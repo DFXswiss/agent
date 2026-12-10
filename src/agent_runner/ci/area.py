@@ -16,6 +16,19 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `vms` | - | `vms`: the CI VMs that are not deleted, with their state |
 | `browser` | `owner`, `tool`, `arguments` | `url`, `title`, `ok`, `error` of one platform browser action (setup) |
 | `app` | `slug` | the app "agent CI" whose statuses the merge gate counts (`app_login`, `<slug>[bot]`) |
+| `build` | `owner`, `key`, `archive`, `build` (repo, branch, sha, size, timeout_seconds, max_bytes) | `check_id` |
+
+- **build** (ADR-865 section 3, spec 16 section 18.8): the image build of a branch head for a build rule of the
+  controller, run like a check (steps 1, 2 and 4 below, the same end states, `result` and `cancel` with its
+  `check_id`, joined by `key`) with one difference: the command is never the repository's but the platform's fixed
+  command (`build.command`), its time limit the rule's `timeout_seconds`. Once the command passed, the area copies the
+  OCI archive (`build.IMAGE_PATH`) out of the VM into a new file of `images` (`area.json`; owner the runner's account,
+  group the controller's, the file 0640; created with `O_EXCL | O_NOFOLLOW` and written and hashed through that open
+  file only, since the controller's group may write the directory) with at most `max_bytes` bytes - a larger one ends
+  the build `error` (`image_too_large`), a copy that fails `error` (`image_missing`), and the partial file is removed -
+  and the final
+  `result` names it: `image` = `{"name", "bytes", "sha256"}` (the file's name in `images`, its size and SHA-256). The
+  build gets no credential and is never handed to another device; the controller reads and deletes the archive.
 
 - **app**: the controller reads its app's slug from GitHub (`GET /app` with the app's JWT) and names it every tick;
   the area keeps `<slug>[bot]` in memory, so after a restart of the runner the merge gate refuses until the next tick
@@ -119,6 +132,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import os
 import re
 import secrets
 import time
@@ -126,12 +141,15 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, BinaryIO, cast
 
 from psycopg.rows import dict_row
 
 from agent_runner import bulkio
 from agent_runner.admission import CI
+from agent_runner.ci.build import COPY_SCRIPT, IMAGE_PATH
+from agent_runner.ci.build import SHA as BUILD_SHA
+from agent_runner.ci.build import command as build_command
 from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MAX, TIMEOUT_MIN
 from agent_runner.ci.github import REF
 from agent_runner.ci.link import LinkRefused
@@ -205,6 +223,15 @@ REPORT_REASONS = frozenset(
     }
 )
 """The closed reasons of a `ci.check` event; any other code is reported as `other`."""
+BUILD_NAME = "build"
+"""The name of a build's spec (`Spec.name`): a build is not a check of `.agent/ci.json`."""
+BUILD_MAX_BYTES = (1024**2, 64 * 1024**3)
+"""The bounds of a build's `max_bytes` (`repos.BUILD_MAX_BYTES_RANGE`)."""
+IMAGE_COPY_TIMEOUT = 1800.0
+"""Seconds for copying an image archive out of its VM."""
+IMAGE_TOO_LARGE, IMAGE_MISSING = "image_too_large", "image_missing"
+IMAGE_FILE = re.compile(r"[0-9a-f]{24}\.tar")
+"""The name of an image archive in `images` (`Area.build`)."""
 REASON = re.compile(r"[a-z_]{1,40}")
 TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
 """The contracts' time (`crypto.encoding.format_time`)."""
@@ -288,6 +315,26 @@ def spec_of(value: object) -> Spec:
     return Spec(name, command, cwd, str(size), timeout)
 
 
+def _create_image(path: Path) -> BinaryIO:
+    """The new, empty file of a build's archive, open for writing and reading (0640; in `images` it gets the group of
+    the controller's account). `images` is writable by the controller's group, so the file is never opened by its name
+    again: `O_EXCL | O_NOFOLLOW` here, then the copy writes and the digest reads through this file (module docstring,
+    **build**)."""
+    handle = os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640), "w+b")
+    os.fchmod(handle.fileno(), 0o640)
+    return handle
+
+
+def _digest_image(handle: BinaryIO) -> tuple[int, str]:
+    """The size and SHA-256 of a build's archive, read in pieces from its open file."""
+    digest, size = hashlib.sha256(), 0
+    handle.seek(0)
+    while piece := handle.read(1024 * 1024):
+        digest.update(piece)
+        size += len(piece)
+    return size, digest.hexdigest()
+
+
 HEAD_KEYS = ("repo", "number", "sha", "base_ref")
 """The head a check runs on as the controller names it (`head_env`)."""
 
@@ -355,13 +402,19 @@ class Check:
     """ADR-631 section 8: this device runs the check another device handed over (`Area.take`)."""
     report: Callable[[str, Mapping[str, Any]], Awaitable[None]] | None = None
     """Reports `running` and `ended` of a taken check to the hub."""
+    image_max: int | None = None
+    """A build (`Area.build`): the bound of its image archive; None: a check."""
+    image_target: Path | None = None
+    """A build: the file of `images` its archive is copied into."""
+    image: dict[str, Any] | None = None
+    """A build that passed: the archive's `name`, `bytes` and `sha256` (`Area.build`)."""
 
     def end(self, state: str, *, reason: str | None = None, exit_code: int | None = None) -> None:
         self.state, self.reason, self.exit_code = state, reason, exit_code
 
     def answer(self) -> dict[str, Any]:
         final = self.state in FINAL
-        return {
+        answer = {
             "state": self.state,
             "exit_code": self.exit_code if final else None,
             "duration_ms": self.duration_ms,
@@ -371,6 +424,9 @@ class Check:
             "reason": self.reason if final else None,
             "workvm_id": self.workvm_id,
         }
+        if self.image_max is not None:  # a build: the answer of a check stays as it is
+            answer["image"] = self.image if final else None
+        return answer
 
 
 @dataclass
@@ -410,6 +466,8 @@ class Area:
     device's records count."""
     emit: Callable[[Owner, str, Mapping[str, Any]], Awaitable[None]] | None = None
     """Writes an event `ci.check` of the owner's session with `ref` = the run (`report`); None: no reports."""
+    images: Path | None = None
+    """Where a build's image archive goes (`area.json`, ADR-865); None: no builds on this device."""
 
     @property
     def db(self) -> Any:
@@ -428,6 +486,7 @@ class Area:
             "vms": self.vms,
             "browser": self.browser,
             "app": self.app,
+            "build": self.build,
         }
         handler = handlers.get(op)
         if handler is None:
@@ -532,20 +591,84 @@ class Area:
             raise LinkRefused("request_invalid")
         if self.spool is None:
             raise LinkRefused("checks_unavailable")
+        spool = self.spool
         # the key is reserved across the awaited `_hand`: a second `check` of it (a controller that asks again before
         # the first answer) waits and then joins the check, so it is never handed or started twice; a refusal
         # (`handover_deferred`) releases the key with nothing kept, and the next `check` tries anew
+        return await self._locked(key, lambda: self._check(key, owner, spec, spool / archive, facts))
+
+    async def _locked(self, key: str, work: Callable[[], Awaitable[Mapping[str, Any]]]) -> Mapping[str, Any]:
+        """`work` while it holds the key (`check`, `build`): a second call of the key waits and then joins."""
         lock, users = self._keys.get(key, (asyncio.Lock(), 0))
         self._keys[key] = (lock, users + 1)
         try:
             async with lock:
-                return await self._check(key, owner, spec, self.spool / archive, facts)
+                return await work()
         finally:
             users = self._keys[key][1] - 1
             if users:
                 self._keys[key] = (lock, users)
             else:
                 del self._keys[key]
+
+    async def build(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """An image build of a branch head (module docstring, **build**, ADR-865)."""
+        owner, spec, archive, key = owner_of(body.get("owner")), body.get("build"), body.get("archive"), body.get("key")
+        if not isinstance(spec, dict):
+            raise LinkRefused("request_invalid")
+        repo, branch, sha, size, timeout, limit = (
+            spec.get(name) for name in ("repo", "branch", "sha", "size", "timeout_seconds", "max_bytes")
+        )
+        if (
+            repo_name(repo) is None
+            or not isinstance(branch, str)
+            or REF.fullmatch(branch) is None
+            or not isinstance(sha, str)
+            or BUILD_SHA.fullmatch(sha) is None
+            or size not in SIZES
+            or not isinstance(timeout, int)
+            or isinstance(timeout, bool)
+            or not TIMEOUT_MIN <= timeout <= TIMEOUT_MAX
+            or not isinstance(limit, int)
+            or isinstance(limit, bool)
+            or not BUILD_MAX_BYTES[0] <= limit <= BUILD_MAX_BYTES[1]
+            or not isinstance(archive, str)
+            or ARCHIVE.fullmatch(archive) is None
+            or not isinstance(key, str)
+            or KEY.fullmatch(key) is None
+        ):
+            raise LinkRefused("request_invalid")
+        if self.spool is None or self.images is None:
+            raise LinkRefused("builds_unavailable")
+        spool, images = self.spool, self.images
+        task = Spec(BUILD_NAME, build_command(sha), ".", str(size), timeout)
+        return await self._locked(
+            key, lambda: self._build(key, owner, task, path=spool / archive, images=images, limit=limit)
+        )
+
+    async def _build(
+        self, key: str, owner: Owner, spec: Spec, *, path: Path, images: Path, limit: int
+    ) -> Mapping[str, Any]:
+        """`build` while it holds the key: a build of the key that runs or ran is joined (a restarted controller)."""
+        self._prune()
+        joined = next((found for found in self.checks.values() if found.key == key), None)
+        if joined is not None:
+            return {"check_id": joined.check_id}
+        if not await bulkio.run(path.is_file):
+            raise LinkRefused("archive_missing")
+        found = Check(
+            "ck-" + secrets.token_hex(6),
+            key,
+            owner,
+            spec,
+            path,
+            image_max=limit,
+            image_target=images / f"{secrets.token_hex(12)}.tar",
+        )
+        self.checks[found.check_id] = found
+        self._start(found)
+        self.log(f"runner.ci build_started check_id={found.check_id} task_id={owner.task_id}")
+        return {"check_id": found.check_id}
 
     async def _check(
         self, key: str, owner: Owner, spec: Spec, path: Path, head: dict[str, Any] | None
@@ -778,6 +901,8 @@ class Area:
         try:  # from here on the VM goes on every path, also a cancel during the report of the start
             await self._report(found, "running")
             await self._execute(vm, found)
+            if found.image_max is not None and found.state == "passed":
+                await self._copy_image(vm, found)
         finally:
             await asyncio.shield(asyncio.ensure_future(self._finish(vm, found)))
 
@@ -902,10 +1027,46 @@ class Area:
             except Exception as error:  # the status keeps the state; the log line keeps the fact
                 self.log(f"runner.ci capture_failed check_id={found.check_id} error={type(error).__name__}")
 
+    async def _copy_image(self, vm: WorkVm, found: Check) -> None:
+        """A build that passed: its archive out of the VM into `image_target`, bounded by `image_max` (module docstring,
+        **build**); a copy that fails ends the build `error` and `_finish` removes the partial file."""
+        assert found.image_target is not None
+        assert found.image_max is not None
+        shell = self.workvms.deps.shell_for(vm)
+        handle: BinaryIO | None = None
+        try:
+            try:
+                handle = await bulkio.run(_create_image, found.image_target)
+                copied = await shell(
+                    ["sudo", "-n", "/bin/sh", "-c", COPY_SCRIPT, "sh", IMAGE_PATH],
+                    stdin=None,
+                    timeout=IMAGE_COPY_TIMEOUT,
+                    limit=found.image_max,
+                    out=handle,  # through the open file, never by its name (`_create_image`)
+                )
+            except (WorkVmError, OSError):
+                copied = None
+            if handle is None or copied is None or copied.truncated or copied.returncode != 0:
+                reason = IMAGE_TOO_LARGE if copied is not None and copied.truncated else IMAGE_MISSING
+                found.end("error", reason=reason)
+                self.log(f"runner.ci image_refused check_id={found.check_id} reason={reason}")
+                return
+            size, digest = await bulkio.run(_digest_image, handle)
+            found.image = {"name": found.image_target.name, "bytes": size, "sha256": digest}
+        finally:
+            if handle is not None:
+                handle.close()
+
     async def _finish(self, vm: WorkVm, found: Check) -> None:
-        """Keep the log, delete the VM (runs on every path, module docstring step 4)."""
+        """Keep the log, delete the VM (runs on every path, module docstring step 4); a build without its archive
+        leaves no file behind."""
         if found.state not in FINAL:
             found.end("error", reason="vm_lost")  # the task was cancelled while the job ran
+        if found.image_target is not None and found.image is None:
+            if found.state == "passed":  # cancelled while its archive was copied
+                found.end("cancelled", reason=found.cancel or "stopped")
+            with contextlib.suppress(OSError):
+                await bulkio.run(found.image_target.unlink, missing_ok=True)
         try:
             if found.job_id is not None:
                 await self._keep(vm, found, found.job_id)

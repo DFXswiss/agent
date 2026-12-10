@@ -5,7 +5,9 @@ rows (spec 16 section 18.1). Real PostgreSQL, fake Lima and job helper (`tests/p
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
+import stat
 import tarfile
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import timedelta
@@ -20,6 +22,8 @@ from psycopg.types.json import Jsonb
 
 from agent_runner.admission import CI
 from agent_runner.ci.area import NOT_READY, TIME, UNPACK_SCRIPT, Area, Owner, bearer, owner_of
+from agent_runner.ci.build import IMAGE_PATH
+from agent_runner.ci.build import command as build_command
 from agent_runner.ci.controller import target_of
 from agent_runner.ci.link import LinkRefused
 from agent_runner.crypto.encoding import b64u_encode, body_json
@@ -1256,3 +1260,200 @@ def test_without_an_event_writer_reports_are_unavailable(world: World) -> None:
             await area.handle("report", report())
 
     _run(world, body)
+
+
+# -- image builds (ADR-865) ----------------------------------------------------------------------------------------
+
+BUILT = b"an OCI archive" * 100
+
+
+def build_request(key: str | None = None, **changes: Any) -> dict[str, Any]:
+    spec: dict[str, Any] = {
+        "repo": REPO,
+        "branch": "develop",
+        "sha": SHA,
+        "size": "large",
+        "timeout_seconds": 1800,
+        "max_bytes": 1024**2,
+    }
+    spec.update(changes)
+    return {
+        "owner": FIXED_OWNER,
+        "key": key or f"{REPO}/build/develop@{SHA}",
+        "archive": ARCHIVE,
+        "build": spec,
+    }
+
+
+@pytest.fixture
+def images(tmp_path: Path) -> Path:
+    path = tmp_path / "images"
+    path.mkdir()
+    return path
+
+
+def test_a_build_runs_the_platforms_command_and_hands_its_archive_to_the_controller(
+    world: World, spool: Path, images: Path
+) -> None:
+    world.scripts[build_command(SHA)] = (b"#1 DONE\n", "exited", 0)
+    world.built = BUILT
+
+    async def body(area: Area, audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        check_id = (await area.handle("build", build_request()))["check_id"]
+        assert (await area.handle("result", {"check_id": check_id}))["image"] is None  # not final yet
+        again = await area.handle("build", build_request())  # a restarted controller joins it
+        assert again == {"check_id": check_id}
+        answer = await _ended(area, check_id)
+        assert await records.delete_reason(area.db, answer["workvm_id"]) == "ci_ended"
+        return answer
+
+    answer = _run(world, body, spool=spool, images=images)
+    assert answer["state"] == "passed"
+    name = answer["image"]["name"]
+    path = images / name
+    assert answer["image"] == {"name": name, "bytes": len(BUILT), "sha256": hashlib.sha256(BUILT).hexdigest()}
+    assert path.read_bytes() == BUILT
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+    started = world.started[-1]
+    assert (started["command"], started["cwd"], started["timeout"]) == (build_command(SHA), "/workspace", "1800")
+    assert started["env"] == {}  # no credential, no head: the command is the platform's
+    assert [call for _vm, call in world.shell_calls if call.startswith("copy")] == [f"copy {IMAGE_PATH}"]
+    assert any(line.startswith("runner.ci build_started") for line in world.logs)
+
+
+@pytest.mark.parametrize(
+    ("built", "reason"),
+    [
+        (b"x" * (1024**2 + 1), "image_too_large"),
+        (None, "image_missing"),
+        (ShellResult(255, b"", False), "image_missing"),
+    ],
+)
+def test_an_archive_that_is_too_large_or_missing_ends_the_build_error(
+    world: World, spool: Path, images: Path, built: Any, reason: str
+) -> None:
+    world.scripts[build_command(SHA)] = (b"", "exited", 0)
+    world.built = built
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        return await _ended(area, (await area.handle("build", build_request()))["check_id"])
+
+    answer = _run(world, body, spool=spool, images=images)
+    assert (answer["state"], answer["reason"], answer["image"]) == ("error", reason, None)
+    assert list(images.iterdir()) == []  # the partial file is gone
+    assert any("image_refused" in line and reason in line for line in world.logs)
+
+
+def test_a_build_whose_images_directory_is_gone_or_whose_command_fails(
+    world: World, spool: Path, tmp_path: Path
+) -> None:
+    world.scripts[build_command(SHA)] = (b"", "exited", 0)
+    world.scripts[build_command("b" * 40)] = (b"error: no Dockerfile\n", "exited", 1)
+    world.built = BUILT
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        first = await _ended(area, (await area.handle("build", build_request()))["check_id"])
+        failed = await area.handle("build", build_request(key=f"{REPO}/build/develop@{'b' * 40}", sha="b" * 40))
+        return [first, await _ended(area, failed["check_id"])]
+
+    first, failed = _run(world, body, spool=spool, images=tmp_path / "missing")
+    assert (first["state"], first["reason"]) == ("error", "image_missing")
+    assert (failed["state"], failed["exit_code"], failed["image"]) == ("failed", 1, None)
+    assert sum(call.startswith("copy") for _vm, call in world.shell_calls) == 0  # nothing to copy of a failed build
+
+
+def test_a_link_swapped_into_the_images_during_the_copy_is_never_written_through(
+    world: World, spool: Path, images: Path, tmp_path: Path
+) -> None:
+    """`images` is writable by the controller's group: a link put in place of the archive while it is copied does not
+    make the runner write or read another file - the copy and the digest go through the file it created."""
+    world.scripts[build_command(SHA)] = (b"", "exited", 0)
+    world.built = BUILT
+    victim = tmp_path / "victim"
+    victim.write_bytes(b"not the runner's to write")
+
+    async def swap() -> None:
+        (made,) = list(images.iterdir())
+        made.unlink()
+        made.symlink_to(victim)
+
+    world.on_copy = swap
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        return await _ended(area, (await area.handle("build", build_request()))["check_id"])
+
+    answer = _run(world, body, spool=spool, images=images)
+    assert victim.read_bytes() == b"not the runner's to write"
+    assert answer["image"]["sha256"] == hashlib.sha256(BUILT).hexdigest()  # what was copied, not what the name shows
+    assert answer["image"]["bytes"] == len(BUILT)
+
+
+def test_a_build_cancelled_while_its_archive_is_copied_leaves_no_file(world: World, spool: Path, images: Path) -> None:
+    world.scripts[build_command(SHA)] = (b"", "exited", 0)
+    world.built = BUILT
+    copying = asyncio.Event()
+
+    async def hang() -> None:
+        copying.set()
+        await asyncio.Event().wait()
+
+    world.on_copy = hang
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        check_id = (await area.handle("build", build_request()))["check_id"]
+        await copying.wait()
+        found = area.checks[check_id]
+        assert found.task is not None
+        found.task.cancel()
+        return await _ended(area, check_id)
+
+    answer = _run(world, body, spool=spool, images=images)
+    assert (answer["state"], answer["reason"], answer["image"]) == ("cancelled", "stopped", None)
+    assert list(images.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {**build_request(), "build": "x"},
+        build_request(repo="no-slash"),
+        build_request(branch="a b"),
+        build_request(branch=5),
+        build_request(sha="a" * 64),
+        build_request(sha=None),
+        build_request(size="huge"),
+        build_request(timeout_seconds=True),
+        build_request(timeout_seconds="60"),
+        build_request(timeout_seconds=59),
+        build_request(max_bytes=True),
+        build_request(max_bytes="1"),
+        build_request(max_bytes=1024),
+        {**build_request(), "archive": "../x.tar.gz"},
+        {**build_request(), "archive": None},
+        {**build_request(), "key": "a b"},
+        {**build_request(), "key": None},
+        {**build_request(), "owner": None},
+    ],
+)
+def test_a_build_request_that_does_not_fit_is_refused(world: World, spool: Path, images: Path, bad: Any) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        with pytest.raises(LinkRefused, match="request_invalid"):
+            await area.handle("build", bad)
+        assert area.checks == {}
+
+    _run(world, body, spool=spool, images=images)
+
+
+def test_builds_need_the_spool_the_images_and_the_archive(world: World, spool: Path, images: Path) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        with pytest.raises(LinkRefused, match="builds_unavailable"):
+            await area.handle("build", build_request())
+        area.images, area.spool = images, None
+        with pytest.raises(LinkRefused, match="builds_unavailable"):
+            await area.handle("build", build_request())
+        area.spool = spool
+        with pytest.raises(LinkRefused, match="archive_missing"):
+            await area.handle("build", {**build_request(), "archive": "missing.tar.gz"})
+        assert area.checks == {}
+
+    _run(world, body, spool=spool)

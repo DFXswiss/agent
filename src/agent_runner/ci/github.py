@@ -42,7 +42,9 @@ written anywhere and never leave the controller.
   `ahead_by`, the commits of the head branch the base branch lacks; None when GitHub answers `404` (a branch of the
   pair does not exist);
 - `open_release`: `POST /repos/{repo}/pulls` with `title`, `head`, `base` and `body` -> the number of the new pull
-  request (Pull requests: write; GitHub refuses a second open pull request of the same head and base with `422`).
+  request (Pull requests: write; GitHub refuses a second open pull request of the same head and base with `422`);
+- `branch_head` (ADR-865, the build rules): `GET /repos/{repo}/branches/{branch}` -> the SHA of the branch's head
+  commit (`commit.sha`, Contents: read); None when GitHub answers `404` (the branch does not exist).
 
 Permissions (manifest of `setup.py`): Pull requests write, Contents read, Commit statuses write, Checks write. Every
 failure is
@@ -543,6 +545,25 @@ class AppGitHub:
 
         opened: int = await self._call(repository, post)
         return opened
+
+    async def branch_head(self, repository: Repository, branch: str) -> str | None:
+        """The SHA of the head commit of `branch`, None when the branch does not exist (module docstring)."""
+
+        async def read(client: GitHubClient) -> str | None:
+            try:
+                answer = await client.request("GET", f"/repos/{repository.repo}/branches/{branch}")
+            except GitHubError as error:
+                if error.kind == "not_found":
+                    return None
+                raise
+            commit = answer.data.get("commit") if isinstance(answer.data, dict) else None
+            sha = commit.get("sha") if isinstance(commit, dict) else None
+            if not isinstance(sha, str) or SHA.fullmatch(sha) is None:
+                raise GitHubError("invalid_response", status=answer.status)
+            return sha
+
+        found: str | None = await self._call(repository, read)
+        return found
 
     async def released(self, repository: Repository, ref: str, directory: str) -> migration_numbers.Released:
         found: migration_numbers.Released = await self._call(

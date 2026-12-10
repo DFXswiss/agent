@@ -45,7 +45,7 @@ not repeated here).
 | Class | Examples (by kind) | Runs in | Reason |
 |---|---|---|---|
 | Linux, portable | lint, unit and integration tests, PR hygiene checks, guards, Dockerfile lint | Linux CI VM (§7) | Needs nothing of the host |
-| Linux, build | container image builds and publishing | Linux CI VM, trust class T (§5) | Needs Docker/Buildx and short-lived registry credentials only |
+| Linux, build | container image builds and publishing | Linux CI VM, trust class T (§5) | Needs Docker/Buildx and short-lived registry credentials only. As built (ADR-865, §18.8): the VM gets no credential and only writes an OCI archive; the CI controller checks it and pushes it with the registry token it keeps; the VM is of kind `ci` in the shared pool, no layer cache |
 | macOS | iOS/macOS app builds, iOS simulator, golden (pixel) tests, script tests that need real macOS tools | macOS CI VM (§8), at most 2 per device | Needs Xcode or macOS/BSD tools |
 | Privileged | infrastructure plans and applies, tunnel token handling | Linux CI VM, class P, last (§12) | Not host-bound in principle: state and provider credentials need a place and a credential concept first (§12 stage 7; current state: [OPS]) |
 | Host-bound | deploy jobs in which a device sets itself up, drift checks of a device, reconcile/ensure jobs against one device, key generation and connector installation on a device | **No VM, no runner** – signed pull deployment: the target device fetches and verifies its update itself (D-1 (c), decided 2026-11-27; deviation open until built, [KONZEPT part D](../KONZEPT.md#d-offen)) | See 1.3 |
@@ -231,7 +231,7 @@ shared pool of [E-35](../KONZEPT.md#e-35) and [E-36](../KONZEPT.md#e-36) (§6.6)
 |---|---|---|---|---|---|---|
 | **U** untrusted | every job that executes code not yet on a protected branch, public or private: fork PRs, same-repository PR tests, pushes to unprotected branches | own group, only the repositories that need it | none – a requirement on the repository, not something runner group, scale set or VM pool can enforce; without the preconditions of §9.6, U jobs from the same repository are **not** secret-free | strictest (decision D-8) | read-only (image pre-warm, read-only proxy); never writes a shared cache | own; recommended only on a pool device that has passed gate U (§9.3; open, D-7, D-20); never a slot account of another class or workload kind; whether U may run at the same time as T/P on one device: D-24 |
 | **B** bot-trusted | the A38 guard, PR base hygiene checks | own group, base-branch workflows only | only the token the guard needs | runner minimum set, PyPI and setup-python downloads (or both pre-warmed in the image) | none | own |
-| **T** trusted build | image builds on protected branches; tests on pushes to and scheduled runs of a protected branch | own group, protected triggers only | builds: short-lived registry credentials, environment protection where the plan offers it; tests: none | registries, package mirrors | writable layer cache per class and repository | own |
+| **T** trusted build | image builds on protected branches; tests on pushes to and scheduled runs of a protected branch | own group, protected triggers only | builds: short-lived registry credentials, environment protection where the plan offers it; tests: none. As built for the images of DEV and STG (ADR-865, §18.8): none in the VM - the controller pushes the archive with the token it keeps | registries, package mirrors | writable layer cache per class and repository; as built (ADR-865): no cache, every build starts empty | own; as built (ADR-865): a fresh VM of kind `ci` in the shared pool (§6.6), no own group, scale set or pool |
 | **P** privileged | infrastructure plans and applies from protected branches, tunnel tokens | own group, protected workflow refs only; migrated last (§12 stage 7) | provider credentials after a credential concept (§12 stage 7) | runner minimum set plus provider APIs only | none | own |
 | **H** host | deploy, drift, reconcile on a device | required: own group, only the one repository and its protected workflow refs, no PR trigger | only what the device's own jobs need | only what the device's own jobs need | – | **no VM** (§1.3) |
 
@@ -1743,7 +1743,7 @@ statuses keep their contexts - `agent/ci` (the aggregate) and/or `agent/<name>` 
 | R1 | Decisions recorded (§13), this plan | – |
 | R2 | PR #285 re-cut as in 18.1 and 18.3: controller polls pull requests, reads `.agent/ci.json`, runs each check in a fresh CI VM with the head archive under the bearing session, reports commit statuses; manifest permissions of 18.4; merge gate per repository, off; doubles and tests | app uninstalled |
 | R3 | One test repository: checks of agent pull requests of any pool device (§18.6), side by side with its existing workflows, the controller installed on one pool device (§18.7); then its merge gate on | configuration entry removed, gate off |
-| R4 | Release pull request opened by the controller through the app under the repository's fixed task, per release rule (§18.2, built 2026-12-06); build and signing of the release in a run VM (open) | release rule removed from the configuration (nothing is opened any more) |
+| R4 | Release pull request opened by the controller through the app under the repository's fixed task, per release rule (§18.2, built 2026-12-06); the container images of DEV and STG built from every new head of a build rule's branch in a fresh CI VM and published under the commit SHA and the channel tag (§18.8, ADR-865, built 2026-12-09); build and signing of the production release in a run VM (open, R5) | release rule or build rule removed from the configuration (nothing is opened or built any more) |
 | R5 | Signed pull deployment on the target servers (D-1 (c)); `main` as the only deploy source | old deploy path kept until R5 holds |
 | R6 | Own pull request, only after R3 to R5 hold: remove `.github/workflows/` (legacy files, R-P.2: an exception with its own review) and switch Actions off per repository | Actions on again |
 
@@ -1871,19 +1871,23 @@ for Review 1; without a rule it is still not checked.
   `agent-ci uninstall` first, then `agent-ci install`.
 - **Directories** below `--base` (default `/var/agent-ci`): the base and `log/` (controller, 0750), `spool/`
   (controller, 0750; the archives 0640, group-readable by the runner), `run/` (the socket directory: runner, group of
-  the controller, 0750; not `/var/run`, which macOS empties at boot) and the textfile directory (`--textfile-dir`,
-  default `<base>/metrics`, 0755).
+  the controller, 0750; not `/var/run`, which macOS empties at boot), `images/` (the image archives of builds, §18.8:
+  runner, group of the controller, 0770), `registry/` (the registry tokens, §18.8: controller, 0700) and the textfile
+  directory (`--textfile-dir`, default `<base>/metrics`, 0755).
 - **Configuration** (`--config`, controller, 0600): repositories (`--repository
-  repo=,org=,wg=,task=,session=[,size=][,statuses=checks|both|aggregate][,release=<head>><base>]...`, the fixed task
-  of each, D-12; `statuses=` the commit statuses of its heads, §18.1 step 6; `release=` repeatable, the release rules
-  of §18.2, e.g. `release=develop>main`, `repository_invalid` for a branch name or pair that does not fit),
-  `task_url`, `poll_seconds`, `socket`, `spool`, `app.key_file` (`<base>/app.pem`). An existing `client_id`, `app_id`,
+  repo=,org=,wg=,task=,session=[,size=][,statuses=checks|both|aggregate][,release=<head>><base>]...
+  [,build=<branch>><image>:<tag>]...`, the fixed task of each, D-12; `statuses=` the commit statuses of its heads,
+  §18.1 step 6; `release=` repeatable, the release rules of §18.2, e.g. `release=develop>main`, `repository_invalid` for
+  a branch name or pair that does not fit; `build=` repeatable, the build rules of §18.8, e.g.
+  `build=develop>example-org/example-api:beta`, `build_branch_production` for a rule on `main` or `master`),
+  `task_url`, `poll_seconds`, `socket`, `spool`, `images`, `app.key_file` (`<base>/app.pem`) and, once a repository has
+  build rules, the registry entry of Docker Hub (§18.8; an existing one stays). An existing `client_id`, `app_id`,
   `slug`, `key_file` and every repository's `installation_id` stay; `--repository` describes the whole entry of its
   repository, so a later install with `--repository` and without `release=` drops the rule, one without `statuses=`
   puts the repository back on the default `both` (§18.1 step 6), and one without `--repository` keeps the
   repositories and their rules.
-- **The runner's switch** `<runner home>/ci/area.json` (runner, 0640): `socket`, `gid`, `spool`; every other key, above
-  all `merge_gate`, stays and is never written by install. The runner reads it at its next start.
+- **The runner's switch** `<runner home>/ci/area.json` (runner, 0640): `socket`, `gid`, `spool`, `images`; every other
+  key, above all `merge_gate`, stays and is never written by install. The runner reads it at its next start.
 - **Program** (decided 2026-12-06, after the first installs on pool devices): install no longer assumes that the
   controller's account can run the program the operator started install with. The runner account's home is 0750 and
   its checkout, `.venv` and the uv-managed interpreter below it are 0700, and an older editable install of the runner
@@ -1960,10 +1964,11 @@ for Review 1; without a rule it is still not checked.
   program directory as `program_dir_changed`, each before anything changes (uninstall first, then install, to change
   one). `agent-ci uninstall` removes exactly that (the service, the plist, the configuration, the program
   environments, the membership, account and group it created, the record and its directories when empty) and puts
-  back the three keys of `area.json` it changed; it takes only paths where install puts them (the configuration given,
+  back the four keys of `area.json` it changed; it takes only paths where install puts them (the configuration given,
   below the base, the record directory, a recorded textfile directory, the runner's `ci/` directory, environments
-  below the recorded program directory; `record_invalid` otherwise). `--purge` also removes the app key and the setup
-  state.
+  below the recorded program directory; `record_invalid` otherwise). `--purge` also removes the app key, the setup
+  state and the registry tokens the configuration names in `<base>/registry/` (§18.8); without it `registry/` with a
+  token in it is kept and named.
 - Root writes into directories less privileged accounts own (the runner's home, the controller's base): every file
   operation walks its path with directory descriptors and refuses a symbolic link that is not root's own in a
   directory of root (`MacHost`), and sets modes and owners on the opened descriptor; a link planted as
@@ -1973,3 +1978,58 @@ Tests: `tests/platform/runner/ci/test_install.py` against a double of the system
 interpreter and `pip`, commands as the controller's account, files as root); `test_links.py` (the hub's link, real PostgreSQL store), `test_controller.py` and `test_github.py` (Review 1
 from GitHub with the guard's real check against `agent_doubles.ci.github`), the hub's route and rules in
 `tests/platform/hub/contexts/` and `tests/platform/hub/outbox/test_workvm_metrics.py`.
+
+### 18.8 Container images of branch heads (ADR-865, built 2026-12-09)
+[ADR-865](../adr/865-container-images-of-branch-heads.md) decides it; this section is the flow as built. GitHub Actions
+stays off (D-2 (e)); the DEV and STG hosts of a product repository follow a channel tag of its image by a pull agent of
+their own, outside this repository.
+
+1. **Build rules** (`repos.py`, operator configuration only): `builds: [{"branch", "image", "tag"}]` of a repository
+   entry (`--repository ...,build=develop>example-org/example-api:beta`, repeatable), with `build_size` (default
+   `large`), `build_max_bytes` (default 8 GiB) and `build_timeout_seconds` (default 3600). A rule on `main` or `master`
+   is refused (`build_branch_production`); each branch and each image tag once per repository; an image belongs to
+   one repository; a tag of 40 hexadecimal digits is refused (those are the commit tags). Every rule's image is at
+   Docker Hub (`registry-1.docker.io`), whose entry in `registries` names the token file and the token service's host
+   (`auth.docker.io`). No file of the repository decides any of this.
+2. **Trigger** (`controller.py` step 7): on every poll the head of each rule's branch (`GET
+   /repos/{repo}/branches/{branch}`, Contents: read); a missing branch is logged once (`ci.build_branch_missing
+   rule=<index>`). A head not judged in this start of the controller is queued; one build per rule at a time; a newer
+   head replaces a waiting one that has not started (`superseded`), never a running one. A head that ended in any way
+   is not built again in this start; the next head or a restart is.
+3. **Restart without state**: before it builds, the controller asks the registry (`HEAD` of the manifests of
+   `<sha>` and `<tag>`): both name the same digest - nothing to do (`unchanged`); only the commit tag - the channel tag
+   is moved (`retagged`); else it builds. A registry that does not answer leaves the head waiting until the next poll.
+4. **Build** (runner, op `build` of the CI area, `build.py`): a fresh CI VM of kind `ci` and the rule's size (it ranks
+   with the release pull requests' checks, first), the head's archive unpacked into `/workspace`, the platform's fixed
+   command - `docker-buildx` installed when missing, a `docker-container` builder of the BuildKit image pinned in
+   `images/versions.json` (`buildkit_image`), `docker buildx build --platform linux/arm64 --file Dockerfile
+   --build-arg GIT_COMMIT=<sha> --provenance=false --output type=oci,dest=/var/agent-image/image.tar .` -, no
+   credential. The archive is copied out into `<base>/images/` (at most `build_max_bytes`, else `image_too_large`;
+   within 30 minutes, `area.IMAGE_COPY_TIMEOUT`, else `image_missing`), its name, size and SHA-256 reported; log, VM
+   deletion and end states as for a check.
+5. **Check and push** (`publish.py`, in the controller, in a thread): the archive read as a stream (only `oci-layout`,
+   `index.json`, `blobs/sha256/<hex>` and their two directories; one manifest, an index of one followed once;
+   `linux/arm64`; every blob with its digest and size; manifest, index and configuration at most 4 MiB; `archive_*`
+   otherwise, the build ends `failed`); then the OCI distribution v2 push: the `Bearer` challenge answered at the
+   realm only when it is on the configured token host, with the scope `repository:<image>:pull,push`; missing blobs
+   uploaded; the manifest under `<sha>`, confirmed by its digest, only then under `<tag>`. A push that fails ends
+   `error` (`publish_<call>`) and leaves the channel tag where it was. The archive is deleted whatever the outcome;
+   archives older than 6 h are swept with the spool.
+6. **Report**: the commit status `agent/image` (informational) - `pending` "building", `success` "published
+   <image>:<sha12> and :<tag>", `failure`, `error` - with the link of the fixed task; audit rows `ci.job` (`accepted`,
+   `ended`; event `push`, basis `repository_task`, an opaque target of repository, branch and head) and the VM's log
+   under the repository's fixed task. Log lines and metrics name the rule's index and closed codes, never the image,
+   the tag or the token. Metrics: `agent_ci_builds_total{outcome}`, `agent_ci_build_seconds_sum`,
+   `agent_ci_builds_waiting`, `agent_ci_publish_errors_total{call}`.
+7. **The registry token** (the recorded exception of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6, "Registry token of the CI controller",
+   until P4): `agent-ci --config <file> registry set
+   --host registry-1.docker.io --username <name>` as root reads the token from standard input, checks it once at the
+   token service for every image of the build rules at that registry, and writes `<base>/registry/<host>.json`
+   (controller, 0600, directory 0700). Only the controller reads it, only to answer a challenge; no VM, no runner, no
+   pull request and no hub row sees it. The runbook [ci-controller.md](../runbooks/ci-controller.md) names how to
+   create the token at Docker Hub and the strip check of the file.
+
+Tests: `tests/platform/runner/ci/test_builds.py` (the controller's flow), `test_publish.py` (archive checks and the push
+against `agent_doubles.ci.registry`, with every answer of a registry and a token service), `test_build.py` (the
+command and the rules), the build op in `test_area.py`, `test_install_builds.py` (`build=`, the directories,
+`registry set`) and the branch head in `test_github.py`.

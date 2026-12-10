@@ -320,7 +320,9 @@ lose model access.
    files with every file in it, the operator's GitHub token file, the OpenRouter key file, the management key file,
    on a Mac controller the MDM connector with the credential it reads, and on a pool device with the CI controller the
    App key file `<base>/app.pem` of `agent-ci` together with its `app.key_file` entry in the controller's
-   configuration ([ci-controller.md](ci-controller.md)) (`rm -f <file>`, `rm -rf <directory>`), and check that `ls -d <each path of step 1>` answers "No such file or
+   configuration and every registry token `<base>/registry/<host>.json` of its build rules together with the
+   `registries` entry that names it ([ci-controller.md](ci-controller.md), "Build rule"; re-issue the token at the
+   registry afterwards, ADR-865 §5) (`rm -f <file>`, `rm -rf <directory>`), and check that `ls -d <each path of step 1>` answers "No such file or
    directory" for every one.
 4. Remove the login tools: as the runner account `<venv>/bin/python -m pip uninstall -y playwright` and
    `rm -rf <runner home>/ms-playwright`; as the administrator `sudo npm uninstall -g @anthropic-ai/claude-code` (from

@@ -178,6 +178,66 @@ owner raises it once:
 No restart is needed: the controller takes a new installation token at the latest after an hour, and the next token
 carries the new permission.
 
+### Build rule (the container images of DEV and STG, ADR-865)
+
+A build rule makes the controller build the image of every new head of a branch in a fresh CI VM and publish it at
+Docker Hub under the full commit SHA and a channel tag that the DEV or STG host follows (spec 16 §18.8). Production
+is never built this way: a rule on `main` or `master` is refused (`build_branch_production`).
+
+**Legacy path until ADR-538 P4**, like the App key: the registry token lies on the pool device, in the controller's
+own account, under the recorded exception of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6, "Registry token of the CI controller" (rule
+E-62). Do not put it on a further device.
+
+1. **Create the token at Docker Hub** (a person with the right to do so; the platform never creates or sees it):
+   - with an organization plan: Docker Hub → the organization → **Settings → Access tokens → Generate access token**;
+     description e.g. `agent CI <pool device>`, expiration as your policy requires, **Repository access**: only the
+     image repositories the build rules name (for example `example-org/example-api`), permission **Read & Write**,
+     nothing else; the username of `registry set` is the organization's name;
+   - without organization access tokens: a dedicated Docker Hub account that is a member only of a team with **Read &
+     Write** on exactly those repositories; with that account **Account settings → Personal access tokens → Generate
+     new token**, access permissions **Read & Write**; the username is that account's.
+   Copy the token once; it is shown only at its creation.
+2. **Name the rules** in the repository's `--repository` option (repeat `build=`, one per branch) and install:
+
+   ```sh
+   sudo <program> --config /var/agent-ci/config.json install \
+     --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,size=standard,release=develop>staging,release=staging>main,build=develop><namespace>/<image>:beta,build=staging><namespace>/<image>:stg'
+   ```
+
+   Install adds `images/` (the runner's, group of the controller, 0770) and `registry/` (the controller's, 0700) below
+   `/var/agent-ci`, `images` to the runner's `area.json` (restart the runner: `sudo launchctl kickstart -k
+   system/swiss.dfx.agent-runner`) and the entry `registries.registry-1.docker.io` (`credential_file`
+   `/var/agent-ci/registry/registry-1.docker.io.json`, `token_host` `auth.docker.io`) to the configuration. Optional
+   keys of the repository's entry in the configuration, set by hand: `build_size` (default `large`),
+   `build_max_bytes` (default 8 GiB) and `build_timeout_seconds` (default 3600).
+3. **Write the token** for the controller, from standard input (never as an argument, so it is in no shell history or
+   process list):
+
+   ```sh
+   sudo <program> --config /var/agent-ci/config.json registry set --host registry-1.docker.io --username <name>
+   ```
+
+   Paste the token and press Enter, then Ctrl-D. The command checks it once at Docker Hub's token service for every
+   image of the build rules (pull and push) and only then writes `/var/agent-ci/registry/registry-1.docker.io.json`
+   (owner `agentci`, 0600). It prints `agent-ci registry set: done (<n> image(s) checked, <file>)`; a refusal names its
+   code: `token_refused token unauthorized` (wrong username or token), `token_refused token denied` (the token lacks
+   pull and push on an image), `registry_unknown`, `registry_unused` (no build rule names an image there),
+   `credential_file_invalid` (the configuration names a file outside `/var/agent-ci/registry/`), `token_missing`.
+   Run it again to replace the token (for example after it expired).
+4. **Restart the controller** (`install --start`, step 6). Each poll reads the head of every rule's branch; a new head
+   shows `ci.build_queued rule=<index>`, then `ci.build_started rule=<index> check_id=<id> task_id=<fixed task>` and
+   `ci.build_ended rule=<index> outcome=published`. The head commit gets the status `agent/image` ("building", then
+   "published <image>:<sha12> and :<tag>"). After a restart the controller asks the registry first and builds nothing
+   that is already published (`outcome=unchanged` or `retagged`). A missing branch logs `ci.build_branch_missing
+   rule=<index>` once; `ci.publish_failed rule=<index> call=<call> reason=<reason>` names a failed call at the
+   registry. Metrics: `agent_ci_builds_total{outcome}`, `agent_ci_builds_waiting`, `agent_ci_publish_errors_total`.
+
+**Strip check** (ADR-865 §5; `doctor`'s `hardware_only` cannot see the file): with the strip of the device
+([runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device) step 3) delete
+`/var/agent-ci/registry/*.json` and the `registries` entry, check that `sudo ls -A /var/agent-ci/registry` prints
+nothing, and re-issue the token at Docker Hub (delete the old one there). `agent-ci uninstall --purge` removes the
+token files the configuration names; a plain `uninstall` keeps them and names `/var/agent-ci/registry` as kept.
+
 ## 3. Create the app (controller account)
 
 ```sh
@@ -349,8 +409,8 @@ sudo launchctl kickstart -k system/swiss.dfx.agent-runner
 Run uninstall with the installer's interpreter, not with `<program>`: it removes the program environments.
 It removes exactly what install recorded in `/var/db/agent-ci/install.json` (also after an install that failed
 half-way: run `install` again or `uninstall` directly), the program environments and `/usr/local/agent-ci` included,
-and names every directory it kept because it still holds files (the app key
-stays unless `--purge` is given). The GitHub App itself is uninstalled or deleted by an owner in the organisation's
+and names every directory it kept because it still holds files (the app key and the registry tokens of the build
+rules stay unless `--purge` is given). The GitHub App itself is uninstalled or deleted by an owner in the organisation's
 settings.
 
 ## 9. One status per head instead of one per check
