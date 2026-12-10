@@ -12,10 +12,11 @@
 # with `defects` 0, that the pull request is open and comes from this repository, and that a draft carries the label
 # `ci` (compared without case). Then it dispatches every light workflow on the head branch with the pull request and
 # the head (`gh workflow run <file> --ref <branch> -f pr=<n> -f head=<sha>`); a light job runs only when that head is
-# still the branch's tip (`inputs.head == github.sha`), so a push in between starts nothing. A branch created before
-# ADR-902 carries the old light workflows, whose workflow_dispatch declares no inputs: GitHub refuses the dispatch with
-# HTTP 422 "Unexpected inputs", and the gate dispatches once more without inputs and logs a notice; any other error
-# fails the gate.
+# still the branch's tip (`inputs.head == github.sha`), so a push in between starts nothing. Before each dispatch it
+# reads the light workflow's file at the head SHA: a branch created before ADR-902 carries the old light workflows,
+# whose workflow_dispatch declares no inputs; such a copy is dispatched without inputs with a notice, a file without
+# workflow_dispatch (or a missing one) is skipped with a notice, and an HTTP 422 "Unexpected inputs" still gets one
+# dispatch without inputs; any other error fails the gate.
 # The order on a draft is binding: set the label `ci` first, THEN post the Review 1 comment. A draft without `ci` gets
 # nothing, and setting `ci` later starts nothing (there is no `labeled` trigger and no sweep, which would take runners);
 # then a person starts this gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`; it looks for a Review 1
@@ -142,22 +143,95 @@ jobs:
               return [json.loads(line) for line in gh("api", "--paginate", path, "--jq", jq).splitlines() if line]
 
 
-          def dispatch(repo, workflow, branch, number, head):
-              """`gh workflow run` with the inputs `pr` and `head`. A branch created before ADR-902 carries the old light
-              workflow, whose workflow_dispatch declares no inputs: GitHub answers HTTP 422 "Unexpected inputs", and the
-              gate dispatches once more without inputs (that old copy has no head check of its own). Any other error
-              fails the gate."""
-              base = ["workflow", "run", workflow, "--repo", repo, "--ref", branch]
+          def on_block(text):
+              """The lines of a workflow's top-level `on:` key as (indent, text) without comments; an inline value
+              (`on: workflow_dispatch`, `on: [push, workflow_dispatch]`) is one line of indent -1."""
+              found, inside = [], False
+              for line in text.splitlines():
+                  bare = "" if line.lstrip().startswith("#") else line.split(" #", 1)[0].rstrip()
+                  if not bare.strip():
+                      continue
+                  if not line[0].isspace():
+                      if inside:
+                          break
+                      key, _, rest = bare.partition(":")
+                      if key.strip().strip("'\"") in ("on", "true"):
+                          inside = True
+                          if rest.strip():
+                              found.append((-1, rest.strip()))
+                      continue
+                  if inside:
+                      found.append((len(line) - len(line.lstrip()), bare.strip()))
+              return found
+
+
+          def children(block, index):
+              """The lines nested under the line at `index` of `block`."""
+              level, nested = block[index][0], []
+              for indent, line in block[index + 1 :]:
+                  if indent <= level:
+                      break
+                  nested.append((indent, line))
+              return nested
+
+
+          def dispatch_inputs(text):
+              """The input names a workflow's `workflow_dispatch` declares, or None when it has no workflow_dispatch."""
+              block = on_block(text)
+              if not block:
+                  return None
+              if block[0][0] == -1:  # inline: a name or a flow list of names
+                  return set() if "workflow_dispatch" in re.findall(r"[A-Za-z_]+", block[0][1]) else None
+              top = min(indent for indent, _line in block)
+              for index, (indent, line) in enumerate(block):
+                  if indent == top and re.fullmatch(r"(-\s*)?workflow_dispatch\s*(:\s*(\{\s*\}|null|~)?)?", line):
+                      nested = children(block, index)
+                      for inner, (_indent, key) in enumerate(nested):
+                          if key == "inputs:":
+                              names = children(nested, inner)
+                              if not names:
+                                  return set()
+                              level = min(depth for depth, _name in names)
+                              return {name.partition(":")[0].strip().strip("'\"") for depth, name in names if depth == level}
+                      return set()
+              return None
+
+
+          def declared(repo, workflow, head):
+              """The inputs the workflow file at the head declares (None: the file is missing or has no
+              workflow_dispatch). A read error other than 404 fails the gate."""
+              path = f"repos/{repo}/contents/.github/workflows/{workflow}?ref={head}"
               try:
-                  gh(*base, "-f", f"pr={number}", "-f", f"head={head}")
+                  text = gh("api", path, "-H", "Accept: application/vnd.github.raw")
+              except subprocess.CalledProcessError as error:
+                  if "404" not in f"{error.stdout or ''}{error.stderr or ''}":
+                      raise
+                  return None
+              return dispatch_inputs(text)
+
+
+          def notice(text):
+              print(f"::notice title=ci after review 1::{text}")
+
+
+          def dispatch(repo, workflow, branch, number, head, inputs):
+              """`gh workflow run` with the inputs `pr` and `head` the head's copy of the workflow declares (a branch
+              created before ADR-902 carries the old light workflow, which declares none and has no head check of its
+              own). Should GitHub still answer HTTP 422 "Unexpected inputs", the gate dispatches once more without
+              inputs. Any other error fails the gate."""
+              base = ["workflow", "run", workflow, "--repo", repo, "--ref", branch]
+              fields = [f"{name}={value}" for name, value in (("pr", number), ("head", head)) if name in inputs]
+              if not fields:
+                  notice(f"{workflow} at {head} declares no inputs (a branch from before ADR-902); dispatched without")
+                  gh(*base)
+                  return
+              try:
+                  gh(*base, *[arg for field in fields for arg in ("-f", field)])
               except subprocess.CalledProcessError as error:
                   text = f"{error.stdout or ''}{error.stderr or ''}"
                   if "422" not in text or "Unexpected inputs" not in text:
                       raise
-                  print(
-                      f"::notice title=ci after review 1::{workflow} on {branch} declares no inputs (a branch from before"
-                      " ADR-902); dispatched without pr and head"
-                  )
+                  notice(f"{workflow} on {branch} refused the inputs (a branch from before ADR-902); dispatched without")
                   gh(*base)
 
 
@@ -189,7 +263,11 @@ jobs:
                   if prefixes is not None and not any(name.startswith(prefixes) for name in files):
                       print(f"ci after review 1: {workflow} skipped: the change touches none of its paths")
                       continue
-                  dispatch(repo, workflow, branch, number, head)
+                  inputs = declared(repo, workflow, head)
+                  if inputs is None:
+                      notice(f"{workflow} at {head} has no workflow_dispatch (or no file); skipped")
+                      continue
+                  dispatch(repo, workflow, branch, number, head, inputs)
                   print(f"ci after review 1: {workflow} dispatched for pull request {number} at {head}")
 
 

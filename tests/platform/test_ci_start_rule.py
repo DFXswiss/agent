@@ -377,7 +377,12 @@ def _gate_breaches(data: dict[Any, Any]) -> list[str]:
     if any("uses" in step for step in steps) or "services" in job or "container" in job or "uses" in job:
         found.append(f"{name}: the gate checks out or uses something")
     script = "\n".join(str(step.get("run") or "") for step in steps)
-    if '"-f", f"head={head}"' not in script or "if head not in [review1_head(" not in script:
+    pins = (
+        '(("pr", number), ("head", head))',
+        "if head not in [review1_head(",
+        "inputs = declared(repo, workflow, head)",
+    )
+    if not all(pin in script for pin in pins):
         found.append(f"{name}: the dispatch head check changed")
     for light in sorted(LIGHT_FILES):
         if f'"{light}"' not in script:
@@ -819,7 +824,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     (
         "G1-dispatch-without-head",
         GATE_FILE,
-        lambda d: _gate_script(d, '"-f", f"head={head}"', '"-f", "head="'),
+        lambda d: _gate_script(d, '("head", head))', '("head", ""))'),
         "dispatch head check",
     ),
     (
@@ -1239,6 +1244,18 @@ elif "/pulls/7/files" in path:
     assert paginate
     for name in state["files"]:
         print(json.dumps(name))
+elif "/contents/.github/workflows/" in path:
+    assert args[args.index("-H") + 1] == "Accept: application/vnd.github.raw", args
+    name, _, ref = path.rsplit("/", 1)[1].partition("?ref=")
+    assert ref == state["pull"]["head"]["sha"], ref
+    text = state["workflow_files"].get(name)
+    if text is None:
+        sys.stderr.write("gh: Not Found (HTTP 404)\n")
+        sys.exit(1)
+    if text == "HTTP 500":
+        sys.stderr.write("gh: Server Error (HTTP 500)\n")
+        sys.exit(1)
+    sys.stdout.write(text)
 else:
     sys.exit(f"unexpected {args}")
 """
@@ -1290,6 +1307,7 @@ def run_gate(
     files: list[str] | None = None,
     comment_id: str = "0",
     refuse: dict[str, Any] | None = None,
+    workflow_files: dict[str, str | None] | None = None,
     ok: bool = True,
     output: list[str] | None = None,
 ) -> list[list[str]]:
@@ -1310,6 +1328,8 @@ def run_gate(
         "comments": comments,
         "files": files or ["src/agent_runner/ci/controller.py"],
         "refuse": refuse,
+        "workflow_files": {name: (WORKFLOWS / name).read_text(encoding="utf-8") for name in LIGHT_FILES}
+        | (workflow_files or {}),
     }
     (tmp_path / "state.json").write_text(json.dumps(state), encoding="utf-8")
     log = tmp_path / "log"
@@ -1336,6 +1356,120 @@ def _dispatched(calls: list[list[str]]) -> list[str]:
 
 OLD_BRANCH = 'HTTP 422: Unexpected inputs provided: ["head", "pr"] (https://api.github.com/repos/x/y/dispatches)'
 """GitHub's answer to a dispatch with inputs that the branch's copy of the workflow does not declare."""
+
+
+OLD_PR_CHECK = """# the light workflow of a branch from before ADR-902 (#895)
+name: platform-pr-check
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  push:
+    branches: [develop, staging, main]
+  workflow_dispatch:
+
+jobs:
+  check:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      - run: "true"
+"""
+NO_DISPATCH = """name: platform-static
+"on":
+  push:
+    branches: [develop]
+  # workflow_dispatch: (commented out)
+jobs:
+  static:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+"""
+
+
+@pytest.mark.parametrize(
+    ("text", "inputs"),
+    [
+        (OLD_PR_CHECK, set()),
+        (NO_DISPATCH, None),
+        ("on: [push, workflow_dispatch]\njobs: {}\n", set()),
+        ("on: workflow_dispatch\n", set()),
+        ("on: push\njobs:\n  x:\n    if: github.event_name == 'workflow_dispatch'\n", None),
+        ("on:\n  - push\n  - workflow_dispatch\n", set()),
+        ("on:\n  workflow_dispatch: {}\n", set()),
+        ("on:\n  workflow_dispatch:\n    inputs:\n      head:\n        type: string\n", {"head"}),
+        (
+            "true:\n  workflow_dispatch:\n    inputs:\n      'pr':\n        required: false\n"
+            "      head: {required: true}\n",
+            {"pr", "head"},
+        ),
+        ("name: x\njobs: {}\n", None),
+        ("on:\n  push:\n  workflow_dispatch:  # by hand\n", set()),
+        ("on:\n  push:\nenv:\n  workflow_dispatch:\n", None),
+    ],
+    ids=[
+        "old-branch",
+        "no-dispatch",
+        "flow-list",
+        "inline",
+        "condition-only",
+        "block-list",
+        "empty-map",
+        "head-only",
+        "both-quoted",
+        "no-on",
+        "trailing-comment",
+        "dispatch-under-another-key",
+    ],
+)
+def test_the_gate_reads_which_inputs_a_workflow_file_declares(text: str, inputs: set[str] | None) -> None:
+    assert _gate_module()["dispatch_inputs"](text) == inputs
+
+
+@pytest.mark.parametrize("name", sorted(LIGHT_FILES))
+def test_the_committed_light_workflows_declare_pr_and_head(name: str) -> None:
+    text = (WORKFLOWS / name).read_text(encoding="utf-8")
+    assert _gate_module()["dispatch_inputs"](text) == {"pr", "head"}
+
+
+def test_an_old_branch_is_dispatched_without_inputs_after_reading_its_file(tmp_path: Path) -> None:
+    """The head's copy declares no inputs: the gate dispatches it without `pr` and `head` with a notice, and never tries
+    the inputs there (a refusal of inputs would fail this run)."""
+    output: list[str] = []
+    old = {name: OLD_PR_CHECK.replace("platform-pr-check", name.removesuffix(".yml")) for name in LIGHT_FILES}
+    calls = run_gate(
+        tmp_path,
+        comments=[review_comment()],
+        workflow_files=dict(old),
+        refuse={"message": "HTTP 500: inputs were sent"},
+        output=output,
+    )
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
+    assert all(call[3:] == ["--repo", "DFXswiss/agent", "--ref", "feature"] for call in calls)
+    for name in LIGHT_FILES:
+        assert f"::notice title=ci after review 1::{name} at {HEAD} declares no inputs" in output[0]
+
+
+def test_only_the_declared_inputs_are_sent(tmp_path: Path) -> None:
+    head_only = "on:\n  workflow_dispatch:\n    inputs:\n      head:\n        required: true\n"
+    calls = run_gate(tmp_path, comments=[review_comment()], workflow_files={"platform-pr-check.yml": head_only})
+    by_name = {call[2]: call[3:] for call in calls}
+    assert by_name["platform-pr-check.yml"][-2:] == ["-f", f"head={HEAD}"]
+    assert "-f" not in by_name["platform-pr-check.yml"][:-2]
+    assert by_name["platform-static.yml"][-4:] == ["-f", "pr=7", "-f", f"head={HEAD}"]
+
+
+@pytest.mark.parametrize("text", [NO_DISPATCH, None], ids=["no-workflow-dispatch", "missing-file"])
+def test_a_workflow_without_dispatch_is_skipped_with_a_notice(tmp_path: Path, text: str | None) -> None:
+    output: list[str] = []
+    calls = run_gate(tmp_path, comments=[review_comment()], workflow_files={"platform-static.yml": text}, output=output)
+    assert _dispatched(calls) == ["platform-pr-check.yml"]
+    assert "platform-static.yml at " in output[0]
+    assert "has no workflow_dispatch (or no file); skipped" in output[0]
+
+
+def test_a_failed_read_of_a_workflow_file_fails_the_gate(tmp_path: Path) -> None:
+    run_gate(tmp_path, comments=[review_comment()], workflow_files={"platform-pr-check.yml": "HTTP 500"}, ok=False)
 
 
 def test_a_branch_from_before_the_rule_is_dispatched_again_without_inputs(tmp_path: Path) -> None:
@@ -1505,9 +1639,11 @@ ORDER_RULE = (
 """D1: the binding order on a draft. No `labeled` trigger (it would take a runner when the label comes before Review 1)
 and no schedule sweep (it would run all day) start the light checks when the label comes later."""
 FALLBACK_RULE = (
-    "A branch created before this rule carries the old light workflows, whose `workflow_dispatch` declares no "
-    'inputs: GitHub refuses the gate\'s dispatch with HTTP 422 "Unexpected inputs", and the gate dispatches once '
-    "more without inputs and logs a notice; any other error fails the gate."
+    "Before each dispatch the gate reads the light workflow's file at the head SHA: it dispatches with the inputs "
+    "`pr` and `head` only where that file declares them, else without inputs and with a notice (a branch created "
+    "before this rule carries the old light workflows), and it skips a file without `workflow_dispatch`, or a "
+    'missing one, with a notice instead of failing; should GitHub still answer HTTP 422 "Unexpected inputs", it '
+    "dispatches once more without inputs; any other error fails the gate."
 )
 """D2: the gate's dispatch on a branch whose light workflows predate their inputs."""
 ORDER_DOCS = (
