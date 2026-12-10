@@ -479,7 +479,8 @@ inventory of pull request #907). This section takes over the parts that need no 
 
 - **Command menu** (`setMyCommands`, `texts.COMMANDS`): `/status` and `/help`, for every language and in German, set by
   the device that serves the owner after the hub took its status (§4), once per record version and start of the
-  owner's bridge; a failure is logged by its kind and not repeated for that version, a `429` sets the bot's pause, a
+  owner's bridge; a failure is logged by its kind and not repeated for that version, except the bot's pause: while it
+  holds, and after a `429` (which sets it), the menu is not taken as set and the first pass after the pause sets it; a
   `401` is `token_revoked`. `/start` is not listed: it carries the link code (§3).
 - **`/help` and `/status`** of a linked account, alone (`/help@<bot>` only for the record's username, as `/start`): a
   fixed text in English and German, never a prompt; `/status` names the state of the orchestrator's session as the
