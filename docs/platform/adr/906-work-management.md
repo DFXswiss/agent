@@ -102,7 +102,7 @@ in every section:
 
    **Three narrowings make this rule hold without special cases** – each gives up a generality the order does not
    ask for, and each removes exceptions that earlier drafts of this design had to record:
-   - **A hierarchy lives in one workgroup** (section 2 item 3): a parent and its children are tasks of the same
+   - **A hierarchy lives in one workgroup** (section 2 item 3; open decision D-906-8): a parent and its children are tasks of the same
      workgroup. Reading is a right on a workgroup (`wg:read`), so whoever reads a task reads its parent, its epic
      and all its children. Nothing of the hierarchy can therefore tell of a task the reader cannot read: the
      `parent_id` in the row, the epic of a swimlane, the progress over the children, a type change the children
@@ -114,7 +114,8 @@ in every section:
      is bounded by the number of tasks (section 1 items 12 and 13); the default status of a category is fixed when
      the workflow is created (section 1 item 2), so no edit of configuration moves a task without a row that says
      so.
-   - **A rule names no task** (section 8 items 3 and 4): its conditions, its actions and the record of its runs
+   - **A rule names no task** (section 8 items 3 and 4; open decision D-906-9, which also covers the missing
+     condition over blocking tasks, section 1 item 7): its conditions, its actions and the record of its runs
      hold statuses, types, sprints, people and codes, never the ID of a task other than the task of the run. So a
      rule, which every member reads, carries no trace of a task.
 
@@ -1714,6 +1715,8 @@ of the board, the backlog and the timeline (decision note of WM-06).
 | D-906-5 | A board column shows its first ten cards on the landing page (C3). Is that the reading of E-70 the owner wants for a board? | Yes; the alternative is an explicit exception of the owner for work surfaces, which this design does not assume. |
 | D-906-6 | Rule [E-74](../KONZEPT.md#e-74) was entered from the task order of 2026-12-10, which was written in English and given through the owner's agent. Does the owner confirm the entry as a rule of the owner? | Confirm. If the owner declines, the entry and its requirement row are removed and this ADR cites E-41 alone. |
 | D-906-7 | A rule acts with the rights of the admin who last saved it and changes nothing in a workgroup that admin may not write (§8 item 6). Should a rule of the organization instead act in every workgroup, as the platform? | No: keep the author's rights; an organization that wants a rule everywhere has it saved by an admin who writes everywhere. |
+| D-906-8 | A tree – a parent, its children and their epic – lives in one workgroup (Context, rule 3; §2 item 3): a parent must be a task of the child's workgroup, and a task that has a parent or children is not moved to another workgroup before it is taken out of its tree. The cost: an epic and all its stories and sub-tasks are planned in one workgroup; work of one epic that is done in several workgroups needs an epic per workgroup (a topic, a board, a sprint and the timeline still span workgroups, and an epic may hold stories of other topics), and moving a whole tree means taking it apart and putting it together again. The alternative: trees across workgroups, with a view of every tree per reader (progress, sums and swimlanes over the children each reader reads) and recorded exceptions – the opaque ID of a parent or epic a reader cannot read, a refusal that tells of an unreadable open child or sub-task, a type change judged over unreadable children. Is one workgroup per tree accepted? | One workgroup per tree. It is what lets every reader of a task read its parent, epic and children, so that no figure differs per reader and nothing of a hierarchy reveals a task; the alternative was drafted and needed four recorded exceptions and a per-reader object for every tree. |
+| D-906-9 | A rule names no task, and no transition condition looks at the tasks that block a task (§8 items 3 and 4; §1 item 7): a rule's condition may not use `parent`, `epic`, `key`, `childrenOf()` or `linkedTasks()` (only `parent IS [NOT] EMPTY`), its action `set_field` cannot set a parent, a run records no task but its own, and the catalog of conditions has no `blockers_completed`. The cost: no rule "for the children of epic X" (a label or a sprint serves instead), no rule that moves a task under a parent, and a workflow cannot hold a task until its blockers are done (the timeline marks a late dependency). The alternative: allow them, with the parts of a rule that name a task answered only to members who read that task, and with a recorded exception for the refusal that tells of an open blocker in a workgroup the caller cannot read. Is this accepted? | As designed: every member reads the rules, so a rule must carry no trace of a task, and a link may lead into a workgroup the caller cannot read. Both can be added later without a change of stored data. |
 
 ## Consequences
 
