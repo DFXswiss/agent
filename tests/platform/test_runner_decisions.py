@@ -1,4 +1,4 @@
-"""E-71: a device decides nothing the hub can decide (KONZEPT E-71, ADR-820).
+"""E-72: a device decides nothing the hub can decide (KONZEPT E-72, ADR-820).
 
 The inventory `docs/platform/runner-logic-inventory.md` lists every place where the code that runs on a device decides
 something instead of carrying out an instruction of the hub, with a verdict (stays, moves, removed). This suite keeps
@@ -24,7 +24,7 @@ that picture true for every later pull request:
 
 A new decision on the device therefore fails here until it is either built in the hub instead or recorded as an item
 with the verdict "stays" and the physical necessity that keeps it on the device - which the review checks
-(`REVIEW.md`, "A device decides nothing (E-71)").
+(`REVIEW.md`, "A device decides nothing (E-72)").
 """
 
 from __future__ import annotations
@@ -488,7 +488,7 @@ def test_every_decision_shaped_name_is_listed() -> None:
     listed, _ = merged(_documents())
     new = unlisted(scan(SRC, PACKAGES, LEGACY_MODULES), listed)
     assert new == {}, (
-        "new decision on the device (KONZEPT E-71, ADR-820): build it in the hub and send the result, or record it in "
+        "new decision on the device (KONZEPT E-72, ADR-820): build it in the hub and send the result, or record it in "
         "docs/platform/runner-logic-inventory.md with the verdict `stays` and list it in tests/platform/"
         "runner_decisions/stays.json"
     )

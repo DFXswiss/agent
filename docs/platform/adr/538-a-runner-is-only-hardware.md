@@ -6,7 +6,7 @@ ADR-098 (`subscription_login`, §3, §4 and §7), ADR-038 (the initial prompt, t
 receives the organization keys); section 10 lists each part. Amended 2026-12-09 (pull request #869, order of the task
 owner): the registry token of the CI controller's image builds is a recorded exception until package P4 (section 6,
 "Registry token of the CI controller").
-Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-71): §1 - a runner device also decides nothing a central party can decide; §4a - the checks on content that move into the session's guest apply the rule and the limits the hub sends and have none of their own; §6 - what a runner keeps after the strip is limited to the physical necessities of ADR-820 §3 (the timing of the branch keeper's round moves to the hub as well).
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-72): §1 - a runner device also decides nothing a central party can decide; §4a - the checks on content that move into the session's guest apply the rule and the limits the hub sends and have none of their own; §6 - what a runner keeps after the strip is limited to the physical necessities of ADR-820 §3 (the timing of the branch keeper's round moves to the hub as well).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
