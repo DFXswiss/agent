@@ -287,7 +287,7 @@ def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp
     assert _statuses(github, "agent/lint")[-1] == ("failure", "failed in 2m05s: 1 passed, 2 failed")
     assert not archive.exists()  # every check ended
     assert _statuses(github, "agent/ci") == [  # the aggregate of the transition default `both`
-        ("pending", "0 of 2 running, 2 queued"),  # light checks wait for no Review 1 comment (ADR-889)
+        ("pending", HELD),  # no check starts before the head's Review 1 comment, light ones included (ADR-902)
         ("pending", "2 of 2 running"),
         ("failure", "1 of 2 not passed: lint (failed)"),
     ]
@@ -804,8 +804,8 @@ def test_a_check_kept_for_a_remote_owner_holds_the_checks_of_later_heads(tmp_pat
 
 
 def test_within_a_rank_the_head_accepted_first_takes_the_room_first(tmp_path: Path) -> None:
-    """ADR-889: light checks wait for no Review 1 comment, so within a rank the head the controller accepted first goes
-    first (before: the head whose Review 1 comment came first)."""
+    """ADR-889: within a rank the head the controller accepted first goes first (before: the head whose Review 1
+    comment came first); since ADR-902 every check waits for its head's Review 1 comment before it competes for room."""
     pulls = [Pull(3, "3" * 40, "develop"), Pull(4, "4" * 40, "develop")]
     control, link, github, clock = _scarce(tmp_path, 0, pulls)
     github.open = [pulls[1]]
@@ -1950,8 +1950,8 @@ def test_a_runner_that_is_away_is_asked_again_and_a_refused_report_is_not_repeat
 
 def test_a_running_check_is_reported_again_once_its_vm_is_ready(tmp_path: Path) -> None:
     control, link, _github, _clock, _logs = _controller(tmp_path)
-    _tick(control)  # started: running as far as the controller knows
-    assert [state for _check, state, *_ in _reports(link)] == ["queued", "queued", "running", "running"]
+    _tick(control)  # held for Review 1 at the poll (ADR-902), then started: running as far as the controller knows
+    assert [state for _check, state, *_ in _reports(link)] == ["held", "held", "running", "running"]
     _tick(control, poll=False)  # the runner answers `running`: the VM is ready, the page gets the start
     assert [state for _check, state, *_ in _reports(link)][4:] == ["running", "running"]
     _tick(control, poll=False)

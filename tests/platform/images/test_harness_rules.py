@@ -323,21 +323,35 @@ MANDATORY = [
     "Review 2 may run in parallel to the full suite or after it.",
     "The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`)",
     "The A38 guard refuses a local CI report whose run started before that comment.",
-    # ADR-889 (superseding ADR-823, amending ADR-863): the CI start rule - nothing on an unlabelled draft, the label ci
-    # or a non-draft starts only light checks, heavy suites only by hand, a newer commit cancels the older CI; that a
-    # heavy suite did not run is no defect
-    "The CI start rule (DFXswiss/agent ADR-889, for its GitHub workflows and the platform checks of agent.dfx.swiss)",
-    "draft without the label `ci` starts no CI job;",
-    "heavy suites never start automatically",
+    # ADR-902 (superseding the start parts of ADR-889): no CI before Review 1 - nothing that takes a runner and no
+    # platform check before the head's Review 1 comment, the label ci does not lift it, a new commit voids it; then only
+    # light checks (a draft with ci), heavy suites only by hand, a newer commit cancels the older CI; only the release
+    # pull requests keep their light checks; that a heavy suite did not run is no defect
+    "No CI before Review 1 (DFXswiss/agent ADR-902, for its GitHub workflows and the platform checks of"
+    " agent.dfx.swiss)",
+    "on a pull request no run that takes a runner starts before a Review 1 comment names its current head",
+    "the label `ci` does not lift that, and a new commit voids it until a Review 1 comment names the new head.",
+    "On a draft, set the label `ci` first, then post the Review 1 comment.",
+    "a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment"
+    " again.",
+    "The CI controller polls, so for the checks of `.agent/ci.json` either order works.",
+    "Heavy suites never start automatically",
     "the platform command `/agent-ci run <head sha> [<check> ...]`",
-    "a newer commit cancels the CI of the older one.",
+    "A newer commit cancels the CI of the older one.",
+    "Only the bot-opened release pull requests",
     "A pull request becomes ready on its light checks alone;",
-    "that a heavy suite did not run is no failure and no defect of the change.",
+    "that a heavy suite did not run is no failure and no defect of the change",
     "Never set a label to start a heavy suite, and never start one yourself",
-    "its light checks wait for no Review 1 comment.",
+    "Its own CI checks of a pull request head, light and heavy, are released by that comment",
+    "Before the Review 1 comment of a head, DFXswiss/agent starts no check of it at all (ADR-902);",
     "In DFXswiss/agent nothing is held, and no re-run or label starts a heavy suite there;",
 ]
 FORBIDDEN = [
+    # ADR-902, decision D1: the label `ci` comes before the Review 1 comment, never after it
+    "Set the label `ci` on your draft after its",
+    # ADR-902: the light checks wait for Review 1 as well; the label `ci` no longer starts them by itself
+    "its light checks wait for no Review 1 comment",
+    "draft without the label `ci` starts no CI job; the label `ci` (draft or not)",
     # ADR-863: neither the Review 1 comment nor ready for review starts the heavy checks of DFXswiss/agent any more
     "then sets `CI`",
     "or is ready for review",

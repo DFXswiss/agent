@@ -13,7 +13,9 @@ the state before), and `platform-static` is no longer held; extended by
 switched off), the release workflow also starts on a commit status, and the release sweep cancels the runs of closed
 pull requests; amended by [ADR-863](863-heavy-suites-only-by-manual-start.md) (2026-12-09): nothing is held or
 released any more - the heavy suites run only on an explicit manual start, never on a pull request event, a label or
-the Review 1 comment
+the Review 1 comment; superseded where they conflict by [ADR-902](902-no-ci-before-review-1.md) (2026-12-10): nothing
+that takes a runner starts on a pull request before its head's Review 1 comment - no held run fails on a runner while
+it waits; the gate `ci after review 1` dispatches the light checks without a runner of its own until a valid comment
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
