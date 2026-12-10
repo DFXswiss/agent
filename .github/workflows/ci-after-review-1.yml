@@ -15,9 +15,11 @@
 # the pull request and the comment through the API, parses the comment's review block as the guard's
 # `a38_review.parse_review_block` does (each marker once and in order, exactly one JSON fence, strict JSON) and checks
 # that it names the current head with `defects` 0, that the pull request is open, comes from this repository and
-# targets develop (any other base: a notice and nothing), and that a draft carries the label `ci` (compared without
-# case). Then it dispatches every light workflow on the head
-# branch with the pull request and the head (`gh workflow run <file> --ref <branch> -f pr=<n> -f head=<sha>`); a light
+# targets develop (any other base: a notice and nothing), that its head is no long-lived branch (`develop`, `staging`,
+# `main`, compared without case: a back-merge pull request gets a notice and nothing, since its dispatch would run on
+# that branch's ref, join its push group and outlive the pull request's close), and that a draft carries the label `ci`
+# (compared without case). Then it dispatches every light workflow on the head branch with the pull request and the
+# head (`gh workflow run <file> --ref <branch> -f pr=<n> -f head=<sha>`); a light
 # job whose head is no longer the branch's tip fails in its first step, without checkout (fail closed; seconds of a
 # runner, only in that race). The failed run of that race is no cancelled run: it completes as `failure`, so the guard's
 # `workflow_run` branch starts one guard job for it (a standard runner, at most 4 minutes, the guard's timeout for a
@@ -92,6 +94,8 @@ jobs:
           FENCE = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
           SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
           REMEDY = "take develop once, then Review 1 for the new head"
+          # Heads the gate never dispatches, compared without case as GitHub compares concurrency group names.
+          LONG_LIVED = {"develop", "staging", "main"}
           # Every light workflow, with the path prefixes its pull_request trigger had (None: every change).
           LIGHT = {
               "platform-pr-check.yml": None,
@@ -285,6 +289,11 @@ jobs:
                   # dispatched run of a pull request into another base would outlive its close (ADR-902)
                   notice(f"pull request {number} targets {base}, not develop; nothing dispatched")
                   stop(number, f"the base is {base}, not develop")
+              if branch.lower() in LONG_LIVED:
+                  # a back-merge from a long-lived branch: its dispatch would run on that branch's ref, join its push
+                  # group (group names compare without case) and outlive the close of the pull request (ADR-902)
+                  notice(f"pull request {number} comes from the long-lived branch {branch}; nothing dispatched")
+                  stop(number, f"the head is the long-lived branch {branch}")
               if pull.get("draft") and not any(label["name"].lower() == "ci" for label in pull.get("labels") or []):
                   stop(number, "a draft without the label ci")
               if comment_id:

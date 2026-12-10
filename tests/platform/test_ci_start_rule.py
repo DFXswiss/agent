@@ -58,7 +58,7 @@ CONTROL_PINS = {
 runner or job fails until the owner's rule covers it and the pin is updated here."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "3dc1c460aab1c2e74df3446f6b20fa6b1e90a13a4bbdc7f5859475b4f8460998",
+    f"{WF}ci-after-review-1.yml": "80db8f40d1bfba5cd626dbf3a9a21ab85d4c9c0cc80c776c847854e2966af8f8",
     f"{WF}ci-cancel-platform-pr-check.yml": "b703759721ee17f03e49b6708926f7e459c77b2a0582a0c54c236bede39915ea",
     f"{WF}ci-cancel-platform-runner.yml": "203c6d65136d3a98c9bf05221c204e768358e43eb0964e7b83130b192df3803b",
     f"{WF}ci-cancel-platform-static.yml": "8d19cb7ca4cfd0b3553b610e421046afa283e29b78a3374890aa816df8049e53",
@@ -78,7 +78,7 @@ pin here is updated, so every change shows as a visible pin update in the pull r
 `platform-static` and `platform-pr-check` are not pinned whole; their structural checks stay."""
 RUNNERS = frozenset({"ubuntu-latest"})
 """The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
-GATE_SCRIPT_SHA256 = "873fbb702baa233af27430e8ff310e9e0bb8003eccb59dfdfe142f3915476f10"
+GATE_SCRIPT_SHA256 = "df657b49b682bbb9130579edd86b4da62c4777b0b72d6d0d4a79df611c36ae8f"
 """SHA-256 of the exact text of the gate step's script (`run`, ADR-902): the whole script is pinned, so no part of it
 - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - can change
 without the owner's review and a new pin here. Its behaviour is tested by running it with a fake `gh`."""
@@ -1097,6 +1097,9 @@ GATE_BYPASSES = (
     ("override-draft", '    if pull.get("draft")', '    pull["draft"] = False\n    if pull.get("draft")'),
     ("base-check-dropped", '    if base != "develop":', "    if False:"),
     ("base-check-widened", '    if base != "develop":', '    if base not in ("develop", "main"):'),
+    ("long-lived-head-check-dropped", "    if branch.lower() in LONG_LIVED:", "    if False:"),
+    ("long-lived-head-with-case", "    if branch.lower() in LONG_LIVED:", "    if branch in LONG_LIVED:"),
+    ("long-lived-head-list-shrunk", 'LONG_LIVED = {"develop", "staging", "main"}', 'LONG_LIVED = {"main"}'),
     (
         "override-state",
         '    if pull.get("state") != "open":',
@@ -2691,6 +2694,40 @@ def test_the_gate_dispatches_nothing_for_a_pull_request_into_another_base(tmp_pa
 
 def test_the_gate_dispatches_a_pull_request_into_develop(tmp_path: Path) -> None:
     assert _dispatched(run_gate(tmp_path, comments=[review_comment()])) == sorted(LIGHT_FILES)
+
+
+@pytest.mark.parametrize("head", ["develop", "staging", "main", "Develop", "STAGING", "Main"])
+def test_the_gate_dispatches_nothing_for_a_long_lived_head(tmp_path: Path, head: str) -> None:
+    """A back-merge pull request (head develop, staging or main, without case) gets a notice and nothing: its dispatch
+    would run on the long-lived branch's ref, join that branch's push group and outlive the pull request's close."""
+    output: list[str] = []
+    pull = _pull(head={"sha": HEAD, "ref": head, "repo": {"full_name": "DFXswiss/agent"}})
+    assert run_gate(tmp_path, comments=[review_comment()], pull=pull, output=output) == []
+    notice = f"::notice title=ci after review 1::pull request 7 comes from the long-lived branch {head}"
+    assert notice in output[0]
+
+
+@pytest.mark.parametrize("head", ["develop-fix", "feature/main", "mainline"])
+def test_the_gate_dispatches_a_head_that_only_contains_a_long_lived_name(tmp_path: Path, head: str) -> None:
+    pull = _pull(head={"sha": HEAD, "ref": head, "repo": {"full_name": "DFXswiss/agent"}})
+    calls = run_gate(tmp_path, comments=[review_comment()], pull=pull)
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
+    assert all(call[call.index("--ref") + 1] == head for call in calls)
+
+
+HEAD_RULE = (
+    "The gate dispatches nothing for a pull request whose head is a long-lived branch (`develop`, `staging` or "
+    "`main`, compared without case); such a back-merge pull request gets a notice and nothing, since its dispatch "
+    "would run on that branch's ref, join the group of its push runs and outlive the pull request's close."
+)
+"""Backend review: a back-merge pull request into develop must not be dispatched on the long-lived branch's ref."""
+
+
+@pytest.mark.parametrize(
+    "relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md", "docs/a38.md"]
+)
+def test_the_docs_state_the_gate_s_long_lived_head_check(relative: str) -> None:
+    assert normal(HEAD_RULE) in _doc(relative)
 
 
 CASE_RULE = (
