@@ -525,7 +525,8 @@ def attached(account: Account, references: list[str]) -> list[attachments.Blob]:
     if len(references) > MAX_ATTACHMENTS:
         raise PlatformError("invalid_argument", reason="too_many_files")
     blobs: list[attachments.Blob] = []
-    prompts: dict[str, tuple[tuple[str, str], list[dict[str, Any]]]] = {}
+    places: dict[str, tuple[str, str]] = {}
+    found: dict[tuple[str, str], dict[str, Any] | None] = {}
     default: str | None = None
     for reference in references:
         match = ATTACH_RE.fullmatch(reference)
@@ -535,30 +536,48 @@ def attached(account: Account, references: list[str]) -> list[attachments.Blob]:
         if task is None:
             default = _orchestrator_task(account) if default is None else default
             task = default
-        if task not in prompts:
-            row = _task_row(account, task)
-            wg = str(row["wg_id"])
-            org = find_org(account, wg)
-            items = scope_events(account, wg, {"kinds": "prompt", "task": task})
-            prompts[task] = ((org, wg), _opened(account, (org, wg, task), items, account.keys(org))[0])
-        place, events = prompts[task]
-        ref = _attachment_ref(events, match["event"], int(match["number"]))
+        if task not in places:
+            wg = str(_task_row(account, task)["wg_id"])
+            places[task] = (find_org(account, wg), wg)
+        org, wg = places[task]
+        if (task, match["event"]) not in found:
+            found[(task, match["event"])] = _prompt_event(account, (org, wg, task), match["event"])
+        ref = _attachment_ref(found[(task, match["event"])], int(match["number"]))
         if ref is None:
             raise PlatformError("invalid_argument", reason="attach_not_found", file=reference)
-        data = attachments.opened(account, place, ref)
+        data = attachments.opened(account, (org, wg), ref)
         blobs.append(attachments.Blob(str(ref["name"]), str(ref["type"]), data, reference))
     return blobs
 
 
-def _attachment_ref(events: list[dict[str, Any]], event_id: str, number: int) -> dict[str, Any] | None:
-    """The `number`-th (from 1) attachment reference of the verified prompt `event_id` among `events`, else None."""
-    for event in events:
-        body = event.get("body")
-        if event.get("id") != event_id or not isinstance(body, dict):
-            continue
-        refs = body.get("attachments")
-        if isinstance(refs, list) and number <= len(refs) and isinstance(refs[number - 1], dict):
-            return cast(dict[str, Any], refs[number - 1])
+ATTACH_PAGE = 50
+"""The prompts `attached` reads per page, newest first, while it looks for the one a reference names."""
+
+
+def _prompt_event(account: Account, place: tuple[str, str, str], event_id: str) -> dict[str, Any] | None:
+    """The verified prompt `event_id` of the task `place` = (org, wg, task), read from the newest page by page and no
+    further than to it (a hosted orchestrator's task has a long chat, and the file it passes on is recent; HOT-29);
+    None when no prompt of the task is that event."""
+    org, wg, task = place
+    ring = account.keys(org)
+    before: int | None = None
+    while True:
+        tail = newest_events(account, wg, {"kinds": "prompt", "task": task}, ATTACH_PAGE, before)
+        for event in _opened(account, place, tail.items, ring)[0]:
+            if event.get("id") == event_id:
+                return event
+        if tail.next_before is None:
+            return None
+        before = tail.next_before
+
+
+def _attachment_ref(event: dict[str, Any] | None, number: int) -> dict[str, Any] | None:
+    """The `number`-th (from 1) attachment reference of the verified prompt `event`, else None (no such prompt, a
+    locked one or fewer attachments)."""
+    body = event.get("body") if event is not None else None
+    refs = body.get("attachments") if isinstance(body, dict) else None
+    if isinstance(refs, list) and number <= len(refs) and isinstance(refs[number - 1], dict):
+        return cast(dict[str, Any], refs[number - 1])
     return None
 
 

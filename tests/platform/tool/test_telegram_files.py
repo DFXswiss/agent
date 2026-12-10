@@ -159,6 +159,29 @@ def test_task_prompt_passes_a_file_on_from_a_named_task(
     assert saved(tool, target["task_id"], ref, tmp_path) == REPORT
 
 
+def test_attach_reads_the_prompts_from_the_newest_only_as_far_as_the_named_one(
+    orch: Tool, hub: HubFake, store: Store, placed: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hosted orchestrator's task has a long chat: the prompt a reference names is looked for from the newest, page by
+    page, and no further than to it (here one prompt per page)."""
+    for stdin in (given(placed["task"], REPORT), given(placed["task"], PICTURE, SECOND_ID)):
+        assert orch.run("telegram-prompt", "--session", stdin=stdin)[0] == 0
+    monkeypatch.setattr(tasks, "ATTACH_PAGE", 1)
+
+    def prompt_pages() -> int:
+        return len([r for r in hub.requests if r.path.endswith("/events") and r.query.get("kinds") == "prompt"])
+
+    pages = prompt_pages()
+    code, created = orch.run("task", "create", "--wg", placed["wg"], "--text", "x", "--attach", f"{SECOND_ID}/1")
+    assert code == 0, created
+    newest = prompt_pages() - pages
+    code, created = orch.run("task", "create", "--wg", placed["wg"], "--text", "x", "--attach", f"{PROMPT_ID}/1")
+    assert code == 0, created
+    older = prompt_pages() - pages - newest
+    assert newest >= 1
+    assert older > newest  # the older prompt needs more pages
+
+
 def test_attach_refusals_send_nothing(
     orch: Tool, tool: Tool, hub: HubFake, store: Store, placed: dict[str, str]
 ) -> None:
