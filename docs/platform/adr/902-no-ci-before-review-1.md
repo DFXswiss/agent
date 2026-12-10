@@ -102,12 +102,17 @@ and the pull request through the API, check out no code of it and build or test 
    main, so a suite a person started by hand there ends with the next commit of that branch; a light workflow's
    canceller leaves these three branches alone, because their push runs are the light checks themselves. On a release
    pull request no canceller fires for a newer commit, so every workflow that runs for it has no `paths` or
-   `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`: each newer commit starts a newer run
-   in the same group, which cancels the older run at once, also when the newer commit drops every change such a filter
-   would match. Closing a
+   `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`: each newer commit that leaves the
+   pull request without a merge conflict starts a newer run in the same group, which cancels the older run at once,
+   also when the newer commit drops every change such a filter would match. Closing a
    pull request that GitHub reports as conflicting cancels nothing: GitHub starts no `pull_request` run for a pull
    request with a merge conflict, the close included, so no canceller runs and the runs of its last head go on until
-   they end or a person cancels them (`gh run cancel <run id>`).
+   they end or a person cancels them (`gh run cancel <run id>`). For the same reason a newer commit of `develop` or
+   `staging` that leaves a release pull request with a merge conflict starts no `pull_request` run: no newer run joins
+   the groups of `platform-static`, `platform-pr-check`, `a38 pr event` and `release source branch`, the older run goes
+   on to its end, and its check runs stay on the older head. No workflow closes this gap: a canceller on the push of
+   `develop` or `staging` would race the new `pull_request` run of a release pull request without a conflict and could
+   cancel that newer run instead.
 4. **Control workflows.** `a38 pr event` runs only for the release pull requests (trigger into `staging` and `main`,
    job condition the release branches and this repository). `dfx pr guard` runs its job on `issue_comment` only for a
    comment with `<!-- A38-REVIEW:v1 -->` or `<!-- DFX-LOCAL-CI:v1 -->` by an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` who is no bot (`user.type` is not `Bot`) or by the allowlisted platform App `dfx-agent[bot]` (no

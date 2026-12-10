@@ -523,10 +523,21 @@ RELEASE_WORKFLOWS = (
 """Every workflow with a `pull_request` trigger for the release pull requests (the cancellers' `closed` aside)."""
 RELEASE_COMMIT_RULE = (
     "On a release pull request no canceller fires for a newer commit, so every workflow that runs for it has no "
-    "`paths` or `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`: each newer commit "
-    "starts a newer run in the same group, which cancels the older run at once, also when the newer commit drops "
-    "every change such a filter would match."
+    "`paths` or `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`: each newer commit that "
+    "leaves the pull request without a merge conflict starts a newer run in the same group, which cancels the older "
+    "run at once, also when the newer commit drops every change such a filter would match."
 )
+RELEASE_CONFLICT_RULE = (
+    "For the same reason a newer commit of `develop` or `staging` that leaves a release pull request with a merge "
+    "conflict starts no `pull_request` run: no newer run joins the groups of `platform-static`, `platform-pr-check`, "
+    "`a38 pr event` and `release source branch`, the older run goes on to its end, and its check runs stay on the "
+    "older head. No workflow closes this gap: a canceller on the push of `develop` or `staging` would race the new "
+    "`pull_request` run of a release pull request without a conflict and could cancel that newer run instead."
+)
+"""wallet-api Review 1: GitHub starts no `pull_request` run while a pull request has a merge conflict, so a conflicted
+release pull request's older run is not cancelled; a push canceller would race the newer run, so no workflow changes."""
+RELEASE_WRONG = ("each newer commit starts a newer run in the same group",)
+"""The unqualified claim (a conflicted release pull request starts no newer run)."""
 
 
 def test_exactly_these_workflows_run_on_a_release_pull_request() -> None:
@@ -540,10 +551,13 @@ def test_exactly_these_workflows_run_on_a_release_pull_request() -> None:
 
 
 @pytest.mark.parametrize("name", RELEASE_WORKFLOWS)
-def test_a_release_pull_request_s_newer_commit_starts_a_newer_run_in_the_same_group(name: str) -> None:
+def test_a_release_pull_request_s_newer_commit_without_a_conflict_starts_a_newer_run_in_the_same_group(
+    name: str,
+) -> None:
     """Evidence per workflow: no paths filter, `synchronize` among the types, and a group that is the same for every
     commit of one pull request (its number, or `github.ref`, which is `refs/pull/<n>/merge` on `pull_request`) with
-    `cancel-in-progress: true`, so the newer run cancels the older one."""
+    `cancel-in-progress: true`, so the newer run cancels the older one - whenever GitHub starts a `pull_request` run,
+    that is unless the newer commit leaves the pull request with a merge conflict (`RELEASE_CONFLICT_RULE`)."""
     data = load(WORKFLOWS / name)
     trigger = triggers(data)["pull_request"]
     assert not {"paths", "paths-ignore"} & set(trigger)
@@ -556,8 +570,19 @@ def test_a_release_pull_request_s_newer_commit_starts_a_newer_run_in_the_same_gr
 
 
 @pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
-def test_the_docs_state_that_a_release_pull_request_s_newer_commit_cancels_the_older_run(relative: str) -> None:
-    assert normal(RELEASE_COMMIT_RULE) in _doc(relative)
+def test_the_docs_state_when_a_release_pull_request_s_newer_commit_cancels_the_older_run(relative: str) -> None:
+    text = _doc(relative)
+    assert normal(RELEASE_COMMIT_RULE) in text
+    assert normal(RELEASE_CONFLICT_RULE) in text
+    assert [wrong for wrong in RELEASE_WRONG if wrong in text] == []
+
+
+def test_no_canceller_runs_on_a_push_of_a_release_head_for_the_light_workflows() -> None:
+    """The decided limit: no push canceller for develop or staging of the light workflows, since it would race the
+    newer `pull_request` run of a release pull request without a conflict (`RELEASE_CONFLICT_RULE`)."""
+    for name in sorted(LIGHT_FILES):
+        push = triggers(load(WORKFLOWS / f"{CANCEL_PREFIX}{name}"))["push"]
+        assert {"develop", "staging"} <= set(push["branches-ignore"])
 
 
 def _comment_and_run_breaches(name: str, jobs: dict[str, Any], on: dict[str, Any]) -> list[str]:
