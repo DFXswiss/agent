@@ -72,6 +72,27 @@ is the way from Telegram to such a prompt, and from the orchestrator's prompt to
   lost answer seals it again under the same event ID: the hub refuses the prompt (`prompt_taken`), and the objects of
   the repeat stay unnamed; the hub deletes nothing (E-66), and they count toward the organisation's attachment bytes.
 
+- Named deviations - an element added next to an existing one, each with its different job:
+  - The route `POST …/orchestrator/telegram/file` next to `…/telegram` and `…/telegram/voice`: it carries a file's
+    bytes (a body of up to 28 MiB) with its name, type, caption and album, against a text of the JSON limit
+    (`…/telegram`) or audio that is transcribed first (`…/voice`), and it is a guest change of its own (`ADR-908`), so
+    the runner tells a guest that attaches files from an older one that answers them with ADR-835's text.
+  - The fixed texts `ATTACHMENT_TOO_LARGE` and `ATTACHMENT_NOT_FETCHED` next to `FILE_TOO_LARGE` and `NOT_FETCHED`:
+    those name "your voice message" and would tell the person something wrong about a picture or a document.
+    `ATTACHMENT_REFUSED` next to `NOT_DELIVERED`: that one says the orchestrator could not take the message in time
+    and to send it again later, wrong for a file the hub or the tool refused for good (the quota, a size, the right),
+    whose repeat fails the same way; it points to the upload in the web client instead.
+  - `agent_guest.orchestrator.FILE_TOOL_TIMEOUT_SECONDS` (600 s) next to `TOOL_TIMEOUT_SECONDS` (120 s): the tool's run
+    for a file uploads up to 20 chunks and the commit through the relay, each relayed request waiting up to 40 s, which
+    120 s cannot hold. `guestlink.client.FILE_TIMEOUT_S` next to `TELEGRAM_TIMEOUT_S` and `VOICE_TIMEOUT_S`: the
+    runner's wait for exactly that run and the margin of the answer; the voice bound adds a transcription a file never
+    has, the text bound is the shorter tool run.
+  - `telegramprompt.STDIN_MAX` (29 MiB) next to `commands.MAX_STDIN` (1 MiB): the guest's input of a 20 MiB file as
+    base64url in JSON; every other command keeps 1 MiB.
+  - The log label `file_download_failed` next to `voice_download_failed`: the same download, named for what it was.
+  - Not a new bound: the route's body limit `FILE_MAX_BODY` is the voice route's value (`VOICE_MAX_BODY`), named for
+    its route.
+
 ### 3. Passing files on: `--attach` (the owner's refinement)
 - `task create --attach REF` and `task prompt --attach REF` (repeatable, at most 10 files per prompt with `--file`)
   attach a file that a prompt carries: `REF` is the path the attachment has in the receiving session's workspace,
