@@ -477,11 +477,23 @@ class GuestClient:
         call failed (nothing sent, nothing kept), and `state_conflict` with the cause `voice_in_progress` (a hand-over
         of the same `prompt_id` still runs) or `transcriber_busy` (another voice message is being transcribed). The
         audio is the user's content: only in the body, never in a log line or an error. The body (up to 20 MiB as b64u
-        in JSON) is built in a worker thread, never on the event loop."""
+        in JSON) is built in a worker thread, never on the event loop. The request is bounded as a whole by
+        `VOICE_TIMEOUT_S` (not only each of its reads): one not answered within it is `GuestUnreachable`, an outcome
+        nobody can tell, so the poller never waits longer for a hand-over."""
         path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/telegram/voice"
         body = await asyncio.to_thread(voice_body, audio, prompt_id)
         headers = {"Content-Type": "application/json"}
-        answer = await self._json("orchestrator", "POST", path, content=body, headers=headers, timeout=VOICE_TIMEOUT_S)
+        answer: dict[str, Any] = {}
+        timed_out = False
+        try:
+            async with asyncio.timeout(VOICE_TIMEOUT_S):
+                answer = await self._json(
+                    "orchestrator", "POST", path, content=body, headers=headers, timeout=VOICE_TIMEOUT_S
+                )
+        except TimeoutError:
+            timed_out = True
+        if timed_out:  # raised outside the handler: no chained exception
+            raise GuestUnreachable("orchestrator")
         return _prompt_answer(answer)
 
     async def answer_relay(self, pending_id: str, answer: Mapping[str, Any]) -> None:

@@ -1441,6 +1441,7 @@
   "src/agent_runner/telegram/inbound.py": {
    "ALBUMS_MAX": "rate",
    "MAX_HOLDS": "retry",
+   "MAX_UNAVAILABLE_HOLDS": "retry",
    "MAX_VOICE_HOLDS": "retry",
    "VOICE_HOLD_MAX_S": "time"
   },

@@ -104,10 +104,9 @@ def telegram(context: ControlContext, request: Request) -> Response:
 
 
 def telegram_voice(context: ControlContext, request: Request) -> Response:
-    try:
-        audio = orchestrator.b64u_decode(request.data["audio"])
-    except ValueError:  # binascii.Error: a length base64url cannot have
-        raise HttpError("request_invalid", detail=["/audio"]) from None
+    # the schema admits only canonical base64url (`common.json#/$defs/b64u`): a length base64url cannot have, or unused
+    # bits set in the last character, is refused as `request_invalid` before this runs, so the decoding never fails
+    audio = orchestrator.b64u_decode(request.data["audio"])
     try:
         result = orchestrator.orchestrator(context).telegram_voice(
             request.params["id"], audio, request.data["prompt_id"]

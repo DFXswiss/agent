@@ -68,13 +68,14 @@ The hosted orchestrator's guest transcribes a voice message of a linked Telegram
   still links the system's C and C++ libraries and `libgomp1` dynamically; only the target `whisper-cli`). The build
   tools leave the image again: `install.sh` records the installed packages before and after it installs
   `build-essential` and `cmake`, purges exactly that difference by name after the build (the compiler, `make`, `cmake`
-  and their dependencies; no `--autoremove`) and fails when one of them is left;
+  and their dependencies; no `--autoremove`) and fails when one of them is left or when the purge took a package the
+  image had before the build tools' install;
 - `/opt/agent-transcribe/ggml-small.bin`: the multilingual Whisper model `small` (MIT), pinned by URL and sha256;
 - `opusdec` of the Ubuntu package `opus-tools` (BSD), for the OGG/Opus audio;
 - `/usr/local/lib/agent-transcribe/transcribe.sh` (from `files/`, 0755): reads the length from the Ogg data with
   `/opt/agent-guest/agent_guest/ogg.py`, refuses more than 10 minutes (exit 3, its only use of that code), decodes to
-  16 kHz WAV of two channels (`opusdec --force-stereo`, also for a multichannel stream), checks the length again and
-  prints the transcript.
+  16 kHz WAV of two channels (`opusdec --force-stereo`: a family-1 stream, up to 8 channels, is mixed down to two; a
+  family-255 stream is refused by the decoder, no transcript), checks the length again and prints the transcript.
 
 `install.sh` fails the build when `whisper-cli --help` does not run or `opusdec` is missing. Measured with this step in a
 clean `ubuntu:24.04` on aarch64: the image grows by 492.2 MB - the model 487.6 MB, the engine 2.8 MB, `opus-tools` and

@@ -93,10 +93,10 @@ def _file_size_bound() -> None:
 def test_the_real_decoder_mixes_a_multichannel_voice_message_of_ten_minutes_down_to_two_channels(
     tmp_path: Path,
 ) -> None:
-    """A 6-channel Opus stream of `MAX_SECONDS` (encoded by the real `opusenc`): the image's script decodes it with the
-    real `opusdec --force-stereo` to a WAV of two channels at 16 kHz within the unit's `LimitFSIZE` (`FILE_SIZE_MAX`,
-    set here as the unit sets it) and hands it to the engine. Without `--force-stereo` the same stream decodes to six
-    channels, 115.2 MB, and the decoder is ended by `SIGXFSZ` at the bound."""
+    """A 6-channel Opus stream of `MAX_SECONDS` (channel mapping family 1, encoded by the real `opusenc`): the image's
+    script decodes it with the real `opusdec --force-stereo` to a WAV of two channels at 16 kHz within the unit's
+    `LimitFSIZE` (`FILE_SIZE_MAX`, set here as the unit sets it) and hands it to the engine. Without `--force-stereo`
+    the same stream decodes to six channels, 115.2 MB, and the decoder is ended by `SIGXFSZ` at the bound."""
     seconds, channels = transcribe.MAX_SECONDS, 6
     source, audio = tmp_path / "six.wav", tmp_path / "six.opus"
     with wave.open(str(source), "wb") as found:
@@ -132,6 +132,50 @@ def test_the_real_decoder_mixes_a_multichannel_voice_message_of_ten_minutes_down
     )  # fmt: skip
     assert unmixed.returncode == -signal.SIGXFSZ
     assert (work / "unmixed.wav").stat().st_size == transcribe.FILE_SIZE_MAX
+
+
+def _family_255(family_1: bytes) -> bytes:
+    """The stream `family_1` with its channel mapping family set to 255 (discrete channels; the mapping table has the
+    same layout) and the first page's CRC computed again: the encoder of the image's package writes no such stream."""
+    data = bytearray(family_1)
+    segments = data[26]
+    head = 27 + segments
+    assert data[head : head + 8] == b"OpusHead"
+    assert data[head + 18] == 1
+    data[head + 18] = 255
+    end = head + sum(data[27:head])
+    data[22:26] = bytes(4)
+    data[22:26] = ogg_module.crc(bytes(data[:end])).to_bytes(4, "little")
+    return bytes(data)
+
+
+def test_the_real_decoder_refuses_a_stream_of_discrete_channels(tmp_path: Path) -> None:
+    """A stream of channel mapping family 255 is refused by the real `opusdec`, with `--force-stereo` as without: the
+    image's script answers `EXIT_NO_TRANSCRIPT` (the audio has no transcript), the engine never runs."""
+    source, audio = tmp_path / "six.wav", tmp_path / "six.opus"
+    with wave.open(str(source), "wb") as found:
+        found.setnchannels(6)
+        found.setsampwidth(2)
+        found.setframerate(16000)
+        found.writeframes(b"\0\0" * 6 * 16000 * 3)
+    subprocess.run(["opusenc", "--quiet", str(source), str(audio)], check=True, timeout=120)
+    discrete = _family_255(audio.read_bytes())
+    engine = tmp_path / "engine"
+    engine.mkdir()
+    (engine / "whisper-cli").write_text('#!/bin/sh\ntouch "$0.ran"\necho spoken\n')
+    (engine / "whisper-cli").chmod(0o755)
+    env = {
+        **transcribe.SYSTEM_ENV,
+        "MAX_SECONDS": str(transcribe.MAX_SECONDS),
+        "THREADS": "2",
+        "ENGINE_DIR": str(engine),
+        "OGG_READER": str(ogg_module.__file__),
+        "TMPDIR": str(tmp_path),
+    }
+    script = SRC.parent / "images/files/usr/local/lib/agent-transcribe/transcribe.sh"
+    done = subprocess.run(["bash", str(script)], input=discrete, capture_output=True, env=env, timeout=120, check=False)
+    assert (done.returncode, done.stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
+    assert not (engine / "whisper-cli.ran").exists()
 
 
 def _state(unit: str) -> str:

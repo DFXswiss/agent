@@ -108,8 +108,9 @@ against ADR-538 §4a / P7). The options before the owner:
   (`OOMPolicy=continue`), ended before the guest's other processes when the whole VM runs short of memory
   (`OOMScoreAdjust=500`, `transcribe.OOM_SCORE_ADJUST`; the control and API services have `OOMScoreAdjust=-900`, the
   session units 0), at most 64 tasks, files of at most 40 MiB (`LimitFSIZE`: the WAV of 10 minutes at 16 kHz and two
-  channels is 38.4 MB; the script decodes with `opusdec --force-stereo`, so every stream, a multichannel one too,
-  becomes two channels), no core dump (`LimitCORE=0`: one would hold the
+  channels is 38.4 MB; the script decodes with `opusdec --force-stereo`: a mono or stereo stream becomes two channels,
+  a family-1 stream (up to 8 channels) is mixed down to two; a family-255 stream is refused by the decoder, no
+  transcript), no core dump (`LimitCORE=0`: one would hold the
   audio), no swap (`MemorySwapMax=0`: with the work directory in RAM, whose pages count to the unit's memory, the
   audio and its WAV never reach a disk), 2 threads, `CPUQuota=200%` (`transcribe.CPU_MAX_PERCENT`), `MemoryMax` of 1536 MiB (`transcribe.MEMORY_MAX`, in bytes), ended after 420 s and stopped within 10 s
   more (`TimeoutStopSec=10`, below the guest's grace of 30 s) - measured with the real engine on aarch64; the hardened
@@ -166,13 +167,15 @@ against ADR-538 §4a / P7). The options before the owner:
   in the runner
   store: the runner tables hold IDs, offsets, states and counters only, never a text (ADR-706 §5, §9), and keeping
   transcripts at rest on the runner device would widen the E-62 deviation.
-- The script has three exit codes of its own: 3 means "longer than 10 minutes" and nothing else, 65 (`EX_DATAERR`)
-  means "this audio has no transcript" - the Ogg reader, the decoder, the WAV reader or the engine failed (whisper-cli
-  1.9.6 itself exits 3 when it cannot find its model or set up its context, so every child ends with 65, never with
-  its own code), a length is no whole number, or the engine printed nothing -, and 75 (`EX_TEMPFAIL`) means a child -
-  the Ogg reader, the decoder, the WAV reader or the engine - was killed (`SIGKILL`: the out-of-memory killer, also
-  one of the whole VM), no verdict on the audio, so a failed call (below). None is 1, which `systemd-run` exits itself when it cannot start the unit, or 255, a unit that
-  ended abnormally. The guest reads the unit's output capped
+- The script has four exit codes of its own, and no child's code passes through: 3 means "longer than 10 minutes"
+  and nothing else; 65 (`EX_DATAERR`) means "this audio has no transcript" - the Ogg reader, the decoder, the WAV
+  reader or the engine failed on it (whisper-cli 1.9.6 exits 10 when it cannot process the audio, 11 when it cannot
+  read it), a length is no whole number, or the engine printed nothing; 69 (`EX_UNAVAILABLE`) means the image is
+  broken, not the audio - a child could not be run (the shell's status 126 or 127) or the engine could not load its
+  model or set up its context (whisper-cli exits 3) -; and 75 (`EX_TEMPFAIL`) means a child - the Ogg reader, the
+  decoder, the WAV reader or the engine - was killed (`SIGKILL`: the out-of-memory killer, also one of the whole VM).
+  69 and 75 are no verdict on the audio, so a failed call (below). None is 1, which `systemd-run` exits itself when
+  it cannot start the unit, or 255, a unit that ended abnormally. The guest reads the unit's output capped
   at 512 KiB (`transcribe.run_capped`): the rest is read and dropped.
 - Model and cost, measured on the build's architecture (aarch64, 4 vCPU, 2 threads, synthetic German and English
   speech): `small` transcribes at a third to two fifths of real time (61 s of German in 20 s, 0.33; 48 s of English
@@ -184,16 +187,18 @@ against ADR-538 §4a / P7). The options before the owner:
   The image grows by 492.2 MB: the model (487.6 MB), the engine (2.8 MB), and `opus-tools` and `libgomp1` with their
   libraries (1.8 MB); measured with the step of `install.sh` in a clean `ubuntu:24.04` on aarch64, after which no
   compiler, `make` or `cmake` is left.
-- No transcript from this audio (the script's exit 65, or output whose lines only name silence, music or noise in
-  brackets or parentheses, in any case: `transcribe.NOISE`) is the guest's `400
+- No transcript from this audio (the script's exit 65, or output whose lines are all the engine's lines for audio
+  without speech: a line in brackets, parentheses or asterisks that names silence, music, noise or applause in any
+  case and in English, German or another language the model writes, a line of music signs only, or a subtitle credit
+  the model invents for silence - `transcribe.NOISE`, `MUSIC_SIGNS` and `INVENTED`, whole lines only) is the guest's `400
   request_invalid` with the cause `untranscribable`, and the chat gets the fixed text that the voice message could not
   be transcribed; audio longer than 10 minutes is the cause `voice_too_long` with its fixed text. Nothing was sent in
   either case. Running out of time is final as well (`untranscribable`): the unit ran its 420 s (`RuntimeMaxSec`) -
   the same audio would run out of time again. Residual risk, stated: that time is measured over the whole call, from
   before `systemd-run` starts the unit, so a unit that failed for another reason after a start so slow that both
   together took 420 s is taken as ran out (`untranscribable`) instead of a failed call that is handed over again.
-- A failed call is not a verdict on the audio: `systemd-run` could not be run, the unit did not start, a child of
-  the script was killed (exit 75), the unit ended with any other status, or the guest's own wait of 450 s (the 420 s and the
+- A failed call is not a verdict on the audio: `systemd-run` could not be run, the unit did not start, the image is
+  broken (exit 69), a child of the script was killed (exit 75), the unit ended with any other status, or the guest's own wait of 450 s (the 420 s and the
   grace of 30 s, counted from before its stop of the leftovers below: that stop is waited for at most 5 s
   (`transcribe.LEFTOVER_STOP_SECONDS`), 10 s are kept for the stop of the unit's own name after the wait ran out, and
   the unit's call gets the rest, at least 435 s - more than the unit's own 420 s and 10 s of stop, so a unit that ran
@@ -208,11 +213,14 @@ against ADR-538 §4a / P7). The options before the owner:
   later still, after the next transcription's stop of the leftovers, runs beside that transcription until its 420 s
   (`RuntimeMaxSec`) end it. The guest answers `503 unavailable` with the cause `transcriber_unavailable` and keeps
   nothing; the runner holds a voice message for it without a new unknown outcome (nothing was sent) and hands it over
-  again, as after another `unavailable`, until its 60 passes (`inbound.MAX_HOLDS`) end with "not delivered" - or with
-  "may not have arrived" when an earlier hand-over of it had an unknown outcome. These passes are spaced by the voice
-  hold's 30 s (`inbound.VOICE_HOLD_S`, a wait without a budget, `inbound._hold_handed`), as are the holds after a
-  refusal that keeps the update (`not_found`, another `state_conflict`) and after an outcome nobody can tell, not the
-  5 s of other holds, so up to 20 MiB are not downloaded every 5 s: at most 60 hand-overs, each at least 30 s plus the time of a hand-over after the one before.
+  again, until 5 such answers in a row (`inbound.MAX_UNAVAILABLE_HOLDS`) settle it with "not delivered" - or with
+  "may not have arrived" when an earlier hand-over of it had an unknown outcome. The poller stops its batch at a held
+  update, so the owner's later texts wait behind it: 5 failed calls, not the 60 passes of other holds
+  (`inbound.MAX_HOLDS`). Another answer in between starts the count anew; a restart forgets it, and then the 60 passes
+  still bound the holds. These hand-overs are spaced by the voice hold's 30 s (`inbound.VOICE_HOLD_S`, a wait without a
+  budget, `inbound._hold_voice`), as are the holds after a refusal that keeps the update (`not_found`, another
+  `state_conflict`) and after an outcome nobody can tell, not the 5 s of other holds, so up to 20 MiB are not
+  downloaded every 5 s: at most 60 hand-overs, each at least 30 s plus the time of a hand-over after the one before.
 - Residual risk, stated: Whisper may write a word for pure silence (measured: 5 s of silence gave "you"); such a
   prompt reaches the orchestrator with the fixed first line that it is an automatic transcript.
 
@@ -237,9 +245,11 @@ against ADR-538 §4a / P7). The options before the owner:
   the bridge (`token_revoked`); every other failure keeps the update without an unknown outcome (nothing was handed
   over) - one that did not reach Telegram or ran out of time (`unreachable`, after up to `DOWNLOAD_MAX_S`) is not
   downloaded again before the voice hold's 30 s (`inbound.VOICE_HOLD_S`) -, bounded by `inbound.MAX_HOLDS`: a download
-  that failed in the last of these passes (a server error, a `429`, `unreachable`) gets `texts.NOT_FETCHED`. Each pass
-  that downloads is counted in the update's stored passes before the download starts (`inbound._count_pass`), so a
-  daemon that crashes during the download or the hand-over, again and again, still runs into the bounds of §3.
+  that failed in the last of these passes (a server error, a `429`, `unreachable`) gets `texts.NOT_FETCHED`. A pass
+  while the bot's pause after a `429` holds downloads nothing and counts no pass. Each pass that downloads is counted
+  in the update's stored passes before the download starts (`inbound._count_pass`): a daemon that crashes during the
+  download or the hand-over, again and again, never reaches a hold, so `inbound.MAX_HOLDS` never ends it - it is
+  bounded only by `inbound.MAX_VOICE_HOLDS` (81 passes, 80 hand-overs; §3).
 - A repeat after an unknown outcome (ADR-706 §4) downloads it again and hands it over with the same event ID, so the
   prompt arrives at most once (but for the residual risk of ADR-706 §4).
 - The guest route is `POST /v1/sessions/{id}/orchestrator/telegram/voice` `{audio (b64u), prompt_id}`, the guest change
@@ -247,10 +257,13 @@ against ADR-538 §4a / P7). The options before the owner:
   it and keeps it, as a text for an older guest, on an older golden. The runner waits for the guest's worst case - the
   transcription's bound with its grace, the tool's run - and the margin of its answer
   (`guestlink.client.VOICE_TIMEOUT_S`, 580 s; a test keeps the relation), so it never gives up on a guest still within
-  its bounds (the guest's stop of the leftovers counts to its 450 s); the poller handles one update at a time, so a
-  voice message holds the batch behind it for up to 790 s in the worst case - `getFile` (30 s as a whole,
-  `TelegramOptions.timeout`), the download (180 s as a whole, `client.DOWNLOAD_MAX_S`) and the hand-over (580 s) -, and
-  before every update that follows a voice message of
+  its bounds (the guest's stop of the leftovers counts to its 450 s), and the hand-over is bounded as a whole by that
+  time (`asyncio.timeout`: one not answered within it is an outcome nobody can tell). The poller handles one update
+  at a time, so a voice message holds the batch behind it for about 820 s in the worst case: `getFile` (30 s, bounded
+  as a whole, `TelegramOptions.timeout`), the download (180 s, bounded as a whole, `client.DOWNLOAD_MAX_S`), the
+  hand-over (580 s, bounded as a whole) and the fixed text after it (`sendMessage`, 30 s, bounded per phase of the
+  request - connect, write, each read - not as a whole); the store's writes and the hub's status come on top. Before
+  every update that follows a voice message of
   a batch it asks the hub again whether this device still serves the owner (`bridge.serving`): a device that lost the
   owner during a long hand-over hands nothing more over - no text, no voice message - and confirms nothing more. The runner builds the request body (up to 20 MiB as b64u in JSON) in a
   worker thread, never on its event loop.
@@ -273,9 +286,11 @@ against ADR-538 §4a / P7). The options before the owner:
     `inbound.MAX_VOICE_HOLDS` next to `inbound.MAX_HOLDS`: a voice message held after its hand-over (the guest still
     transcribes it or another one, its call failed, a refusal that keeps it, an outcome nobody can tell) or after a
     download that did not reach Telegram or ran out of time is neither downloaded (up to 20 MiB) nor handed over every
-    5 s, and one the guest still transcribes is kept for the guest
-    link's whole voice timeout, which the 60 passes of 5 s would cut to about half; the stored passes bound that budget
-    across a restart.
+    5 s, and one the guest still transcribes is kept for the guest link's whole voice timeout - not ended by
+    `MAX_HOLDS`, which counts every pass of the update, also those of its holds before (a guest not ready, a resume),
+    and could end the budget of a hand-over that still runs; the stored passes bound that budget across a restart.
+    `inbound.MAX_UNAVAILABLE_HOLDS` (5) next to `inbound.MAX_HOLDS` (60): the owner's later texts wait behind a voice
+    message whose transcription's call keeps failing, so it is settled after 5 such answers in a row.
   - `guestlink.client.TRANSCRIBE_TIMEOUT_S`, `TRANSCRIBE_GRACE_S` and `VOICE_TIMEOUT_S` next to `TELEGRAM_TIMEOUT_S`:
     the voice route transcribes (up to 420 s and a grace of 30 s, the guest's `transcribe.TIMEOUT_SECONDS` and
     `GRACE_SECONDS`, a test keeps them equal) before the tool's run that `TELEGRAM_TIMEOUT_S` bounds with the margin
@@ -292,7 +307,7 @@ against ADR-538 §4a / P7). The options before the owner:
   `transcribe.MAX_SECONDS`; a test keeps them equal). Its job: 20 MiB of Opus are many hours of speech, and the
   transcription costs the orchestrator VM's CPU; 10 minutes take about 200 to 240 s (German and English measured,
   §3). The guest's transcription bound of 420 s
-  (`transcribe.TIMEOUT_SECONDS`) is twice that measured time.
+  (`transcribe.TIMEOUT_SECONDS`) is about twice that measured time (1.75 to 2.1 times of 200 to 240 s).
 
 ### 6. Security and the open deviations
 - Authorization, token protection and data separation are those of ADR-706: only a linked account's private chat, the
@@ -314,11 +329,12 @@ against ADR-538 §4a / P7). The options before the owner:
   (`orchestrator_telegram_voice`); no migration.
 - Guest: `agent_guest.transcribe`, `Orchestrator.telegram_voice`, the route and its contract
   (`contracts/guest/orchestrator-telegram-voice.request.json`), the guest change `ADR-835`.
-- Image: whisper.cpp, the model and opus-tools in `images/versions.json` and `install.sh`; the script
-  `transcribe.sh`.
+- Image: whisper.cpp and the model, pinned in `images/versions.json` and built and installed by `install.sh`, which
+  also installs Ubuntu's package of the decoder (not pinned); the script `transcribe.sh`.
 - Hub, web, agent tool: unchanged.
 - Tests: complete line and branch coverage of the changed modules with real PostgreSQL; Telegram (`getFile`, the
-  download) and the engine are fakes in every test, the image's script runs against stub binaries.
+  download) and the engine are fakes in every test; the image's script runs against stub binaries, and in the guest's
+  Linux tests with the real decoder and in the real systemd unit.
 
 ## Alternatives considered
 The options of D-835-1 not taken: the engine on the runner device (widens the E-62 deviation: the runner would process

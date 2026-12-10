@@ -558,6 +558,7 @@ def test_the_route_over_the_control_socket(
         {"audio": "", "prompt_id": PROMPT_ID},
         {"audio": "QUJD=", "prompt_id": PROMPT_ID},
         {"audio": "QU+/", "prompt_id": PROMPT_ID},
+        {"audio": "AB", "prompt_id": PROMPT_ID},  # not canonical: unused bits of its last character set
         {**BODY, "text": "hi"},
         {"audio": 5, "prompt_id": PROMPT_ID},
         {"audio": BODY["audio"], "prompt_id": "not-a-uuid"},

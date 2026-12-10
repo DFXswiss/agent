@@ -447,6 +447,15 @@ def test_clean_keeps_the_spoken_lines_only() -> None:
     assert transcribe.clean(raw) == "Hello there.\nZweite Zeile\n� end"
 
 
+def test_clean_keeps_the_zero_width_joiners() -> None:
+    """The zero-width joiner joins an emoji sequence and the non-joiner letters of some scripts: both stay, other
+    format characters (a zero-width space, a right-to-left mark) go."""
+    family = "\U0001f468\u200d\U0001f469\u200d\U0001f467"
+    persian = "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"
+    raw = f"{family} ok\u200b\u200f\n{persian}".encode()
+    assert transcribe.clean(raw) == f"{family} ok\n{persian}"
+
+
 def test_clean_keeps_a_non_breaking_space_as_a_word_boundary() -> None:
     """Whitespace that is not printable (a non-breaking space, a narrow one, a tab) becomes a space, so two words never
     run together; control characters still go."""
@@ -564,12 +573,13 @@ def _unit(env: dict[str, str]) -> Callable[..., subprocess.CompletedProcess[byte
 def test_the_script_names_the_exit_codes_of_the_guest() -> None:
     codes = (
         f"readonly TOO_LONG={transcribe.EXIT_TOO_LONG} NO_TRANSCRIPT={transcribe.EXIT_NO_TRANSCRIPT}"
-        f" KILLED={transcribe.EXIT_KILLED}\n"
+        f" UNAVAILABLE={transcribe.EXIT_UNAVAILABLE} KILLED={transcribe.EXIT_KILLED}\n"
     )
     assert codes in SCRIPT.read_text(encoding="utf-8")
-    for code in (transcribe.EXIT_NO_TRANSCRIPT, transcribe.EXIT_KILLED):
-        assert code not in (0, 1, transcribe.EXIT_TOO_LONG, 255)  # none of systemd-run's own
-    assert transcribe.EXIT_NO_TRANSCRIPT != transcribe.EXIT_KILLED
+    own = (transcribe.EXIT_NO_TRANSCRIPT, transcribe.EXIT_UNAVAILABLE, transcribe.EXIT_KILLED)
+    for code in own:
+        assert code not in (0, 1, transcribe.EXIT_TOO_LONG, 126, 127, 255)  # none of systemd-run's or the shell's own
+    assert len(set(own)) == 3
 
 
 KILLS_ITSELF = "import os, signal\nos.kill(os.getpid(), signal.SIGKILL)\n"
@@ -647,14 +657,35 @@ def test_the_script_fails_when_the_decoder_refuses_the_audio(tmp_path: Path) -> 
     assert (done.returncode, done.stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
 
 
-@pytest.mark.parametrize("code", [1, 3, 9])
-def test_an_engine_that_fails_is_untranscribable_also_with_exit_3(tmp_path: Path, code: int) -> None:
-    """whisper-cli 1.9.6 exits 3 itself for a model it cannot find or a context it cannot set up: the script answers
-    `EXIT_NO_TRANSCRIPT` for every failure of the engine and passes none of its output on, so only its own length checks
-    are `VOICE_TOO_LONG` - run end to end through `LinuxTranscriber`, with the unit replaced by the script itself."""
+@pytest.mark.parametrize("code", [1, 9, 10, 11])
+def test_an_engine_that_fails_on_the_audio_is_untranscribable(tmp_path: Path, code: int) -> None:
+    """whisper-cli 1.9.6 exits 10 when it cannot process the audio and 11 when it cannot read it: the script answers
+    `EXIT_NO_TRANSCRIPT` for such a failure of the engine and passes none of its output on, so only its own length
+    checks are `VOICE_TOO_LONG` - run end to end through `LinuxTranscriber`, with the unit replaced by the script
+    itself."""
     env = _stubs(tmp_path, 10, engine_exit=code)
     assert (_script(env).returncode, _script(env).stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
     assert failed(LinuxTranscriber(run_command=_unit(env)), ogg(10)) == transcribe.UNTRANSCRIBABLE
+
+
+@pytest.mark.parametrize("broken", ["model", "engine_missing", "engine_not_executable", "decoder_missing", "python"])
+def test_a_broken_image_is_a_failed_call_not_a_verdict_on_the_audio(tmp_path: Path, broken: str) -> None:
+    """The engine cannot load its model (whisper-cli 1.9.6 exits 3), or a child cannot be run (the shell's 127 for a
+    program not found, 126 for one not executable): the script exits `EXIT_UNAVAILABLE`, and `LinuxTranscriber` takes
+    it for a failed call (`UNAVAILABLE`), so the runner hands the voice message over again."""
+    env = _stubs(tmp_path, 10, engine_exit=3 if broken == "model" else 0)
+    bin_dir, engine = Path(env["PATH"].split(":", 1)[0]), Path(env["ENGINE_DIR"])
+    if broken == "engine_missing":
+        (engine / "whisper-cli").unlink()
+    elif broken == "engine_not_executable":
+        (engine / "whisper-cli").chmod(0o644)
+    elif broken == "decoder_missing":
+        (bin_dir / "opusdec").write_text("#!/bin/bash\nexit 127\n")
+    elif broken == "python":  # the Ogg reader's interpreter cannot be run
+        (bin_dir / "python3").write_text("#!/bin/bash\nexit 126\n")
+        (bin_dir / "python3").chmod(0o755)
+    assert (_script(env).returncode, _script(env).stdout) == (transcribe.EXIT_UNAVAILABLE, b"")
+    assert failed(LinuxTranscriber(run_command=_unit(env)), ogg(10)) == transcribe.UNAVAILABLE
 
 
 @pytest.mark.parametrize("says", ["true", "echo", 'printf " \\n\\t\\n"'], ids=["nothing", "empty_line", "blanks"])

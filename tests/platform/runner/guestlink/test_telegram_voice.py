@@ -8,6 +8,7 @@ import asyncio
 import base64
 import json
 import threading
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
@@ -16,7 +17,7 @@ import pytest
 from agent_guest import orchestrator, transcribe
 from agent_runner.guestlink import client as client_module
 from agent_runner.guestlink.client import GuestClient
-from agent_runner.guestlink.errors import GuestProtocolError, GuestRefused
+from agent_runner.guestlink.errors import GuestProtocolError, GuestRefused, GuestUnreachable
 
 from .conftest import Guest
 from .test_client import SESSION, mock
@@ -83,6 +84,22 @@ def test_the_body_is_the_compact_json_of_the_audio_without_padding(size: int) ->
     assert client_module.voice_body(audio, 'a"bé') == json.dumps(
         {**expected, "prompt_id": 'a"bé'}, separators=(",", ":")
     ).encode("ascii")
+
+
+def test_a_hand_over_past_its_total_bound_is_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hand-over is bounded as a whole by `VOICE_TIMEOUT_S` (patched small), not only per read: an answer whose
+    second chunk never comes is `GuestUnreachable` (an outcome nobody can tell), without a chained exception."""
+    monkeypatch.setattr(client_module, "VOICE_TIMEOUT_S", 0.05)
+
+    async def stalled() -> AsyncIterator[bytes]:
+        yield b'{"event_id": '
+        await asyncio.Event().wait()  # never set
+        yield b"}"
+
+    with pytest.raises(GuestUnreachable) as caught:
+        call(lambda request: httpx.Response(200, content=stalled()))
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
 
 
 def test_an_answer_of_another_shape_is_a_protocol_error() -> None:

@@ -320,7 +320,7 @@ async def _settle_updates(
                 wait = served
                 break
             poll = sent[0]
-        after_voice = after_voice or _voice(update)
+        after_voice = after_voice or _voice(update, found)
         outcome = await inbound.handle(context, poll, found, client, update)
         if outcome == inbound.WAIT:
             voice = inbound.voice_wait(context, owner, poll.bot_id, int(update["update_id"]))
@@ -402,11 +402,13 @@ async def _pass(
     return await _settle_updates(context, owner, current, found, client, updates=updates, backoff=backoff)
 
 
-def _voice(update: Mapping[str, Any]) -> bool:
-    """Whether the update's message carries a voice message (`media.voice_of`), whose hand-over can take minutes: the
-    hub is asked again before every update after it (`_settle_updates`)."""
-    message = update.get("message")
-    return isinstance(message, Mapping) and media.voice_of(message) is not None
+def _voice(update: Mapping[str, Any], found: Bot) -> bool:
+    """Whether the update is a voice message of a linked account that may be handed over (`inbound.classify`'s
+    `VOICE`, not too long or too large by what Telegram names), whose download and hand-over can take minutes: the hub
+    is asked again before every update after it (`_settle_updates`). A voice message of anybody else, or one answered
+    at once with its fixed text, takes no time, so no `serving` call follows it."""
+    verdict = inbound.classify(update, found)
+    return verdict.voice is not None and media.too_long_or_large(verdict.voice) is None
 
 
 async def _long_poll(

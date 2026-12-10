@@ -5,8 +5,9 @@ The engine is whisper.cpp (MIT) with the multilingual Whisper model `small` (MIT
 `images/provision/install.sh` into `ENGINE_DIR`; `images/files/usr/local/lib/agent-transcribe/transcribe.sh` reads the
 length from the Ogg data (`agent_guest.ogg`, `OGG_READER`: the valid last page) and refuses audio longer than
 `MAX_SECONDS` before anything is decoded (exit `EXIT_TOO_LONG`), decodes it with `opusdec` (opus-tools, BSD) to 16 kHz
-WAV of two channels (`--force-stereo`, also for a multichannel stream), checks the decoded length again and prints the
-transcript. Nothing of it reaches a network, a third party or a log.
+WAV of two channels (`--force-stereo`: a family-1 stream, up to 8 channels, is mixed down to two; a family-255 stream is
+refused by the decoder, no transcript), checks the decoded length again and prints the transcript. Nothing of it
+reaches a network, a third party or a log.
 
 `LinuxTranscriber.transcribe(audio)` runs that script as a transient systemd unit with its own dynamic user (never
 root, never `agent-orch`, whose state directory holds the agent's keys), no network and no socket family at all, a
@@ -24,7 +25,8 @@ leftovers before it and the stop of its own unit after a wait that ran out, take
 `MAX_OUTPUT_BYTES` are kept (`run_capped`, the rest is read and dropped); neither is written to a log.
 
 Two kinds of failure are told apart. This audio has no transcript - the script's own `EXIT_NO_TRANSCRIPT` (the Ogg
-reader, the decoder, the WAV reader or the engine failed, or the engine printed nothing), output without a spoken line,
+reader, the decoder, the WAV reader or the engine failed on it, or the engine printed nothing), output without a spoken
+line,
 or the unit ran its whole `TIMEOUT_SECONDS` (`RuntimeMaxSec` ended it; final, as the same audio would run out of time
 again) - is `TranscribeFailed(UNTRANSCRIBABLE)`, and audio longer than the bound `TranscribeFailed(VOICE_TOO_LONG)`:
 the voice message is answered and settled. The call failed - `systemd-run` could not be run (`OSError`, another
@@ -34,7 +36,8 @@ its own unit (`subprocess.TimeoutExpired`:
 systemd-run or the bus hung, since the unit itself is ended after `TIMEOUT_SECONDS` and stopped within `STOP_SECONDS`;
 a unit that already runs is stopped by its name - `UNIT_PREFIX` and a random part, `systemctl stop`, `stop_unit` -;
 one that a hung systemd-run or bus starts only after that stop is the stated residual risk below), a child of the
-script was killed (`EXIT_KILLED`: the out-of-memory killer, also one of the whole VM), the unit did not start or ended
+script was killed (`EXIT_KILLED`: the out-of-memory killer, also one of the whole VM), the image is broken (a child
+could not be run, or the engine could not load its model: `EXIT_UNAVAILABLE`), the unit did not start or ended
 with any other status (`systemd-run` exits 1 itself when it cannot start the unit) - is
 `TranscribeFailed(UNAVAILABLE)`: nothing about the audio is known, so the guest answers `unavailable` and the runner
 hands the voice message over again later. Residual risk, stated: whether the unit ran its whole time is measured over
@@ -119,7 +122,8 @@ TASKS_MAX = 64
 FILE_SIZE_MAX = 40 * 1024 * 1024
 """The largest file the unit writes (`LimitFSIZE`): the audio (at most `MAX_AUDIO_BYTES`) and its decoded WAV (16 kHz,
 16 bit, two channels - the script decodes with `opusdec --force-stereo`, so a mono stream becomes two channels and a
-multichannel one is mixed down to two: 44 + 600 * 16000 * 2 * 2 bytes, 38.4 MB, for `MAX_SECONDS`). A sender whose Ogg
+family-1 stream (up to 8 channels) is mixed down to two; a family-255 stream is refused by the decoder (no transcript):
+44 + 600 * 16000 * 2 * 2 bytes, 38.4 MB, for `MAX_SECONDS`). A sender whose Ogg
 data claims a shorter length than it holds cannot fill the unit's `TMP_DIR`: the decoder is stopped at this size
 (`SIGXFSZ`), which the script answers as too long (`EXIT_TOO_LONG`): only audio longer than `MAX_SECONDS` decodes that
 large."""
@@ -140,9 +144,15 @@ EXIT_TOO_LONG = 3
 """The script's exit code for audio longer than `MAX_SECONDS`, and for nothing else (`TOO_LONG` of the script)."""
 EXIT_NO_TRANSCRIPT = 65
 """The script's exit code for audio without a transcript (`NO_TRANSCRIPT` of the script, `EX_DATAERR` of sysexits.h):
-the Ogg reader, the decoder, the WAV reader or the engine failed - whisper-cli 1.9.6 exits 3 itself for a model it
-cannot find, so every child ends with this code, never with 3 -, or the engine printed nothing. Neither 1 (what
-`systemd-run` exits when it cannot start the unit) nor 255 (a unit that ended abnormally) nor a shell's own codes."""
+the Ogg reader, the decoder, the WAV reader or the engine failed on it (whisper-cli 1.9.6 exits 10 when it cannot
+process the audio, 11 when it cannot read it; no child's code passes through), or the engine printed nothing. Neither 1
+(what `systemd-run` exits when it cannot start the unit) nor 255 (a unit that ended abnormally) nor a shell's own
+codes."""
+EXIT_UNAVAILABLE = 69
+"""The script's exit code for a broken image, not audio (`UNAVAILABLE` of the script, `EX_UNAVAILABLE`): a child could
+not be run (the shell's status 126, not executable, or 127, not found) or the engine could not load its model or set
+up its context (whisper-cli 1.9.6 exits 3) - no verdict on the audio, so `UNAVAILABLE` (the runner hands the voice
+message over again)."""
 EXIT_KILLED = 75
 """The script's exit code for a child killed by `SIGKILL` (`KILLED` of the script, `EX_TEMPFAIL`) - the Ogg reader, the
 decoder, the WAV reader or the engine: the kernel's out-of-memory killer, also one of the whole VM - no verdict on the
@@ -186,6 +196,8 @@ that merely names subtitles, a broadcaster or Amara, and a phrase a person may w
 stay."""
 NOISE_WORD = re.compile(r"[^\W\d_]+")
 """A word of letters, Unicode letters too (`Geräusch`, `música`); an underscore or a digit ends it."""
+JOINERS = frozenset("\u200c\u200d")
+"""The zero-width non-joiner and joiner: not printable, but part of a word or an emoji, so `clean` keeps them."""
 MUSIC_SIGNS = frozenset("♪♫♬♩")
 """The music signs whisper.cpp writes for music: a line of only them, also in brackets, is no speech (`NOISE`)."""
 
@@ -207,10 +219,13 @@ class Transcriber(Protocol):
 def clean(raw: bytes) -> str:
     """The transcript of the engine's output: UTF-8 (anything else replaced), every line stripped, control characters
     left out and every other whitespace (a non-breaking space, a tab) made a space, so it stays a word boundary; the
-    engine's lines for audio without speech (`NOISE`) and empty lines dropped."""
+    zero-width joiner and non-joiner stay (`JOINERS`: they join emoji and letters of some scripts); the engine's lines
+    for audio without speech (`NOISE`) and empty lines dropped."""
     text = raw[:MAX_OUTPUT_BYTES].decode("utf-8", errors="replace")
     lines = (
-        "".join(char if char.isprintable() else " " if char.isspace() else "" for char in line).strip()
+        "".join(
+            char if char.isprintable() or char in JOINERS else " " if char.isspace() else "" for char in line
+        ).strip()
         for line in text.splitlines()
     )
     return "\n".join(line for line in lines if line and not _noise(line))
@@ -421,8 +436,9 @@ class LinuxTranscriber:
             raise TranscribeFailed(VOICE_TOO_LONG)
         if done.returncode == EXIT_NO_TRANSCRIPT:
             raise TranscribeFailed(UNTRANSCRIBABLE)
-        if done.returncode == EXIT_KILLED:
-            raise TranscribeFailed(UNAVAILABLE)  # killed for memory: the same audio may well run another time
+        if done.returncode in (EXIT_KILLED, EXIT_UNAVAILABLE):
+            # killed for memory, or the image is broken: the same audio may well run another time
+            raise TranscribeFailed(UNAVAILABLE)
         if done.returncode != 0:
             # `RuntimeMaxSec` ended the unit (final: the same audio would run out of time again), or it did not start or
             # failed otherwise. The time is the whole call's, from before `systemd-run` started the unit: a unit that

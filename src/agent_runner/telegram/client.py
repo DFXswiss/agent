@@ -105,7 +105,9 @@ ADR-835 step 2), and an `edited_message` gets the text-only answer. No
 arrives anyway is refused by `inbound.classify` like every other kind."""
 USER_AGENT = "agent-runner"
 TIMEOUT_S = 30.0
-"""Timeout of `getMe` and `sendMessage`."""
+"""Timeout of a method call (`TelegramOptions.timeout`): of `getMe`, `sendMessage` and `deleteWebhook` per phase of the
+request (connect, write, each read), and of `getFile` as a whole; not of `getUpdates` (its poll timeout and
+`POLL_MARGIN_S`) or the download (`DOWNLOAD_TIMEOUT_S`, `DOWNLOAD_MAX_S`)."""
 POLL_MARGIN_S = 10.0
 """What the HTTP timeout of a long poll adds to its poll timeout."""
 MAX_POLL_TIMEOUT_S = 50
@@ -525,11 +527,13 @@ class TelegramClient:
         `2xx` whose `Content-Length` names more than `cap` is `_TooLarge` before any of its body is read. An answer that
         is no `2xx` is read raw (`_raw`): never decoded, so no decoder runs on an error body and its bound counts the
         bytes that arrive (every request asks for the bytes as stored, so a description stays readable). The httpx
-        exception, which holds the URL, ends inside this function."""
+        exception, which holds the URL, ends inside this function. The chunks are kept as they arrive and joined once at
+        the end: a download of up to `FILE_MAX_BYTES` is copied once, not grown in a buffer and copied again."""
         try:
             response = await self._client.send(request, stream=True)
             try:
-                raw = bytearray()
+                chunks: list[bytes] = []
+                size = 0
                 success = 200 <= response.status_code <= 299
                 if identity_only and success and not _identity(response.headers):
                     return response.status_code, response.headers, b""
@@ -538,10 +542,11 @@ class TelegramClient:
                     return response.status_code, response.headers, _TooLarge(b"")
                 bound = cap if success else min(cap, MAX_BODY_BYTES)
                 async for chunk in response.aiter_bytes() if success else _raw(response):
-                    raw += chunk
-                    if len(raw) > bound:
-                        return response.status_code, response.headers, _TooLarge(bytes(raw[:PREFIX_BYTES]))
-                return response.status_code, response.headers, bytes(raw)
+                    chunks.append(chunk)
+                    size += len(chunk)
+                    if size > bound:
+                        return response.status_code, response.headers, _TooLarge(b"".join(chunks)[:PREFIX_BYTES])
+                return response.status_code, response.headers, b"".join(chunks)
             finally:
                 await response.aclose()
         except httpx.HTTPError:

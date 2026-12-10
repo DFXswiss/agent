@@ -411,27 +411,91 @@ def test_a_failed_call_of_the_transcription_holds_the_voice_message(
     run(store_dsn, monkeypatch, body)
 
 
-def test_a_transcription_that_keeps_failing_ends_after_max_holds_spaced_by_the_voice_hold(
+def test_a_transcription_that_keeps_failing_ends_after_its_failed_calls_in_a_row(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A guest whose transcription's call fails every time: `MAX_HOLDS` hand-overs, one every `VOICE_HOLD_S` (the
-    voice message is not downloaded every `HOLD_S`), then "not delivered" - nothing was ever sent."""
+    """A guest whose transcription's call fails every time: `MAX_UNAVAILABLE_HOLDS` hand-overs, one every
+    `VOICE_HOLD_S` (the voice message is not downloaded every `HOLD_S`), then "not delivered" - nothing was ever sent -,
+    and the owner's text behind it, which waited for it, is handed over in the same pass."""
+    assert inbound.MAX_UNAVAILABLE_HOLDS == 5
 
     async def body(rig: Rig) -> None:
         await ready(rig)
         delivery = guest(rig, monkeypatch)
         rig.bot.files["v1"] = AUDIO
-        delivery.env.failures = [UNAVAILABLE] * (inbound.MAX_HOLDS + 5)
-        rig.bot.updates = [voice(1)]
+        delivery.env.failures = [UNAVAILABLE] * inbound.MAX_UNAVAILABLE_HOLDS
+        rig.bot.updates = [voice(1), message(2, "later")]
         start = rig.env.clock.now
         while (wait := await poll(rig)) != 0.0:
             assert wait == inbound.VOICE_HOLD_S
+            assert (rig.bot.sent, delivery.env.handed) == ([], [])
+            rig.env.clock.now += wait
+        assert len(delivery.env.voices) == rig.bot.calls.count("download") == inbound.MAX_UNAVAILABLE_HOLDS
+        assert rig.env.clock.now - start == (inbound.MAX_UNAVAILABLE_HOLDS - 1) * inbound.VOICE_HOLD_S
+        assert rig.bot.sent == [(CHAT, texts.NOT_DELIVERED)]
+        assert [text for _session, text in delivery.env.handed] == ["later"]
+        found = await updates(rig)
+        assert (found[1][0], found[2][0]) == (store.ANSWERED, store.ACCEPTED)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_another_outcome_between_failed_calls_starts_their_count_anew(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The count is of failed calls in a row: one short of the bound, then an outcome nobody can tell, then the whole
+    bound again - twice the bound of hand-overs in all, then "may not have arrived" (the lost answer may have sent the
+    prompt)."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        bound = inbound.MAX_UNAVAILABLE_HOLDS
+        delivery.env.failures = [*[UNAVAILABLE] * (bound - 1), GuestUnreachable("orchestrator"), *[UNAVAILABLE] * bound]
+        rig.bot.updates = [voice(1)]
+        while (wait := await poll(rig)) != 0.0:
             assert rig.bot.sent == []
             rig.env.clock.now += wait
-        assert len(delivery.env.voices) == rig.bot.calls.count("download") == inbound.MAX_HOLDS
-        assert rig.env.clock.now - start == (inbound.MAX_HOLDS - 1) * inbound.VOICE_HOLD_S
-        assert rig.bot.sent == [(CHAT, texts.NOT_DELIVERED)]
-        assert (await updates(rig))[1][0] == store.ANSWERED
+        assert len(delivery.env.voices) == 2 * bound
+        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
+        assert (await updates(rig))[1][0] == store.UNCERTAIN
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_pass_in_the_bots_pause_neither_downloads_nor_counts(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bot's pause after a `429` holds when the voice message's turn comes (set here after the poller's own check):
+    no `getFile`, no download and no pass counted - the update is kept; after the pause it is downloaded and handed
+    over, and that pass is its first."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        paused = [True]
+        entered: list[bool] = []
+        real_paused, real_prompt = client.TelegramClient.paused, inbound._prompt
+
+        def pause_of_the_client(self: client.TelegramClient) -> float:
+            return 5.0 if paused[0] and entered else real_paused(self)
+
+        async def prompt(item: Any) -> bool:
+            entered.append(True)
+            return await real_prompt(item)
+
+        monkeypatch.setattr(client.TelegramClient, "paused", pause_of_the_client)
+        monkeypatch.setattr(inbound, "_prompt", prompt)
+        rig.bot.updates = [voice(1)]
+        assert await poll(rig) == bridge.HOLD_S
+        assert ("getFile" in rig.bot.calls, delivery.env.voices) == (False, [])
+        found = await rig.rows("SELECT state, attempts FROM runner.telegram_update WHERE update_id = 1")
+        assert found == [(store.HELD, 0)]
+        paused[0] = False
+        rig.env.clock.now += bridge.HOLD_S
+        assert await poll(rig) == 0.0
+        assert len(delivery.env.voices) == 1
+        assert (await updates(rig))[1][:2] == (store.ACCEPTED, 1)
 
     run(store_dsn, monkeypatch, body)
 
@@ -1098,6 +1162,34 @@ def test_a_text_after_a_voice_message_is_not_handled_by_a_device_that_lost_the_o
         assert len(rig.hub.sessions) - asked == 1  # the status before the text, refused
         assert (await row(rig)).retired
         assert rig.bot.offsets[-1] == 2  # the device that just retired acknowledged the voice message's offset
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_only_a_voice_message_that_is_handed_over_makes_the_poller_ask_the_hub_again(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A voice message of a stranger (refused without an answer) and one longer than the bound (answered at once with
+    its fixed text) take no time: no `serving` call follows them, so the pass asks the hub only before its long poll
+    and before it handles the batch, and the text after them is handed over."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        stranger = voice(1)
+        stranger["message"]["from"]["id"] = USER + 1
+        stranger["message"]["chat"]["id"] = CHAT + 1
+        rig.bot.updates = [stranger, voice(2, duration=VOICE_MAX_SECONDS + 1), message(3, "a text")]
+        asked = len(rig.hub.sessions)
+        assert await poll(rig) == 0.0
+        assert len(rig.hub.sessions) - asked == 2  # before the long poll and before the batch, none after a voice
+        assert rig.bot.sent == [(CHAT, texts.VOICE_TOO_LONG)]
+        assert [text for _session, text in delivery.env.handed] == ["a text"]
+        assert "getFile" not in rig.bot.calls
+        found = Bot(version=1, bot_id=BOT_ID, accounts=(Account(USER, CHAT, "2026-11-21T12:00:00.000Z"),))
+        assert bridge._voice(voice(4), found)
+        assert not bridge._voice(stranger, found)
+        assert not bridge._voice(voice(5, duration=VOICE_MAX_SECONDS + 1), found)
 
     run(store_dsn, monkeypatch, body)
 

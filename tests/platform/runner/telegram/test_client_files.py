@@ -192,11 +192,13 @@ def test_a_get_file_past_its_total_bound_is_unreachable() -> None:
     asyncio.run(body())
 
 
-def test_a_voice_message_holds_the_poller_at_most_790_s() -> None:
+def test_a_voice_message_holds_the_poller_about_820_s() -> None:
     """The worst case the docs name (05-runner section 17.8, ADR-835 section 4): `getFile`, the download and the
-    hand-over, each bounded as a whole."""
-    assert (TelegramOptions().timeout, DOWNLOAD_MAX_S, VOICE_TIMEOUT_S) == (30, 180, 580)
-    assert TelegramOptions().timeout + DOWNLOAD_MAX_S + VOICE_TIMEOUT_S == 790
+    hand-over, each bounded as a whole, and the fixed text after the hand-over, whose `sendMessage` the client's
+    timeout bounds per phase of the request (connect, write, each read)."""
+    timeout = TelegramOptions().timeout
+    assert (timeout, DOWNLOAD_MAX_S, VOICE_TIMEOUT_S) == (30, 180, 580)
+    assert timeout + DOWNLOAD_MAX_S + VOICE_TIMEOUT_S + timeout == 820
 
 
 @pytest.mark.timing
