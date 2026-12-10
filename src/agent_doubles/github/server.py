@@ -2049,10 +2049,7 @@ class _Handler(DoubleHandler):
         repo, sha = call.the_repo, self._commit_of(call)
         found = [item for item in repo.check_runs if item.head_sha == sha]
         if call.query.get("filter", "latest") != "all":  # GitHub's default: the newest run of every name
-            newest: dict[str, CheckRun] = {}
-            for item in found:
-                if item.name not in newest or item.id > newest[item.name].id:
-                    newest[item.name] = item
+            newest = {item.name: item for item in found}  # runs are kept in the order of their creation
             found = sorted(newest.values(), key=lambda item: item.id)
         runs = [render.check_run(self.double.urls, repo, item) for item in found]
         return 200, {"total_count": len(runs), "check_runs": runs}, []
