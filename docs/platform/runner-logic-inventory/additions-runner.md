@@ -63,7 +63,7 @@
 - risk: low
 
 ### AR-05  How long a person who left a session's pane still counts as its writer
-- where: `src/agent_runner/terminal/attached.py` `writer` (88), `GRACE_SECONDS` (50); `src/agent_runner/credentials/session_state.py` `observe` (25)
+- where: `src/agent_runner/terminal/attached.py` `writer` (88), `GRACE_SECONDS` (50); `src/agent_runner/credentials/session_state.py` `observe` (22)
 - names: `agent_runner.terminal.attached:GRACE_SECONDS`
 - kind: threshold, local-state
 - decides: that the one person attached to write into a session's pane is still named as the writer of a typed turn for 120 s after their last write connection ended, so a turn the guest journals a moment after the keys is attributed to them (KONZEPT E-72, ADR-636 point 5).
