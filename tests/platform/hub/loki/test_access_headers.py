@@ -88,6 +88,7 @@ def test_a_refusal_of_the_store_hides_the_token(logs: Logs, store: LogStore) -> 
 def test_the_token_settings() -> None:
     found = load_config(
         hub_environ(
+            None,
             **LOGIN,
             AGENT_HUB_LOKI_ACCESS_CLIENT_ID=CLIENT_ID,
             AGENT_HUB_LOKI_ACCESS_CLIENT_SECRET=CLIENT_SECRET,
@@ -98,7 +99,7 @@ def test_the_token_settings() -> None:
     for value in (CLIENT_ID, CLIENT_SECRET):
         assert value not in repr(found)
         assert value not in repr(found.access)
-    plain = load_config(hub_environ(**LOGIN)).loki
+    plain = load_config(hub_environ(None, **LOGIN)).loki
     assert plain is not None
     assert plain.access is None
 
