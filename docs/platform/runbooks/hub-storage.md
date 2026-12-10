@@ -6,8 +6,8 @@ Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like 
 
 Since rule [E-66](../KONZEPT.md#e-66) (2026-12-08, ADR-111 §7) the hub does not delete what it received: the bounds
 below bound the **live** tables, what readers load. What leaves a live table moves into its archive
-`hub.<table>_removed` (migration `0107_removed_archives`), and every other delete or overwrite is kept in
-`hub.row_history` (migration `0106_row_history`). The database therefore grows; section 6 says how to size the disk.
+`hub.<table>_removed` (migration `20261210092541_removed_archives`), and every other delete or overwrite is kept in
+`hub.row_history` (migration `20261210092540_row_history`). The database therefore grows; section 6 says how to size the disk.
 
 ## 1. What bounds what
 
@@ -36,7 +36,7 @@ point C).
 4. Set `AGENT_HUB_TEXTFILE_DIR` to the textfile directory of the hub host's node_exporter (section 5) and
    `AGENT_HUB_DATA_VOLUME_DIR` to a directory on the database's file system (section 7).
 
-The rollout of E-66 (migrations `0106_row_history` and `0107_removed_archives`) has a precondition: before it is
+The rollout of E-66 (migrations `20261210092540_row_history` and `20261210092541_removed_archives`) has a precondition: before it is
 deployed, measure the growth and the free disk and size the data disk (section 6).
 
 ## 3. One-time cleanup of the backlog

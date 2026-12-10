@@ -1,6 +1,6 @@
 """U-HUB-storage (checkpoints): the retention of closed tasks; the delete repeats its condition, so an object that no
 longer meets it between the selection and the delete stays (HOT-37, ADR-111 section 1); a removed object and its chunks
-move to their archives (rule E-66, migration 0107_removed_archives)."""
+move to their archives (rule E-66, migration 20261210092541_removed_archives)."""
 
 from __future__ import annotations
 

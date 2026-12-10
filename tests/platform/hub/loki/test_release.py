@@ -51,6 +51,24 @@ def test_an_admin_switches_the_release_on_and_off(logs: Logs) -> None:
     assert logs.desk.rows("SELECT count(*), bool_and(enabled) FROM hub.logs_release") == [(1, True)]
 
 
+def test_a_switch_keeps_the_release_it_replaces(logs: Logs) -> None:
+    """KONZEPT E-66 (20261210092540_row_history): switching the release off overwrites `enabled`, `set_by` and `set_at`;
+    `hub.row_history` keeps the values it replaced, selected by the workgroup, while the readers see only the new
+    state."""
+    on = logs.release().json()
+    logs.ops.hub.clock.advance(5)
+    assert logs.release(False).status_code == 200
+    assert view(logs)[1]["released"] is False
+    kept = logs.desk.rows(
+        "SELECT op, row_key ->> 'wg_id', old_values ->> 'enabled', old_values ->> 'set_at', sel_kind, sel_id::text"
+        " FROM hub.row_history WHERE table_name = 'logs_release' ORDER BY changed_at, id"
+    )
+    wg = str(logs.scene.wg)
+    # only what the switch changed: the same admin leaves set_by as it was
+    assert [(*row[:3], row[3] is not None, *row[4:]) for row in kept] == [("update", wg, "true", True, "wg", wg)]
+    assert on["set_at"] is not None
+
+
 def test_only_an_admin_of_the_organization_releases(logs: Logs) -> None:
     scene = logs.scene
     assert logs.release(actor=scene.writer).status_code == 403

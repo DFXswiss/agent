@@ -5,12 +5,13 @@ database trigger into an append-only keep table before it is lost, so the rule h
 code, the previous hub code during a rollout and the `ON DELETE CASCADE` children (each child fires its own trigger).
 No API and no reader reads a keep table: a removed passkey, credential, agent or link stays unusable.
 
-- `HISTORY` (pattern H, migration `0106_row_history`): small and medium tables. The trigger `hub.keep_row()` writes
-  one row of `hub.row_history` per deleted row (the whole old row without its secrets) and per update that changed a
-  watched column (only the changed watched columns, never a secret). `Kept` gives the trigger's arguments.
-- `ARCHIVED` (pattern A, migration `0107_removed_archives`): the bulk tables. Every deleted row moves to its typed twin
-  `hub.<table>_removed` (same columns and types, `removed_seq`, `removed_at`). The retention jobs stay as they are
-  and are moves now: a live table stays small for its readers, nothing is lost.
+- `HISTORY` (pattern H, migration `20261210092540_row_history`): small and medium tables. The trigger
+  `hub.keep_row()` writes one row of `hub.row_history` per deleted row (the whole old row without its secrets) and per
+  update that changed a watched column (only the changed watched columns, never a secret). `Kept` gives the trigger's
+  arguments.
+- `ARCHIVED` (pattern A, migration `20261210092541_removed_archives`): the bulk tables. Every deleted row moves to its
+  typed twin `hub.<table>_removed` (same columns and types, `removed_seq`, `removed_at`). The retention jobs stay as
+  they are and are moves now: a live table stays small for its readers, nothing is lost.
 - `EXEMPT`: tables the hub deletes or overwrites without a copy, each with its class and the reason.
 
 Every table of the schema `hub` is in exactly one of these three, or append-only (`hub.refuse_change()`); the
@@ -171,6 +172,9 @@ SESSION_RELEASE = (
 )
 """The newest release mark of a session (0103_task_move_marks); `session_release` [AO] holds every step of it, the
 history keeps what a new request or a clearing replaces on the row itself."""
+SESSION_OUTSIDE_CLAIM = ("outside_claimed_at", "outside_claim_position")
+"""The newest claim of a start outside the permitted model access (0108_outside_claims, loki/claims.py): a new claim
+replaces it and a later transition clears its position; the history keeps every value replaced or cleared."""
 
 HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
     {
@@ -295,8 +299,12 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         "vm": (Kept((("wg", "wg_id"), ("device", "device_id")), ("id",)),),
-        "session": (Kept((("session", "id"),), ("id",), watched=SESSION_PLACEMENT + SESSION_RELEASE),),
+        "session": (
+            Kept((("session", "id"),), ("id",), watched=SESSION_PLACEMENT + SESSION_RELEASE + SESSION_OUTSIDE_CLAIM),
+        ),
         "wg_placement": (Kept(WG, ("wg_id",)),),
+        # the production-log release of a workgroup: a switch overwrites enabled, set_by and set_at (loki/release.py)
+        "logs_release": (Kept(WG, ("wg_id",)),),
         "wg_vm_policy": (Kept(WG, ("wg_id",)),),
         # --- tasks and pull requests ---
         # a task is never deleted (its states are in task_transition, its field changes in the audit); the move marks
@@ -388,7 +396,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "additive",
             "anonymous counters, an update only adds; the trigger ui_health_daily_kept refuses every delete",
         ),
-        "operation": ("kept", "never deleted; its states are in operation_transition"),
+        "operation": (
+            "kept",
+            "never deleted; its states are in operation_transition, executor_id is set once with the decision"
+            " (0106_central_executor, operations/register.py)",
+        ),
         "session_ping": ("kept", "never deleted; a delivered ping keeps delivered_at"),
         "device_request": ("kept", "never deleted; its state moves forward"),
         "device_response": ("kept", "never deleted or changed"),
@@ -430,6 +442,16 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " started_at, the outcome and the cancel are set once; every step of a device is audited (ci.handover,"
             " ci.handover_reported, ci.handover_cancelled), a stale one ends as gone by handover.expire"
             " (0105_handed_runs, handover/checks.py)",
+        ),
+        "central_certificate": (
+            "kept",
+            "never deleted or changed: the writer may only insert, a new certificate adds a row"
+            " (0106_central_executor, central/store.py)",
+        ),
+        "log_query": (
+            "kept",
+            "never deleted; outcome, entries and finished_at are set once when the query ends, the attempt is also"
+            " in the audit (loki.read; 0106_production_logs, loki/service.py)",
         ),
     }
 )

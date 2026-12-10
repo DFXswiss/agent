@@ -17,8 +17,8 @@ at a time across hub processes), recomputes from the raw rows every bucket touch
 cursor (minus `LATE_COMMIT_SECONDS` for transactions that committed after a pass read the table), moves the cursor to
 the start of its transaction and prunes raw rows older than 7 h (at most `PRUNE_BATCH` per pass, so a backlog goes in
 short steps) and rollups older than 90 days. A pruned row moves to `hub.metric_sample_removed` or
-`hub.metric_rollup_removed` (rule E-66, migration `0107_removed_archives`): the retention bounds what the readers of
-the live tables load, nothing is lost. Recomputing is
+`hub.metric_rollup_removed` (rule E-66, migration `20261210092541_removed_archives`): the retention bounds what the
+readers of the live tables load, nothing is lost. Recomputing is
 idempotent; after an outage the pass catches up with everything received meanwhile. A bucket that already has a rollup
 is only replaced while all its raw samples are still kept (bucket start within the raw retention): a late sample of an
 older bucket would otherwise replace the complete rollup by one built from that sample alone.

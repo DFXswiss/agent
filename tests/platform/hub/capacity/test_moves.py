@@ -1674,8 +1674,8 @@ def test_the_round_asks_a_task_waiting_for_its_move_after_a_turn_without_the_coo
 
 
 def test_a_new_request_keeps_the_mark_and_the_move_after_turn_it_replaces(moves: Moves) -> None:
-    """KONZEPT E-66 (0106_row_history): a new request clears the task's `move_after_turn` and replaces the session's
-    answered mark; `hub.row_history` keeps the values it replaced, while the readers see only the new mark."""
+    """KONZEPT E-66 (20261210092540_row_history): a new request clears the task's `move_after_turn` and replaces the
+    session's answered mark; `hub.row_history` keeps the values it replaced, while the readers see only the new mark."""
     task, session = moves.task()
     moves.make_short()
     assert moves.run() == 1

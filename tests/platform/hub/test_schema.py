@@ -125,7 +125,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("device_sig", B),
         ("handover_sig", B),
     ],
-    # the owner of the key, for the export (rule E-66, migration 0107_removed_archives)
+    # the owner of the key, for the export (rule E-66, migration 20261210092541_removed_archives)
     "request_nonce": [("key_id", T), ("nonce", T), ("seen_at", TS), ("owner_kind", T), ("owner_id", U)],
     "device": [
         ("id", U),
@@ -1198,7 +1198,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # the platform browser's watch leases and latest live frame (KOR-44, 13-work-vm.md section 13.6, migration 0029)
     "browser_watch": [("session_id", U), ("instance", T), ("until", TS), ("kbps", INT)],
     "browser_live": [("session_id", U), ("browser_id", T), ("seq", BI), ("frame", J), ("received_at", TS)],
-    # what the hub deletes or overwrites (rule E-66, migration 0106_row_history)
+    # what the hub deletes or overwrites (rule E-66, migration 20261210092540_row_history)
     "row_history": [
         ("id", U),
         ("table_name", T),
@@ -1221,8 +1221,8 @@ ARCHIVED = (
     "metric_rollup",
     "request_nonce",
 )
-"""The bulk tables whose removed rows move to `<table>_removed` (rule E-66, migration 0107_removed_archives): the
-live columns with their names and types after the order of removal and its time."""
+"""The bulk tables whose removed rows move to `<table>_removed` (rule E-66, migration 20261210092541_removed_archives):
+the live columns with their names and types after the order of removal and its time."""
 for _table in ARCHIVED:
     EXPECTED[f"{_table}_removed"] = [("removed_seq", BI), ("removed_at", TS), *EXPECTED[_table]]
 KEEP_TABLES = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
@@ -1379,7 +1379,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     # migration 0051), prepared the same for the browser's pictures (HOT-37, migration 0051), and the guard of the kept
     # presence rows, also against the previous hub code (migration 0095_device_presence_kept), the guard of a
     # session's model binding (ADR-791, migration 0101_session_model_binding), and what keeps the rows the hub deletes
-    # or overwrites (rule E-66, migrations 0106_row_history and 0107_removed_archives)
+    # or overwrites (rule E-66, migrations 20261210092540_row_history and 20261210092541_removed_archives)
     assert functions == sorted(
         [
             ("device_presence_kept",),
@@ -1541,8 +1541,8 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
         ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
         ("audit", "(agent_id, at) WHERE (agent_id IS NOT NULL)"),
-        # the keep tables by table and time and by their export selection (rule E-66, migration 0106_row_history), the
-        # archives by their export key (migration 0107_removed_archives)
+        # the keep tables by table and time and by their export selection (rule E-66, migration
+        # 20261210092540_row_history), the archives by their export key (migration 20261210092541_removed_archives)
         ("row_history", "(table_name, changed_at)"),
         ("row_history", "(sel_kind, sel_id)"),
         ("context_object_removed", "(org_id)"),

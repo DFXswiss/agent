@@ -1,4 +1,4 @@
--- 0106_row_history: what the hub deletes or overwrites is kept (rule E-66 of KONZEPT: the hub does not delete).
+-- 20261210092540_row_history: what the hub deletes or overwrites is kept (rule E-66 of KONZEPT: the hub does not delete).
 --
 -- The live tables keep their rows, columns, indexes and readers. A trigger of `hub.keep_row()` on each table of
 -- `agent_hub.storage.history.HISTORY` copies a row into the append-only table `hub.row_history` before the hub loses
@@ -226,6 +226,8 @@ CREATE TRIGGER invite_history AFTER UPDATE OR DELETE ON hub.invite
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('=scope', 'org_id', 'id', 'package_ct', '', '');
 CREATE TRIGGER key_wrap_history AFTER UPDATE OR DELETE ON hub.key_wrap
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('=scope', 'scope_id', 'scope,scope_id,epoch,recipient_id', 'wrap', '', '');
+CREATE TRIGGER logs_release_history AFTER UPDATE OR DELETE ON hub.logs_release
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('wg', 'wg_id', 'wg_id', '', '', '');
 CREATE TRIGGER mailbox_use_history AFTER UPDATE OR DELETE ON hub.mailbox_use
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'owner_id', 'credential_id', '', '', '');
 CREATE TRIGGER notification_history AFTER UPDATE OR DELETE ON hub.notification
@@ -264,7 +266,7 @@ CREATE TRIGGER scope_epoch_history AFTER UPDATE OR DELETE ON hub.scope_epoch
   FOR EACH ROW
   WHEN (OLD.scope = 'cred') EXECUTE FUNCTION hub.keep_row('owner', 'scope_id', 'scope,scope_id,epoch', '', '', '');
 CREATE TRIGGER session_history AFTER UPDATE OR DELETE ON hub.session
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('session', 'id', 'id', '', 'device_id,vm_id,estimate_ms,placed_at,wait_until,wait_at,github_wait_until,github_wait_at,not_before,release_requested_at,release_closed_at,release_target,release_cut,release_event_id,release_outcome,release_need_mib', '');
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('session', 'id', 'id', '', 'device_id,vm_id,estimate_ms,placed_at,wait_until,wait_at,github_wait_until,github_wait_at,not_before,release_requested_at,release_closed_at,release_target,release_cut,release_event_id,release_outcome,release_need_mib,outside_claimed_at,outside_claim_position', '');
 CREATE TRIGGER subscription_account_history AFTER UPDATE OR DELETE ON hub.subscription_account
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'owner_id', 'credential_id', '', 'account_ref,source', '');
 CREATE TRIGGER subscription_need_history AFTER UPDATE OR DELETE ON hub.subscription_need

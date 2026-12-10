@@ -2006,9 +2006,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Tabellen des Hubs behalten ihre Zeilen, Spalten, Indizes und Leser; was der Hub löscht oder überschreibt, kopiert
   ein Datenbank-Trigger vor dem Verlust in eine Tabelle, die nur wächst – auch für den Code der Vorversion während
   eines Rollouts und für Kaskaden über `ON DELETE CASCADE`: `hub.row_history` (Trigger `hub.keep_row()`, Migration
-  `0106_row_history`) für Lesungen, Warteschlangen, Verbindungen, Zugangsdaten, Agenten, Links, Einstellungen,
+  `20261210092540_row_history`) für Lesungen, Warteschlangen, Verbindungen, Zugangsdaten, Agenten, Links, Einstellungen,
   Geräte, VMs und die übrigen Zeilen, die eine Person oder ein Gerät entfernt oder ersetzt; die Archive
-  `hub.<tabelle>_removed` (Migration `0107_removed_archives`) für Kontext-Checkpoints, Anhänge, Outbox-Quittungen,
+  `hub.<tabelle>_removed` (Migration `20261210092541_removed_archives`) für Kontext-Checkpoints, Anhänge, Outbox-Quittungen,
   Rohmesswerte und Rollups, deren Fristjobs die Zeilen jetzt verschieben statt löschen: die Grenzen von
   [ADR-111](adr/111-bounded-hub-storage.md) begrenzen, was Leser laden, nicht was gespeichert ist (ADR-111 §7). Keine
   Schnittstelle liest diese Tabellen: ein entfernter Passkey, Zugang, Agent oder Link bleibt unbrauchbar, nur seine

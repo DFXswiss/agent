@@ -1,5 +1,5 @@
 """U-HUB-storage (E-66): what the hub deletes or overwrites is kept (`agent_hub.storage.history`, migrations
-`0106_row_history` and `0107_removed_archives`).
+`20261210092540_row_history` and `20261210092541_removed_archives`).
 
 - the catalog: the triggers of `hub.keep_row()` equal `HISTORY`, every archive twin equals its live table, and every
   table of the schema is in exactly one of `HISTORY`, `ARCHIVED`, `EXEMPT`, the append-only tables or the keep tables;

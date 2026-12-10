@@ -177,9 +177,9 @@ The owner's general rule of 7 December ([E-66](../KONZEPT.md#e-66)), implemented
 - **Bounds are on what readers load, not on what is stored.** The live tables keep their rows, columns, indexes and
   readers, and the retention jobs of sections 1 and 3 stay, as **move** jobs: a row that leaves `context_object`,
   `context_chunk`, `attachment_object`, `attachment_chunk`, `outbox_receipt`, `metric_sample`, `metric_rollup` or
-  `request_nonce` is moved into its typed archive twin `hub.<table>_removed` (migration `0107_removed_archives`). No API reads an archive.
+  `request_nonce` is moved into its typed archive twin `hub.<table>_removed` (migration `20261210092541_removed_archives`). No API reads an archive.
 - **Every other delete or overwrite is kept by a trigger.** `hub.keep_row()` copies the old row into the append-only
-  table `hub.row_history` before a delete or update of a kept table loses it (migration `0106_row_history`), also for
+  table `hub.row_history` before a delete or update of a kept table loses it (migration `20261210092540_row_history`), also for
   older hub code during a rollout and for `ON DELETE CASCADE` children. A removed passkey, credential, agent or link
   stays unusable; only its data stays. Secret columns are never copied. The triggers are named `<table>_history` and
   `<table>_removed`; their functions run `SECURITY DEFINER`, and the writer holds only `SELECT` on the keep tables, so

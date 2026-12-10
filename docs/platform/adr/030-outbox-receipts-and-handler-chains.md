@@ -30,7 +30,7 @@ the registry refuses a key defined by two areas, so it cannot express "a second 
    reuse the sealed bytes of an item for every retry, 05-runner.md §2.3; a week-old unacknowledged item is not
    checkable any more, and refusing it would stop the device for good). Since ADR-111 §3 the bound is an hour below
    the device's acknowledged position, every 10 minutes; since [E-66](../KONZEPT.md#e-66) (ADR-111 §7) the job moves
-   the receipts into the archive `hub.outbox_receipt_removed` (migration `0107_removed_archives`) instead of deleting
+   the receipts into the archive `hub.outbox_receipt_removed` (migration `20261210092541_removed_archives`) instead of deleting
    them. The check of a resend reads only the live table, so its answer does not change.
 3. **`quota_snapshot.resets_at` becomes nullable** in the same migration: the outbox contract allows `resets_at: null`
    for windows without a known reset time (contract `outbox/objects.json` `body_quota`), the column was `NOT NULL`.

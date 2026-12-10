@@ -205,8 +205,9 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected.append(("task", "task_number", "O", 1 | 2 | 4, "task_number"))
     # and closed ⇔ completed of the ticket status before every insert and update (KOR-77, migration 0044)
     expected.append(("task", "task_status", "O", 1 | 2 | 4 | 16, "task_status"))
-    # rule E-66: the keep tables are append-only as well (migrations 0106_row_history, 0107_removed_archives); the
-    # history of a deleted or overwritten row after the change (`agent_hub.storage.history`, 0 = after) ...
+    # rule E-66: the keep tables are append-only as well (migrations 20261210092540_row_history,
+    # 20261210092541_removed_archives); the history of a deleted or overwritten row after the change
+    # (`agent_hub.storage.history`, 0 = after) ...
     for table in KEEP_TABLES:
         expected.append((table, f"{table}_no_change", "A", 1 | 2 | 8 | 16, "refuse_change"))
         expected.append((table, f"{table}_no_truncate", "A", 2 | 32, "refuse_change"))
@@ -220,7 +221,7 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
         expected.append((table, f"{table}_removed", "O", 1 | 8, f"{table}_removed"))
     # ... and the anonymous UI counters, never deleted, also by the previous hub code
     expected.append(("ui_health_daily", "ui_health_daily_kept", "O", 1 | 2 | 8, "keep_in_place"))
-    # the owner of a request nonce's key before its insert, for the export (migration 0107_removed_archives)
+    # the owner of a request nonce's key before its insert, for the export (migration 20261210092541_removed_archives)
     expected.append(("request_nonce", "request_nonce_owner", "O", 1 | 2 | 4, "request_nonce_owner"))
     # and the model binding of a session that never changes, before an update of its columns (ADR-791, migration
     # 0101_session_model_binding; 16 = update)
