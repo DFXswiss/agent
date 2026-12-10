@@ -332,6 +332,11 @@ class FakeHelper:
                 "duration_ms": 7,
             }
             return ShellResult(0, json.dumps(header).encode() + b"\n" + body, False)
+        if command == "crypt":  # the task volume (ADR-776 section 4): idempotent in the VM
+            assert isinstance(stdin, bytes)
+            assert len(stdin) == 64
+            self.world.volumes.append((vm.id, int(args[0]), stdin))
+            return ShellResult(0, b'{"state": "open"}\n', False)
         if command == "kill":
             job = self.jobs[args[0]]
             job.state, job.exit_code = "killed", 143
@@ -484,6 +489,8 @@ class World:
     """Lima's stderr tail of a failing operation (`LimaError.detail`)."""
     shell_calls: list[tuple[str, str]] = field(default_factory=list)
     helper_fail: dict[str, ShellResult] = field(default_factory=dict)
+    volumes: list[tuple[str, int, bytes]] = field(default_factory=list)
+    """The openings of each VM's task volume: VM, size and key (`workvm-job crypt`)."""
     started: list[dict[str, Any]] = field(default_factory=list)
     scripts: dict[str, tuple[bytes, str, int | None]] = field(default_factory=dict)
     workspace: dict[str, bytes] = field(default_factory=dict)

@@ -344,7 +344,7 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
   on stdout, its listing `{files, excluded, executable}`, files `0755` when their owner execute bit is set, else
   `0644`; HOT-62): the mirror of `workvm_sync` (§3, formats in `agent_runner.workvm.sync`). A refusal ends with exit
   code 2; `pack` beyond its entries or bytes with exit code 3 (`jobs.PACK_TOO_LARGE`, helper version 3, ADR-524).
-- `memory ID` (helper version 4) (JOB-TIMELINE, ADR-059 addendum 8): `_run` starts a sampler beside the command that writes, every
+- `memory ID` (helper version 5) (JOB-TIMELINE, ADR-059 addendum 8): `_run` starts a sampler beside the command that writes, every
   `MEMORY_INTERVAL` = 5 s from the start of the command to its end, one JSON line to `/var/lib/workvm/jobs/ID/
   memory.jsonl`: the job's cgroup `memory.current` and `cpu.stat usage_usec`, the VM's `MemAvailable` and its memory
   PSI `some`/`full` avg10 (percent 0..100); a slot it could not take in time is written as missing, never filled in; at the end a last
@@ -352,6 +352,21 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
   step_ms, started_at, ended_at, peak_bytes, oom_kills, samples}` (at most `MEMORY_MAX_POINTS` points, longer
   timelines folded) or `{"error": "not_found"}` for a job without one; the runner reads it once after the job ended,
   before the VM goes (`agent_runner.workvm.jobmemory`, §10).
+- `crypt SIZE_GIB` (the task's 64-byte volume key on stdin; helper version 4, ADR-776 section 4) opens the task volume:
+  a file under `/var/lib/workvm-task` of at most `SIZE_GIB` and at most the free space less a reserve (4 GiB or a fifth
+  of it, whichever is more; below 1 GiB refused), its blocks preallocated, as a plain dm-crypt device (aes-xts-plain64,
+  no header; the key read as a key file, so the device key is the 64 bytes themselves), ext4 made on its first
+  opening, and `/workspace`, `/tmp`, `/var/tmp`, `/root`, `/home`, the container runtime's directories, `/var/lib/workvm`
+  (the jobs, `workvm-browse` screenshots) and `/var/lib/workvm-browser` (the platform browser's state) bind-mounted onto
+  it; docker, containerd and the platform browser stop while their directories move. The whole opening holds a lock; a
+  first opening is made under `volume.new` and each directory's copy under `<dir>.partial`, renamed only once
+  complete, so an interrupted one is made again. Idempotent (`open`, `created`, `reopened` after a restart); a key that
+  opens no file system is refused without formatting; a refusal ends with exit code 3 (`jobs.CRYPT_FAILED`). The
+  runner opens it when it obtains a VM (a refusal there deletes the VM: `workvm_unavailable`), before every
+  `workvm_exec`, `workvm_browse` and `workvm_sync` (`WorkVms.open_volume`), and before the first other call, status or
+  pack after each start of the VM (`volume_ready`), with a key derived from the task's key and the VM
+  (`taskwipe.folders.volume_key`); a helper without `crypt` (exit code 2) is an older image, used as before and logged
+  once.
 Lifetime (HOT-60): a job is a system unit of its own, independent of the runner's SSH connection, the slot account's
 login session and its user manager. Its unit refuses a manual stop and restart (`RefuseManualStop`), an OOM kill of one
 of its processes does not stop it (`OOMPolicy=continue`: the command decides, the end names `out_of_memory`), and
