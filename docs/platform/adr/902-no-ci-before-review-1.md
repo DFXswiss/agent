@@ -97,7 +97,11 @@ and the pull request through the API, check out no code of it and build or test 
    closed by its merge is its base branch), with exactly the
    target's group on that branch and `cancel-in-progress: true`; its one job is skipped by `if: false` and is named `cancel older runs (<target>)`, never a
    required check name. A workflow run enters its concurrency group when it is queued, before its jobs are decided, so
-   it cancels the older commit's running or waiting run at once and takes no runner itself. A newer commit or the
+   it cancels the older commit's running or waiting run at once and takes no runner itself. A concurrency group holds one running and one pending run: a newly queued run of the group
+   replaces the pending one, and `cancel-in-progress: false` protects only the run in progress. So in the groups with
+   `cancel-in-progress: false` (the guard, `auto-release-pr`) a run in progress is never cancelled, a newer run
+   replaces a waiting one of the same group, and the newest run decides; the deploy workflows (`agent-core-dev`,
+   `agent-core-prd`) keep their serialization as it is, which today is no concurrency group at all. A newer commit or the
    close of a pull request cancels nothing in four cases, each stated below: the close of a pull request that GitHub
    reports as conflicting, a newer commit that leaves a release pull request with a merge conflict, a commit with a
    skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), and a newer commit pushed to a branch created before this rule, until `develop` is merged into it once. A commit message with
@@ -145,7 +149,7 @@ and the pull request through the API, check out no code of it and build or test 
 | `auto-release-pr.yaml` | push to develop/staging, by hand | unchanged | no pull request event |
 | `test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml` | by hand | by hand; a newer commit of the branch cancels them | point 3 |
 | `platform-guest-linux.yml` | `workflow_call` of `platform-runner`, by hand | unchanged | deviation 2 |
-| `agent-core-dev.yaml`, `agent-core-prd.yaml` | push to develop / main | unchanged | deploy, own serialization; no pull request event |
+| `agent-core-dev.yaml`, `agent-core-prd.yaml` | push to develop / main | unchanged | deploy, its serialization as it is (no concurrency group); no pull request event |
 
 **Cancelled runs.** A cancelled run starts no guard job: a dispatched light run that a new commit or the close of its pull request cancelled ends `cancelled`, and the guard's `workflow_run` branch requires a conclusion other than `cancelled` (and `skipped`), in its job condition and in its concurrency expression alike, so the new head, which has no Review 1 comment yet, starts nothing. The failed run of that race is no cancelled run: it completes as `failure`, so the guard's `workflow_run` branch starts one guard job for it (a standard runner, at most 4 minutes, the guard's timeout for a pull request's run), which reads the pull request and builds or tests nothing; that job is part of the accepted cost of the race.
 

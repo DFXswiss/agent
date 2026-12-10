@@ -164,11 +164,14 @@ SERIALIZED_GROUPS: dict[str, str | None] = {
     "auto-release-pr.yaml": "auto-release-pr",
     "agent-core-dev.yaml": None,
     "agent-core-prd.yaml": None,
-    # the gate is never cancelled: a skipped run of an ordinary comment must not replace a waiting gate run
+    # the gate has no group, so no concurrency cancels it: a skipped run of an ordinary comment must not replace a
+    # waiting gate run
     GATE_FILE: None,
 }
-"""Workflows serialized on purpose and today's group (None: no concurrency at all): a guard run, a release step, a
-deploy and the gate must finish, so none of them may get `cancel-in-progress: true` or another group."""
+"""Workflows serialized on purpose and today's group (None: no concurrency at all). A group holds one running and one
+pending run: `cancel-in-progress: false` keeps a guard run or a release step in progress from being cancelled, while a
+newer run of the group replaces the waiting one and the newest run decides; the deploys and the gate have no group. So
+none of them may get `cancel-in-progress: true` or another group."""
 MANUAL = frozenset({"workflow_dispatch", "workflow_call"})
 LIGHT_TRIGGERS = frozenset({"pull_request", "push", "workflow_dispatch"})
 BRANCHES = frozenset({"develop", "staging", "main"})
@@ -2473,7 +2476,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: d["jobs"][GATE_JOB].update({"concurrency": {"group": "gate", "cancel-in-progress": False}}),
         "job-level concurrency",
     ),
-    # E) serialized workflows keep their group and never cancel
+    # E) serialized workflows keep their group and cancel no run in progress
     (
         "E-release-cancels",
         "auto-release-pr.yaml",
@@ -4971,6 +4974,82 @@ CANCELLER_NOTE = (
     "(the group of its pull_request runs, refs/pull/<n>/merge, keyed by its number also when it was merged and "
     "github.ref is its base branch), never the push runs of its head or its base."
 )
+
+
+CONCURRENCY_RULE = (
+    "A concurrency group holds one running and one pending run: a newly queued run of the group replaces the pending "
+    "one, and `cancel-in-progress: false` protects only the run in progress. So in the groups with "
+    "`cancel-in-progress: false` (the guard, `auto-release-pr`) a run in progress is never cancelled, a newer run "
+    "replaces a waiting one of the same group, and the newest run decides; the deploy workflows (`agent-core-dev`, "
+    "`agent-core-prd`) keep their serialization as it is, which today is no concurrency group at all."
+)
+GUARD_CONCURRENCY_RULE = (
+    "A guard run in progress is never cancelled (`cancel-in-progress: false` protects only the run in progress); a "
+    "newer run of the group replaces the one that waits, and the newest run decides."
+)
+"""A review of another repository of the rule: GitHub keeps one running and one pending run per group, and a newly
+queued run cancels the pending one, so no serialized, deploy or guard run is 'never cancelled' while it waits."""
+
+
+def never_cancelled_claims(text: str) -> list[str]:
+    """Sentences that call a deploy, serialized or guard run never cancelled (passive: the run is the one cancelled;
+    "the guard never cancels" a run is the guard's own action and stays) without limiting it to the run in progress,
+    and every 'queues and never cancels'."""
+    found = []
+    for sentence in re.split(r"(?<=[.;:])\s+", normal(text)):
+        lower = sentence.lower()
+        passive = (
+            re.search(r"\bnever (?:be |get |gets )?cancelled\b", lower)
+            and re.search(r"\b(?:deploy|serializ|guard)", lower)
+            and "in progress" not in lower
+        )
+        if passive or re.search(r"queues? and never cancel", lower):
+            found.append(sentence)
+    return found
+
+
+@pytest.mark.parametrize(
+    ("relative", "sentence"),
+    [
+        ("docs/platform/adr/902-no-ci-before-review-1.md", CONCURRENCY_RULE),
+        ("CONTRIBUTING.md", CONCURRENCY_RULE),
+        ("docs/a38-guard.md", GUARD_CONCURRENCY_RULE),
+    ],
+)
+def test_the_docs_state_what_a_concurrency_group_keeps(relative: str, sentence: str) -> None:
+    assert normal(sentence) in _doc(relative)
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "docs/platform/adr/902-no-ci-before-review-1.md",
+        "CONTRIBUTING.md",
+        "docs/a38.md",
+        "docs/a38-guard.md",
+        "docs/platform/spec/07-testing.md",
+        ".github/a38.json",
+        *(f"{WF}{name}" for name in ("a38-guard.yml", "auto-release-pr.yaml", GATE_FILE)),
+        "examples/a38-guard.yml",
+    ],
+)
+def test_no_text_says_that_a_waiting_serialized_run_is_never_cancelled(relative: str) -> None:
+    assert never_cancelled_claims((ROOT / relative).read_text(encoding="utf-8")) == []
+
+
+@pytest.mark.parametrize(
+    ("sentence", "claims"),
+    [
+        ("The deploy workflows queue and never cancel.", True),
+        ("A guard run is never cancelled.", True),
+        ("A serialized run is never cancelled.", True),
+        ("Deleting a hold is no exception to the rule that the guard never cancels:", False),
+        ("A guard run in progress is never cancelled; a newer run replaces the one that waits.", False),
+        ("The close never cancels the push runs of a long-lived branch.", False),
+    ],
+)
+def test_the_never_cancelled_check(sentence: str, claims: bool) -> None:
+    assert bool(never_cancelled_claims(sentence)) is claims
 
 
 def test_contributing_and_the_cancellers_state_the_number_key_of_a_close() -> None:

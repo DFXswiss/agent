@@ -489,7 +489,9 @@ heads; and one repository-wide `sweep` group, so
 PR events cannot starve all-open reconciliation. In each `pr` group one run works
 and at most one waits: GitHub replaces the waiting run by the newest, which reads
 the pull request's state when it starts, so a burst of CI completions and
-comments costs at most two runs per group instead of one each. A run with nothing to do gets an
+comments costs at most two runs per group instead of one each. A guard run in progress is never cancelled
+(`cancel-in-progress: false` protects only the run in progress); a newer run of the group replaces the one that
+waits, and the newest run decides. A run with nothing to do gets an
 `idle` group of its own, so it never replaces a waiting run, and its job is
 skipped, which takes no runner: every comment without the review or local-report marker (human comments and the
 guard's own comments alike), every marker comment of a poster the guard does not accept, a cancelled or skipped run, a
