@@ -1465,7 +1465,16 @@ def test_the_ledger_leaves_out_what_does_not_fit_and_sends_its_cancels_again(tmp
     assert len(link.ops("cancel")) == 1  # the ledger is read once per start
 
 
-@pytest.mark.parametrize("text", ["{", json.dumps([]), json.dumps({"heads": {}, "cancels": {}})])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{",
+        json.dumps([]),
+        json.dumps({"heads": {}, "cancels": {}}),
+        json.dumps({"heads": [], "cancels": {}, "orders": {}}),
+        json.dumps({"heads": [], "cancels": {}, "pending": {}}),
+    ],
+)
 def test_a_ledger_that_does_not_fit_is_logged_and_overwritten(tmp_path: Path, text: str) -> None:
     control, _link, _github, _clock, logs = _controller(tmp_path)
     control.ledger.write_text(text, encoding="utf-8")
