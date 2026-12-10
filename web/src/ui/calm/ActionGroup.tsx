@@ -1,0 +1,170 @@
+// The actions of a row or a card (ADR-796: a destructive action never stands side by side with a harmless one). One
+// primary action is a button; every further harmless action stands in a quiet menu ("More actions"), and the
+// destructive ones (remove, sign out, revoke) close that menu as a group of their own, below a divider and in red. The
+// menu is a keyboard menu: the arrow keys, Home and End move, Escape closes it and returns to its button, and it
+// closes when the focus leaves it. The block only calls `onSelect`; a confirmation stays with the caller.
+import '../../core/i18n/lazy/calm';
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
+import { useI18n } from '../i18n';
+import { PRIMARY } from '../screens/members/ActionDialog';
+
+export interface Action {
+  /** The qualifier of the action (`data-action`). */
+  readonly id: string;
+  readonly label: string;
+  readonly onSelect: () => void;
+  readonly disabled?: boolean;
+  /** The test id of the action's button (default `<testId>.primary` or `<testId>.item`): a page that moved its
+   *  buttons into the group keeps the hooks they had. */
+  readonly testId?: string;
+}
+
+export interface ActionGroupProps {
+  readonly primary?: Action;
+  /** Further harmless actions, in the menu. */
+  readonly more?: readonly Action[];
+  /** Destructive actions: the last group of the menu, below a divider, in red. */
+  readonly destructive?: readonly Action[];
+  /** The accessible name of the menu button (default "More actions"; name the thing when a page has several). */
+  readonly label?: string;
+  /** Prefix of the test ids: `<testId>.primary`, `.more`, `.menu`, `.item`, `.destructive`. */
+  readonly testId?: string;
+}
+
+const ITEM =
+  'min-h-11 w-full px-3 text-left text-sm hover:bg-gray-50 focus-visible:bg-gray-100 focus-visible:outline-none ' +
+  'disabled:text-gray-500';
+const KEYS: Readonly<Record<string, (index: number, count: number) => number>> = {
+  ArrowDown: (index, count) => (index + 1) % count,
+  ArrowUp: (index, count) => (index - 1 + count) % count,
+  Home: () => 0,
+  End: (_index, count) => count - 1,
+};
+
+const NONE: readonly Action[] = [];
+const USABLE = 'button:not([disabled])';
+
+export function ActionGroup(props: ActionGroupProps) {
+  const { primary, more = NONE, destructive = NONE, testId = 'calm.actions' } = props;
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+  // the opened menu takes the focus: its first action that can be used
+  useEffect(() => {
+    if (open) menu.current!.querySelector<HTMLElement>(USABLE)?.focus();
+  }, [open]);
+  const close = () => {
+    setOpen(false);
+    button.current!.focus();
+  };
+  const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      close();
+      return;
+    }
+    const step = KEYS[event.key];
+    if (step === undefined) return;
+    event.preventDefault();
+    const found = [...menu.current!.querySelectorAll<HTMLElement>(USABLE)];
+    found[step(found.indexOf(document.activeElement as HTMLElement), found.length)]?.focus();
+  };
+  const entry = (action: Action, danger: boolean) => (
+    <button
+      key={action.id}
+      type="button"
+      role="menuitem"
+      tabIndex={-1}
+      disabled={action.disabled === true}
+      className={danger ? `${ITEM} text-red-800` : `${ITEM} text-gray-900`}
+      onClick={() => {
+        close();
+        action.onSelect();
+      }}
+      data-testid={action.testId ?? `${testId}.item`}
+      data-action={action.id}
+      data-destructive={String(danger)}
+    >
+      {action.label}
+    </button>
+  );
+  return (
+    <div
+      ref={root}
+      className="relative inline-flex shrink-0 items-center gap-2"
+      // the focus left the group (Tab, a click elsewhere): the menu closes without taking the focus back
+      onBlur={(event) => {
+        if (!root.current!.contains(event.relatedTarget)) setOpen(false);
+      }}
+      data-testid={testId}
+    >
+      {primary !== undefined && (
+        <button
+          type="button"
+          className={`${PRIMARY} whitespace-nowrap`}
+          disabled={primary.disabled === true}
+          onClick={() => {
+            // an opened menu does not stay beside the action that was chosen
+            setOpen(false);
+            primary.onSelect();
+          }}
+          data-testid={primary.testId ?? `${testId}.primary`}
+          data-action={primary.id}
+        >
+          {primary.label}
+        </button>
+      )}
+      {more.length + destructive.length > 0 && (
+        <button
+          ref={button}
+          type="button"
+          aria-label={props.label ?? t('calm.actions.more')}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-controls={menuId}
+          className="inline-flex h-11 w-11 items-center justify-center rounded border border-gray-300 bg-white text-gray-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
+          onClick={() => setOpen(!open)}
+          onKeyDown={(event) => {
+            if (event.key !== 'ArrowDown') return;
+            event.preventDefault();
+            setOpen(true);
+          }}
+          data-testid={`${testId}.more`}
+        >
+          <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden="true" focusable="false">
+            <circle cx="4" cy="10" r="1.6" fill="currentColor" />
+            <circle cx="10" cy="10" r="1.6" fill="currentColor" />
+            <circle cx="16" cy="10" r="1.6" fill="currentColor" />
+          </svg>
+        </button>
+      )}
+      {open && (
+        <div
+          ref={menu}
+          id={menuId}
+          role="menu"
+          aria-label={props.label ?? t('calm.actions.more')}
+          className="absolute right-0 top-full z-20 mt-1 flex w-max min-w-48 max-w-[calc(100vw-2rem)] flex-col rounded-lg border border-gray-200 bg-white py-1 shadow-lg"
+          onKeyDown={onKey}
+          // a browser that does not focus a clicked button must not take the click for the focus leaving the menu
+          onMouseDown={(event) => event.preventDefault()}
+          data-testid={`${testId}.menu`}
+        >
+          {more.map((action) => entry(action, false))}
+          {destructive.length > 0 && (
+            <div
+              role="group"
+              className={more.length > 0 ? 'mt-1 flex flex-col border-t border-gray-200 pt-1' : 'flex flex-col'}
+              data-testid={`${testId}.destructive`}
+            >
+              {destructive.map((action) => entry(action, true))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

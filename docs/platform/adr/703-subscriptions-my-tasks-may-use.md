@@ -4,7 +4,9 @@ Status: Accepted (2026-12-03); amended by [ADR-754](754-the-owner-of-an-organiza
 (2026-12-07): the summary, §1, §2, §4, §5, the consequences and the alternatives for organization shares - one shared with an organization names its owner and the
 shared subscriptions are grouped by organization; the operator's pool stays without owner; amended by
 [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) (2026-12-08): §1 - the scope rule is also the rule
-of the placement
+of the placement; amended by
+[ADR-796](796-calm-pages.md) (2026-12-08): §2 - on "My subscriptions" the ID of a shared subscription is no second
+line any more but handed out by a copy control beside its name
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -64,7 +66,8 @@ The user decided (2026-12-03):
    operator's pool stays without owner). `shared` of `GET /v1/me/subscriptions`, per subscription: its record ID
    (the tool's label is `shared-` and its last eight characters, the random part of the UUIDv7; the page names it
    "Shared subscription" with its ID as a small second line, `NoName` of ADR-073, which keeps ID fragments off the
-   main line of a screen), `via` (the pool, and only the organizations its use names that the caller and the owner are both active members of, §1), its newest
+   main line of a screen; since [ADR-796](796-calm-pages.md) the ID is not on the page at all: a copy control beside
+   the name hands it out), `via` (the pool, and only the organizations its use names that the caller and the owner are both active members of, §1), its newest
    reading **without the measuring device**, the hub's `state` and `fable_state` by the rule of a further subscription
    (ADR-081 §6), `mine` - per running window (`five_hour`, `week`, as ADR-103 §2 defines them) the caller's own
    requests, tokens, sessions, share of the tokens and estimated share of the quota (zero without use) - and `tasks`,

@@ -1,17 +1,14 @@
 // The texts of "My subscriptions" (rule E-30, KOR-68, ADR-642) shared by the page, its (i) and the
-// usage overview: the time to a reset, the age of a read, the name of a window and of a subscription, a share left, and
-// "usable" or "not usable" and when.
-import {
-  ageParts,
-  FULLEST,
-  type SubscriptionRow,
-  unverifiable,
-  untilParts,
-} from '../../core/subscriptions/subscriptions';
+// usage overview: the time to a reset, the age of a read, the name of a window and of a subscription, a share left
+// (every percentage in the format of the locale), and "usable" or "not usable" and when.
+import { untilLabel } from '../../core/calm/time';
+import { ageParts, FULLEST, type SubscriptionRow, unverifiable } from '../../core/subscriptions/subscriptions';
+import { formatPercent } from '../../core/monitoring/units';
 import type { Figure } from '../../core/subscriptions/summary';
 import { createContext, useContext } from 'react';
 import { useI18n } from '../i18n';
 import { useClock } from '../settings/sections/model-quotas/summary';
+import '../../core/i18n/lazy/calm';
 import '../../core/i18n/lazy/subscriptions';
 import '../../core/i18n/lazy/names';
 import '../../core/i18n/lazy/subusage';
@@ -21,8 +18,6 @@ export const OLD_MS = 60 * 60 * 1000;
 /** How often the shown ages and times to a reset move on. */
 export const TICK_MS = 30_000;
 
-export const percent = (share: number): string => `${Math.round(share * 10) / 10}%`;
-
 /** The owners of the shared subscriptions of the page by record ID, as their organization's member list names them
  *  (ADR-754; `useOwnerNames` of `ProviderList.tsx` provides them); empty outside the list. */
 export const OwnerNames = createContext<ReadonlyMap<string, string>>(new Map());
@@ -31,12 +26,14 @@ export const OwnerNames = createContext<ReadonlyMap<string, string>>(new Map());
 export function useTexts() {
   const { t, locale } = useI18n();
   const owners = useContext(OwnerNames);
+  /** A share given in percent (0 … 100) in the format of the locale, with at most one decimal: "23.5%", "23,5 %"
+   *  (ADR-796: numbers and percentages by locale). */
+  const percent = (share: number): string => formatPercent(share / 100, locale);
   // the release time as the section "Model access and quotas" writes it (ADR-081 section 6)
   const clock = useClock();
-  const until = (at: number, now: number): string => {
-    const parts = untilParts(at, now);
-    return t(`subscriptions.until.${parts.kind}`, { a: parts.a, b: parts.b });
-  };
+  // the time to a reset as every calm page writes it (`untilLabel`, the wording of the time label: ADR-796 C7), so the
+  // landing page and the full list say the same about one instant: "in 2 hr 14 min", "now" once it is reached
+  const until = (at: number, now: number): string => untilLabel(at, { locale, now }, t);
   /** A release time: the time of day (with the date when it is not today) and the time until it. */
   const release = (key: string, at: number, now: number): string => t(key, { at: clock(at), in: until(at, now) });
   const age = (at: number, now: number): string => {
@@ -52,8 +49,8 @@ export function useTexts() {
   // one that does not verify is never named by what it claims (ADR-082 section 9.14); a row of another owner's
   // subscription is a sentence with its whole ID (`names.id.value`, ADR-073), so the (i) of a total and the labels of
   // its bars tell several of them apart: "Subscription of <owner>" for one shared with an organization whose owner the
-  // page names (`OwnerNames`, ADR-754), else "Shared subscription"; its line shows the sentence with the ID as a second
-  // line (`NoName`); `sharedName` names every further subscription of another owner outside this list so (the usage
+  // page names (`OwnerNames`, ADR-754), else "Shared subscription"; its line and the (i) texts show the sentence alone, the ID
+  // behind the copy control (`rowTitle`, `NameWithId`: ADR-796 C9); `sharedName` names every further subscription of another owner outside this list so (the usage
   // overview, the served subscriptions: by its `primary` flag alone, ADR-703 section 6)
   const sharedName = (id: string): string => `${t('subscriptions.shared.name')} (${t('names.id.value', { id })})`;
   /** The sentence of a row of another owner's subscription, without its ID (module comment above). */
@@ -67,6 +64,11 @@ export function useTexts() {
       : row.source === 'shared'
         ? `${sharedText(row)} (${t('names.id.value', { id: row.key })})`
         : (row.name ?? (row.primary ? t('subscriptions.own') : (row.email ?? t('subscriptions.unnamed'))));
+  /** The name of a row as a page shows it (ADR-796, C9: no ID in the visible text): `rowName`, a row of another
+   *  owner's subscription by its sentence alone – its ID is handed out by the copy control beside it (`NameWithId`).
+   *  `rowName` stays the accessible name of its bars, which tells several shared ones apart for a screen reader. */
+  const rowTitle = (row: SubscriptionRow): string =>
+    row.source === 'shared' && !unverifiable(row) ? sharedText(row) : rowName(row);
   /** A share left as text: "82% free". */
   const freeText = (free: number): string => t('subscriptions.free', { p: percent(free) });
   /** The one figure as text: "net 30% free". */
@@ -79,12 +81,14 @@ export function useTexts() {
   return {
     t,
     locale,
+    percent,
     clock,
     until,
     release,
     age,
     windowName,
     rowName,
+    rowTitle,
     sharedName,
     sharedText,
     freeText,
