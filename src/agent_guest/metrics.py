@@ -403,7 +403,7 @@ class JournalCounters:
             ).fetchall()
         for seq, session_id, kind, body in rows:
             self.last_seq = seq
-            value = json.loads(body)
+            value = context.journal.body(session_id, kind, body)  # a sealed body opened (ADR-776 section 4)
             self.count(session_id, kind, value if isinstance(value, dict) else {})
 
     def forget(self, active: set[str]) -> None:

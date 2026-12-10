@@ -14,7 +14,9 @@ never runs and is typed again; and the text of a prompt whose delivery was just 
   (or the prompt without surrounding whitespace) is one ``<pasted_content id="...">`` wrapper of the TUI, its inner
   text; then surrounding whitespace removed; then NFC. Registered and submitted text go through the same steps, so a
   prompt whose text contains such a tag is accepted as registered and a forged wrapper hides nothing new
-* ``prompt_sha256(text)`` - hex SHA-256 of the UTF-8 bytes of ``normalise(text)``; registration and check use it
+* ``prompt_sha256(text)`` - hex SHA-256 of the UTF-8 bytes of ``normalise(text)``; ``prompt_digest(journal,
+  session_id, text)`` - the digest registration and check use: HMAC-SHA256 under the session's journal key when it has
+  one (``journalseal``, ADR-776 section 4), else ``prompt_sha256``; the sender line is stored sealed under that key
 * ``PromptRegistry(journal, state)`` (control process, owner of ``prompt_registry``):
 
   - ``register(session_id, prompt_id, text, speaker=None)`` - stores the hash for an active session (``not_found`` /
@@ -43,6 +45,7 @@ import unicodedata
 from collections.abc import Callable
 from dataclasses import replace
 
+from agent_guest import journalseal
 from agent_guest.clock import iso_ms, uuid7
 from agent_guest.journal import Journal
 from agent_guest.policy import BLOCK_REASON
@@ -68,6 +71,13 @@ def prompt_sha256(text: str) -> str:
     return hashlib.sha256(normalise(text).encode("utf-8", "surrogatepass")).hexdigest()
 
 
+def prompt_digest(journal: Journal, session_id: str, text: str) -> str:
+    """The digest the registry keeps of a prompt of the session: keyed with the session's journal key when it has one
+    (``journalseal.digest``, ADR-776 section 4), else ``prompt_sha256``."""
+    sealer = journal.sealer
+    return journalseal.digest(None if sealer is None else sealer.key(session_id), normalise(text))
+
+
 class PromptRegistry:
     def __init__(self, journal: Journal, state: State) -> None:
         self.journal = journal
@@ -82,7 +92,12 @@ class PromptRegistry:
         return session
 
     def register(self, session_id: str, prompt_id: str, text: str, speaker: str | None = None) -> None:
-        digest = prompt_sha256(text)
+        sealer = self.journal.sealer
+        if sealer is not None and sealer.locked(session_id):
+            raise StateError("not_found")  # its folder is locked: neither digest nor sender line is stored in clear
+        digest = prompt_digest(self.journal, session_id, text)
+        if speaker is not None and sealer is not None:
+            speaker = sealer.column(session_id, journalseal.SPEAKER, speaker)
         with self.journal.transaction() as db:
             self._active(session_id)
             row = db.execute(
@@ -119,7 +134,7 @@ class PromptRegistry:
                     "SELECT prompt_id, speaker FROM prompt_registry WHERE session_id = ? AND sha256 = ?"
                     " AND used_at IS NULL"
                     " ORDER BY registered_at, rowid LIMIT 1",
-                    (session_id, prompt_sha256(prompt)),
+                    (session_id, prompt_digest(self.journal, session_id, prompt)),
                 ).fetchone()
                 if row is None and not delivering:
                     row = (uuid7(now), None)  # typed into the pane (E-52): a turn of no platform prompt
@@ -148,4 +163,7 @@ class PromptRegistry:
                 db, "session.state", {"state": "prompt_accepted", "prompt_id": row[0], "at": at}, session_id
             )
             self.state.save_session(replace(session, state="working"), db)
-            return True, row[1]
+            speaker = row[1]
+            if speaker is not None and self.journal.sealer is not None:
+                speaker = self.journal.sealer.opened(session_id, journalseal.SPEAKER, speaker)
+            return True, speaker

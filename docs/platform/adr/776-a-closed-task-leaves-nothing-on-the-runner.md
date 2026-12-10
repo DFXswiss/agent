@@ -71,7 +71,7 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
    serialized reconcile run; a guest that does not answer in time (it may still be removing a large workspace) counts
    as not purged yet and is asked again by the next attempt. Records the runner has not acknowledged yet must still reach it: while one is left the guest
    removes nothing and answers `503 unavailable` (`detail.cause` `journal_unacked`; `user_left` when the user could
-   not be removed). A purged session is unknown to the guest (`404`, counted purged). A deleted VM took its sessions
+   not be removed; `key_left` while the kernel keeps a session folder's key, section 4). A purged session is unknown to the guest (`404`, counted purged). A deleted VM took its sessions
    with its disk. A session on a stopped VM, on a guest before this change (`taskwipe.guest.PURGE`, change file
    `contract_changes/ADR-776.json`), whose guest answered `503` or whose guest did not answer within the control
    timeout is `guest_left`: the attempt stops here and the
@@ -258,7 +258,8 @@ its directory went, and the cached chunk left in place, open with no key after t
   `conflicts` - the blob SHAs of both sides and the lines that look like conflict markers in the file versions of
   both sides) and the paths the branch keeper's merge found in conflict (`branch_keeper.conflicts`): paths, SHAs and
   lines of the repository's files as GitHub serves them, never a session's transcript or another operation's result
-  or answer. The guest journal (SQLite) zeroes them instead (`secure_delete`, the WAL emptied after a purge).
+  or answer. The guest journal (SQLite) zeroes them as well (`secure_delete`, the WAL emptied after a purge), and
+  holds a session's content only sealed under a key of its task (the bullet of the guest session folders below).
 - The 32 bytes of a destroyed task key on a copy-on-write file system (APFS): the overwrite may go to new blocks, so
   the old bytes can remain in the disk's free space until reused - random bytes, not the results. The disk's own
   encryption (FileVault) covers them.
@@ -276,17 +277,56 @@ its directory went, and the cached chunk left in place, open with no key after t
   task. A rejection by a reviewing task that has closed still blocks its head, and a session that wrote the pull
   request is still kept apart from its verdicts. Only `github.merge` reads them; `github.list_reviews`, whose verdicts
   name their operations, lists only the verdicts of operations the device still holds.
-- **The remaining gap: the guest session folders and the per-task VM disks.** Inside the shared workgroup VM the guest
-  keeps a session's directories (transcript, workspace) on the VM's disk; the guest removes them at the purge (§2
-  step 2), but their blocks stay in the VM disk's free space. The disks of a task's work, browser and test VMs are
-  deleted with the VMs (KOR-43), and their blocks stay in the host's free space until reused. Neither is reached by
-  the runner's own file sealing: the session folders are written by the guest, and the work VM disks are cloned into
-  the warm pool before a task is assigned and live in the slot accounts' Lima homes. They are covered by the follow-up
-  pull request of this task, #866, which needs a new base image: the guest keeps each session folder in an fscrypt directory
-  whose key is derived from a key the runner holds for the task and destroys with it, and a work VM formats its
-  workspace disk with LUKS at assignment under a key derived from the task key and held only in the VM's memory - so
-  the destroyed task key ends both. The golden-image rollout stays gated on the owner. Until #776 and that follow-up
-  are live on every runner, production-log access (`loki.query`, ADR-775) stays off for every workgroup.
+- **The guest session folders and the per-task VM disks** (#883). Inside the shared workgroup VM the guest keeps a
+  session's directory (transcript, workspace, the staged context of a restore, the deferred initial prompt) in an
+  fscrypt v2 directory (`agent_guest.fscrypt`: contents AES-256-XTS, names AES-256-CTS) under a key of the session that
+  the runner derives from the task key (`taskwipe.folders.session_key`) and sends with every start and resume (`fs_key`)
+  and with the stage of a restored context and the export of a checkpoint (header `X-Folder-Key`); the kernel holds it
+  in memory only, the purge removes it and so does the removal of a staging unless the session's own folder still
+  uses the key (then the session's purge removes it), and a restart of the VM leaves the folder
+  ciphertext until the next resume - or, for a session that ended with the restart, its checkpoint's export - brings
+  the key again. A file export serves only a live session, whose start or resume brought the key. A session writes
+  nowhere else on the disk (its `/tmp` is a tmpfs, its only writable path its folder). A work, browser or test VM opens
+  its task volume before the task writes anything and again after every start (`WorkVms.open_volume`, `volume_ready`,
+  `workvm-job crypt`): a preallocated plain dm-crypt device (aes-xts-plain64, no header, no key material on any disk)
+  whose key is the key of the VM derived from the task key (`taskwipe.folders.volume_key`), passed as a key file on
+  stdin and held only in the kernel; the workspace, `/tmp`, `/var/tmp`, `/root`, `/home`, the container runtime's
+  directories and the platform helpers' files of the task (`/var/lib/workvm`: the jobs with their output and the
+  screenshots of `workvm-browse`; `/var/lib/workvm-browser`: the platform browser's profile, uploads, downloads and
+  screenshots) lie on it. So the destroyed task key ends both: the blocks of a purged folder in the VM disk's free
+  space and of a deleted VM's disk in the host's free space are ciphertext no key opens. The guest journal of the VM
+  (one SQLite file of every session, outside the folders) holds what a session's records carry - output, tool calls,
+  hook events, requests, the answers of its operations - so its content is sealed too (`agent_guest.journalseal`): the
+  body of every record of a kind with content of a session with a folder key (all but the kinds of codes, times, IDs
+  and counts, `journalseal.CLEAR_KINDS`: states, errors, usage), `pending.request`, `pending.answer` and the sender line
+  `prompt_registry.speaker` under the session's journal key, HKDF-SHA256 of its folder key, and the prompt digest
+  `prompt_registry.sha256` keyed with it. The guest keeps that key in the session's encrypted base (`journal.key`,
+  root's, 0400): readable while the kernel holds the folder key, across restarts of the control process, gone with
+  the purge. The cipher uses the standard library only, as every guest module (the kernel's AEAD socket `algif_aead`
+  is disabled in the Ubuntu image): a SHAKE256 keystream under the key and a random nonce, the construction of KMAC
+  (NIST SP 800-185), with HMAC-SHA256 over the session, the record's kind or column, the nonce and the ciphertext,
+  checked before anything is decrypted. The runner opens a sealed record with the key it derives from the task's key
+  (`agent_runner.sessions.sealed`, before the record's handler; one that does not open is skipped like an invalid
+  record), the guest only where it reads such a record back itself (its counters, its transcript reader:
+  `Journal.body`). A session whose folder is encrypted but locked (a VM restarted before the session's resume, or one
+  whose folder the guest locked for its purge or removal) has no content - its agent cannot read its folder - so a
+  record with content is refused (`folder_locked`), and so are a pending call, a late answer and a prompt registration
+  of it (`not_found`): nothing of it is written in clear. That a session has a journal key is also kept outside its
+  folder, as an empty mark `<session>.sealed` in the guest's meta directory written before the key file and removed
+  only by the session's purge with its rows, so a session the cleanup removed after it ended stays locked, also when
+  its folder was never unlocked after a restart of the VM and after a restart of the control process. So the rows the purge zeroes, the pages SQLite freed before, the WAL frames before a
+  checkpoint and their blocks in the VM disk's free space hold of a session's content only ciphertext the destroyed
+  task key opened. What stays outside: the guest's metadata of a session (IDs, digests, the fact lines of its harness,
+  a pending notice) in its meta directory, and of its journal rows the sequence numbers, times, kinds, session and
+  prompt IDs, the records of `CLEAR_KINDS`, the state of a pending call, the draft pull-request state of its task
+  (repository names, pull request numbers) and the records written before this change or for a session without a
+  folder key, which the purge zeroes
+  (§2 step 2); and on a work VM what the task installs or writes outside
+  those directories (`/usr`, `/etc`, `/opt`, package caches, other services' data under `/var/lib`). A guest of an older
+  golden gets no key and keeps its folders as before (its guest version names it); a VM of an older work image keeps
+  its files as before and is logged once (`volume_unsupported`); the new golden (ext4 `encrypt` feature) and work image
+  (`cryptsetup`, helper version 4) roll out only with the owner's approval. Until #776 and #883 are live on every runner,
+  production-log access (`loki.query`, ADR-775) stays off for every workgroup.
 - On the device of a child whose parent runs on another device (ADR-631): the kept instruction of the parent
   (`child_params`), named by the parent's session and operation, which this device does not hold, until its retention
   removes it a day later (`subagents.remote.KEEP_PARAMS`). Like the kept outputs of a remote child

@@ -1200,7 +1200,14 @@
               "const": "session.output"
             },
             "body": {
-              "$ref": "#/$defs/body_session_output"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/body_session_output"
+                },
+                {
+                  "$ref": "#/$defs/body_sealed"
+                }
+              ]
             }
           },
           "required": [
@@ -1229,7 +1236,14 @@
               "const": "session.tool"
             },
             "body": {
-              "$ref": "#/$defs/body_session_tool"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/body_session_tool"
+                },
+                {
+                  "$ref": "#/$defs/body_sealed"
+                }
+              ]
             }
           },
           "required": [
@@ -1258,7 +1272,14 @@
               "const": "session.hook"
             },
             "body": {
-              "$ref": "#/$defs/body_session_hook_record"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/body_session_hook_record"
+                },
+                {
+                  "$ref": "#/$defs/body_sealed"
+                }
+              ]
             }
           },
           "required": [
@@ -1287,7 +1308,14 @@
               "const": "session.file"
             },
             "body": {
-              "$ref": "#/$defs/body_session_file"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/body_session_file"
+                },
+                {
+                  "$ref": "#/$defs/body_sealed"
+                }
+              ]
             }
           },
           "required": [
@@ -1403,7 +1431,14 @@
               "const": "operation.request"
             },
             "body": {
-              "$ref": "#/$defs/body_operation_request"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/body_operation_request"
+                },
+                {
+                  "$ref": "#/$defs/body_sealed"
+                }
+              ]
             }
           },
           "required": [
@@ -1432,7 +1467,14 @@
               "const": "platform.query"
             },
             "body": {
-              "$ref": "#/$defs/body_platform_query"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/body_platform_query"
+                },
+                {
+                  "$ref": "#/$defs/body_sealed"
+                }
+              ]
             }
           },
           "required": [
@@ -1461,7 +1503,14 @@
               "const": "workvm.call"
             },
             "body": {
-              "$ref": "#/$defs/body_workvm_call"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/body_workvm_call"
+                },
+                {
+                  "$ref": "#/$defs/body_sealed"
+                }
+              ]
             }
           },
           "required": [
@@ -1490,7 +1539,14 @@
               "const": "hub.relay"
             },
             "body": {
-              "$ref": "#/$defs/body_hub_relay"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/body_hub_relay"
+                },
+                {
+                  "$ref": "#/$defs/body_sealed"
+                }
+              ]
             }
           },
           "required": [
@@ -1548,7 +1604,14 @@
               "const": "platform.read"
             },
             "body": {
-              "$ref": "#/$defs/body_platform_read"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/body_platform_read"
+                },
+                {
+                  "$ref": "#/$defs/body_sealed"
+                }
+              ]
             }
           },
           "required": [
@@ -1577,7 +1640,14 @@
               "const": "platform.refused"
             },
             "body": {
-              "$ref": "#/$defs/body_platform_refused"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/body_platform_refused"
+                },
+                {
+                  "$ref": "#/$defs/body_sealed"
+                }
+              ]
             }
           },
           "required": [
@@ -2179,6 +2249,20 @@
         "target",
         "headers",
         "body"
+      ],
+      "additionalProperties": false
+    },
+    "body_sealed": {
+      "type": "object",
+      "description": "the body of a record of a kind with content of a session with a journal key, sealed by the guest under that key (agent_guest.journalseal, ADR-776 section 4): v1. and base64url of nonce, ciphertext and tag; the kinds of codes, times, IDs and counts stay in clear",
+      "properties": {
+        "sealed": {
+          "type": "string",
+          "pattern": "^v1\\.[A-Za-z0-9_-]{64,}$"
+        }
+      },
+      "required": [
+        "sealed"
       ],
       "additionalProperties": false
     }
