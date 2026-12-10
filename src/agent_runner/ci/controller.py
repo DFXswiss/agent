@@ -138,7 +138,8 @@ until the label, ready for review or a command attributes the head (then `_resum
 restarts under its new key) or its pull request closes, gets a newer head or is refused. A missing ledger is empty;
 one that does not fit is logged (`ci.ledger_invalid`) and overwritten. A ledger without `orders` (written before
 #895) makes the first read of each repository's commands mark them handled without applying them (`seeding`,
-`ci.orders_seeded`), so the deploy replays none.
+`ci.orders_seeded`), so the deploy replays none; the repositories still seeding are kept in the ledger until their
+first successful read, also across further restarts.
 
 Which of these statuses reach GitHub is the repository's setting `statuses` (`repos.py`, `aggregate.py`): the
 statuses per check above on `agent/<name>` (`checks`), the aggregate of all checks of the head on `agent/ci` alone
@@ -788,7 +789,8 @@ class Controller:
     `ORDERS_SEEN_MAX`): read again on every poll, so one whose head is listed later still applies."""
     seeding: set[str] = field(default_factory=set)
     """Repositories whose next successful read of the commands only marks them handled (`_orders`): set when the ledger
-    was written by a start without `orders`, so the first start after the deploy of #900 replays no command."""
+    was written by a start without `orders`, so the first start after the deploy of #900 replays no command. Kept in
+    the ledger (`seeding`) until each repository's first successful read, so a restart before it seeds still."""
     handled: dict[int, Command] = field(default_factory=dict)
     """Comment ID -> the manual command it holds, for every handled command the read of the newest comments still
     returns (at most `ORDERS_SEEN_MAX`): kept in the ledger, so a restart never applies one again (ADR-889)."""
@@ -944,6 +946,15 @@ class Controller:
             # a ledger of a start before #895 knows no handled command: the first read of each repository marks the
             # commands it returns handled without applying them, so the deploy replays none (`_orders`)
             self.seeding = {repository.key for repository in self.config.repositories}
+        else:
+            # repositories whose first read had not succeeded before the last start stopped (Review 2 of #900): they
+            # still seed, also after further restarts, until their read succeeds
+            seeding = data.get("seeding", [])
+            self.seeding = {
+                str(key).lower()
+                for key in (seeding if isinstance(seeding, list) else [])
+                if isinstance(key, str) and self.config.repository(key) is not None
+            }
         found = [orphan_of(entry) for entry in heads]
         self.orphans = [orphan for orphan in found if orphan is not None and self.config.repository(orphan.repo)]
         self.cancels.update(
@@ -1007,7 +1018,13 @@ class Controller:
             {"repo": repo, "number": number, "sha": sha, "names": sorted(names)}
             for (repo, number), (sha, names) in self.pending.items()
         ]
-        data = {"heads": heads, "cancels": self.cancels, "orders": orders, "pending": pending}
+        data = {
+            "heads": heads,
+            "cancels": self.cancels,
+            "orders": orders,
+            "pending": pending,
+            "seeding": sorted(self.seeding),
+        }
         text = json.dumps(data, sort_keys=True)
         if text == self.ledger_text:
             return

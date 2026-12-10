@@ -570,6 +570,55 @@ def test_a_ledger_without_orders_replays_no_command_after_the_deploy(tmp_path: P
 
 
 @pytest.mark.usefixtures("tick_order")
+def test_the_seeding_survives_a_restart_before_its_first_read(tmp_path: Path) -> None:
+    """Review 2 of #900, D2: the first start after the deploy finds a ledger without `orders`, but its first read of
+    the commands fails; it writes the repository as still seeding. The next start reads the commands and marks them
+    handled without applying them: `suite`, which ran and failed before the deploy, does not start again."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    suite = next(f"ck-{i:012x}" for i, body in enumerate(link.ops("check"), 1) if body["check"]["name"] == "suite")
+    link.finish(suite, "failed")
+    _tick(control, poll=False)
+    data = _ledger(control)
+    del data["orders"], data["pending"], data["seeding"]  # as a start before #895 wrote it
+    control.ledger.write_text(json.dumps(data), encoding="utf-8")
+    first = _restart(control)
+    reader = first.commands
+
+    async def failing(repository: Any) -> list[Order]:
+        raise GitHubUnavailable("server_error")
+
+    first.commands = failing
+    _tick(first)
+    assert first.seeding == {REPO}
+    assert _ledger(first)["seeding"] == [REPO]
+    second = _restart(first)
+    second.commands = reader
+    for _ in range(3):
+        _tick(second)
+    assert [name for _number, _sha, name in _started(link)].count("suite") == 1
+    assert "ci.orders_seeded commands=1" in logs
+    assert _ledger(second)["seeding"] == []
+
+
+def test_the_ledger_leaves_out_seeding_that_does_not_fit(tmp_path: Path) -> None:
+    control, _link, _github, _clock, _logs, _orders = _mixed(tmp_path)
+    seeding = [REPO.upper(), "example-org/unknown", 3]
+    control.ledger.write_text(
+        json.dumps({"heads": [], "cancels": {}, "orders": [], "pending": [], "seeding": seeding}), encoding="utf-8"
+    )
+    asyncio.run(control.advance())
+    assert control.seeding == {REPO}
+    other, _link2, _github2, _clock2, _logs2, _orders2 = _mixed(tmp_path / "other")
+    other.ledger.write_text(json.dumps({"heads": [], "cancels": {}, "orders": [], "seeding": "x"}), encoding="utf-8")
+    asyncio.run(other.advance())
+    assert other.seeding == set()
+
+
+@pytest.mark.usefixtures("tick_order")
 def test_seeding_keeps_the_bound_of_the_handled_commands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from agent_runner.ci import controller as module  # noqa: PLC0415
 

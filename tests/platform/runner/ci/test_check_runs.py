@@ -235,9 +235,12 @@ def test_install_takes_the_reports_mode() -> None:
 
 def test_the_merge_gate_counts_the_apps_check_runs_by_their_digest() -> None:
     class Client:
-        async def items(self, path: str, *, key: str | None = None, max_pages: int = 100) -> list[Any]:
+        async def items(
+            self, path: str, *, key: str | None = None, max_pages: int = 100, query: dict[str, str] | None = None
+        ) -> list[Any]:
             assert path == f"/repos/{REPO}/commits/{SHA}/check-runs"
             assert key == "check_runs"
+            assert query == {"filter": "all"}  # every run of a name, not only the newest (Review 2 of #900)
             return [
                 {
                     "name": "agent/test",

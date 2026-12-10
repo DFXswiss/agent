@@ -419,17 +419,30 @@ async def statuses_of(github: GitHubClient, repo: str, sha: str) -> tuple[Status
     return tuple(found)
 
 
+def _newest_first(run: dict[str, Any]) -> int:
+    """The sort key of a check run, newest first: its ID negated (a run without a numeric ID keeps its place)."""
+    ident = run.get("id")
+    return -ident if isinstance(ident, int) and not isinstance(ident, bool) else 0
+
+
 async def app_runs_of(github: GitHubClient, repo: str, sha: str) -> tuple[Status, ...]:
-    """The newest check run of every name on `sha` as a `Status` (ADR-871 section 10: agent CI reports as check runs):
+    """Every check run on `sha` as a `Status`, newest first (ADR-871 section 10: agent CI reports as check runs):
     `success` only for a completed run that succeeded, `pending` while it runs, `failure` for a run that failed or
     timed out, `error` for one cancelled or ended otherwise (as the controller posts statuses); the definition's
     digest from the run's `external_id` in front of the description (`definition.stamped`), the creator the App's bot
-    (`<slug>[bot]`). GitHub lists the latest run per name (`filter=latest`, its default)."""
+    (`<slug>[bot]`). Read with `filter=all`: GitHub's default (`latest`) lists only the newest run per name, so a
+    `failure` of an earlier definition would vanish once the check is judged again and ends cancelled; with every run
+    the newest result per name decides, exactly as for statuses (`failed_earlier`, Review 2 of #900). A run's ID
+    grows with its creation, so the runs are ordered by it, newest first, as GitHub lists statuses."""
+    items = await github.items(
+        f"/repos/{repo}/commits/{sha}/check-runs",
+        key="check_runs",
+        max_pages=CHECKS_SHOWN // PER_PAGE,
+        query={"filter": "all"},
+    )
     found: list[Status] = []
-    for item in await github.items(
-        f"/repos/{repo}/commits/{sha}/check-runs", key="check_runs", max_pages=CHECKS_SHOWN // PER_PAGE
-    ):
-        data = ops.obj(item)
+    for item in sorted((ops.obj(item) for item in items), key=_newest_first):
+        data = item
         app_data = data.get("app")
         slug = app_data.get("slug") if isinstance(app_data, dict) else None
         external = data.get("external_id")
