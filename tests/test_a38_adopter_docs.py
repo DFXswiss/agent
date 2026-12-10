@@ -62,7 +62,7 @@ RUN = (
     "github.event_name == 'workflow_dispatch'"
     " || (github.event_name == 'issue_comment' && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->')"
     " || contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->'))"
-    " && contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\"]'), github.event.comment.author_association))"
+    " && contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\",\"CONTRIBUTOR\"]'), github.event.comment.author_association))"
     " || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled'"
     " && github.event.workflow_run.conclusion != 'skipped'"
     " && (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'workflow_dispatch'))"
@@ -74,7 +74,7 @@ SWEEP = "(github.event_name == 'schedule' || (github.event_name == 'workflow_dis
 
 def test_example_guard_runs_its_job_only_for_trusted_review_comments_and_runs_after_review_1() -> None:
     """No CI before Review 1 (ADR-902): a comment starts a guard job only when it carries the review marker and its
-    author is OWNER, MEMBER or COLLABORATOR - the guard's own marker comments and every other comment are set aside."""
+    author is OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR - the guard's own marker comments and every other comment are set aside."""
     path = Path(__file__).resolve().parents[1] / "examples" / "a38-guard.yml"
     workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
     guard = workflow["jobs"]["guard"]

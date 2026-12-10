@@ -106,7 +106,7 @@ def test_a_light_check_has_no_pull_request_trigger_of_an_ordinary_pull_request(n
     assert on["pull_request"]["types"] == ["opened", "synchronize", "reopened"]
     assert on["workflow_dispatch"]["inputs"]["head"]["required"] is True
     [job] = workflow(name)["jobs"].values()
-    assert "inputs.head == github.sha" in job["if"]
+    assert job["steps"][0]["if"] == "github.event_name == 'workflow_dispatch' && inputs.head != github.sha"
     assert "labels" not in job["if"]
     assert workflow(name)["concurrency"]["group"] == f"{workflow(name)['name']}-${{{{ github.ref }}}}"
 

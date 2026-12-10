@@ -6,7 +6,8 @@
 # `<!-- A38-REVIEW:v1 -->` and a first-review title - `First review with ` or `Erster Review mit ` followed by any
 # reviewer: `Review session <ID>` on the platform, the reviewer's name in a local review run, as the A38 guard counts
 # it - with `"defects":0` in its JSON (written without spaces, as the review comments are) and whose author is
-# OWNER, MEMBER or COLLABORATOR; every other comment gives a skipped job, which takes no runner. A spaced
+# OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR (a private organization member) and whose poster has write, maintain or
+# admin permission (checked in the job); every other comment gives a skipped job, which takes no runner. A spaced
 # `"defects": 0` does not match, so it starts nothing here (the CI controller, which uses the guard's parser, accepts
 # it); post the comment again in the compact form. This run is part of
 # the review process: it reads the comment and builds or tests nothing. It checks out nothing and runs no code of the pull request: with the workflow token it reads the pull request
@@ -14,8 +15,8 @@
 # does (each marker once and in order, exactly one JSON fence, strict JSON) and checks that it names the current head
 # with `defects` 0, that the pull request is open and comes from this repository, and that a draft carries the label
 # `ci` (compared without case). Then it dispatches every light workflow on the head branch with the pull request and
-# the head (`gh workflow run <file> --ref <branch> -f pr=<n> -f head=<sha>`); a light job runs only when that head is
-# still the branch's tip (`inputs.head == github.sha`), so a push in between starts nothing. Before each dispatch it
+# the head (`gh workflow run <file> --ref <branch> -f pr=<n> -f head=<sha>`); a light job whose head is no longer
+# the branch's tip fails in its first step, without checkout (fail closed; seconds of a runner, only in that race). Before each dispatch it
 # reads the light workflow's file at the head SHA: a branch created before ADR-902 carries the old light workflows,
 # whose workflow_dispatch declares no inputs; such a copy is dispatched without inputs with a notice, a file without
 # workflow_dispatch (or a missing one) is skipped with a notice, and an HTTP 422 "Unexpected inputs" still gets one
@@ -61,7 +62,7 @@ jobs:
       (contains(github.event.comment.body, 'First review with ') ||
       contains(github.event.comment.body, 'Erster Review mit ')) &&
       contains(github.event.comment.body, '"defects":0') &&
-      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association))
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -75,7 +76,8 @@ jobs:
         run: |
           import json, os, re, subprocess, sys
 
-          TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
+          TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR"}
+          WRITERS = {"write", "maintain", "admin"}
           BEGIN, END = "<!-- A38-REVIEW:v1 -->", "<!-- /A38-REVIEW:v1 -->"
           TITLES = ("First review with ", "Erster Review mit ")
           FENCE = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
@@ -241,6 +243,21 @@ jobs:
                   gh(*base)
 
 
+          def may_write(repo, comment):
+              """The poster has write, maintain or admin permission (a private organization member shows as
+              CONTRIBUTOR); a poster who is no collaborator (404) has none; any other read error fails the gate."""
+              login = (comment.get("user") or {}).get("login")
+              if not isinstance(login, str) or not login:
+                  return False
+              try:
+                  answer = api(f"repos/{repo}/collaborators/{login}/permission")
+              except subprocess.CalledProcessError as error:
+                  if "404" not in f"{error.stdout or ''}{error.stderr or ''}":
+                      raise
+                  return False
+              return answer.get("role_name") in WRITERS or answer.get("permission") in ("write", "admin")
+
+
           def stop(number, reason):
               print(f"ci after review 1: pull request {number}: {reason}; nothing dispatched")
               sys.exit(0)
@@ -262,8 +279,12 @@ jobs:
                   comments = [api(f"repos/{repo}/issues/comments/{comment_id}")]
               else:
                   comments = lines(f"repos/{repo}/issues/{number}/comments?per_page=100", ".[] | tojson")
-              if head not in [review1_head(comment) for comment in comments]:
+              reviews = [comment for comment in comments if review1_head(comment) == head]
+              if not reviews:
                   stop(number, f"no defect-free Review 1 comment of the current head {head}")
+              if not any(may_write(repo, comment) for comment in reviews):
+                  notice(f"pull request {number}: the Review 1 comment's poster has no write access; nothing dispatched")
+                  stop(number, "the poster has no write, maintain or admin permission")
               files = lines(f"repos/{repo}/pulls/{number}/files?per_page=100", ".[].filename | tojson")
               for workflow, prefixes in LIGHT.items():
                   if prefixes is not None and not any(name.startswith(prefixes) for name in files):

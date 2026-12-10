@@ -56,22 +56,23 @@ The shared pattern (deviations below, each with its reason; no required check na
      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
      ((github.head_ref == 'develop' && github.base_ref == 'staging') ||
      (github.head_ref == 'staging' && github.base_ref == 'main'))) ||
-     (github.event_name == 'workflow_dispatch' && inputs.head == github.sha)
+     github.event_name == 'workflow_dispatch'
    ```
+
+   and a first step, before the checkout, that fails a dispatch whose `inputs.head != github.sha`. A dispatch whose head is no longer the branch's tip (a push between the gate's check and the dispatch) runs and fails in its first step, without checkout ("the branch moved after the gate's check; post Review 1 for the new head"): a skipped job would count as passed, so it fails closed, which costs seconds of a runner only in that race.
 
    and the concurrency group is `<workflow name>-${{ github.ref }}` with `cancel-in-progress: true`: a dispatched run
    on a branch, a push run of develop, staging or main, and the canceller of a push (point 3) share it.
 2. **The gate** `ci-after-review-1.yml` (name `ci after review 1`, job `dispatch light checks`) runs on
    `issue_comment` (`created`) and by hand (`workflow_dispatch` with `pr`). Its job condition is true only for a
    comment on a pull request that holds the review marker, a first-review title (`First review with ` or `Erster Review mit `, any reviewer) and `"defects":0` (written without spaces, as the review comments are), and whose author association is
-   `OWNER`, `MEMBER` or `COLLABORATOR`; every other comment gives a skipped job, which takes no runner. It checks out
+   `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` (with write access); every other comment gives a skipped job, which takes no runner. It checks out
    nothing and runs no code of the pull request: with the workflow token (`actions: write`; contents, issues and pull
    requests read) it reads the pull request and the comment through the API and requires that the comment's JSON head
    is the current head, `defects` is 0, the pull request is open, its head is a branch of this repository, and a draft
    carries the label `ci` (without case). Then it runs `gh workflow run <file> --ref <head branch> -f pr=<n> -f
    head=<sha>` for every light workflow (`platform-static.yml` only when the change touches its former paths). A light
-   job runs only while that head is still the branch's tip (`inputs.head == github.sha`), so a push in between starts
-   nothing. Before each dispatch the gate reads the light workflow's file at the head SHA: it dispatches with the inputs `pr` and `head` only where that file declares them, else without inputs and with a notice (a branch created before this rule carries the old light workflows), and it skips a file without `workflow_dispatch`, or a missing one, with a notice instead of failing; should GitHub still answer HTTP 422 "Unexpected inputs", it dispatches once more without inputs; any other error fails the gate. **Order on a draft (binding):** a draft without `ci` gets nothing, and the label alone starts nothing later - no `labeled` trigger (it would take a runner when the label comes before Review 1) and no schedule sweep (it would run all day). On a draft, set the label `ci` first, then post the Review 1 comment. If the label comes after the comment, nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment again. The CI controller polls, so for the checks of `.agent/ci.json` either order works.
+   job of a dispatch whose head moved fails in its first step (point 1). Before each dispatch the gate reads the light workflow's file at the head SHA: it dispatches with the inputs `pr` and `head` only where that file declares them, else without inputs and with a notice (a branch created before this rule carries the old light workflows), and it skips a file without `workflow_dispatch`, or a missing one, with a notice instead of failing; should GitHub still answer HTTP 422 "Unexpected inputs", it dispatches once more without inputs; any other error fails the gate. **Order on a draft (binding):** a draft without `ci` gets nothing, and the label alone starts nothing later - no `labeled` trigger (it would take a runner when the label comes before Review 1) and no schedule sweep (it would run all day). On a draft, set the label `ci` first, then post the Review 1 comment. If the label comes after the comment, nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment again. The CI controller polls, so for the checks of `.agent/ci.json` either order works.
    The gate has
    no concurrency group, so a skipped run of an ordinary comment never replaces a waiting gate run; two gate runs for one
    head dispatch twice, and the light group keeps the newer run.
@@ -84,7 +85,7 @@ The shared pattern (deviations below, each with its reason; no required check na
    it cancels the older commit's running or waiting run at once and takes no runner itself.
 4. **Control workflows.** `a38 pr event` runs only for the release pull requests (trigger into `staging` and `main`,
    job condition the release branches and this repository). `dfx pr guard` runs its job on `issue_comment` only for a
-   comment with `<!-- A38-REVIEW:v1 -->` or `<!-- DFX-LOCAL-CI:v1 -->` by `OWNER`, `MEMBER` or `COLLABORATOR`; on `workflow_run` of `a38 pr event`,
+   comment with `<!-- A38-REVIEW:v1 -->` or `<!-- DFX-LOCAL-CI:v1 -->` by `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` (with write access); on `workflow_run` of `a38 pr event`,
    `platform-pr-check` and `platform-static` only for a completed run of event `pull_request` (only release pull
    requests have such runs) or `workflow_dispatch` (the light runs after Review 1), never for a cancelled or skipped
    run or a push run; its schedule and a manual run stay. Every other event gets a skipped job in a group of its own.
@@ -110,7 +111,7 @@ The shared pattern (deviations below, each with its reason; no required check na
 
 **Old branches.** A branch created before this rule keeps the old workflow files until it merges `develop`: its pull request events still start the old copies of `platform-pr-check`, `platform-static` and `a38 pr event`, which take runners, and no canceller runs on its pushes; on a draft without `ci` the required check `check` of `platform-pr-check` ends skipped there, which branch protection counts as passed though nothing ran. Remedy: merge `develop` into the branch, so its next head follows this rule; before any merge of such a branch, a green `check` must have run on its head (the gate's dispatch, or `gh workflow run platform-pr-check.yml --ref <branch>`), and a pull request whose required check on its head is only skipped is not merged.
 
-**Comments that start a job.** The gate's job runs only for a trusted Review 1 comment, and the guard's job for trusted A38 review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`); both are part of the review process - they read the comment and the pull request through the API, check out no code of it and build or test nothing - and are no CI of the change. The JSON of a Review 1 comment must be compact, as the review tools write it (`"defects":0`, no space): a spaced form (`"defects": 0`) does not start the gate, whose job condition looks for the compact text, while the CI controller, which uses the guard's parser, accepts it; post the comment again in the compact form.
+**Comments that start a job.** The gate's job runs only for a trusted Review 1 comment, and the guard's job for trusted A38 review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`); both are part of the review process - they read the comment and the pull request through the API, check out no code of it and build or test nothing - and are no CI of the change. The JSON of a Review 1 comment must be compact, as the review tools write it (`"defects":0`, no space): a spaced form (`"defects": 0`) does not start the gate, whose job condition looks for the compact text, while the CI controller, which uses the guard's parser, accepts it; post the comment again in the compact form. Organization members with a private membership appear as `CONTRIBUTOR`, so the gate's and the guard's comment condition accept the author associations `OWNER`, `MEMBER`, `COLLABORATOR` and `CONTRIBUTOR`; before it dispatches, the gate checks the poster's permission (`GET /repos/{repo}/collaborators/{login}/permission`: `write`, `maintain` or `admin`), else it logs a notice and stops; the guard counts reviews by user ID itself.
 
 **Deviations.**
 

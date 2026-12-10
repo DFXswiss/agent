@@ -11,11 +11,19 @@ import json
 from pathlib import Path
 from typing import Any
 
-from agent_runner.ci.controller import HELD, Controller
+import pytest
+
+from agent_runner.ci.controller import HELD, Controller, Head, Metrics, Run
+from agent_runner.ci.definition import HEAVY, LIGHT, Check
 from agent_runner.ci.github import Order, Pull
 
-from .kit import SHA, config_data
+from .kit import SHA, config, config_data
 from .test_controller import NEW, _controller, _statuses, _tick
+
+
+def config_data_repository() -> Any:
+    return config().repositories[0]
+
 
 LIGHT_ONLY = json.dumps({"checks": [{"name": "lint", "kind": "light", "command": "make lint"}]}).encode()
 WALL = 1_000_000.0
@@ -72,6 +80,18 @@ def test_the_controller_reads_a_compact_and_a_spaced_review_block_alike() -> Non
     assert _block_ok(body.replace('"defects":0', '"defects": 0'), SHA)
     assert not _block_ok(body.replace('"defects":0', '"defects":1'), SHA)
     assert not _block_ok(body, NEW)
+
+
+@pytest.mark.parametrize("kind", [LIGHT, HEAVY])
+def test_the_room_wait_of_every_check_starts_at_the_review_1_finding(kind: str) -> None:
+    """`agent_ci_oldest_room_wait_seconds` (ADR-817) counts from the later of the queueing and the Review 1 finding for
+    a light check as for a heavy one: before the finding a check waits for the review, not for room."""
+    check = Check("lint", "make lint", "standard", 600, kind=kind)
+    repository = config_data_repository()
+    head = Head(repository, 7, SHA, None, [Run(check, 0.0)], reviewed=True, reviewed_at=3600.0)
+    assert "agent_ci_oldest_room_wait_seconds 60" in Metrics().render([head], 3660.0)
+    held = Head(repository, 8, SHA, None, [Run(check, 0.0)])
+    assert "agent_ci_oldest_room_wait_seconds 0" in Metrics().render([held], 3660.0)
 
 
 def test_the_label_ci_does_not_lift_the_hold(tmp_path: Path) -> None:

@@ -375,8 +375,8 @@ class Head:
     definition: bytes | None = None
     """The base's `.agent/ci.json` the checks come from (None: the base has none)."""
     reviewed: bool = False
-    """The defect-free Review 1 comment of this head was posted (`Controller._reviewed`); its heavy checks start only
-    then (ADR-655 as amended by ADR-889: the hold applies to heavy checks only)."""
+    """The defect-free Review 1 comment of this head was posted (`Controller._reviewed`); its checks, light and heavy,
+    start only then (ADR-655, ADR-902)."""
     review_read_at: float | None = None
     """When GitHub's comments of the pull request were last read for the head's Review 1 comment."""
     summary_posted: tuple[str, str] | None = None
@@ -615,15 +615,15 @@ class Metrics:
         runs = [run for head in heads for run in head.runs]
         waiting = [run for run in runs if run.state == "queued"]
         oldest = max((now - run.queued_at for run in waiting), default=0.0)
-        # ADR-817: only checks that may start wait for room - a heavy check once its head's Review 1 comment was found,
-        # counted from the later of its queueing and the finding; a light check from its queueing (ADR-889). A held or
-        # paused check waits for the review or the label, not for the platform.
+        # ADR-817: only checks that may start wait for room - every check, light or heavy, once its head's Review 1
+        # comment was found (ADR-902), counted from the later of its queueing and the finding. A held or paused check
+        # waits for the review or the label, not for the platform.
         room = max(
             (
                 now
                 - max(
                     run.queued_at,
-                    head.reviewed_at if run.check.heavy and head.reviewed_at is not None else run.queued_at,
+                    head.reviewed_at if head.reviewed_at is not None else run.queued_at,
                 )
                 for head in heads
                 for run in head.runs
@@ -1756,8 +1756,8 @@ class Controller:
 
     @staticmethod
     def shown(head: Head, run: Run) -> str:
-        """The state of a check as its page shows it: `held` while a heavy check waits for its head's Review 1 comment
-        (ADR-655, ADR-889), `superseded` when a newer head cancelled it, else its own state."""
+        """The state of a check as its page shows it: `held` while a check, light or heavy, waits for its head's
+        Review 1 comment (ADR-655, ADR-902), `superseded` when a newer head cancelled it, else its own state."""
         if head.held(run):
             return "held"
         if run.state == "cancelled" and run.reason == "superseded":

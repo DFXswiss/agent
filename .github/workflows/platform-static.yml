@@ -10,8 +10,8 @@
 # It is a light check (lint, format, types, no service, no database) under the rule "No CI before Review 1" (ADR-902,
 # CONTRIBUTING.md): an ordinary pull request never starts it by an event of its own. The gate ci-after-review-1.yml
 # dispatches it once a Review 1 comment names the pull request's current head (a draft also needs the label `ci`, and
-# the gate dispatches it only when the change touches the paths below); the job runs only while that head is still the
-# branch's tip. Every push to develop, staging and main runs it, and so does the release pull request develop ->
+# the gate dispatches it only when the change touches the paths below); a dispatch whose head is no longer the branch's
+# tip fails in its first step, without checkout. Every push to develop, staging and main runs it, and so does the release pull request develop ->
 # staging or staging -> main from this repository's own branch (no review comments by the repository's rule; when it
 # touches the paths below). A newer commit on a branch cancels a dispatched run at once (ci-cancel-platform-static.yml,
 # the same group). No label starts it; the heavy suites run only on an explicit manual start. staging and main are the
@@ -59,17 +59,26 @@ concurrency:
 jobs:
   static:
     # No CI before Review 1 (ADR-902): a push to develop, staging or main; the release pull request; or the dispatch of
-    # the gate (or a person) whose head is still the branch's tip.
+    # the gate (or a person). A dispatch whose head is no longer the branch's tip runs and fails in its first step
+    # (fail closed: a skipped job would count as passed); that costs seconds of a runner, only in that race.
     if: >-
       (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' ||
       github.ref == 'refs/heads/main')) ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
       ((github.head_ref == 'develop' && github.base_ref == 'staging') ||
       (github.head_ref == 'staging' && github.base_ref == 'main'))) ||
-      (github.event_name == 'workflow_dispatch' && inputs.head == github.sha)
+      github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 9
     steps:
+      - name: The head is still the one the gate checked
+        if: github.event_name == 'workflow_dispatch' && inputs.head != github.sha
+        env:
+          HEAD_INPUT: ${{ inputs.head }}
+          BRANCH_TIP: ${{ github.sha }}
+        run: |
+          echo "::error title=ci after review 1::the branch moved after the gate's check (${HEAD_INPUT} -> ${BRANCH_TIP}); post Review 1 for the new head"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

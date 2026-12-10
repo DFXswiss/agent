@@ -800,8 +800,8 @@ def test_a_check_kept_for_a_remote_owner_holds_the_checks_of_later_heads(tmp_pat
 
 
 def test_within_a_rank_the_head_accepted_first_takes_the_room_first(tmp_path: Path) -> None:
-    """ADR-889: light checks wait for no Review 1 comment, so within a rank the head the controller accepted first goes
-    first (before: the head whose Review 1 comment came first)."""
+    """ADR-889: within a rank the head the controller accepted first goes first (before: the head whose Review 1
+    comment came first); since ADR-902 every check waits for its head's Review 1 comment before it competes for room."""
     pulls = [Pull(3, "3" * 40, "develop"), Pull(4, "4" * 40, "develop")]
     control, link, github, clock = _scarce(tmp_path, 0, pulls)
     github.open = [pulls[1]]
