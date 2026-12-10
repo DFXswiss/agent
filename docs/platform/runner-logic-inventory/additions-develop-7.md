@@ -66,8 +66,9 @@ Line numbers refer to e5d951d.
 - two devices differ: after a restart or a move of the session the counts are gone, so the same typed turn is
   attributed to a person on one device and to nobody on another; a release with another grace names another person.
 - verdict: moves
-- why: who acts in a turn is CR-01's question and WP-15 stamps it at the party that verifies the prompt; the terminal
-  connections are granted by the hub, which can name the writer of a typed turn the same way for every device.
+- why: who acts in a turn is CR-01's question, stamped centrally by WP-15; the terminal connections are granted by the
+  hub, which can name the writer of a typed turn the same way for every device. The item is in WP-07, which owns
+  `terminal/attached.py` (SE-27), so no second package edits that file.
 - adr538: none
 - risk: low
 
