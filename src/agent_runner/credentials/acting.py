@@ -127,9 +127,10 @@ NO_ACTOR = (
 TURN_ACTOR = "(SELECT s.turn_actor FROM runner.session s WHERE s.id = %s)"
 """SQL of the acting user of a session's turn (parameter: the session ID), recorded with a pause."""
 CONTINUED = "session.continued"
-CAUSES = frozenset({"credit", "model", "retry", "branch", "mode"})
+CAUSES = frozenset({"credit", "model", "retry", "branch", "mode", "wait"})
 """The causes of a prompt the runner writes itself: a credit or model pause, a model retry, the branch keeper's notice
-(`github.keeper`) and the wake of a working mode's driver (`modes.drivers.wake`, migration `0064_mode_wake`)."""
+(`github.keeper`), the wake of a working mode's driver (`modes.drivers.wake`, migration `0064_mode_wake`) and the wake
+of a main session for a subagent or an operation it waits for (`pings.wake`, migration `20261210102738_wait_wake`)."""
 
 
 class Acting(Protocol):

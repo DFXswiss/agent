@@ -1730,9 +1730,10 @@ null only for such a session resolved before the label was stored. Deltas of dif
   over its notice while a prompt of a person waits for it - routed, or stored for the task and still on its way
   (60 s); the delivery resumes the session for the instruction and hands it over first. The wake of a working mode's
   driver (`modes.drivers.wake`) does the same: a waiting instruction is handed over first, and a wake that must wait
-  stays in `runner.mode_driver.wake_ref` (migration `0064_mode_wake`) for a later pass. The acceptance of a prompt
-  the runner wrote itself (`runner.platform_prompt`: a keeper notice, a continuation, a mode's wake with the cause
-  `mode`) moves the session to `working`
+  stays in `runner.mode_driver.wake_ref` (migration `0064_mode_wake`) for a later pass. The wake for a subagent or an
+  operation a main session waits for (§9 "Wake") is not handed over while such an instruction waits: its turn shows
+  the ping. The acceptance of a prompt the runner wrote itself (`runner.platform_prompt`: a keeper notice, a
+  continuation, a mode's wake with the cause `mode`, a wake with the cause `wait`) moves the session to `working`
   with the reason `platform_prompt`, which the hub does not count as a delivered prompt of a person. A delivery row
   still `pending` is never adopted as `accepted` from the hub's `delivered_prompt_event_ids` (this device never handed
   it over); a hand-over whose row ended meanwhile is logged (`not_handed`).
@@ -2209,8 +2210,33 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   on this device; wg level: of the wg; task level: of the task). Content-free: kind, level, IDs only.
 - Guest stores the ping (`ping` table). Delivery: on the next response to `PreToolUse`, `PostToolUse` or
   `UserPromptSubmit` of that session, the api adds the `additionalContext` notice of `03-api.md` §8.2 (once per
-  pending batch) and on `get_notifications` returns the list and marks delivered. The TUI is never typed into
-  and the session is never interrupted; an idle session sees the notice with its next prompt.
+  pending batch) and on `get_notifications` returns the list and marks delivered. The ping itself is never typed
+  into the TUI and a working session is never interrupted; an idle main session is woken (Wake, below), any other
+  idle session sees the notice with its next prompt.
+- Wake (`pings/wake.py`): an undelivered `subagent.finished` or `operation.finished` ping of a main session (depth 0)
+  that is `idle` or `suspended` wakes it while the ping is younger than an hour, no instruction of a person waits for
+  the session and no credit or model pause holds it: the session gets "A turn of your subagent {id} ended. Read its
+  answer with get_subagent_result and continue." or "Operation {id} finished. Read its result with get_operation and
+  continue.", with the sender line `speaker.PLATFORM_WAIT` and the acting user of its last turn. The candidates are
+  the `runner.ping` rows themselves; the wake is stored as a prompt of the platform (`runner.platform_prompt`, cause
+  `wait`, runner migration `20261210102738_wait_wake`, stable ID per ping) only right before it is handed to the
+  guest, so a row exists only for an attempted wake. The notifier hands it over at once only to an `idle` session; a `suspended` one
+  is resumed by the next reconcile run (step `pings`, 30 s), so the subagent controller and the operation pipeline
+  never wait for a resume. A wake not handed over is tried again by each reconcile run while its ping is young; then
+  the ping stays the fallback. No wake for a subagent session (it waits with `wait_seconds`), an operation of the class
+  `ask` (the person's answer is a prompt), an operation a working mode's driver wakes for itself, or the end of a
+  child whose VM moved (stored with `runner.ping.wake` false). A session so waits for a subagent or a pending
+  operation by ending its turn instead of asking again; `get_operation` and `get_subagent_result` wait 30 s when the
+  call gives no `wait_seconds`. The answers it waits with say so (`pings/note.py`, contract change WAKE-NOTE): a
+  `pending` answer of `get_operation` and an answer of `get_subagent_result` while the child's turn waits or runs carry
+  `wake`, one sentence that the session gets a prompt when it is done and, with nothing else to do, ends its turn
+  instead of asking again - only for a main session and its own operation (`operation.finished` goes to the session
+  that requested it), not for a duplicate whose original still runs (no notice of its own), not for an operation of
+  the class `ask`, and only for a guest with the change. No rule and no refusal: a session may still ask. Every end wakes: a child that fails, is cancelled
+  or times out pings like a turn's end (§13), a failed or expired operation is final like a successful one (§12 step
+  7), a ping survives a runner restart in `runner.ping` and the next reconcile run hands its wake over, and the
+  pipeline sends the notice before it marks the answer answered, so a restart in between sends it again. The wake
+  needs nothing of the hub.
 - Delivery journaled (`ping.delivered`) and audited (`ping.delivered`) for every ping; for a hub ping the audit also
   marks the hub `session_ping` row delivered, the runner's own pings have no hub row (KOR-07). Never via `Stop` (a `Stop` hook answer with context would force the session to continue).
 
@@ -3232,7 +3258,8 @@ Pipeline for every `request_operation`:
    `dedupe_tag` of its `operation.result`); any other original the hub names stays `pending` with `duplicate_of`.
 7. Result: outbox `event` (`operation.result`, with `dedupe_tag` when the registration had a dedupe slot) then
    `operation_transition`, then `POST /v1/pending/{id}/answer`.
-   If the MCP call already returned `pending`, a ping `operation.finished` is sent.
+   If the MCP call already returned `pending`, a ping `operation.finished` is sent, which wakes an idle main session
+   (§9 "Wake").
 
 ### 12.1 Executors (host side, REST only, no `git` binary, scratch under `tmp/op-<id>`)
 
@@ -3500,7 +3527,8 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   `subagent.request`".
 - **Turns.** A child keeps running after a turn: when a turn ends (`idle`), the last assistant message (≤ 64 KiB)
   is the result of that instruction and the parent gets the ping `subagent.finished` (per turn, ping ID stable per
-  child and instruction, `ref` = the child; only for a parent that has not ended). A turn that ends with
+  child and instruction, `ref` = the child; only for a parent that has not ended), which wakes an idle main session
+  (§9 "Wake"). A turn that ends with
   `StopFailure` fails the child `agent_exited` - except a retryable model error (`rate_limit`, `overloaded`,
   `server_error`): that turn stays the instruction's turn and the platform continues it (§ "Model rate limit"), and
   only when it gives up does the child fail. Until then the parent's next instruction waits as behind any running
