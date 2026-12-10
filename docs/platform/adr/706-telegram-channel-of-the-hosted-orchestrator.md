@@ -483,11 +483,11 @@ inventory of pull request #907). This section takes over the parts that need no 
   `401` is `token_revoked`. `/start` is not listed: it carries the link code (§3).
 - **`/help` and `/status`** of a linked account, alone (`/help@<bot>` only for the record's username, as `/start`): a
   fixed text in English and German, never a prompt; `/status` names the state of the orchestrator's session as the
-  serving device holds it - working on a turn, waiting for a message, paused (the next message wakes it), starting, or
+  serving device holds it - working on a turn, waiting for a message, paused (a message wakes it when it can be resumed), starting, or
   not running (the fixed text of §6). With more text, or addressed to another bot, they are prompts like any text.
   Strangers stay refused silently (§6).
 - **Receipt** (nanobot's `react_emoji`): a prompt or voice message the orchestrator took (`accepted`) gets the reaction
-  👀 on its message (`setMessageReaction`). When the mirror settles a message for that chat, the reactions of the
+  👀 on its message (`setMessageReaction`). When the mirror delivers a message to that chat (not one blocked or failed), the reactions of the
   messages marked until then are owed to come off, and every pass of the mirror takes off what is owed - also after a
   pass the bot's pause or a `429` ended, at the first pass after it. Best effort: a failure is logged by its kind and
   not repeated, a `401` of taking one off is `token_revoked` (it stays owed for the next token); the marks live in the

@@ -94,6 +94,8 @@ def test_a_report_of_the_orchestrator_renders_every_element() -> None:
         ("_see https://example.com/a_", "<i>see https://example.com/a</i>"),
         ("see https://example.com/a.", "see https://example.com/a."),
         ("****x****", "<b>**x</b>**"),
+        ("[a](https://x.com/?u,https://y.com)", '<a href="https://x.com/?u,https://y.com">a</a>'),
+        ("[see https://y.com/_a_](https://x.com)", '<a href="https://x.com">see https://y.com/_a_</a>'),
         ("https://a.com/x_y_z and _it_", "https://a.com/x_y_z and <i>it</i>"),
         ("[https://a.com/_b_](https://a.com/_b_)", '<a href="https://a.com/_b_">https://a.com/_b_</a>'),
         ("#hashtag ohne Leerzeichen", "#hashtag ohne Leerzeichen"),

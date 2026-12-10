@@ -1073,8 +1073,8 @@ async def _act(item: _Item, bot: Bot) -> bool:
 
 async def _status(item: _Item) -> str:
     """The text of `/status`: the state of the orchestrator's session as this device holds it (no hub request) - not
-    running (ended, unknown here, or its orchestrator revoked), working on a turn, waiting for a message, paused (the
-    next message wakes it, as `_prompt` does) or starting."""
+    running (ended, unknown here, or its orchestrator revoked), working on a turn, waiting for a message, paused (a
+    message wakes it when `_prompt` can resume it; not during a credit or model pause or its backoff) or starting."""
     async with session(item.context.pool) as conn:
         current = await records.get(conn, item.poll.session_id)
         pairing = await orchestrator_store.get(conn, item.poll.session_id)

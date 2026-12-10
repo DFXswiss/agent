@@ -4186,7 +4186,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    the owner's bridge (`bridge._command_menu`; a failure logged, a `429` the pause, a `401` `token_revoked`). A linked
    account's `/help` or `/status` alone (`inbound.command`) is answered with a fixed text and never handed over;
    `/status` reads the session's local state. A prompt or voice message the guest took gets the receipt 👀
-   (`setMessageReaction`, `receipts.mark`); when the mirror settles a message for that chat the marks until then are
+   (`setMessageReaction`, `receipts.mark`); when the mirror delivers a message to that chat (not one blocked or failed) the marks until then are
    owed to come off (`receipts.answered`), and every pass takes off what is owed (`receipts.clear_owed`, also after a
    pass the pause ended); best effort, the marks in the daemon's memory. A prompt that replies to a message carries the
    quoted part, or that message's text or caption, in one line before it (`inbound.with_reply`, cut at 4096

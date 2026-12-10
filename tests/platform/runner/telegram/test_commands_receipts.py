@@ -452,9 +452,10 @@ def test_the_command_menu_is_set_once_per_checked_record(store_dsn: str, monkeyp
         assert rig.env.log().count("commands_failed") == logged + 1
         assert "kind=rate_limited" in rig.env.log()
         assert len(rig.bot.menus) == 3
-        before = rig.bot.calls.count("setMyCommands")
+        before, logged = rig.bot.calls.count("setMyCommands"), rig.env.log().count("commands_failed")
         await bridge.poll_once(rig.context, ALICE, backoff(), checked)  # the pause holds: nothing tried
         assert rig.bot.calls.count("setMyCommands") == before
+        assert rig.env.log().count("commands_failed") == logged  # not even a refusal of the paused client
         rig.env.clock.now += 2
         await bridge.poll_once(rig.context, ALICE, backoff(), checked)  # after the pause: the menu of version 3
         assert len(rig.bot.menus) == 5

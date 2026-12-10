@@ -255,8 +255,8 @@ def html(text: str) -> str:
     # a heading is bold as a whole: its own bold marks would nest `<b>` in `<b>`
     text = _HEADING_RE.sub(lambda found: "<b>" + re.sub(r"\*\*|__", "", found.group(1)) + "</b>", text)
     text = _quotes(text)
+    text = _LINK_RE.sub(_link(held), text)  # first: an address inside a link's target stays the target
     text = _BARE_ADDRESS_RE.sub(lambda found: held.hold(found.group(0)), text)
-    text = _LINK_RE.sub(_link(held), text)
     for pattern in _BOLD_ITALIC_RE:  # before bold and italic, which would nest them the wrong way round
         text = pattern.sub(r"<b><i>\1</i></b>", text)
     for pattern in _BOLD_RE:
