@@ -11,11 +11,11 @@
 # CONTRIBUTING.md): an ordinary pull request never starts it by an event of its own. The gate ci-after-review-1.yml
 # dispatches it once a Review 1 comment names the pull request's current head (a draft also needs the label `ci`, and
 # the gate dispatches it only when the change touches the paths below); a dispatch whose head is no longer the branch's
-# tip fails in its first step, without checkout. Every push to develop, staging and main runs it, and so does the release pull request develop ->
-# staging or staging -> main from this repository's own branch (no review comments by the repository's rule; when it
-# touches the paths below). A newer commit on a branch cancels a dispatched run at once (ci-cancel-platform-static.yml,
-# the same group). No label starts it; the heavy suites run only on an explicit manual start. staging and main are the
-# branches of the STG and production environments (ADR-758).
+# tip fails in its first step, without checkout. Every push to develop, staging and main runs it, and so does the
+# release pull request develop -> staging or staging -> main from this repository's own branch (no review comments by
+# the repository's rule; when it touches the paths below). A newer commit on a branch cancels a dispatched run at once
+# (ci-cancel-platform-static.yml, the same group). No label starts it; the heavy suites run only on an explicit manual
+# start. staging and main are the branches of the STG and production environments (ADR-758).
 name: platform-static
 
 on:

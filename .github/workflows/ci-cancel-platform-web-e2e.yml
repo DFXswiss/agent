@@ -1,7 +1,8 @@
 # No CI before Review 1 (ADR-902), "a newer commit cancels everything of the older one at once": a push to a branch
 # other than develop, staging and main, or the close of a pull request from such a branch of this repository, enters
-# the concurrency group of the heavy suite platform-web-e2e.yml (started by hand) on that branch and cancels its running or
-# waiting run. Its only job is skipped by its condition, so it takes no runner; its name is no required check. A closed
+# the concurrency group of the heavy suite platform-web-e2e.yml (started by hand) on that
+# branch and cancels its running or waiting run.
+# Its only job is skipped by its condition, so it takes no runner; its name is no required check. A closed
 # release pull request, fork pull request or other pull request whose head is develop, staging or main cancels only
 # its own runs (the group of its pull_request runs, refs/pull/<n>/merge), never that branch's push runs. develop,
 # staging and main keep their own runs (their pushes run the light checks themselves, and the deploy workflows keep

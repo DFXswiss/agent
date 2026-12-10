@@ -3053,6 +3053,113 @@ def test_the_docs_state_that_a_moved_head_fails_closed(relative: str) -> None:
     assert normal(RACE_RULE) in _doc(relative)
 
 
+RACE_COST_RULE = (
+    "The failed run of that race is no cancelled run: it completes as `failure`, so the guard's `workflow_run` branch "
+    "starts one guard job for it (a standard runner, at most 4 minutes, the guard's timeout for a pull request's "
+    "run), which reads the pull request and builds or tests nothing; that job is part of the accepted cost of the "
+    "race."
+)
+"""Review 1 pass 6 (2): the race of a moved head also costs one guard job."""
+
+
+def _comments(relative: str) -> str:
+    """The comment text of a workflow file, without the `#` of each line."""
+    lines = (ROOT / relative).read_text(encoding="utf-8").splitlines()
+    return normal(" ".join(line.lstrip()[1:] for line in lines if line.lstrip().startswith("#")))
+
+
+@pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "docs/a38-guard.md"])
+def test_the_docs_state_the_guard_job_of_the_race(relative: str) -> None:
+    assert normal(RACE_COST_RULE) in _doc(relative)
+
+
+def test_the_gate_header_states_the_guard_job_of_the_race() -> None:
+    assert normal(RACE_COST_RULE) in _comments(f".github/workflows/{GATE_FILE}")
+
+
+def test_the_race_cost_matches_the_guard_timeout() -> None:
+    """The 4 minutes of the race's guard job are the guard's timeout for a pull request's run."""
+    timeout = str(load(WORKFLOWS / "a38-guard.yml")["jobs"]["guard"]["timeout-minutes"])
+    assert timeout.endswith("&& 45 || 4 }}")
+
+
+def test_the_adr_names_the_race_cost_among_the_consequences() -> None:
+    consequences = _doc("docs/platform/adr/902-no-ci-before-review-1.md").split("## Consequences", 1)[1]
+    assert normal(RACE_CONSEQUENCE) in consequences
+
+
+RACE_CONSEQUENCE = (
+    "A head pushed in the race between the gate's check and its dispatch costs seconds of a runner for each failed "
+    "light job and one guard job of at most 4 minutes for each failed completion; nothing else runs for it."
+)
+WHERE_RULE = (
+    "Which files a workflow runs from decides when it acts: the gate (`issue_comment`) and the guard "
+    "(`issue_comment`, `workflow_run`, `schedule`) run from the workflow files of the default branch, so they act "
+    "once this change is on `develop`; the cancellers (`push`, `pull_request` `closed`) and the light workflows run "
+    "from the files of the event's commit - the pushed commit, or the pull request's merge commit - so a branch gets "
+    "its cancellers only once it carries them, that is once it has taken `develop` (Old branches)."
+)
+"""Review 1 pass 6 (6): only the gate and the guard run from the default branch."""
+SKIP_RULE = (
+    "A commit message with `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]`, or with the "
+    "trailer `skip-checks: true`, starts no `push` workflow, so the cancellers do not fire and the runs of the older "
+    "commit go on; such markers must not be used on a branch of this repository."
+)
+"""Review 1 pass 6 (7): a skip marker silences the cancellers."""
+
+
+def test_the_adr_states_where_the_workflows_run_from() -> None:
+    consequences = _doc("docs/platform/adr/902-no-ci-before-review-1.md").split("## Consequences", 1)[1]
+    assert normal(WHERE_RULE) in consequences
+
+
+@pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
+def test_the_docs_forbid_skip_markers(relative: str) -> None:
+    assert normal(SKIP_RULE) in _doc(relative)
+
+
+TOUCHED_WORKFLOWS = (
+    *(f".github/workflows/{name}" for name in sorted(LIGHT_FILES)),
+    f".github/workflows/{GATE_FILE}",
+    *(f".github/workflows/{CANCEL_PREFIX}{target}" for target in sorted(CANCEL_TARGETS)),
+    ".github/workflows/a38-guard.yml",
+    ".github/workflows/a38-pr-event.yml",
+    ".github/workflows/platform-release-source.yml",
+    "examples/a38-guard.yml",
+    "examples/a38-pr-event.yml",
+)
+"""The workflow files this rule wrote or changed."""
+
+
+@pytest.mark.parametrize("relative", TOUCHED_WORKFLOWS)
+def test_the_workflow_files_of_the_rule_are_tidy(relative: str) -> None:
+    """No trailing whitespace, and no comment line over 120 characters."""
+    for number, line in enumerate((ROOT / relative).read_text(encoding="utf-8").splitlines(), start=1):
+        assert line == line.rstrip(), f"{relative}:{number}: trailing whitespace"
+        if line.lstrip().startswith("#"):
+            assert len(line) <= 120, f"{relative}:{number}: comment line of {len(line)} characters"
+
+
+@pytest.mark.parametrize("relative", [".github/workflows/a38-guard.yml", "examples/a38-guard.yml"])
+def test_the_guard_s_concurrency_comment_names_both_markers_and_the_app(relative: str) -> None:
+    comment = _comments(relative)
+    idle = comment[comment.index("A run with nothing to do") :]
+    for part in ("review or local-report marker", "OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR", "dfx-agent[bot]"):
+        assert part in idle, part
+
+
+def test_the_guard_docs_name_both_markers_and_the_app_for_the_idle_group() -> None:
+    text = _doc("docs/a38-guard.md")
+    idle = text[text.index("A run with nothing to do gets an `idle` group") :].split("Its manual dispatch", 1)[0]
+    for part in (
+        "`<!-- A38-REVIEW:v1 -->`",
+        "`<!-- DFX-LOCAL-CI:v1 -->`",
+        "`dfx-agent[bot]`",
+        "a comment of that App is kept",
+    ):
+        assert part in idle, part
+
+
 def test_the_adr_states_that_a_closed_pull_request_ends_its_runs() -> None:
     assert normal(CLOSE_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
     assert normal(RELEASE_CLOSE_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
@@ -3219,6 +3326,9 @@ OLD_TEXTS = (
     "Unexpected inputs",  # the former 422 fallback: no second dispatch without inputs (ADR-902)
     "dispatched without inputs",
     "dispatches once more without inputs",
+    "the workflows run from the default branch, so the gate and the cancellers",  # cancellers run from the event commit
+    "or the poster is an allowlisted platform App (the guard counts reviews by user ID) (the guard's own",  # garbled
+    "and the concurrency group is `<workflow name>",  # the dangling fragment of ADR-902 section 1 point 1
 )
 """Stale texts of the old behaviour: the three-value association list, a skip on a moved head, light checks that start
 without Review 1."""

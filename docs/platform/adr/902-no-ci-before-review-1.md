@@ -62,8 +62,9 @@ The shared pattern (deviations below, each with its reason; no required check na
 
    and a first step, before the checkout, that fails a dispatch whose `inputs.head != github.sha`. A dispatch whose head is no longer the branch's tip (a push between the gate's check and the dispatch) runs and fails in its first step, without checkout ("the branch moved after the gate's check; post Review 1 for the new head"): a skipped job would count as passed, so it fails closed, which costs seconds of a runner only in that race. The first step's failure cannot be bypassed: it has exactly the keys `name`, `if`, `env` and `run`, the light jobs carry no `continue-on-error`, the light workflows and jobs carry no `defaults` (no default `shell` or `working-directory`) and exactly the pinned `env`, and the `if:` of a later step either names no status function (GitHub's implicit `success() &&` then holds) or is exactly `success()` or a top-level conjunction starting with `success() &&` (function names compared without case, one `${{ }}` unwrapped only when it is exactly the whole value, nothing trimmed); a condition that then still contains `${{` or `}}` anywhere, also inside a string or because a space or a block scalar's newline stands before or after the template, is refused, since GitHub splits such a template into `format(...)` and drops the implicit `success() &&`, a condition with unbalanced parentheses is refused, and so is every other condition, whatever the event. Nothing around the first step may neutralise it either: the light workflows have no `defaults` at the workflow or job level (a default shell such as `true {0}` would replace bash, a default `working-directory` would move or fail it before its `run`), and their workflow- and job-level `env` is exactly a pinned map, today empty (`BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `BASH_FUNC_*` or `PATH` would change what its bash runs). No action may run before it either: an action's `pre` hook (`runs.pre` of a JavaScript action, `pre-entrypoint` of a container action) runs before the first step and could write `BASH_ENV` or `PATH` through `$GITHUB_ENV` and `$GITHUB_PATH` or start a container, so each light job may use only the actions it uses today, pinned by exact name and commit (`actions/checkout` in both, `actions/setup-python` in `platform-static`; neither has a `pre` hook), and every other `uses:` - another action or ref, a local `./` action, a `docker://` image or a called workflow - is refused. The first step is compared whole, its `run` text included, so no line may be added, removed or changed (an early `exit 0` on GitHub or a replaced `exit 1` would make it green), and each light job runs on exactly `runs-on: ubuntu-latest` (no self-hosted runner, label list, group or expression).
 
-   and the concurrency group is `<workflow name>-${{ github.ref }}` with `cancel-in-progress: true`: a dispatched run
-   on a branch, a push run of develop, staging or main, and the canceller of a push (point 3) share it.
+   The concurrency group of each light workflow is `<workflow name>-${{ github.ref }}` with `cancel-in-progress:
+   true`: a dispatched run on a branch, a push run of develop, staging or main, and the canceller of a push (point 3)
+   share it.
 2. **The gate** `ci-after-review-1.yml` (name `ci after review 1`, job `dispatch light checks`) runs on
    `issue_comment` (`created`) and by hand (`workflow_dispatch` with `pr`). Its job condition is true only for a
    comment on a pull request that holds the review marker, a first-review title (`First review with ` or `Erster Review mit `, any reviewer) and `"defects":0` (written without spaces, as the review comments are), and whose author association is
@@ -85,7 +86,10 @@ The shared pattern (deviations below, each with its reason; no required check na
    or main is keyed by its own `refs/pull/<n>/merge`), with exactly the
    target's group on that branch and `cancel-in-progress: true`; its one job is skipped by `if: false` and is named `cancel older runs (<target>)`, never a
    required check name. A workflow run enters its concurrency group when it is queued, before its jobs are decided, so
-   it cancels the older commit's running or waiting run at once and takes no runner itself.
+   it cancels the older commit's running or waiting run at once and takes no runner itself. A commit message with
+   `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]`, or with the trailer `skip-checks: true`,
+   starts no `push` workflow, so the cancellers do not fire and the runs of the older commit go on; such markers must
+   not be used on a branch of this repository.
 4. **Control workflows.** `a38 pr event` runs only for the release pull requests (trigger into `staging` and `main`,
    job condition the release branches and this repository). `dfx pr guard` runs its job on `issue_comment` only for a
    comment with `<!-- A38-REVIEW:v1 -->` or `<!-- DFX-LOCAL-CI:v1 -->` by `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` or by the allowlisted platform App `dfx-agent[bot]` (no
@@ -111,7 +115,7 @@ The shared pattern (deviations below, each with its reason; no required check na
 | `platform-guest-linux.yml` | `workflow_call` of `platform-runner`, by hand | unchanged | deviation 2 |
 | `agent-core-dev.yaml`, `agent-core-prd.yaml` | push to develop / main | unchanged | deploy, own serialization; no pull request event |
 
-**Cancelled runs.** A cancelled run starts no guard job: a dispatched light run that a new commit or the close of its pull request cancelled ends `cancelled`, and the guard's `workflow_run` branch requires a conclusion other than `cancelled` (and `skipped`), in its job condition and in its concurrency expression alike, so the new head, which has no Review 1 comment yet, starts nothing.
+**Cancelled runs.** A cancelled run starts no guard job: a dispatched light run that a new commit or the close of its pull request cancelled ends `cancelled`, and the guard's `workflow_run` branch requires a conclusion other than `cancelled` (and `skipped`), in its job condition and in its concurrency expression alike, so the new head, which has no Review 1 comment yet, starts nothing. The failed run of that race is no cancelled run: it completes as `failure`, so the guard's `workflow_run` branch starts one guard job for it (a standard runner, at most 4 minutes, the guard's timeout for a pull request's run), which reads the pull request and builds or tests nothing; that job is part of the accepted cost of the race.
 
 **Closed pull requests.** Closing a pull request from a branch of this repository ends its light and heavy runs the same way: the cancellers also run on `pull_request` `closed`, keyed by the pull request's head branch, with their job skipped. Closing a release pull request, a pull request from a fork or any other pull request whose head is `develop`, `staging` or `main` cancels only that pull request's own runs (the group of its `pull_request` runs, keyed by `refs/pull/<n>/merge`), never the push runs of that branch.
 
@@ -161,8 +165,14 @@ open pull request by head repository, branch and SHA) and change only their two 
   A head pushed after Review 1 needs a new Review 1 comment before anything runs again.
 - The guard learns of an ordinary pull request's pushes, edits and Ready only from review comments, its completed light
   runs and its schedule (twice an hour), no longer from every pull request event.
-- Settings outside this repository (a person): the workflows run from the default branch, so the gate and the
-  cancellers act once this change is on `develop`; branch protection or rulesets of `develop` that require `check` or
+- A head pushed in the race between the gate's check and its dispatch costs seconds of a runner for each failed light
+  job and one guard job of at most 4 minutes for each failed completion; nothing else runs for it.
+- Which files a workflow runs from decides when it acts: the gate (`issue_comment`) and the guard (`issue_comment`,
+  `workflow_run`, `schedule`) run from the workflow files of the default branch, so they act once this change is on
+  `develop`; the cancellers (`push`, `pull_request` `closed`) and the light workflows run from the files of the event's
+  commit - the pushed commit, or the pull request's merge commit - so a branch gets its cancellers only once it carries
+  them, that is once it has taken `develop` (Old branches).
+- Settings outside this repository (a person): branch protection or rulesets of `develop` that require `check` or
   `static` keep working (the dispatched run's check runs land on the head commit); a rule that requires a check of
   `a38 pr event` (`event`) must drop it, since an ordinary pull request no longer has one.
 - Not verified on GitHub before the merge: that a completed run dispatched with `GITHUB_TOKEN` starts the guard's
