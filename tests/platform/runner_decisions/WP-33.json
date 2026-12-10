@@ -1,0 +1,16 @@
+{
+  "ceiling": 6,
+  "names": {
+    "agent_runner.skills.fetch": {
+      "LOAD_TIMEOUT_S": "AD-02",
+      "MIN_ATTEMPT_S": "AD-02",
+      "REQUEST_TIMEOUT_S": "AD-02",
+      "RETRY_DELAYS_S": "AD-02",
+      "TOTAL_TIMEOUT_S": "AD-02"
+    },
+    "agent_runner.skills.session_request": {
+      "CATCH_UP_S": "AD-03"
+    }
+  },
+  "settings": {}
+}

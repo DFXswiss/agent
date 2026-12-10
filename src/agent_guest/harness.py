@@ -31,6 +31,12 @@ The context block has a fixed structure (decisions/GST-02.md):
 6. ``## Restarted session`` (only for a restarted session): read the history with ``get_task_messages`` - written
    into the file of a session started with ``--resume``, which Claude Code does not read (see below); a resumed
    session learns what changed from the session notice
+6a. ``# Organization skills`` (only when the request carries ``harness.skills``, ADR-433 section 4): the commit-pinned
+   ``SKILL.md`` of every skill of the organization's set, each under ``## <name>`` inside a code fence longer than any
+   backtick run of its text, so a heading of a skill never starts a block of the platform. The sandbox keeps the
+   ``Skill`` tool and the session's home from the agent (ADR-008), so this block is how the model learns the skills.
+   They are no fact lines; a resumed or restored conversation that knows other skills (or none) gets the block of
+   its start through the session notice (``notice(..., skills=...)``, ``sessions.notice_keys``)
 7. ``# Personal rules of the task owner`` (only when the request carries ``harness.personal_rules``, ADR-344): the
    task owner's own rules verbatim, the last block of the file, so a heading of the user's text never splits a block
    of the platform. They are no fact lines: a resumed conversation keeps the rules of its first start like the rest
@@ -41,15 +47,21 @@ Interface:
 * ``SessionFacts`` - the guest-side facts of blocks 3, 5 and 6 (``profile_name``: the name of the session's rights
   profile, None without one)
 * ``load_rules(path=RULES_FILE) -> Rules`` - text and ``harness_version``
-* ``render(rules, facts, context_markdown, personal_rules=None) -> str``
+* ``render(rules, facts, context_markdown, personal_rules=None, skills=()) -> str`` - ``skills``: ``(name, SKILL.md
+  text)`` of every skill of the set
 * ``context_markdown(org, workgroup, task, owner, rights, limits, github=None) -> str`` - block 2 in its documented
   form, every name collapsed to one line (``inline``)
 * ``write(path, text)`` - atomic write, root 0444, directory 0711
 * ``TOOLS`` - ``(name, purpose, example arguments)`` of every platform tool
 * ``fact_lines(facts, context_markdown) -> list[str]`` - the fact lines of blocks 2 and 3 (headings and blank lines
   left out)
-* ``notice(sentences, current, known) -> str`` - the session notice: ``NOTICE_PREFIX``, the sentences, and the lines
-  of ``current`` that are not in ``known`` (all of them when ``known`` is None: the conversation's facts are unknown)
+* ``notice(sentences, current, known, skills=None) -> str`` - the session notice: ``NOTICE_PREFIX``, the sentences,
+  the lines of ``current`` that are not in ``known`` (all of them when ``known`` is None: the conversation's facts
+  are unknown) and, with ``skills``, the announcement of the organization's skills that replace those the
+  conversation knows
+* ``skills_block(skills) -> list[str]`` - block 6a as lines
+* ``skills_parts(block) -> list[str]``, ``skills_part(part, number, total) -> str`` - a skills block in notice-sized
+  pieces, and the notice of one piece
 """
 
 from __future__ import annotations
@@ -57,11 +69,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 RULES_FILE = "/opt/agent-guest/harness/RULES.md"
 FILE_MODE = 0o444
@@ -71,6 +84,32 @@ MAX_PERSONAL_RULES_CHARS = 20000
 PERSONAL_RULES_HEADING = "# Personal rules of the task owner"
 """The heading of the last block (ADR-344); the section "Personal rules of the task owner" of ``RULES.md`` says how
 the session treats it."""
+SKILLS_HEADING = "# Organization skills"
+"""The heading of block 6a (ADR-433 section 4); the section "Organization skills" of ``RULES.md`` says how the session
+treats it."""
+SKILLS_CHANGED_SENTENCE = (
+    "The organization's skills of this session differ from those in your instructions: the next {parts} session"
+    f" notice(s) hand over the `{SKILLS_HEADING}` block that replaces the earlier one."
+)
+NO_SKILLS_SENTENCE = (
+    f"This session has no organization skills: no `{SKILLS_HEADING}` block of your instructions applies any more."
+)
+SKILLS_PART_SENTENCE = (
+    "Organization skills, part {number} of {total} of the block that replaces the earlier one (the text inside the"
+    " fence below; the block is these texts of all parts, joined in order):"
+)
+MAX_BACKTICK_RUN = 64
+"""The longest backtick run a `SKILL.md` may hold (`skills.check`): the fence of a skill in the block is at most one
+longer, and the fence of a notice piece (``skills_part``) at most two."""
+SKILLS_PART_CHARS = 3000
+"""A piece of a skills block in one session notice: Claude Code (2.1.89 and later) adds at most 10 000 characters of a
+hook's ``additionalContext`` to the conversation, and the other texts of the same answer share them - the sender line
+(at most 2048), the draft pull request notice (``hook_addons/draft_pr.MAX_TEXT``, 4096), the waiting instruction and
+a ping notice (``hooks.py`` joins them). So a piece leaves room for all of them (ADR-433 section 4, reviews of #433;
+``tests/platform/guest/sessions/test_notice.py`` sums the bounds)."""
+SKILLS_PIECE_CHARS = SKILLS_PART_CHARS - 2 * (MAX_BACKTICK_RUN + 2 + 1)
+"""The text of a piece (``skills_parts``): its two fence lines of at most ``MAX_BACKTICK_RUN + 2`` backticks and their
+line ends keep the fenced piece within ``SKILLS_PART_CHARS``."""
 GITHUB_CONNECTED = "- GitHub of the task owner: connected as {login}"
 GITHUB_NOT_CONNECTED = (
     "- GitHub of the task owner: not connected. If the task needs GitHub, request the GitHub operation anyway; the"
@@ -91,9 +130,9 @@ ANALYSIS_BRIEF = (
 )
 
 ORCHESTRATOR_PROFILE = "orchestrator"
-"""The built-in rights profile of a hosted orchestrator of the user (ADR-320 section 3; any number, ADR-432)."""
+"""The built-in rights profile of a hosted orchestrator of the user (ADR-320 section 3; one per user, ADR-763)."""
 ORCHESTRATOR_BRIEF = (
-    "This session is a hosted orchestrator of the user (the user may have several, next to local ones). Follow the"
+    "This session is a hosted orchestrator of the user (a user has one, ADR-763, next to local ones). Follow the"
     ' section "Hosted orchestrator" of the rules: you only'
     " capture tasks and manage other sessions through the tools of the MCP server orchestrator and do no other work"
     " yourself. A new directive of the user becomes a task at once, with the user's words verbatim. You make the"
@@ -257,9 +296,21 @@ def _session_block(facts: SessionFacts) -> list[str]:
     ]
 
 
-def render(rules: Rules, facts: SessionFacts, context_markdown: str, personal_rules: str | None = None) -> str:
-    """``RULES.md`` + the context block of this session + the task owner's personal rules (structure in the module
-    docstring)."""
+def fenced(text: str) -> list[str]:
+    """``text`` as one code block whose fence is longer than any backtick run of it (at least three)."""
+    fence = "`" * max(3, longest_backtick_run(text) + 1)
+    return [fence, text.strip("\n"), fence]
+
+
+def render(
+    rules: Rules,
+    facts: SessionFacts,
+    context_markdown: str,
+    personal_rules: str | None = None,
+    skills: Sequence[tuple[str, str]] = (),
+) -> str:
+    """``RULES.md`` + the context block of this session + the organization's skills + the task owner's personal rules
+    (structure in the module docstring)."""
     context = context_markdown.strip()
     if not context or len(context_markdown) > MAX_CONTEXT_CHARS or "\x00" in context:
         raise HarnessError("context_markdown")
@@ -283,6 +334,8 @@ def render(rules: Rules, facts: SessionFacts, context_markdown: str, personal_ru
             "",
             f"This session was restarted. Read the earlier messages of the task with {example} before you continue.",
         ]
+    if skills:
+        lines += ["", *skills_block(skills)]
     if personal_rules is not None:
         lines += ["", PERSONAL_RULES_HEADING, "", personal_rules.strip("\n")]
     return "\n".join(lines) + "\n"
@@ -295,13 +348,67 @@ def fact_lines(facts: SessionFacts, context_markdown: str) -> list[str]:
     return [line.rstrip() for line in lines if line.strip() and not line.startswith("#")]
 
 
-def notice(sentences: Sequence[str], current: Sequence[str], known: Sequence[str] | None) -> str:
-    """The session notice (see the module docstring); every line of ``current`` when ``known`` is None."""
+def skills_block(skills: Sequence[tuple[str, str]]) -> list[str]:
+    """Block 6a for ``(name, SKILL.md text)`` of every skill, as lines; none for no skills."""
+    lines: list[str] = [SKILLS_HEADING] if skills else []
+    for name, text in skills:
+        lines += ["", f"## {inline(name)}", "", *fenced(text)]
+    return lines
+
+
+def notice(
+    sentences: Sequence[str], current: Sequence[str], known: Sequence[str] | None, skills: str | None = None
+) -> str:
+    """The session notice (see the module docstring); every line of ``current`` when ``known`` is None. ``skills``
+    (ADR-433 section 4): the organization's skills of this start when they differ from those the conversation knows -
+    the block (``skills_block``) that replaces the earlier one, or ``""`` for none. The notice only announces the
+    block; its pieces (``skills_parts``) follow in the next notices (``skills_part``), each within Claude Code's limit
+    of a hook's context."""
     changed = [line for line in current if known is None or line not in known]
     text = NOTICE_PREFIX + " ".join(sentences or [CHANGED_SENTENCE])
     if changed:
         text += "\n\n" + "\n".join([FACTS_HEADING, *changed])
+    if skills is not None:
+        announced = SKILLS_CHANGED_SENTENCE.format(parts=len(skills_parts(skills))) if skills else NO_SKILLS_SENTENCE
+        text += "\n\n" + announced
     return text
+
+
+def longest_backtick_run(text: str) -> int:
+    """The length of the longest run of backticks in ``text`` (0 without one)."""
+    return max((len(run) for run in re.findall(r"`+", text)), default=0)
+
+
+def skills_parts(block: str) -> list[str]:
+    """``block`` in pieces of at most ``SKILLS_PIECE_CHARS`` characters, cut at line ends (a longer line is cut
+    within); the pieces joined by line ends are the block again when no line is longer."""
+    parts: list[str] = []
+    current: str | None = None
+    for whole in block.split("\n"):
+        rest = whole
+        while len(rest) > SKILLS_PIECE_CHARS:
+            if current is not None:
+                parts.append(current)
+                current = None
+            parts.append(rest[:SKILLS_PIECE_CHARS])
+            rest = rest[SKILLS_PIECE_CHARS:]
+        joined = rest if current is None else current + "\n" + rest
+        if current is not None and len(joined) > SKILLS_PIECE_CHARS:
+            parts.append(current)
+            joined = rest
+        current = joined
+    # the loop ran at least once (`split` gives at least one line), so `current` holds the last piece
+    parts.append(cast(str, current))
+    return parts
+
+
+def skills_part(part: str, number: int, total: int) -> str:
+    """The session notice that hands over piece ``number`` of ``total`` of a skills block (``notice``): the piece in a
+    fence of its own, longer than any backtick run of it, so no line of a skill - also one cut off from the fence of its
+    skill in an earlier piece - stands outside a code block (at most ``SKILLS_PART_CHARS`` with the fence lines)."""
+    fence = "`" * max(3, longest_backtick_run(part) + 1)
+    sentence = SKILLS_PART_SENTENCE.format(number=number, total=total)
+    return f"{NOTICE_PREFIX}{sentence}\n\n{fence}\n{part}\n{fence}"
 
 
 def context_markdown(

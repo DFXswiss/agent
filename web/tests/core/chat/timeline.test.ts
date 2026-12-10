@@ -133,6 +133,16 @@ describe('timeline', () => {
     });
   });
 
+  it('carries the verified author kind of an event (the channel mark of a prompt, core/chat/channel.ts)', () => {
+    const items = buildTimeline({
+      task: task(),
+      sessions: {},
+      scope: scope({ ...event(1, 'prompt'), authorKind: 'agent' }, event(2, 'prompt')),
+    });
+    expect(items[0]!.authorKind).toBe('agent');
+    expect(items[1]).not.toHaveProperty('authorKind');
+  });
+
   it('places unverifiable rows without a usable time at their receipt, else at the start', () => {
     const broken = { ...event(1, 'x', { status: 'unverifiable' }), event: { header: { task: TASK, ts: 'no' } } };
     const bare = { ...event(2, 'x', { status: 'unverifiable' }), receivedAt: null, event: { header: { task: TASK } } };
@@ -255,6 +265,42 @@ describe('timeline', () => {
     expect(items.filter((item) => item.kind === 'session.status').map((item) => item.key)).toEqual(['e2', 'e3']);
     expect(items.find((item) => item.key === 'e3')!.waiting!.operations).toHaveLength(2);
     expect(buildTimeline({ ...input, session: MAIN }).map((item) => item.key)).toEqual(['e2', 'e3']);
+  });
+
+  it('never shows the turn marks of a subagent on another device (ADR-631 section 7), also not in the full view', () => {
+    const mark = (seq: number) =>
+      event(seq, 'session.status', {
+        session: MAIN,
+        body: { state: 'working', reason: 'instruction_accepted', details: { instruction_id: `i-${seq}` } },
+      });
+    const end = (seq: number) =>
+      event(seq, 'session.status', {
+        session: MAIN,
+        body: { state: 'idle', reason: 'instruction_ended', details: { instruction_id: `i-${seq}`, turn_ceiling: 3 } },
+      });
+    const input = {
+      task: task(),
+      sessions: sessions({ row: session(MAIN) }),
+      scope: scope(
+        mark(1),
+        event(2, 'session.status', { session: MAIN, body: { state: 'working', reason: 'resumed' } }),
+        mark(3),
+        event(4, 'session.status', { session: MAIN, body: { state: 'failed' } }),
+        end(5),
+      ),
+    };
+    const keys = (items: { key: string; kind: string }[]) =>
+      items.filter((item) => item.kind === 'session.status').map((item) => item.key);
+    expect(keys(buildTimeline(input))).toEqual(['e2', 'e4']);
+    expect(keys(buildTimeline({ ...input, full: true }))).toEqual(['e2', 'e4']);
+    expect(keys(buildTimeline({ ...input, session: MAIN }))).toEqual(['e2', 'e4']);
+    const store = createStore();
+    putTasks(store, [task()]);
+    putEvents(store, WG, [mark(1)]);
+    const select = selectTimeline(WG, TASK);
+    expect(keys(select(store.getState()))).toEqual([]);
+    putEvents(store, WG, [mark(2)]); // incremental update
+    expect(keys(select(store.getState()))).toEqual([]);
   });
 
   it('keeps every hook decision in the full view of the tab "Claude Code" (ADR-105 addendum)', () => {

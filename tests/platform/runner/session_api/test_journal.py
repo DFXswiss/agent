@@ -14,7 +14,7 @@ from agent_runner.session_api import journal
 from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.journal import JournalRecordInvalid
 from agent_runner.subagents.journal import READ_TOOLS
-from agent_runner.sync.outbox import open_item
+from agent_runner.sync.outbox import open_plain
 
 from ..pings.kit import TASK, TASK_OTHER, WG, WG_OTHER, PKit, run
 from ..reconcile.rig import Rig
@@ -33,7 +33,7 @@ async def handle(p: PKit, records: list[tuple[str | None, str, dict[str, Any]]],
 async def items(p: PKit, kind: str) -> list[dict[str, Any]]:
     rows = await p.env.rows("SELECT origin_seq, item_kind, body_ct FROM runner.outbox ORDER BY origin_seq")
     key = p.env.sync.storage_key
-    return [open_item(key, seq, item_kind, bytes(blob)) for seq, item_kind, blob in rows if item_kind == kind]
+    return [open_plain(key, seq, item_kind, bytes(blob)) for seq, item_kind, blob in rows if item_kind == kind]
 
 
 def test_the_area_is_registered() -> None:

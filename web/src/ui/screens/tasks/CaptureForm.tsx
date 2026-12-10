@@ -28,6 +28,7 @@ import { useOrgView } from './hooks';
 import { LabelPicker } from './LabelsDialog';
 import { EMPTY_VALUES, INPUT, TicketForm, type TicketValues } from './TicketForm';
 import '../../../core/i18n/lazy/ticketing';
+import '../../../core/i18n/lazy/tickets';
 
 interface Kept {
   readonly input: string;
@@ -38,18 +39,30 @@ export function CaptureForm({
   org,
   wgs,
   name,
+  open: controlledOpen,
+  onOpenChange,
+  id,
 }: {
   readonly org: string;
   /** The workgroups the user may capture in (`wg:write`), the preselected one first. */
   readonly wgs: readonly string[];
   /** The name of a workgroup (shown when there is a choice). */
   readonly name: (wg: string) => string;
+  /** When set, the page head owns the collapsed state and trigger. */
+  readonly open?: boolean;
+  readonly onOpenChange?: (open: boolean) => void;
+  readonly id?: string;
 }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const titleOf = (failed: string) => error(failed).title;
   const wgId = useId();
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = (next: boolean) => {
+    setInternalOpen(next);
+    onOpenChange?.(next);
+  };
   const [values, setValues] = useState<TicketValues>(EMPTY_VALUES);
   const [chosen, setChosen] = useState('');
   const [busy, setBusy] = useState(false);
@@ -143,7 +156,20 @@ export function CaptureForm({
       setBusy(false);
     }
   };
+  const completed = done !== null && (
+    <p className="flex flex-wrap items-center gap-2 text-sm" role="status" data-testid="tickets.capture.done">
+      <span>{t('tickets.capture.done')}</span>
+      <Link
+        className="flex min-h-11 items-center text-blue-800 underline"
+        to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(done)}`}
+        data-testid="tickets.capture.show"
+      >
+        {t('tickets.capture.show')}
+      </Link>
+    </p>
+  );
   if (!open) {
+    if (controlledOpen !== undefined) return <>{completed}</>;
     return (
       <div className="flex flex-wrap items-center gap-2">
         <button
@@ -157,147 +183,147 @@ export function CaptureForm({
         >
           {t('tickets.capture.open')}
         </button>
-        {done !== null && (
-          <p className="flex flex-wrap items-center gap-2 text-sm" role="status" data-testid="tickets.capture.done">
-            <span>{t('tickets.capture.done')}</span>
-            <Link
-              className="flex min-h-11 items-center text-blue-800 underline"
-              to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(done)}`}
-              data-testid="tickets.capture.show"
-            >
-              {t('tickets.capture.show')}
-            </Link>
-          </p>
-        )}
+        {completed}
       </div>
     );
   }
   return (
-    <form
-      className="flex flex-col gap-3 rounded border border-gray-300 p-3"
-      aria-labelledby={`${wgId}-heading`}
-      // the fields' own check says why a value does not fit (the browser's would block silently)
-      noValidate
-      onSubmit={(event) => {
-        event.preventDefault();
-        void submit();
-      }}
-      data-testid="tickets.capture"
-    >
-      <h2 id={`${wgId}-heading`} className="font-semibold">
-        {t('tickets.capture.heading')}
-      </h2>
-      <p className="text-sm text-gray-700">{t('tickets.capture.intro')}</p>
-      {wgs.length > 1 && (
-        <div className="flex flex-col gap-1">
-          <label htmlFor={wgId} className="text-sm font-medium">
-            {t('tickets.field.workgroup')}
-          </label>
-          <select
-            id={wgId}
-            className={INPUT}
-            value={wg}
-            disabled={fixed}
-            onChange={(event) => setChosen(event.target.value)}
-            data-testid="tickets.capture.wg"
-          >
-            {wgs.map((id) => (
-              <option key={id} value={id}>
-                {name(id)}
-              </option>
+    <>
+      {completed}
+      <form
+        id={id}
+        className="flex flex-col gap-3 rounded-lg border border-gray-200 bg-white p-4"
+        aria-labelledby={`${wgId}-heading`}
+        // the fields' own check says why a value does not fit (the browser's would block silently)
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+        data-testid="tickets.capture"
+      >
+        <h2 id={`${wgId}-heading`} className="font-semibold">
+          {t('tickets.capture.heading')}
+        </h2>
+        <p className="text-sm text-gray-700">{t('tickets.capture.intro')}</p>
+        {wgs.length > 1 && (
+          <div className="flex flex-col gap-1">
+            <label htmlFor={wgId} className="text-sm font-medium">
+              {t('tickets.field.workgroup')}
+            </label>
+            <select
+              id={wgId}
+              className={INPUT}
+              value={wg}
+              disabled={fixed}
+              onChange={(event) => setChosen(event.target.value)}
+              data-testid="tickets.capture.wg"
+            >
+              {wgs.map((id) => (
+                <option key={id} value={id}>
+                  {name(id)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        <TicketForm
+          org={org}
+          wgs={[wg]}
+          values={values}
+          onChange={setValues}
+          disabled={fixed}
+          prefix="tickets.capture"
+        />
+        {captured !== null && (
+          <p className="text-sm text-gray-700" role="status" data-testid="tickets.capture.captured">
+            {t('ticketing.capture.captured')}
+          </p>
+        )}
+        {fields.length > 0 && (
+          <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2" data-testid="tickets.capture.custom">
+            <legend className="text-sm font-medium">{t('ticketing.custom.heading')}</legend>
+            {fields.map((def) => (
+              <div key={def.id} className="flex flex-col gap-1" data-testid="tickets.capture.field" data-field={def.id}>
+                <FieldLabel multi={def.type === 'multi'} id={`${wgId}-${def.id}`} className="text-sm">
+                  {def.name}
+                </FieldLabel>
+                <FieldInput
+                  def={def}
+                  value={custom[def.id] ?? rawOf(def, undefined)}
+                  onChange={(raw) => setCustom({ ...custom, [def.id]: raw })}
+                  disabled={busy}
+                  id={`${wgId}-${def.id}`}
+                  testId="tickets.capture.field.input"
+                />
+              </div>
             ))}
-          </select>
-        </div>
-      )}
-      <TicketForm org={org} wgs={[wg]} values={values} onChange={setValues} disabled={fixed} prefix="tickets.capture" />
-      {captured !== null && (
-        <p className="text-sm text-gray-700" role="status" data-testid="tickets.capture.captured">
-          {t('ticketing.capture.captured')}
-        </p>
-      )}
-      {fields.length > 0 && (
-        <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2" data-testid="tickets.capture.custom">
-          <legend className="text-sm font-medium">{t('ticketing.custom.heading')}</legend>
-          {fields.map((def) => (
-            <div key={def.id} className="flex flex-col gap-1" data-testid="tickets.capture.field" data-field={def.id}>
-              <FieldLabel multi={def.type === 'multi'} id={`${wgId}-${def.id}`} className="text-sm">
-                {def.name}
-              </FieldLabel>
-              <FieldInput
-                def={def}
-                value={custom[def.id] ?? rawOf(def, undefined)}
-                onChange={(raw) => setCustom({ ...custom, [def.id]: raw })}
-                disabled={busy}
-                id={`${wgId}-${def.id}`}
-                testId="tickets.capture.field.input"
-              />
-            </div>
-          ))}
-        </fieldset>
-      )}
-      {known.some((label) => !label.archived) && (
-        <div className="flex flex-col gap-1">
-          <span className="text-sm font-medium">{t('ticketing.labels.heading')}</span>
-          <LabelPicker
-            labels={known}
-            chosen={labels}
-            onChange={setLabels}
+          </fieldset>
+        )}
+        {known.some((label) => !label.archived) && (
+          <div className="flex flex-col gap-1">
+            <span className="text-sm font-medium">{t('ticketing.labels.heading')}</span>
+            <LabelPicker
+              labels={known}
+              chosen={labels}
+              onChange={setLabels}
+              disabled={busy}
+              testId="tickets.capture.labels"
+            />
+          </div>
+        )}
+        {later !== null && (
+          <p className="text-sm text-red-800" role="alert" data-testid="tickets.capture.fields-error" data-code={later}>
+            {/* the cause by name, as on the task page: too many labels, a text that does not fit, an older hub */}
+            {t('ticketing.capture.fields-failed', {
+              reason:
+                later === 'labels_too_many' || later === 'text_invalid' || later === 'ticketing_unsupported'
+                  ? valueError(t, titleOf, later)
+                  : error(later).title,
+            })}
+          </p>
+        )}
+        {code !== null && (
+          <p className="text-sm text-red-800" role="alert" data-testid="tickets.capture.error" data-code={code}>
+            {valueError(t, titleOf, code, {
+              invalid: 'tickets.capture.invalid',
+              failed: 'tickets.capture.failed',
+            })}
+          </p>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="submit"
+            className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
+            disabled={busy || values.title.trim() === ''}
+            data-testid="tickets.capture.submit"
+          >
+            {t(captured !== null ? 'ticketing.capture.save' : 'tickets.capture.submit')}
+          </button>
+          <button
+            type="button"
+            className="min-h-11 rounded border border-gray-300 px-4"
             disabled={busy}
-            testId="tickets.capture.labels"
-          />
+            onClick={() => {
+              // a task captured already stays captured (without the values that failed): it is shown as done, and the
+              // form starts empty next time (its input belongs to that task)
+              if (captured !== null) {
+                setDone(captured.task_id);
+                setValues(EMPTY_VALUES);
+                setCustom({});
+                setLabels([]);
+                setCode(null);
+              }
+              setCaptured(null);
+              setLater(null);
+              setOpen(false);
+            }}
+            data-testid="tickets.capture.cancel"
+          >
+            {t('tickets.capture.cancel')}
+          </button>
         </div>
-      )}
-      {later !== null && (
-        <p className="text-sm text-red-800" role="alert" data-testid="tickets.capture.fields-error" data-code={later}>
-          {/* the cause by name, as on the task page: too many labels, a text that does not fit, an older hub */}
-          {t('ticketing.capture.fields-failed', {
-            reason:
-              later === 'labels_too_many' || later === 'text_invalid' || later === 'ticketing_unsupported'
-                ? valueError(t, titleOf, later)
-                : error(later).title,
-          })}
-        </p>
-      )}
-      {code !== null && (
-        <p className="text-sm text-red-800" role="alert" data-testid="tickets.capture.error" data-code={code}>
-          {valueError(t, titleOf, code, {
-            invalid: 'tickets.capture.invalid',
-            failed: 'tickets.capture.failed',
-          })}
-        </p>
-      )}
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="submit"
-          className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
-          disabled={busy || values.title.trim() === ''}
-          data-testid="tickets.capture.submit"
-        >
-          {t(captured !== null ? 'ticketing.capture.save' : 'tickets.capture.submit')}
-        </button>
-        <button
-          type="button"
-          className="min-h-11 rounded border border-gray-300 px-4"
-          disabled={busy}
-          onClick={() => {
-            // a task captured already stays captured (without the values that failed): it is shown as done, and the
-            // form starts empty next time (its input belongs to that task)
-            if (captured !== null) {
-              setDone(captured.task_id);
-              setValues(EMPTY_VALUES);
-              setCustom({});
-              setLabels([]);
-              setCode(null);
-            }
-            setCaptured(null);
-            setLater(null);
-            setOpen(false);
-          }}
-          data-testid="tickets.capture.cancel"
-        >
-          {t('tickets.capture.cancel')}
-        </button>
-      </div>
-    </form>
+      </form>
+    </>
   );
 }

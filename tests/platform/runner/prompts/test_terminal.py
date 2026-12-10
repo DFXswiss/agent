@@ -12,6 +12,7 @@ from agent_runner.billing import pause
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.prompts.resume import RESUMED, RETRY, TERMINAL_WAKE
 from agent_runner.sessions import journal
+from agent_runner.sessions.records import TELEGRAM_WAKE
 from agent_runner.subagents import instructions
 from agent_runner.terminal import attached
 
@@ -98,13 +99,19 @@ def test_a_session_woken_for_a_terminal_is_idle_once_its_agent_is_ready(rig: Rig
         pk = await setup(env)
         woken = await pk.add_session(state="resuming")
         other = await pk.add_session(2, state="resuming")
+        texted = await pk.add_session(3, state="resuming")
         async with env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET resume_reason = %s WHERE id = %s", (TERMINAL_WAKE, woken))
+            # resumed by the Telegram bridge for a text (ADR-706): no prompt of the runner's queue follows either
+            await conn.execute("UPDATE runner.session SET resume_reason = %s WHERE id = %s", (TELEGRAM_WAKE, texted))
         assert not attached.sessions()  # nobody is on it any more
         await pk.journal(woken, state="prompt_delivering", at=AT)
         await pk.journal(other, state="prompt_delivering", at=AT)
+        await pk.journal(texted, state="prompt_delivering", at=AT)
         assert (await pk.session(woken)).state == "idle"
         assert ("idle", None) in await pk.kit.transitions(woken)
+        assert (await pk.session(texted)).state == "idle"
+        assert ("idle", None) in await pk.kit.transitions(texted)
         assert (await pk.session(other)).state == "resuming"
 
     run(rig, body)

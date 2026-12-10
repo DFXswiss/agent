@@ -28,6 +28,24 @@ async function visit(page: Page, path: string): Promise<void> {
   await expect(page).toHaveURL(new RegExp(`${path}$`));
 }
 
+async function showBoardCard(page: Page, title: string, column: 'waiting' | 'working' | 'no_agent' | 'closed') {
+  const chooser = page.getByRole('group', { name: 'Board column' });
+  const phone = page.viewportSize()!.width < 768;
+  if (phone) {
+    await expect(chooser).toBeVisible();
+    const labels = {
+      waiting: /^Decision \(/,
+      working: /^Running \(/,
+      no_agent: /^No agent \(/,
+      closed: /^Done \(/,
+    } as const;
+    await chooser.getByRole('button', { name: labels[column] }).click();
+  } else {
+    await expect(chooser).toBeHidden();
+  }
+  return page.getByTestId(`tasks.board.column.${column}`).getByTestId('tasks.board.card').filter({ hasText: title });
+}
+
 test('the overview explains how to create a task, then lists it; Tasks sits directly below Home', async ({
   page,
   baseURL,
@@ -68,6 +86,9 @@ test('a member sees the tasks of the workgroups they can read, never those of an
 }) => {
   test.setTimeout(150_000);
   const origin = baseURL!;
+  // The hub caps "Privat <display name>" at 80 characters; this keeps the derived name long without truncating it.
+  const bobName = `Bob${'M'.repeat(70)}`;
+  const longTitle = `Weeklyreport${'X'.repeat(108)}`;
   // Ada (an admin at a desktop, also in the phone projects): a private org with a platform device; her first task
   // assigns it to the default workgroup
   const adaPage = await (
@@ -84,9 +105,9 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   await adaPage.getByTestId('members.invite.done').click();
   // Bob (this test's page and viewport) joins Ada's org as a member: write in the default workgroup only
   await addAuthenticator(page);
-  const bob = await onboard(page, { origin, name: 'Bob Member' });
+  const bob = await onboard(page, { origin, name: bobName });
   const bobUser = await PageUser.open(page, bob.recoveryCode);
-  await joinWithCode(bobUser, origin, code, 'Bob Member');
+  await joinWithCode(bobUser, origin, code, bobName);
   // Research: Bob may read; Secret: Bob has no access. Both have the device and one task each.
   const research = await adaUser.createWorkgroup(ada.org, 'Research', 'write', {
     readers: [bobUser.userId],
@@ -111,13 +132,13 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   // default workgroup is named like its organization (#334)
   const adaDefault = 'Privat Ada Lovelace · Privat Ada Lovelace';
   await expect(rows.getByTestId('tasks.row.wg')).toHaveText([adaDefault, 'Privat Ada Lovelace · Research', adaDefault]);
-  await expect(rows.getByTestId('tasks.row.owner')).toHaveText(['Bob Member', 'Ada Lovelace', 'Ada Lovelace']);
+  await expect(rows.getByTestId('tasks.row.owner')).toHaveText([bobName, 'Ada Lovelace', 'Ada Lovelace']);
   // Ada's readable workgroups (the route's organization first), then Bob's own; never "Secret"
   await expect(page.getByTestId('tasks.filter.wg').locator('option')).toHaveText([
     'All workgroups',
     adaDefault,
     'Privat Ada Lovelace · Research',
-    'Privat Bob Member · Privat Bob Member',
+    `Privat ${bobName} · Privat ${bobName}`,
   ]);
   await expect(page.getByTestId('tasks.filter.org').locator('option')).toHaveCount(3);
   expect(requested).toContain(`/v1/workgroups/${research}/tasks`);
@@ -138,7 +159,65 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   await expect(page.getByTestId('tasks.empty')).toContainText('No task matches the filters.');
   await page.getByTestId('tasks.filter.reset').click();
   await expect(rows).toHaveCount(3);
-  await rows.filter({ hasText: 'Market report' }).getByRole('link').first().click();
+  await page.getByTestId('tickets.capture.open').click();
+  await page.getByTestId('tickets.capture.title').fill(longTitle);
+  await page.getByTestId('tickets.capture.submit').click();
+  await expect(page.getByTestId('tickets.capture.done')).toBeVisible();
+  await expect(rows).toHaveCount(4);
+  await page.getByTestId('tasks.mode.board').click();
+  const columns = [
+    ['waiting', 'Needs a decision'],
+    ['working', 'Running'],
+    ['no_agent', 'No agent'],
+    ['closed', 'Completed'],
+  ] as const;
+  const chooser = page.getByRole('group', { name: 'Board column' });
+  const phone = page.viewportSize()!.width < 768;
+  if (phone) {
+    await expect(chooser).toBeVisible();
+    const buttons = chooser.getByRole('button');
+    for (let index = 0; index < columns.length; index += 1) {
+      await buttons.nth(index).click();
+      const [id, label] = columns[index]!;
+      const column = page.getByTestId(`tasks.board.column.${id}`);
+      await expect(column).toBeVisible();
+      await expect(column.getByRole('heading')).toContainText(label);
+    }
+  } else {
+    await expect(chooser).toBeHidden();
+    for (const [id, label] of columns) {
+      const column = page.getByTestId(`tasks.board.column.${id}`);
+      await expect(column).toBeVisible();
+      await expect(column.getByRole('heading')).toContainText(label);
+    }
+  }
+  const workingCard = page
+    .getByTestId('tasks.board.column.working')
+    .getByTestId('tasks.board.card')
+    .filter({ hasText: 'Market report for Switzerland' });
+  const noAgentCard = page
+    .getByTestId('tasks.board.column.no_agent')
+    .getByTestId('tasks.board.card')
+    .filter({ hasText: longTitle });
+  if (phone) {
+    await chooser.getByRole('button', { name: /Running/ }).click();
+    await expect(workingCard).toContainText('Research');
+    await chooser.getByRole('button', { name: /No agent/ }).click();
+    await expect(noAgentCard).toContainText(longTitle);
+  } else {
+    await expect(workingCard).toContainText('Research');
+    await expect(noAgentCard).toContainText(longTitle);
+  }
+  for (const width of [360, 768, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    const card = await showBoardCard(page, longTitle, 'no_agent');
+    await expect(card).toBeVisible();
+    expect(await card.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  }
+  const marketCard = await showBoardCard(page, 'Market report for Switzerland', 'working');
+  await expect(marketCard).toBeVisible();
+  await marketCard.click();
+  await expect(page).toHaveURL(/\?tab=details$/);
   await expect(page.getByTestId('task.title')).toHaveText('Market report for Switzerland');
   expect(requested.filter((path) => path.includes(secret))).toEqual([]);
 });

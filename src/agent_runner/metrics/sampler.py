@@ -5,7 +5,8 @@
 1. collects device values, `limactl list --json`, the host side of every running instance and the guest's
    `GET /v1/metrics` of every VM in `pool`/`assigning`/`running` (concurrently, each probe bounded by its timeout),
    the capacity (05 section 3.4), the local sessions, the sync state (WebSocket open, `sync_fatal`, backlog), the
-   work VMs (KOR-29, `agent_runner.metrics.workvm`) and the store connections (HOT-40); the store is read through the
+   work VMs (KOR-29, `agent_runner.metrics.workvm`), the lanes of the hub client (c92f3ca0,
+   `sync.runtime.hub_lanes`) and the store connections (HOT-40); the store is read through the
    read lane (`store.pool.reader`), so a pool full of writers does not stop the sample;
 2. builds one entry per entity (`Snapshot`);
 3. writes sink A (textfile, only with `AGENT_RUNNER_TEXTFILE_DIR`) and sink B (outbox, only when enrolled).
@@ -15,7 +16,10 @@ VM memory inside the VM (MemAvailable, PSI, OOM kills, swap) comes from the gues
 when a VM enters an alarm. The free disk inside a workgroup VM comes from the same answer; one `vmdisk.Watch` judges it
 against `VM_DISK_FREE_MIN_MIB` and logs `runner.alert vm_disk_low` when a VM falls below it (ADR-539). VM CPU: the
 guest's `cpu_usage_usec` delta (exact, 1.0 = one core) when two answers exist, else the VZ process' `%cpu` from
-`ps`. Uptime: the VZ process' elapsed time, else the guest's uptime. A sink that fails is logged
+`ps`. Uptime: the VZ process' elapsed time, else the guest's uptime. CPU health (CPU-HEALTH,
+`agent_runner.metrics.cpu`) for every VM that must answer its probe: the busy share of the guest's vCPUs between this
+and the previous answer of the same VM (`self.cpu`, workgroup VMs and work VMs alike; a work VM also the share of its
+job limit), its CPU pressure and load; a VM that did not answer is `unavailable`, never 0. A sink that fails is logged
 (`runner.metrics textfile_failed|outbox_failed error=<type>`) and the round still counts; nothing here depends on the
 hub being reachable.
 """
@@ -26,13 +30,14 @@ import asyncio
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
 from agent_runner import admission, procmem, threads
 from agent_runner.github import client as github_client
 from agent_runner.github.quota import Sample
-from agent_runner.metrics import counters, device, memory, outbox, textfile, vm, vmdisk, workvm
+from agent_runner.metrics import counters, cpu, device, memory, outbox, textfile, vm, vmdisk, workvm
 from agent_runner.metrics.parsers import GuestMetrics
 from agent_runner.metrics.probes import Tools
 from agent_runner.metrics.session import SessionEntry, SessionTracker, session_rows
@@ -44,7 +49,7 @@ from agent_runner.sessions.service import start_queue
 from agent_runner.store.pool import reader
 from agent_runner.store.pool import stats as pool_stats
 from agent_runner.sync import outbox as sync_outbox
-from agent_runner.sync.runtime import runtime
+from agent_runner.sync.runtime import hub_lanes, runtime
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.lima import Instance, LimaError
 from agent_runner.vm.records import VmRow
@@ -75,6 +80,7 @@ class Sampler:
         self.sessions = SessionTracker()
         self.sink = outbox.OutboxSink()
         self.vm_cpu: dict[str, tuple[int, float]] = {}
+        self.cpu = cpu.Tracker()
         self.final_sent: set[str] = set()
         self.memory = memory.Watch(self._clock, self.runner_line)
         self.disk = vmdisk.Watch(self.runner_line)
@@ -145,11 +151,21 @@ class Sampler:
             cpus=row.cpus,
             broken=broken,
             memory=self.memory.judge(row.id, guest.memory if guest is not None else None),
+            cpu=self.cpu.sample(row.id, None if guest is None else guest.cpu) if row.state in PROBED_STATES else None,
             guest_services=dict(guest.services) if guest is not None else {},
             cordoned=cordoned,
             disk=self.disk.judge(
                 row.id, row.wg_id, guest.vm if guest is not None else None, self.context.config.vm_disk_free_min_mib
             ),
+        )
+
+    def _workvm_cpu(self, entries: tuple[workvm.WorkvmEntry, ...]) -> tuple[workvm.WorkvmEntry, ...]:
+        """The CPU health of every running work VM from its probe's reading (CPU-HEALTH, `cpu.Tracker`)."""
+        return tuple(
+            replace(entry, cpu=self.cpu.sample(entry.workvm_id, entry.cpu_reading, workvm=True))
+            if entry.probed
+            else entry
+            for entry in entries
         )
 
     async def snapshot(self) -> Snapshot:
@@ -202,6 +218,10 @@ class Sampler:
             held = await cur.fetchone()
             assert held is not None
         sync = runtime(context)
+        workvms = self._workvm_cpu(await workvm.entries(context, self.tools, at, self.line, self.memory))
+        self.cpu.forget({row.id for row in rows} | {entry.workvm_id for entry in workvms})
+        self.memory.forget({row.id for row in rows} | {entry.workvm_id for entry in workvms})
+        self.disk.forget({row.id for row in rows})
         summary = DeviceEntry(
             values=values,
             capacity=await manager.capacity(),
@@ -215,9 +235,6 @@ class Sampler:
             threads=threads.count(),
             memory_bytes=procmem.memory_bytes(),
         )
-        workvms = await workvm.entries(context, self.tools, at, self.line, self.memory)
-        self.memory.forget({row.id for row in rows} | {entry.workvm_id for entry in workvms})
-        self.disk.forget({row.id for row in rows})
         return Snapshot(
             wall=wall,
             at=at,
@@ -230,6 +247,7 @@ class Sampler:
             starts=start_queue(context),
             github=github_sample(context),
             vm_queue=queue_report(context, at),
+            hub=hub_lanes(context),
         )
 
     def hub_sessions(self, entries: tuple[SessionEntry, ...]) -> list[SessionEntry]:

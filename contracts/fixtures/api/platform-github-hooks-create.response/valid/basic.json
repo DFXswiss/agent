@@ -1,0 +1,18 @@
+{
+  "id": "01930028-0000-7000-8000-000000000081",
+  "owner": "example-org",
+  "url": "https://hub.example/v1/github/webhooks",
+  "content_type": "application/json",
+  "events": [
+    "check_run",
+    "check_suite",
+    "issue_comment",
+    "pull_request",
+    "pull_request_review",
+    "push",
+    "status",
+    "workflow_run"
+  ],
+  "secret": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+  "rotated": []
+}

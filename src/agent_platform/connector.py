@@ -48,8 +48,16 @@ META_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
 MAX_BODY = 1024 * 1024
 SOCKET_MODE = 0o666
 PARSE_ERROR, INVALID_REQUEST, NO_METHOD, INVALID_PARAMS, UNSUPPORTED_VERSION = -32700, -32600, -32601, -32602, -32022
-# Commands that make no sense through the server: the server itself, its installation, and an endless loop.
-REFUSED = (["mcp"], ["install-connector"], ["claude", "watch"])
+# Commands the server never runs: the server itself, its installation, an endless loop and the guest's own command for
+# a Telegram text of the user (`telegramprompt`: the model never sends a prompt as Telegram) in `REFUSED`; the user's
+# own commands that take a secret the user enters themselves in `USERS_OWN`, refused before with their own reason.
+USERS_OWN = (["telegram", "connect"],)
+"""Commands only the user runs, in their own terminal or as the web's step: `telegram connect` takes the bot token,
+which never enters a conversation (E-69, ADR-706 sections 2, 7 and 8), so a token pasted into the chat never reaches the
+tool through the model; refused with the reason `users_own_command`. An agent never runs `telegram connect` through the
+connector; the only exception is an account that is only an agent, whose agent runs `agent-platform telegram connect`
+on its own command line with the token on stdin, never in a conversation."""
+REFUSED = (["mcp"], ["install-connector"], ["claude", "watch"], ["telegram-prompt"])
 INSTRUCTIONS = (
     "The agent tool of agent.dfx.swiss: tasks, organizations, workgroups and devices of the user's account. Start "
     'with the tool run and args ["guide"], find the command for a job with search, then call it with run.'
@@ -141,6 +149,8 @@ def tool_run(arguments: Mapping[str, Any], environ: Mapping[str, str]) -> dict[s
     ):
         return _bad()
     words = relay.command_words(argv)
+    if any(words[: len(own)] == own for own in USERS_OWN):
+        return PlatformError("invalid_argument", reason="users_own_command").to_json()
     if any(words[: len(refused)] == refused for refused in REFUSED):
         return _bad()
     if environ.get(relay.RELAY_ENV) and (words[:1] == ["pair"] or relay.refused_in_session(argv)):

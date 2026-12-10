@@ -516,6 +516,32 @@ tests:
         alertname: agent-runner-github-quota-low
         exp_alerts: []
 
+  # Hub unreachable for a lane of the hub client (c92f3ca0): no `for`, the runner counts the seconds itself. The
+  # control lane of test-device fails from minute 1.25 (its age grows by 15 s per sample), is at 585 s at minute 11
+  # and at 645 s at minute 12 (a rebuild that does not help leaves the age running); its bulk lane never fails, and
+  # healed-device's control lane fails for 5 minutes and then gets answers again (its age goes back to 0): neither
+  # fires, also at minute 20.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_hub_unreachable_seconds{server="test-device", lane="control"}'
+        values: '0x4 0+15x80'
+      - series: 'agent_runner_hub_unreachable_seconds{server="test-device", lane="bulk"}'
+        values: '0x84'
+      - series: 'agent_runner_hub_unreachable_seconds{server="healed-device", lane="control"}'
+        values: '0+15x20 0x64'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: agent-runner-hub-unreachable
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: agent-runner-hub-unreachable
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device, lane: control }
+      - eval_time: 20m
+        alertname: agent-runner-hub-unreachable
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device, lane: control }
+
   # Hub disconnected: closed from the start fires at minute 10; a 5-minute outage never fires, checked after its
   # window.
   - interval: 15s
@@ -586,6 +612,37 @@ tests:
         alertname: agent-hub-database-per-task
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
+
+  # Hub data volume (ADR-111 addendum 2026-12-07): 85 % used fires the warning at minute 10 and never the critical;
+  # 95 % fires the critical at minute 5 and the warning at minute 10; a healthy hub (40 %) fires neither.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_data_volume_used_ratio{server="hub-host"}'
+        values: '0.85x160'
+      - series: 'agent_hub_data_volume_used_ratio{server="full-hub"}'
+        values: '0.95x160'
+      - series: 'agent_hub_data_volume_used_ratio{server="healthy-hub"}'
+        values: '0.4x160'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: agent-hub-data-volume-critical
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: agent-hub-data-volume-critical
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: full-hub }
+      - eval_time: 9m
+        alertname: agent-hub-data-volume-warning
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: agent-hub-data-volume-warning
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
+          - exp_labels: { severity: warning, component: agent-platform, server: full-hub }
+      - eval_time: 30m
+        alertname: agent-hub-data-volume-critical
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: full-hub }
 
   # Memory inside a VM (08-monitoring.md section 1.1): a work VM in alarm from the start fires at minute 5; a workgroup
   # VM whose alarm lasts 2 minutes and one without an alarm never fire, checked after the window.
@@ -766,3 +823,28 @@ tests:
         alertname: agent-runner-loop-stalls
         exp_alerts:
           - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+
+  # Wipes of closed tasks (ADR-776): test-device fails an attempt at minute 31 and its retry at minute 62, then the
+  # wipe succeeds (no more failures); ok-device never fails. The alert fires from the first failure and ends two hours
+  # after the last one.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_device_task_wipe_failures_total{server="test-device"}'
+        values: '0x124 1x124 2x800'
+      - series: 'agent_runner_device_task_wipe_failures_total{server="ok-device"}'
+        values: '0x1050'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: agent-runner-task-wipe-failed
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: agent-runner-task-wipe-failed
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+      - eval_time: 150m
+        alertname: agent-runner-task-wipe-failed
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+      - eval_time: 200m
+        alertname: agent-runner-task-wipe-failed
+        exp_alerts: []

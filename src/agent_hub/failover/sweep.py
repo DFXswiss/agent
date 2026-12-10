@@ -39,14 +39,16 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.capacity import room
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
+from agent_hub.handover import runs
 from agent_hub.operations import dedupe
 from agent_hub.operations.steps import FINISHED_SIGNAL, OperationRef, add_transition, audit_step
 from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Placement, choose
-from agent_hub.sessions import failover, rows
+from agent_hub.sessions import failover, prompts, rows
 from agent_hub.sessions.derive import DEVICE_FAILED, INTERRUPTED_SQL, RESUMING, STARTUP, STOPPED, STOPPING, WORKING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, refresh_task
@@ -182,6 +184,7 @@ def end_operations(connection: Connection, session_ids: list[UUID], now: datetim
         )
         add_transition(connection, ref.id, "failed", DEVICE_FAILED, at=now, by_id=None)
         dedupe.release(connection, ref.id)
+        runs.ended(connection, ref.id, now)  # ADR-631 section 8: the workspace copy of a handed run is released
         audit_step(connection, ref, "failed", now, actor_kind="hub", actor_id=None, error_code=DEVICE_FAILED)
         effects.org_frame(ref.org_id, "operation", operation_row(connection, ref.id))
         effects.signal(
@@ -206,23 +209,14 @@ def target(
 ) -> Placement | None:
     """The device the task moves to, None while there is none (ADR-087 section 3, points 1-2): the scheduler's
     candidates for the task without the failed device, only devices of the same organization when the failed one is
-    an organization's own, decided by `choose`."""
-    found = load.inputs(
-        connection, task.wg_id, now, online_seconds, pin=load.task_pin(connection, task.id), owner=task.owner_id
+    an organization's own (`load.elsewhere`), decided by `choose`."""
+    source = load.Source(failed.device_id, failed.kind, failed.owner_org)
+    found = load.elsewhere(
+        connection, task.wg_id, source, now, task_id=task.id, owner=task.owner_id, online_seconds=online_seconds
     )
-    others = [item for item in found.candidates if item.device_id != failed.device_id]
-    if failed.kind == "org" and others:
-        own = {
-            str(row[0])
-            for row in connection.execute(
-                "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND kind = 'org' AND owner_org = %s",
-                ([item.device_id for item in others], failed.owner_org),
-            )
-        }
-        others = [item for item in others if item.device_id in own]
-    if not others:
+    if not found.candidates:
         return None
-    decision = choose(others, pinned=found.pinned)
+    decision = choose(found.candidates, now=now, pinned=found.pinned)
     return decision if isinstance(decision, Placement) else None
 
 
@@ -235,13 +229,15 @@ def move(
     placement: Placement,
     now: datetime,
     effects: Effects,
+    plan: room.Plan | None = None,
 ) -> UUID | None:
     """End the task's sessions on the failed device and create the successor (`agent_hub.sessions.failover`); its
-    ID, None when none is due."""
+    ID, None when none is due. `plan`: the room of the next session of a session a move released, computed before the
+    locks (`prompts.move_plan`)."""
     for session in lost:
         end(connection, task, session, now, effects)
     end_operations(connection, [session.id for session in lost], now, effects)
-    return failover.successor(
+    found = failover.successor(
         connection,
         task,
         main.id,
@@ -251,6 +247,13 @@ def move(
         now=now,
         effects=effects,
     )
+    # a session a move released (ADR-631 section 3 step 4): carry-over clears its mark and, when the successor was not
+    # due (it is `stopping`), creates the next session on the device with room, unless a person asked to stop it (then
+    # none follows)
+    moved = prompts.carry_over(
+        connection, task, main.id, now, effects, by_device=False, create=found is None, plan=plan
+    )
+    return found or moved
 
 
 def handle(connection: Connection, task_id: UUID, now: datetime, settings: tuple[int, int], effects: Effects) -> bool:
@@ -258,6 +261,8 @@ def handle(connection: Connection, task_id: UUID, now: datetime, settings: tuple
     the failover and online seconds; the failed devices are read again under the locks (a device that reconnected
     or is connecting since the start of the sweep is no longer failed)."""
     failover_seconds, online = settings
+    # a session a move released (ADR-631): the room of its next session, before the locks (`prompts.move_plan`)
+    planned = prompts.task_move_plan(connection, task_id, now)
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     task = _task(connection, task_id)
     if task is None:
@@ -278,12 +283,13 @@ def handle(connection: Connection, task_id: UUID, now: datetime, settings: tuple
         ended = lost
         for session in lost:
             end(connection, task, session, now, effects)
+            prompts.carry_over(connection, task, session.id, now, effects, by_device=False, create=False)
         end_operations(connection, [session.id for session in lost], now, effects)
     else:
         placement = target(connection, task, failed[str(main.device_id)], now, online)
         if placement is not None:
             ended = [item for item in lost if item.device_id == main.device_id]
-            move(connection, task, main, ended, placement=placement, now=now, effects=effects)
+            move(connection, task, main, ended, placement=placement, now=now, effects=effects, plan=planned)
             moved = True
     for device in sorted({str(item.device_id) for item in ended}):
         # a device that connects right after the commit learns at once that these sessions ended

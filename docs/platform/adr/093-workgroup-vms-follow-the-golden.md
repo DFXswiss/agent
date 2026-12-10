@@ -29,8 +29,8 @@ device builds its golden).
 ### What a checkpoint carries (checked in the code, KOR-70)
 | Part of a paused session | In the checkpoint? | Evidence |
 |---|---|---|
-| Conversation (transcript, todos, file history, companion directory) | yes, complete lines | `agent_guest.contexts._transcript`, `complete_length` |
-| Workspace files, also never committed ones | yes: a walk of the file system, not of git | `agent_guest.contexts._workspace` (`work/<path>`), regular files of the session user, directories, links inside |
+| Conversation (transcript, todos, companion directory) | yes, complete lines; Claude Code's file history not since the ADR-072 addendum of 2026-12-08 | `agent_guest.contexts._transcript`, `complete_length`, `agent_runner.contexts.gitpart.HISTORY` |
+| Workspace files, also never committed ones | yes: a walk of the file system, not of git - except the bundles of `github.bundle` (`bundles/<owner>/<name>/git.bundle`), which the runner leaves out (ADR-111 addendum 2026-12-08, point C) | `agent_guest.contexts._workspace` (`work/<path>`), regular files of the session user, directories, links inside; `agent_runner.contexts.gitpart.bundle_dir` |
 | Repository state | yes as files: a checkout is a plain tree without `.git` (`github.checkout`, `files/import`); `.git` can never exist in a workspace (`policy.PROTECTED_DIRS`), commits and pushes are platform operations | `agent_runner.github.checkout`, `agent_guest.policy` |
 | Large workspaces | only up to `AGENT_RUNNER_CONTEXT_WORKSPACE_MIB` (4096) and `files.MAX_ENTRIES` (100 000 entries - as likely to be reached by one large checkout): above that the workspace is left out (`workspace: omitted_too_large`) | `contexts._workspace`, `context.json` |
 | Links leaving the workspace, devices, FIFOs, files of another owner, unreadable entries, protected names | left out and counted (`workspace_omitted` > 0, restore state `partial`) | `_ContextExport.skip`, `archive.Context.workspace_state` |

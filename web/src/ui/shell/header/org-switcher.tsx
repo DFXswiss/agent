@@ -4,17 +4,62 @@
 // non-private genesis with a new default workgroup (`prepareOrg`, `POST /v1/orgs`); such an org cannot use platform
 // devices until the operator grants platform access (ADR-026), which the dialog says. Private organizations are only
 // created from a platform invitation.
-import { useId, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { createOrg, displayName, prepareOrg, type PreparedOrg } from '../../../core/account/genesis';
+import { lazy, type ComponentType, type ReactNode, Suspense, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
-import { selectOwnName } from '../../../core/org/members';
 import { orgEntry } from '../../../core/store/slices/orgs';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
-import { useAppEnv } from '../context';
-import { ActionDialog } from '../../screens/members/ActionDialog';
+import { ChunkBoundary } from '../../lazy/ChunkBoundary';
+import { Sheet } from '../../responsive/Sheet';
 import { useDirectory } from '../../screens/tasks/hooks';
+import { useAppEnv } from '../context';
+import { ShellIcon } from '../icons';
+
+export interface CreateOrgDialogProps {
+  readonly onClose: () => void;
+}
+
+const CreateOrgDialog = lazy(() => import('../CreateOrgDialog'));
+
+function CreateDialogState({ children, onClose }: { readonly children: ReactNode; readonly onClose: () => void }) {
+  const { t } = useI18n();
+  return (
+    <Sheet title={t('orgs.create.title')} testId="org-switcher.create.chunk" onClose={onClose}>
+      {children}
+      <button
+        type="button"
+        className="min-h-11 rounded border border-gray-300 px-4"
+        onClick={onClose}
+        data-testid="org-switcher.create.chunk.cancel"
+      >
+        {t('members.cancel')}
+      </button>
+    </Sheet>
+  );
+}
+
+function CreateDialogLoading({ onClose }: CreateOrgDialogProps) {
+  const { t } = useI18n();
+  return (
+    <CreateDialogState onClose={onClose}>
+      <p role="status" aria-busy="true" data-testid="org-switcher.create.loading">
+        {t('app.loading')}
+      </p>
+    </CreateDialogState>
+  );
+}
+
+function CreateDialogUnavailable({ onClose }: CreateOrgDialogProps) {
+  const { t } = useI18n();
+  return (
+    <CreateDialogState onClose={onClose}>
+      <p role="alert" data-testid="org-switcher.create.unavailable">
+        {t('orgs.create.title')}: {t('app.screen-unavailable.title')}
+      </p>
+    </CreateDialogState>
+  );
+}
 
 function OrgName({ org, fallback }: { readonly org: string; readonly fallback: string }) {
   const { app } = useAppEnv();
@@ -23,85 +68,11 @@ function OrgName({ org, fallback }: { readonly org: string; readonly fallback: s
   return <>{directory.orgName ?? fallback}</>;
 }
 
-function CreateOrgDialog({ onClose }: { readonly onClose: () => void }) {
-  const { app } = useAppEnv();
-  const { t, locale } = useI18n();
-  const navigate = useNavigate();
-  const ids = { name: useId(), display: useId() };
-  const known = useStore(selectOwnName(app.store.getState().session.activeOrg, app.userId), app.store);
-  const [name, setName] = useState('');
-  // the own name follows the store until the user edits the field: the dialog may open before the profiles of the
-  // active org are read (right after sign-in), and a name copied once would stay empty
-  const [typed, setTyped] = useState<string | null>(null);
-  const display = typed ?? known;
-  const created = useRef('');
-  // prepared once: a retry (lost answer, failed install) sends the identical body and the hub answers `replayed`;
-  // a changed name prepares a new org
-  const prepared = useRef<{ key: string; org: PreparedOrg } | null>(null);
-  const run = async () => {
-    const { identity, userId } = app.store.getState().me;
-    setTyped(display); // pinned from the first attempt: a retry must send the same prepared org
-    const key = `${name}\n${display}`;
-    if (prepared.current?.key !== key)
-      prepared.current = {
-        key,
-        org: await prepareOrg({
-          userId: userId!,
-          identity: identity!,
-          displayName: display,
-          orgName: name,
-          locale,
-          now: app.tasks.now,
-        }),
-      };
-    const org = prepared.current.org;
-    await createOrg((method, target, options) => app.client.request(method, target, options), org);
-    await app.installOrg(org);
-    created.current = org.org;
-  };
-  return (
-    <ActionDialog
-      title={t('orgs.create.title')}
-      testId="org-switcher.create"
-      confirmLabel={t('orgs.create.confirm')}
-      ready={displayName(name) !== null && displayName(display) !== null}
-      run={run}
-      onDone={() => {
-        onClose();
-        navigate(`/o/${encodeURIComponent(created.current)}`);
-      }}
-      onClose={onClose}
-    >
-      <label htmlFor={ids.name} className="font-medium">
-        {t('orgs.create.name')}
-      </label>
-      <input
-        id={ids.name}
-        className="min-h-11 rounded border border-gray-300 px-2"
-        value={name}
-        maxLength={200}
-        onChange={(event) => setName(event.target.value)}
-        data-testid="org-switcher.create.name"
-      />
-      <label htmlFor={ids.display} className="font-medium">
-        {t('orgs.create.display-name')}
-      </label>
-      <input
-        id={ids.display}
-        className="min-h-11 rounded border border-gray-300 px-2"
-        value={display}
-        maxLength={200}
-        onChange={(event) => setTyped(event.target.value)}
-        data-testid="org-switcher.create.display-name"
-      />
-      <p role="note" className="text-sm text-gray-700" data-testid="org-switcher.create.platform-note">
-        {t('orgs.create.platform-note')}
-      </p>
-    </ActionDialog>
-  );
-}
-
-export function OrgSwitcher() {
+export function OrgSwitcher({
+  createDialog: Dialog = CreateOrgDialog,
+}: {
+  readonly createDialog?: ComponentType<CreateOrgDialogProps>;
+}) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const profile = useStore((state) => state.me.profile, app.store);
@@ -109,12 +80,21 @@ export function OrgSwitcher() {
   const [creating, setCreating] = useState(false);
   const [openKey, setOpenKey] = useState(0);
   const orgs = meOrgs(profile);
+  const activeVerified = useStore((state) => active !== null && orgEntry(state.orgs, active).log !== null, app.store);
+  const activeDirectory = useDirectory(active ?? '', activeVerified);
+  const activeName = active === null ? t('orgs.switcher.label') : (activeDirectory.orgName ?? t('orgs.unnamed'));
+  const activeLabel = active === null ? activeName : `${t('orgs.switcher.label')}: ${activeName}`;
   const close = () => setOpenKey((key) => key + 1);
   return (
     <>
-      <details key={openKey} className="relative" data-testid="org-switcher">
-        <summary className="flex min-h-11 cursor-pointer items-center px-2" data-testid="org-switcher.current">
-          {active === null ? t('orgs.switcher.label') : <OrgName org={active} fallback={t('orgs.unnamed')} />}
+      <details key={openKey} className="relative min-w-0" data-testid="org-switcher">
+        <summary
+          className="flex h-11 w-11 min-w-0 cursor-pointer items-center justify-center px-2 sm:w-auto sm:max-w-48"
+          data-testid="org-switcher.current"
+          aria-label={activeLabel}
+        >
+          <ShellIcon id="org" className="h-5 w-5 sm:hidden" />
+          <span className="hidden min-w-0 truncate sm:inline">{activeName}</span>
         </summary>
         <div className="absolute right-0 z-10 flex w-64 flex-col gap-1 rounded border border-gray-200 bg-white p-2 shadow">
           <ul aria-label={t('orgs.switcher.label')} data-testid="org-switcher.list">
@@ -147,7 +127,13 @@ export function OrgSwitcher() {
           </button>
         </div>
       </details>
-      {creating && <CreateOrgDialog onClose={() => setCreating(false)} />}
+      {creating && (
+        <ChunkBoundary fallback={<CreateDialogUnavailable onClose={() => setCreating(false)} />}>
+          <Suspense fallback={<CreateDialogLoading onClose={() => setCreating(false)} />}>
+            <Dialog onClose={() => setCreating(false)} />
+          </Suspense>
+        </ChunkBoundary>
+      )}
     </>
   );
 }

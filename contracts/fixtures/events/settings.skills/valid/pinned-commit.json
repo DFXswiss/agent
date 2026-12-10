@@ -1,0 +1,7 @@
+{
+  "source": {
+    "repo": "example-org/team-skills",
+    "ref": "4f1c0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0",
+    "manifest": "claude/skills.json"
+  }
+}

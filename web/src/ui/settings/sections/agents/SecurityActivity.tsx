@@ -4,7 +4,7 @@
 //
 // Volume (ADR-086 section 1): the rows are a `WindowedList` (`WINDOW` rows at first, `PAGE` per move or loaded page,
 // at most `MAX_ROWS` rendered), memoized; the agent names of all rows come from one selector of the list.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadAccountAudit } from '../../../../core/agents/activity';
 import { formatEventTime, localTimeZone } from '../../../../core/i18n';
 import { agentMarker, type AuditRow } from '../../../../core/monitoring/audit';
@@ -67,10 +67,20 @@ export function SecurityActivity() {
   const [next, setNext] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [code, setCode] = useState<string | null>(null);
+  // a page that answers after the section is gone sets nothing (the settings may be left, or the test ended and took
+  // the window with it, before the hub answers)
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
   const load = useCallback(
     (before: string | null) => {
       loadAccountAudit(app.client, before).then(
         (page) => {
+          if (!live.current) return;
           setCode(null);
           setLoading(false);
           // "load more" is only offered after a first page
@@ -78,6 +88,7 @@ export function SecurityActivity() {
           setNext(page.next);
         },
         (error: unknown) => {
+          if (!live.current) return;
           setLoading(false);
           setCode(requestErrorCode(error));
         },

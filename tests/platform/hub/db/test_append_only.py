@@ -85,6 +85,19 @@ def _row(table: str) -> dict[str, Any]:
             "received_at": NOW,
             "reported_by": None,
         },
+        "session_release": {
+            "session_id": new(),
+            "seq": 1,
+            "kind": "requested",
+            "at": NOW,
+            "requested_at": NOW,
+            "target": new(),
+            "cut": False,
+            "event_id": None,
+            "need_mib": 4096,
+            "outcome": None,
+            "closed_at": None,
+        },
         "operation_transition": {
             "operation_id": new(),
             "seq": 1,
@@ -144,12 +157,35 @@ def _row(table: str) -> dict[str, Any]:
             "price_version": 1,
             "quantity": "{}",
         },
+        # the load measurements of the devices (ADR-819 section 3, migration 20261210092700_device_load); `device_id`
+        # refers to a device row, which `_insert` creates first
+        "device_load": {
+            "device_id": new(),
+            "measured_at": NOW,
+            "cpu_use_pct": 63,
+            "memory_use_pct": 41,
+            "score": 63,
+        },
     }
     return rows[table]
 
 
+def _device(connection: psycopg.Connection[Any]) -> uuid.UUID:
+    """A device row: what a load measurement refers to (the one [AO] table with a foreign key)."""
+    device = uuid.uuid4()
+    connection.execute("INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, 'device', %s)", (device, NOW))
+    connection.execute(
+        "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, owner_org, state, enrolled_at, agent_version, os, arch,"
+        " updated_at) VALUES (%s, 'org', %s, %s, %s, 'active', %s, '0.1.0', 'macos', 'arm64', %s)",
+        (device, bytes(32), device.bytes * 2, uuid.uuid4(), NOW, NOW),
+    )
+    return device
+
+
 def _insert(connection: psycopg.Connection[Any], table: str) -> None:
     row = _row(table)
+    if table == "device_load":
+        row["device_id"] = _device(connection)
     connection.execute(
         sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
             sql.Identifier("hub", table),
@@ -191,6 +227,9 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected.append(("task", "task_number", "O", 1 | 2 | 4, "task_number"))
     # and closed ⇔ completed of the ticket status before every insert and update (KOR-77, migration 0044)
     expected.append(("task", "task_status", "O", 1 | 2 | 4 | 16, "task_status"))
+    # and the model binding of a session that never changes, before an update of its columns (ADR-791, migration
+    # 0101_session_model_binding; 16 = update)
+    expected.append(("session", "session_binding_fixed", "O", 1 | 2 | 16, "session_binding_fixed"))
     assert sorted(rows) == sorted(expected)
 
 

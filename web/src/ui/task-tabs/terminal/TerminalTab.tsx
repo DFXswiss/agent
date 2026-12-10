@@ -97,9 +97,10 @@ function StatusLine({
           {t('claude.mode.dont-ask')}
         </span>
       )}
+      {/* only a working main session can be interrupted, and a writer's main session always shows the mode before */}
       {interrupt && (
         <span style={{ color: CLAUDE.inactive }} data-testid="claude.status.interrupt">
-          {`${mode ? ' · ' : ''}${t('claude.status.interrupt')}`}
+          {` · ${t('claude.status.interrupt')}`}
         </span>
       )}
       <span style={{ color: CLAUDE.inactive }}>{mode || interrupt ? ' · ' : ''}</span>

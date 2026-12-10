@@ -7,6 +7,7 @@ the task."""
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from types import SimpleNamespace
 from typing import Any
 
@@ -74,6 +75,41 @@ def test_a_subagent_request_a_hub_accepts_fails_rights_denied(rig: Rig) -> None:
         sid = await kit_.session(depth=1)
         op = await kit_.run(sid, "person.request", dict(PARAMS))
         assert (op.state, op.error_code) == ("failed", "rights_denied")
+
+    run(rig, body)
+
+
+class KeyLostAfterParams:
+    """The device's sealer that loses the workgroup key right after sealing the `operation.params` event (the
+    workgroup was unassigned from the device in between): the `task.meta` of the request finds no key."""
+
+    def __init__(self, sealer: Any) -> None:
+        self.sealer = sealer
+        self.sealed: list[str] = []
+
+    async def seal(self, conn: Any, draft: Mapping[str, Any], *, min_epoch: int = 1) -> dict[str, object] | None:
+        kind = str(draft["header"]["kind"])
+        self.sealed.append(kind)
+        if kind == "task.meta" and self.sealed.count("task.meta") == 1:
+            return None
+        found: dict[str, object] | None = await self.sealer.seal(conn, draft, min_epoch=min_epoch)
+        return found
+
+
+def test_a_request_whose_key_is_lost_waits_and_names_one_task(rig: Rig) -> None:
+    """Without the key for its `task.meta` the registration waits like one without any key (`NoKey`); the next attempt
+    seals both and the hub gets one request."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env, executors=EXECUTORS)
+        sid = await kit_.session()
+        sealer = KeyLostAfterParams(env.sync.pusher.sealer)
+        kit_.pipeline.sealer = sealer
+        op = await kit_.run(sid, "person.request", dict(PARAMS))
+        assert sealer.sealed[:2] == ["operation.params", "task.meta"]
+        assert sum("waiting_for_key" in line for line in kit_.lines) == 1
+        (registration,) = kit_.hub.requests
+        assert (op.state, op.result) == ("succeeded", {"task_id": registration["person_request"]["task_id"]})
 
     run(rig, body)
 

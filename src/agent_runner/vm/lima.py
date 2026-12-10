@@ -363,7 +363,9 @@ class Lima:
                 raise LimaError("lima_param_invalid", "start")
             argv += ["--set", f'.param.{key}="{value}"']
         own = self._own(name, "start")
-        for attempt in range(1, START_ATTEMPTS + 1):
+        attempt = 0
+        while True:  # every attempt returns, raises or pauses for the next one: the last one never pauses
+            attempt += 1
             with self.start_gate:
                 # `limactl start NAME` of a missing instance would create one from template:default (it mounts the
                 # host's home): refuse it - checked right before every attempt, after the wait for the gate, since the

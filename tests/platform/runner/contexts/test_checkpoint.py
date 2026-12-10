@@ -91,7 +91,7 @@ def test_an_idle_main_session_is_checkpointed_uploaded_and_committed(rig: Rig) -
         key = crypto.context_key(scope_key("wg", WG, 1), b64u_decode(manifest["salt"]), obj.object_id)
         sealed = b64u_decode(ck.store.chunks[(obj.object_id, 0)])
         assert crypto.open_chunk(key, obj.object_id, 0, sealed)[:2] == b"\x1f\x8b"  # gzip
-        assert ck.contexts.cache.read_chunk(obj.object_id, 0) == sealed
+        assert ck.contexts.cache.read_chunk(obj.task_id, obj.object_id, 0) == sealed
         export = next(value for name, value in ck.guest.calls if name == "export_context")
         assert export == (sid, ck.contexts.workspace_bytes, ck.contexts.transcript_bytes)
         assert await due_rows(ck) == []
@@ -103,6 +103,27 @@ def test_an_idle_main_session_is_checkpointed_uploaded_and_committed(rig: Rig) -
         assert await Checkpointer(ck.contexts).take(again) == "identical"
         assert len(await objects(ck)) == 1
         assert any("checkpoint_identical" in line for line in ck.lines)
+
+    run(rig, body)
+
+
+def test_the_export_names_the_session_folder_s_key_to_a_guest_that_encrypts_it(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-776 section 4: an ended session's folder is locked after a restart of its VM; the export brings the key."""
+
+    async def fscrypt_guest(_db: Any, _vm_id: Any, feature: Any) -> bool:
+        return bool(feature == guest_features.FSCRYPT)
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "taken"
+        assert ck.guest.export_keys[sid] is None  # a guest of an older golden: no key
+        monkeypatch.setattr(guest_features, "current_guest", fscrypt_guest)
+        assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "identical"
+        key = ck.guest.export_keys[sid]
+        assert key is not None
+        assert len(key) == 86
 
     run(rig, body)
 
@@ -379,10 +400,57 @@ def test_upload_refusals_and_transport_errors(rig: Rig) -> None:
         assert (await objects(ck))[0].state == "refused"
         assert any("upload_refused code=quota_exceeded" in line for line in ck.lines)
         # the local copy stays; a chunk lost from the cache refuses the upload
-        assert ck.contexts.cache.read_chunk(obj.object_id, 0) is not None
+        assert ck.contexts.cache.read_chunk(obj.task_id, obj.object_id, 0) is not None
         ck.contexts.cache.remove(obj.object_id)
         assert await worker.upload(obj) == "refused"
         assert any("code=chunk_missing" in line for line in ck.lines)
+
+    run(rig, body)
+
+
+def test_a_checkpoint_over_the_refused_object_limit_is_not_sent_again(rig: Rig) -> None:
+    """2026-12-09: every periodic checkpoint of a session over the hub's 32 MiB sent 30 MiB before its refusal. The
+    limit a refusal of scope `object` names is kept for that session; its later checkpoint above it is not sent, one
+    within it is, and another session's first checkpoint above it still reaches the hub (and its audit row)."""
+
+    async def body(env: Any) -> None:
+        noise = random.Random(7).randbytes(3 * crypto.CHUNK_BYTES)
+        ck, sid = await prepared(env, data=archive(work={"blob.bin": noise}, workspace_bytes=len(noise)))
+        ck.store.refuse["put"] = (413, "quota_exceeded")
+        ck.store.refuse_detail["put"] = {"quota": {"scope": "org", "limit": 1, "used": 0}}
+        assert await taken(ck, sid) == "taken"
+        [first] = await objects(ck)
+        assert first.state == "refused"
+        assert ck.contexts.object_limits == {}  # the organisation's quota says nothing about one checkpoint
+        limit = first.bytes - 1
+        ck.store.refuse_detail["put"] = {"quota": {"scope": "object", "limit": limit, "used": 0}}
+        ck.guest.archives[sid] = archive(work={"blob.bin": noise[1:]}, workspace_bytes=len(noise) - 1)
+        assert await taken(ck, sid) == "taken"
+        assert ck.contexts.object_limits == {sid: limit}
+        # the next checkpoint over the limit: no chunk is sent, the local copy stays
+        ck.guest.archives[sid] = archive(work={"blob.bin": noise[2:]}, workspace_bytes=len(noise) - 2)
+        puts = len([t for m, t in ck.hub.targets if m == "PUT"])
+        assert await taken(ck, sid) == "taken"
+        newest = (await objects(ck))[0]
+        assert newest.bytes > limit
+        assert newest.state == "refused"
+        assert len([t for m, t in ck.hub.targets if m == "PUT"]) == puts
+        assert ck.contexts.cache.read_chunk(newest.task_id, newest.object_id, 0) is not None
+        skipped = f"upload_skipped code=quota_exceeded bytes={newest.bytes} limit={limit} object_id={newest.object_id}"
+        assert any(skipped in line for line in ck.lines)
+        # another session's first checkpoint over the limit is still sent: the hub refuses and audits it
+        other = await ck.pk.add_session(2, state="working")
+        ck.guest.archives[other] = archive(
+            work={"blob.bin": noise[3:]}, workspace_bytes=len(noise) - 3, session_id=session_id(2)
+        )
+        assert await taken(ck, other) == "taken"
+        assert len([t for m, t in ck.hub.targets if m == "PUT"]) == puts + 1
+        assert ck.contexts.object_limits == {sid: limit, other: limit}
+        # a checkpoint within the limit is uploaded as before
+        del ck.store.refuse["put"]
+        ck.guest.archives[sid] = archive(work={"notes.txt": b"small"})
+        assert await taken(ck, sid) == "taken"
+        assert (await objects(ck))[0].state == "committed"
 
     run(rig, body)
 
@@ -403,7 +471,7 @@ def test_a_hub_without_the_route_gets_no_uploads_and_the_newest_copy_stays_local
         assert await taken(ck, sid) == "taken"
         [newest] = await objects(ck)
         assert newest.object_id != obj.object_id
-        assert ck.contexts.cache.read_chunk(obj.object_id, 0) is None
+        assert ck.contexts.cache.read_chunk(obj.task_id, obj.object_id, 0) is None
 
     run(rig, body)
 
@@ -542,7 +610,7 @@ def test_the_cache_keeps_the_newest_object_per_task_and_its_size_limit_covers_ev
         second = await taken(ck, sid)
         assert (first, second) == ("taken", "taken")
         [kept] = await objects(ck)  # the older object of the task went with the newer one
-        assert ck.contexts.cache.read_chunk(kept.object_id, 0) is not None
+        assert ck.contexts.cache.read_chunk(kept.task_id, kept.object_id, 0) is not None
         # an older object still being uploaded stays while the cache has room ...
         ck.store.refuse["put"] = (503, "unavailable")
         ck.guest.archives[sid] = archive(work={"notes.txt": b"third"})
@@ -562,7 +630,7 @@ def test_the_cache_keeps_the_newest_object_per_task_and_its_size_limit_covers_ev
         ck.guest.archives[sid] = archive(work={"notes.txt": b"fifth"})
         cache = ck.contexts.cache
 
-        def broken(object_id: str, index: int, data: bytes) -> None:
+        def broken(task_id: str, object_id: str, index: int, data: bytes) -> None:
             raise OSError("disk full")
 
         cache.write_chunk = broken  # type: ignore[method-assign]

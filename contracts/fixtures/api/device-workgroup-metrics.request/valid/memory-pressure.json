@@ -1,0 +1,7 @@
+{
+  "entity_kind": "vm",
+  "entity_id": "vm-0123abcd",
+  "metric": "mem_psi_full_avg60",
+  "since": "2026-11-14T10:00:00.000Z",
+  "step": "300"
+}

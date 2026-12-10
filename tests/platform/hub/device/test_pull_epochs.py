@@ -1,7 +1,7 @@
 """U-HUB-device-api (pull, epochs): `GET /v1/device/pull` leaves out the events a device can never open - those sealed
 with an epoch below the first one it held by the verified log (05-runner.md section 2.4: the runner's `key_missing`
-skip), unless a wrap of an older epoch is stored for it - and records which scopes a pull drained for the scheduler
-(03-api.md section 6.1, `agent_hub.device.pull`).
+skip), unless a wrap of an older epoch is stored for it; the org scope's skill sources come of every epoch - and
+records which scopes a pull drained for the scheduler (03-api.md section 6.1, `agent_hub.device.pull`).
 
 The incident: a newly added device paged through millions of events of epochs it never held before the prompt of its
 first session (sealed with the current epoch) reached it."""
@@ -162,6 +162,35 @@ def test_the_org_scope_starts_at_the_org_epoch_of_the_assignment(world: World, f
     current = found.org_event()
     assert seqs(found.pull(newcomer, f"{org}:0")) == [current]
     assert seqs(found.pull(found.scene.device, f"{org}:0")) == [*profiles, current]
+
+
+def test_the_skill_sources_of_the_org_come_of_every_epoch(world: World, fleet: Fleet) -> None:
+    """ADR-433 section 1: a device assigned after a rotation of the org key still gets the `settings.skills` events
+    sealed before it - the runner keeps one it cannot open as unreadable, so the organization's starts fail loudly
+    instead of going without the skills -, while every other event of an older epoch stays left out."""
+    found = Epochs(world, fleet)
+    scene = found.scene
+    org = scene.org
+
+    def skills() -> int:
+        event = scene.org_event(scene.admin, "settings.skills", ref=org, epoch=found.epoch["org"])
+        response = scene.post(scene.admin, event)
+        assert response.status_code == 200, response.text
+        return int(response.json()["results"][0]["scope_seq"])
+
+    old_profile = found.org_event()
+    old_skills = skills()
+    found.rotate("org")
+    newcomer = found.join()
+    assert seqs(found.pull(newcomer, f"{org}:0")) == [old_skills]
+    current = found.org_event()
+    newer = skills()
+    assert seqs(found.pull(newcomer, f"{org}:0")) == [old_skills, current, newer]
+    assert old_profile not in seqs(found.pull(newcomer, f"{org}:0"))
+    assert seqs(found.pull(newcomer, f"{org}:{old_skills}")) == [current, newer]
+    assert seqs(found.pull(newcomer, f"{org}:0", kinds="org.profile")) == [current]
+    assert seqs(found.pull(newcomer, f"{org}:0", kinds="settings.skills")) == [old_skills, newer]
+    assert seqs(found.pull(newcomer, f"{org}:{newer}")) == []
 
 
 def test_an_earlier_assignment_keeps_its_epochs_after_unassign_and_reassign(world: World, fleet: Fleet) -> None:

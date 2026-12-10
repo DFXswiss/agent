@@ -1,0 +1,6 @@
+{
+  "summary": "The session failure reason model_not_allowed, with which the runner ends a session served across provider families, and the model binding of a session (its family and model) of the device state and the session row (ADR-791); the guest itself never writes either.",
+  "parts": [
+    "contracts/common.json#/$defs/session_failure_reason"
+  ]
+}

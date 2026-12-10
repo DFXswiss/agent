@@ -48,7 +48,7 @@ interface Placed {
   readonly state: string;
 }
 
-test('@E2E-57 @R-0.3 @R-3.3 @needs-vm devices and VMs are chosen by capacity or by the user, a VM takes sessions while its resources last, and a missing device is a waiting state', async ({
+test('@E2E-57 @R-0.3 @R-3.3 @needs-vm a task runs on the only assigned device or on the device the user chose, a VM takes sessions while its resources last, and a missing device is a waiting state', async ({
   page,
   e2e,
   orchestrator,
@@ -87,7 +87,8 @@ test('@E2E-57 @R-0.3 @R-3.3 @needs-vm devices and VMs are chosen by capacity or 
     const waitingWg = await user.createWorkgroup(org, WAITING_WG);
     const [waiting] = await user.createTasks(org, waitingWg, ['E2E47-WAIT kz47-prompt-q1w2e3: hello']);
     expect(await taskOf(waiting!)).toEqual({ state: 'scheduling', state_reason: 'no_device' });
-    // deterministic: the first candidate by the documented order (online, free slots, free memory, smallest ID)
+    // deterministic: the first candidate of the display list of devices to assign (online, free slots, free memory,
+    // smallest ID; not the placement, which follows the load score, ADR-819)
     const offered = (await user.request('GET', `/v1/workgroups/${waitingWg}/device-candidates`)) as {
       candidates: { device_id: string }[];
     };

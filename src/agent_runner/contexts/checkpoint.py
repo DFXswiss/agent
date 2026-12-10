@@ -34,8 +34,9 @@ coalesced:
 4. only what git does not hold (HOT-37, ADR-111 section 1): for the repository directories whose pushed commit the
    runner knows (`gittree.bases`) `gitpart.reduce` leaves out the files of that commit and the untracked
    rebuildable directories (`gitpart.REBUILDABLE`) and names both in `git.json`; the committed content left out is
-   kept encrypted on the device (`env.blobs`) for a restore here. The log line `checkpoint_taken` carries the
-   measurement (`workspace_bytes`, `stored_bytes`, ...);
+   kept encrypted on the device (`env.blobs`) for a restore here. Every archive passes `reduce`, also one without a
+   base: it never keeps Claude Code's file history (`gitpart.HISTORY`, ADR-072 addendum 2026-12-08). The log line
+   `checkpoint_taken` carries the measurement (`workspace_bytes`, `stored_bytes`, `history_bytes`, ...);
 5. gzip, 2 MiB pieces, each sealed with `k_ctx` of a new object (UUIDv7, random salt) under the **current** epoch key
    of the workgroup (`runner.scope_key`), written to the cache; the manifest is signed with the device key and the
    object recorded `sealed` together with the content hash (one transaction); the upload task is woken.
@@ -70,6 +71,11 @@ checkpoint becomes due again, so a new object with a new ID is uploaded (review 
 (`quota_exceeded`, `size_exceeded`, `forbidden`, ...) ends the object `refused` and keeps the local copy (log line
 `upload_refused`; a restore on this device still uses it, review no. 6). A missing commit never makes a checkpoint
 visible: the hub lists only committed objects.
+A `quota_exceeded` of scope `object` names the hub's limit of one checkpoint (`detail.quota.limit`, 32 MiB by default,
+ADR-111 addendum 2026-12-08); the runner keeps it for that session (`ContextEnv.object_limits`), and a later
+checkpoint of the session whose sealed size is above it is not sent at all: it ends `refused` the same way, with the
+log line `upload_skipped` (on 2026-12-09 every periodic checkpoint of such a session sent 30 MiB before the hub
+refused it, every 10 minutes). Another session's first checkpoint over the limit is still sent, so the hub audits it.
 
 **Cache** (`evict`, review no. 12): the newest object of every task is always kept; an older object of a task is
 removed once it is no longer being uploaded (committed, refused or fetched); then, while the cache is over
@@ -82,8 +88,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
-import shutil
-import tempfile
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
@@ -91,7 +95,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from agent_runner import bulkio
+from agent_runner import bulkio, sealfile
 from agent_runner.contexts import archive, gittree, offload, store
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.contexts.store import DueSession, StoredObject
@@ -105,6 +109,7 @@ from agent_runner.orgs.keys import load_scope_key
 from agent_runner.sessions import records
 from agent_runner.subagents import guest_features
 from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.taskwipe import folders
 from agent_runner.vm import records as vm_records
 
 MAX_ATTEMPTS = 8
@@ -199,6 +204,15 @@ def _expired(refused: HubRefusal, *, commit: bool, started: bool) -> bool:
     )
 
 
+def _object_limit(refused: HubRefusal) -> int | None:
+    """The limit of one checkpoint a `quota_exceeded` of scope `object` names (`detail.quota`), else None."""
+    quota = refused.detail.get("quota")
+    if refused.code != "quota_exceeded" or not isinstance(quota, dict) or quota.get("scope") != "object":
+        return None
+    limit = quota.get("limit")
+    return limit if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0 else None
+
+
 class Checkpointer:
     def __init__(self, env: ContextEnv) -> None:
         self.env = env
@@ -234,13 +248,15 @@ class Checkpointer:
             raise _Stop("vm_gone")
         if vm.state != "running":
             raise _Stop("vm_not_running", wait=True)
-        scratch = Path(await bulkio.run(tempfile.mkdtemp, dir=env.scratch, prefix="ctx-"))
+        # sealed with the task's key (`sealfile`, ADR-776 section 2b)
+        scratch = await bulkio.run(bulkio.make_scratch, env.scratch, session.task_id, "ctx-")
         try:
             tar = scratch / "context.tar"
-            await self._export(due, vm, tar)
+            # the session folder's key: an ended session's folder is locked after a restart of its VM (ADR-776 4)
+            await self._export(due, vm, tar, await folders.folder_key(env.db, session))
             limits = archive.limits_for(env.transcript_bytes, env.workspace_bytes)
             try:
-                found = await offload.inspect(tar, limits)
+                found = await offload.inspect(tar, limits, seal=sealfile.seal_for(tar))
             except archive.ArchiveInvalid as invalid:
                 why = f"archive_invalid code={invalid.code}"
                 first = await self._first(due)
@@ -263,12 +279,13 @@ class Checkpointer:
             async with env.sessions.transaction() as conn:
                 key = await current_key(conn, env.sessions.storage_key, session.wg_id)
                 bases = await gittree.bases(conn, sid)
+                if bases:  # before the reduction: the wipe of another task keeps these blobs (ADR-776 section 4)
+                    await gittree.record_blobs(conn, session.task_id, bases)
             if key is None:
                 raise _Stop("key_missing", postpone=True)
-            sealed_tar, reduction = tar, None
-            if bases:  # only what git does not hold (HOT-37)
-                sealed_tar = scratch / "reduced.tar"
-                reduction = await offload.reduce(tar, sealed_tar, bases, env.blobs, limits)
+            # only what git does not hold (HOT-37), never the file history - also without a base (ADR-072 addendum)
+            sealed_tar = scratch / "reduced.tar"
+            reduction = await offload.reduce(tar, sealed_tar, bases, env.blobs, limits, seal=sealfile.seal_for(tar))
             stored = await bulkio.run(self._seal, session, key, sealed_tar)
             async with env.sessions.transaction() as conn:
                 await store.insert_object(
@@ -289,11 +306,11 @@ class Checkpointer:
                     at=env.now(),
                 )
         finally:
-            await bulkio.run(shutil.rmtree, scratch, ignore_errors=True)
-        measured = f" {reduction.line()}" if reduction is not None else f" workspace_bytes={found.workspace_bytes}"
+            await bulkio.run(bulkio.remove_scratch, scratch)
         env.line(
             f"checkpoint_taken session_id={sid} object_id={stored.object_id} chunks={stored.manifest['chunks']}"
-            f" bytes={stored.bytes} workspace={found.workspace_state} omitted={found.workspace_omitted}{measured}"
+            f" bytes={stored.bytes} workspace={found.workspace_state} omitted={found.workspace_omitted}"
+            f" {reduction.line()}"
         )
         return stored
 
@@ -335,8 +352,9 @@ class Checkpointer:
             return
         env.line(f"turn_end_missed session_id={sid}")
 
-    async def _export(self, due: DueSession, vm: Any, tar: Path) -> None:
-        """Stream the guest's archive of the session into `tar`; `_Stop` when the guest refuses or fails."""
+    async def _export(self, due: DueSession, vm: Any, tar: Path, folder_key: str | None = None) -> None:
+        """Stream the guest's archive of the session into `tar` (with the session folder's key, `folder_key`);
+        `_Stop` when the guest refuses or fails."""
         env = self.env
         try:
             async with bulkio.FileSink(tar) as out, await env.sessions.client(vm) as guest:
@@ -345,6 +363,7 @@ class Checkpointer:
                     out.write,
                     workspace_max_bytes=env.workspace_bytes,
                     transcript_max_bytes=env.transcript_bytes,
+                    folder_key=folder_key,
                 )
         except GuestRefused as refused:
             why = f"export_refused error={refused.error} cause={refused.cause or 'unknown'}"
@@ -366,12 +385,12 @@ class Checkpointer:
 
         def emit(index: int, piece: bytes) -> None:
             chunk = crypto.seal_chunk(k_ctx, object_id, index, piece)
-            env.cache.write_chunk(object_id, index, chunk)
+            env.cache.write_chunk(session.task_id, object_id, index, chunk)
             sealed.hashes.append(crypto.chunk_hash(chunk))
             sealed.size += len(chunk)
 
         try:
-            with tar.open("rb") as source:
+            with sealfile.open_read(tar) as source:
                 chunks = archive.compress_chunks(source, emit)
         except BaseException:
             env.cache.remove(object_id)
@@ -474,14 +493,24 @@ class Checkpointer:
     # -- upload --------------------------------------------------------------------------------------------------
 
     async def upload(self, obj: StoredObject) -> str:
-        """`committed`, `retry`, `refused` or `expired` (see the module docstring)."""
+        """`committed`, `retry`, `refused` or `expired` (see the module docstring); a checkpoint above the limit a
+        refusal of the same session named before is not sent (`ContextEnv.object_limits`)."""
+        limit = self.env.object_limits.get(obj.session_id)
+        if obj.kind == "context" and limit is not None and obj.bytes > limit:
+            return await self._finish(
+                obj, "refused", f"upload_skipped code=quota_exceeded bytes={obj.bytes} limit={limit}"
+            )
+        return await self._send(obj)
+
+    async def _send(self, obj: StoredObject) -> str:
+        """Send the chunks the hub has not confirmed and the commit (`upload`)."""
         env = self.env
         oid = obj.object_id
         chunks = int(obj.manifest["chunks"])
         commit = False
         try:
             for index in range(obj.uploaded, chunks):
-                data = await bulkio.run(env.cache.read_chunk, oid, index)
+                data = await bulkio.run(env.cache.read_chunk, obj.task_id, oid, index)
                 if data is None:
                     return await self._finish(obj, "refused", "upload_refused code=chunk_missing")
                 body: dict[str, str] = {"session_id": obj.session_id, "ct": b64u_encode(data)}
@@ -504,6 +533,9 @@ class Checkpointer:
             started = (current.uploaded if current is not None else obj.uploaded) > 0
             if _expired(refused, commit=commit, started=started):
                 return await self._expired(obj, refused.code)
+            learned = _object_limit(refused)
+            if obj.kind == "context" and learned is not None:
+                env.object_limits[obj.session_id] = learned
             return await self._finish(obj, "refused", f"upload_refused code={refused.code}")
         return await self._finish(obj, "committed", "checkpoint_committed")
 

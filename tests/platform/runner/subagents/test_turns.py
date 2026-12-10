@@ -19,6 +19,7 @@ from agent_runner.billing import pause
 from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
+from agent_runner.model import retry
 from agent_runner.operations.extensions import OperationContext, OperationFailed, prechecks
 from agent_runner.prompts.resume import RESUMED, RETRY, TERMINAL_WAKE
 from agent_runner.subagents import instructions, results, session_state, store, target_checks, turns
@@ -315,6 +316,67 @@ def test_a_stop_failure_fails_the_child_and_pings_with_the_turns_id(rig: Rig) ->
         found.controller.turns.seen[child] = found.env.clock() - 100
         await found.controller.turns._turn_ended(row, None, child)
         assert controls(found) == [(child, "stop")]
+
+    run(rig, body)
+
+
+async def failed_at(found: SKit, child: str) -> Any:
+    (row,) = await found.env.rows("SELECT failed_at FROM runner.turn_retry WHERE session_id = %s", child)
+    return row[0]
+
+
+def test_a_turn_a_rate_limit_ended_is_continued_and_its_answer_is_the_instructions_result(rig: Rig) -> None:
+    """Reviewer subagents failed on the provider's `429` and had to be started again: a child's turn that ended with a
+    retryable `StopFailure` stays its instruction's turn - no failure, no ping -, the platform's continuation does not
+    bound it, and the continued turn's answer is the result; the parent is pinged once."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, first = await full_child(found)
+        await found.output(child, "Looking.", "msg_0", turn=1)
+        await found.hook(child, "StopFailure")
+        await found.state(child, "idle", stop_error="rate_limit")
+        await settle_turn(found)
+        assert ("failed", "agent_exited") not in await found.ops.kit.transitions(child)
+        assert found.pinged == []
+        assert await result(found, parent, child) == {"session_id": child, "state": "working", "instruction_id": first}
+        continued = retry.prompt_id(child, await failed_at(found, child))
+        await found.state(child, "prompt_accepted", prompt_id=continued)
+        await found.output(child, "The review found no defect.", "msg_a", turn=2)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, first)]
+        found.controller.turns.texts.clear()
+        answer = await result(found, parent, child)
+        assert (answer["state"], answer["final_text"], answer["instruction_id"]) == (
+            "idle",
+            "The review found no defect.",
+            first,
+        )
+        assert await bounds(found, first) == (1, None, "msg_a")
+
+    run(rig, body)
+
+
+def test_a_rate_limited_turn_the_platform_gives_up_fails_the_child_as_before(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, first = await full_child(found)
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, attempts, due_at)"
+                " VALUES (%s, 'rate_limit', now(), %s, now())",
+                (child, retry.LIMIT_ATTEMPTS),
+            )
+        await found.hook(child, "StopFailure")
+        await found.state(child, "idle", stop_error="rate_limit")
+        await settle_turn(found)
+        assert ("failed", "agent_exited") in await found.ops.kit.transitions(child)
+        await found.tick()
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, first)]
+        assert await found.env.rows("SELECT 1 FROM runner.turn_retry WHERE session_id = %s", child) == []
+        answer = await result(found, parent, child)
+        assert answer == {"session_id": child, "state": "failed", "finished_at": answer["finished_at"]}
 
     run(rig, body)
 

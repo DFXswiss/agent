@@ -150,10 +150,13 @@ class CredHub(PlatformHub):
     get_refusals: list[tuple[int, Json]]
     put_lost: list[str]
     """Per PUT, in order: `before` (connection lost before the hub stored), `after` (stored, answer lost), `""`."""
+    bot_ids: dict[str, int]
+    """The hub's mirror `hub.telegram_bot_use`: the stored `bot_id` of each owner's `telegram_bot` record."""
 
     def setup(self) -> None:
         self.stored_requests, self.listed, self.records, self.changed = {}, None, {}, []
         self.ck_epoch, self.put_refusals, self.get_refusals, self.put_lost = 1, [], [], []
+        self.bot_ids = {}
 
     def add_request(self, envelope: Json) -> str:
         self.check("api/device-request-get.response.json", {"envelope": envelope})
@@ -238,6 +241,13 @@ class CredHub(PlatformHub):
             return 403, {"error": "forbidden"}
         if (header["owner"], header["kind"], header["author"]) != (owner, kind, self.device_id):
             return 400, {"error": "header_invalid"}
+        # the hub's rule of `bot_id` (`records.put_record`, `telegram.store.require_stored`): required for a
+        # `telegram_bot` record and equal to the stored mirror, refused for every other kind
+        stored = self.bot_ids.get(owner)
+        if (kind == "telegram_bot" and (stored is None or body.get("bot_id") != stored)) or (
+            kind != "telegram_bot" and "bot_id" in body
+        ):
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/bot_id"]}}
         if header["epoch"] != self.ck_epoch:
             return 400, {"error": "epoch_stale"}
         current = self.records.get((owner, kind))

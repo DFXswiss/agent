@@ -4,6 +4,8 @@ import { devices } from '@playwright/test';
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
 import { onboard } from './helpers/onboard.ts';
+import { appendPlatform } from './helpers/platform.ts';
+import { PageUser } from './helpers/user.ts';
 
 test('anonymous visitors see the sign-in link and are sent to the sign-in page', async ({ page }) => {
   await page.goto('/app');
@@ -117,4 +119,40 @@ test.describe('on a phone', () => {
     await onboard(page, { origin: baseURL! });
     await expect(page.getByTestId('shell.header')).toBeVisible();
   });
+});
+
+test('the header actions of a platform member fit the fixed bar at 360 and 375 px', async ({ page, baseURL }) => {
+  await addAuthenticator(page);
+  const done = await onboard(page, { origin: baseURL! });
+  const user = await PageUser.open(page, done.recoveryCode);
+  await appendPlatform(baseURL!, [
+    { type: 'role_grant', subject: user.userId, role: 'operator' },
+    { type: 'role_grant', subject: user.userId, role: 'inviter' },
+  ]);
+  await page.reload();
+  await page.getByTestId('login.submit').click();
+  // The credit badge needs operator-activated hub billing, which this e2e hub does not offer.
+  const actionIds = ['org-switcher.current', 'bell.link', 'shell.settings'];
+  for (const id of actionIds) await expect(page.getByTestId(id)).toBeVisible();
+  for (const width of [360, 375]) {
+    await page.setViewportSize({ width, height: 720 });
+    const bar = await page.getByTestId('shell.header').boundingBox();
+    const brand = await page.getByTestId('shell.brand').boundingBox();
+    expect(bar).not.toBeNull();
+    expect(brand).not.toBeNull();
+    for (const id of actionIds) {
+      const box = await page.getByTestId(id).boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(brand!.x + brand!.width);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+      expect(box!.y).toBeGreaterThanOrEqual(bar!.y);
+      expect(box!.y + box!.height).toBeLessThanOrEqual(bar!.y + bar!.height);
+      expect(box!.width).toBeGreaterThanOrEqual(44);
+      expect(box!.height).toBeGreaterThanOrEqual(44);
+    }
+  }
+  await expect(page.getByTestId('shell.nav.platform')).toHaveAttribute('href', '/platform/fleet');
+  await page.getByTestId('shell.bottom.more').click();
+  await expect(page.getByTestId('shell.more.platform')).toHaveAttribute('href', '/platform/fleet');
+  await page.getByTestId('shell.more.close').click();
 });

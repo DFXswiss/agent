@@ -344,6 +344,29 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
   on stdout, its listing `{files, excluded, executable}`, files `0755` when their owner execute bit is set, else
   `0644`; HOT-62): the mirror of `workvm_sync` (§3, formats in `agent_runner.workvm.sync`). A refusal ends with exit
   code 2; `pack` beyond its entries or bytes with exit code 3 (`jobs.PACK_TOO_LARGE`, helper version 3, ADR-524).
+- `memory ID` (helper version 5) (JOB-TIMELINE, ADR-059 addendum 8): `_run` starts a sampler beside the command that writes, every
+  `MEMORY_INTERVAL` = 5 s from the start of the command to its end, one JSON line to `/var/lib/workvm/jobs/ID/
+  memory.jsonl`: the job's cgroup `memory.current` and `cpu.stat usage_usec`, the VM's `MemAvailable` and its memory
+  PSI `some`/`full` avg10 (percent 0..100); a slot it could not take in time is written as missing, never filled in; at the end a last
+  point, the cgroup's `memory.peak` and `memory.events oom_kill`. `memory ID` answers one JSON line `{interval_ms,
+  step_ms, started_at, ended_at, peak_bytes, oom_kills, samples}` (at most `MEMORY_MAX_POINTS` points, longer
+  timelines folded) or `{"error": "not_found"}` for a job without one; the runner reads it once after the job ended,
+  before the VM goes (`agent_runner.workvm.jobmemory`, §10).
+- `crypt SIZE_GIB` (the task's 64-byte volume key on stdin; helper version 4, ADR-776 section 4) opens the task volume:
+  a file under `/var/lib/workvm-task` of at most `SIZE_GIB` and at most the free space less a reserve (4 GiB or a fifth
+  of it, whichever is more; below 1 GiB refused), its blocks preallocated, as a plain dm-crypt device (aes-xts-plain64,
+  no header; the key read as a key file, so the device key is the 64 bytes themselves), ext4 made on its first
+  opening, and `/workspace`, `/tmp`, `/var/tmp`, `/root`, `/home`, the container runtime's directories, `/var/lib/workvm`
+  (the jobs, `workvm-browse` screenshots) and `/var/lib/workvm-browser` (the platform browser's state) bind-mounted onto
+  it; docker, containerd and the platform browser stop while their directories move. The whole opening holds a lock; a
+  first opening is made under `volume.new` and each directory's copy under `<dir>.partial`, renamed only once
+  complete, so an interrupted one is made again. Idempotent (`open`, `created`, `reopened` after a restart); a key that
+  opens no file system is refused without formatting; a refusal ends with exit code 3 (`jobs.CRYPT_FAILED`). The
+  runner opens it when it obtains a VM (a refusal there deletes the VM: `workvm_unavailable`), before every
+  `workvm_exec`, `workvm_browse` and `workvm_sync` (`WorkVms.open_volume`), and before the first other call, status or
+  pack after each start of the VM (`volume_ready`), with a key derived from the task's key and the VM
+  (`taskwipe.folders.volume_key`); a helper without `crypt` (exit code 2) is an older image, used as before and logged
+  once.
 Lifetime (HOT-60): a job is a system unit of its own, independent of the runner's SSH connection, the slot account's
 login session and its user manager. Its unit refuses a manual stop and restart (`RefuseManualStop`), an OOM kill of one
 of its processes does not stop it (`OOMPolicy=continue`: the command decides, the end names `out_of_memory`), and
@@ -432,7 +455,9 @@ state file while it waits and asks systemd once, for its answer.
   reconciliation, the sweep) looks once per pass, the sweep outside the VM locks. The one exception is the boundary
   guard (`guard_pass`, §6.4): a boundary that no longer holds tears every VM down at once, whatever the volume. Not
   passes, and not held: the teardowns of one VM that its own event decides (a release, a pause or the end of its
-  session, the end of its task, test run, login or CI job, a failed start or resize, a start that makes room). An
+  session, the end of its task, test run, login or CI job, the failed start of a new VM, a resize, a start that makes
+  room - by deleting a pool entry or a stopped VM only while the volume is in place); the failed start of a stopped VM
+  is held (below). An
   instance a deletion leaves on the volume meanwhile is deleted by the sweep as an orphan once the volume is back.
   One look at a time mounts (a lock: waiting starts and the daemon round never mount twice); a failed mount is logged
   once per absence, and a start - also the resume of a stopped VM - waits up to 90 s for it before it answers
@@ -440,9 +465,21 @@ state file while it waits and asks systemd once, for its answer.
   call does not wait and gets that sentence at once (the resume of a stopped VM in a tool call: the tool error
   `unavailable`, "The stopped work VM could not start yet: " and that sentence). A stopped VM stays stopped with its
   disk meanwhile: its resume
-  gives no pool entry's slot back while the volume is away, and a start of it that finds no instance deletes it only
+  gives no pool entry's slot back while the volume is away (nor does a new start that waits in the queue, which
+  deletes no stopped VM for its disk then either), and a
+  start of it that finds no instance deletes it only
   when a fresh look finds the volume in place and its slot listed again lacks the instance (`instance_gone`; else
-  `deletion_held step=resume`, the VM stopped again).
+  `deletion_held step=resume`, the VM stopped again). A start of it that fails otherwise, for no transient reason,
+  deletes it only with the volume in place: while the cached answer or a fresh look says the volume is away, the VM
+  is stopped again as well (`deletion_held step=resume`, `cause=volume_away` for the cached answer). The row goes back
+  from `starting` to `stopped`, shielded, also when the caller is cancelled (or a step fails) after the queue set it
+  `starting` and before the start (the admission, the removal from the queue's mirror, the wait for the VM's lock),
+  during these looks, during `limactl start` or the ready check (once `limactl start` has ended, the instance is
+  stopped; log `resume_cancelled`) or during the stop of a start kept for a transient reason, so the slot pass finds
+  no row left `starting` to delete; after a start that succeeded the update to `running` is shielded as well. A hold
+  whose cause is not the volume - the second listing failed (`relist_failed`) or
+  still names the instance (`instance_present`) - is answered with a sentence of its own, that the stopped VM could
+  not be started yet and is kept stopped with its disk, instead of the volume's.
   `doctor` fails `workvm_volume` `missing`/`not_mounted`/`unreadable` (warn `fstab_missing` while the entry for this
   volume's UUID is not the only one for the path); `workvm status` prints `runner.workvm.volume name=AgentWorkVM
   mountpoint=<where it hangs|-> ok=yes|no`.
@@ -655,9 +692,12 @@ machine-id at first boot (cloud-init new instance-id).
   already tried three times by `Lima.start`): then the VM stays stopped with its disk and the call or request is
   answered `upstream_error` (retryable) with that reason, up to three times in a row (HOT-42); and unless Lima found
   no instance while a fresh look does not find the volume in place, a look fails, or its slot listed again still
-  names the instance (`instance_gone`, §6.1): then the VM stays stopped with its disk, the log says
+  names the instance (`instance_gone`, §6.1), or the start failed otherwise while the volume is away (§6.1): then the
+  VM stays stopped with its disk, the log says
   `deletion_held step=resume`, and a `workvm.request` is answered `workvm_unavailable` with the volume's sentence, a
-  call the tool error `unavailable` with "The stopped work VM could not start yet: " and that sentence. It
+  call the tool error `unavailable` with "The stopped work VM could not start yet: " and that sentence - when the
+  second listing failed or still names the instance, with the sentence that the stopped VM could not be started yet
+  and is kept instead of the volume's. It
   is deleted after `WORKVM_KEEP_STOPPED_SECONDS` stopped. The runner runs at most one `limactl start` per CPU of
   the host at once (workgroup and work VMs; the platform device: 36), no fixed number; a failed start counts in
   `agent_runner_workvm_start_failures_total` (alert `agent-runner-vm-start-failed`).
@@ -734,8 +774,9 @@ machine-id at first boot (cloud-init new instance-id).
   the admission's bound) holds a work VM back only while
   another start boots - the starts go one after the other at the host's pace; a workgroup VM, a CI VM and the pool
   refill keep the hard bound. The device's heartbeat reports the RAM of its waiting work VMs (`memory_queued_mib`), and
-  the hub leaves it out of the device's free RAM, so it places new sessions on another device while this one has a
-  queue; its warning then names the queue (`queued`, CAPACITY-STATE) - not the memory while the RAM itself is free.
+  the hub leaves it out of the device's free RAM for the capacity warning only: the warning then names the queue
+  (`queued`, CAPACITY-STATE) - not the memory while the RAM itself is free. The queue orders nothing: a new session goes
+  to the eligible device with the lowest load score (ADR-819 §4), whether a device has a queue or not.
 - Scale: one device holds as many work VMs as its measured room admits (ADR-364: the RAM above the reserve with the
   bounded overcommit, less what the workgroup VMs hold); more parallel agents need more execution devices (ADR-059
   decision 11).
@@ -811,6 +852,14 @@ session puts there itself is its own business (addendum 1).
   running work VM (MemAvailable, PSI, OOM kills, swap, the light; `08-monitoring.md` §1.1) is read each round with
   `limactl shell <vm> cat /proc/meminfo /proc/pressure/memory /proc/vmstat` (2 s; ADR-059 addendum 7: operational
   numbers only, nothing installed or watched inside the VM).
+- CPU health and job timelines (CPU-HEALTH, JOB-TIMELINE, ADR-059 addendum 8, 08-monitoring.md §1 and §4.1): the
+  CPU of a running work VM is measured inside it every round (one `tail -n +1` of `/proc/stat`, `/proc/pressure/cpu`
+  and `/proc/loadavg` over its control channel, 2 s at most; `unavailable` when it does not answer): the samples carry
+  the busy share of its vCPUs and of its job limit (vCPUs - 1, `cpu_job_busy_ratio`), the CPU pressure and the load,
+  and the overview gives its `cpu_state`. The job helper (`workvm-job`, section 5) samples every job's own memory and
+  CPU time, the VM's MemAvailable and memory PSI every 5 s from start to end into `/var/lib/workvm/jobs/ID/memory.jsonl`
+  and answers `workvm-job memory ID` with that timeline (peak and OOM kills of the job's cgroup); the runner sends it
+  to the hub after the job ended (outbox item `job_memory`), and the cards of test runs and work VM jobs show it.
 
 - Test runs (KOR-43): the chat item of `test.run` (state, kind, command, summary "Tests: 3 failed, 12 passed", exit code,
   duration, start time, tail) with "Open log"; the operation card of `test.run`; `workvm.run` items with `log` open the
@@ -924,21 +973,34 @@ whose device would not start its VM now may run on another device:
   and registers the run with `workspace_copy {object_id, memory_mib}` (03-api.md §8.3). Any failure on the way keeps
   the run here.
 - **Hub** (`agent_hub.handover`): while the session's device is short it books the run on the first device with room
-  for `memory_mib` (03-api.md §4.6.2; `operation.handed_to`) and answers `handed_to`; otherwise it deletes the copy and
-  the run starts on the session's device as before. The copy is deleted when the operation ends.
+  for `memory_mib` (03-api.md §4.6.2; `operation.handed_to`) and answers `handed_to`; otherwise it releases the copy and
+  the run starts on the session's device as before. The run stays booked on the target while it is `accepted` and,
+  once `executing`, until a capacity sample of the target came at least one heartbeat interval (15 s) after its start
+  (before, its VM is in no sample the hub has). The copy is released when the operation ends: the hub keeps it
+  (KONZEPT E-66), but nobody reads it any more.
 - **Target**: finds the run in `handed_runs` of its device state, records the operation once in its own table, fetches
   and verifies the copy (the author device's signature, the IDs of the task, the chunks), runs the command in a fresh
   run VM, stores the log for the task and writes the run's events and `operation.result` for the session - so the
-  result, the state and the log reach the session as for a local run. A handed run is never executed on the session's
+  result, the state and the log reach the session as for a local run. Once the job ended it sends the job's memory and
+  CPU timeline (`job_memory`, JOB-TIMELINE, §5) under the session's ID; the hub takes it from the device the run was
+  handed to, open or ended (`handover.runs.handled_for`). A handed run is never executed on the session's
   device. A restart of the target while it runs ends it `failed` (`timeout`), as every operation found `executing`;
   it is never started twice. The hub lists a run while it has not started, with `decided_at` (it expires the run 30
   minutes after its acceptance while it has not started), and a started one while it must end, with `cancel`
-  (`task_closed`, `session_ended`): the target then ends it.
+  (`task_closed`, `session_ended`): the target then ends it. A run the hub ended itself (the session's end on a
+  failed device, the expiry of an accepted run) or the session's device ended, without a final step of the target, is
+  listed with `cancel` for an hour after its end: `task_closed` or `session_ended` while that is so, else
+  `operation_ended`. Each entry names one operation, and the target ends only the run of that operation: another
+  handed run of the same session on the target keeps running (a run two operations joined ends once both are ended).
 - **Back on the session's device**: `handed_runs_out` of its device state lists every run it handed away that ended in
   the last hour with the hub's final state, its error code and the `operation.result` event the target named; the
-  device ends such a run from it instead of reading the hub's operation and takes only that attested result.
+  device ends such a run from it instead of reading the hub's operation and takes only that attested result. While
+  `handed_runs_out` lists nothing for the run yet, the device takes the first `operation.result` of the operation
+  signed by the device it handed the run to (the target), as soon as it reaches the device's inbox.
 - A CI check of a pull request (not an operation) is handed the same way, from the controller's head archive
-  (`ci.handover`, 16-ci-runners.md §18.1 step 5).
+  (`ci.handover`, 16-ci-runners.md §18.1 step 5), but only to a device that announces a CI area (feature
+  `ci.checks`). A handed check the target never started comes back to its source and waits there queued at the
+  controller until the source's own admission would start its VM - never in the source's VM queue.
 
 ### 12.3 Logs
 - The output is read from the VM as raw bytes (pieces of 1 MiB, `workvm-job wait` with offset) and sealed into the

@@ -29,6 +29,8 @@ UIDS = [
     "agent-runner-sync-fatal",
     "agent-runner-hub-disconnected",
     "agent-hub-database-per-task",
+    "agent-hub-data-volume-warning",
+    "agent-hub-data-volume-critical",
     "agent-runner-vm-broken",
     "agent-runner-store-pool-timeouts",
     "agent-runner-vm-start-failed",
@@ -51,6 +53,8 @@ UIDS = [
     "agent-runner-memory-high",
     "agent-runner-loop-stalls",
     "agent-runner-github-quota-low",
+    "agent-runner-task-wipe-failed",
+    "agent-runner-hub-unreachable",
 ]
 
 

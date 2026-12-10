@@ -1,0 +1,32 @@
+{
+  "ceiling": 16,
+  "names": {
+    "agent_runner.vm.capacity": {
+      "lru_victim": "VM-06"
+    },
+    "agent_runner.vm.lifecycle": {
+      "DEDICATED_GRACE_S": "VM-18",
+      "VmManager._choose": "VM-09",
+      "VmManager._choose_once": "VM-09",
+      "VmManager._closed_fallback": "VM-11",
+      "VmManager._preferred": "VM-09",
+      "VmManager._size_fallback": "VM-11"
+    },
+    "agent_runner.vm.pool": {
+      "CLONE_ATTEMPTS": "VM-19"
+    },
+    "agent_runner.vm.room": {
+      "GUEST_TIMEOUT_S": "VM-12",
+      "HOLD_S": "VM-13",
+      "PRESSURE_SOME_THRESHOLD": "VM-12",
+      "RESERVE_FRACTION": "VM-12",
+      "judge": "VM-12"
+    },
+    "agent_runner.vm.tasks": {
+      "HEALTH_INTERVAL_S": "VM-25",
+      "IDLE_INTERVAL_S": "VM-24",
+      "POOL_INTERVAL_S": "VM-37"
+    }
+  },
+  "settings": {}
+}

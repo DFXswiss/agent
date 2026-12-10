@@ -47,7 +47,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import IO, Any, BinaryIO
 
-from agent_runner.contexts.gitpart import GIT_JSON, GIT_JSON_MAX, parse_git
+from agent_runner.contexts.gitpart import BUNDLE_FILE, GIT_JSON, GIT_JSON_MAX, bundle_dir, parse_git
 from agent_runner.crypto.context import CHUNK_BYTES
 from agent_runner.github import tarsafe
 
@@ -127,6 +127,9 @@ class Context:
     conversation_sha256: str = ""
     """SHA-256 of the conversation file's content alone (`inspect`): unchanged while the agent writes nothing, whatever
     happens in the workspace."""
+    bundles: tuple[str, ...] = ()
+    """The `bundles/<owner>/<name>` directories without their `git.bundle` (`inspect`): the checkpoint left the bundle
+    out (`gitpart.reduce`), so the restored session fetches it again with `github.bundle`."""
 
     @property
     def workspace_state(self) -> str:
@@ -342,6 +345,8 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
     kinds: set[str] = set()
     ended: list[bool] = []
     git = False
+    folders: set[str] = set()
+    bundles: set[str] = set()
     try:
         for index, entry in enumerate(tarsafe.entries(source, limits=limits, links="symlinks")):
             if found is None:
@@ -356,8 +361,13 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
                 continue
             top = _checked_place(entry)
             digest.update(_member_head(entry))
+            if entry.kind == "dir" and bundle_dir(f"{entry.path}/{BUNDLE_FILE}") is not None:
+                folders.add(entry.path[len(WORK) + 1 :])
             if entry.kind != "file":
                 continue
+            held = bundle_dir(entry.path)
+            if held is not None:
+                bundles.add(held)
             if top == TRANSCRIPT and entry.path.endswith(".jsonl"):
                 own = entry.path == conversation
                 version = transcript_version(
@@ -383,6 +393,7 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
         git=git,
         turn_ended=bool(ended and ended[0]),
         conversation_sha256=spoken.hexdigest(),
+        bundles=tuple(sorted(folders - bundles)),
     )
 
 

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/telegram.link.response.json",
+  "title": "device response body telegram.link",
+  "description": "Plaintext body of a device response to telegram.link (one final response; 05-runner.md section 11, ADR-706). done: the device wrote the telegram_bot record's next version with the account added (the browser reads it from the record); failed: timeout when the request expired, credential_missing without a telegram_bot record, busy when a newer request replaced it, upstream_error for a request body of another form or when the record's next version could not be written. The shared closed list objects.json#/$defs/failure_code, which every kind's failed response references and readers check for every kind alike, also names code_invalid; a device never sends it for telegram.link, because wrong codes never end the request (the device bars a Telegram account after its fifth). Never contains a secret, a Telegram ID or a code.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "done"
+        }
+      },
+      "required": [
+        "step"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "failed"
+        },
+        "code": {
+          "$ref": "objects.json#/$defs/failure_code"
+        }
+      },
+      "required": [
+        "step",
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

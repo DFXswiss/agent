@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-github-hooks-create.request.json",
+  "title": "POST /v1/platform/github-hooks request",
+  "description": "The GitHub owner (organization or user account) whose webhook the hub makes a secret for (ADR-798 addendum 1).",
+  "type": "object",
+  "properties": {
+    "owner": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$"
+    }
+  },
+  "required": [
+    "owner"
+  ],
+  "additionalProperties": false
+}

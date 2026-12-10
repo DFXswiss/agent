@@ -16,11 +16,11 @@ from typing import Any, cast
 
 import pytest
 
-from agent_guest import hooks, server
+from agent_guest import capacity, hooks, server
 from agent_guest.apisock import NOT_SENT, SENT, ApiClient, ApiSockError
 from agent_guest.config import GuestConfig
 from agent_guest.hooks import HookAddon, HookCall
-from agent_guest.routing import Router
+from agent_guest.routing import HttpError, Router
 from agent_guest.sandbox import settings
 from agent_guest.schema import SchemaSet
 from agent_guest.server import ApiContext
@@ -558,6 +558,168 @@ def test_a_decision_after_eleven_seconds_never_lets_the_tool_run(
         control.release.set()
         api.shutdown()
         api.server_close()
+
+
+def test_a_request_held_up_before_anything_was_decided_sends_the_closed_answer_and_reports_nothing(
+    guest_config: GuestConfig, schemas: SchemaSet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The request's own thread overran the router's time while the session was not even named: the closed answer,
+    no decision to treat as late; the worker then only refuses the prompt (Claude Code saw `block`)."""
+    monkeypatch.setattr(hooks, "ROUTER_SECONDS", 0.0)
+    control = Control(slow=("session.resolve",), answers={"prompt.check": {"accepted": False}})
+    response = handle(guest_config, schemas, control, "UserPromptSubmit", hook_body("UserPromptSubmit", prompt="x"))
+    assert body_of(response) == hooks.closed_answer("UserPromptSubmit")
+    control.release.set()
+    eventually(lambda: failures(control) == 1)
+    ((_, args),) = [(op, args) for op, args in control.calls if op == "prompt.check"]
+    assert args["prompt"] is None
+    assert control.reported() == []
+
+
+def test_a_late_accepted_prompt_whose_report_never_gets_through_is_logged(
+    guest_config: GuestConfig, schemas: SchemaSet, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The report that ends the session is tried after each wait of `TURN_RETRY_SECONDS` and logged when the control
+    process never takes it."""
+    waits: list[float] = []
+    monkeypatch.setattr(hooks, "SLEEP", waits.append)
+    monkeypatch.setattr(hooks, "DECISION_SECONDS", REAL_DEADLINE)
+    monkeypatch.setattr(hooks, "ROUTER_SECONDS", 0.0)
+    control = Control(fail=("session.hook_failed",))
+    response = handle(guest_config, schemas, control, "UserPromptSubmit", hook_body("UserPromptSubmit", prompt="x"))
+    assert body_of(response) == hooks.closed_answer("UserPromptSubmit")
+    attempts = len(hooks.TURN_RETRY_SECONDS) + 1
+    eventually(lambda: len(control.reported()) == attempts)
+    errors: list[str] = []
+
+    def logged() -> bool:
+        errors.append(capsys.readouterr().err)
+        return "a late accepted prompt could not be reported" in "".join(errors)
+
+    eventually(logged)
+    assert waits == list(hooks.TURN_RETRY_SECONDS)
+
+
+def test_workers_that_cannot_be_measured_answer_closed(
+    guest_config: GuestConfig, schemas: SchemaSet, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The bound of the workers is measured on the VM; when that fails, a decision hook gets its closed answer (a turn's
+    end its `{}`), never `503`, and nothing is decided."""
+    monkeypatch.setattr(hooks, "WORKERS", None)
+    monkeypatch.setattr(hooks, "_WORKERS", hooks._Workers())
+
+    def unreadable() -> Any:
+        raise OSError("the cgroup files cannot be read")
+
+    monkeypatch.setattr(capacity, "measured", unreadable)
+    control = Control()
+    tool = handle(guest_config, schemas, control, "PreToolUse", tool_body("PreToolUse", "Read", {}))
+    assert (tool.status, body_of(tool)) == (200, hooks.closed_answer("PreToolUse"))
+    end = handle(guest_config, schemas, control, "Stop", hook_body("Stop"))
+    assert (end.status, body_of(end)) == (200, {})
+    assert control.calls == []
+    assert control.appended == []
+    assert capsys.readouterr().err.count("workers unavailable") == 2
+
+
+class NoThread:
+    """`threading.Thread` of a process that can start no further thread."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        pass
+
+    def start(self) -> None:
+        raise RuntimeError("can't start new thread")
+
+
+def test_a_turns_end_is_worked_without_a_free_worker(
+    guest_config: GuestConfig, schemas: SchemaSet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every worker is busy: a turn's end is still worked (its addon ends the turn) on a thread outside the bound, which
+    gives back no slot it did not take; when not even that thread starts, it gets its `{}` at once."""
+    monkeypatch.setattr(hooks, "DECISION_SECONDS", REAL_DEADLINE)
+    monkeypatch.setattr(hooks, "WORKERS", 1)
+    monkeypatch.setattr(hooks, "_WORKERS", hooks._Workers())
+    pool = hooks._WORKERS.slots()
+    assert pool.acquire(blocking=False)  # the one worker is busy
+    try:
+        control = Control()
+        idle = Recording(frozenset({"Stop"}))
+        addons = [("idle", cast(HookAddon, idle))]
+        response = handle(guest_config, schemas, control, "Stop", hook_body("Stop"), addons=addons)
+        assert (response.status, body_of(response)) == (200, {})
+        eventually(lambda: idle.calls == ["Stop"])
+        assert not pool.acquire(blocking=False)  # still busy: nothing was given back
+        with monkeypatch.context() as patch:
+            patch.setattr(threading, "Thread", NoThread)
+            again = handle(guest_config, schemas, control, "Stop", hook_body("Stop"), addons=addons)
+        assert (again.status, body_of(again)) == (200, {})
+        assert idle.calls == ["Stop"]
+        assert not pool.acquire(blocking=False)
+    finally:
+        pool.release()
+
+
+class CrashingClient(Control):
+    """A control client that fails with an error of its own (no `ApiSockError`): on the session lookup, or on the
+    record of a hook."""
+
+    def __init__(self, *, on: str) -> None:
+        super().__init__()
+        self.on = on
+
+    def resolve_session(self, token: str | None, peer_uid: int | None = None) -> dict[str, Any]:
+        if self.on == "resolve":
+            raise RuntimeError("broken client")
+        return super().resolve_session(token, peer_uid)
+
+    def append(self, kind: str, body: dict[str, Any], session_id: str | None = None) -> int:
+        if self.on == "append" and kind == "session.hook":
+            raise RuntimeError("broken client")
+        return super().append(kind, body, session_id)
+
+
+@pytest.mark.parametrize(
+    ("event", "body", "answer"),
+    [
+        ("PreToolUse", tool_body("PreToolUse", "Read", {}), hooks.closed_answer("PreToolUse")),
+        ("UserPromptSubmit", hook_body("UserPromptSubmit", prompt="x"), hooks.closed_answer("UserPromptSubmit")),
+        ("Stop", hook_body("Stop"), {}),
+    ],
+)
+def test_an_unexpected_error_before_the_session_is_known_is_answered_closed(
+    guest_config: GuestConfig,
+    schemas: SchemaSet,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    event: str,
+    body: dict[str, Any],
+    answer: dict[str, Any],
+) -> None:
+    """The worker never leaves the request without an answer: the closed one (a turn's end: `{}`), logged."""
+    response = handle(guest_config, schemas, CrashingClient(on="resolve"), event, body)
+    assert (response.status, body_of(response)) == (200, answer)
+    assert f"hook {event} failed" in capsys.readouterr().err
+
+
+def test_an_unexpected_error_of_a_turns_end_is_answered_empty_and_reported(
+    guest_config: GuestConfig, schemas: SchemaSet, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The record of the turn's end fails with an error that is no outage: Claude Code gets its `{}` and the session is
+    reported (its turn's state is unknown)."""
+    control = CrashingClient(on="append")
+    response = handle(guest_config, schemas, control, "Stop", hook_body("Stop"))
+    assert (response.status, body_of(response)) == (200, {})
+    eventually(lambda: control.reported() == [{"session_id": SESSION_ID, "event": "Stop"}])
+    assert "hook Stop failed" in capsys.readouterr().err
+
+
+def test_another_hook_without_the_control_process_is_unavailable(guest_config: GuestConfig, schemas: SchemaSet) -> None:
+    """A hook without a decision and without a turn's end (here `Notification`) gets `503` when the session cannot be
+    looked up."""
+    with pytest.raises(HttpError) as error:
+        handle(guest_config, schemas, Control(fail=("session.resolve",)), "Notification", hook_body("Notification"))
+    assert error.value.code == "unavailable"
 
 
 def test_the_deadline_leaves_room_below_the_server_and_claude_code() -> None:

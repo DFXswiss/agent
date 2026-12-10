@@ -3,10 +3,12 @@
 // `core/tasks/filters.ts`); GitHub organisation and repository are sealed and filtered in the browser over the loaded
 // rows with the bounded scan of the title search (`scan.ts`).
 import { useId, useMemo } from 'react';
-import { filterKey, NONE, type Order, OVERVIEWS } from '../../../core/tasks/filters';
+import { formatNumber } from '../../../core/i18n';
+import { filterKey, NONE, type Order, type Overview, OVERVIEWS } from '../../../core/tasks/filters';
 import { STATUSES, URGENCIES } from '../../../core/tasks/tickets';
 import { useI18n } from '../../i18n';
 import { usePeopleOf, useTopicsOf } from './tickets';
+import '../../../core/i18n/lazy/tickets';
 
 /** The chosen ticket filters ("" = any). */
 export interface TicketFilterValues {
@@ -65,6 +67,8 @@ export function TicketFilters({
   values,
   onChange,
   hidden = NOTHING_HIDDEN,
+  includeOverview = true,
+  overviewCounts,
 }: {
   readonly org: string;
   /** The organizations whose people and topics are offered (the task dashboard, ADR-108; default `org` alone). */
@@ -73,20 +77,29 @@ export function TicketFilters({
   readonly onChange: (values: TicketFilterValues) => void;
   /** Filters left out here: the table shows them in the header of their column (never the same filter twice). */
   readonly hidden?: ReadonlySet<HiddenFilter>;
+  /** The organization overview shows this select in its "More filters and figures" card; board mode leaves it out. */
+  readonly includeOverview?: boolean;
+  /** Hub counts shown beside overview options once the counter request has completed. */
+  readonly overviewCounts?: Readonly<Record<Overview, number>> | undefined;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const id = useId();
   const orgList = useMemo(() => orgs ?? [org], [orgs, org]);
   const people = usePeopleOf(orgList);
   const topicsBy = useTopicsOf(orgList);
   const topics = useMemo(() => [...topicsBy.values()].flat(), [topicsBy]);
+  const overviewOptions = OVERVIEWS.map((value) => {
+    const label = t(`tickets.overview.${value}`);
+    const count = overviewCounts?.[value];
+    return { value, label: count === undefined ? label : `${label} (${formatNumber(count, locale)})` };
+  });
   const set = (patch: Partial<TicketFilterValues>) => onChange({ ...values, ...patch });
   const select = (
     name: 'overview' | 'status' | 'urgency' | 'assignee' | 'topic',
     label: string,
     options: readonly { readonly value: string; readonly label: string }[],
   ) =>
-    name !== 'overview' && hidden.has(name) ? null : (
+    (name === 'overview' ? !includeOverview : hidden.has(name)) ? null : (
       <div className={FIELD}>
         <label htmlFor={`${id}-${name}`} className="text-sm">
           {label}
@@ -129,11 +142,7 @@ export function TicketFilters({
     );
   return (
     <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tickets.filters">
-      {select(
-        'overview',
-        t('tickets.field.overview'),
-        OVERVIEWS.map((value) => ({ value, label: t(`tickets.overview.${value}`) })),
-      )}
+      {select('overview', t('tickets.field.overview'), overviewOptions)}
       {select(
         'status',
         t('tickets.field.status'),

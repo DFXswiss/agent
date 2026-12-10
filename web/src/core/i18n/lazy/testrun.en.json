@@ -29,5 +29,15 @@
   "summary.skipped": "{count} skipped",
   "tail": "Last output",
   "tail.empty": "No output.",
-  "log": "Open log"
+  "log": "Open log",
+  "memory.open": "Memory timeline",
+  "memory.title": "Memory of the run",
+  "memory.none": "No memory timeline for this run (yet: it arrives a few seconds after the end).",
+  "memory.job": "Run",
+  "pressure.peak": "Highest pressure {value}",
+  "pressure.title": "Memory pressure in the VM",
+  "pressure.some": "Some stalled",
+  "pressure.full": "Fully stalled",
+  "cpu.title": "CPU of the run",
+  "cpu.job": "Cores used"
 }

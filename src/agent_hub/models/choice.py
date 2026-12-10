@@ -5,9 +5,9 @@
   writer: the task runs on its owner's accesses, which the list below describes for its caller), a model of the catalog
   (`agent_hub.models.allowed.check`) behind the feature gate `task.model` (`require_feature`; clearing always passes),
   the audit row `task.model {model_id}` (none for an unchanged value),
-  the `task` frame and the hint `reconcile {}` to the devices of the task's live sessions, which give the new model to
-  the main session from its next turn (ADR-641 section 3). The pattern of `PUT /v1/tasks/{task}/github-identity`
-  (`agent_hub.github.routes.set_task_identity`).
+  the `task` frame and the hint `reconcile {}` to the devices of the task's live sessions (the new model serves the
+  task's next session and its subagents that have no binding yet; a bound session keeps its model, ADR-791). The
+  pattern of `PUT /v1/tasks/{task}/github-identity` (`agent_hub.github.routes.set_task_identity`).
 - `org_models(connection, org, user, *, now, window, platform, catalog)`: `GET /v1/orgs/{org}/models` - the caller's
   default (`user_settings`), every model of the catalog in catalog order with its label, retirement day, limits and list
   prices and, per access, whether it offers the model now and why not:

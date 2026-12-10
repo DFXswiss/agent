@@ -737,6 +737,11 @@ def workvms_for(context: Any) -> WorkVms | None:
         async with service.env.transaction() as conn:
             await session_event(conn, service.env.outbox, local, kind=kind, body=body, ts=service.env.at())
 
+    async def report_memory(body: dict[str, Any]) -> None:
+        """The memory timeline of an ended job as the outbox item `job_memory` (JOB-TIMELINE)."""
+        async with service.env.transaction() as conn:
+            await service.env.outbox.enqueue(conn, "job_memory", body)
+
     boundary = Boundary(config, slots, log=_logger(context), alert=BoundaryAlarm(context))
     volume_check = VolumeCheck(config.workvm_slots_self, log=_logger(context), alert=VolumeAlarm(context))
     deps = Deps(
@@ -764,6 +769,7 @@ def workvms_for(context: Any) -> WorkVms | None:
             service.env.device_kind == "platform" and billing_state.exhausted(service.env.desired, org_id)
         ),
         capture=Capturer(context, shell_for),
+        report_memory=report_memory,
         hub_lease=lambda: lease.held(runtime_client(context), service.env.desired),
         volume_ok=volume_check,
         volume_look=volume_check.fresh,

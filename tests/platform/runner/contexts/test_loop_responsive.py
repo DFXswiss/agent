@@ -5,7 +5,7 @@ contexts/checkpoint.py:282 _export <- ...`, 83 times in 1500 log lines; every se
 meanwhile. The export wrote every chunk of the guest's stream with a plain file write in the loop's thread, and such a
 write waits for the disk now and then (see `loopprobe`). The test takes a checkpoint of 11 000 files and about 100 MB
 on a disk whose writes wait 0.5 s at every 16 MiB, with a trivial coroutine beside it: that coroutine gets its turn
-within `loopprobe.BOUND_S` (0.2 s). Before HOT-49 the export's writes stopped the loop for 0.5 s each.
+within `loopprobe.BOUND_S` (0.4 s). Before HOT-49 the export's writes stopped the loop for 0.5 s each.
 """
 
 from __future__ import annotations
@@ -33,7 +33,13 @@ class StreamingGuest(ContextGuest):
     """Streams the archive in pieces with a turn of the loop between them, as the guest client does."""
 
     async def export_context(
-        self, sid: str, write: Callable[[bytes], Any], *, workspace_max_bytes: int, transcript_max_bytes: int
+        self,
+        sid: str,
+        write: Callable[[bytes], Any],
+        *,
+        workspace_max_bytes: int,
+        transcript_max_bytes: int,
+        folder_key: str | None = None,
     ) -> None:
         self._call("export_context", (sid, workspace_max_bytes, transcript_max_bytes))
         await loopprobe.stream(self.archives[sid], write)

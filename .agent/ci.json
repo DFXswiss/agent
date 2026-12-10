@@ -1,0 +1,8 @@
+{
+  "checks": [
+    {"name": "platform", "kind": "heavy", "command": "python3 -I scripts/agent_ci_check.py platform", "size": "xlarge", "timeout_seconds": 3600},
+    {"name": "legacy", "kind": "heavy", "command": "python3 -I scripts/agent_ci_check.py legacy", "size": "large", "timeout_seconds": 2400},
+    {"name": "static", "kind": "light", "command": "python3 -I scripts/agent_ci_check.py static", "size": "standard", "timeout_seconds": 1800},
+    {"name": "web", "kind": "heavy", "command": "python3 -I scripts/agent_ci_check.py web", "size": "large", "timeout_seconds": 1800}
+  ]
+}

@@ -16,20 +16,19 @@ interface Allowed {
 
 /** Lists with a fixed small bound. */
 const ALLOWED: Readonly<Record<string, Allowed>> = {
-  'src/ui/responsive/BottomNav.tsx': { count: 2, reason: 'navigation entries of the registry (a handful)' },
+  'src/ui/responsive/BottomNav.tsx': { count: 1, reason: 'fixed bottom navigation entries (five)' },
   'src/ui/responsive/Workgroups.tsx': { count: 1, reason: 'workgroups of the org in the phone menu (navigation)' },
   'src/ui/responsive/ToggleGroup.tsx': {
     count: 1,
-    reason: 'the choices of one segmented switch (a handful, closed lists of its callers: groupings, view modes)',
+    reason:
+      'the choices of one segmented switch (a handful, closed lists of its callers: groupings, view modes, board ' +
+      'columns)',
   },
   'src/ui/shell/Nav.tsx': { count: 1, reason: 'navigation entries of the registry (a handful)' },
+  'src/ui/shell/MoreNav.tsx': { count: 1, reason: 'remaining navigation entries of the registry (a handful)' },
   'src/ui/shell/CategoryNav.tsx': { count: 1, reason: 'the pages of one category of the navigation (a handful)' },
   'src/ui/shell/Header.tsx': { count: 1, reason: 'header items of the registry (a handful)' },
   'src/ui/shell/header/org-switcher.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
-  'src/ui/subscriptions/SubscriptionManager.tsx': {
-    count: 1,
-    reason: 'subscriptions of the user (at most 200, ADR-090)',
-  },
   'src/ui/subscriptions/UseEditor.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
@@ -40,6 +39,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the three consents of a new account and the organisations the user belongs to (a handful)',
   },
   'src/ui/settings/SettingsScreen.tsx': { count: 1, reason: 'settings sections of the registry (a handful)' },
+  'src/ui/settings/sections/org-skills/index.tsx': {
+    count: 3,
+    reason:
+      'the workgroups of the organization with their skill source and as choices of the form (a handful) and the three' +
+      ' fields of a source (ADR-433)',
+  },
   'src/ui/screens/task/Tabs.tsx': { count: 1, reason: 'task tabs of the registry (a handful)' },
   'src/ui/task-tabs/ci/CiTab.tsx': {
     count: 1,
@@ -118,6 +123,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'mailboxes of the user (at most 200, ADR-099 section 2)',
   },
   'src/ui/settings/sections/mailboxes/MailboxForm.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
+  'src/ui/settings/sections/telegram/TelegramView.tsx': {
+    count: 1,
+    reason: 'Telegram accounts linked to the bot of one user (at most 10, MAX_ACCOUNTS of the telegram_bot record)',
+  },
   'src/ui/settings/sections/mailboxes/MailboxCard.tsx': {
     count: 1,
     reason: 'workgroups of one release (at most 50, ADR-099 section 3)',
@@ -231,10 +240,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'native <option>s of the devices assigned to one workgroup (administrative assignments, as GET ' +
       '/v1/workgroups/{wg}) and of the live VMs of one device (bounded by its VM limit)',
   },
-  'src/ui/screens/devices/DevicesScreen.tsx': {
+  'src/ui/screens/devices/DeviceCard.tsx': {
     count: 2,
     reason:
-      "the capacity details of one device (closed list of fields) and its live VMs (bounded by the device's VM limit)",
+      'the capacity details of one device (closed list of fields) and its measured facts (network, uptime, prepared ' +
+      'VMs: at most three)',
   },
   'src/ui/browser/BrowserTab.tsx': {
     count: 2,
@@ -304,11 +314,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'real table (header cells, rows, cells)',
   },
   'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
-    count: 4,
+    count: 3,
     reason:
       "the admin's own orgs whose names are read (GET /v1/me, a handful, they render nothing), the six fixed VM " +
-      "groups of one device, the VMs of one group (bounded by the device's VM limit) and the orgs one platform " +
-      'device serves (administrative assignments); the devices themselves are a WindowedList',
+      'groups of one device and the orgs one platform device serves (administrative assignments); the devices are ' +
+      'a ResponsiveTable of at most 10 rows and a WindowedList on their sub-page, the VMs of a group a WindowedList',
   },
   'src/ui/screens/monitoring/EntityCharts.tsx': {
     count: 1,
@@ -399,21 +409,22 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 5,
     reason:
       'native <option>s of the dashboard filters: the four situations (closed list), the organizations of the user, ' +
-      'the readable workgroups and the orders (closed list) – the labels are a Picker (LabelFilter), the two modes ' +
-      'of the view switch a ToggleGroup –, and the active filters of the table in the list (at most one per column: the twelve ' +
-      'built-ins and the fields of one topic, at most 50)',
+      'the readable workgroups and the orders (closed list) – the labels are a Picker (LabelFilter), the three modes ' +
+      'of the view switch a ToggleGroup –, and the active filters of the table in the list (at most one per column: ' +
+      'the twelve built-ins and the fields of one topic, at most 50)',
   },
   'src/ui/screens/tasks/TaskCounters.tsx': {
     count: 1,
-    reason: 'the counter buttons: the three statuses and the four urgencies (fixed sets)',
+    reason: 'the counter buttons: the nine situations, three statuses and four urgencies (fixed sets)',
   },
   'src/ui/screens/tasks/TaskTable.tsx': {
-    count: 3,
+    count: 5,
     reason:
       'the task states (closed list), and the grouped list of the dashboard (ADR-455 section 5a): the groups and ' +
       'their rows: every loaded row counted, a sliding window of MAX_ROWS (200) of them rendered at a time ' +
       '(RowWindow.tsx: "Previous 200" and "Next 200", a collapsed group none); "Load more" pages as the windowed list ' +
-      'does',
+      'does; the four fixed board columns and the board cards from ' +
+      'the shared WindowedList window (at most MAX_ROWS)',
   },
   'src/ui/screens/audit/AuditView.tsx': {
     count: 4,
@@ -488,10 +499,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'of the page (DFX Workspace, View only), and the counted windows of one subscription (5 hours and week, or the ' +
       'week of Fable: at most 3)',
   },
-  'src/ui/screens/subscriptions/SubscriptionsScreen.tsx': {
-    count: 1,
-    reason: 'the three orders of "Sorted by" (alphabetical, least free, usable again: a closed set)',
-  },
   'src/ui/subscriptions/Why.tsx': {
     count: 3,
     reason:
@@ -509,12 +516,40 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the milestones of the preview (ADR-091 section 3d): one table per line of the chart – the two categories by ' +
       'provider (a closed set) – with its three marks (50, 75 and 100 % free)',
   },
-  'src/ui/subscriptions/UsageOverview.tsx': {
-    count: 5,
+  'src/ui/subscriptions/UsageParts.tsx': {
+    count: 1,
     reason:
-      'the three periods and the fixed columns, the subscriptions of one answer (the own ones, at most 200, and those ' +
-      'of others the user used), the people who used one subscription in the span (ADR-103) and the latest sessions ' +
-      'of one person (at most SESSIONS_SHOWN = 10, ADR-103 section 5; the agent tool lists every one)',
+      'the three periods of "Who used how much" (a closed set); its subscriptions are an OverviewList (at most 10) ' +
+      'and a WindowedList on their sub-page',
+  },
+  'src/ui/subscriptions/UsagePeople.tsx': {
+    count: 1,
+    reason:
+      'the five kinds of a token count (input, output, cache read, cache write, total: a closed set, ADR-103); the ' +
+      'people of a subscription and the sessions of a person are WindowedLists',
+  },
+  // the shared building blocks of calm pages (ADR-796)
+  'src/ui/calm/Overview.tsx': {
+    count: 2,
+    reason:
+      'the summary figures of an overview (at most OVERVIEW_FIGURES = 6) and the first rows of a list on a landing ' +
+      'page (at most OVERVIEW_LIMIT = 10; the whole list is a WindowedList on its sub-page, FullListPage)',
+  },
+  'src/ui/calm/ResponsiveTable.tsx': {
+    count: 3,
+    reason:
+      'a real table of the first rows of a list on a landing page (at most OVERVIEW_LIMIT = 10): the header cells ' +
+      'and the cells of its columns (a closed list of its caller) and the rows',
+  },
+  'src/ui/calm/FilterBar.tsx': {
+    count: 3,
+    reason:
+      'the filters of one sub-page (a closed list of its caller): the visible selects (at most three) and those of ' +
+      'the sheet "More filters", the chips of the active ones, and the native <option>s of one filter',
+  },
+  'src/ui/calm/FullListPage.tsx': {
+    count: 1,
+    reason: 'native <option>s of the orders of one sub-page (a closed list of its caller); the rows are a WindowedList',
   },
 };
 

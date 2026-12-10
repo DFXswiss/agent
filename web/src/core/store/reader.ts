@@ -245,7 +245,8 @@ export class EventReader {
       if (key === undefined) return { ...entry, status: 'locked', code: null, header, body: null };
       const plaintext = await openEvent(key, entry.event, b64uDecode(checked.authorSig));
       const body = parseBody(plaintext);
-      return { ...entry, status: 'verified', code: null, header, body, bodyBytes: plaintext.length };
+      const { authorKind } = checked;
+      return { ...entry, status: 'verified', code: null, header, body, bodyBytes: plaintext.length, authorKind };
     } catch (error) {
       return unverifiable(entry, refusalCode(error));
     }

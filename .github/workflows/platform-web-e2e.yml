@@ -1,20 +1,19 @@
 # Playwright suite of the platform web client against the real hub (scripts/hub_test_server.py) on a throwaway
 # PostgreSQL, with the merged browser coverage gate and the volume gate of its global teardown (07-testing.md sections
-# 3 and 8). It takes far longer in one job than the ten minutes a job of a pull request or push run may take
-# (ADR-552), so it runs every night on develop and by hand (Actions -> platform-web-e2e -> Run workflow, on any branch), never on a pull request
-# or a push. The quick web checks of a pull request that touches the web client are in platform-web.yml.
+# 3 and 8). It takes far longer in one job than the ten minutes an automatic run may take (ADR-552, ADR-854), so it
+# runs only by hand, on any branch: `gh workflow run platform-web-e2e.yml --ref <branch>`, or Actions ->
+# platform-web-e2e -> Run workflow; never on a pull request, a push or a schedule. The quick web checks of a pull
+# request that touches the web client are in platform-web.yml.
 name: platform-web-e2e
 
 on:
-  schedule:
-    - cron: '23 2 * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: platform-web-e2e-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

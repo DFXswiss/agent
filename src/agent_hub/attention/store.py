@@ -295,7 +295,7 @@ def row_json(connection: Connection, task_id: UUID | str) -> dict[str, Any] | No
 
 def with_attention(connection: Connection, tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Task rows (API form) each with its `attention` (the `attention_row`, null without a record) - one read for the
-    page, so a list shows the hub's state word of every row it lists."""
+    page, so a list shows the hub's state of every row it lists."""
     ids = [task["task_id"] for task in tasks]
     found = connection.execute(
         f"SELECT {ROW_COLUMNS} FROM hub.task_attention a WHERE a.task_id = ANY(%s::uuid[])", (ids,)

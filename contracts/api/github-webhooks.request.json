@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/github-webhooks.request.json",
+  "title": "POST /v1/github/webhooks request",
+  "description": "A GitHub webhook delivery (03-api.md section 4.17, ADR-798 addendum 1): GitHub's JSON payload of the event named by X-GitHub-Event, sent with Content-Type application/json, X-GitHub-Delivery (the delivery ID, the replay guard) and X-Hub-Signature-256 (sha256= and the HMAC SHA-256 of the raw body with the hook's secret). The hub reads only the routed fields of agent_hub.webhooks.deliveries; the payload is GitHub's own form.",
+  "$comment": "open: GitHub's webhook payload; the hub verifies the signature and reads only the routed fields",
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string"
+    },
+    "repository": {
+      "type": "object",
+      "additionalProperties": {}
+    }
+  },
+  "additionalProperties": {}
+}

@@ -337,11 +337,20 @@ counts as "no limit" (the behaviour before this ADR).
 >   `PUT /v1/workgroups/{wg}/placement`) is refused `409 placement_invalid` with the pointer of `device_id`, so nobody
 >   pins work to a device that is closed. The workgroup default's stored device sent again with the same `PUT` (the
 >   web dialog and `agent-platform wg placement --vm-per-task` do so when only `vm_per_task` changes) is no new choice
->   and is kept; a task's own choice sent again is refused. Opening the device re-runs the scheduler for its
+>   and is kept; so is that device as the `placement` of `POST /v1/tasks` (the person picks it again in the web
+>   composer, or another client such as the agent tool sends it): the task is created and waits `placement_offline`.
+>   The composer's untouched preselection sends no `placement`, and the hub applies its default itself (06-web.md
+>   §4.1). A task's own choice sent again is refused.
+>   Opening the device re-runs the scheduler for its
 >   workgroups (signal `device.pause`).
 > - **Untouched:** sessions that run there, prompts to them, resumes on their own VM, work VMs, test runs and browsers
 >   of running sessions. A new subagent starts on its parent's device as before (`agent_hub.operations.children`
 >   creates it there without the scheduler), also on a closed device: it belongs to work that already runs.
+  *Changed 2026-12-08 by ADR-631 §7 (implementation step 4, #675): this holds while the hub switch
+  `AGENT_HUB_CAPACITY_MOVE` is off. With it on, `agent_hub.operations.children` asks
+  `agent_hub.operations.placement.device_for`, which takes the scheduler's candidates: a closed parent device counts as
+  offline there and so has no room, and a new subagent goes to another device with room; with none it still starts on
+  its parent's device, also a closed one.*
 > - **The reason travels with the device row.** The backup export of an organization takes whole `hub.device` rows,
 >   so the operator's reason is part of every organization's export of that device; an operator writes no
 >   confidential text into it (04-crypto.md §7 lists it as plaintext the hub sees).
@@ -366,8 +375,15 @@ mechanism of ADR-060: the runner announces `log.org_assign` and `vm.choice` in t
 channel (`device.features`).
 
 ### 3. Device choice (hub, deterministic)
+
+> **Amended by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-71).** The sentence "Order: (level, most free slots, most free VM
+> memory, smallest device ID)" below and its two amendments no longer apply: the hub places a new session on the
+> eligible device with the lowest stored load score, the smallest device ID among equal scores, and nothing else
+> orders the devices. What stays of this section is the yes-or-no side, the eligibility: the candidates, the
+> room of a VM, the pending sessions and the booking of a round. The level only gives the countdown estimate.
 Candidates are the active devices assigned to the workgroup (directly or through the organization, §5) that are
-active members of the org. For each candidate the hub knows from `hub.vm` and `hub.session` the workgroup's live VMs
+active members of the org (amended by [ADR-538](538-a-runner-is-only-hardware.md) §1, step P1: never a device a
+central certificate names, since a central executor runs no session VM). For each candidate the hub knows from `hub.vm` and `hub.session` the workgroup's live VMs
 on that device with their occupying sessions, and the sessions of the workgroup placed there that have no VM yet
 (*pending*). The *room* of a VM is `sessions_per_vm − occupying sessions` (unbounded without a limit); pending sessions
 use the room of the running VMs first.
@@ -465,8 +481,9 @@ belongs to exactly one workgroup for its life). Unassigning or archiving a workg
   (`GET`/`PUT /v1/workgroups/{wg}/placement`, `wg:write`, audit `wg.placement`), otherwise the choice is automatic.
   Who may write the workgroup may choose (E-11): the user, and therefore the user's agent
   (`agent-platform task create … --device … [--vm …]`).
-- The device must be a candidate of the workgroup (assigned directly or through the organization, active, member):
-  otherwise `403 placement_forbidden` – nobody chooses a device not assigned to the workgroup. A device a platform
+- The device must be a candidate of the workgroup (assigned directly or through the organization, active, member,
+  named in no central certificate as in section 3): otherwise `403 placement_forbidden` – nobody chooses a device not
+  assigned to the workgroup, and nobody a central executor (ADR-538 step P1). A device a platform
   operator closed for new sessions cannot be chosen anew (`409 placement_invalid`, addendum 11). A VM must be a live VM
   of that workgroup on that device (`409 placement_invalid`). A default whose device is no longer a candidate is
   ignored (automatic), never an error. The hub alone applies this rule and serves its result as `effective_placement`

@@ -55,10 +55,12 @@ knows none of the items and lists no requests).
   up to that day (room of an earlier day left unspent may be spent later; each platform device with the management
   key is an issuer with its own sum).
   A new key counts its limit with its row; a raise counts before the change, only above the highest limit this
-  daemon counted for the key (a key never spends more than its highest limit, so a lower limit and a repeated raise
-  count nothing). When the room of the day is used up, a new request is refused (`day_limit`) and the limits stay where
-  they are until the next day (logged once per day, `day_limit day=<day>`); a raise takes only what is left. A record
-  this code did not write grants nothing until it is removed.
+  daemon counted for the key, its limit at creation included (a key never spends more than its highest limit, so a
+  lower limit, a raise back to it and a repeated raise count nothing). That highest limit is known per daemon: after a
+  restart a raise counts above the key's limit at the provider. When the room of the day is used up, a new request is
+  refused (`day_limit`) and the limits stay where they are until the next day (logged once per day,
+  `day_limit day=<day>`); a raise takes only what is left. A record this code did not write grants nothing until it
+  is removed.
 
 Log lines `runner.dfxkeys ...` carry IDs, key references (the provider's key hash, not a secret), closed reasons and
 amounts, never a key, the management key or an envelope.
@@ -175,8 +177,6 @@ class KeyState:
     revoked: bool = False
     missing: bool = False
     foreign: bool = False
-    counted: int = 0
-    """The highest limit this daemon counted for the key against the room of the day (micro-USD)."""
 
 
 @dataclass
@@ -199,6 +199,10 @@ class Issuer:
     section: Mapping[str, Any] = field(default_factory=dict)
     announced: bool | None = None
     keys: dict[str, KeyState] = field(default_factory=dict)
+    counted: dict[str, int] = field(default_factory=dict)
+    """The highest limit this daemon counted for each key against the room of the day (micro-USD): the limit of a key
+    it issued, then every raise. Kept apart from `keys`, whose state goes when the hub stops listing a key; an entry
+    goes with the key's row (`forget`)."""
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     def line(self, text: str) -> None:
@@ -341,6 +345,7 @@ class Issuer:
         """The key is deleted at the provider: it is no longer live."""
         async with session(self.context.pool) as conn:
             await conn.execute("DELETE FROM runner.dfx_key_issued WHERE key_ref = %s", (key_ref,))
+        self.counted.pop(key_ref, None)
 
     async def issue(self, request: Request, now: float, room: int) -> bool:
         """Create, seal and send one key with the limit `room` (counted for the day with its row); True when it was
@@ -387,6 +392,7 @@ class Issuer:
             )
             await self.count(conn, now, room)
             await self.enqueue(conn, "dfx_key_issued", body)
+        self.counted[meta.hash] = room
         self.notify()
         self.line(f"issued request_id={request.request_id} key_ref={meta.hash} device_id={request.device_id}")
         return True
@@ -444,19 +450,23 @@ class Issuer:
                 await self.forget(key_ref)
                 self.line(f"revoked key_ref={key_ref} spent_micro_usd={meta.usage_micro}")
                 return
-            await self.adjust(directive, meta, state, now)
+            await self.adjust(directive, meta, now)
         except ManagementError as exc:
             self.line(f"update_failed key_ref={key_ref} reason={exc.reason}")
 
-    async def adjust(self, directive: Directive, meta: KeyMeta, state: KeyState, now: float) -> None:
+    async def adjust(self, directive: Directive, meta: KeyMeta, now: float) -> None:
         changes: dict[str, Any] = {}
         if meta.disabled != directive.disabled:
             changes["disabled"] = directive.disabled
         limit = meta.usage_micro + min(directive.headroom_micro, self.cap_micro)
         if not directive.disabled and meta.limit_micro != limit:
             # the highest limit of this key that counts already: its limit at the provider (a key without one has no
-            # room above its spend yet) or a raise this daemon counted (the provider may not have applied it)
-            counted = max(meta.usage_micro if meta.limit_micro is None else meta.limit_micro, state.counted)
+            # room above its spend yet), or the limit this daemon issued it with or a raise it counted (the provider
+            # may not have applied the raise, and the key may have been lowered since)
+            counted = max(
+                meta.usage_micro if meta.limit_micro is None else meta.limit_micro,
+                self.counted.get(directive.key_ref, 0),
+            )
             if limit > counted:
                 extra = min(limit - counted, await self.day_left(now))
                 if extra < limit - counted:
@@ -466,7 +476,7 @@ class Issuer:
                 if extra:
                     async with session(self.context.pool) as conn, conn.transaction():
                         await self.count(conn, now, extra)
-                    state.counted = limit
+                    self.counted[directive.key_ref] = limit
             if meta.limit_micro != limit:
                 changes["limit"] = to_usd(limit)
         if not changes:

@@ -1,0 +1,833 @@
+"""U-RUN-github ADR-809: follow-ups 3 to 5 of ADR-798 - GitHub's request limit never holds up work.
+
+Each test here is red on the state before ADR-809:
+
+1. the kept answers of a GitHub App's installation tokens were keyed by the token, and GitHub renews an installation
+   token every hour (the daemon mints a new one after a `401` too), so every new token started with an empty cache;
+2. the branch keeper's merge commit and `github.rebase` posted every merged text as a blob of its own;
+3. the keeper's and the watch's rounds read every pull request and the tips of its branches with REST, one pull
+   request at a time, on the `core` quota.
+
+The load figure of ADR-809 (`test_ten_tasks_waiting_for_ci_through_the_app_cost_less_with_adr_809`) runs the load of
+ADR-798 - ten tasks waiting for CI for 20 minutes - through the organization's App, with the keeper's rounds, and prints
+the counted requests before and after.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import contextlib
+import dataclasses
+import json
+from collections.abc import Callable, Coroutine, Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+
+from agent_doubles.github.repos import CheckRun, CommitStatus, Repo
+from agent_runner.github import app, commit, gitobj, keeper, merge, merge_base, ops, pullbatch, pulls, quota, watch
+from agent_runner.github.client import GitHubClient, GitHubError, GitHubSettings, RateGate
+from agent_runner.operations.extensions import CheckFailed
+
+from .conftest import PUBLIC, REPO, TOKEN, GitHub, seed
+from .run10_kit import R10, run10
+from .test_app import APP_ID, BOT_ID, CLIENT, PEM, PUBLIC_PEM, SLUG
+from .test_client import Sleeps
+from .test_keeper import SIGNED, guest, item, ready
+from .test_keeper_review import clean_line_merge, two_sided_world
+from .test_merge_base import world as merge_world
+from .test_watch import Hub, assign, checked_out, with_hub
+
+A, B = "a" * 40, "b" * 40
+SECOND_TOKEN = "double-user-second-token"  # not a secret: the double only compares it
+
+
+def run(body: Callable[[], Coroutine[Any, Any, Any]]) -> Any:
+    return asyncio.run(body())
+
+
+def app_world(*, tasks: int = 0) -> dict[str, Any]:
+    """The world of `conftest.seed` with the App `octo-agent` (77) installed on `octo-org` for `hello` (41), and
+    `tasks` more branches `task-<n>` of `main`, each with its open pull request (#2 onwards)."""
+    data = seed()
+    data["users"][0]["tokens"].append(SECOND_TOKEN)
+    spec = {"id": APP_ID, "slug": SLUG, "client_id": CLIENT, "owner": "octo-org", "bot_id": BOT_ID}
+    data["apps"] = [{**spec, "public_key": PUBLIC_PEM}]
+    reads = {"checks": "read", "statuses": "read"}  # `github.get_checks` of the load figure
+    installation = {"id": 41, "account": "octo-org", "app_id": APP_ID, "repositories": [REPO], "permissions": reads}
+    data["installations"].append(installation)
+    hello = data["repositories"][0]
+    for n in range(tasks):
+        hello["branches"].append({"name": f"task-{n}", "from": "main", "commits": [{"files": {f"t{n}.md": f"{n}\n"}}]})
+        hello["pulls"].append({"title": f"Task {n}", "head": f"task-{n}", "base": "main", "user": "octo-user"})
+    return data
+
+
+def the_app() -> app.App:
+    found = app.app_of(
+        {
+            "source": "app",
+            "login": f"{SLUG}[bot]",
+            "user_id": BOT_ID,
+            "scopes": [],
+            "created_at": "2026-12-05T10:00:00.000Z",
+            "app": {
+                "app_id": APP_ID,
+                "client_id": CLIENT,
+                "slug": SLUG,
+                "private_key": PEM.decode(),
+                "installations": [],
+            },
+        }
+    )
+    assert found is not None
+    return found
+
+
+def context_of(github: GitHub) -> SimpleNamespace:
+    """A daemon context with the GitHub settings of the double (`client.settings_for` takes them as they are)."""
+    settings = GitHubSettings(
+        api_url=github.url, web_url=PUBLIC, client_id=None, wall=github.clock, sleep=Sleeps(github)
+    )
+    return SimpleNamespace(github_settings=settings)
+
+
+def outcomes(settings: GitHubSettings, endpoint: str) -> dict[str, int]:
+    return {key[2]: value for key, value in settings.meter.calls.items() if key[1] == endpoint}
+
+
+# -- 1. kept answers of an App by installation, repository and permission set ----------------------------------------
+
+
+def test_the_installation_key_names_the_app_the_installation_the_repository_and_the_permissions() -> None:
+    key = quota.installation_key(77, 41, "Hello", {"contents": "read", "metadata": "read"})
+    assert key.startswith("installation:")
+    assert key == quota.installation_key(77, 41, "hello", {"metadata": "read", "contents": "read"})
+    others = [
+        quota.installation_key(78, 41, "hello", {"contents": "read", "metadata": "read"}),
+        quota.installation_key(77, 42, "hello", {"contents": "read", "metadata": "read"}),
+        quota.installation_key(77, 41, "second", {"contents": "read", "metadata": "read"}),
+        quota.installation_key(77, 41, None, {"contents": "read", "metadata": "read"}),
+        quota.installation_key(77, 41, "hello", {"contents": "write", "metadata": "read"}),
+    ]
+    assert key not in others
+    assert len(set(others)) == len(others)
+    assert quota.token_key("ghs_x") != key  # a token's digest never meets an installation's key
+
+
+def test_a_client_keeps_its_answers_under_the_key_it_is_given(github: GitHub) -> None:
+    settings = context_of(github).github_settings
+    assert settings.client(TOKEN, "a", cache_key="installation:k").cache_key == "installation:k"
+    assert settings.client(TOKEN, "a").cache_key == quota.token_key(TOKEN)
+    assert settings.client(None, "a", cache_key="installation:k").cache_key == ""  # no token: nothing is kept
+
+
+def test_every_token_of_one_installation_key_finds_the_answers_of_the_one_before(start_github: Any) -> None:
+    """GitHub renews an installation token every hour and the daemon mints a new one after a `401`: the new token
+    finds what the token before kept - an object named by its SHA is answered without a request, the repository while
+    its answer is fresh. GitHub's `ETag` follows the token, so a conditional read of the new token is counted (`200`);
+    another permission set keeps its own answers."""
+    github = start_github(world=app_world())
+    context = context_of(github)
+    settings = context.github_settings
+    found = the_app()
+    scope = app.Scope(keeper.MERGE_TYPE, REPO)  # `contents: write`, `pull_requests: read`
+    head = hello(github).refs["refs/heads/main"]
+    paths = (f"/repos/{REPO}/git/commits/{head}", f"/repos/{REPO}", f"/repos/{REPO}/pulls/1/files")
+
+    async def read(scope: app.Scope) -> tuple[str, str]:
+        async with ops.app_client(context, found, scope) as client:
+            for path in paths:
+                await client.request("GET", path)
+            return client.cache_key, client._token or ""  # which token read it
+
+    def seen() -> dict[str, dict[str, int]]:
+        return {
+            "commit": outcomes(settings, "GET /repos/{r}/git/commits/*"),
+            "repository": outcomes(settings, "GET /repos/{r}"),
+            "files": outcomes(settings, "GET /repos/{r}/pulls/*/files"),
+        }
+
+    async def main() -> None:
+        first_key, first_token = await read(scope)
+        app.tokens_for(settings).drop(first_token)  # a `401` dropped it
+        second_key, second_token = await read(scope)
+        assert (first_key, first_token != second_token) == (second_key, True)
+        assert seen() == {
+            "commit": {"counted": 1, "cached": 1},
+            "repository": {"counted": 1, "fresh": 1},
+            "files": {"counted": 2},
+        }
+        github.clock.now += 3600 - app.TOKEN_MARGIN_S  # renewed five minutes before it expires
+        third_key, third_token = await read(scope)
+        assert (third_key, third_token not in (first_token, second_token)) == (first_key, True)
+        assert seen()["commit"] == {"counted": 1, "cached": 2}
+        other_key, _ = await read(app.Scope(keeper.MERGE_TYPE, REPO, reads=frozenset({"checks"})))
+        assert other_key != first_key  # another permission set keeps its own answers
+        assert seen()["commit"] == {"counted": 2, "cached": 2}
+
+    run(main)
+
+
+# -- 2. inline texts for the keeper's merge commit and for rebase ------------------------------------------------------
+
+
+def test_the_keepers_merge_of_a_text_writes_its_tree_and_commit_only(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """The clean line merge of README.md is a text neither side has: it goes inline into the merge commit's tree, so
+    the merge writes one tree and one commit whatever the number of merged texts (before: one blob each first)."""
+    github = start_github(world=two_sided_world())
+    clean_line_merge(github)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        before = len(r.journal())
+        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
+        writes = [line for line in r.journal()[before:] if line.startswith(("POST", "PATCH"))]
+        assert writes == [
+            f"POST /repos/{REPO}/git/trees",
+            f"POST /repos/{REPO}/git/commits",
+            f"PATCH /repos/{REPO}/git/refs/heads/feature",
+        ]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def tree_of(files: dict[str, str]) -> tuple[list[dict[str, Any]], dict[str, bytes]]:
+    entries = [
+        {"path": path, "mode": "100644", "type": "blob", "sha": gitobj.blob_sha(text.encode())}
+        for path, text in files.items()
+    ]
+    return entries, {entry["sha"]: files[entry["path"]].encode() for entry in entries}
+
+
+def test_upload_tree_writes_texts_inline_and_everything_else_as_one_blob_each() -> None:
+    sent: list[tuple[str, Any]] = []
+    binary = b"\x00\x01binary"
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        found = json.loads(request.content)
+        sent.append((request.url.path, found))
+        if request.url.path.endswith("/git/blobs"):
+            return httpx.Response(201, json={"sha": gitobj.blob_sha(base64.b64decode(found["content"]))})
+        return httpx.Response(201, json={"sha": "t" * 40 if any("content" in e for e in found["tree"]) else B})
+
+    entries, texts = tree_of({"a.md": "a\n", "b.md": "b\n"})
+    blob_sha = gitobj.blob_sha(binary)
+    entries.append({"path": "c.bin", "mode": "100644", "type": "blob", "sha": blob_sha})
+    entries.append({"path": "d.bin", "mode": "100644", "type": "blob", "sha": blob_sha})  # the same content twice
+    texts[blob_sha] = binary
+
+    async def read(sha: str) -> bytes:
+        return texts[sha]
+
+    async def main() -> None:
+        async with GitHubClient(
+            api_url="https://api.mock",
+            web_url=PUBLIC,
+            token=TOKEN,
+            wall=lambda: 0.0,
+            sleep=asyncio.sleep,
+            gate=RateGate(),
+            transport=httpx.MockTransport(handle),
+        ) as client:
+            assert await commit.upload_tree(client, REPO, A, entries, new=set(texts), read=read, tree_sha="t" * 40)
+            assert [path for path, _ in sent] == [f"/repos/{REPO}/git/blobs", f"/repos/{REPO}/git/trees"]
+            inline = [entry for entry in sent[-1][1]["tree"] if "content" in entry]
+            assert [entry["path"] for entry in inline] == ["a.md", "b.md"]
+            sent.clear()
+            # GitHub builds another tree from the inline texts: they go as blobs, the tree again from the SHAs
+            assert await commit.upload_tree(client, REPO, A, entries, new=set(texts), read=read, tree_sha=B)
+            assert [path.rsplit("/", 2)[-1] for path, _ in sent] == ["blobs", "trees", "blobs", "blobs", "trees"]
+
+    run(main)
+
+
+# -- 3. GraphQL batch reads of the background rounds -----------------------------------------------------------------
+
+
+def node(**changes: Any) -> dict[str, Any]:
+    found: dict[str, Any] = {
+        "number": 2,
+        "state": "OPEN",
+        "merged": False,
+        "mergeable": "MERGEABLE",
+        "headRefName": "task",
+        "headRefOid": A,
+        "headRepository": {"nameWithOwner": REPO},
+        "headRef": {"target": {"oid": A}},
+        "baseRefName": "main",
+        "baseRefOid": B,
+        "baseRef": {"target": {"oid": B}},
+    }
+    found.update(changes)
+    return found
+
+
+def test_a_pull_request_of_the_query_in_the_form_of_rest() -> None:
+    found = pullbatch.rest(REPO, node())
+    assert found is not None
+    pull, settled, refs = found
+    assert pull == {
+        "number": 2,
+        "state": "open",
+        "merged": False,
+        "mergeable": True,
+        "head": {"ref": "task", "sha": A, "repo": {"full_name": REPO}},
+        "base": {"ref": "main", "sha": B},
+    }
+    assert (settled, refs) == (True, {"main": B, "task": A})
+    conflict = pullbatch.rest(REPO, node(mergeable="CONFLICTING", state="CLOSED"))
+    assert conflict is not None
+    assert (conflict[0]["mergeable"], conflict[0]["mergeable_state"], conflict[0]["state"]) == (
+        False,
+        "dirty",
+        "closed",
+    )
+    merged = pullbatch.rest(REPO, node(state="MERGED", mergeable="UNKNOWN", baseRef=None, headRef=None))
+    assert merged is not None
+    assert (merged[0]["state"], merged[0]["merged"], merged[0]["mergeable"], merged[1], merged[2]) == (
+        "closed",
+        True,
+        None,
+        False,
+        {},
+    )
+    forked = pullbatch.rest(REPO, node(headRepository={"nameWithOwner": "someone/hello"}))
+    assert forked is not None
+    assert forked[2] == {"main": B}  # a fork's branch of the same name is another branch
+    gone = pullbatch.rest(REPO, node(headRepository=None))
+    assert gone is not None
+    assert gone[0]["head"]["repo"] is None
+    assert gone[2] == {"main": B}
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"state": "DRAFT"},
+        {"mergeable": True},
+        {"number": "2"},
+        {"number": True},
+        {"headRefName": "a..b"},
+        {"baseRefName": None},
+        {"headRefOid": "nope"},
+        {"baseRefOid": None},
+        {"headRepository": {"nameWithOwner": "no slash"}},
+        {"headRepository": "octo-org/hello"},
+    ],
+)
+def test_a_node_outside_the_form_is_not_taken(changes: dict[str, Any]) -> None:
+    assert pullbatch.rest(REPO, node(**changes)) is None
+    assert pullbatch.rest(REPO, None) is None
+
+
+def test_the_query_names_each_pull_request_by_its_own_variable() -> None:
+    text = pullbatch.query(2)
+    assert text.startswith("query BackgroundPulls($owner: String!, $name: String!, $n0: Int!, $n1: Int!)")
+    assert f"p0: pullRequest(number: $n0) {{ {pullbatch.FIELDS} }}" in text
+    assert f"p1: pullRequest(number: $n1) {{ {pullbatch.FIELDS} }}" in text
+
+
+def batch_of(*numbers: int, repo: str = REPO) -> pullbatch.Batch:
+    found = pullbatch.Batch()
+    for number in numbers:
+        found.want(repo, number)
+    found.want("not a repository", 1)  # a name GitHub would never answer is not asked
+    return found
+
+
+async def round_reads(client: GitHubClient, numbers: range) -> list[tuple[str, str, str]]:
+    """What a quiet round of the keeper reads of each pull request: the pull request, the tips of its base and head."""
+    found = []
+    for number in numbers:
+        pull = await pulls.read_pull(client, REPO, number, settled=False)
+        base = await merge_base._tip(client, REPO, pull["base"]["ref"])
+        head = await merge_base._tip(client, REPO, pull["head"]["ref"])
+        found.append((pull["head"]["sha"], base, head))
+    return found
+
+
+def settings_of(github: GitHub) -> GitHubSettings:
+    return GitHubSettings(api_url=github.url, web_url=PUBLIC, client_id=None, wall=github.clock, sleep=asyncio.sleep)
+
+
+def test_a_round_reads_many_pull_requests_with_one_query(start_github: Any) -> None:
+    github = start_github(world=app_world(tasks=10))
+    settings = settings_of(github)
+    numbers = range(2, 12)
+
+    async def main() -> None:
+        async with settings.client(TOKEN, "account:101") as client:
+            rest = await round_reads(client, numbers)
+        github.double.journal.clear()
+        with pullbatch.running(batch_of(*numbers)) as batch:
+            async with settings.client(TOKEN, "account:101") as client:
+                batched = await round_reads(client, numbers)
+                second = await pulls.read_pull(client, REPO, 2)  # mergeable is settled: GitHub computed it
+        assert batched == rest
+        assert second["mergeable"] is True
+        assert github.paths() == ["POST /graphql"]
+        assert batch.queries == 1
+        assert outcomes(settings, "POST /graphql") == {"counted": 1, "batched": 31}
+
+    run(main)
+
+
+def test_more_pull_requests_than_one_query_takes_go_in_several(start_github: Any, monkeypatch: Any) -> None:
+    github = start_github(world=app_world(tasks=3))
+    monkeypatch.setattr(pullbatch, "MAX_PULLS", 2)
+    settings = settings_of(github)
+
+    async def main() -> None:
+        with pullbatch.running(batch_of(2, 3, 4)) as batch:
+            async with settings.client(TOKEN, "account:101") as client:
+                await round_reads(client, range(2, 5))
+        assert batch.queries == 2
+        assert github.paths() == ["POST /graphql", "POST /graphql"]
+
+    run(main)
+
+
+def test_graphql_counts_against_its_own_budget(start_github: Any) -> None:
+    github = start_github(world=app_world(tasks=1))
+    settings = settings_of(github)
+
+    async def main() -> None:
+        with pullbatch.running(batch_of(2)):
+            async with settings.client(TOKEN, "account:101") as client:
+                await pulls.read_pull(client, REPO, 2, settled=False)
+                core = await client.request("GET", "/user")
+        budgets = settings.gate("account:101").budgets
+        assert budgets["graphql"].remaining == 4999
+        assert core.headers["x-ratelimit-used"] == "1"  # the query is not counted against `core`
+
+    run(main)
+
+
+def test_answers_of_a_round_reach_only_clients_of_the_same_key(start_github: Any) -> None:
+    github = start_github(world=app_world(tasks=1))
+    settings = settings_of(github)
+
+    async def main() -> None:
+        with pullbatch.running(batch_of(2)):
+            async with settings.client(TOKEN, "account:101") as client:
+                await pulls.read_pull(client, REPO, 2, settled=False)
+            async with settings.client(SECOND_TOKEN, "account:101") as other:  # the same account, another token
+                await pulls.read_pull(other, REPO, 2, settled=False)
+            async with settings.client(None) as nobody:
+                assert await pullbatch.pull(nobody, REPO, 2) is None  # no token: nothing to give
+        assert github.paths() == ["POST /graphql", "POST /graphql"]
+
+    run(main)
+
+
+def test_without_a_round_every_read_is_rest(start_github: Any) -> None:
+    github = start_github(world=app_world(tasks=1))
+    settings = settings_of(github)
+
+    async def main() -> None:
+        async with settings.client(TOKEN, "account:101") as client:
+            await round_reads(client, range(2, 3))
+            with pullbatch.running(batch_of(2)), pytest.raises(GitHubError):
+                # a repository the round does not hold: REST, which names the refusal
+                await pulls.read_pull(client, "octo-org/second", 1)
+        assert "POST /graphql" not in github.paths()
+
+    run(main)
+
+
+def test_a_write_to_the_repository_ends_the_answers_of_the_round(start_github: Any) -> None:
+    github = start_github(world=app_world(tasks=1))
+    settings = settings_of(github)
+
+    async def main() -> None:
+        with pullbatch.running(batch_of(2)):
+            async with settings.client(TOKEN, "account:101") as client:
+                tip = await merge_base._tip(client, REPO, "main")
+                ref = {"ref": "refs/heads/moved", "sha": tip}
+                await client.request("POST", f"/repos/{REPO}/git/refs", body=ref)
+                github.double.journal.clear()
+                assert await merge_base._tip(client, REPO, "main") == tip
+        assert github.paths() == [f"GET /repos/{REPO}/git/ref/heads/main"]
+
+    run(main)
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        {"route": "POST /graphql", "kind": "error", "status": 502, "times": 1},
+        {"route": "POST /graphql", "kind": "primary_rate_limit", "reset_in": 600, "times": 1},
+    ],
+)
+def test_a_query_that_fails_leaves_every_read_to_rest(start_github: Any, fault: dict[str, Any]) -> None:
+    github = start_github(world=app_world(tasks=1))
+    github.faults(fault)
+    settings = settings_of(github)
+
+    async def main() -> None:
+        with pullbatch.running(batch_of(2)) as batch:
+            async with settings.client(TOKEN, "account:101") as client:
+                pull = await pulls.read_pull(client, REPO, 2, settled=False)
+                assert pull["number"] == 2
+                await pulls.read_pull(client, REPO, 2, settled=False)  # the query is not asked again in the round
+        assert batch.queries == 1
+        assert github.paths().count("POST /graphql") == 1
+        assert f"GET /repos/{REPO}/pulls/2" in github.paths()
+
+    run(main)
+
+
+def test_what_the_query_could_not_answer_is_read_with_rest(start_github: Any) -> None:
+    github = start_github(world=app_world(tasks=1))
+    settings = settings_of(github)
+
+    async def main() -> None:
+        with pullbatch.running(batch_of(2, 99)):
+            async with settings.client(TOKEN, "account:101") as client:
+                with pytest.raises(GitHubError) as missing:
+                    await pulls.read_pull(client, REPO, 99)  # GitHub answered `null` for it: REST names the 404
+                assert missing.value.kind == "not_found"
+                with pytest.raises(CheckFailed):  # not a branch of a wanted pull request: REST
+                    await merge_base._tip(client, REPO, "nowhere")
+                assert (await pulls.read_pull(client, REPO, 2))["state"] == "open"
+        # `mergeable` was not computed before the query: a caller that reads it reads with REST until it is
+        assert github.paths() == [
+            "POST /graphql",
+            f"GET /repos/{REPO}/pulls/99",
+            f"GET /repos/{REPO}/git/ref/heads/nowhere",
+            f"GET /repos/{REPO}/pulls/2",
+        ]
+
+    run(main)
+
+
+def test_a_repository_the_token_does_not_reach_is_read_with_rest(start_github: Any) -> None:
+    github = start_github(world=app_world())
+    settings = settings_of(github)
+
+    async def main() -> None:
+        with pullbatch.running(batch_of(1, repo="octo-org/hidden")):
+            async with settings.client(TOKEN, "account:101") as client:
+                with pytest.raises(GitHubError) as refused:
+                    await pulls.read_pull(client, "octo-org/hidden", 1)
+        assert refused.value.kind == "not_found"
+        assert github.paths() == ["POST /graphql", "GET /repos/octo-org/hidden/pulls/1"]
+
+    run(main)
+
+
+def test_an_app_token_reads_the_query_with_its_scope(start_github: Any) -> None:
+    """The keeper's App token (`pull_requests: read`) is answered; a token of `issues` alone is refused (`FORBIDDEN`)
+    and reads with REST."""
+    github = start_github(world=app_world(tasks=1))
+    context = context_of(github)
+    found = the_app()
+
+    async def main() -> None:
+        with pullbatch.running(batch_of(2)):
+            async with ops.app_client(context, found, app.Scope(keeper.MERGE_TYPE, REPO)) as client:
+                assert (await pulls.read_pull(client, REPO, 2, settled=False))["number"] == 2
+            async with ops.app_client(context, found, app.Scope("github.get_issue", REPO)) as client:
+                with pytest.raises(GitHubError):
+                    await pulls.read_pull(client, REPO, 2, settled=False)
+        assert github.paths().count("POST /graphql") == 2
+        assert github.paths()[-1] == f"GET /repos/{REPO}/pulls/2"
+
+    run(main)
+
+
+def test_graphql_read_keeps_data_and_errors_and_refuses_other_answers() -> None:
+    answers = [
+        {"data": {"x": 1}, "errors": [{"type": "NOT_FOUND"}, "odd"]},
+        {"data": None, "errors": [{"type": "FORBIDDEN"}]},
+        {"data": None},
+        {"data": [1]},
+        [1],
+    ]
+
+    async def handle(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=answers.pop(0))
+
+    async def main() -> None:
+        async with GitHubClient(
+            api_url="https://api.mock",
+            web_url=PUBLIC,
+            token=TOKEN,
+            wall=lambda: 0.0,
+            sleep=asyncio.sleep,
+            gate=RateGate(),
+            transport=httpx.MockTransport(handle),
+        ) as client:
+            assert await client.graphql_read("query Q { x }", {}) == ({"x": 1}, [{"type": "NOT_FOUND"}])
+            assert await client.graphql_read("query Q { x }", {}) == (None, [{"type": "FORBIDDEN"}])
+            for _ in range(3):
+                with pytest.raises(GitHubError) as odd:
+                    await client.graphql_read("query Q { x }", {})
+                assert odd.value.kind == "invalid_response"
+
+    run(main)
+
+
+def test_a_query_is_a_read_of_its_type_of_work_and_marks_no_write() -> None:
+    """A background query waits below the reserve of the `graphql` budget like any background read; it never marks
+    the step as writing and never ends the fresh answers of a repository (ADR-798 section 3)."""
+    sent: list[str] = []
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.path)
+        return httpx.Response(200, json={"data": {}})
+
+    async def main() -> None:
+        gate = RateGate()
+        gate.budgets["graphql"] = quota.Budget(limit=5000, remaining=1000, reset=600.0, window=600.0)
+        note = quota.Note()
+        tokens = quota.NOTE.set(note), quota.CALLER.set(("keeper", "s"))
+        try:
+            async with GitHubClient(
+                api_url="https://api.mock",
+                web_url=PUBLIC,
+                token=TOKEN,
+                wall=lambda: 0.0,
+                sleep=asyncio.sleep,
+                gate=gate,
+                transport=httpx.MockTransport(handle),
+            ) as client:
+                with pytest.raises(GitHubError) as held:
+                    await client.graphql_read("query Q { x }", {})
+                assert held.value.kind == "rate_limited"
+                gate.budgets["graphql"].remaining = 4000
+                generation = client.cache.generation("/repos/octo-org/hello")
+                assert await client.graphql_read("query Q { x }", {}) == ({}, [])
+                assert client.cache.generation("/repos/octo-org/hello") == generation
+        finally:
+            quota.NOTE.reset(tokens[0])
+            quota.CALLER.reset(tokens[1])
+        assert sent == ["/graphql"]
+        assert not note.wrote
+
+    run(main)
+
+
+def test_a_round_of_the_keeper_reads_its_pull_request_from_the_query(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    github = start_github(world=two_sided_world())
+    clean_line_merge(github)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        _sid, deliverer = await ready(r)
+        before = len(r.journal())
+        await keeper.run_once(deliverer)
+        made = r.journal()[before:]
+        assert "POST /graphql" in made
+        assert f"GET /repos/{REPO}/pulls/1" not in made
+        assert f"GET /repos/{REPO}/git/ref/heads/main" not in made
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_read_that_does_not_use_mergeable_reads_once(start_github: Any) -> None:
+    """The keeper's read of a pull request (`settled` False) is one `GET`, also while GitHub computes `mergeable`; a
+    read that uses it is read again until GitHub has computed it."""
+    github = start_github(world=app_world(tasks=2))
+    settings = context_of(github).github_settings
+
+    async def main() -> None:
+        async with settings.client(TOKEN, "account:101") as client:
+            assert (await pulls.read_pull(client, REPO, 2, settled=False))["mergeable"] is None
+            assert (await pulls.read_pull(client, REPO, 3))["mergeable"] is not None
+        assert github.paths() == [
+            f"GET /repos/{REPO}/pulls/2",
+            f"GET /repos/{REPO}/pulls/3",
+            f"GET /repos/{REPO}/pulls/3",
+        ]
+
+    run(main)
+
+
+def test_a_round_of_the_watch_reads_a_settled_pull_request_from_the_query(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The watch reads `mergeable`: its first round after a move reads the pull request with REST until GitHub computed
+    it (the query found it `UNKNOWN`); the next round takes it from the query without a REST read of it."""
+    github = start_github(world=merge_world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        before = len(r.journal())
+        await watch.run_once(deliverer)
+        first = r.journal()[before:]
+        assert ("POST /graphql", f"GET /repos/{REPO}/pulls/1") == (first[0], first[1])
+        before = len(r.journal())
+        await watch.run_once(deliverer)
+        second = r.journal()[before:]
+        assert "POST /graphql" in second
+        assert f"GET /repos/{REPO}/pulls/1" not in second
+        assert hub.reports[-1]["state"] == "clean"
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+# -- the load figure: ten tasks waiting for CI through the App, 20 minutes ---------------------------------------------
+
+TASKS = 10
+POLL_S = 20.0
+ROUND_S = keeper.TICK_S
+MINUTES = 20
+OTHER_PUSH_S = 120.0
+AGE_S = 50 * 60.0
+"""The age of the installation tokens when the 20 minutes start: GitHub renews them within the window (at 55 min)."""
+
+
+def hello(github: GitHub) -> Repo:
+    found = github.double.world.repo("octo-org", "hello")
+    assert found is not None
+    return found
+
+
+@dataclasses.dataclass
+class Figures:
+    core: int
+    graphql: int
+    by: dict[str, int]
+    """Counted requests by endpoint (`quota.endpoint_of`)."""
+
+
+@contextlib.contextmanager
+def before_adr_809(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The code paths before ADR-809: every installation token keeps its answers under its own digest, the keeper's
+    rounds read with REST only (no `pullbatch.running`), and its read of a pull request is read again while GitHub
+    computes `mergeable`, as every read was (`pulls.read_pull` without `settled`)."""
+    grant, read_pull = app.AppTokens.grant, pulls.read_pull
+
+    async def keyed_by_token(self: app.AppTokens, *args: Any, **kwargs: Any) -> app.Grant:
+        return dataclasses.replace(await grant(self, *args, **kwargs), cache_key=None)
+
+    async def always_settled(client: GitHubClient, repo: str, number: int, **_kw: Any) -> dict[str, Any]:
+        return await read_pull(client, repo, number)
+
+    monkeypatch.setattr(app.AppTokens, "grant", keyed_by_token)
+    monkeypatch.setattr(pulls, "read_pull", always_settled)
+    monkeypatch.setattr(pullbatch, "running", lambda _batch: contextlib.nullcontext())
+    try:
+        yield
+    finally:
+        monkeypatch.undo()
+
+
+class Load:
+    """`TASKS` sessions poll the checks of their own head every `POLL_S` for `MINUTES` (what `github.get_checks` asks:
+    the repository, the check runs, the status), CI changes every head between two polls, another task pushes to the
+    base every `OTHER_PUSH_S`; the keeper's round (`TICK_S`) reads each pull request as a round does that finds nothing
+    to do (step 4a: the tips of its base and head, the pull request and its merge base when one moved). Everything
+    acts through the App's installation tokens, which are `AGE_S` old at the start."""
+
+    def __init__(self, github: GitHub) -> None:
+        self.github, self.context, self.app = github, context_of(github), the_app()
+        self.repo = hello(github)
+        self.heads = [self.repo.refs[f"refs/heads/task-{n}"] for n in range(TASKS)]
+        self.seen: dict[int, tuple[str, str]] = {}
+        self.quiet: dict[int, tuple[str, str]] = {}
+
+    async def wait_for_ci(self, n: int) -> None:
+        token = quota.CALLER.set(("github.get_checks", f"s{n}"))
+        try:
+            async with ops.app_client(self.context, self.app, app.Scope("github.get_checks", REPO)) as client:
+                await client.request("GET", f"/repos/{REPO}")
+                await merge.checks_of(client, REPO, self.heads[n])
+        finally:
+            quota.CALLER.reset(token)
+
+    async def keep(self, n: int) -> None:
+        candidate = keeper.Candidate(f"s{n}", REPO, n + 2)
+        token = quota.CALLER.set(("keeper", f"s{n}"))
+        try:
+            async with ops.app_client(self.context, self.app, app.Scope(keeper.MERGE_TYPE, REPO)) as client:
+                if await keeper._unchanged(client, candidate, self.seen.get(n)) and await keeper._head_unchanged(
+                    client, candidate, self.quiet.get(n)
+                ):
+                    return
+                pull = await keeper.read(client, REPO, n + 2)
+                assert pull is not None
+                self.seen[n], self.quiet[n] = (pull.base_ref, pull.base_sha), (pull.branch, pull.head_sha)
+        finally:
+            quota.CALLER.reset(token)
+
+    async def keeper_round(self) -> None:
+        batch = pullbatch.Batch()
+        for n in range(TASKS):
+            batch.want(REPO, n + 2)
+        with pullbatch.running(batch):
+            await asyncio.gather(*(self.keep(n) for n in range(TASKS)))
+
+    async def step(self, at: float, number: int) -> None:
+        for n, sha in enumerate(self.heads):
+            self.repo.check_runs.append(
+                CheckRun(10_000 + number * TASKS + n, f"job-{number}", sha, "completed", "success")
+            )
+            self.repo.statuses.append(CommitStatus(90_000 + number * TASKS + n, sha, f"status-{number}", "pending"))
+        if at % OTHER_PUSH_S == 0:  # another task's push moves the base and the repository's answer
+            moved = {"repo": REPO, "branch": "main", "commit": {"files": {f"m{number}.md": "m\n"}}}
+            self.github.double.world.add_commit(moved)
+            self.repo.pushed = int(self.github.clock.now)
+        await asyncio.gather(*(self.wait_for_ci(n) for n in range(TASKS)))
+        if at % ROUND_S == 0:
+            await self.keeper_round()
+
+    async def figures(self) -> Figures:
+        """The counted requests of the window (the double's journal: neither `304` nor the App's own JWT requests) on
+        `core` and on `graphql`."""
+        await self.step(1.0, 0)  # the tokens are minted and the answers kept, `AGE_S` before the window
+        self.github.clock.now += AGE_S
+        start = len(self.github.double.journal.records())
+        number, at = 1, 0.0
+        while at < MINUTES * 60:
+            await self.step(at, number)
+            number, at = number + 1, at + POLL_S
+            self.github.clock.now += POLL_S
+        window = self.github.double.journal.records()[start:]
+        # the App's own JWT requests (the mint, the installation of the repository) count against the App, not here
+        app_own = [r for r in window if r["path"].startswith("/app/") or r["path"].endswith("/installation")]
+        counted = [r for r in window if r["status"] != 304 and r not in app_own]
+        graphql = sum(1 for r in counted if r["path"] == "/graphql")
+        by: dict[str, int] = {}
+        for record in counted:
+            endpoint = quota.endpoint_of(record["method"], record["path"])
+            by[endpoint] = by.get(endpoint, 0) + 1
+        return Figures(len(counted) - graphql, graphql, by)
+
+
+def load(github: GitHub) -> Figures:
+    found: Figures = run(Load(github).figures)
+    return found
+
+
+def test_ten_tasks_waiting_for_ci_through_the_app_cost_less_with_adr_809(
+    start_github: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with before_adr_809(monkeypatch):
+        before = load(start_github(world=app_world(tasks=TASKS)))
+    after = load(start_github(world=app_world(tasks=TASKS)))
+    rounds = MINUTES * 60 / ROUND_S
+    assert before.graphql == 0
+    assert after.graphql == rounds  # one query per round for the ten pull requests, on the `graphql` budget
+    assert after.core < before.core
+    print(
+        f"ADR-809 load figure: core {before.core} before, {after.core} after; graphql {before.graphql} before,"
+        f" {after.graphql} after; {TASKS} tasks, {MINUTES} min"
+    )
+    for endpoint in sorted(set(before.by) | set(after.by)):
+        print(f"  {endpoint}: {before.by.get(endpoint, 0)} before, {after.by.get(endpoint, 0)} after")

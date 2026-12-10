@@ -767,6 +767,18 @@
       "action": "Warte, bis laufende Arbeiten beendet sind, und versuche es dann noch einmal."
     }
   },
+  "load_unknown": {
+    "en": {
+      "title": "No device reports its load",
+      "body": "The devices are online, but none sent a current load measurement – the task starts as soon as one does.",
+      "action": "No action needed. A device that never reports its load needs a newer runner version."
+    },
+    "de": {
+      "title": "Kein Gerät meldet seine Auslastung",
+      "body": "Die Geräte sind online, aber keines hat eine aktuelle Messung seiner Auslastung gesendet – die Aufgabe startet, sobald eines das tut.",
+      "action": "Keine Aktion nötig. Ein Gerät, das seine Auslastung nie meldet, braucht eine neuere Runner-Version."
+    }
+  },
   "local_session_removed": {
     "en": {
       "title": "Local session removed",
@@ -998,13 +1010,13 @@
   "model_not_allowed": {
     "en": {
       "title": "Model not allowed",
-      "body": "The chosen model is not allowed for this access kind.",
-      "action": "Choose another model under “AI subscriptions › Model access”."
+      "body": "The model is not allowed for this access kind. A session runs only on the provider family it was started with.",
+      "action": "Choose another model under “AI subscriptions › Model access”, or write a new prompt: the task continues in a new session."
     },
     "de": {
       "title": "Modell nicht erlaubt",
-      "body": "Das gewählte Modell ist für diese Zugangsart nicht erlaubt.",
-      "action": "Wähle unter „KI-Abos › Modellzugang“ ein anderes Modell."
+      "body": "Das Modell ist für diese Zugangsart nicht erlaubt. Eine Session läuft nur bei der Anbieterfamilie, mit der sie gestartet wurde.",
+      "action": "Wähle unter „KI-Abos › Modellzugang“ ein anderes Modell, oder schreibe einen neuen Prompt: die Aufgabe geht in einer neuen Session weiter."
     }
   },
   "model_quota_exhausted": {
@@ -1250,12 +1262,12 @@
   "placement_forbidden": {
     "en": {
       "title": "Device not available",
-      "body": "This device is not assigned to the workgroup, so tasks of the workgroup cannot run on it.",
+      "body": "This device is not assigned to the workgroup or runs no tasks (a central executor of the platform), so tasks of the workgroup cannot run on it.",
       "action": "Choose another device or “Automatic”."
     },
     "de": {
       "title": "Gerät nicht verfügbar",
-      "body": "Dieses Gerät ist der Workgroup nicht zugewiesen, deshalb können Aufgaben der Workgroup nicht darauf laufen.",
+      "body": "Dieses Gerät ist der Workgroup nicht zugewiesen oder führt keine Aufgaben aus (ein zentraler Ausführungsdienst der Plattform), deshalb können Aufgaben der Workgroup nicht darauf laufen.",
       "action": "Wähle ein anderes Gerät oder „Automatisch“."
     }
   },
@@ -1581,6 +1593,18 @@
       "title": "Zu gross",
       "body": "Der Inhalt ist grösser als erlaubt.",
       "action": "Kürze den Inhalt und versuche es noch einmal."
+    }
+  },
+  "skills_unavailable": {
+    "en": {
+      "title": "Organization skills unavailable",
+      "body": "The skill source an admin named for this organization could not be read, pinned or checked, or the workgroup's VM runs a guest that is too old; the session did not start without the skills.",
+      "action": "Ask an admin to check the source in Organization → Organization skills, then retry the task; when the chat names guest_outdated, the workgroup's VM must first follow the newest golden."
+    },
+    "de": {
+      "title": "Skills der Organisation nicht verfügbar",
+      "body": "Die Skill-Quelle, die ein Admin für diese Organisation genannt hat, ließ sich nicht lesen, festlegen oder prüfen, oder die VM der Workgroup hat einen zu alten Guest; die Session ist nicht ohne die Skills gestartet.",
+      "action": "Bitte einen Admin, die Quelle unter Organisation → Skills der Organisation zu prüfen, und starte den Task dann noch einmal; nennt der Chat guest_outdated, muss die VM der Workgroup zuerst dem neuesten Golden folgen."
     }
   },
   "statement_invalid": {

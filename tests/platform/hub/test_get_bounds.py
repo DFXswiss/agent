@@ -60,7 +60,9 @@ BOUNDS: dict[str, str] = {
     "/v1/device/subscriptions/{id}": ONE,
     "/v1/device/mailboxes": "capped:200",  # KOR-74, ADR-099 section 2
     "/v1/device/personal-rules/{owner}": ONE,  # ADR-478 section 3: the owner's record of one workgroup
+    "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
     "/v1/device/logs": "paged",
+    "/v1/workgroups/{wg}/logs": "paged",  # ADR-775: the record of the log queries of a workgroup
     "/v1/device/platform-log": "paged",
     "/v1/device/pull": "paged",
     "/v1/device/requests/{id}": ONE,
@@ -78,6 +80,8 @@ BOUNDS: dict[str, str] = {
     # at most 500 with `next_after`
     "/v1/platform/key": KEYS,
     "/v1/device/platform-key": "capped:500",
+    # ADR-538: the central certificates - one per central executor, complete by design like the certificates above
+    "/v1/platform/central": KEYS,
     "/v1/github-identities/{id}": ONE,
     "/v1/subscriptions/{id}": ONE,
     "/v1/mailboxes/{id}": ONE,
@@ -130,6 +134,7 @@ BOUNDS: dict[str, str] = {
     "/v1/me/push-subscriptions": "capped:20",  # agent_hub.push.store.PER_USER (ADR-456)
     "/v1/push/key": ONE,
     "/v1/me/orchestrator": ONE,  # the user's one hosted orchestrator (ADR-763)
+    "/v1/me/telegram": "structural: the status of the user's one Telegram bot (metadata of one record)",
     "/v1/monitoring/overview": "capped:2000",
     "/v1/tasks/{task}/logs/{object}": "structural: the metadata of one stored log object",
     "/v1/tasks/{task}/logs/{object}/chunks/{index}": "structural: one chunk of a log object (bounded size)",
@@ -138,6 +143,7 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/quotas": "structural: own and operator subscriptions (contract caps)",
     "/v1/orgs/{org}/support": "structural: one release per workgroup at most, the support roster (administrative)",
     "/v1/monitoring/series": "capped:20000",
+    "/v1/monitoring/job": "capped:4320",  # JOB-TIMELINE: the points of one job's timeline (folded by the helper)
     "/v1/notifications": "paged",
     "/v1/operations/{id}": "capped:100",
     "/v1/orgs/{org}": "structural: the membership and the workgroups, complete by design (ADR-086 section 2)",
@@ -165,6 +171,7 @@ BOUNDS: dict[str, str] = {
     "/v1/support/releases": "capped:1000",
     "/v1/platform/ui-health": "capped:10000",
     "/v1/platform/fleet": "capped:30000",  # 10 000 devices and VMs, the orgs they name
+    "/v1/platform/github-hooks": "capped:100",  # ADR-798 A1.2: the newest hundred hooks
     "/v1/platform/users/{user}": ONE,
     "/v1/platform/waiting": "capped:10000",
     "/v1/scopes/{scope_id}/events": "paged",

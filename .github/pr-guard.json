@@ -21,36 +21,23 @@
   "workflow_approval": {
     "enabled": true,
     "workflows": [
-      ".github/workflows/test.yml",
-      ".github/workflows/platform-runner.yml"
+      ".github/workflows/platform-pr-check.yml",
+      ".github/workflows/platform-static.yml"
     ]
   },
   "lifecycle": {
     "enabled": true,
     "auto_ready": true,
     "required_workflows": [
-      ".github/workflows/test.yml"
-    ],
-    "conditional_workflows": [
-      {
-        "workflow": ".github/workflows/platform-runner.yml",
-        "base_branches": [
-          "develop"
-        ],
-        "labels_any": []
-      }
+      ".github/workflows/platform-pr-check.yml"
     ],
     "ignored_workflows": [
       ".github/workflows/a38-guard.yml",
-      ".github/workflows/a38-pr-event.yml",
-      ".github/workflows/platform-review-hold.yml"
+      ".github/workflows/a38-pr-event.yml"
     ],
     "required_checks": {
-      ".github/workflows/test.yml": [
-        "pytest"
-      ],
-      ".github/workflows/platform-runner.yml": [
-        "combine"
+      ".github/workflows/platform-pr-check.yml": [
+        "check"
       ]
     }
   }

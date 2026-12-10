@@ -38,7 +38,8 @@ CATEGORIES: dict[str, str] = {
     "credentials": "Credential metadata (owner, owner kind user/org, kind, version, epoch, times, primary mark); "
     "default GitHub identities (record ID) of organizations and workgroups; the App ID and slug of a company record "
     "that holds a GitHub App (ADR-681); the use mirror of a shared Claude "
-    "subscription (organizations, operator pool; ADR-090)",
+    "subscription (organizations, operator pool; ADR-090); the numeric ID of a user's Telegram bot with its state "
+    "code, report time, reporting device and two counters (ADR-706)",
     "settings": "User settings (model access preference, model choice, locale, fallback of the model access)",
     "community": "Community metadata (14-community.md section 2.3, ADR-069): message IDs, authors, sequence numbers, "
     "times, sizes, tombstones, key epochs and checks, key requests, members, read positions, mutes, moderators",
@@ -109,6 +110,7 @@ agent: agents | id:uuid user_id:uuid kem_pub:bytes sig_pub:bytes state:code bund
 audit_checkpoint: audit | hub_key_id:code seq:number hash:code published_at:time signature:bytes
 browser_session: auth | key_id:code user_id:uuid@ids credential_id:bytes public_key:bytes statement:lines
   created_at:time expires_at:time ended_at:time pairing_id:uuid@agents
+central_certificate: logs | device_id:uuid seq:number sig:bytes created_at:time
 ceremony: auth | id:uuid kind:code challenge:bytes user_id:uuid@ids invite_id:code@logs hub_value:bytes
   created_at:time expires_at:time used_at:time pairing_id:uuid@agents
 community_epoch: community | epoch:number key_check:bytes created_by:uuid created_at:time
@@ -135,7 +137,9 @@ device: logs | id:uuid@ids kind:code kem_pub:bytes sig_pub:bytes owner_org:uuid 
   certified_seq:number agent_version:code@metrics os:code@metrics arch:code@metrics capacity:json@metrics
   updated_at:time features:codes@metrics offline_since:time@metrics name_hint:hardware@metrics
   placement_paused_at:time@placement placement_paused_by:uuid@placement placement_pause_reason:operator@placement
+  load_score:number@metrics load_measured_at:time@metrics
 device_enrollment: logs | invite_id:code device_id:uuid request:json created_at:time certified_at:time
+device_load: metrics | device_id:uuid measured_at:time cpu_use_pct:number memory_use_pct:number score:number
 device_presence: metrics | device_id:uuid hub_instance:code connected_at:time last_heartbeat_at:time
   inbox_drained:uuids disconnected_at:time
 device_request: operations | id:uuid user_id:uuid device_id:uuid kind:code state:code envelope:json@ciphertext
@@ -167,6 +171,13 @@ metric_rollup: metrics | entity_kind:code entity_id:code ts:time device_id:uuid 
   mem_limit_bytes_max:number disk_used_bytes_avg:number disk_used_bytes_max:number disk_limit_bytes_avg:number
   disk_limit_bytes_max:number free_vm_slots_avg:number free_vm_slots_max:number free_mem_bytes_avg:number
   free_mem_bytes_max:number net_rx_bytes:number net_tx_bytes:number uptime_seconds:number reachable:flag state:code
+  cpu_busy_ratio_avg:number cpu_busy_ratio_max:number cpu_job_busy_ratio_avg:number cpu_job_busy_ratio_max:number
+  cpu_psi_some_avg10_avg:number cpu_psi_some_avg10_max:number load1_avg:number load1_max:number
+  cpu_psi_some_total_usec:number guest_mem_total_bytes_avg:number guest_mem_total_bytes_max:number
+  guest_mem_available_bytes_avg:number guest_mem_available_bytes_max:number swap_total_bytes_avg:number
+  swap_total_bytes_max:number mem_psi_some_avg10_avg:number mem_psi_some_avg10_max:number
+  mem_psi_full_avg10_avg:number mem_psi_full_avg10_max:number mem_psi_some_avg60_avg:number
+  mem_psi_some_avg60_max:number mem_psi_full_avg60_avg:number mem_psi_full_avg60_max:number oom_kills:number
 metric_rollup_cursor: metrics | id:number received_through:time folded_through:time
 metric_total: metrics | entity_kind:code entity_id:code session_id:uuid task_id:uuid samples:number
   measured_seconds:number cpu_seconds:number cpu_core_seconds:number cpu_peak:number mem_seconds:number
@@ -177,12 +188,16 @@ metric_sample: metrics | entity_kind:code entity_id:code ts:time device_id:uuid 
   received_at:time session_id:uuid cpus:number guest_mem_total_bytes:number guest_mem_available_bytes:number
   mem_reserve_bytes:number swap_total_bytes:number mem_psi_some_avg10:number mem_psi_some_avg60:number
   mem_psi_full_avg10:number mem_psi_full_avg60:number oom_kills:number mem_state:code mem_alarms:code
+  cpu_busy_ratio:number cpu_job_busy_ratio:number cpu_psi_some_avg10:number cpu_psi_some_total_usec:number
+  load1:number cpu_probe:code
+job_memory: metrics | device_id:uuid job_id:code run_id:code workvm_id:code session_id:uuid started_at:time
+  ended_at:time interval_ms:number step_ms:number peak_bytes:number oom_kills:number samples:json received_at:time
 notification: notifications | id:uuid recipient_id:uuid kind:code org_id:uuid wg_id:uuid task_id:uuid ref:code
   created_at:time read_at:time
 operation: operations | id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:uuid device_id:uuid actor_id:uuid
   type:code state:code error_code:code retryable:flag dedupe_epoch:number dedupe_tag:code duplicate_of:uuid
   attempt:number params_event_id:uuid result_event_id:uuid created_at:time decided_at:time started_at:time
-  finished_at:time github_identity:uuid triggered_by:uuid
+  finished_at:time github_identity:uuid triggered_by:uuid executor_id:uuid
 operation_transition: operations | operation_id:uuid seq:number state:code error_code:code at:time by_id:uuid
 org: logs | id:uuid@ids private:flag platform_access:flag default_wg:uuid created_by:uuid created_at:time
   log_head_seq:number log_head_hash:code rotation_pending:json platform_access_grant:flag
@@ -218,6 +233,8 @@ subscription_need: metrics | credential_id:uuid owner_id:uuid cause:code blocker
   device_id:uuid
 mailbox_use: credentials | credential_id:uuid owner_id:uuid wgs:json set_at:time
 personal_rules_use: credentials | credential_id:uuid owner_id:uuid wg_id:uuid set_at:time
+telegram_bot_use: credentials | id:uuid credential_id:uuid owner_id:uuid bot_id:number state:code refused:number
+  blocked:number state_at:time device_id:uuid claimed:flag removed_at:time
 quota_unreadable: metrics | owner_id:uuid since:time device_id:uuid
 quota_limit: metrics | owner_id:uuid at:time until:time readable:flag device_id:uuid fetched_at:time
 operator_quota: metrics | device_id:uuid at:time snapshot:json received_at:time
@@ -244,15 +261,19 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   local_session:flag
   recovery_of:uuid recovery_cause:code recovery_attempt:number placed_at:time
   local_seen_at:time local_control:code draft_missing_since:time@contexts
+  release_requested_at:time release_closed_at:time release_target:uuid release_cut:flag
+  release_event_id:uuid release_outcome:code release_need_mib:number@metrics moved_from:uuid
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
   delivered_at:time
 session_transition: tasks | session_id:uuid seq:number state:code reason:code at:time received_at:time
   reported_by:uuid
+session_release: tasks | session_id:uuid seq:number kind:code at:time requested_at:time target:uuid cut:flag
+  event_id:uuid need_mib:number@metrics outcome:code closed_at:time
 task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reason:code created_at:time
   state_at:time last_activity_at:time closed_at:time placement_device_id:uuid placement_vm_id:code
   github_identity:uuid model_consent:flag agent_profile:json@profiles analysis:json
   number:number@mainagents status:code urgency:code assignee_id:uuid topic_id:uuid request_operation_id:uuid
-  completed_by:code
+  completed_by:code moved_at:time move_after_turn:time
 task_link: tasks | id:uuid org_id:uuid from_task_id:uuid to_task_id:uuid kind:code created_by:uuid created_at:time
 task_pin: tasks | id:uuid user_id:uuid task_id:uuid org_id:uuid pinned_at:time unpinned_at:time
 task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uuid way:code op_id:uuid

@@ -5,7 +5,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 
 - [KONZEPT](../KONZEPT.md): [Idee 38](../KONZEPT.md#k-idee-38), [§7 Punkt 6](../KONZEPT.md#k-7-b6), [E-02](../KONZEPT.md#e-02), [E-35](../KONZEPT.md#e-35), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
-- Summary: A task stays bound to one device with its sessions and work VMs, so a device that became short of room after the placement keeps all the load of its tasks while another device is idle. The hub moves a task to a device with room: between its turns through a release request the device decides itself under the locks of prompt delivery, of its subagents' instructions and of the task's work VMs; and in the middle of a turn that waits for a work VM when that turn has had no effect outside the platform yet (no operation other than a read, no work VM command, no browser action), by cutting the turn and repeating it from the final checkpoint on the device with room. A turn that had such an effect runs to its end and the task moves then, so nothing is ever done twice. A new subagent starts on a device with room when its parent's device has none, and a test run starts on a device with room. Only what is bound to its device technically still waits, each case with its reason. The task page shows a move afterwards.
+- Summary: A task stays bound to one device with its sessions and work VMs, so a device that became short of room after the placement keeps all the load of its tasks while another device is idle. The hub moves a task to a device with room: between its turns through a release request the device decides itself under the locks of prompt delivery, of its subagents' instructions and of the task's work VMs; and in the middle of a turn that waits for a work VM when that turn has had no effect outside the platform yet (no operation other than a read, no work VM command, no browser action), by cutting the turn and repeating it from the final checkpoint on the device with room (a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is lost, or, without one, by the reported emergency path). A turn that had such an effect runs to its end and the task moves then, so nothing is ever done twice. A new subagent starts on a device with room when its parent's device has none, and a test run starts on a device with room. Only what is bound to its device technically still waits, each case with its reason. The task page shows a move afterwards.
 
 The owner (2026-12-04, passed on by a person): no task may wait for a VM while another device has room. The four
 questions this decision left open were decided on 2026-12-04 by the orchestrator on that rule (section "Decisions of
@@ -17,7 +17,8 @@ Observed on 2026-12-04 at 16:30 UTC: one platform device had a load of 48.6 on 3
 hour before, twelve work VM starts that ended with "No capacity for a work VM became free in time" after waiting in its
 queue; another platform device at the same time had a load of 16 and 52 free slots.
 
-What the code does today:
+What the code did on 2026-12-04 (since [ADR-819](819-one-load-score-per-device.md), 2026-12-08, new placements follow the device's load score and no
+longer the capacity warning or the free RAM; see the note in section 1):
 
 1. **New placements follow the room.** The scheduler (`agent_hub/scheduler/core.py`, ADR-471 rule E-50) orders the
    devices by the capacity warning `Capacity.low` (CPU load over the admission's bound, or less than 10 % of the RAM
@@ -74,7 +75,10 @@ its bound while another device is idle, and sessions wait 15 minutes for a work 
   others. Large and a new trust boundary; not now.
 - **B. Move the task between its turns** (taken, sections 2 to 4): the next turn of the task starts on a device with
   room through the paths that exist (an end by the device, then a new main session that waits for the final
-  checkpoint). Nothing running is lost.
+  checkpoint). Nothing running is lost when that final checkpoint is within the limit (a final checkpoint above
+  `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old
+  device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is
+  lost, or, without one, by the reported emergency path).
 - **C. Move the task in the middle of a turn** (as ADR-087 does for a failed device): ends the running turn - which by
   then works on with other tools, since the guest stops waiting after 33 s - with its subagents, jobs and operations
   (`end_operations` cancels `test.run`s), and can repeat outward actions of the interrupted turn. Taken with a bound
@@ -91,6 +95,18 @@ The terms short and room are those of ADR-626 (#626). Until #626 is merged the i
 function from today's terms, which #626's terms then replace (section "Implementation").
 
 ### 1. Short and room
+
+> **Amended by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-71).** "Short" and "room" no longer use the terms of the former order
+> of the devices (the CPU over its bound, the headroom step, the free RAM of the host as a rank). The
+> definition that holds is the existing one of `03-api.md` §4.6.2, unchanged: a device is **short** while its
+> capacity warning is on and its VM start queue (VM-QUEUE, `hub.device_vm_queue`, not stale) holds a work start
+> (kind `work`) that waits longer than `SLOW_QUEUE_SECONDS` (60 s). "Short" is this decision's term for moving what
+> a task already has; it is not a key of the placement, which orders the devices by their load score alone. A
+> device **has room for a task** as `03-api.md` §4.6.2 says (one of the scheduler's candidates for the task's main
+> session, its capacity warning off, its `memory_free_mib` covering the task's work VMs plus everything booked
+> there); since ADR-819 a candidate is a device that is eligible by its section 5 (a fresh load score among the
+> points), and among several devices with room the one with the lowest load score is the target. The
+> implementation uses these terms (`agent_hub.capacity.room`: `is_short`, `eligible`, `has_room`).
 
 Both are derived from the current inputs of the hub only (no history; every hub process judges alike):
 
@@ -477,8 +493,11 @@ the source and the target device.
 
 ## Consequences
 
-- An idle or suspended task on a busy device continues on a device with room at its next prompt, without loss beyond
-  its work VMs; a busy device sheds its idle tasks while it is short.
+- An idle or suspended task on a busy device continues on a device with room at its next prompt, without loss beyond its
+  work VMs when its final checkpoint is within the limit (a final checkpoint above
+  `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old
+  device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is
+  lost, or, without one, by the reported emergency path); a busy device sheds its idle tasks while it is short.
 - Every prompt to a task that is being moved is held up to `RELEASE_TIMEOUT` plus the outbox's delivery window (and
   the device's 30 s reconcile when the hint is lost) before it is delivered, on the new or the old device.
 - A move ends the task's work VMs on the old device: running ones and stopped ones whose disk would otherwise be kept
@@ -488,9 +507,12 @@ the source and the target device.
 - The subagents of a moved task end with the released main session, with their own work VMs: their conversations
   end, and a later `subagent.instruct` to one of them fails; the main agent asks for new ones.
 - The case of the incident - a turn whose work VM start waits - moves at once when the turn has had no effect outside
-  the platform yet; the repeated turn starts from the final checkpoint, so its earlier reads are in its conversation.
-  A turn that had such an effect still waits for its start (at most `WORKVM_QUEUE_SECONDS`) and moves right after its
-  end. Nothing is ever done twice; the price is that a busy turn may still wait.
+  the platform yet; the repeated turn starts from the final checkpoint, so its earlier reads are in its conversation,
+  when that checkpoint is within the limit (a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by
+  default since the ADR-111 addendum of 2026-12-08, stays on the old device; the session then continues from the
+  newest checkpoint the hub holds, an earlier one, so the work after it is lost, or, without one, by the reported
+  emergency path). A turn that had such an effect still waits for its start (at most `WORKVM_QUEUE_SECONDS`) and moves
+  right after its end. Nothing is ever done twice; the price is that a busy turn may still wait.
 - A subagent on another device answers its parent a few seconds later than a local one (the events go through the
   hub), and a test run on another device first uploads and downloads the copy of the workspace.
 - New load spreads over the devices: subagents and test runs go where there is room instead of queueing behind the
@@ -617,7 +639,13 @@ open, it is recorded here; the sections above stay as accepted.
 
 1. **The switch.** Everything is behind the hub's `AGENT_HUB_CAPACITY_MOVE`, which stays off until step 5 (#674) is
    merged (decided 2026-12-04). The hub sends `capacity_move` to devices only from then on, so a runner never meets a
-   hub that accepts only part of what it sends. Without `capacity_move` no runner changes anything.
+   hub that accepts only part of what it sends. Without `capacity_move` no runner changes anything. With the switch
+   off the hub asks for no release, holds no prompt back for an open mark and refuses no operation, but it still clears
+   an open mark (the job's timeout, the session's end), still holds the prompts of a session `stopping` for the move
+   that no person asked to stop, and completes the move of a session released before with them, a cut turn repeated
+   first, so switching it off strands no mark and loses no cut turn. In step 4 (#675) the switch gates where a child is
+   placed (`child_elsewhere`); the hub always takes the item `child_prompt` and always lists `child_prompts`,
+   `remote_children` and `parent_elsewhere`, which list no child while none was placed elsewhere.
 2. **Request identity (section 3).** The device item is named `session_release` (outbox item kinds use underscores)
    and carries the device time `at`, like the other session items. The release request carries `requested_at`, the
    hub's time of the request, and `session_release` echoes it, so the device answers every new request and the hub
@@ -650,22 +678,38 @@ open, it is recorded here; the sections above stay as accepted.
      rebuilds them from the hub's listing and the parent's `operation.params`.
    - A turn end is matched to its instruction by a `session.status` mark the child's device writes when it accepts
      the instruction, in the child's own event order; a remote child that ends pings its parent once, as a local child.
+   - The turn ends with a second mark the child's device writes where it ends the turn itself: `session.status` with
+     state `idle`, reason `instruction_ended` and the instruction's ID, with `turn_ceiling` when the child accepted
+     another prompt during that turn. Only an end mark above the instruction's start mark in the child's event order
+     ends that instruction's turn. The parent's device reads no `session.hook` event of a remote child (unlike
+     section 7 item 4, "Result and notice"): a `Stop` or `StopFailure` ends no turn there, so a turn the platform
+     continues after a retryable model error stays the instruction's turn.
    - A child whose instruction cannot be handed over answers `refused` with a code, which fails the parent's
      `subagent.instruct`. A placed child whose request does not arrive fails after 600 s from a drained inbox pull, at
-     most 3600 s from first sight.
+     most 3600 s from first sight. A refused instruction, or one whose operation is no longer `accepted` or
+     `executing`, keeps no task (section 2) and is not listed in `child_prompts`.
    - The child's device reports with the child's state whether a job runs in one of its work VMs (`jobs`); this is
      implemented with the subagents (step 4), not with the runner's release (step 2) as Implementation 2 says.
    - Children of a task with a dedicated Mac also stay on the parent's device, as those of a dedicated VM.
+   - The parent's device closes a remote turn before it pings it; a restarted parent's device pings the turns of live
+     remote children that ended within the last hour again, with the same ping ID, and the guest drops a repeat.
 6. **Test runs and CI checks (section 8).**
    - The source keeps waiting for a handed run after its own restart (decided 2026-12-05 by the person instructing
      the task); a run whose result never comes ends `failed`/`timeout` after its limit plus two hours. A target
      restart ends the run `failed` and never repeats it. A handed run is cancelled on the target when its task closes
      or its session ends. The target skips a run accepted 25 minutes or more ago, so the hub's 30-minute expiry ends
      it instead of a late start. The source takes only the result the hub attests, written by the target.
+   - **The result before the hub attests it.** While `handed_runs_out` of the source's device state lists nothing for
+     a handed run yet, the source also takes the first `operation.result` of the operation signed by the device it
+     handed the run to (the target), as soon as it reaches the source's inbox; once the hub lists the run ended with a
+     result, the source takes exactly that attested one.
    - A CI check uses the device-wide hint `handover_room` for the controller's `capacity` probe and asks
      `POST /v1/device/ci-handovers/room` before it uploads anything; a refused check backs off per size. A check that
      the target never started may run on the source after all; one that started is never repeated (D-14). For a CI
      check, short counts waiting `ci` starts as well as `work` starts, because both use one admission.
+   - **Booked (section 1).** A handed test run or CI check stays booked on its target after it started until a
+     heartbeat or connect of the target came 15 s (one heartbeat interval, `SAMPLE`) after its start; before, its VM
+     is in no capacity sample the hub has, so the hub would count its room twice.
 7. **The note on the task page (section 9).** The note shows while the session the newest `task.moved` row names (the
    released one) is the current main session, is the session the current one repeats a cut turn from, or is the main
    session right before the current one - then only while the current one runs on the row's target device. After a
@@ -679,3 +723,27 @@ open, it is recorded here; the sections above stay as accepted.
    leaving check to its end, whatever call or operation it belongs to. The executing `workvm.request` or
    `browser.open` whose own start waits in the queue and the operations the gate refused stay aside. The device then
    answers `busy`; a cut is never taken where the text above would have refused it.
+10. **What counts as a move, the booked need and a refused cut (sections 1, 3, 4 and 6; review of #672).**
+    - Only the release itself makes a session a released one: an open mark, the device's answer `releasing` or
+      `cutting`, or its `stopping` or `stopped` with `device_short`. The `device_short` of the first transition of a
+      next session a move created never does, so a failed start, a later end or a follow-up after a normal end of the
+      moved session creates and places its next session as after any other end and writes no further `task.moved`.
+    - The mark stores the task's need at the request (its work VMs and its waiting starts). It stays booked on the
+      target while the mark is open and for the next session until that session has a VM, so the start that caused a
+      cut stays booked after the device withdrew it (section 6 step 3).
+    - After the device answered `busy` to a cut, the job does not ask for a cut of that turn again: the task moves
+      right after the turn (section 6 step 5), and no further request holds its prompts, refuses its operations or
+      uses one of the round's releases.
+    - The job asks the sessions of a short device in turn (section 4): never asked first, then the one asked longest
+      ago, and only then the longest unused. An answer `busy` between turns (or no answer) sets no cooldown, but the
+      session goes to the end of that order, so two sessions that keep answering `busy` never take both releases of
+      every round while another session of the device is never asked.
+    - A person's stop ends the hold (section 3 step 1): while the session is `stopping` with `device_short`, the hub
+      holds back its prompts (whatever the switch says) and, behind the switch, refuses its task's operations only as
+      long as no person asked to stop it
+      (`session.control` `stop`). After a person's stop the end creates no next session, so a prompt creates the next
+      main session at once and operations are accepted, as for every ending session.
+    - The hub judges a slow work start entry by entry (section 1): each entry of the device's queue by
+      `SLOW_QUEUE_SECONDS` (60 s, the bound of the runner's alarm; `agent_hub.capacity.room.waited_long` - since
+      ADR-819 the scheduler orders by the load score alone and judges no queue), aged at the time the device sampled
+      the queue; an entry it cannot read proves no wait and never fails a round, a prompt or the device's push.

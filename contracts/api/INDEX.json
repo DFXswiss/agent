@@ -1235,6 +1235,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/me/telegram",
+      "name": "me-telegram-get",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-telegram-get.request.json",
+      "response": "api/me-telegram-get.response.json",
+      "read_resource": "me.telegram",
+      "streaming": false,
+      "owner": "ADR-706"
+    },
+    {
+      "method": "GET",
       "path": "/v1/whiteboards",
       "name": "whiteboards-list",
       "section": "4.9",
@@ -1375,6 +1392,24 @@
       "read_resource": "monitoring.series",
       "streaming": false,
       "owner": "CTR-01"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/monitoring/job",
+      "name": "monitoring-job",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "org:member",
+        "wg:read"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/monitoring-job.request.json",
+      "response": "api/monitoring-job.response.json",
+      "read_resource": "monitoring.job",
+      "streaming": false,
+      "owner": "JOB-TIMELINE"
     },
     {
       "method": "GET",
@@ -1741,6 +1776,25 @@
       "owner": "CTR-03"
     },
     {
+      "method": "PUT",
+      "path": "/v1/device/telegram/{owner}",
+      "name": "device-telegram-put",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {
+        "owner": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-telegram-put.request.json",
+      "response": "api/device-telegram-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-706"
+    },
+    {
       "method": "GET",
       "path": "/v1/device/requests/{id}",
       "name": "device-request-get",
@@ -1930,6 +1984,40 @@
       "read_resource": null,
       "streaming": false,
       "owner": "HOT-53"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/loki/query",
+      "name": "device-loki-query",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-loki-query.request.json",
+      "response": "api/device-loki-query.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "LOKI-01"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/loki/claim",
+      "name": "device-loki-claim",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-loki-claim.request.json",
+      "response": "api/device-loki-claim.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "LOKI-02"
     },
     {
       "method": "GET",
@@ -2838,6 +2926,44 @@
       "owner": "KOR-41"
     },
     {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/logs",
+      "name": "workgroup-logs",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/workgroup-logs.request.json",
+      "response": "api/workgroup-logs.response.json",
+      "read_resource": "workgroup.logs",
+      "streaming": false,
+      "owner": "LOKI-01"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/workgroups/{wg}/logs",
+      "name": "workgroup-logs-put",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-logs-put.request.json",
+      "response": "api/workgroup-logs-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "LOKI-01"
+    },
+    {
       "method": "POST",
       "path": "/v1/workgroups/{wg}/vms/{vm}/switch",
       "name": "workgroup-vm-switch",
@@ -3511,6 +3637,93 @@
       "owner": "DEVICE-PAUSE"
     },
     {
+      "method": "POST",
+      "path": "/v1/github/webhooks",
+      "name": "github-webhooks",
+      "section": "4.17",
+      "auth": "anon",
+      "rights": [
+        "anon"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/github-webhooks.request.json",
+      "response": "api/github-webhooks.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-798"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/github-events",
+      "name": "device-github-events",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-github-events.request.json",
+      "response": "api/device-github-events.response.json",
+      "read_resource": "device.github_events",
+      "streaming": false,
+      "owner": "ADR-798"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/github-hooks",
+      "name": "platform-github-hooks-create",
+      "section": "4.17",
+      "auth": "browser",
+      "rights": [
+        "platform:operator"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/platform-github-hooks-create.request.json",
+      "response": "api/platform-github-hooks-create.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-798"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/github-hooks",
+      "name": "platform-github-hooks",
+      "section": "4.17",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-github-hooks.request.json",
+      "response": "api/platform-github-hooks.response.json",
+      "read_resource": "platform.github_hooks",
+      "streaming": false,
+      "owner": "ADR-798"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/github-hooks/{id}/retire",
+      "name": "platform-github-hooks-retire",
+      "section": "4.17",
+      "auth": "browser",
+      "rights": [
+        "platform:operator"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/platform-github-hooks-retire.request.json",
+      "response": "api/platform-github-hooks-retire.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-798"
+    },
+    {
       "method": "GET",
       "path": "/v1/me/subscriptions",
       "name": "subscriptions-list",
@@ -4118,6 +4331,40 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-470"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/central",
+      "name": "platform-central-get",
+      "section": "4.16a",
+      "auth": "root",
+      "rights": [
+        "root"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-central-get.request.json",
+      "response": "api/platform-central-get.response.json",
+      "read_resource": "platform.central",
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/central",
+      "name": "platform-central-post",
+      "section": "4.16a",
+      "auth": "root",
+      "rights": [
+        "root"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/platform-central-post.request.json",
+      "response": "api/platform-central-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
     },
     {
       "method": "GET",

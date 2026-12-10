@@ -99,6 +99,15 @@ async function page(options: { features?: string[]; seed?: (hub: SubHub, t: Cred
 
 const noToken = () => expect(document.body.innerHTML).not.toContain(TOKEN);
 
+/** Opens the quiet menu of a card's actions ("More actions"). */
+const openMenu = (card: HTMLElement) => fireEvent.click(within(card).getByTestId('subcard.actions.more'));
+
+/** Chooses an action of a card's menu. */
+function choose(card: HTMLElement, action: string) {
+  openMenu(card);
+  fireEvent.click(within(card).getByTestId(`subcard.${action}`));
+}
+
 describe('SubscriptionManager', () => {
   it('adds a subscription and logs it in with the link and the code', async () => {
     const { hub, d } = await page();
@@ -122,6 +131,41 @@ describe('SubscriptionManager', () => {
     noToken();
   });
 
+  it('names a missing login program when the only device has none (2026-12-07)', async () => {
+    const { d } = await page({ features: ['login.cli_missing'] });
+    fireEvent.click(await screen.findByTestId('submanage.add'));
+    fireEvent.change(screen.getByTestId('subadd.name'), { target: { value: 'X' } });
+    fireEvent.click(screen.getByTestId('subadd.start'));
+    const none = await screen.findByTestId('sublogin.no-device');
+    expect(none).toHaveAttribute('data-code', 'login_cli_missing');
+    expect(none).toHaveTextContent('the login program is missing on the device');
+    expect(d.sent).toHaveLength(0);
+  });
+
+  it('names no cause while the device that can run the login is offline', async () => {
+    const { t, d } = await page();
+    t.client.on('GET /v1/me/devices', () => ({
+      devices: [
+        {
+          device_id: t.device.id,
+          kind: 'platform',
+          org_id: t.org,
+          wg_ids: [t.wg],
+          online: false,
+          last_seen_at: null,
+          features: ['subscriptions'],
+        },
+      ],
+    }));
+    fireEvent.click(await screen.findByTestId('submanage.add'));
+    fireEvent.change(screen.getByTestId('subadd.name'), { target: { value: 'X' } });
+    fireEvent.click(screen.getByTestId('subadd.start'));
+    const none = await screen.findByTestId('sublogin.no-device');
+    expect(none).toHaveAttribute('data-code', '');
+    expect(none).toHaveTextContent('No platform device can log a subscription in right now.');
+    expect(d.sent).toHaveLength(0);
+  });
+
   it('closes the form, reports a missing device and a refused start', async () => {
     const { d } = await page({ features: [] });
     fireEvent.click(await screen.findByTestId('submanage.add'));
@@ -129,7 +173,7 @@ describe('SubscriptionManager', () => {
     fireEvent.click(screen.getByTestId('submanage.add'));
     fireEvent.change(screen.getByTestId('subadd.name'), { target: { value: 'X' } });
     fireEvent.click(screen.getByTestId('subadd.start'));
-    expect(await screen.findByTestId('sublogin.no-device')).toBeVisible();
+    expect(await screen.findByTestId('sublogin.no-device')).toHaveAttribute('data-code', 'device_outdated');
     fireEvent.click(screen.getByTestId('sublogin.close'));
     expect(screen.getByTestId('submanage.add')).toBeVisible();
     expect(d.sent).toHaveLength(0);
@@ -173,8 +217,29 @@ describe('SubscriptionCard', () => {
     });
     const card = await screen.findByTestId(`subcard.${A}`);
     expect(within(card).getByTestId('subcard.status')).toHaveAttribute('data-status', 'not_logged_in');
+    expect(within(card).getByTestId('subcard.state')).toHaveTextContent(/^Not logged in$/);
+    expect(within(card).getByTestId('subcard.state')).toHaveAttribute('data-tone', 'warn');
+    // the one primary action is the login it needs; the menu holds the harmless actions and, apart, "Remove" – no
+    // "Log out" of a subscription that is not logged in
+    const login = within(card).getByTestId('subcard.login');
+    expect(login).toHaveTextContent('Log in now');
+    expect(login.className).toContain('bg-blue-700');
+    expect(within(card).queryByTestId('subcard.remove')).toBeNull();
+    openMenu(card);
+    const menu = within(card).getByRole('menu', { name: 'Actions for Out' });
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.dataset.action),
+    ).toEqual(['edit', 'use', 'mailbox', 'remove']);
     expect(within(card).queryByTestId('subcard.logout')).toBeNull();
-    fireEvent.click(within(card).getByTestId('subcard.login'));
+    expect(within(card).getByTestId('subcard.actions.destructive')).toContainElement(
+      within(card).getByTestId('subcard.remove'),
+    );
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    // neither a note, a mailbox nor a long explanation: no detail to open
+    expect(within(card).queryByTestId('subcard.details')).toBeNull();
+    fireEvent.click(login);
     await screen.findByTestId('claude.waiting');
     fireEvent.click(screen.getByTestId('sublogin.close'));
     fireEvent.click(within(card).getByTestId('subcard.login'));
@@ -182,28 +247,59 @@ describe('SubscriptionCard', () => {
     await hub.add(A, body({ name: 'Out' }));
     await d.respond(1, { step: 'done' }, true);
     expect(await screen.findByText('Logged in')).toBeVisible();
+    // the finished login closes its form and the list is read again: the row says so and has its actions back
+    await waitFor(() => expect(screen.queryByTestId('sublogin.flow')).toBeNull());
+    const after = await screen.findByTestId(`subcard.${A}`);
+    await waitFor(() => expect(within(after).getByTestId('subcard.state')).toHaveTextContent(/^Logged in$/));
+    expect(within(after).getByTestId('subcard.actions')).toBeInTheDocument();
   });
 
   it('changes name and note, the use and logs out', async () => {
     const { t, hub } = await withCard();
     t.store.update('orgs', (orgs) => ({ ...orgs, platform: { state: { hasRole: () => true } } as never }));
     const card = await screen.findByTestId(`subcard.${A}`);
+    // logged in: no primary action; "Log in again" is one of the harmless ones, "Log out" and "Remove" stand apart
+    expect(within(card).getByTestId('subcard.state')).toHaveAttribute('data-tone', 'good');
+    expect(within(card).queryByTestId('subcard.login')).toBeNull();
+    expect(within(card).getByTestId('subcard.use-kind')).toHaveTextContent('only measured');
+    openMenu(card);
+    expect(
+      within(card)
+        .getAllByRole('menuitem')
+        .map((item) => [item.dataset.action, item.dataset.destructive]),
+    ).toEqual([
+      ['login', 'false'],
+      ['edit', 'false'],
+      ['use', 'false'],
+      ['mailbox', 'false'],
+      ['logout', 'true'],
+      ['remove', 'true'],
+    ]);
+    expect(within(card).getByTestId('subcard.login')).toHaveTextContent('Log in again');
     fireEvent.click(within(card).getByTestId('subcard.edit'));
+    // while a form is open the actions are away
+    expect(within(card).queryByTestId('subcard.actions')).toBeNull();
     fireEvent.click(within(card).getByTestId('subcard.cancel'));
-    fireEvent.click(within(card).getByTestId('subcard.edit'));
+    choose(card, 'edit');
     fireEvent.change(within(card).getByTestId('subcard.name'), { target: { value: 'New' } });
     fireEvent.change(within(card).getByTestId('subcard.note'), { target: { value: 'for reviews' } });
     fireEvent.click(within(card).getByTestId('subcard.save'));
     expect(await screen.findByText('New')).toBeVisible();
     expect(await hub.opened(A)).toMatchObject({ name: 'New', note: 'for reviews' });
     const again = await screen.findByTestId(`subcard.${A}`);
-    fireEvent.click(within(again).getByTestId('subcard.edit'));
+    // the note is a detail, closed until asked for
+    expect(within(again).queryByTestId('subcard.note.text')).toBeNull();
+    fireEvent.click(await within(again).findByTestId('subcard.details.toggle'));
+    expect(within(again).getByTestId('subcard.note.text')).toHaveTextContent('for reviews');
+    expect(within(again).queryByTestId('subcard.status.long')).toBeNull();
+    choose(again, 'edit');
     const writes = hub.puts.length;
     fireEvent.click(within(again).getByTestId('subcard.save')); // nothing changed: nothing written
     await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
     expect(hub.puts).toHaveLength(writes);
     const fresh = await screen.findByTestId(`subcard.${A}`);
-    fireEvent.click(await within(fresh).findByTestId('subcard.use'));
+    await within(fresh).findByTestId('subcard.actions.more');
+    choose(fresh, 'use');
     const again2 = fresh;
     fireEvent.click(within(again2).getByTestId('subuse.shared'));
     fireEvent.click(within(again2).getByTestId(`subuse.org.${t.org}`));
@@ -223,9 +319,12 @@ describe('SubscriptionCard', () => {
     expect('use' in (await hub.opened(A))).toBe(false);
     const measured = await screen.findByTestId(`subcard.${A}`);
     fireEvent.click(within(measured).getByTestId('subcard.use.close'));
-    fireEvent.click(within(measured).getByTestId('subcard.logout'));
+    choose(measured, 'logout');
     expect(await screen.findByTestId('subcard.revoke')).toHaveTextContent('claude.ai/settings');
     expect('token' in (await hub.opened(A))).toBe(false);
+    // logged out: the login is its primary action again
+    const card2 = await screen.findByTestId(`subcard.${A}`);
+    expect(await within(card2).findByText('Log in now')).toBe(within(card2).getByTestId('subcard.login'));
     noToken();
   });
 
@@ -233,12 +332,15 @@ describe('SubscriptionCard', () => {
     const { t, hub } = await withCard({}, body({ name: 'Team', use: { pool: false, orgs: [ORG] } }));
     t.store.update('orgs', (orgs) => ({ ...orgs, platform: null }));
     const card = await screen.findByTestId(`subcard.${A}`);
-    fireEvent.click(within(card).getByTestId('subcard.use'));
+    expect(within(card).getByTestId('subcard.use-kind')).toHaveTextContent('shared with sessions');
+    choose(card, 'use');
     expect(within(card).queryByTestId('subuse.pool')).toBeNull(); // no verified platform log: no operator pool
     fireEvent.click(within(card).getByTestId('subcard.use.close'));
-    fireEvent.click(within(card).getByTestId('subcard.remove'));
+    // "Remove" asks for confirmation as before
+    choose(card, 'remove');
+    expect(within(card).getByRole('alertdialog')).toHaveTextContent('Remove this subscription and its readings?');
     fireEvent.click(within(card).getByTestId('subcard.remove.no'));
-    fireEvent.click(within(card).getByTestId('subcard.remove'));
+    choose(card, 'remove');
     hub.failDelete = new HubError('forbidden', 403);
     fireEvent.click(within(card).getByTestId('subcard.remove.yes'));
     expect(await screen.findByTestId('subcard.failed')).toHaveAttribute('data-code', 'forbidden');
@@ -258,13 +360,25 @@ describe('SubscriptionCard', () => {
     const primary = await screen.findByTestId(`subcard.${A}`);
     expect(primary).toHaveTextContent('Own sessions');
     expect(within(primary).queryByTestId('subcard.login')).toBeNull();
+    expect(within(primary).queryByTestId('subcard.actions')).toBeNull();
+    expect(within(primary).getByTestId('subcard.use-kind')).toHaveTextContent('own sessions');
     const broken = screen.getByTestId(`subcard.${other}`);
     expect(broken).toHaveTextContent('Subscription');
     expect(within(broken).getByTestId('subcard.status')).toHaveAttribute('data-status', 'unverifiable');
-    const why = within(broken).getByTestId('subcard.unverifiable'); // its code and the catalog's text of it
+    // the state in a word; its long explanation, its code and the catalog's text of it are a detail on request
+    expect(within(broken).getByTestId('subcard.state')).toHaveTextContent(/^Not verifiable$/);
+    expect(within(broken).getByTestId('subcard.state')).toHaveAttribute('data-tone', 'bad');
+    expect(within(broken).queryByTestId('subcard.use-kind')).toBeNull();
+    expect(within(broken).queryByTestId('subcard.unverifiable')).toBeNull();
+    fireEvent.click(within(broken).getByTestId('subcard.details.toggle'));
+    expect(within(broken).getByTestId('subcard.status.long')).toHaveTextContent('not counted as usable');
+    const why = within(broken).getByTestId('subcard.unverifiable');
     expect(why.getAttribute('data-code')).toBeTruthy();
     expect(why).toHaveTextContent(`(${String(why.getAttribute('data-code'))}):`);
-    fireEvent.click(within(broken).getByTestId('subcard.remove')); // a record that does not open can still go
+    // a record that does not open can still go: "Remove" is its only action
+    openMenu(broken);
+    expect(within(broken).getAllByRole('menuitem')).toHaveLength(1);
+    fireEvent.click(within(broken).getByTestId('subcard.remove'));
     fireEvent.click(within(broken).getByTestId('subcard.remove.yes'));
     await waitFor(() => expect(screen.queryByTestId(`subcard.${other}`)).toBeNull());
   });
@@ -280,8 +394,13 @@ describe('SubscriptionCard', () => {
     });
     const card = await screen.findByTestId(`subcard.${ghost}`);
     expect(within(card).getByTestId('subcard.status')).toHaveAttribute('data-status', 'unchecked');
-    expect(card).toHaveTextContent('Not checked yet');
+    expect(within(card).getByTestId('subcard.state')).toHaveTextContent(/^Not checked yet$/);
+    expect(within(card).getByTestId('subcard.state')).toHaveAttribute('data-tone', 'neutral');
+    fireEvent.click(within(card).getByTestId('subcard.details.toggle'));
+    expect(within(card).getByTestId('subcard.status.long')).toHaveTextContent('look again later');
     expect(within(card).queryByTestId('subcard.unverifiable')).toBeNull();
+    // neither a primary action nor a menu
+    expect(within(card).queryByTestId('subcard.actions')).toBeNull();
     for (const action of ['login', 'edit', 'use', 'logout', 'remove']) {
       expect(within(card).queryByTestId(`subcard.${action}`)).toBeNull();
     }
@@ -319,13 +438,12 @@ describe('the page My subscriptions', () => {
     const d = device(t);
     setPhase(t.store, 'unlocked');
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
-    // its category's line opens the list of its subscriptions
-    fireEvent.click(await screen.findByTestId('subscriptions.section.toggle'));
-    fireEvent.click(await screen.findByTestId('subscriptions.account.login'));
+    // the row of a subscription that is not logged in offers its login
+    fireEvent.click(await screen.findByTestId('subscriptions.row.login'));
     await waitFor(() => expect(d.sent).toHaveLength(1));
     await hub.add(A, body({ name: 'Out' }));
     await d.respond(0, { step: 'done' }, true);
-    await waitFor(() => expect(screen.queryByTestId('subscriptions.account.login')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('subscriptions.row.login')).toBeNull());
     // the form to add one is on "Manage subscriptions" only (ADR-642)
     expect(screen.getByTestId('subscriptions.add')).toHaveAttribute('href', '/subscriptions/manage');
     expect(screen.queryByTestId('subadd.name')).toBeNull();
@@ -403,7 +521,7 @@ describe('the login dialog', () => {
       seed: (hub) => hub.add(A, body({ name: 'Team', use: { pool: true, orgs: [ORG] } })),
     });
     const card = await screen.findByTestId(`subcard.${A}`);
-    fireEvent.click(within(card).getByTestId('subcard.use'));
+    choose(card, 'use');
     expect(within(card).getByTestId(`subuse.org.${ORG}`)).toBeChecked();
     expect(within(card).getByTestId('subuse.pool')).toBeChecked();
   });

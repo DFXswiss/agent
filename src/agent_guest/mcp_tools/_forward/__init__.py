@@ -5,8 +5,9 @@ A sub-package, so the tool registry (``registry.modules`` lists plain modules on
 * ``read_tool(name, description)`` - a read tool: ``mcp.forward_query`` (journal ``platform.query``) with the handler
   limit ``READ_WAIT_SECONDS`` (05 §5.1: 10 s); no answer is the tool error ``timeout``
 * ``waiting_read(call)`` - a read whose arguments carry ``wait_seconds`` (``get_operation``, ``get_subagent_result``):
-  the runner holds its answer up to ``wait_seconds``; the guest waits that long plus ``READ_WAIT_SECONDS``, at most
-  ``MAX_WAIT_SECONDS`` (below the ``/mcp`` route limit of 35 s)
+  the runner holds its answer up to ``wait_seconds`` (``DEFAULT_WAIT_SECONDS``, 30, when the call gives none: the
+  guest forwards that value); the guest waits that long plus ``READ_WAIT_SECONDS``, at most ``MAX_WAIT_SECONDS``
+  (below the ``/mcp`` route limit of 35 s)
 * ``NoAnswer`` - the ``timeout`` tool error of a read the runner did not answer in time
 * ``checked_read(call, wait, **identity)`` - a read whose result must name the object asked for (``get_task``)
 * ``forward(call, kind, body) -> pending_id`` - create the pending call (journal record) without waiting
@@ -37,6 +38,7 @@ from its arguments (a ``session_id`` argument of ``get_subagent_result`` names t
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from typing import Any
 
 from agent_guest.apisock import ApiSockError
@@ -44,6 +46,8 @@ from agent_guest.mcp import Tool, ToolCall, ToolError, ToolRefused, forward_quer
 
 READ_WAIT_SECONDS = 10.0
 MAX_WAIT_SECONDS = 33.0
+DEFAULT_WAIT_SECONDS = 30
+"""The `wait_seconds` of a waiting read that gives none: a read waits, it is not repeated in short intervals."""
 WORKVM_WAIT_SECONDS = 30
 WORKVM_MARGIN_SECONDS = 5.0
 MAX_DEPTH = 64
@@ -127,7 +131,9 @@ def checked_read(call: ToolCall, wait: float, **identity: str) -> Any:
 
 
 def waiting_read(call: ToolCall, **identity: str) -> Any:
-    wait = min(READ_WAIT_SECONDS + call.arguments.get("wait_seconds", 0), MAX_WAIT_SECONDS)
+    if "wait_seconds" not in call.arguments:
+        call = replace(call, arguments={**call.arguments, "wait_seconds": DEFAULT_WAIT_SECONDS})
+    wait = min(READ_WAIT_SECONDS + call.arguments["wait_seconds"], MAX_WAIT_SECONDS)
     return checked_read(call, wait, **identity)
 
 

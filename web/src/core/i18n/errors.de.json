@@ -329,6 +329,11 @@
     "body": "Ein Plattform-Limit wurde erreicht.",
     "action": "Warte, bis laufende Arbeiten beendet sind, und versuche es dann noch einmal."
   },
+  "load_unknown": {
+    "title": "Kein Gerät meldet seine Auslastung",
+    "body": "Die Geräte sind online, aber keines hat eine aktuelle Messung seiner Auslastung gesendet – die Aufgabe startet, sobald eines das tut.",
+    "action": "Keine Aktion nötig. Ein Gerät, das seine Auslastung nie meldet, braucht eine neuere Runner-Version."
+  },
   "local_session_removed": {
     "title": "Lokale Session entfernt",
     "body": "Lokale Sessions auf dem eigenen Rechner (das Icon „DFX Agent“) wurden entfernt; diese lief noch und wurde beendet. Ihr Textprotokoll bleibt hier.",
@@ -441,8 +446,8 @@
   },
   "model_not_allowed": {
     "title": "Modell nicht erlaubt",
-    "body": "Das gewählte Modell ist für diese Zugangsart nicht erlaubt.",
-    "action": "Wähle unter „KI-Abos › Modellzugang“ ein anderes Modell."
+    "body": "Das Modell ist für diese Zugangsart nicht erlaubt. Eine Session läuft nur bei der Anbieterfamilie, mit der sie gestartet wurde.",
+    "action": "Wähle unter „KI-Abos › Modellzugang“ ein anderes Modell, oder schreibe einen neuen Prompt: die Aufgabe geht in einer neuen Session weiter."
   },
   "model_quota_exhausted": {
     "title": "Modellkontingent erschöpft",
@@ -546,7 +551,7 @@
   },
   "placement_forbidden": {
     "title": "Gerät nicht verfügbar",
-    "body": "Dieses Gerät ist der Workgroup nicht zugewiesen, deshalb können Aufgaben der Workgroup nicht darauf laufen.",
+    "body": "Dieses Gerät ist der Workgroup nicht zugewiesen oder führt keine Aufgaben aus (ein zentraler Ausführungsdienst der Plattform), deshalb können Aufgaben der Workgroup nicht darauf laufen.",
     "action": "Wähle ein anderes Gerät oder „Automatisch“."
   },
   "placement_full": {
@@ -693,6 +698,11 @@
     "title": "Zu gross",
     "body": "Der Inhalt ist grösser als erlaubt.",
     "action": "Kürze den Inhalt und versuche es noch einmal."
+  },
+  "skills_unavailable": {
+    "title": "Skills der Organisation nicht verfügbar",
+    "body": "Die Skill-Quelle, die ein Admin für diese Organisation genannt hat, ließ sich nicht lesen, festlegen oder prüfen, oder die VM der Workgroup hat einen zu alten Guest; die Session ist nicht ohne die Skills gestartet.",
+    "action": "Bitte einen Admin, die Quelle unter Organisation → Skills der Organisation zu prüfen, und starte den Task dann noch einmal; nennt der Chat guest_outdated, muss die VM der Workgroup zuerst dem neuesten Golden folgen."
   },
   "stalled": {
     "title": "Session hing fest",

@@ -47,6 +47,8 @@ const EXPECTED: readonly (readonly [string, string, string])[] = [
   ['support.people', 'notifications.text.support.people.joined', `/o/${O}/workgroups`],
   ['subscription.attention', 'notifications.text.subscription.check', `/subscriptions?login=${S}`],
   ['rotation.required', 'notifications.text.rotation.required', `/o/${O}/members`],
+  // the settings section of the hub's target organization (ADR-433 section 6)
+  ['skills.failed', 'notifications.text.skills.failed', `/o/${O}/skills`],
 ];
 
 describe('the shared fixture of every kind', () => {

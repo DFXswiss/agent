@@ -152,6 +152,10 @@ def _unknown() -> int | None:
     return None
 
 
+def _no_load(_physical_mib: int, _used_mib: int | None) -> dict[str, int]:
+    return {}
+
+
 async def _no_reclaim(_need_mib: int) -> int:
     return 0
 
@@ -261,6 +265,12 @@ class VmEnv:
     measured_used_mib: Callable[[], int | None] = _unknown
     """The memory the host really uses now (`capacity.measured_used_mib`, `vm_stat`); None: unknown, the promise counts
     (ADR-364)."""
+    measured_now_mib: Callable[[], int | None] = _unknown
+    """The same reading only when the newest probe succeeded (`capacity.fresh_used_mib`), None otherwise: the RAM use
+    of the load measurement, which never takes a stand-in (ADR-819 section 2)."""
+    host_load: Callable[[int, int | None], dict[str, int]] = _no_load
+    """The load measurement of the heartbeat (`hostload.HostLoad.measure`: `cpu_use_pct` and `memory_use_pct` of the
+    whole device, both or neither) from the installed RAM and `measured_now_mib`; default: no measurement."""
     # The build records of the goldens (`$AGENT_RUNNER_HOME/golden`), removed with an unused golden (HOT-38).
     golden_records: Path | None = None
 
@@ -415,7 +425,7 @@ class VmEnv:
         self.log("vm.deleted", {"vm_id": row.id, "lima_name": row.lima_name})
         return deleted
 
-    async def capacity(self, in_flight: int = 0, *, cpu_short: bool = False) -> Capacity:
+    async def capacity(self, in_flight: int = 0) -> Capacity:
         """The device's capacity now: the VM rows, the other areas and the memory the host really uses (ADR-364)."""
         return compute(
             physical_mib=self.physical_mib(),
@@ -425,7 +435,6 @@ class VmEnv:
             in_flight=in_flight,
             other=await self.other_usage(),
             measured_used_mib=await self.blocking(self.measured_used_mib),
-            cpu_short=cpu_short,
         )
 
     def new_ids(self) -> tuple[str, str]:

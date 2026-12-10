@@ -97,6 +97,7 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "limit_reached",
                 "vm_set_aside",
                 "quota_wait",
+                "skills_unavailable",
             ),
         ),
         WORKING: (DESCENDING, ("queued", "starting", "working", "operation", "subagents", "github_wait")),
@@ -122,6 +123,8 @@ FAILED_REASONS: Mapping[str, Outcome] = MappingProxyType(
         "capacity_exhausted": (BLOCKED, "no_capacity"),
         # the workgroup's VM could not be started again and no replacement could be made (HOT-34): said as it is
         "vm_set_aside": (BLOCKED, "vm_set_aside"),
+        # the organization's skill source could not be used (ADR-433 section 5): an admin must look at the source
+        "skills_unavailable": (BLOCKED, "skills_unavailable"),
     }
 )
 FAILED_DEFAULT: Outcome = (BLOCKED, "session_failed")
@@ -168,6 +171,8 @@ SCHEDULING_REASONS: Mapping[str, Outcome] = MappingProxyType(
         "wg_vm_limit": (WORKING, "queued"),
         "placement_full": (WORKING, "queued"),
         "keys_pending": (WORKING, "queued"),
+        # no device reports a fresh load measurement (ADR-819 section 6): placed with the next heartbeat that does
+        "load_unknown": (WORKING, "queued"),
     }
 )
 WG_DEVICE_REASONS = frozenset({"device_offline"})

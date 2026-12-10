@@ -1,7 +1,7 @@
 // Files and images of a prompt (ADR-109, 06-web.md sections 4.3 and 5.2) against the real hub: two files chosen in the
 // composer are listed and uploaded (sealed, chunk by chunk, committed) before the prompt names them; the chat shows the
 // picture from the opened bytes (a click shows it in full size and small again) and saves the other file under its
-// name. The browser half of the merged coverage of the composer and chat parts (decision WEB-03 section 18c).
+// name. The browser half of the merged line coverage of the composer and chat parts (decision WEB-03 section 18).
 import { expect } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { freshUser, sendPrompt } from '../helpers/tasks.ts';

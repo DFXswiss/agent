@@ -3,13 +3,14 @@
 // with a retry, the empty state given by the screen, and the state filter. Used by the task list of a workgroup and the
 // task overview of the organization (the situation view shares the row's columns, `TaskEntry`, KOR-39).
 //
-// Volume (ADR-086 section 1): the rows are a `WindowedList` – at most `MAX_ROWS` rendered, newest first, "Load more"
-// loads the next page on request only (no automatic infinite scroll). Titles and owners come from one selector for the
-// list (`useRowInfo`); the rows are memoized on their content. The title search and "only mine" load at most
-// `SCAN_PAGES` further pages per request and then say how many tasks were searched (`scan.ts`).
-import { type ReactNode, useEffect, useId, useMemo, useRef } from 'react';
+// Volume (ADR-086 section 1): list rows and board cards use the same `WindowedList` window; "Load more" loads the next
+// page on request only (no automatic infinite scroll). Titles, owners and attention records come from one selector
+// each for the list (`useRowInfo` plus the attention map); rows are memoized on their content. The title search and
+// "only mine" load at most `SCAN_PAGES` further pages per request and then say how many tasks were searched (`scan.ts`).
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import type { ListId } from '../../../core/lists/ids';
+import type { AttentionRow } from '../../../core/store/slices/attention';
 import { TASK_STATES } from '../../../core/tasks/countdown';
 import { selectCountsSignature } from '../../../core/tasks/counts';
 import { byOverview, FIGURE_ORDERS, parseFilter } from '../../../core/tasks/filters';
@@ -23,8 +24,10 @@ import { taskAssignee, taskTopic } from '../../../core/tasks/tickets';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { useWide } from '../../charts/useWide';
 import { WindowedList } from '../../lists/WindowedList';
 import { knownPersonName, personName } from '../../names/names';
+import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { topicLabel, useTopicsOf } from './tickets';
 import { useAppEnv } from '../../shell/context';
 import { useNow } from '../../countdown/useNow';
@@ -32,12 +35,19 @@ import { useDirectories, useRowInfo, useTitles } from './hooks';
 import { type SearchScan, useSearchScan } from './scan';
 import { type GroupProps, GroupHeader } from './Grouping';
 import { RowWindowNav, useRowWindow } from './RowWindow';
-import { sameTaskItem, TaskItem, type TaskItemData, taskKey, taskRowAttributes } from './TaskItem';
+import { sameTaskItem, TaskBoardCard, TaskItem, type TaskItemData, taskKey, taskRowAttributes } from './TaskItem';
 import '../../../core/i18n/lazy/tasks';
 
 /** The most rows rendered at once. */
 export const MAX_ROWS = 200;
 const NO_COLUMNS: readonly ColumnFilter[] = [];
+
+export type TaskLayout = 'compact' | 'list' | 'board';
+export type BoardColumn = 'waiting' | 'working' | 'no_agent' | 'closed';
+
+/** The board is a presentation of the hub's overview value, never a client-derived state. */
+export const boardColumn = (attention: AttentionRow | undefined): BoardColumn | null =>
+  attention === undefined ? null : (attention.overview ?? 'closed');
 
 export interface TaskTableProps {
   readonly org: string;
@@ -66,6 +76,8 @@ export interface TaskTableProps {
   readonly group?: GroupProps | null;
   /** What an empty list says. */
   readonly empty: ReactNode;
+  /** Compact workgroup list, organization list, or organization board. */
+  readonly layout?: TaskLayout;
 }
 
 /**
@@ -146,6 +158,7 @@ export function TaskTable({
   showWorkgroup = false,
   group = null,
   empty,
+  layout = 'compact',
 }: TaskTableProps) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -170,6 +183,7 @@ export function TaskTable({
     return view.rows.filter((row) => doubled.has(row.task_id));
   }, [view.rows, notUnique, found]);
   const info = useRowInfo(rows);
+  const attention = useStore((store) => store.attention.rows, app.store);
   const now = useNow(true, 30_000);
   // the search and "only mine" need the titles and owners of every merged row, not only of the shown ones; a filter of
   // sealed columns and a grouping by labels or a field their `task.fields` (a grouping by topic, status, urgency or
@@ -220,12 +234,28 @@ export function TaskTable({
           owner: knownPersonName(t, directory, owner) ?? null,
           workgroup: showWorkgroup ? (several ? `${orgName} · ${wgName}` : wgName) : null,
           now,
+          attention: attention[row.task_id],
           assignee: assignee === null ? null : personName(t, directory, assignee),
           topic: topic === null ? null : topicLabel(t, topicsBy.get(row.org_id)!, topic),
           figures,
+          overview: layout !== 'compact',
         };
       }),
-    [rows, info, directories, showWorkgroup, several, unnamed, unnamedOrg, now, t, topicsBy, figures],
+    [
+      rows,
+      info,
+      attention,
+      directories,
+      showWorkgroup,
+      several,
+      unnamed,
+      unnamedOrg,
+      now,
+      t,
+      topicsBy,
+      figures,
+      layout,
+    ],
   );
   // "Load more" of the plain list; while filtering, "Search further" loads the next pages instead
   const paging = !filtering;
@@ -256,7 +286,7 @@ export function TaskTable({
       {view.status === 'ready' && view.code === null && rows.length === 0 && !scan.loading && (
         <div data-testid="tasks.empty">{empty}</div>
       )}
-      {group === null ? (
+      {layout === 'board' ? (
         <WindowedList
           listId={listId}
           items={items}
@@ -266,14 +296,14 @@ export function TaskTable({
           newest="start"
           page={PAGE_SIZE}
           maxRows={MAX_ROWS}
-          testId="tasks.list"
+          testId="tasks.board.window"
           testIds={{ loadMore: 'tasks.more' }}
-          rowAttributes={taskRowAttributes}
           hasMore={paging && view.binding !== null}
           loading={view.busy}
           onLoadMore={() => void loadOverviewMore(app.tasks, query)}
+          renderWindow={(shown, context) => <TaskBoard items={shown} {...context} />}
         />
-      ) : (
+      ) : group !== null ? (
         <GroupedRows
           group={group}
           items={items}
@@ -292,9 +322,125 @@ export function TaskTable({
             )
           }
         />
+      ) : (
+        <div
+          className={
+            layout === 'list' ? 'md:overflow-hidden md:rounded-lg md:border md:border-gray-200 md:bg-white' : ''
+          }
+        >
+          {layout === 'list' && (
+            <div className="hidden grid-cols-[minmax(0,3fr)_minmax(7rem,1fr)_minmax(10rem,1.35fr)_minmax(7rem,1fr)_minmax(10rem,1.2fr)] gap-4 border-b border-gray-200 bg-gray-50 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-600 md:grid">
+              <span>{t('tasks.column.title')}</span>
+              <span>{t('tasks.column.workgroup')}</span>
+              <span>{t('tasks.column.status')}</span>
+              <span>{t('tasks.column.owner')}</span>
+              <span>{t('tasks.column.activity')}</span>
+            </div>
+          )}
+          <WindowedList
+            listId={listId}
+            items={items}
+            getKey={taskKey}
+            Row={TaskItem}
+            same={sameTaskItem}
+            newest="start"
+            page={PAGE_SIZE}
+            maxRows={MAX_ROWS}
+            testId="tasks.list"
+            {...(layout === 'list'
+              ? {
+                  className: 'flex flex-col gap-2 md:block',
+                  rowHeight: 'task' as const,
+                }
+              : {})}
+            testIds={{ loadMore: 'tasks.more' }}
+            rowAttributes={taskRowAttributes}
+            hasMore={paging && view.binding !== null}
+            loading={view.busy}
+            onLoadMore={() => void loadOverviewMore(app.tasks, query)}
+          />
+        </div>
       )}
       {filtering && view.status === 'ready' && view.code === null && <ScanStatus scan={scan} />}
     </div>
+  );
+}
+
+const BOARD_COLUMNS: readonly BoardColumn[] = ['waiting', 'working', 'no_agent', 'closed'];
+
+/** Four presentation columns over the rows in the current shared list window. */
+export function TaskBoard({
+  items,
+  from,
+  setsize,
+}: {
+  readonly items: readonly TaskItemData[];
+  readonly from: number;
+  readonly setsize: number;
+}) {
+  const { t } = useI18n();
+  const wide = useWide();
+  const [chosen, setChosen] = useState<BoardColumn | null>(null);
+  const columns = useMemo(() => {
+    const result = new Map<BoardColumn, TaskItemData[]>(BOARD_COLUMNS.map((column) => [column, []]));
+    for (const item of items) {
+      const column = boardColumn(item.attention);
+      if (column !== null) result.get(column)!.push(item);
+    }
+    return result;
+  }, [items]);
+  const selected = chosen ?? BOARD_COLUMNS.find((column) => columns.get(column)!.length > 0) ?? 'waiting';
+  const positions = useMemo(
+    () => new Map(items.map((item, index) => [item.row.task_id, from + index + 1])),
+    [from, items],
+  );
+  const shown = wide ? BOARD_COLUMNS : [selected];
+  return (
+    <section className="flex flex-col gap-3" data-testid="tasks.board">
+      <div className="md:hidden">
+        <ToggleGroup
+          value={selected}
+          values={BOARD_COLUMNS}
+          label={t('tasks.board.columns.label')}
+          text={(column) => `${t(`tasks.board.short.${column}`)} (${columns.get(column)!.length})`}
+          onChange={setChosen}
+          testId="tasks.board.columns"
+          fill
+        />
+      </div>
+      <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-4">
+        {shown.map((column) => (
+          <section
+            key={column}
+            className="min-w-0 rounded-lg border border-gray-200 bg-gray-50 p-3"
+            data-testid={`tasks.board.column.${column}`}
+          >
+            <h2 className="mb-3 flex items-center justify-between gap-2 font-semibold">
+              <span>{t(`tasks.board.${column}`)}</span>
+              <span className="rounded bg-gray-200 px-2 py-1 text-xs">{columns.get(column)!.length}</span>
+            </h2>
+            <div className="flex flex-col gap-2">
+              {columns.get(column)!.length === 0 ? (
+                <p className="text-sm text-gray-600" data-testid={`tasks.board.empty.${column}`}>
+                  {t('tasks.board.empty')}
+                </p>
+              ) : (
+                columns
+                  .get(column)!
+                  .map((item) => (
+                    <TaskBoardCard
+                      key={item.row.task_id}
+                      item={item}
+                      position={positions.get(item.row.task_id)!}
+                      setsize={setsize}
+                    />
+                  ))
+              )}
+            </div>
+          </section>
+        ))}
+      </div>
+    </section>
   );
 }
 

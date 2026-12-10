@@ -274,11 +274,11 @@ def test_a_store_failure_while_finishing_is_retried_and_the_outcome_kept(rig: Ri
         original = records.update
         failures = [1]
 
-        async def flaky(conn: Any, operation_id: str, **fields: object) -> None:
+        async def flaky(conn: Any, operation_id: str, key: bytes | None = None, /, **fields: object) -> None:
             if "result_event_id" in fields and failures:
                 failures.pop()
                 raise psycopg.OperationalError("connection lost")
-            await original(conn, operation_id, **fields)
+            await original(conn, operation_id, key, **fields)
 
         monkeypatch.setattr(records, "update", flaky)
         op = await kit_.run(sid, "github.comment", PARAMS)
@@ -289,10 +289,10 @@ def test_a_store_failure_while_finishing_is_retried_and_the_outcome_kept(rig: Ri
         kinds = [k for k, _ in await kit_.outbox()]
         assert (kinds.count("operation_transition"), kinds.count("event")) == (2, 1)
 
-        async def broken(conn: Any, operation_id: str, **fields: object) -> None:
+        async def broken(conn: Any, operation_id: str, key: bytes | None = None, /, **fields: object) -> None:
             if "result_event_id" in fields:
                 raise psycopg.OperationalError("down")
-            await original(conn, operation_id, **fields)
+            await original(conn, operation_id, key, **fields)
 
         monkeypatch.setattr(records, "update", broken)
         op_id = await kit_.request(sid, "github.comment", PARAMS)

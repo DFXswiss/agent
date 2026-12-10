@@ -57,8 +57,10 @@ decisions/KOR-33.md, review KOR-33 nos. 1, 3, 6, 10, 16-18, 20 and 22). Replaces
    (`gitpart.expand`): the committed files of each named repository come from the device's encrypted copies; a
    repository with a copy the device does not hold or cannot read is left `pending` - the archive's changes go to
    `restore-pending/<dir>/`, the note names the commit to check out, and the workspace counts as `partial`; it never
-   fails the restore. The note also names the rebuildable directories the checkpoint left out. The restored session
-   gets the complete repositories as its git bases (`gittree.adopt`), so its own checkpoints leave them out again.
+   fails the restore. The note also names the rebuildable directories the checkpoint left out, and the bundles of
+   `github.bundle` it left out (`archive.Context.bundles`), each to fetch again with `github.bundle`. The restored
+   session gets the complete repositories as its git bases (`gittree.adopt`), so its own checkpoints leave them out
+   again.
 6. `POST /v1/contexts/{session}/stage` to the session's VM (its own timeout: the guest does the heavy rewriting there,
    not in the create, review no. 9), then the request gets `restore {claude_session_id, object_id, note}`: `note` is the
    one sentence about what changed (`restored_line`: same VM, another VM of this device, the new version of a VM
@@ -77,20 +79,23 @@ decisions/KOR-33.md, review KOR-33 nos. 1, 3, 6, 10, 16-18, 20 and 22). Replaces
 Any failure takes the emergency path (`fallback`): the earlier `RESTART_LINE` (read the task's messages) and the audit
 row `session.context_fallback {reason}` - `context_missing`, `context_invalid`, `context_unavailable` (hub or cache
 not reachable, key of the epoch missing), `version_incompatible`, `restore_failed` (the guest refused the stage or an
-earlier start from this checkpoint failed). Never silent.
+earlier start from this checkpoint failed), `model_family_changed` (the hub's `context_refused` names the reason
+`model_family`: the checkpoint's session was served across provider families, ADR-791 - the session starts a new
+conversation at once, `MODEL_FAMILY_LINE`; the same for a cached checkpoint of a session this device ended for that
+reason, `store.crossed`, or of one from before the binding whose model belongs to the other family than its access,
+whatever the hub offered, and for a conversation of the other family than the one the session is bound to,
+`_refuse`). Never silent.
 """
 
 from __future__ import annotations
 
-import shutil
-import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
-from agent_runner import bulkio
+from agent_runner import bulkio, sealfile
 from agent_runner.contexts import archive, gitpart, gittree, offload, store
 from agent_runner.contexts.env import ContextEnv, audit_body
 from agent_runner.contexts.store import StoredObject
@@ -99,13 +104,16 @@ from agent_runner.crypto.encoding import b64u_decode, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.kdf import SALT_BYTES
 from agent_runner.guestlink.errors import GuestError
+from agent_runner.model.access import FAMILY_OF, foreign
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts.resume import RESTART_LINE, listed, restarted
 from agent_runner.reconcile import wire
 from agent_runner.sessions import records
+from agent_runner.sessions.desired import FAMILIES
 from agent_runner.sessions.failover import Failover, failover_of
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.taskwipe import folders
 from agent_runner.vm import records as vm_records
 
 FETCH_BACKOFF_S = 1.0
@@ -121,8 +129,25 @@ RESTORED = "session.context_restored"
 FALLBACK = "session.context_fallback"
 STATE_TARGET = "/v1/device/state"
 REASONS = frozenset(
-    {"context_missing", "context_invalid", "context_unavailable", "version_incompatible", "restore_failed"}
+    {
+        "context_missing",
+        "context_invalid",
+        "context_unavailable",
+        "version_incompatible",
+        "restore_failed",
+        "model_family_changed",
+    }
 )
+MODEL_FAMILY = "model_family"
+"""`context_refused.reason` (ADR-791): the checkpoint belongs to a session that was served across provider families."""
+MODEL_FAMILY_CHANGED = "model_family_changed"
+"""The fallback reason of a session that starts without such a checkpoint, nor any cached one of its source."""
+MODEL_FAMILY_LINE = (
+    "- The earlier conversation of this task belongs to another provider family, and a session keeps one family, so"
+    " this session starts a new conversation on its own model: your workspace is empty. When the task has a branch or"
+    " pull request, check it out (github.checkout) and continue from there and from the task's messages."
+)
+"""The harness line of the emergency path `model_family_changed`, after `RESTART_LINE`."""
 OMITTED_KINDS = "protected names such as .git or AGENTS.md, links leaving the workspace, special or unreadable files"
 STALE_TEXT = (
     " The final checkpoint of the session before was not available in time: its last steps may be missing from this"
@@ -153,6 +178,8 @@ class Ref:
     object_id: str
     created_at: str
     session_id: str | None = None
+    family: str | None = None
+    """The provider family of the checkpoint's conversation (ADR-791), None when the hub does not know or name it."""
 
 
 @dataclass(frozen=True)
@@ -183,6 +210,12 @@ def pending_text(restored: Restored) -> str:
         text += (
             " The committed files of these repositories are not on this device and were not restored, only your"
             f" changes to them (paths you had deleted are listed in {gitpart.PENDING}/<dir>.deleted): {named}."
+        )
+    if restored.context.bundles:
+        text += (
+            " The checkpoint did not keep these git bundles; request github.bundle again before you clone one: "
+            + ", ".join(f"{folder}/{gitpart.BUNDLE_FILE}" for folder in restored.context.bundles)
+            + "."
         )
     if restored.dropped:
         text += (
@@ -229,10 +262,14 @@ def parse_ref(value: object) -> Ref | None:
     if not isinstance(created, str) or not 0 < len(created) <= 64:
         raise wire.ResponseInvalid("sessions")
     session = data.get("session_id")
+    family = data.get("family")
+    if family is not None and family not in FAMILIES:
+        raise wire.ResponseInvalid("sessions")
     return Ref(
         object_id=wire.uuid_text(data.get("object_id"), "sessions"),
         created_at=created,
         session_id=None if session is None else wire.uuid_text(session, "sessions"),
+        family=family,
     )
 
 
@@ -372,8 +409,12 @@ class Restorer:
             # the hub refused the checkpoint after a failed start from it (on any device): no wait, no checkpoint the
             # hub holds (it offered its newest, so every other one is older) and no older one - only a cached
             # checkpoint of this session or of its source the hub does not hold (upload pending or refused), newer
-            # than the refused one when this device has that one as well
-            env.line(f"restore_skipped session_id={session.id} object_id={refused} reason=start_failed_at_hub")
+            # than the refused one when this device has that one as well. The same for a checkpoint whose conversation
+            # crossed provider families (ADR-791); a cached one of a crossed session or of the other family is left
+            # out by `_refuse` when it is chosen
+            crossed = refused_reason(entry) == MODEL_FAMILY
+            why = MODEL_FAMILY if crossed else "start_failed_at_hub"
+            env.line(f"restore_skipped session_id={session.id} object_id={refused} reason={why}")
             found = await self.candidates(session, source, None)
             floor = max((item.key for item in found if item.object_id == refused), default=None)
             chosen = choose(
@@ -387,7 +428,7 @@ class Restorer:
                 ]
             )
             if chosen is None:
-                return await self.fallback(session, request, "restore_failed")
+                return await self.fallback(session, request, MODEL_FAMILY_CHANGED if crossed else "restore_failed")
             ref = None
         else:
             # a failed device uploads no final checkpoint; a session whose turn was cut for a move does (ADR-631)
@@ -453,6 +494,8 @@ class Restorer:
         self._add_line(request, RESTART_LINE.format(task_id=session.task_id))
         if reason == "restore_failed":
             self._add_line(request, RESTORE_FAILED_LINE)
+        elif reason == MODEL_FAMILY_CHANGED:
+            self._add_line(request, MODEL_FAMILY_LINE)
         body = audit_body(
             action=FALLBACK, result="failed", task_id=session.task_id, session_id=session.id, detail={"reason": reason}
         )
@@ -540,8 +583,9 @@ class Restorer:
 
     async def restore_with_retry(self, session: LocalSession, chosen: Candidate, ref: Ref | None) -> Restored:
         """`restore`; a cached copy that fails its checks is read from the hub once more when the hub holds it."""
+        family = ref.family if ref is not None and ref.object_id == chosen.object_id else None
         try:
-            return await self.restore(session, chosen.object_id, chosen.cached)
+            return await self.restore(session, chosen.object_id, chosen.cached, family)
         except RestoreFailed as failed:
             cached = chosen.cached
             at_hub = cached is not None and (
@@ -550,21 +594,44 @@ class Restorer:
             if not at_hub or failed.reason not in ("context_invalid", "context_unavailable"):
                 raise
             self.env.line(f"cache_unusable object_id={chosen.object_id} reason={failed.reason}")
-            return await self.restore(session, chosen.object_id, None)
+            return await self.restore(session, chosen.object_id, None, family)
 
-    async def restore(self, session: LocalSession, object_id: str, cached: StoredObject | None) -> Restored:
-        env = self.env
-        async with env.sessions.transaction() as conn:
+    async def _refuse(
+        self, session: LocalSession, object_id: str, cached: StoredObject | None, family: str | None
+    ) -> None:
+        """`RestoreFailed` for a checkpoint this device does not restore (ADR-791, `model_family_changed`): one of a
+        session it ended for serving across provider families, whatever the hub offered, or one whose conversation is
+        of another family than the one the restoring session is bound to (`family` the hub named, else that of the
+        checkpoint's session on this device); or one a failed start makes it leave out (`store.restore_refused`,
+        `restore_failed`). A source from before the binding that ran a model of the other family than its access counts
+        as crossed (`_crossed_unbound`)."""
+        async with self.env.sessions.transaction() as conn:
+            source = None if cached is None else cached.session_id
+            mine = _family(await store.access_of(conn, session.id))
+            found = await store.access_of(conn, source)
+            theirs = _family(found) or family
+            crossed = await store.crossed(conn, source) or _crossed_unbound(self.env.sessions.catalog, found)
+            if crossed or (mine is not None and theirs is not None and mine != theirs):
+                self.env.line(f"restore_skipped session_id={session.id} object_id={object_id} reason=model_family")
+                raise RestoreFailed(MODEL_FAMILY_CHANGED)
             if await store.restore_refused(conn, session.task_id, object_id, session.id):
                 self.env.line(f"restore_skipped session_id={session.id} object_id={object_id} reason=start_failed")
                 raise RestoreFailed("restore_failed")
+
+    async def restore(
+        self, session: LocalSession, object_id: str, cached: StoredObject | None, family: str | None = None
+    ) -> Restored:
+        env = self.env
+        await self._refuse(session, object_id, cached, family)
         expanded: gitpart.Expanded | None = None
-        scratch = Path(await bulkio.run(tempfile.mkdtemp, dir=env.scratch, prefix="ctx-"))
+        # sealed with the task's key (`sealfile`, ADR-776 section 2b)
+        scratch = await bulkio.run(bulkio.make_scratch, env.scratch, session.task_id, "ctx-")
         try:
             tar = scratch / "context.tar"
+            seal = sealfile.seal_for(tar)
             manifest, fetched = await self.fetch_verified(session, object_id, cached, tar)
             try:
-                context = await offload.inspect(tar, self._limits())
+                context = await offload.inspect(tar, self._limits(), seal=seal)
             except archive.ArchiveInvalid:
                 raise RestoreFailed("context_invalid") from None
             if context.task_id != session.task_id or context.session_id != manifest["session"]:
@@ -577,7 +644,7 @@ class Restorer:
             if context.git:  # the files git holds come back from the device's copies (HOT-37)
                 # `inspect` checked the archive and its git.json; a blob the device lacks leaves its repository pending
                 staged = scratch / "expanded.tar"
-                expanded = await offload.expand(tar, staged, env.blobs, self._limits())
+                expanded = await offload.expand(tar, staged, env.blobs, self._limits(), seal=seal)
             await self._stage(session, staged)
             if expanded is not None:
                 async with env.sessions.transaction() as conn:
@@ -601,7 +668,7 @@ class Restorer:
                     await bulkio.run(env.cache.remove, object_id)
             raise
         finally:
-            await bulkio.run(shutil.rmtree, scratch, ignore_errors=True)
+            await bulkio.run(bulkio.remove_scratch, scratch)
         if expanded is None:
             return Restored(object_id=object_id, context=context, manifest=manifest)
         return Restored(
@@ -620,11 +687,11 @@ class Restorer:
         vm = None if session.vm_id is None else await vm_records.get(env.db, session.vm_id)
         if vm is None:
             raise RestoreFailed("restore_failed")
-        size = tar.stat().st_size
-
+        size = await bulkio.run(sealfile.plain_size, tar)
+        key = await folders.folder_key(env.db, session)  # the staging encrypted as the session's folder (ADR-776 4)
         try:
             async with await env.sessions.client(vm) as guest:
-                await guest.stage_context(session.id, bulkio.read_chunks(tar, READ_BYTES), size)
+                await guest.stage_context(session.id, bulkio.read_chunks(tar, READ_BYTES), size, folder_key=key)
         except GuestError as refused:
             env.line(f"stage_refused session_id={session.id} error={refused.code}")
             raise RestoreFailed("restore_failed") from None
@@ -694,10 +761,10 @@ class Restorer:
         k_ctx = crypto.context_key(key, b64u_decode(manifest["salt"], SALT_BYTES), object_id)
         hashes: list[bytes] = []
         size = 0
-        with tar.open("wb") as out:
+        with sealfile.open_write(tar) as out:
             inflater = archive.Inflater(out, archive.archive_bytes(self._limits()))
             for index in range(cast(int, manifest["chunks"])):
-                chunk = await self._chunk(object_id, index, cached is None)
+                chunk = await self._chunk(session.task_id, object_id, index, cached is None)
                 hashes.append(crypto.chunk_hash(chunk))
                 size += len(chunk)
                 if size > cast(int, manifest["size"]):
@@ -714,9 +781,9 @@ class Restorer:
                 raise RestoreFailed("context_invalid") from None
         return manifest, None if cached is not None else str(sig)
 
-    async def _chunk(self, object_id: str, index: int, download: bool) -> bytes:
+    async def _chunk(self, task_id: str, object_id: str, index: int, download: bool) -> bytes:
         env = self.env
-        found = None if download else await bulkio.run(env.cache.read_chunk, object_id, index)
+        found = None if download else await bulkio.run(env.cache.read_chunk, task_id, object_id, index)
         if found is not None:
             return found
         answer = await self._hub(f"/v1/device/contexts/{object_id}/chunks/{index}")
@@ -725,7 +792,7 @@ class Restorer:
         except CryptoError:
             raise RestoreFailed("context_invalid") from None
         if download:
-            await bulkio.run(env.cache.write_chunk, object_id, index, data)
+            await bulkio.run(env.cache.write_chunk, task_id, object_id, index, data)
         return data
 
 
@@ -754,6 +821,36 @@ def refused_object(entry: Mapping[str, Any] | None) -> str | None:
         return wire.uuid_text(value, "sessions")
     except wire.ResponseInvalid:
         return None
+
+
+Access = tuple[str | None, str | None, str | None] | None
+"""`(bound_family, model_access, model_id)` of a session on this device (`store.access_of`)."""
+
+
+def _family(found: Access) -> str | None:
+    """The provider family of a session on this device (`store.access_of`): its binding, else the family of the access
+    it ran on (a session from before the binding), None when neither is known."""
+    if found is None:
+        return None
+    bound, kind, _model = found
+    return bound if bound is not None else FAMILY_OF.get(str(kind))
+
+
+def _crossed_unbound(catalog: Any, found: Access) -> bool:
+    """A session from before the binding that ran a model of the other family than its access (ADR-791 section 5, as
+    the hub's `start_failures.conversation`): its conversation crossed families."""
+    if found is None or found[0] is not None:
+        return False
+    family = _family(found)
+    return family is not None and foreign(catalog, family, found[2])
+
+
+def refused_reason(entry: Mapping[str, Any] | None) -> str | None:
+    """The desired entry's `context_refused.reason` (ADR-791: `MODEL_FAMILY`), None when absent (a refusal after a
+    failed start, or an older hub) or of another value."""
+    found = None if entry is None else entry.get("context_refused")
+    value = found.get("reason") if isinstance(found, Mapping) else None
+    return MODEL_FAMILY if value == MODEL_FAMILY else None
 
 
 def _source(session: LocalSession, entry: Mapping[str, Any] | None) -> str | None:

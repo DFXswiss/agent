@@ -101,6 +101,32 @@ def test_a_clean_pushed_workspace_is_stored_as_transcript_and_reference(rig: Rig
     run(rig, body)
 
 
+def test_a_checkpoint_without_a_base_leaves_out_the_file_history(rig: Rig) -> None:
+    """ADR-072 addendum 2026-12-08: the archive of an older guest with Claude Code's file history and no known commit
+    is reduced too - the hub gets the conversation and the workspace, not the file history."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        history = b"a copy of an edited file\n" * 200
+        extra: list[tuple[str, bytes | None]] = [
+            ("transcript/file-history", None),
+            (f"transcript/file-history/{sid}", None),
+            (f"transcript/file-history/{sid}/f@v1", history),
+        ]
+        ck.guest.archives[sid] = archive(work={"notes.txt": b"hello"}, extra=extra)
+        stored = uploaded(ck, await checkpoint(ck, sid))
+        assert not any(name.startswith(gitpart.HISTORY) for name in names(stored))
+        assert history not in stored
+        assert "work/notes.txt" in names(stored)
+        assert "git.json" not in names(stored)
+        [line] = [item for item in ck.lines if "checkpoint_taken" in item]
+        assert f"repos=0 history_files=1 history_bytes={len(history)}" in line
+        assert "workspace_bytes=5 stored_bytes=5" in line
+
+    run(rig, body)
+
+
 def test_a_commit_counts_once_it_is_pushed(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck = await ckit(env)

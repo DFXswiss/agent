@@ -15,8 +15,9 @@ every answer with the pinned hub key (`agent_runner.sync.http.HubClient`); only 
   the response from `{"ok": true, "result": {status, headers, body}}`. A refusal of the guest or the runner
   (`{"ok": false, "error": <code>}`), a broken socket or an answer of the wrong shape is an `httpx.TransportError`,
   which the signed client reports as `hub_unreachable`.
-- `refused_in_session(argv)`: every command but the guest's own (`guest_command`) and the allow-list
-  `SESSION_ALLOWED` (hub work that prints), and every command with an option that writes a path (`PATH_OPTIONS`).
+- `refused_in_session(argv)`: every command but the guest's own (`guest_command`: `pair --session`, `mcp --socket`,
+  `telegram-prompt --session`) and the allow-list `SESSION_ALLOWED` (hub work that prints), and every command with an
+  option that writes a path (`PATH_OPTIONS`).
 """
 
 from __future__ import annotations
@@ -104,10 +105,13 @@ def command_words(argv: Sequence[str]) -> list[str]:
 
 
 def guest_command(argv: Sequence[str]) -> bool:
-    """The commands only the guest control process runs (05-runner.md section 17.4a): `pair --session [--handover]`
-    and `mcp --socket <path>`."""
+    """The commands only the guest control process runs (05-runner.md section 17.4a): `pair --session [--handover]`,
+    `mcp --socket <path>` and `telegram-prompt --session` (a Telegram text of the user, `telegramprompt`). The
+    session's agent runs none of them: the MCP server's `run` refuses them (`connector`)."""
     if argv[:1] == ["pair"]:
         return argv[1:2] == ["--session"] and argv[2:] in ([], ["--handover"])
+    if argv[:1] == ["telegram-prompt"]:
+        return list(argv[1:]) == ["--session"]
     socket_form = (len(argv) == 3 and argv[1] == "--socket") or (len(argv) == 2 and argv[1].startswith("--socket="))
     return argv[:1] == ["mcp"] and socket_form
 

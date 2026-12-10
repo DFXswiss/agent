@@ -25,6 +25,34 @@ session users (and Claude Code) can neither read the key nor start the tool.
   or the runner's refusal (``refused``, ``hub_unreachable``, ``too_large``) or ``timeout`` as the error code.
 * ``mcp_socket(session_id)`` (op ``orchestrator.mcp`` on ``api.sock``): the tool's MCP socket for the session that is
   the claimed orchestrator, ``not_found`` for every other session.
+* ``telegram(session_id, text, prompt_id)`` (``POST /v1/sessions/{id}/orchestrator/telegram``): a text the runner
+  received over Telegram from the user's linked account, with the ID its prompt event takes. Only for the session that
+  is the claimed orchestrator of this VM in a running state (``not_found`` for every other session,
+  ``state_conflict`` for the orchestrator's session while it is not claimed or not running, or while the guest does
+  not know its task). The tool (``agent-platform telegram-prompt
+  --session``, the guest's own command that the session's agent cannot run) reads the text on stdin with the session and
+  its task, checks at the hub that this session is the user's hosted orchestrator of that task in a phase whose main
+  session runs (running, connecting or paused) and signs the text as a prompt of the task with ``channel: "telegram"``;
+  its answer ``{event_id, scope_seq, session_id}`` is returned. The text is the user's content: never on a command line,
+  in a log or in the journal (its relayed hub request carries the sealed event only). The tool runs outside the lock, as
+  its hub requests go through ``relay``. A refusal of the tool keeps its code as ``cause``: ``not_orchestrator`` (also
+  for an orchestrator the hub reports ended, stopping or closed) and ``orchestrator_starting`` (the hub reports it
+  starting or waiting: the runner keeps the text) are ``state_conflict``, like the guest's own refusal of a session that
+  is not running, ``invalid_argument`` is ``request_invalid`` (no prompt was sent) and ``prompt_taken`` (the hub holds a
+  prompt with that ID: the Telegram message was handed over before, by this device after a lost answer or by another
+  device that served the bot) is ``id_conflict``; anything else is
+  ``unavailable``, whose outcome the runner treats as unknown.
+* ``telegram_voice(session_id, audio, prompt_id)`` (``POST /v1/sessions/{id}/orchestrator/telegram/voice``, ADR-835): a
+  voice message of the user's linked account. The same checks as a text, then the guest transcribes the audio
+  (``transcribe``: offline, in a sandboxed unit of its own, never as ``agent-orch``) and hands the transcript, after the
+  fixed first line, to the tool exactly as a text. No transcript from this audio is ``request_invalid`` with the cause
+  ``untranscribable`` or ``voice_too_long`` (nothing was sent); a failed call of the transcription (its unit could not
+  be run, did not start, a child of it was killed or could not be run, the engine could not load its model, it ended
+  with any other status, or the call's own wait ran out) is
+  ``unavailable`` with the cause ``transcriber_unavailable``
+  (nothing sent, nothing kept; the runner holds the voice message). One transcription runs at a time: while one runs,
+  another voice message is ``state_conflict`` with the cause ``transcriber_busy`` (the runner holds it). The audio and
+  the transcript are the user's content: never on a command line, in a log or in the journal.
 * the end (``Tool.stop``: the unit stopped, the state directory's content deleted, keys included; the record removed):
   when the session's agent run ends because the session is stopped or failed (``agent_ended`` with the session
   ``stopping``, ``stopped``, ``failed`` or unknown; never for a suspend or the orchestrator's own reload: the hub keeps
@@ -52,6 +80,7 @@ import hashlib
 import json
 import os
 import pwd
+import re
 import shutil
 import subprocess
 import sys
@@ -62,6 +91,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from agent_guest import transcribe
 from agent_guest.journal import JournalError, canonical
 from agent_guest.state import INACTIVE_STATES
 
@@ -83,6 +113,40 @@ TOOL_TIMEOUT_SECONDS = 120.0
 RELOAD_POLL_SECONDS = 1.0
 RELOAD_MAX_SECONDS = 24 * 3600.0
 SYSTEM_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
+TELEGRAM_COMMAND = ("telegram-prompt", "--session")
+TELEGRAM_ANSWER = "guest/orchestrator-telegram.response.json"
+TELEGRAM_VOICE_ANSWER = "guest/orchestrator-telegram-voice.response.json"
+"""The contracts of the answer of a Telegram text and of a voice message (ADR-835): the same fields."""
+TRANSCRIPTS_MAX = 8
+"""The most transcripts the control process keeps in its memory for a repeat of their voice message (a count of entries,
+bounding the process's memory; ``telegram_voice``): the runner
+hands over one update at a time per owner, so a few cover every voice message still waiting; each is kept as the
+prompt's text, already cut to ``transcribe.PROMPT_MAX`` (64 Ki characters), so at most that many characters each."""
+TRANSCRIPT_KEEP_MAX_S = 3600.0
+"""How long a kept transcript is used for a repeat of its voice message (``telegram_voice``): the runner hands a voice
+message over again after its hand-over at least 30 s apart plus the time of each hand-over, for at most 81 passes in
+all (its ``MAX_VOICE_HOLDS``); a later repeat is transcribed again (the hub still refuses its second prompt). The
+bound is checked at every voice message's lookup and keep (``_expire_transcripts``): then every kept transcript older
+than it is dropped, whichever voice message it belongs to. Between two voice messages nothing runs, so an expired
+transcript stays in memory until the next one (at most ``TRANSCRIPTS_MAX`` of them); the end of the orchestrator, or an
+import that replaces its record, drops them all (``_forget_transcripts``)."""
+TRANSCRIBER_BUSY = "transcriber_busy"
+"""``detail.cause`` of the ``state_conflict`` for a voice message that would be transcribed while another one is
+(``telegram_voice``: one transcription at a time - two would share the VM's CPU and memory with the orchestrator)."""
+VOICE_IN_PROGRESS = "voice_in_progress"
+"""``detail.cause`` of the ``state_conflict`` for a voice message whose hand-over runs already (``telegram_voice``)."""
+SETTLING_REFUSALS = frozenset({"id_conflict", "request_invalid"})
+"""Refusals after which the voice message never comes again (the hub holds its prompt, or its text is refused): its
+transcript is dropped. Every other refusal may be followed by a repeat, which reuses it."""
+TELEGRAM_REFUSALS = {
+    "not_orchestrator": "state_conflict",
+    "orchestrator_starting": "state_conflict",
+    "invalid_argument": "request_invalid",
+    "prompt_taken": "id_conflict",
+}
+"""Tool codes that mean no prompt was sent, with the guest's code; every other failure is ``unavailable``."""
+CAUSE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+"""``common.json#/$defs/error_code``: a tool code that does not fit is named ``tool_failed``."""
 SENTENCE = (
     "You are now an orchestrator of the user: the tools of the MCP server orchestrator (search and run) act for the "
     "user on agent.dfx.swiss, every call a signed request of the user's agent. Read its guide first: run with args "
@@ -91,11 +155,13 @@ SENTENCE = (
 
 
 class OrchestratorError(Exception):
-    """A refusal with a control-protocol code (``state_conflict``, ``not_found``, ``unavailable``, ...)."""
+    """A refusal with a control-protocol code (``state_conflict``, ``not_found``, ``unavailable``, ...) and, for a
+    refusal of the tool, the tool's code as ``cause``."""
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, cause: str | None = None) -> None:
         super().__init__(code)
         self.code = code
+        self.cause = cause
 
 
 class ToolFailed(Exception):
@@ -333,7 +399,21 @@ class Orchestrator:
     sleep: Callable[[float], None] = time.sleep
     monotonic: Callable[[], float] = time.monotonic
     depth: Callable[[str], int | None] | None = None
+    task: Callable[[str], str | None] | None = None
+    transcriber: transcribe.Transcriber | None = None
+    """The transcription of a voice message (None: ``transcribe.LinuxTranscriber``; the tests replace it)."""
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False)
+    _voices: set[str] = field(default_factory=set, init=False)
+    """The ``prompt_id`` of every voice message being handed over now (``telegram_voice``)."""
+    _transcribing: threading.Lock = field(default_factory=threading.Lock, init=False)
+    """Held while a transcription runs: one at a time (``TRANSCRIBER_BUSY``)."""
+    _transcripts: dict[str, tuple[str, str, float]] = field(default_factory=dict, init=False)
+    """The kept transcripts by ``prompt_id``: the SHA-256 of their audio, the prompt's text made of the transcript
+    (``transcribe.prompt_text``, at most ``transcribe.PROMPT_MAX`` characters) and when it was kept (``monotonic``;
+    ``telegram_voice``)."""
+    _ends: int = field(default=0, init=False)
+    """How often the orchestrator's record ended or was replaced (``_forget_transcripts``): a transcription that ran
+    across one of them keeps nothing (``_telegram_voice``)."""
     _reloading: set[str] = field(default_factory=set, init=False)
 
     # -- record -----------------------------------------------------------------------------------------------
@@ -484,6 +564,154 @@ class Orchestrator:
             raise OrchestratorError("not_found")
         return str(self.context.config.orch_mcp_socket)
 
+    # -- Telegram (runner) ------------------------------------------------------------------------------------------
+
+    def _telegram_task(self, session_id: str) -> tuple[str, int]:
+        """The task of the claimed orchestrator's running session ``session_id`` (module docstring, ``telegram``) and
+        the end counter (``_ends``) read under the same lock as the record: a voice message keeps its transcript only
+        while that counter stands (``_keep_transcript``)."""
+        with self._lock:
+            record = self.record()
+            if record is None or record.session_id != session_id:
+                raise OrchestratorError("not_found")
+            if record.phase != "claimed" or self._session_state(session_id) not in RUNNING_STATES:
+                raise OrchestratorError("state_conflict")
+            task_id = self.task(session_id) if self.task is not None else _task(self.context, session_id)
+            if task_id is None:
+                raise OrchestratorError("state_conflict")
+            return task_id, self._ends
+
+    def telegram(self, session_id: str, text: str, prompt_id: str) -> dict[str, Any]:
+        """The text as a prompt of the orchestrator's own task, signed by its tool (module docstring)."""
+        task_id, _ = self._telegram_task(session_id)
+        return self._telegram_prompt(session_id, task_id, text, prompt_id)
+
+    def telegram_voice(self, session_id: str, audio: bytes, prompt_id: str) -> dict[str, Any]:
+        """A voice message: its transcript (``transcribe``, outside the lock: it takes minutes) as the prompt's text
+        after the fixed first line (``transcribe.prompt_text``), signed as a text is (module docstring). Audio without
+        a transcript is ``request_invalid`` with the cause ``untranscribable`` or ``voice_too_long``: nothing was sent,
+        and the runner answers the chat. A transcription whose call failed (``transcribe.UNAVAILABLE``: the unit could
+        not be run, did not start, a child of it was killed or could not be run, the engine could not load its model,
+        it ended with any other status, or the call's own wait ran out) is ``unavailable`` with that cause and keeps
+        nothing: nothing is known about the audio, and the runner hands it over again later. One transcription runs at
+        a time (``_transcribing``): a voice message that needs one while another runs is ``state_conflict`` with the
+        cause ``transcriber_busy`` and transcribes nothing (a kept transcript needs no transcription and goes on). The
+        session is checked before the transcription (nothing is transcribed for a session that cannot take it) and
+        again after it (it may have ended meanwhile).
+
+        The runner hands a voice message over again with the same ``prompt_id`` after an outcome it cannot know (a
+        lost answer, a hold): the transcript is kept in this process's memory (``_transcripts``, never on a disk, at
+        most ``TRANSCRIPTS_MAX``, the oldest dropped first, each used for at most ``TRANSCRIPT_KEEP_MAX_S``) for that
+        ``prompt_id`` and the same audio, so such a repeat is not transcribed again - also after the prompt went out,
+        whose answer may be the one that got lost: its repeat sends the kept text, the hub answers ``prompt_taken``
+        (``id_conflict``) and only then is it dropped, as after ``request_invalid``; the end of the orchestrator or an
+        import that replaces its record drops every kept transcript, and a transcription that ran across one keeps
+        nothing (``state_conflict``); a restart of the control process forgets them.
+
+        One hand-over of a ``prompt_id`` at a time: while one runs (a repeat the runner sent after it gave up waiting),
+        another is ``state_conflict`` with the cause ``voice_in_progress`` - the runner keeps the update and hands it
+        over again later, when the first one's transcript is kept or its prompt went out - so two transcriptions of
+        the same voice message never run at once."""
+        _, ends = self._telegram_task(session_id)
+        with self._lock:
+            if prompt_id in self._voices:
+                raise OrchestratorError("state_conflict", VOICE_IN_PROGRESS)
+            self._voices.add(prompt_id)
+        try:
+            return self._telegram_voice(session_id, audio, prompt_id, ends)
+        finally:
+            with self._lock:
+                self._voices.discard(prompt_id)
+
+    def _telegram_voice(self, session_id: str, audio: bytes, prompt_id: str, ends: int) -> dict[str, Any]:
+        """`telegram_voice` while it holds its ``prompt_id``; ``ends`` is the end counter read with the first check of
+        the record (``_telegram_task``), so an end at any time after that check keeps nothing."""
+        digest = hashlib.sha256(audio).hexdigest()
+        text = self._kept_transcript(prompt_id, digest)
+        if text is None:
+            text = self._transcribe(audio)
+            self._keep_transcript(prompt_id, digest, text, ends)
+        task_id, _ = self._telegram_task(session_id)
+        try:
+            return self._telegram_prompt(session_id, task_id, text, prompt_id, TELEGRAM_VOICE_ANSWER)
+        except OrchestratorError as error:
+            if error.code in SETTLING_REFUSALS:
+                self._drop_transcript(prompt_id)
+            raise
+
+    def _transcribe(self, audio: bytes) -> str:
+        """The prompt's text of ``audio`` (``transcribe.prompt_text``, cut to the prompt's bound, so a kept entry is
+        never larger than a prompt), one transcription at a time (``TRANSCRIBER_BUSY``)."""
+        if not self._transcribing.acquire(blocking=False):
+            raise OrchestratorError("state_conflict", TRANSCRIBER_BUSY)
+        try:
+            try:
+                transcript = self._transcriber().transcribe(audio)
+            except transcribe.TranscribeFailed as failed:
+                error = "unavailable" if failed.code == transcribe.UNAVAILABLE else "request_invalid"
+                raise OrchestratorError(error, failed.code) from None
+        finally:
+            self._transcribing.release()
+        return transcribe.prompt_text(transcript)
+
+    def _transcriber(self) -> transcribe.Transcriber:
+        return self.transcriber if self.transcriber is not None else transcribe.LinuxTranscriber()
+
+    def stop_transcriptions(self) -> None:
+        """Stop every transcription unit a former control process left (``transcribe.LinuxTranscriber.stop_leftovers``;
+        the control process's start runs it in the background): under the bound of one transcription at a time
+        (``_transcribing``), so it never stops a transcription of this process - a voice message meanwhile is
+        ``TRANSCRIBER_BUSY`` and handed over again."""
+        with self._transcribing:
+            self._transcriber().stop_leftovers()
+
+    def _kept_transcript(self, prompt_id: str, digest: str) -> str | None:
+        """The kept prompt's text of ``prompt_id`` for the same audio; every kept transcript older than
+        ``TRANSCRIPT_KEEP_MAX_S`` is dropped first (``_expire_transcripts``)."""
+        with self._lock:
+            self._expire_transcripts()
+            kept = self._transcripts.get(prompt_id)
+            return kept[1] if kept is not None and kept[0] == digest else None
+
+    def _keep_transcript(self, prompt_id: str, digest: str, transcript: str, ends: int) -> None:
+        """Keep the prompt's text of ``prompt_id`` as the newest; every one older than ``TRANSCRIPT_KEEP_MAX_S`` is
+        dropped first, then the oldest beyond ``TRANSCRIPTS_MAX``. When the orchestrator ended or was replaced since
+        the transcription began (``_ends`` is no longer ``ends``), nothing is kept: the transcript would outlive the
+        orchestrator it was for, and the call is ``state_conflict``."""
+        with self._lock:
+            if self._ends != ends:
+                raise OrchestratorError("state_conflict")
+            self._expire_transcripts()
+            self._transcripts.pop(prompt_id, None)
+            self._transcripts[prompt_id] = (digest, transcript, self.monotonic())
+            while len(self._transcripts) > TRANSCRIPTS_MAX:
+                del self._transcripts[next(iter(self._transcripts))]
+
+    def _expire_transcripts(self) -> None:
+        """Drop every kept transcript older than ``TRANSCRIPT_KEEP_MAX_S`` (under the lock): the bound holds for all of
+        them at each voice message's lookup and keep, not only for the ``prompt_id`` asked for."""
+        now = self.monotonic()
+        for prompt_id in [key for key, kept in self._transcripts.items() if now - kept[2] >= TRANSCRIPT_KEEP_MAX_S]:
+            del self._transcripts[prompt_id]
+
+    def _drop_transcript(self, prompt_id: str) -> None:
+        with self._lock:
+            self._transcripts.pop(prompt_id, None)
+
+    def _telegram_prompt(
+        self, session_id: str, task_id: str, text: str, prompt_id: str, answer_schema: str = TELEGRAM_ANSWER
+    ) -> dict[str, Any]:
+        given = {"session_id": session_id, "task_id": task_id, "text": text, "prompt_id": prompt_id}
+        try:
+            result = self.tool.run(list(TELEGRAM_COMMAND), given)
+        except ToolFailed as failed:
+            cause = failed.code if CAUSE_RE.fullmatch(failed.code) else "tool_failed"
+            raise OrchestratorError(TELEGRAM_REFUSALS.get(cause, "unavailable"), cause) from None
+        answer = {name: result.get(name) for name in ("event_id", "scope_seq", "session_id")}
+        if self.context.schemas.errors(answer_schema, answer):
+            raise OrchestratorError("unavailable", "tool_failed")
+        return answer
+
     # -- end ------------------------------------------------------------------------------------------------------
 
     def ended(self, session_id: str) -> None:
@@ -577,6 +805,7 @@ class Orchestrator:
             elif current is not None and self._session_state(current.session_id) in RUNNING_STATES:
                 raise OrchestratorError("state_conflict")
             claimed = Record(session_id, "claimed", {"pairing_id": pairing_id})
+            self._forget_transcripts()  # the record is replaced (or, on a failure below, removed)
             try:
                 self.tool.import_state(files)
                 self.tool.serve()
@@ -588,14 +817,30 @@ class Orchestrator:
         self.spawn(lambda: self._reload_when_idle(claimed))
 
     def _end(self, record: Record) -> None:
+        """End the orchestrator (module docstring): its tool stopped, its record removed, and every kept transcript
+        dropped - the user's content does not outlive the orchestrator it was for, also when stopping the tool or
+        removing the record fails (the transcripts go first)."""
+        self._forget_transcripts()
         self.tool.stop()
         self._save(None)
+
+    def _forget_transcripts(self) -> None:
+        """Drop every kept transcript and count the end (``_ends``, under the lock): the record ended or is replaced,
+        and a transcription still running keeps nothing (``_keep_transcript``)."""
+        self._transcripts.clear()
+        self._ends += 1
 
 
 def _depth(context: Any, session_id: str) -> int | None:
     from agent_guest import sessions  # noqa: PLC0415 - sessions imports the control routes, which import this
 
     return sessions.manager(context).depth(session_id)
+
+
+def _task(context: Any, session_id: str) -> str | None:
+    from agent_guest import sessions  # noqa: PLC0415 - sessions imports the control routes, which import this
+
+    return sessions.manager(context).task_id(session_id)
 
 
 _ATTRIBUTE = "_orchestrator"

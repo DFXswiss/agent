@@ -1,0 +1,1078 @@
+"""Children that run on another device than their parent (ADR-631 section 7, contracts/changes/ADR-631.md).
+
+The hub may place the child of a `subagent.request` on another device with room (its registration answers
+`child_elsewhere`). Both devices then reach the child through the hub instead of locally:
+
+**On the parent's device** the child is a `runner.remote_child` row (`record`, written with the hub's decision), never
+a `runner.session` row: the reconcile, the tick, `Turns` and the views of local children work on session rows only and
+never stop, suspend, read or report it.
+
+- `subagent.request` (`start`): the request is the child's first instruction (`turns.Turns.record_request`); the
+  operation succeeds with `{session_id}` once the hub lists the child started (any state but `requested`) and fails
+  (`upstream_error`) once it lists it `failed` or ended.
+- `subagent.instruct` (`instruct`): the instruction is recorded, routed to the hub (outbox item `child_prompt`, step
+  `routed`) and waits until the hub lists it as accepted by the child's device (`remote_children[].accepted` of the
+  device state); then it counts as handed over and the result is `{session_id, instruction_id}` - once. When the
+  child's device refuses it (step `refused` with its code, listed in `remote_children[].refused`), the operation fails
+  with that code and the text of a refusal of a local child (`REFUSED` of `texts`, shared with `turns`); a child that
+  ended meanwhile fails it `not_found`.
+- `subagent.stop` (`stop`): routed the same way; the hub stops the child; the result is `{session_id, state}` once the
+  hub lists it `stopping` or ended.
+- The state of each child comes from `remote_children` (`reconcile`); a child no longer listed is ended (`stopped`: the
+  hub's final state is not listed any more). Its end settles like the end of a turn (`_end_settled`; a `failed` child
+  has no final text and needs none): until then `get_subagent_result` answers it `stopping`, then its final state with
+  the last message of its last turn, and the parent gets its `subagent.finished` ping then, once, with the stable ping
+  ID of its newest instruction (`tick`). A daemon that starts takes up the end pings of the children that ended within
+  `store.RECENT_S` and pings again the turns of live children that ended within it (`_restore`), as a local child that
+  ended before a restart is pinged again with the same ID. An hour
+  after its end (`MAX_ENDED_AGE`) its kept events are dropped, its small row stays (one per child, like
+  `runner.session`), so `get_subagent_result` keeps answering its final state, then with an empty `final_text`. Its
+  `session.output` events and its marks (`session.status`, `MARK`) reach this device through the inbox (`keep`, the
+  consumer of this area) and are kept as received, in the child's event order (`scope_seq`). The child's device marks
+  the start of each instruction's turn (`MARK_REASON`, `mark_accepted`) and, where it ends that turn itself
+  (`instructions.turn_ended`), its end (`END_REASON`, `mark_ended`); the end mark naming the instruction above its
+  start mark ends that instruction's turn (`turn_end_of`). A `Stop` or `StopFailure` of the child ends nothing here:
+  a turn a retryable model error ended (`StopFailure` with a `stop_error` of `model.retry.RETRYABLE`) is continued on
+  the child's device and stays the instruction's turn until the continued turn ends (`model.retry`, `session_state`);
+  when the retry is given up, the child's device ends the turn with its end mark and fails the child. The turn is
+  closed and the parent pinged `subagent.finished` with the ping ID of the instruction only once that end settled
+  (`tick`, `_settled`): the outputs of the turn's last message may follow its end, as transcript records follow the
+  end of a local child's turn. Until then `get_subagent_result` (`view`) answers the turn as running; then like for a
+  local child, the final text opened from the kept outputs of that turn: its last message by the child's own order
+  and below the turn ceiling the end mark names, kept on the instruction when the turn closed (`turn_message`,
+  `instructions.result_message`), so a turn a person typed into the child's pane, during the turn or afterwards, is
+  not the instruction's result (KONZEPT E-56).
+
+**On the child's device** the hub lists the child with `parent_elsewhere` and its instructions this device has neither
+accepted nor refused yet while their operation is `accepted` or `executing` (`child_prompts`). Their text is the
+parent's sealed `operation.params` event, which the inbox keeps (`keep`, `runner.child_params`); an instruction is
+taken only when the hub lists it for that child, the event names the child's parent as its session and the operation
+as its `ref`, and its type is `subagent.request` (only as the first, starting the child) or `subagent.instruct` for
+exactly that child.
+
+- `place` starts a listed child that is still `requested` with its request, as `start_child` does for a local child
+  (`controller.Subagents.specs`, so its amender takes it, kept until its agent started: `forget_started`), and answers
+  step `accepted` once the start ran. A child whose request named no model and whose task has none starts bound to
+  its parent's family and model (ADR-791 section 2), which the hub lists as its `binding`
+  (`agent_hub.sessions.device_state`), as a local child takes its parent's binding (`controller.inherited`); one whose
+  request named a model starts with that model as a required model and without the listed binding, also one to that
+  model, as a local child with a model of its own (`prompts.resume.requested`).
+- `_deliver` gives the child the further instructions one per turn, under the child's lock, with the sender line of
+  the parent (`turns.Turns.hand_over_waiting`), and answers step `accepted` for each, or step `refused` with the code
+  of a hand-over that failed for good (a retryable failure is tried again at the next reconcile), or with
+  `MISSING_CODE` for an instruction whose params this device does not hold within the bounds of a missing request
+  (`_late`). A kept params event the hub still lists is never dropped (`KEEP_PARAMS`).
+- `report_jobs` tells the hub with every change whether a job runs in one of the child's work VMs (`jobs` of a
+  `session_transition` of its current state; ADR-631 section 5: such a job runs on after the turn, and the hub counts
+  the child as keeping its parent's task until it ends, also while it is idle).
+- Everything else - turns, the suspension of an idle child, its runtime, its end when the hub lists it `stopping` - is
+  the local machinery of a child (`controller.py`, `turns.py`). A child's turn that waits for a work VM is never cut
+  (ADR-631 section 5): a release request names main sessions only.
+
+**Only with a hub that sends `capacity_move`** (`moving`; contracts/changes/ADR-631.md: a runner sends none of the parts
+of ADR-631 to another hub): without it no item `child_prompt` is sent (`subagent.instruct` and `subagent.stop` of a
+remote child fail `upstream_error`), no listed child is started or given instructions (`place`), no `jobs` are reported
+and no `operation.params` of other devices are kept (`keep`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import re
+from collections.abc import AsyncGenerator, Mapping
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+from typing import Any, cast
+
+from psycopg import AsyncConnection
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from agent_runner import taskseal
+from agent_runner.crypto.encoding import b64u_decode, parse_json
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.event import open_event
+from agent_runner.inbox.dispatch import VerifiedEvent
+from agent_runner.operations.extensions import OperationContext, OperationFailed
+from agent_runner.orgs.book import book_for
+from agent_runner.orgs.db import session as store_session
+from agent_runner.orgs.keys import load_scope_key
+from agent_runner.prompts import retention as prompt_retention
+from agent_runner.prompts.resume import requested as requested_model
+from agent_runner.sessions import records
+from agent_runner.sessions.desired import Desired
+from agent_runner.sessions.events import session_event
+from agent_runner.sessions.records import FINAL, START_CHAIN, LocalSession, time_text
+from agent_runner.store.pool import reader
+from agent_runner.subagents import instructions, results, store
+from agent_runner.subagents.extensions import FinishedPing
+from agent_runner.subagents.texts import ENDED, NOT_CHILD, REFUSED
+from agent_runner.sync import outbox
+from agent_runner.sync.outbox import order_lock
+
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+ITEM = "child_prompt"
+ROUTED = "routed"
+ACCEPTED = "accepted"
+REFUSED_STEP = "refused"
+REQUEST = "subagent.request"
+INSTRUCT = "subagent.instruct"
+PARAM_TYPES = frozenset({REQUEST, INSTRUCT})
+MARK = "session.status"
+"""The kind of the mark with which the child's device names the instruction a turn of a placed child began with
+(`mark_accepted`): `{state: "working", reason: "instruction_accepted", details: {instruction_id}}`, in the child's own
+event order (the existing body of `session.status`; the chat of the web shows no row for it, nor for the end mark
+`END_REASON`, `web/src/core/chat/timeline.ts` `INSTRUCTION_MARKS`)."""
+MARK_REASON = "instruction_accepted"
+END_REASON = "instruction_ended"
+"""The reason of the mark with which the child's device names an instruction whose turn it ended (`mark_ended`):
+`{state: "idle", reason: "instruction_ended", details: {instruction_id, turn_ceiling?}}`, in the child's own event
+order, written where the child's device ends the turn (`instructions.turn_ended`): never for a turn a retryable model
+error ended while the platform continues it (`model.retry`). `turn_ceiling` is the transcript turn of a prompt the
+child accepted during the instruction's turn (`instructions.ceiling`): no part of the instruction's result."""
+MARK_REASONS = frozenset({MARK_REASON, END_REASON})
+EVENT_KINDS = frozenset({"session.output", MARK})
+ENDING = FINAL | {"stopping"}
+SUSPENDED = frozenset({"suspended", "resuming"})
+KEEP_PARAMS = timedelta(seconds=prompt_retention.RETAIN_S)
+"""Kept `operation.params` events of other devices are dropped after this time - never one the hub still lists in the
+`child_prompts` of a child placed here (`reconcile`): an instruction may wait longer than this for its turn. The
+window of the received sealed prompt events (`prompts.retention.RETAIN_S`, a day), which keeps them as long once they
+are no longer needed: an instruction is a prompt routed to a child."""
+MAX_ENDED_AGE = timedelta(seconds=outbox.RETAIN_S)
+"""On the parent's device the kept events (`runner.remote_child_event`) of a remote child that ended longer ago than
+this are dropped (`reconcile`); its `runner.remote_child` row stays, one small row per child like `runner.session`, so
+`get_subagent_result` answers its final state for good and `store.counts` keeps counting it. As long as the window in
+which the final text of a local child is read from the outbox's event items (`sync.outbox.RETAIN_S`, an hour, ADR-038)
+and as long as the hub lists an ended child (`agent_hub.operations.remote.RECENT`), but counted from another moment: a
+local child's text is empty an hour after the outbox items of its turn, a remote child's stays readable here while
+the child lives and is empty an hour after the child ended."""
+MISSING_CODE = "timeout"
+"""The code of step `refused` for a listed instruction whose `operation.params` this device does not hold within the
+bounds of a missing request (`PARAMS_WAIT_S` after a drained pull, `PARAMS_CEILING_S`): it never arrived, or it was
+dropped before the hub listed it; the instruction can never be handed over."""
+PARAMS_WAIT_S = 600.0
+"""How long the device of a child placed for a parent on another device waits for the parent's `operation.params` of
+the request (the inbox normally has it within seconds; 600 s is the hub's own bound for a session that does not move,
+`agent_hub.failover.watchdog`): then it fails the child `agent_start_failed` (`ORPHAN_REASON`), which releases the
+hub's booking and fails the parent's `subagent.request`. Its clock starts only once a pull after the first sight drained
+the workgroup's scope (`inbox.pull.Inbox.drained`), so a device that catches up on a long inbox never fails a child
+whose request is still on its way."""
+PARAMS_CEILING_S = 6 * PARAMS_WAIT_S
+"""The outer bound from the first sight of such a child, whether or not the scope ever drained: a scope that never
+drains - its store refuses every page (blocked), or the hub keeps answering `more` - would otherwise keep the child
+`requested`, the hub's booking held and the parent's request open for good. 3600 s is six times `PARAMS_WAIT_S`: room
+for a long catching-up before the 600 s wait, and short enough that the parent learns of the failure within the hour."""
+START_FAILED = (
+    "The subagent could not start on the device it was placed on (agent_start_failed: its instruction did not reach"
+    " that device in time, or its start failed there)."
+)
+NO_MOVE = "This device routes no instruction to a subagent on another device now (the hub sends no capacity_move)."
+COLUMNS = (
+    "session_id::text AS session_id, parent_id::text AS parent_id, task_id::text AS task_id, org_id::text AS org_id,"
+    " wg_id::text AS wg_id, operation_id::text AS operation_id, created_at, state, ended_at"
+)
+
+
+@dataclass(frozen=True)
+class RemoteChild:
+    """A child of a session of this device that runs on another device (`runner.remote_child`)."""
+
+    session_id: str
+    parent_id: str
+    task_id: str
+    org_id: str
+    wg_id: str
+    operation_id: str
+    created_at: datetime
+    state: str
+    ended_at: datetime | None
+
+
+@dataclass(frozen=True)
+class ChildPrompt:
+    """An instruction the hub lists for a child placed on this device (`child_prompts`)."""
+
+    operation_id: str
+    params_event_id: str
+    triggered_by: str | None
+
+
+@dataclass(frozen=True)
+class _Op:
+    """What `turns.Turns.hand_over_waiting` needs of an operation: its ID (the prompt ID) and its acting user."""
+
+    id: str
+    actor_id: str | None
+
+
+# -- the device state -----------------------------------------------------------------------------------------------
+
+
+def moving(desired: Mapping[str, Any] | None) -> bool:
+    """Whether the hub sends `capacity_move` (contracts/changes/ADR-631.md). The runner takes it as its sign that the
+    hub accepts the item `child_prompt` and the field `jobs` and may place children elsewhere; this hub places children
+    elsewhere only behind `AGENT_HUB_CAPACITY_MOVE`, which stays off until implementation step 5 sends `capacity_move`
+    (`agent_hub.config`). Without it this area sends the hub none of them, starts no child for a parent elsewhere and
+    keeps no `operation.params` of other devices."""
+    return isinstance((desired or {}).get("capacity_move"), Mapping)
+
+
+def listing(desired: Mapping[str, Any] | None) -> dict[str, Mapping[str, Any]]:
+    """`remote_children` of the device state by child (an older hub sends none)."""
+    found = (desired or {}).get("remote_children")
+    if not isinstance(found, list):
+        return {}
+    return {str(item["session_id"]): item for item in found if isinstance(item, Mapping) and "session_id" in item}
+
+
+def placed(desired: Mapping[str, Any] | None) -> dict[str, list[ChildPrompt]]:
+    """The children the hub placed here for a parent on another device (`parent_elsewhere`) with the instructions it
+    lists for them (`child_prompts`, oldest first)."""
+    found: dict[str, list[ChildPrompt]] = {}
+    sessions = (desired or {}).get("sessions")
+    for item in sessions if isinstance(sessions, list) else []:
+        if not isinstance(item, Mapping) or item.get("parent_elsewhere") is not True:
+            continue
+        found[str(item["session_id"])] = [
+            ChildPrompt(str(entry["operation_id"]), str(entry["params_event_id"]), entry.get("triggered_by"))
+            for entry in item.get("child_prompts", [])
+        ]
+    return found
+
+
+def with_jobs(desired: Mapping[str, Any] | None) -> set[str]:
+    """The children placed here that the hub lists with a job running (`jobs` of the child in `sessions`)."""
+    sessions = (desired or {}).get("sessions")
+    return {
+        str(item["session_id"])
+        for item in (sessions if isinstance(sessions, list) else [])
+        if isinstance(item, Mapping) and item.get("parent_elsewhere") is True and item.get("jobs") is True
+    }
+
+
+# -- the store ------------------------------------------------------------------------------------------------------
+
+
+async def record(conn: AsyncConnection[Any], op: Any, child_id: str, at: datetime) -> None:
+    """The child of the accepted `subagent.request` `op` runs on another device (the hub's `child_elsewhere`), known
+    since `at` (the device's wall clock)."""
+    await conn.execute(
+        "INSERT INTO runner.remote_child (session_id, parent_id, task_id, org_id, wg_id, operation_id, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (session_id) DO NOTHING",
+        (child_id, op.session_id, op.task_id, op.org_id, op.wg_id, op.id, at),
+    )
+
+
+async def get(conn: AsyncConnection[Any], child_id: str) -> RemoteChild | None:
+    cursor = conn.cursor(row_factory=dict_row)
+    await cursor.execute(f"SELECT {COLUMNS} FROM runner.remote_child WHERE session_id = %s", (child_id,))
+    row = await cursor.fetchone()
+    return None if row is None else RemoteChild(**row)
+
+
+async def live(conn: AsyncConnection[Any]) -> list[RemoteChild]:
+    """The remote children that have not ended, oldest first."""
+    cursor = conn.cursor(row_factory=dict_row)
+    await cursor.execute(
+        f"SELECT {COLUMNS} FROM runner.remote_child WHERE ended_at IS NULL ORDER BY created_at, session_id"
+    )
+    return [RemoteChild(**row) for row in await cursor.fetchall()]
+
+
+async def keep(context: Any, conn: AsyncConnection[Any], event: VerifiedEvent) -> None:
+    """The inbox consumer of this area (module docstring): the `operation.params` of a subagent request or instruction
+    of another device, and the outputs and the turn marks (`MARK_REASONS`) of a remote child of this device, kept as
+    received with the author's verified signing key. The `operation.params` only while the hub sends `capacity_move`
+    (`moving`): the runner's sign that the hub may place a child on this device (this hub does so only behind
+    `AGENT_HUB_CAPACITY_MOVE`, off until step 5 sends `capacity_move`)."""
+    from agent_runner.subagents.controller import existing  # noqa: PLC0415 - the controller imports this module
+
+    header = event.header
+    lh = header["lh"]
+    assert isinstance(lh, int)
+    if event.kind == "operation.params":
+        controller = existing(context)
+        if event.body.get("type") not in PARAM_TYPES or controller is None or not moving(controller.env.desired):
+            return
+        await conn.execute(
+            "INSERT INTO runner.child_params (operation_id, event_id, org_id, wg_id, session_id, author_sig, sealed)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (event_id) DO NOTHING",
+            (
+                header["ref"],
+                event.event_id,
+                event.org_id,
+                event.scope_id,
+                header["session"],
+                book_for(context).author_sig(event.org_id, lh, event.author),
+                Jsonb(taskseal.wrap_event(event.sealed)),  # the task's key as well (ADR-776 section 2a)
+            ),
+        )
+        return
+    child = await get(conn, str(header["session"])) if event.kind in EVENT_KINDS else None
+    if child is None:
+        return  # no event of a remote child of this device (a hook ends no turn here: `turn_end_of`)
+    reason = event.body.get("reason") if event.kind == MARK else None
+    details = event.body.get("details") if event.kind == MARK else None
+    named = details.get("instruction_id") if isinstance(details, Mapping) else None
+    if event.kind == MARK and not (reason in MARK_REASONS and isinstance(named, str) and UUID_RE.fullmatch(named)):
+        return  # another status of the child: no mark
+    await conn.execute(
+        "INSERT INTO runner.remote_child_event (event_id, session_id, kind, turn_end, instruction_id, scope_seq,"
+        " author_sig, sealed) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (event_id) DO NOTHING",
+        (
+            event.event_id,
+            child.session_id,
+            event.kind,
+            END_REASON if reason == END_REASON else None,
+            named,
+            event.scope_seq,
+            book_for(context).author_sig(event.org_id, lh, event.author),
+            Jsonb(taskseal.wrap_event(event.sealed)),  # the task's key as well (ADR-776 section 2a)
+        ),
+    )
+
+
+async def mark_accepted(env: Any, conn: AsyncConnection[Any], session: LocalSession, prompt_id: str) -> None:
+    """On the child's device, in the journal transaction of `prompt_accepted`: a turn of a child whose parent runs on
+    another device began with the instruction `prompt_id` (an operation ID); written as the event `MARK` of the child
+    before every later event of that turn, so the parent's device matches the turn's end by the child's own order
+    (`turn_end_of`). Called only for an instruction of the child that awaited this acceptance (`session_state`); a child
+    of a local parent gets none."""
+    if not await _parent_elsewhere(conn, session):
+        return
+    body = {"state": "working", "reason": MARK_REASON, "details": {"instruction_id": prompt_id}}
+    await session_event(conn, env.outbox, session, kind=MARK, body=body, ts=env.at())
+
+
+async def mark_ended(
+    env: Any, conn: AsyncConnection[Any], session: LocalSession, ended: list[tuple[str, int | None]]
+) -> None:
+    """On the child's device, in the transaction that ended the turn of the instructions `ended` (`(operation_id,
+    turn_ceiling)` of `instructions.turn_ended`: `session_state` at a turn end the platform does not continue,
+    `model.retry` when it gives a turn up): for a child whose parent runs on another device the event `MARK` with
+    `END_REASON` for each, after every event of that turn so far, so the parent's device closes the turn exactly where
+    this device ended it (`turn_end_of`) - never at a `StopFailure` the platform continues. A child of a local parent
+    gets none."""
+    if not ended or not await _parent_elsewhere(conn, session):
+        return
+    for instruction_id, ceiling in ended:
+        details: dict[str, Any] = {"instruction_id": instruction_id}
+        if ceiling is not None:
+            details["turn_ceiling"] = ceiling
+        body = {"state": "idle", "reason": END_REASON, "details": details}
+        await session_event(conn, env.outbox, session, kind=MARK, body=body, ts=env.at())
+
+
+async def _parent_elsewhere(conn: AsyncConnection[Any], session: LocalSession) -> bool:
+    """The session is a child whose parent runs on another device (no session row of its parent here)."""
+    return session.parent_id is not None and await records.get(conn, session.parent_id) is None
+
+
+UNREADABLE = (CryptoError, AttributeError, KeyError, TypeError, ValueError)
+"""What opening a kept event or reading its body raises when it is not what it should be (it is then skipped)."""
+
+
+async def _open(conn: AsyncConnection[Any], storage_key: bytes, wg_id: str, sealed: Any, sig: str) -> Any:
+    """A kept event opened into memory with the task's key (`taskseal.unwrap_event`: a copy of a task is kept with
+    only its header in the clear), the author's verified key and the scope key of its epoch (`UNREADABLE` when it
+    cannot be opened, also once the task's key is gone)."""
+    opened = taskseal.unwrap_event(sealed)  # the task's layer first (ADR-776 section 2a); None once its key is gone
+    if opened is None:
+        raise KeyError("task_key_gone")
+    key = await load_scope_key(conn, storage_key, "wg", wg_id, opened["header"]["epoch"])
+    return parse_json(open_event(cast(bytes, key), opened, b64u_decode(sig)))
+
+
+async def params(
+    conn: AsyncConnection[Any], storage_key: bytes, prompt: ChildPrompt, *, child_id: str, parent_id: str
+) -> dict[str, Any] | None:
+    """The parameters of a listed instruction of a child placed here (module docstring), None while the event has not
+    arrived or when it is not an instruction of the parent to this child."""
+    cursor = await conn.execute(
+        "SELECT operation_id::text, wg_id::text, session_id::text, author_sig, sealed FROM runner.child_params"
+        " WHERE event_id = %s",
+        (prompt.params_event_id,),
+    )
+    row = await cursor.fetchone()
+    if row is None or row[0] != prompt.operation_id or row[2] != parent_id:
+        return None
+    try:
+        body = await _open(conn, storage_key, row[1], row[4], row[3])
+        kind, found = body["type"], dict(body["params"])
+        fits = body["operation_id"] == prompt.operation_id and (
+            (kind == INSTRUCT and found["session_id"] == child_id and isinstance(found["prompt"], str))
+            or (kind == REQUEST and isinstance(found["purpose"], str) and isinstance(found["prompt"], str))
+        )
+    except UNREADABLE:
+        return None
+    return {**found, "type": kind} if fits else None
+
+
+async def _outputs(
+    conn: AsyncConnection[Any], storage_key: bytes, child: RemoteChild
+) -> AsyncGenerator[tuple[str, dict[str, Any]]]:
+    """`(kind, body)` of the kept outputs of the child, newest first (an event that cannot be opened is skipped)."""
+    cursor = await conn.execute(
+        "SELECT kind, author_sig, sealed FROM runner.remote_child_event WHERE session_id = %s AND kind = %s"
+        " ORDER BY scope_seq DESC",
+        (child.session_id, "session.output"),
+    )
+    for kind, sig, sealed in await cursor.fetchall():
+        with contextlib.suppress(*UNREADABLE):
+            yield str(kind), dict(await _open(conn, storage_key, child.wg_id, sealed, sig))
+
+
+async def final_text(
+    conn: AsyncConnection[Any], storage_key: bytes, child: RemoteChild, newest: instructions.Instruction | None = None
+) -> str:
+    """The result of the child's instruction `newest` (`results.text_of` of its kept outputs): the message `tick` kept
+    when it closed the instruction's turn (`result_message`), else the last message of that turn as far as it arrived
+    (`turn_message`; `""` for a turn without one), so a turn a person typed into the child's pane afterwards is never
+    the instruction's result (KONZEPT E-56, as `turns.Turns._text` for a local child). Without an instruction, or
+    without a mark naming it, the child's newest message."""
+    message = None
+    if newest is not None:
+        message = newest.result_message
+        if message is None:
+            marked, message = await turn_message(conn, storage_key, child, newest.operation_id)
+            if marked and message is None:
+                return ""
+    return await results.text_of(_outputs(conn, storage_key, child), message)
+
+
+async def turn_message(
+    conn: AsyncConnection[Any], storage_key: bytes, child: RemoteChild, instruction_id: str
+) -> tuple[bool, str | None]:
+    """`(marked, message)`: whether a mark names the instruction (`mark_accepted`), and the `message_id` of the last
+    message of the turn it began, by the child's own order (`scope_seq`): its outputs above the mark and below the next
+    start mark - those before the end mark of the instruction (`mark_ended`, `turn_end_of`), then the records right
+    after it that continue the transcript turn of the last of them (the outputs of a turn's last message may follow its
+    end). The first output after the end of another transcript turn - a turn a person typed into the pane - ends it; a
+    turn whose outputs all follow its end takes the transcript turn of the first of them. An output of a transcript turn
+    at or above the `turn_ceiling` of the end mark - a prompt the child accepted during the instruction's turn, for
+    example one a person typed while the platform waited to continue it (`model.retry`) - is none of the turn's
+    (`instructions.ceiling`, as `results.final` for a local child). None without an output."""
+    cursor = await conn.execute(
+        "SELECT kind, scope_seq, turn_end, instruction_id::text, author_sig, sealed FROM runner.remote_child_event"
+        " WHERE session_id = %s ORDER BY scope_seq",
+        (child.session_id,),
+    )
+    rows = await cursor.fetchall()
+    mark = next((row[1] for row in rows if row[3] == instruction_id and row[2] is None), None)
+    if mark is None:
+        return False, None
+    after = [row for row in rows if row[1] > mark]
+    bound = next((row[1] for row in after if row[0] == MARK and row[2] is None), None)
+    end = next((row for row in after if row[2] is not None and row[3] == instruction_id), None)
+    stop = None if end is None else end[1]
+    ceiling = None if end is None else await _ceiling(conn, storage_key, child, end[5], end[4])
+    before: list[tuple[str, int]] = []
+    later: list[tuple[str, int]] = []
+    for kind, seq, _end, _named, sig, sealed in after:
+        if kind != "session.output" or (bound is not None and seq > bound):
+            continue
+        with contextlib.suppress(*UNREADABLE):
+            body = await _open(conn, storage_key, child.wg_id, sealed, sig)
+            entry = (str(body.get("message_id", "")), results.turn_of(body))
+            if ceiling is not None and entry[1] >= ceiling:
+                continue  # a prompt accepted during the instruction's turn began this one: none of its result
+            (before if stop is None or seq < stop else later).append(entry)
+    run = later if not before else [before[-1], *later]
+    if not run:
+        return True, None
+    chosen = run[0]
+    for entry in run[1:]:
+        if entry[1] != run[0][1]:
+            break  # another transcript turn after the instruction's: no part of its result
+        chosen = entry
+    return True, chosen[0]
+
+
+async def _ceiling(
+    conn: AsyncConnection[Any], storage_key: bytes, child: RemoteChild, sealed: Any, sig: str
+) -> int | None:
+    """The `turn_ceiling` an end mark names (`mark_ended`), None without one or when it cannot be opened."""
+    with contextlib.suppress(*UNREADABLE):
+        found = (await _open(conn, storage_key, child.wg_id, sealed, sig))["details"].get("turn_ceiling")
+        return found if type(found) is int and found > 0 else None
+    return None
+
+
+async def turn_end_of(conn: AsyncConnection[Any], child_id: str, instruction_id: str) -> datetime | None:
+    """When the end of the turn the child began with `instruction_id` arrived, None while it has not: the end mark
+    naming the instruction (`mark_ended`) whose `scope_seq` lies above its start mark (`mark_accepted`). Only the
+    child's device ends a turn: a `Stop` or `StopFailure` of the child ends nothing here, so a turn a retryable model
+    error ended runs on while the platform continues it on the child's device (`model.retry`), as for a local child.
+    The child's own event order decides, never the times its events arrived here."""
+    cursor = await conn.execute(
+        "SELECT e.received_at FROM runner.remote_child_event m JOIN runner.remote_child_event e"
+        " ON e.session_id = m.session_id AND e.instruction_id = m.instruction_id AND e.turn_end IS NOT NULL"
+        " AND e.scope_seq > m.scope_seq"
+        " WHERE m.session_id = %s AND m.instruction_id = %s AND m.turn_end IS NULL ORDER BY m.scope_seq, e.scope_seq"
+        " LIMIT 1",
+        (child_id, instruction_id),
+    )
+    row = await cursor.fetchone()
+    return None if row is None else cast(datetime, row[0])
+
+
+# -- the controller's part --------------------------------------------------------------------------------------------
+
+
+class Remote:
+    """The remote children of one daemon (module docstring); `controller` is `controller.Subagents`."""
+
+    def __init__(self, controller: Any) -> None:
+        from agent_runner.subagents.controller import (  # noqa: PLC0415 - the controller imports this module
+            FRESH_S,
+            SETTLE_MAX_S,
+            SETTLE_S,
+        )
+        from agent_runner.subagents.turns import WAIT_S  # noqa: PLC0415 - the turns import this module
+
+        self.c = controller
+        self.env = controller.env
+        self.settle_s = SETTLE_S
+        """The end of a remote child's turn settles no earlier than this after this device first saw it (`_settled`):
+        the outputs of the turn's last message may follow its end mark (the controller's `SETTLE_S`, the same job for a
+        local child's transcript records that follow the end)."""
+        self.settle_max_s = SETTLE_MAX_S
+        """The outer bound of that settling (the controller's `SETTLE_MAX_S`): a workgroup scope that never drains
+        (blocked, or the hub keeps answering `more`) or a device without an inbox never holds a turn open for good."""
+        self.ends: dict[str, tuple[float, int | None]] = {}
+        """Per turn end seen and not settled yet (`child:instruction`): when this device first saw it, and the inbox's
+        pull count once `settle_s` had passed (a later pull that drains the workgroup's scope settles it); the end of a
+        child as `child:end`."""
+        self.closing: dict[str, tuple[RemoteChild, str | None]] = {}
+        """The children whose end `reconcile` recorded and whose end ping waits for the end to settle (`tick`), with
+        the ID of their newest instruction; it lives in memory only, so the first `tick` of a daemon fills it again from
+        the store (`_restore`)."""
+        self.restored = False
+        """Whether `tick` took up the end pings of the children that ended before this daemon started (`_restore`)."""
+        self.done: set[str] = set()
+        """The children whose end settled (`_end_settled`)."""
+        self.fresh_s = FRESH_S
+        """A child the hub does not list (yet) is not taken for ended within this time of its record, and a `jobs`
+        report the hub does not list is sent again after it: a desired state may predate them (the controller's
+        `FRESH_S`, the same job for local children)."""
+        self.wait_s = WAIT_S
+        """The pause of an executor that waits for the hub's listing (`turns.WAIT_S`, the pause of an instruction
+        that waits for its turn)."""
+        self.placing: dict[str, asyncio.Task[None]] = {}
+        """The starts and hand-overs of children placed here under way, one per child."""
+        self.pinged: set[str] = set()
+        self.waiting: dict[str, float] = {}
+        """When the clock of a placed child whose request this device could not take yet started (`PARAMS_WAIT_S`)."""
+        self.first_pull: dict[str, int] = {}
+        """The inbox's pull count when this device first saw such a child: its clock starts once a later pull drained
+        the workgroup's scope (`inbox.pull.Inbox.drained`)."""
+        self.sighted: dict[str, float] = {}
+        """When this device first saw such a child (the start of `PARAMS_CEILING_S`)."""
+        self.jobs: dict[str, tuple[bool, float]] = {}
+        """The `jobs` last reported per child placed here and when (`report_jobs`)."""
+
+    def line(self, text: str) -> None:
+        self.c.line(f"remote {text}")
+
+    def _require_move(self) -> None:
+        """An instruction or stop of a parent here to its child elsewhere needs a hub that takes `child_prompt`."""
+        if not moving(self.env.desired):
+            raise OperationFailed("upstream_error", message=NO_MOVE)
+
+    async def _route(self, operation_id: str, child_id: str, step: str, *, code: str | None = None) -> None:
+        """The item `child_prompt`, only to a hub that sends `capacity_move` (`moving`); a hub that stopped sending
+        it gets none (a start or hand-over under way when it stopped)."""
+        if not moving(self.env.desired):
+            self.line(f"not_routed child_session_id={child_id} operation_id={operation_id} step={step}")
+            return
+        body = {"operation_id": operation_id, "session_id": child_id, "step": step, "at": self.env.at()}
+        if code is not None:
+            body["code"] = code
+        async with self.env.transaction() as conn:
+            await self.env.outbox.enqueue(conn, ITEM, body)
+
+    # -- the parent's device --------------------------------------------------------------------------------------
+
+    async def start(self, ctx: OperationContext, child: RemoteChild) -> dict[str, Any]:
+        """`subagent.request` of a child the hub placed elsewhere: its first instruction; the result once the hub lists
+        the child started (any state but `requested`), as a local start answers once the start ran. A child whose
+        device failed it (`failed`, e.g. `agent_start_failed` after `PARAMS_WAIT_S`) or that ended fails the request."""
+        await self.c.turns.record_request(ctx.operation, child.session_id, child.parent_id)
+        self.line(f"placed child_session_id={child.session_id} parent_session_id={child.parent_id}")
+        while True:
+            entry = listing(self.env.desired).get(child.session_id)
+            state = None if entry is None else entry.get("state")
+            if state is None or state == "requested":
+                state = (await self._current(child.session_id)).state  # an end the reconcile recorded
+            if state in FINAL or state == "stopping":
+                self.line(f"start_failed child_session_id={child.session_id} state={state}")
+                raise OperationFailed("upstream_error", message=START_FAILED)
+            if state != "requested":
+                return {"session_id": child.session_id}
+            await self.c.sleep(self.wait_s)
+
+    def _own(self, child: RemoteChild, parent: Any) -> None:
+        if child.parent_id != parent.id or child.task_id != parent.task_id or child.state in ENDING:
+            raise OperationFailed("not_found", message=NOT_CHILD)
+
+    async def _current(self, child_id: str) -> RemoteChild:
+        async with store_session(self.env.db) as conn:
+            found = await get(conn, child_id)
+        assert found is not None
+        return found
+
+    async def instruct(self, ctx: OperationContext, child: RemoteChild, prompt: str) -> dict[str, Any]:
+        """`subagent.instruct` of a remote child (module docstring); `prompt` travels in the operation's params."""
+        op = ctx.operation
+        self._own(child, ctx.session)
+        self._require_move()
+        async with self.env.transaction() as conn:
+            await instructions.add(
+                conn,
+                operation_id=op.id,
+                child_id=child.session_id,
+                parent_id=child.parent_id,
+                actor_id=op.actor_id,
+                created_at=op.created_at,
+            )
+        await self._route(op.id, child.session_id, ROUTED)
+        self.line(f"routed child_session_id={child.session_id} operation_id={op.id} chars={len(prompt)}")
+        while True:
+            listed = listing(self.env.desired).get(child.session_id)
+            refused = {item["operation_id"]: item["code"] for item in (listed or {}).get("refused", [])}
+            if op.id in refused:
+                # the child's device can never hand it over (a terminal answer): the operation fails with its code
+                raise OperationFailed(str(refused[op.id]), message=REFUSED)
+            if listed is not None and op.id in listed.get("accepted", []):
+                async with self.env.transaction() as conn:
+                    await instructions.delivered(conn, op.id, datetime.fromtimestamp(self.env.wall(), UTC))
+                return {"session_id": child.session_id, "instruction_id": op.id}
+            if (await self._current(child.session_id)).state in ENDING:
+                raise OperationFailed("not_found", message=ENDED)
+            await self.c.sleep(self.wait_s)
+
+    async def stop(self, ctx: OperationContext, child: RemoteChild) -> dict[str, Any]:
+        """`subagent.stop` of a remote child (module docstring)."""
+        if child.state in FINAL and child.parent_id == ctx.session.id:
+            return {"session_id": child.session_id, "state": child.state}
+        if child.parent_id != ctx.session.id or child.task_id != ctx.session.task_id:
+            raise OperationFailed("not_found", message=NOT_CHILD)
+        self._require_move()
+        await self._route(ctx.operation.id, child.session_id, ROUTED)
+        while (found := await self._current(child.session_id)).state not in ENDING:
+            await self.c.sleep(self.wait_s)
+        return {"session_id": child.session_id, "state": found.state if found.state in FINAL else "stopping"}
+
+    async def reconcile(self, desired: Mapping[str, Any] | None) -> None:
+        """The states of the remote children from `remote_children`, then the pruning: the kept events of remote
+        children that ended longer ago than `MAX_ENDED_AGE` (their rows stay), their ping keys and ends, and - only
+        against a device state the hub sent - kept `operation.params` events older than `KEEP_PARAMS` that no child
+        placed here lists, and the clocks of children and instructions no longer listed (`_late`)."""
+        listed = listing(desired)
+        here = placed(desired)
+        kept = [prompt.params_event_id for prompts in here.values() for prompt in prompts]
+        now = datetime.fromtimestamp(self.env.wall(), UTC)
+        ended: list[RemoteChild] = []
+        async with self.env.transaction() as conn:
+            for child in await live(conn):
+                entry = listed.get(child.session_id)
+                if entry is None and (now - child.created_at).total_seconds() < self.fresh_s:
+                    continue
+                state = "stopped" if entry is None else str(entry.get("state", child.state))
+                await conn.execute(
+                    "UPDATE runner.remote_child SET state = %s, ended_at = CASE WHEN %s THEN %s ELSE ended_at END"
+                    " WHERE session_id = %s",
+                    (state, state in FINAL, now, child.session_id),
+                )
+                if state in FINAL:
+                    ended.append(replace(child, state=state, ended_at=now))
+            await conn.execute(
+                "DELETE FROM runner.remote_child_event e USING runner.remote_child c"
+                " WHERE e.session_id = c.session_id AND c.ended_at < %s",
+                (now - MAX_ENDED_AGE,),
+            )
+            cursor = await conn.execute(
+                "SELECT session_id::text FROM runner.remote_child WHERE ended_at IS NULL OR ended_at >= %s",
+                (now - MAX_ENDED_AGE,),
+            )
+            recent = {str(row[0]) for row in await cursor.fetchall()}
+            if desired is not None:
+                await conn.execute(
+                    "DELETE FROM runner.child_params WHERE kept_at < now() - make_interval(secs => %s)"
+                    " AND NOT (event_id::text = ANY(%s::text[]))",
+                    (KEEP_PARAMS.total_seconds(), kept),
+                )
+            newest = await instructions.newest_delivered(conn, [child.session_id for child in ended])
+        self.pinged = {key for key in self.pinged if key.split(":", 1)[0] in recent}
+        self.ends = {key: value for key, value in self.ends.items() if key.split(":", 1)[0] in recent}
+        self.done &= recent
+        if desired is not None:
+            current = set(here) | {prompt.operation_id for prompts in here.values() for prompt in prompts}
+            for clocks in (self.waiting, self.first_pull, self.sighted):
+                for key in [key for key in clocks if key not in current]:
+                    del clocks[key]
+        for child in ended:
+            # the end pings once it settled, with the ID of its newest instruction, as a local child's end
+            # (`controller._ended`)
+            found = newest.get(child.session_id)
+            self.closing[child.session_id] = (child, None if found is None else found.operation_id)
+        self.c.wake()
+
+    async def tick(self) -> None:
+        """On the child's device the jobs of the children placed here (`report_jobs`); on the parent's device every
+        handed-over instruction of a remote child whose turn is still open and has its end mark above its start mark
+        (`turn_end_of`) that settled (`_settled`), oldest first: that instruction's turn ended and the parent is
+        pinged once per daemon and instruction (module docstring). Not only the newest: the child's device may have
+        accepted a later instruction before this device saw the end of an earlier turn - the hub's listing and the inbox
+        are two channels - and each turn is closed and pinged on its own, as `turns.Turns.ping_earlier` does for a local
+        child. Then the end ping of every child whose recorded end settled (`closing`, `_end_settled`); the first tick
+        of a daemon takes up the end pings of children that ended before it started and pings again the turns of live
+        children that ended before it started (`_restore`)."""
+        await self.report_jobs()
+        async with store_session(self.env.db) as conn:
+            restored = [] if self.restored else await self._restore(conn)
+            running = {child.session_id: child for child in await live(conn)}
+            pending = await instructions.open_delivered(conn, list(running))
+        for child, turn_id in restored:
+            await self._ping(child, f"{child.session_id}:{turn_id}", turn_id)
+        for found in pending:
+            child = running[found.child_session_id]
+            key = f"{child.session_id}:{found.operation_id}"
+            assert found.delivered_at is not None
+            async with self.env.transaction() as conn:
+                ended = await turn_end_of(conn, child.session_id, found.operation_id)
+                if ended is None or not self._settled(key, child.wg_id):
+                    continue
+                await instructions.accepted(conn, child.session_id, found.operation_id, found.delivered_at)
+                await instructions.turn_ended(conn, child.session_id, ended)
+                # the turn's own last message is the instruction's result, kept now (a later typed turn is none)
+                _marked, message = await turn_message(conn, self.env.storage_key, child, found.operation_id)
+                await instructions.result_message(conn, found.operation_id, message)
+            self.ends.pop(key, None)
+            self.line(f"turn_ended child_session_id={child.session_id} instruction_id={found.operation_id}")
+            await self._ping(child, key, found.operation_id)
+        for child_id, (ended_child, instruction_id) in list(self.closing.items()):
+            if not self._end_settled(ended_child):
+                continue
+            del self.closing[child_id]
+            self.line(f"end_settled child_session_id={child_id} state={ended_child.state}")
+            await self._ping(ended_child, f"{child_id}:end", instruction_id)
+
+    async def _restore(self, conn: AsyncConnection[Any]) -> list[tuple[RemoteChild, str]]:
+        """The end pings that a former daemon may not have sent: `reconcile` recorded the end in the store, but
+        `closing` lives in memory only. Every remote child that ended within `store.RECENT_S` and that this daemon has
+        neither put into `closing` nor pinged goes into `closing` with the ID of its newest handed-over instruction, so
+        `tick` pings it once its end settled (`_end_settled`: an end older than `settle_max_s` at once, a younger one
+        like an end seen now), as `controller.Subagents.tick` pings a local child that ended before a restart again
+        with its stable ping ID; the guest drops a repeat.
+
+        The turn pings likewise: `tick` closes a turn in the store and only then pings it, so a daemon that stopped
+        between the two never sent that ping. Answered are the instructions of every live remote child whose turn ended
+        within `store.RECENT_S`, oldest end first, which `tick` pings again with their stable ping IDs
+        (`turns.ping_id`). (An ended child's last turn shares its ping ID with the child's end ping above.)"""
+        since = datetime.fromtimestamp(self.env.wall() - store.RECENT_S, UTC)
+        cursor = conn.cursor(row_factory=dict_row)
+        await cursor.execute(
+            f"SELECT {COLUMNS} FROM runner.remote_child WHERE ended_at >= %s ORDER BY ended_at, session_id", (since,)
+        )
+        ended = [
+            child
+            for child in (RemoteChild(**row) for row in await cursor.fetchall())
+            if child.session_id not in self.closing and f"{child.session_id}:end" not in self.pinged
+        ]
+        newest = await instructions.newest_delivered(conn, [child.session_id for child in ended])
+        for child in ended:
+            found = newest.get(child.session_id)
+            self.closing[child.session_id] = (child, None if found is None else found.operation_id)
+            self.line(f"end_restored child_session_id={child.session_id} state={child.state}")
+        running = {child.session_id: child for child in await live(conn)}
+        turns = [
+            (running[found.child_session_id], found.operation_id)
+            for found in await instructions.ended_since(conn, list(running), since)
+        ]
+        for child, instruction_id in turns:
+            self.line(f"turn_restored child_session_id={child.session_id} instruction_id={instruction_id}")
+        self.restored = True
+        return turns
+
+    def _end_settled(self, child: RemoteChild) -> bool:
+        """Whether the recorded end of `child` settled, so the outputs of its last turn that follow the hub's listing
+        of its end arrived: as a turn's end (`_settled`, from this device's first sight of the end), or once its end is
+        `settle_max_s` old on the wall clock (an end recorded before a restart of this daemon). A `failed` child has no
+        final text: its end needs no settling, as for a local child (`controller.Subagents.settled`)."""
+        if child.state == "failed" or child.session_id in self.done:
+            return True
+        key = f"{child.session_id}:end"
+        old = self.env.wall() - cast(datetime, child.ended_at).timestamp() >= self.settle_max_s
+        if not old and not self._settled(key, child.wg_id):
+            return False
+        self.ends.pop(key, None)
+        self.done.add(child.session_id)
+        return True
+
+    def _settled(self, key: str, wg_id: str) -> bool:
+        """Whether the end `key` (a turn's seen by `tick`, or a child's, `_end_settled`) settled, so the outputs of the
+        last message that follow it arrived: `settle_s` after this device first saw the end, and a pull begun after that
+        moment drained the workgroup's scope (`inbox.pull.Inbox.drained`: it holds every event the hub had then); at
+        the latest `settle_max_s` after the first sight."""
+        from agent_runner.inbox.pull import inbox_for  # noqa: PLC0415 - the inbox discovers this area's consumer
+
+        now = self.env.clock()
+        seen, mark = self.ends.setdefault(key, (now, None))
+        if now - seen >= self.settle_max_s:
+            return True
+        inbox = inbox_for(self.env.context)
+        if now - seen < self.settle_s or inbox is None:
+            return False  # too early, or no inbox that could drain: the outer bound decides
+        if mark is None:
+            mark = inbox.started
+            self.ends[key] = (seen, mark)
+        return inbox.drained.get(wg_id, 0) > mark
+
+    async def _ping(self, child: RemoteChild, key: str, instruction_id: str | None) -> None:
+        """`subagent.finished` to a parent that has not ended, once per daemon and `key` (a turn, or the end), with the
+        stable ping ID of `instruction_id` (`turns.ping_id`; None: the ID per child, `controller.ping_id`), as for a
+        local child."""
+        from agent_runner.subagents.controller import ping_id as child_ping_id  # noqa: PLC0415 - imports this module
+        from agent_runner.subagents.turns import ping_id  # noqa: PLC0415 - turns uses this module
+
+        if self.c.notify is None or key in self.pinged:
+            return
+        async with store_session(self.env.db) as conn:
+            parent = await records.get(conn, child.parent_id)
+        if parent is None or parent.state in FINAL:
+            return
+        self.pinged.add(key)
+        found = child_ping_id(child.session_id) if instruction_id is None else ping_id(child.session_id, instruction_id)
+        try:
+            ping = FinishedPing(child.parent_id, child.session_id, found)
+            await self.c.notify(self.env.context, ping)
+        except Exception as exc:
+            self.line(f"notify_failed child_session_id={child.session_id} error={type(exc).__name__}")
+
+    async def view(self, caller: Any, child: RemoteChild) -> dict[str, Any] | None:
+        """`get_subagent_result` for a remote child of `caller` (module docstring), None for anyone else's."""
+        if child.parent_id != caller.id or child.task_id != caller.task_id:
+            return None
+        async with store_session(reader(self.env.db)) as conn:
+            newest = (await instructions.newest(conn, [child.session_id])).get(child.session_id)
+            if child.state in ENDING:
+                return await self._ended_view(conn, child, newest)
+            if newest is None or newest.ended_at is None:
+                state = child.state if child.state in START_CHAIN else "working"
+                answer: dict[str, Any] = {"session_id": child.session_id, "state": state}
+                return answer if newest is None else {**answer, "instruction_id": newest.operation_id}
+            return {
+                "session_id": child.session_id,
+                "state": "suspended" if child.state in SUSPENDED else "idle",
+                "final_text": await final_text(conn, self.env.storage_key, child, newest),
+                "finished_at": time_text(newest.ended_at.timestamp()),
+                "instruction_id": newest.operation_id,
+            }
+
+    async def _ended_view(
+        self, conn: AsyncConnection[Any], child: RemoteChild, newest: instructions.Instruction | None
+    ) -> dict[str, Any]:
+        """`view` of a child that ends or ended: `stopping` until its end settled (`_end_settled`: its last outputs
+        may still come), then `failed`, or `stopped` with the last message of its last turn, as for a local child
+        (`turns.Turns._ended_view`)."""
+        if child.state == "stopping" or not self._end_settled(child):
+            return {"session_id": child.session_id, "state": "stopping"}
+        finished = time_text(cast(datetime, child.ended_at).timestamp())
+        if child.state == "failed":
+            return {"session_id": child.session_id, "state": "failed", "finished_at": finished}
+        found = {
+            "session_id": child.session_id,
+            "state": "stopped",
+            "final_text": await final_text(conn, self.env.storage_key, child, newest),
+            "finished_at": finished,
+        }
+        return found if newest is None else {**found, "instruction_id": newest.operation_id}
+
+    # -- the child's device ---------------------------------------------------------------------------------------
+
+    def place(self, item: Desired, prompts: list[ChildPrompt], *, known: bool) -> None:
+        """Start a listed child (`known` False) or hand its further instructions over, one task per child at a time;
+        nothing while the hub sends no `capacity_move` (`moving`)."""
+        running = self.placing.get(item.session_id)
+        if (running is not None and not running.done()) or not moving(self.env.desired):
+            return
+        work = self._start(item, prompts) if not known else self._deliver(item, prompts)
+        self.placing[item.session_id] = asyncio.ensure_future(work)
+
+    async def _start(self, item: Desired, prompts: list[ChildPrompt]) -> None:
+        from agent_runner.subagents.controller import ChildSpec  # noqa: PLC0415 - the controller uses this module
+
+        parent_id = cast(str, item.parent_session_id)
+        first = prompts[0] if prompts else None
+        async with store_session(self.env.db) as conn:
+            found = None if first is None else await params(
+                conn, self.env.storage_key, first, child_id=item.session_id, parent_id=parent_id
+            )  # fmt: skip
+        if first is None or found is None or found["type"] != REQUEST:
+            await self._overdue(item)
+            return
+        self._forget(item.session_id)
+        desired = item  # the hub lists the parent's binding for a child without a model of its own (ADR-791 section 2)
+        model = found.get("model_id")
+        requested = model if isinstance(model, str) and model else None
+        if requested is not None:
+            desired = requested_model(item, requested)
+        self.c.specs[item.session_id] = ChildSpec(
+            operation_id=first.operation_id,
+            parent_id=parent_id,
+            task_id=item.task_id,
+            purpose=str(found["purpose"]),
+            prompt=str(found["prompt"]),
+            actor_id=first.triggered_by,
+        )
+        at = datetime.fromtimestamp(self.env.wall(), UTC)
+        async with store_session(self.env.db) as conn:
+            await instructions.add(
+                conn,
+                operation_id=first.operation_id,
+                child_id=item.session_id,
+                parent_id=parent_id,
+                actor_id=first.triggered_by,
+                created_at=at,
+                delivered_at=at,
+                requested_model=requested,  # no operation row of the request here: a resume and the week read it
+            )
+        try:
+            # a start already scheduled is the same start; an ended one has left no task
+            with contextlib.suppress(Exception):
+                self.c.service.schedule_start(desired)
+                await asyncio.shield(self.c.service.tasks[item.session_id])
+        finally:
+            await self.c.forget_started(item.session_id)
+        async with store_session(self.env.db) as conn:
+            started = await records.get(conn, item.session_id)
+        if started is None:
+            return  # nothing recorded: the next reconcile starts it again
+        await self._route(first.operation_id, item.session_id, ACCEPTED)
+        self.line(f"started child_session_id={item.session_id} parent_session_id={item.parent_session_id}")
+        self.c.wake()
+
+    async def report_jobs(self) -> None:
+        """ADR-631 section 5: for each child placed here for a parent on another device, whether a job runs in one of
+        its work VMs (`workvm.manager.WorkVms.job_sessions`), sent to the hub as `jobs` of a `session_transition` of its
+        current state while it differs from what the hub lists (`jobs` of the child in `sessions`); the hub counts such
+        a child as keeping its parent's task, also while it is idle. The state is read and the item enqueued in one
+        transaction that holds the child's row under the order lock, as every transition of the session service does,
+        so the restated state is never older than a transition before it. A report the hub does not list within
+        `fresh_s` (a refused item, a lost one, a desired state that predates it) is sent again; so is one after a
+        restart, which lost the daemon's jobs. An ended or ending child reports nothing (the hub counts no ended
+        child), and nothing goes to a hub that sends no `capacity_move` (`moving`: the runner sends `jobs` only on that
+        sign)."""
+        from agent_runner.workvm import service as workvm_service  # noqa: PLC0415 - the work VM area is optional here
+
+        if not moving(self.env.desired):
+            return
+        vms = workvm_service.existing(self.env.context)
+        running = set() if vms is None else vms.job_sessions()
+        listed = with_jobs(self.env.desired)
+        now = self.env.clock()
+        for child_id in placed(self.env.desired):
+            jobs = child_id in running
+            sent = self.jobs.get(child_id)
+            if jobs == (child_id in listed) or (sent is not None and sent[0] == jobs and now - sent[1] < self.fresh_s):
+                continue
+            async with self.env.transaction() as conn:
+                await order_lock(conn)
+                child = await records.get(conn, child_id, lock=True)
+                if child is None or child.state in ENDING:
+                    continue
+                body = {"session_id": child_id, "state": child.state, "reason": None, "at": self.env.at(), "jobs": jobs}
+                await self.env.outbox.enqueue(conn, "session_transition", body)
+            self.jobs[child_id] = (jobs, now)
+            self.line(f"jobs child_session_id={child_id} running={int(jobs)}")
+
+    async def _overdue(self, item: Desired) -> None:
+        """A listed child whose request this device cannot take (not arrived, or not its parent's): after
+        `PARAMS_WAIT_S` after a pull since its first sight drained the workgroup's scope, or after `PARAMS_CEILING_S`
+        since its first sight when the scope never drains, it fails it like a child it never started
+        (`agent_start_failed`, `controller.Subagents.orphan`), so nothing hangs: the hub releases the booking and the
+        parent's request fails."""
+        waited = self._late(item.session_id, item.wg_id)
+        if waited is None:
+            return
+        self.line(f"request_missing child_session_id={item.session_id} waited_s={waited:g}")
+        await self.c.orphan(item)
+
+    def _late(self, key: str, wg_id: str) -> float | None:
+        """The wait after which the params event of `key` (a placed child's request: the child's ID; a further
+        instruction: its operation ID) counts as missing (`_overdue`), None while it may still come; the clocks of a
+        missing one are dropped."""
+        from agent_runner.inbox.pull import inbox_for  # noqa: PLC0415 - the inbox discovers this area's consumer
+
+        now = self.env.clock()
+        sighted = self.sighted.setdefault(key, now)
+        inbox = inbox_for(self.env.context)
+        first = self.first_pull.setdefault(key, -1 if inbox is None else inbox.started)
+        if now - sighted >= PARAMS_CEILING_S:
+            waited = PARAMS_CEILING_S  # the scope never drained: the outer bound ends the wait
+        elif inbox is None or inbox.drained.get(wg_id, 0) <= first:
+            return None  # the inbox has not reached the workgroup's head since it was listed: the event may come
+        elif now - self.waiting.setdefault(key, now) < PARAMS_WAIT_S:
+            return None
+        else:
+            waited = PARAMS_WAIT_S
+        self._forget(key)
+        return waited
+
+    def _forget(self, key: str) -> None:
+        """Drop the clocks of a placed child whose request was taken or that was failed, or of an instruction that was
+        taken or refused (`_late`)."""
+        self.waiting.pop(key, None)
+        self.first_pull.pop(key, None)
+        self.sighted.pop(key, None)
+
+    async def _deliver(self, item: Desired, prompts: list[ChildPrompt]) -> None:
+        parent_id = cast(str, item.parent_session_id)
+        for prompt in prompts:
+            async with store_session(self.env.db) as conn:
+                found = await params(conn, self.env.storage_key, prompt, child_id=item.session_id, parent_id=parent_id)
+            if found is None:
+                waited = self._late(prompt.operation_id, item.wg_id)
+                if waited is None:
+                    return  # its event has not arrived yet: the next reconcile looks again, in order
+                # never arrived, or dropped before the hub listed it: it can never be handed over
+                self.line(f"params_missing child_session_id={item.session_id} operation_id={prompt.operation_id}"
+                          f" waited_s={waited:g}")  # fmt: skip
+                await self._route(prompt.operation_id, item.session_id, REFUSED_STEP, code=MISSING_CODE)
+                continue
+            self._forget(prompt.operation_id)
+            if found["type"] == REQUEST:
+                # the child runs: its start took the request before the hub saw the acceptance
+                await self._route(prompt.operation_id, item.session_id, ACCEPTED)
+                continue
+            async with self.env.transaction() as conn:
+                await instructions.add(
+                    conn,
+                    operation_id=prompt.operation_id,
+                    child_id=item.session_id,
+                    parent_id=parent_id,
+                    actor_id=prompt.triggered_by,
+                    created_at=datetime.fromtimestamp(self.env.wall(), UTC),
+                )
+            try:
+                await self.c.turns.hand_over_waiting(
+                    _Op(prompt.operation_id, prompt.triggered_by), parent_id, item.session_id, str(found["prompt"])
+                )
+            except OperationFailed as failed:
+                self.line(f"hand_over_failed child_session_id={item.session_id} code={failed.code}"
+                          f" retryable={int(failed.retryable)}")  # fmt: skip
+                if failed.retryable:
+                    return  # the next reconcile tries again, in order
+                await self._route(prompt.operation_id, item.session_id, REFUSED_STEP, code=failed.code)
+                continue
+            await self._route(prompt.operation_id, item.session_id, ACCEPTED)
+            self.line(f"handed_over child_session_id={item.session_id} operation_id={prompt.operation_id}")
+
+    async def close(self) -> None:
+        pending = list(self.placing.values())
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)

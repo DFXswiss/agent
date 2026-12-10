@@ -139,7 +139,7 @@ describe('chat item workvm.run', () => {
     ['killed', 137, 'Killed', 'true'],
     ['timed_out', null, 'Timed out', 'true'],
     ['lost', null, 'Lost', 'true'],
-  ])('shows state %s with exit code %s', (state, exitCode, label, failed) => {
+  ])('shows state %s with exit code %s', async (state, exitCode, label, failed) => {
     const ended = state === 'running' ? {} : { ended_at: '2026-11-21T12:00:04.000Z', duration_ms: 3000 };
     renderItem(runItem, job({ state, exit_code: exitCode, ...ended }));
     const run = screen.getByTestId('chat.workvm.run');
@@ -151,6 +151,25 @@ describe('chat item workvm.run', () => {
     else expect(screen.getByTestId('chat.workvm.run.exit')).toHaveTextContent(`Exit code ${exitCode}`);
     if (state === 'running') expect(screen.queryByTestId('chat.workvm.run.duration')).toBeNull();
     else expect(screen.getByTestId('chat.workvm.run.duration')).toHaveTextContent('3.0 s');
+    // JOB-TIMELINE: an ended job offers its memory timeline (a lazy chunk), a running one not yet
+    if (state === 'running') expect(screen.queryByTestId('job.memory.open')).toBeNull();
+    else expect(await screen.findByTestId('job.memory.open')).toHaveTextContent('Memory timeline');
+  });
+
+  it('offers no memory timeline for an ended job of a dedicated Mac, which records none', async () => {
+    // a work VM's job first, so the lazy chunk of the button is loaded
+    const { unmount } = renderItem(
+      runItem,
+      job({ state: 'exited', exit_code: 0, ended_at: '2026-11-21T12:00:04.000Z' }),
+    );
+    await screen.findByTestId('job.memory.open');
+    unmount();
+    renderItem(
+      runItem,
+      job({ workvm_id: 'mac-0000000a', state: 'exited', exit_code: 0, ended_at: '2026-11-21T12:00:04.000Z' }),
+    );
+    expect(screen.getByTestId('chat.workvm.run')).toHaveAttribute('data-state', 'exited');
+    expect(screen.queryByTestId('job.memory.open')).toBeNull();
   });
 
   it('shows the output, its tail marker only when truncated, and a note without output', () => {

@@ -15,9 +15,16 @@ through a signed HTTP fetch by the hint handlers.
   providers, with every open session and every VM (ADR-088 section 3): when they do not fit into one frame of
   `MAX_FRAME_BYTES` (or a list would have more than `MAX_LIST_ITEMS`), several complete heartbeat frames follow each
   other, each with the same capacity and its share of `sessions` and `vms` (`split_heartbeat`; the hub uses every
-  frame on its own). `beat_soon()` sends the next one at once (the VM area calls it on every VM state change, so the
-  hub's start estimate, which depends on `pool_ready`, is not up to 15 s old). An early frame waits `EARLY_BEAT_S` (the
-  outbox push spacing) first, so a burst of VM changes (pool refill) coalesces into one frame.
+  frame on its own). Only the first of them carries the load measurement (`LOAD_KEYS`), so the hub stores one
+  measurement per heartbeat, not one per frame. `beat_soon()` sends the next one at once (the VM area calls it on
+  every VM state change, so the hub's start estimate, which depends on `pool_ready`, is not up to 15 s old). An early
+  frame waits `EARLY_BEAT_S` (the outbox push spacing) first, so a burst of VM changes (pool refill) coalesces into
+  one frame.
+- The load of the device is measured with the **regular** heartbeat only, every 15 s (ADR-819 section 2): a section
+  marked `timed` is told whether the heartbeat is the regular one (`WsClient.heartbeat_frame`), and the capacity of an
+  early heartbeat carries no measurement. An early heartbeat never moves the regular one: the regular heartbeat stays
+  due `HEARTBEAT_S` after the previous regular one (`WsClient._due`, kept over reconnects), so the device measures
+  every 15 s over a window of 15 s whatever the VM area sends in between.
 - A normal close by the hub (also when a heartbeat send meets it first) is `ws_closed`, everything else `ws_failed`.
 - The upgrade request announces the runner's capabilities in the header `Agent-Features` (`features`; ADR-060: the
   hub admits accounts into an org only while every device of it announced `log.admit`; ADR-075: `log.org_assign`
@@ -92,6 +99,8 @@ session read tools `get_usage`, `list_audit`, `list_workgroup_operations` and `g
 hub creates an analysis task only while every device of the organization announced it; `subscriptions.parallel` -
 logins of different subscriptions side by side (slot), the record's own mailbox, `account`, `extended`, `click`,
 `relay` and `mailbox.check {subscription_id}` (ADR-100 section 7), so clients send those only to such a device;
+`subscriptions` and `subscriptions.parallel` are left out while the login program is missing (`LOGIN_FEATURES`,
+`login_ready`): then the device takes neither a login nor a mailbox check of a subscription, which serves that login;
 `vnc` - `vnc.open` and the root field `vnc` of `claude.login` with its response `needs_human` (ADR-106), so clients
 send them only to such a device; `github.enablement` - company GitHub accounts act only in the workgroups they are
 enabled for and never in a private organization (ADR-113), so the hub stores an enablement only while every device of
@@ -102,11 +111,49 @@ SSH (ADR-544), so the agent tool's window asks only such a device and says other
 `terminal.files` - the follow-up `{session, files}` of `terminal.attach` that puts files dragged or pasted into the
 window into the session's workspace (ADR-544 section "Files into the window"), so the window filters a dragged path or
 a pasted image only for such a device and passes every key on unchanged otherwise; `task.model` - it reads
-`model_required` of a desired session and runs the task's model as a required model, from the next turn of a running
-session, counting the week of its model's family (ADR-641 sections 2, 3 and 6)."""
+`model_required` of a desired session and runs the task's model as a required model from the session's first
+resolution, which binds it (ADR-791), counting the week of its model's family (ADR-641 sections 2 and 6)."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
+CI_CHECKS = "ci.checks"
+
+
+def _ci_area(home: Any) -> bool:
+    """The device runs CI checks: its `ci/area.json` fits and names a spool (`agent_runner.ci.tasks.settings`)."""
+    from agent_runner.ci.tasks import settings  # noqa: PLC0415 - the CI area imports the session service
+
+    found = settings(home)
+    return found is not None and found.spool is not None
+
+
+LOGIN_FEATURES = ("subscriptions", "subscriptions.parallel")
+"""The features that bring subscription logins to this device (the hub's purposes `subscription_login`,
+`subscription_parallel` and `subscription_screen`, `agent_hub.requests.purposes`), and with them the mailbox check of a
+subscription (`mailbox.check {subscription_id}`, chosen by `subscription_parallel`)."""
+LOGIN_CLI_MISSING = "login.cli_missing"
+"""Announced instead of `LOGIN_FEATURES` while the login program is missing (`login_ready`): the hub then chooses
+another device for a login, and the clients name the cause (`login_cli_missing`) when no device can serve it."""
+
+
+def login_ready(context: Any) -> bool:
+    """Whether the login program (`LOGIN_ARGV`, 05-runner.md section 11.2) resolves in the daemon's `PATH` exactly as a
+    login would start it (`login.relay.resolve`): the program and the lookup of the doctor check `login_cli`, so the
+    announcement and that check never disagree (`SUBSCRIPTION_LOGIN_ARGV` starts the same program by default, `claude`;
+    a test double may replace `LOGIN_ARGV` alone, as the end-to-end tests do). Production 2026-12-07: a device without
+    Claude Code on its host announced `subscriptions`, the hub chose it, and every login there ended at once with
+    `login_cli_failed`. A context without the login settings (no `config`) has nothing to check."""
+    argv = getattr(getattr(context, "config", None), "login_argv", None)
+    if not argv:
+        return True
+    from agent_runner.login import relay  # noqa: PLC0415 - the login area is loaded only when a check is due
+
+    env = getattr(getattr(context, "host", None), "env", None) or {}
+    try:
+        relay.resolve(tuple(argv), str(env.get("PATH", "")))
+    except relay.LoginFailed:
+        return False
+    return True
 
 
 def features(context: Any) -> tuple[str, ...]:
@@ -114,9 +161,15 @@ def features(context: Any) -> tuple[str, ...]:
     App or the GitHub App) has its client ID; `github.oauth_app` - the OAuth App's (its token reaches every
     repository of the account; the web sends the step "connect" of a held operation only to such a device);
     `github.operator` - the operator's GitHub account is configured (users approved for it connect without a device
-    flow, ADR-053)."""
+    flow, ADR-053); `ci.checks` - the device has a CI area that runs checks (ADR-631 section 8: the hub hands CI checks
+    of a device short of room only to such a device, `agent_hub.handover.target`). While the login program is missing
+    (`login_ready`) `LOGIN_FEATURES` give way to `LOGIN_CLI_MISSING`; the check runs at every connection and after
+    every heartbeat (`WsClient._heartbeats`), so a device announces the logins again within one heartbeat after the
+    program was installed."""
     config = getattr(context, "config", None)
     found = list(FEATURES)
+    if not login_ready(context):
+        found = [name for name in found if name not in LOGIN_FEATURES] + [LOGIN_CLI_MISSING]
     oauth = getattr(config, "github_oauth_client_id", None)
     if oauth or getattr(config, "github_client_id", None):
         found.append(DEVICE_FLOW)
@@ -124,6 +177,9 @@ def features(context: Any) -> tuple[str, ...]:
         found.append(OAUTH_APP)
     if getattr(config, "operator_github_token_file", None) is not None:
         found.append(OPERATOR_GITHUB)
+    home = getattr(config, "home", None)
+    if home is not None and _ci_area(home):
+        found.append(CI_CHECKS)
     return tuple(found)
 
 
@@ -155,12 +211,21 @@ own overflow."""
 MAX_LIST_ITEMS = 1000
 """Items per list of one heartbeat frame (`contracts/ws/device/heartbeat.json`, the hub's `stream.ws`)."""
 SPLIT_LISTS = ("sessions", "vms")
+LOAD_KEYS = ("cpu_use_pct", "memory_use_pct")
+"""The load measurement in a heartbeat's capacity (`vm.hostload`, ADR-819 section 2; the hub's
+`agent_hub.scheduler.core.LOAD_KEYS`): one measurement per heartbeat, so only its first frame carries it."""
 
 
 def split_heartbeat(frame: Mapping[str, object]) -> list[str]:
     """The heartbeat as one or more complete frames (module docstring): each carries the same capacity and its share of
-    `sessions` and `vms`, in order, at most `MAX_FRAME_BYTES` bytes and `MAX_LIST_ITEMS` items per list."""
+    `sessions` and `vms`, in order, at most `MAX_FRAME_BYTES` bytes and `MAX_LIST_ITEMS` items per list. The load
+    measurement of the capacity (`LOAD_KEYS`) is in the first frame only: the hub stores a measurement for every frame
+    that carries one."""
     base = {**frame, **{name: [] for name in SPLIT_LISTS}}
+    capacity = base.get("capacity")
+    later = dict(base)
+    if isinstance(capacity, Mapping):
+        later["capacity"] = {key: value for key, value in capacity.items() if key not in LOAD_KEYS}
     base_size = len(_dumps(base))
     frames: list[dict[str, list[object]]] = []
     current: dict[str, list[object]] = {name: [] for name in SPLIT_LISTS}
@@ -176,7 +241,7 @@ def split_heartbeat(frame: Mapping[str, object]) -> list[str]:
             current[name].append(item)
             size += added
     frames.append(current)
-    return [_dumps({**base, **share}) for share in frames]
+    return [_dumps({**(later if index else base), **share}) for index, share in enumerate(frames)]
 
 
 def _dumps(value: object) -> str:
@@ -246,10 +311,16 @@ class WsClient:
         self.connects = 0
         # True while a socket is open (metric `agent_runner_device_hub_connected`, RUN-15).
         self.connected = False
+        self.announced: tuple[str, ...] = ()
+        """The features the current connection announced (`run`, `_heartbeats`)."""
         self._beat = asyncio.Event()
+        self._due: float | None = None
+        """The `clock` time the next regular heartbeat is due at (`_heartbeats`); None before the first one. Kept over
+        reconnects, so a new connection does not measure the load again before its 15 s are over."""
 
     def beat_soon(self) -> None:
-        """Send the next heartbeat now instead of at the end of the period (module docstring)."""
+        """Send the next heartbeat now instead of at the end of the period (module docstring). It is an early
+        heartbeat: it carries no load measurement and does not move the regular one."""
         self._beat.set()
 
     async def name_headers(self) -> dict[str, str]:
@@ -263,28 +334,55 @@ class WsClient:
             self._name_headers = name_headers(name)
         return self._name_headers
 
+    async def announcement(self) -> tuple[str, ...]:
+        """`features` of the context, computed in a thread: `login_ready` looks the login program up in the file
+        system, which never runs on the event loop."""
+        return await asyncio.to_thread(features, self.context)
+
     def line(self, text: str) -> None:
         self.log.write(f"runner.sync {text}\n")
         self.log.flush()
 
-    async def heartbeat_frame(self) -> dict[str, object]:
+    async def heartbeat_frame(self, regular: bool = True) -> dict[str, object]:
+        """The heartbeat from the registered sections. `regular`: it is the heartbeat of the 15 s period, not an early
+        one (`beat_soon`); a section marked `timed` is told, the others are asked as always."""
         frame: dict[str, object] = {"type": "heartbeat", "capacity": dict(EMPTY_CAPACITY), "sessions": [], "vms": []}
         for name, section in sorted(self.sections.items()):
             try:
-                frame[name] = await section.provide(self.context)
+                if section.timed:
+                    frame[name] = await section.provide(self.context, regular)
+                else:
+                    frame[name] = await section.provide(self.context)
             except Exception as exc:
                 self.line(f"heartbeat_section_failed field={name} error={type(exc).__name__}")
         return frame
 
     async def _heartbeats(self, socket: Socket) -> None:
+        """Heartbeats until the announcement of this connection no longer holds (`features`, for example the login
+        program was installed or removed): then the session ends, and the next connection announces the new set.
+
+        A heartbeat is the regular one when the period since the previous regular one is over (`_due`; the first one
+        of the daemon is regular); every other one is early (`beat_soon`) and leaves `_due` where it is, so the
+        regular heartbeat - the one that measures the load - comes every `HEARTBEAT_S` whatever is sent in between."""
+        elapsed = False
         while True:
             self._beat.clear()
-            for frame in split_heartbeat(await self.heartbeat_frame()):
+            now, due = self.clock(), self._due
+            regular = elapsed or due is None or now >= due
+            if due is None or regular:
+                due = self._due = now + HEARTBEAT_S
+            for frame in split_heartbeat(await self.heartbeat_frame(regular)):
                 await socket.send(frame)
-            await self._next_beat()
+            elapsed = await self._next_beat(HEARTBEAT_S if regular else max(due - self.clock(), 0.0))
+            if await self.announcement() != self.announced:
+                self.line("features_changed")
+                return
 
-    async def _next_beat(self) -> None:
-        period = asyncio.ensure_future(self.sleep(HEARTBEAT_S))
+    async def _next_beat(self, period_s: float = HEARTBEAT_S) -> bool:
+        """Wait for the next heartbeat: the rest of the period (`period_s`) or `beat_soon`, whichever comes first.
+        True when the period is over - the next heartbeat is the regular one -, False for an early one, which waits
+        `EARLY_BEAT_S` first."""
+        period = asyncio.ensure_future(self.sleep(period_s))
         early = asyncio.ensure_future(self._beat.wait())
         try:
             await asyncio.wait((period, early), return_when=asyncio.FIRST_COMPLETED)
@@ -292,8 +390,10 @@ class WsClient:
             for waiter in (period, early):
                 waiter.cancel()
             await asyncio.gather(period, early, return_exceptions=True)
-        if not early.cancelled():
-            await self.sleep(EARLY_BEAT_S)
+        if not period.cancelled():
+            return True
+        await self.sleep(EARLY_BEAT_S)
+        return False
 
     async def _hooks(self, phase: str) -> None:
         for hook in self.hooks.get(phase, []):
@@ -363,7 +463,8 @@ class WsClient:
             named = await self.name_headers()
             signed = self.signer.sign("GET", WS_TARGET, b"")
             try:
-                headers = {**signed.headers, FEATURES_HEADER: ",".join(features(self.context)), **named}
+                self.announced = await self.announcement()
+                headers = {**signed.headers, FEATURES_HEADER: ",".join(self.announced), **named}
                 async with self.connect(self.url, headers) as socket:
                     started = self.clock()
                     self.connects += 1

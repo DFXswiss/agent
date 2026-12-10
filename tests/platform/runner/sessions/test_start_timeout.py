@@ -11,11 +11,13 @@ from typing import Any
 import pytest
 
 from agent_runner.errors import RunnerError
+from agent_runner.model import access
 from agent_runner.orgs.book import book_for
 from agent_runner.reconcile.engine import Run
 from agent_runner.sessions import records
+from agent_runner.sessions.extensions import RequestAmender
 from agent_runner.sessions.service import ATTRIBUTE, SessionService
-from agent_runner.sessions.start import Starter
+from agent_runner.sessions.start import Starter, StartFailed
 from agent_runner.startguard import counts, reconcile
 from agent_runner.startguard.reconcile import AGENT_START_MAX_S, AGENT_START_TIMEOUT_S, STEPS, Watch
 from agent_runner.vm import records as vm_records
@@ -135,7 +137,7 @@ def test_an_agent_that_makes_progress_keeps_its_start(rig: Rig) -> None:
         await step(env)
         for used in (4_000_000, 9_000_000):  # the first look sees CPU time, the second sees it grow
             now[0] += AGENT_START_TIMEOUT_S
-            found.guest.cpu_usec = {sid: used}
+            found.guest.cpu_usec = {session_id(9): 1, sid: used}  # another session of the VM is reported first
             await step(env)
             assert (await found.stored(sid)).state == "agent_starting"
         assert [line for line in found.lines if "agent_start_slow" in line] == [
@@ -247,6 +249,89 @@ def test_a_start_set_up_again_is_left_alone_when_the_journal_moved_it_on(rig: Ri
             await conn.execute("DELETE FROM runner.session WHERE id = %s", (sid,))
         await reconcile._start_again(env.context, service, session)  # gone: nothing either
         assert not [name for name, _ in found.guest.calls if name in ("create_session", "control")]
+
+    run(rig, body)
+
+
+def test_the_amenders_of_a_start_set_up_again_see_the_new_vm(rig: Rig) -> None:
+    """The record names the old VM until the journal moves the session on; the request amenders of the start set up
+    again must see the VM the request goes to - the skills' guest gate asks that VM's guest (ADR-433 section 4)."""
+
+    async def body(env: Any) -> None:
+        found, _service, _now = await started(env)
+        sid = session_id()
+        session = await found.stored(sid)
+        seen: list[str | None] = []
+
+        async def amend(_context: Any, amended: records.LocalSession, _request: dict[str, Any]) -> None:
+            seen.append(amended.vm_id)
+
+        found.session_env.amenders.append(RequestAmender("test.vm", amend))
+        assert await Starter(found.session_env).restart(session, desired())
+        assert len(seen) == 1
+        assert seen[0] != session.vm_id
+        assert f"runner.session start_restarted session_id={sid} from_vm={session.vm_id} vm_id={seen[0]}" in found.lines
+
+    run(rig, body)
+
+
+def test_a_start_set_up_again_that_fails_its_skills_ends_with_that_reason(rig: Rig) -> None:
+    """ADR-433 section 5: a skill source that cannot be used is no case for the hub's next attempt - the start set up
+    again ends `skills_unavailable`, not `capacity_exhausted`; another failed step still ends `capacity_exhausted`."""
+
+    async def body(env: Any) -> None:
+        found, service, _now = await started(env)
+        sid = session_id()
+
+        async def amend(_context: Any, _session: records.LocalSession, _request: dict[str, Any]) -> None:
+            raise StartFailed("skills_unavailable")
+
+        found.session_env.amenders.append(RequestAmender("test.skills", amend))
+        await reconcile._start_again(env.context, service, await found.stored(sid))
+        await asyncio.gather(*getattr(env.context, reconcile.STOPS, set()))
+        assert (await found.transitions())[-1] == ("failed", "skills_unavailable")
+        assert f"runner.session start_restart_failed session_id={sid} code=skills_unavailable" in found.lines
+
+    run(rig, body)
+
+
+def test_a_start_set_up_again_stores_the_access_it_resolved_before_its_guest_session(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-775 section 3: a start set up again resolves - and claims - its access anew; the record names that access
+    before the guest session on the new VM exists, so the next transition from the journal (which may close a claim at
+    the hub) names the access the session runs on. A claim the hub did not answer ends the session
+    `model_access_unavailable`, as at a first start - not the hub's next attempt on a guess."""
+
+    async def body(env: Any) -> None:
+        found, service, _now = await started(env)
+        sid = session_id()
+        real = Starter._model
+
+        async def other_model(self: Starter, wanted: Any) -> Any:
+            choice, credential = await real(self, wanted)
+            return replace(choice, model_id="other/model-2"), credential
+
+        monkeypatch.setattr(Starter, "_model", other_model)
+        seen: list[str | None] = []
+        original = found.guest.create_session
+
+        async def create(request: Any) -> Any:
+            seen.append((await found.stored(sid)).model_id)
+            return await original(request)
+
+        found.guest.create_session = create  # type: ignore[method-assign]
+        assert await Starter(found.session_env).restart(await found.stored(sid), desired())
+        assert seen == ["other/model-2"]
+
+        async def unanswered(self: Starter, wanted: Any) -> Any:
+            raise StartFailed(access.CLAIM_UNANSWERED)
+
+        monkeypatch.setattr(Starter, "_model", unanswered)
+        await reconcile._start_again(env.context, service, await found.stored(sid))
+        await asyncio.gather(*getattr(env.context, reconcile.STOPS, set()))
+        assert (await found.transitions())[-1] == ("failed", "model_access_unavailable")
+        assert f"runner.session start_restart_failed session_id={sid} code=claim_unanswered" in found.lines
 
     run(rig, body)
 

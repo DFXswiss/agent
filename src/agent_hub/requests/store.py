@@ -6,8 +6,9 @@ the envelope form and the sender's signature (`agent_hub.crypto.request`), the a
 
 States (`device_request.state`): `pending` (stored) → `delivered` (the device fetched it) → `answered` (a response
 with `final:true` arrived; success or error is inside the ciphertext); `expired` 15 min after creation without a final
-response (12 hours for `terminal.attach`, `TTL_BY_KIND`); `failed` when a newer request of the same kind replaced it
-or the device is no longer eligible. Every transition is audited as `device_request.<state>`.
+response (12 hours for `terminal.attach`, 10 minutes for `telegram.link`, `TTL_BY_KIND`); `failed` when a newer request
+of the same kind replaced it or the device is no longer eligible. Every transition is audited as
+`device_request.<state>`.
 
 A **chain** is a request with `follows = ""` (its root) and the follow-up requests that name it in `follows` (e.g. the
 authorization code typed during `claude.login`). Rules:
@@ -18,10 +19,19 @@ authorization code typed during `claude.login`). Rules:
   else `403 device_not_assigned`;
 - at most one active root per user, device, kind and `slot` (the plaintext subject of the root, e.g. the subscription a
   `claude.login` fills; KOR-73, ADR-100 section 2 - NULL is a slot of its own): a new root replaces an active one of
-  the same slot, whose chain becomes `failed`; roots of different slots run side by side;
+  the same slot, whose chain becomes `failed`; roots of different slots run side by side; the one exception is
+  `telegram.link`: one open request per user on any device (its slot is the user, below), so a new link also ends an
+  open one on another device;
 - a `github.connect` for a company identity names the organization (`org_id`, ADR-078 section 1): only an active
   admin of it may send one, and only of kind `github.connect` (`403 forbidden` otherwise); it is stored as
   `device_request.org_id`, and the device stores no record while answering it (`agent_hub.github.routes`);
+- a `telegram.link` (the user links a Telegram account to the bot of its hosted orchestrator) is sent by the user or the
+  user's own agent (the hosted orchestrator's agent is refused at the gate, `agent_hub.agents.scope`) and only to the
+  device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator`
+  `orchestrator`, also when closed; `agent_hub.agents.hosted.newest_main_device`; any other device is `403
+  device_not_assigned`); its slot is the
+  user, so a new link replaces the open one; it lives 10 minutes (`TTL_BY_KIND`) and lets the device write the user's
+  `telegram_bot` record (`CREDENTIAL_KINDS`);
 - a follow-up is accepted only while its root (same user - senders compared through the user they act for, ADR-082
   section 9.12 -, device and kind, itself no follow-up) is `pending` or
   `delivered` and not past its expiry; anything else is `400 params_invalid` (pointer `/envelope/header/follows`;
@@ -33,6 +43,16 @@ authorization code typed during `claude.login`). Rules:
 
 Expiry is enforced lazily inside every write that depends on it and by the job `requests.expire`
 (`agent_hub.requests.jobs`), which also fails the active requests of devices that are no longer eligible.
+
+The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
+orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
+Telegram chat texts in plaintext; ADR-538 already places the bridge, its token and `telegram.link` at the central
+executor (Summary, §1, §4), only their package step (a §2 row and an entry in P4) waits for the owner's decision, and
+the deviation ends at the latest with P6, whose strip removes the credential cache the bridge reads the record through;
+the chat texts it handles are session content under ADR-538 §4a / P7
+(D-538-3). ADR-835 widens it: the same device downloads a linked account's voice messages with the token (`getFile`
+and the download) and carries the audio in memory, for the one hand-over only, to the orchestrator's guest, which
+transcribes it offline; the transcript becomes the prompt.
 """
 
 from __future__ import annotations
@@ -46,7 +66,8 @@ from uuid import UUID
 import psycopg
 import psycopg.errors
 
-from agent_hub.agents.store import agent_author_key
+from agent_hub.agents import hosted
+from agent_hub.agents.store import PAIRING_SECONDS, agent_author_key
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.config import LIMITS
@@ -62,9 +83,14 @@ Connection = psycopg.Connection[Any]
 PENDING, DELIVERED, ANSWERED, FAILED, EXPIRED = "pending", "delivered", "answered", "failed", "expired"
 ACTIVE = (PENDING, DELIVERED)
 TTL = timedelta(seconds=LIMITS["device_request_seconds"])
-TTL_BY_KIND = {"terminal.attach": timedelta(hours=12)}
-"""A kind that lives longer than `TTL`: the person's terminal of a window stays open for hours (KONZEPT E-56, ADR-544;
-the runner keeps the same time, `agent_runner.requests.service.EXPIRY_BY_KIND`)."""
+TELEGRAM_LINK = "telegram.link"
+TTL_BY_KIND = {"terminal.attach": timedelta(hours=12), TELEGRAM_LINK: timedelta(seconds=PAIRING_SECONDS)}
+"""A kind that lives longer or shorter than `TTL`: the person's terminal of a window stays open for hours (KONZEPT E-56,
+ADR-544); a Telegram link lives the existing window of a one-time code a person carries to another place, the pairing
+window `agent_hub.agents.store.PAIRING_SECONDS` (10 minutes), not `TTL`'s 15: `TTL` is how long a device may take to
+answer a request, while the request of `telegram.link` is also the validity of a bearer code that travels in clear in a
+deep link and through Telegram (whoever sends `/start <code>` first links an account, ADR-706 section 3). The runner
+keeps the same times (`agent_runner.requests.service.EXPIRY_BY_KIND`, compared by a test)."""
 FOLLOWS_POINTER = "/envelope/header/follows"
 REQUEST_KINDS = frozenset(
     {
@@ -77,13 +103,18 @@ REQUEST_KINDS = frozenset(
         "mac.restore",
         "process.profile",
         "terminal.attach",
+        TELEGRAM_LINK,
     }
 )
 MAX_ENVELOPE_CT_CHARS = 349526
 """The `ct` limit of `contracts/common.json` `device_request_envelope`/`device_response_envelope` (256 KiB)."""
 MAX_RESPONSES = 100
 """At most this many responses per request (`contracts/api/requests-get.response.json`)."""
-CREDENTIAL_KINDS = {"github.connect": frozenset({"github"}), "claude.login": frozenset({"claude_subscription"})}
+CREDENTIAL_KINDS = {
+    "github.connect": frozenset({"github"}),
+    "claude.login": frozenset({"claude_subscription"}),
+    TELEGRAM_LINK: frozenset({"telegram_bot"}),
+}
 """The credential kinds a device may write while answering a request of the kind (03-api.md section 6.1)."""
 
 _COLUMNS = "id, user_id, device_id, kind, state, envelope, created_at, expires_at"
@@ -292,6 +323,18 @@ def _checked_header(
     return header
 
 
+def _telegram_slot(connection: Connection, user_id: UUID, device_id: UUID) -> UUID:
+    """The slot of a `telegram.link` (the user: one open link per user) after its rule: only to the device of the newest
+    main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when
+    closed), where its Telegram channel runs (`403 device_not_assigned`
+    for any other device, as for a device that cannot serve the user). The sender is the user or the user's own agent
+    as for every request; the hosted orchestrator's agent never reaches this route (`POST /v1/device-requests` is not
+    in `agent_hub.agents.scope.ORCHESTRATION_WRITES`: `403 forbidden` at the gate)."""
+    if hosted.newest_main_device(connection, user_id) != device_id:
+        raise HubError("device_not_assigned")
+    return user_id
+
+
 def create_request(
     connection: Connection,
     user_id: UUID,
@@ -304,7 +347,7 @@ def create_request(
 ) -> Created:
     """Store a new request of the user (module docstring); an identical repeat is answered as `replayed`. `sender` is
     the user's own-identity agent that signs the envelope (default: the user); `slot` the root's subject (only kept for
-    a root)."""
+    a root; a `telegram.link` always takes the user)."""
     header = _checked_header(connection, user_id, envelope, org_id, sender or user_id)
     text = canonical(envelope).decode("ascii")
     _lock_user(connection, user_id)
@@ -318,6 +361,8 @@ def create_request(
     device_id = UUID(cast(str, header["device"]))
     if device_id not in eligible_device_ids(connection, user_id):
         raise HubError("device_not_assigned")
+    if header["kind"] == TELEGRAM_LINK:
+        slot = _telegram_slot(connection, user_id, device_id)
     expire_due(connection, now, user_id=user_id)
     expires_at = now + TTL_BY_KIND.get(str(header["kind"]), TTL)
     if header["follows"]:
@@ -326,12 +371,19 @@ def create_request(
     if header["follows"]:
         slot = None
     else:
+        # one open root per device, kind and slot; a `telegram.link` is one per user on any device (its slot is the
+        # user), so a link to the device the orchestrator moved to ends the one still open on the former device
+        params: tuple[object, ...]
+        if header["kind"] == TELEGRAM_LINK:
+            where, params = "kind = %s", (TELEGRAM_LINK,)
+        else:
+            where, params = "device_id = %s AND kind = %s", (device_id, header["kind"])
         for record in connection.execute(
-            f"SELECT {_COLUMNS} FROM hub.device_request WHERE user_id = %s AND device_id = %s AND kind = %s"
+            f"SELECT {_COLUMNS} FROM hub.device_request WHERE user_id = %s AND {where}"
             " AND slot IS NOT DISTINCT FROM %s"
             " AND state IN ('pending', 'delivered') AND envelope::jsonb #>> '{header,follows}' = ''"
             " ORDER BY created_at, id",
-            (user_id, device_id, header["kind"], slot),
+            (user_id, *params, slot),
         ).fetchall():
             end_chain(connection, _row(record).id, FAILED, now=now, actor=Actor("user", user_id))
             replaced = True
@@ -481,7 +533,10 @@ def authorizes_write(
     connection: Connection, device_id: UUID, owner_id: UUID, *, request_id: UUID, kind: str, now: datetime
 ) -> bool:
     """A device may write the owner's credential of `kind` only while answering an active request of the owner
-    addressed to it whose kind produces that credential (`CREDENTIAL_KINDS`)."""
+    addressed to it whose kind produces that credential (`CREDENTIAL_KINDS`); for a `telegram.link` only while the
+    device is still the device of the newest main session of the owner's hosted orchestrator
+    (`hosted.newest_main_device`, as `_telegram_slot` checks it at the request) - the device only, not the session, so a
+    device the orchestrator moved away from writes nothing more."""
     row = load(connection, request_id)
     return (
         row is not None
@@ -489,4 +544,5 @@ def authorizes_write(
         and row.device_id == device_id
         and row.active(now)
         and kind in CREDENTIAL_KINDS.get(row.kind, frozenset())
+        and (row.kind != TELEGRAM_LINK or hosted.newest_main_device(connection, owner_id) == device_id)
     )

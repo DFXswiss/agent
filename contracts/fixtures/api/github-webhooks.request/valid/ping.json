@@ -1,0 +1,13 @@
+{
+  "zen": "Keep it logically awesome.",
+  "hook_id": 1,
+  "organization": {
+    "login": "example-org",
+    "id": 70
+  },
+  "sender": {
+    "login": "octocat",
+    "id": 1,
+    "type": "User"
+  }
+}

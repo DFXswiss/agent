@@ -2,11 +2,13 @@
 // (error with retry, empty, paging), client-built texts with fallbacks, unread markers, a click that marks read and
 // navigates (also when marking fails), "Mark all read" and its failure, the badge from the profile and from live rows
 // (99+), toasts that close by themselves after 6 s, with their button, or open their target.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
+import { SKILLS_KIND } from '../../src/core/notifications/text';
 import { setProfile } from '../../src/core/store/slices/me';
 import { type NotificationRow, receive } from '../../src/core/store/slices/notifications';
+import { setActiveOrg } from '../../src/core/store/slices/session';
 import { MAX_ROWS, NotificationsScreen, PAGE, WINDOW } from '../../src/ui/screens/notifications/NotificationsScreen';
 import { Bell, headerItem, TOAST_MS } from '../../src/ui/shell/header/bell';
 import { boardWorld } from '../core/whiteboards/world';
@@ -129,6 +131,28 @@ describe('notification center', () => {
     expect(screen.queryByTestId('notifications.more')).toBeNull();
   });
 
+  it('opens a support row in the organization for its members, in the support area for everybody else', async () => {
+    const w = await world();
+    const TASK_ID = '0190f000-0000-7000-8000-0000000000a7';
+    const support = (id: string) =>
+      orgRow(w.org, id, { kind: 'support.access', target: { kind: 'task', org: w.org, task: TASK_ID } });
+    w.client.on('GET /v1/notifications', () => ({ notifications: [support('n1')], next_before: null }));
+    // a member of the organization: the task itself
+    w.store.update('me', (me) => ({
+      ...me,
+      profile: { ...me.profile, orgs: [{ org_id: w.org, role: 'member', private: false, default_wg: w.wg }] },
+    }));
+    const { router } = mount(w, ROUTES, '/notifications');
+    fireEvent.click(await screen.findByTestId('notifications.item'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${w.org}/t/${TASK_ID}`));
+    cleanup();
+    // a support person outside it: the support area, never a page of an organization it does not belong to
+    w.store.update('me', (me) => ({ ...me, profile: { ...me.profile, orgs: [] } }));
+    const other = mount(w, ROUTES, '/notifications');
+    fireEvent.click(await screen.findByTestId('notifications.item'));
+    await waitFor(() => expect(other.router.state.location.pathname).toBe('/support'));
+  });
+
   it('navigates even when marking read fails', async () => {
     const w = await world();
     w.client.on('GET /v1/notifications', () => ({
@@ -142,6 +166,47 @@ describe('notification center', () => {
     fireEvent.click(await screen.findByTestId('notifications.item'));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${w.org}/members`));
     expect(w.store.getState().notifications.rows.n1!.read_at).toBeNull();
+  });
+
+  it('opens a failed skill source in the settings of its own organization (ADR-433, review 2 of #433)', async () => {
+    const w = await world();
+    const other = '0190f000-0000-7000-8000-0000000000ff';
+    setProfile(w.store, { orgs: [{ org_id: w.org, default_wg: w.wg, private: false }] });
+    setActiveOrg(w.store, other);
+    const read = '2026-11-21T12:00:09.000Z';
+    w.client.on('GET /v1/notifications', () => ({
+      notifications: [
+        notification('n1', {
+          org_id: w.org,
+          kind: SKILLS_KIND,
+          read_at: read,
+          ref: 'skills::source_not_found',
+          detail: { setting: null, error: 'source_not_found' },
+          // the hub's target: the page "Organization skills" of the row's organization (agent_hub.notifications.view)
+          target: { kind: 'org_skills', org: w.org },
+        }),
+      ],
+      next_before: null,
+    }));
+    const activate = vi.fn((org: string) => setActiveOrg(w.store, org));
+    const rememberOrg = vi.fn();
+    const routes = [...ROUTES, { path: '/o/:org/skills', element: <p data-testid="skills">skills</p> }];
+    const skills = `/o/${w.org}/skills`;
+    const { router } = mount(w, routes, '/notifications', 'en', undefined, undefined, { activate, rememberOrg });
+    // another organization is active: the click makes the row's organization the active one first
+    fireEvent.click(await screen.findByTestId('notifications.item'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(skills));
+    expect(activate).toHaveBeenCalledWith(w.org);
+    expect(rememberOrg).toHaveBeenCalledWith(w.org);
+    expect(w.store.getState().session.activeOrg).toBe(w.org);
+    // its own organization is active already: nothing is switched
+    activate.mockClear();
+    rememberOrg.mockClear();
+    await act(() => router.navigate('/notifications'));
+    fireEvent.click(await screen.findByTestId('notifications.item'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(skills));
+    expect(activate).not.toHaveBeenCalled();
+    expect(rememberOrg).not.toHaveBeenCalled();
   });
 });
 
@@ -188,6 +253,7 @@ describe('bell', () => {
     const { router } = mount(w, [{ path: '/', element: <Bell /> }], '/');
     vi.useFakeTimers();
     act(() => receive(w.store, frame(w.org, 'n1', 1)));
+    expect(screen.getByTestId('bell.toasts')).toHaveClass('w-full', 'empty:hidden', 'flex-col', 'gap-2');
     expect(screen.getByTestId('bell.toast.open')).toHaveTextContent('New whiteboard entry in organization “…”');
     // hovering or focusing pauses the timer
     fireEvent.mouseEnter(screen.getByTestId('bell.toast'));

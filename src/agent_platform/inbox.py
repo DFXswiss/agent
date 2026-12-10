@@ -62,7 +62,22 @@ METRICS = (
     "net_tx_bytes",
     "net_rx_rate",
     "net_tx_rate",
+    "cpu_busy_ratio",
+    "cpu_job_busy_ratio",
+    "cpu_psi_some_avg10",
+    "cpu_psi_some_total_usec",
+    "load1",
+    "guest_mem_total_bytes",
+    "guest_mem_available_bytes",
+    "swap_total_bytes",
+    "mem_psi_some_avg10",
+    "mem_psi_full_avg10",
+    "mem_psi_some_avg60",
+    "mem_psi_full_avg60",
+    "oom_kills",
 )
+"""The series `monitoring --metric` reads; the CPU health of a VM or work VM (CPU-HEALTH) from the guest and the memory
+inside it (08-monitoring.md section 1.1)."""
 DEFAULT_RANGE = "1h"
 WINDOW_FIELDS = ("from", "to", "step", "rollup")
 ENTITY_KINDS = ("device", "vm", "session", "workvm")

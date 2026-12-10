@@ -14,6 +14,7 @@ import {
   lazyIntegrity,
   listAssets,
   PRELOAD_HELPER_ID,
+  sameChunkImports,
   sriHash,
 } from '../../build/sri.ts';
 
@@ -124,6 +125,47 @@ describe('dynamic imports', () => {
       'the integrity-checking preload helper is missing (dynamic imports would load unchecked code)',
       "the bundler's own preload helper is in the bundle (it loads chunks without integrity)",
     ]);
+  });
+});
+
+describe('dynamic imports within one chunk', () => {
+  // `screens` holds a, b and d; `lazy` holds c: a imports b (its own chunk) and c (another chunk) dynamically, c
+  // imports a (another chunk), d imports nothing
+  const CHUNKS = [
+    { fileName: 'assets/screens-a.js', moduleIds: ['/src/a.ts', '/src/b.ts', '/src/d.ts'] },
+    { fileName: 'assets/lazy-c.js', moduleIds: ['/src/c.ts'] },
+  ];
+  const GRAPH: Record<string, string[]> = { '/src/a.ts': ['/src/b.ts', '/src/c.ts'], '/src/c.ts': ['/src/a.ts'] };
+  const dynamicImports = (id: string) => GRAPH[id] ?? [];
+
+  it('names every import() of a module of the importing chunk, and only those', () => {
+    expect(sameChunkImports(CHUNKS, dynamicImports)).toEqual([
+      'assets/screens-a.js: /src/a.ts imports /src/b.ts of its own chunk with import() (make it static)',
+    ]);
+    expect(sameChunkImports(CHUNKS, (id) => (id === '/src/c.ts' ? ['/src/a.ts'] : []))).toEqual([]);
+  });
+
+  it('fails the build from the bundle and its module graph, and passes a bundle without one', () => {
+    const generate = lazyIntegrity().generateBundle as unknown as (
+      this: { getModuleInfo(id: string): { dynamicallyImportedIds: string[] } | null; error(text: string): never },
+      options: unknown,
+      bundle: Record<string, unknown>,
+    ) => void;
+    const context = (graph: Record<string, string[]>) => ({
+      // a module without information (a virtual one) imports nothing
+      getModuleInfo: (id: string) => (id in graph ? { dynamicallyImportedIds: graph[id]! } : null),
+      error: (text: string): never => {
+        throw new Error(text);
+      },
+    });
+    const bundle = Object.fromEntries([
+      ...CHUNKS.map((chunk) => [chunk.fileName, { type: 'chunk', ...chunk }]),
+      ['assets/start.css', { type: 'asset', fileName: 'assets/start.css' }],
+    ]);
+    expect(() => generate.call(context(GRAPH), {}, bundle)).toThrow(
+      'dynamic imports the integrity check refuses:\n  assets/screens-a.js: /src/a.ts imports /src/b.ts of its own chunk',
+    );
+    expect(() => generate.call(context({ '/src/c.ts': ['/src/a.ts'] }), {}, bundle)).not.toThrow();
   });
 });
 

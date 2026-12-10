@@ -10,6 +10,13 @@ path) `reduce` writes the archive again without
   tools builds again: `node_modules`, `.venv`, `__pycache__`, ...) with everything below it - only when git tracks no
   file below it.
 
+Whatever the bases, `reduce` also leaves out `HISTORY` (`transcript/file-history/`, everything below it): Claude
+Code's copies of the files its agent edited, for its own rewind (ADR-072 addendum 2026-12-08). The guest no longer
+exports them; an older guest still does, and its archives lose them here, so the saving does not wait for the guest of
+every VM to be replaced. It leaves out the bundles of `github.bundle` as well (`bundles/<owner>/<name>/git.bundle`,
+`bundle_dir`): GitHub holds their commits (rule E-67), and one bundle of a large repository is above the 32 MiB of a
+checkpoint on its own. Their directories stay, so a restore names each one to fetch again (`archive.Context.bundles`).
+
 Everything else stays, also what a `.gitignore` ignores (`.env`, notes, build output a session made on purpose): git
 does not hold it. `git.json` is the archive's second member: `{"v": 1, "repos": [{"dir", "repo", "commit", "branch",
 "files", "deleted", "dropped"}]}` - the reference (repository, branch, commit), the commit's `{path: blob}`, the paths
@@ -50,6 +57,7 @@ from typing import IO, Any, BinaryIO, cast
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from agent_runner import sealfile
 from agent_runner.contexts.gittree import Base
 from agent_runner.crypto.kdf import hkdf
 from agent_runner.github import gitobj, tarsafe
@@ -59,6 +67,21 @@ GIT_JSON_MAX = 32 * 1024 * 1024
 CONTEXT_JSON = "context.json"
 WORK = "work"
 PENDING = "restore-pending"
+HISTORY = "transcript/file-history"
+"""The archive path of Claude Code's file history (module docstring): never stored in a checkpoint."""
+BUNDLES = "bundles"
+"""The workspace directory of `github.bundle` (`bundles/<owner>/<name>/git.bundle`, module docstring)."""
+BUNDLE_FILE = "git.bundle"
+
+
+def bundle_dir(path: str) -> str | None:
+    """`bundles/<owner>/<name>` of the archive path of a bundle `github.bundle` wrote, else None."""
+    parts = path.split("/")
+    if len(parts) == 5 and parts[:2] == [WORK, BUNDLES] and parts[4] == BUNDLE_FILE:
+        return "/".join(parts[1:4])
+    return None
+
+
 REBUILDABLE = frozenset(
     {"node_modules", ".venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".nox"}
 )
@@ -255,12 +278,18 @@ class Reduction:
     rebuildable_files: int = 0
     rebuildable_bytes: int = 0
     repos: int = 0
+    history_files: int = 0
+    history_bytes: int = 0
+    bundle_files: int = 0
+    bundle_bytes: int = 0
 
     def line(self) -> str:
         return (
             f"workspace_bytes={self.workspace_bytes} stored_bytes={self.stored_bytes} git_files={self.git_files}"
             f" git_bytes={self.git_bytes} rebuildable_files={self.rebuildable_files}"
             f" rebuildable_bytes={self.rebuildable_bytes} repos={self.repos}"
+            f" history_files={self.history_files} history_bytes={self.history_bytes}"
+            f" bundle_files={self.bundle_files} bundle_bytes={self.bundle_bytes}"
         )
 
 
@@ -269,7 +298,7 @@ class _Plan:
     git: dict[str, str] = field(default_factory=dict)
     """Archive path -> blob of the files git holds."""
     drop: set[str] = field(default_factory=set)
-    """Archive paths in rebuildable directories (`REBUILDABLE`)."""
+    """Archive paths in rebuildable directories (`REBUILDABLE`) and of the file history (`HISTORY`)."""
     repos: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -301,6 +330,17 @@ def _scan(
     if entry.path.startswith(f"{WORK}/") and entry.kind == "file":
         counts.workspace_files += 1
         counts.workspace_bytes += entry.size
+    if entry.path == HISTORY or entry.path.startswith(f"{HISTORY}/"):
+        plan.drop.add(entry.path)
+        if entry.kind == "file":
+            counts.history_files += 1
+            counts.history_bytes += entry.size
+        return
+    if entry.kind == "file" and bundle_dir(entry.path) is not None:
+        plan.drop.add(entry.path)
+        counts.bundle_files += 1
+        counts.bundle_bytes += entry.size
+        return
     owned = _owner(entry.path, bases)
     if owned is None:
         for directory, scan in scans.items():
@@ -393,12 +433,12 @@ def reduce(source: Path, target: Path, bases: Sequence[Base], blobs: Blobs, limi
     """Write the archive `source` without what git holds to `target` (module docstring); the measurement."""
     by_dir = {base.dir: base for base in bases}
     counts = Reduction()
-    with source.open("rb") as first:
+    with sealfile.open_read(source) as first:
         plan = _plan(first, by_dir, limits, counts)
     with (
         blobs.in_use(),
-        source.open("rb") as second,
-        target.open("wb") as out,
+        sealfile.open_read(source) as second,
+        sealfile.open_write(target) as out,
         tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as written,
     ):
         for index, entry in enumerate(tarsafe.entries(second, limits=limits, links="symlinks")):
@@ -563,7 +603,7 @@ class _Unreadable(Exception):
 def expand(source: Path, target: Path, blobs: Blobs, limits: tarsafe.Limits) -> Expanded | None:
     """Write the full archive of a reduced one to `target` (module docstring); None for an archive without `git.json`
     (it is complete as it is). A repository with a blob that is missing or does not read back is left pending."""
-    with source.open("rb") as first:
+    with sealfile.open_read(source) as first:
         repos = read_git(first, limits)
     if repos is None:
         return None
@@ -592,8 +632,8 @@ def _expand(
     )
     complete = {repo["dir"]: repo for repo in repos if repo["dir"] not in waiting}
     with (
-        source.open("rb") as second,
-        target.open("wb") as out,
+        sealfile.open_read(source) as second,
+        sealfile.open_write(target) as out,
         tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as written,
     ):
         writer = _Writer(written)
@@ -613,7 +653,7 @@ def _expand(
 def _held(source: Path, limits: tarsafe.Limits, directories: Sequence[str]) -> dict[str, set[str]]:
     """The paths (in the repository) of the non-directory members the archive holds in each repository directory."""
     found: dict[str, set[str]] = {directory: set() for directory in directories}
-    with source.open("rb") as handle:
+    with sealfile.open_read(source) as handle:
         for entry in tarsafe.entries(handle, limits=limits, links="symlinks"):
             owned = None if entry.kind == "dir" else _owner(entry.path, directories)
             if owned is not None:

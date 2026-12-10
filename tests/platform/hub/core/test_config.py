@@ -43,13 +43,15 @@ def test_complete_configuration() -> None:
     assert config.bind_port == 8788
     assert config.static_dir == DEFAULT_STATIC_DIR
     assert config.device_online_seconds == 30
-    assert config.context_max_object_bytes == 8 * 1024**3
+    assert config.context_max_object_bytes == 32 * 1024**2  # ADR-111 addendum 2026-12-08
     assert config.context_keep == 1  # only the newest checkpoint (HOT-37, ADR-111 section 1)
     assert config.context_org_bytes == 200 * 1024**3
-    # the storage bounds (HOT-37, ADR-111)
+    # the storage bounds (HOT-37, ADR-111; addendum 2026-12-07)
     assert config.context_closed_days == 30
+    assert config.data_volume_dir is None
     assert config.log_keep == 500
     assert config.log_org_bytes == 100 * 1024**3
+    assert config.log_max_object_bytes == 8 * 1024**3  # a log keeps the object limit it had before the 32 MiB
     assert config.platform_budget_usd_per_org_day is None
     assert config.model_catalog.platform_default == "deepseek/deepseek-v4.1-flash-1017"
     assert config.signer().key_id == "hub-test"
@@ -68,6 +70,7 @@ def test_optional_values(tmp_path: Path) -> None:
             AGENT_HUB_CONTEXT_ORG_BYTES="9007199254740991",
             AGENT_HUB_LOG_KEEP="999999",
             AGENT_HUB_LOG_ORG_BYTES="1",
+            AGENT_HUB_LOG_MAX_OBJECT_BYTES="268435456",
             AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY="12.5",
             AGENT_HUB_HOST="localhost",
         )
@@ -79,14 +82,24 @@ def test_optional_values(tmp_path: Path) -> None:
     assert config.context_keep == 5
     assert config.context_org_bytes == 2**53 - 1
     assert (config.log_keep, config.log_org_bytes) == (999_999, 1)
+    assert config.log_max_object_bytes == 256 * 1024**2
     assert config.platform_budget_usd_per_org_day == Decimal("12.5")
     assert config.bind_host == "localhost"
 
 
 def test_storage_settings() -> None:
-    """HOT-37, ADR-111: the retention of closed tasks' checkpoints is a setting."""
-    config = load_config(hub_environ(AGENT_HUB_CONTEXT_CLOSED_DAYS="3650"))
-    assert config.context_closed_days == 3650
+    """HOT-37, ADR-111: the retention of closed tasks is a setting of 1 to 3650 days."""
+    assert load_config(hub_environ(AGENT_HUB_CONTEXT_CLOSED_DAYS="3650")).context_closed_days == 3650
+    assert load_config(hub_environ(AGENT_HUB_CONTEXT_CLOSED_DAYS="1")).context_closed_days == 1
+
+
+def test_the_data_volume_directory(tmp_path: Path) -> None:
+    """ADR-111 addendum 2026-12-07: an existing absolute directory on the database's file system, else refused."""
+    assert load_config(hub_environ(AGENT_HUB_DATA_VOLUME_DIR=str(tmp_path))).data_volume_dir == tmp_path.resolve()
+    assert load_config(hub_environ(AGENT_HUB_DATA_VOLUME_DIR="")).data_volume_dir is None
+    message = "AGENT_HUB_DATA_VOLUME_DIR must be the absolute path of an existing directory"
+    assert refused(hub_environ(AGENT_HUB_DATA_VOLUME_DIR="relative/dir")) == message
+    assert refused(hub_environ(AGENT_HUB_DATA_VOLUME_DIR=str(tmp_path / "missing"))) == message
 
 
 def test_scheduler_settings(tmp_path: Path) -> None:
@@ -202,6 +215,9 @@ def test_owner_database_is_forbidden_in_the_hub_process(value: str) -> None:
         ("AGENT_HUB_LOG_KEEP", "0", "from 1 to 999999"),
         ("AGENT_HUB_LOG_KEEP", "1000000", "from 1 to 999999"),
         ("AGENT_HUB_LOG_ORG_BYTES", "0", "from 1 to 9007199254740991"),
+        ("AGENT_HUB_LOG_MAX_OBJECT_BYTES", "0", "from 1 to 9007199254740991"),
+        ("AGENT_HUB_LOG_MAX_OBJECT_BYTES", "256MiB", "from 1 to 9007199254740991"),
+        ("AGENT_HUB_LOG_MAX_OBJECT_BYTES", "9007199254740992", "from 1 to 9007199254740991"),
         ("AGENT_HUB_CAPACITY_REFUSALS", "0", "from 1 to 1000"),
         ("AGENT_HUB_REFUSAL_HOLD_SECONDS", "86401", "from 0 to 86400"),
         ("AGENT_HUB_DEVICE_FAILOVER_SECONDS", "86401", "from 1 to 86400"),
@@ -215,6 +231,7 @@ def test_owner_database_is_forbidden_in_the_hub_process(value: str) -> None:
         ("AGENT_HUB_DFX_KEY_HEADROOM_USD", "-5", "non-negative amount"),
         ("AGENT_HUB_CONTEXT_CLOSED_DAYS", "0", "from 1 to 3650"),
         ("AGENT_HUB_CONTEXT_CLOSED_DAYS", "3651", "from 1 to 3650"),
+        ("AGENT_HUB_CONTEXT_CLOSED_DAYS", "30d", "from 1 to 3650"),
         ("AGENT_HUB_STATIC_DIR", "/nonexistent/static", "is not a directory"),
         ("AGENT_HUB_MODEL_CATALOG", "/nonexistent/catalog.json", "is not a file"),
     ],

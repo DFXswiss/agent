@@ -91,6 +91,13 @@ as well:
   that may be named as co-authors (the task owner through the prompt that created the task). Prompt events are pruned
   a day after their delivery except the earliest accepted one of each task (`prompts.retention`), so a person whose
   prompts are all pruned can no longer be named.
+
+Start of a session (ADR-433 section 2): the organization's skill set is read when a session starts or resumes, before
+an instruction of the turn is accepted, so there is no acting user and no operation. `opened_for_start(context,
+owner_id)` opens the session owner's own `github` body for that read: the session is the owner's, the read is a GET of
+exactly the source the organization's admins named for every session of the organization, and its result is that
+skill set, the same for every person who writes in the task. No operation, `github.*` type or instruction of another
+person ever reaches this function; a foreign copy of the operator's token does not open (`shared`).
 """
 
 from __future__ import annotations
@@ -120,9 +127,10 @@ NO_ACTOR = (
 TURN_ACTOR = "(SELECT s.turn_actor FROM runner.session s WHERE s.id = %s)"
 """SQL of the acting user of a session's turn (parameter: the session ID), recorded with a pause."""
 CONTINUED = "session.continued"
-CAUSES = frozenset({"credit", "model", "retry", "branch", "mode"})
+CAUSES = frozenset({"credit", "model", "retry", "branch", "mode", "wait"})
 """The causes of a prompt the runner writes itself: a credit or model pause, a model retry, the branch keeper's notice
-(`github.keeper`) and the wake of a working mode's driver (`modes.drivers.wake`, migration `0064_mode_wake`)."""
+(`github.keeper`), the wake of a working mode's driver (`modes.drivers.wake`, migration `0064_mode_wake`) and the wake
+of a main session for a subagent or an operation it waits for (`pings.wake`, migration `20261210102738_wait_wake`)."""
 
 
 class Acting(Protocol):
@@ -341,6 +349,15 @@ async def opened_identity(context: Any, operation: Acting, record: Identity) -> 
         if record.owner_kind == identities.USER and app.is_app(body):
             raise cache.CredentialUnavailable("app_form")  # a person's own record never holds the App form (ADR-681)
         if record.owner_kind == identities.USER and operator.foreign_copy(context, record.owner, body.get("token")):
+            raise cache.CredentialUnavailable("shared")
+        yield body
+
+
+@asynccontextmanager
+async def opened_for_start(context: Any, owner_id: str) -> AsyncIterator[dict[str, Any]]:
+    """The session owner's own `github` body for the start's read of the organization's skills (module docstring)."""
+    async with cache.opened(context, owner_id, "github") as body:
+        if operator.foreign_copy(context, owner_id, body.get("token")):
             raise cache.CredentialUnavailable("shared")
         yield body
 

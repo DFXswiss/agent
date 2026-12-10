@@ -4,7 +4,8 @@
   `taken`, `postpone`, `drop_due`, `pending`, `mark_vm_due`, `due_on_vm`, `checkpoint_holds`: whether the newest
   checkpoint is complete, `checkpoint_state` of migration `0034_golden_switch`, ADR-093), plus the restore it started
   with (`set_restored`, `take_restore_audit`, `mark_restore_started`, `unstarted_restore`, `mark_restore_failed`,
-  `restore_failures`, `restore_refused`).
+  `restore_failures`, `restore_refused`), and whether a checkpoint's session crossed provider families (`crossed`,
+  ADR-791).
 - `context_object`: the encrypted checkpoints of the local cache (`insert_object`, `get_object`, `objects_of_task`,
   `uploads`, `uploaded`, `finish_object`, `retry_upload`, `restart_upload`, `delete_object`, `cache_rows`), and the
   logs of test runs and work VM jobs (`kind` `log`, KOR-43, ADR-080 section 3; `objects_of_task` lists only
@@ -420,6 +421,30 @@ async def restore_refused(conn: AsyncConnection[Any], task_id: str, object_id: s
     )
     row = await cur.fetchone()
     return row is not None and row[0] == object_id and bool(row[1])
+
+
+async def access_of(
+    conn: AsyncConnection[Any], session_id: str | None
+) -> tuple[str | None, str | None, str | None] | None:
+    """`(bound_family, model_access, model_id)` of a session on this device (ADR-791), None for no session or one this
+    device does not know."""
+    if session_id is None:
+        return None
+    cur = await conn.execute(
+        "SELECT bound_family, model_access, model_id FROM runner.session WHERE id = %s", (session_id,)
+    )
+    row = await cur.fetchone()
+    return None if row is None else (row[0], row[1], row[2])
+
+
+async def crossed(conn: AsyncConnection[Any], session_id: str | None) -> bool:
+    """The session of a checkpoint was ended for being served across provider families (`runner.session.model_crossed`,
+    ADR-791): its conversation carries a model of the other family, so none of its checkpoints is restored."""
+    if session_id is None:
+        return False
+    cur = await conn.execute("SELECT model_crossed FROM runner.session WHERE id = %s", (session_id,))
+    row = await cur.fetchone()
+    return row is not None and bool(row[0])
 
 
 # -- objects -------------------------------------------------------------------------------------------------------

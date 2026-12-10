@@ -14,6 +14,7 @@ import pytest
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.pings import reconcile as ping_reconcile
+from agent_runner.pings import wake
 from agent_runner.pings.send import (
     KINDS,
     PingInvalid,
@@ -257,6 +258,20 @@ def test_a_conflicting_listed_ping_is_not_counted(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_a_ping_is_stored_with_whether_it_may_wake_its_session(rig: Rig) -> None:
+    """`runner.ping.wake` (migration `20261210102738_wait_wake`): false only for a ping sent with `wake` false
+    (`wake.py`)."""
+
+    async def body(p: PKit) -> None:
+        sid = await p.session(1)
+        assert await send_ping(sid, "subagent.finished", None, ENTRY, ping_id(1), context=p.env.context)
+        assert await send_ping(sid, "subagent.finished", None, ENTRY, ping_id(2), context=p.env.context, wake=False)
+        rows = await p.env.rows("SELECT id::text, wake FROM runner.ping ORDER BY id")
+        assert rows == [(ping_id(1), True), (ping_id(2), False)]
+
+    run(rig, body)
+
+
 def test_rows_of_long_ended_sessions_are_deleted(rig: Rig) -> None:
     async def body(p: PKit) -> None:
         recent = await p.session(1, state="stopped", ended_ago_s=60)
@@ -274,7 +289,15 @@ def test_rows_of_long_ended_sessions_are_deleted(rig: Rig) -> None:
     run(rig, body)
 
 
-def test_the_step_needs_a_desired_state_and_an_enrolled_device(rig: Rig) -> None:
+def test_the_step_needs_a_desired_state_and_an_enrolled_device(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    tried: list[Any] = []
+
+    async def wakes(context: Any) -> int:
+        tried.append(context)
+        return 0
+
+    monkeypatch.setattr(wake, "run_once", wakes)  # its own suite: `test_wake.py`
+
     async def body(p: PKit) -> None:
         sid = await p.session(1)
         await ping_reconcile.pings_step(Run(context=p.env.context, sync=p.env.sync, book=BOOK, desired=None))
@@ -284,5 +307,7 @@ def test_the_step_needs_a_desired_state_and_an_enrolled_device(rig: Rig) -> None
         assert len(p.guest.pings) == 1
         enrolled_not = Run(context=SimpleNamespace(identity=None), sync=p.env.sync, book=BOOK, desired={"pings": []})
         await ping_reconcile.pings_step(enrolled_not)
+        # the wakes that waited are tried again after the pings, in every run with a desired state
+        assert tried == [p.env.context, enrolled_not.context]
 
     run(rig, body)

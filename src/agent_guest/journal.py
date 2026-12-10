@@ -20,6 +20,9 @@ Interface:
   most every 10 s and before any other hook or state record of the session; ``insert`` returns the head for a counted
   record. ``flush_summaries(every=False)`` writes the due summaries (all with ``every``); ``wait_closed(timeout)``
   waits for ``close()`` (the ticker of ``control_routes/hook_summary.py``)
+* with ``Journal.sealer`` the body of a session's record of a kind with content is stored sealed under the session's
+  journal key (``journalseal``, ADR-776 section 4: ``{"sealed": text}``; ``Journal.body`` opens it where the guest
+  reads it back); a session whose encrypted folder is locked writes no such record (``folder_locked``)
 * ``Journal.read(after, limit, wait) -> (records, head)`` - records with ``seq > after`` ascending; waits up to
   ``wait`` seconds for the first record (long poll), returns early on ``close()``
 * ``Journal.ack(through)`` - marks records ``seq <= through`` acknowledged (``state_conflict`` if beyond the head);
@@ -44,6 +47,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from agent_guest import journalseal
 from agent_guest.clock import Clock, iso_ms
 from agent_guest.hook_summary import FLUSHING_KINDS, HookSummaries, counted
 from agent_guest.schema import SchemaSet, pointers
@@ -136,9 +140,7 @@ def _new_boot(connection: sqlite3.Connection, boot: str | None) -> bool:
 
 
 class Journal:
-    def __init__(
-        self, connection: sqlite3.Connection, clock: Clock, schemas: SchemaSet | None, *, path: str | None = None
-    ) -> None:
+    def __init__(self, connection: sqlite3.Connection, clock: Clock, schemas: SchemaSet | None, *, path: str) -> None:
         self._db = connection
         self._clock = clock
         self._schemas = schemas
@@ -151,6 +153,9 @@ class Journal:
         self._appended = False
         self._after_commit: list[Callable[[], None]] = []
         self.summaries = HookSummaries()
+        self.sealer: journalseal.Sealer | None = None
+        """The journal keys of the sessions (set by the session machinery, ``sessions.SessionManager``): with it the
+        records of a session with a key are written sealed (``journalseal``, ADR-776 section 4)."""
         row = self._db.execute("SELECT seq FROM sqlite_sequence WHERE name = 'journal'").fetchone()
         self._head = int(row[0]) if row else 0
         # The highest seq acknowledged by this process (0 after a start: the first ack reads from the oldest record
@@ -168,6 +173,8 @@ class Journal:
         connection = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         try:
             connection.execute("PRAGMA busy_timeout = 5000")
+            # a deletion overwrites the freed content with zeros (ADR-776: a purged session's text leaves the file)
+            connection.execute("PRAGMA secure_delete = ON")
             # NORMAL is safe against corruption only in WAL mode: a journal that cannot run in it is not opened
             if str(connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]).lower() != "wal":
                 raise JournalError("journal_mode_invalid")
@@ -274,14 +281,27 @@ class Journal:
         return self._write(db, "session.hook", body, session_id)
 
     def _write(self, db: sqlite3.Connection, kind: str, body: dict[str, Any], session_id: str | None) -> int:
+        text = canonical(body)
+        if session_id is not None and self.sealer is not None:
+            try:
+                text = self.sealer.record(session_id, kind, text)
+            except journalseal.Locked:
+                raise JournalError("folder_locked") from None
         cursor = db.execute(
             "INSERT INTO journal (ts, session_id, kind, body) VALUES (?, ?, ?, ?)",
-            (iso_ms(self._clock.now()), session_id, kind, canonical(body)),
+            (iso_ms(self._clock.now()), session_id, kind, text),
         )
         seq = int(cursor.lastrowid or 0)
         self._head = seq
         self._appended = True
         return seq
+
+    def body(self, session_id: str | None, kind: str, stored: str) -> Any:
+        """A stored body as the guest reads it back: a sealed one opened with the session's key (``journalseal``; an
+        empty object when it does not open), any other parsed."""
+        if session_id is None or self.sealer is None:
+            return json.loads(stored)
+        return self.sealer.body(session_id, kind, stored)
 
     def append(self, kind: str, body: dict[str, Any], session_id: str | None = None) -> int:
         with self.transaction() as db:
@@ -394,8 +414,6 @@ class Journal:
         the journal's lock: the flush to the disk a checkpoint needs does not hold up a commit (HOT-51 stage 2); a
         passive checkpoint does not wait for the writers either. Its own lock keeps `close` from closing the
         connection while it runs, and a closed journal opens none."""
-        if self._path is None:
-            return
         with self._checkpoint_lock:
             if self._closed:
                 return
@@ -403,3 +421,12 @@ class Journal:
                 self._checkpointer = sqlite3.connect(self._path, isolation_level=None, check_same_thread=False)
                 self._checkpointer.execute("PRAGMA synchronous = NORMAL")
             self._checkpointer.execute("PRAGMA wal_checkpoint(PASSIVE)")
+
+    def truncate(self) -> None:
+        """Copy the whole WAL into the database and empty it (`PRAGMA wal_checkpoint(TRUNCATE)`) on the journal's own
+        connection under its lock, after a purge (ADR-776): the WAL's frames still hold the deleted rows. Rare, so the
+        flush under the lock is acceptable; a closed journal does nothing."""
+        with self._cond:
+            if self._closed:
+                return
+            self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()

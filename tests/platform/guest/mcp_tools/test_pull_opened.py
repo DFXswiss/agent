@@ -31,7 +31,7 @@ COMMIT_RESULT = {"commit_sha": SHA, "parent_sha": SHA, "tree_sha": SHA, "files_c
 EMPTY_RESULT = {**COMMIT_RESULT, "files_changed": 0}
 PUSH = {"repo": "Example-Org/Example-Repo", "branch": "feature/x", "commit_sha": SHA}
 PUSH_RESULT = {"branch": "feature/x", "sha": SHA, "url": "https://github.com/example-org/example-repo/tree/feature/x"}
-NOTHING: dict[str, Any] = {"repos": [], "prs": [], "notices": {}}
+NOTHING: dict[str, Any] = {"repos": [], "prs": [], "journaled": [], "notices": {}}
 
 
 def state(context: ControlContext) -> dict[str, Any]:
@@ -41,8 +41,9 @@ def state(context: ControlContext) -> dict[str, Any]:
 
 @pytest.fixture
 def watched(session: Session, monkeypatch: pytest.MonkeyPatch) -> Session:
-    # the session's recorded identity (``SessionManager.task_id``) without a session manager of its own
-    manager = SimpleNamespace(task_id=lambda _session: TASK)
+    # the session's recorded identity (``SessionManager.task_id``, ``depth``: a main session) without a session manager
+    # of its own
+    manager = SimpleNamespace(task_id=lambda _session: TASK, depth=lambda _session: 0)
     monkeypatch.setattr(draftpr, "sessions", SimpleNamespace(manager=lambda _context: manager))
     return session
 

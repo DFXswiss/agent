@@ -9,7 +9,8 @@ reconcile step `model_fallback` (`model.fallback`):
 - `switch`: the session's access is used up and another kind of access is allowed: paused and resumed at once; without
   `until` the owner's own record of the session's access was removed (`model.gateways`, ADR-081 section 4 point 9).
 
-`interrupted` = a turn was running (the session gets the continuation sentence), `actor_id` = the acting user of that
+`interrupted` = a turn was running, or the session is idle because the provider's rate limit ended its turn
+(`model.retry.waiting`; the session gets the continuation sentence), `actor_id` = the acting user of that
 turn (HOT-28: the continuation acts for that person, `credentials.acting`), `suspended` = the guest suspended it,
 `resumed_at` = the pause ended (an ended pause is never continued again; a new pause of the same session replaces it).
 `held(context, session_id)`: the session's prompts wait (`billing.pause.deferred`). The set `holding(context)` is

@@ -397,6 +397,11 @@ def cmd_wg_placement(account: Account, args: argparse.Namespace, context: Contex
     return orgs.wg_placement(account, args.wg, args.device, args.vm, args.auto, vm_per_task=per_task)
 
 
+def cmd_wg_logs(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    enabled = True if args.on else False if args.off else None
+    return orgs.wg_logs(account, args.wg, enabled, args.before, args.limit)
+
+
 def cmd_device_assign(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     if args.org is not None:
         return orgs.device_assign_org(account, args.org, args.device)
@@ -449,17 +454,32 @@ def _task_list(account: Account, args: argparse.Namespace, query: tasks.ListQuer
 
 
 def cmd_task_create(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return tasks.task_create(
-        account,
-        args.wg,
-        text_argument(args, context),
-        args.device,
-        args.vm,
-        auto=args.auto,
-        github_identity=args.github_identity,
-        modes=args.mode,
-        model_id=args.model,
-    )
+    """`task create`; with `--id` (the `task_id` a failed attempt names) a repetition never creates a second task: the
+    hub refuses the new sealing under a known ID (`id_conflict`), and the task an earlier attempt created is the
+    answer (`tasks.existing_task`)."""
+    try:
+        return tasks.task_create(
+            account,
+            args.wg,
+            text_argument(args, context),
+            args.device,
+            args.vm,
+            auto=args.auto,
+            github_identity=args.github_identity,
+            modes=args.mode,
+            task=args.id,
+            model_id=args.model,
+        )
+    except PlatformError as error:
+        return _created_before(account, args, error)
+
+
+def _created_before(account: Account, args: argparse.Namespace, error: PlatformError) -> dict[str, Any]:
+    """A refused `task create` / `task capture` with `--id`: on `id_conflict` (an earlier attempt created the task, its
+    answer was lost) the task that exists (`tasks.existing_task`); every other failure stands."""
+    if args.id is None or error.fields.get("hub_error") != "id_conflict":
+        raise error
+    return tasks.existing_task(account, args.wg, args.id)
 
 
 def _ticket(args: argparse.Namespace, context: Context) -> tickets.Ticket:
@@ -482,7 +502,11 @@ def _ticket(args: argparse.Namespace, context: Context) -> tickets.Ticket:
 
 
 def cmd_task_capture(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return tickets.task_capture(account, args.wg, _ticket(args, context))
+    """`task capture`; with `--id` a repetition never captures a second task, as `task create --id`."""
+    try:
+        return tickets.task_capture(account, args.wg, _ticket(args, context), args.id)
+    except PlatformError as error:
+        return _created_before(account, args, error)
 
 
 def cmd_task_edit(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -751,6 +775,10 @@ def _task_commands(tree: Tree) -> None:
         help="a working mode to switch on with the task (`modes list`), repeatable; none by default (no settings yet)",
     )
     sub.add_argument("--model", help=MODEL_HELP)
+    sub.add_argument(
+        "--id",
+        help="the task ID to use (a UUIDv7): the `task_id` a failed attempt names; again with it, no second task",
+    )
     sub = tree.add(
         group,
         "prompt",
@@ -896,6 +924,10 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
         then="agent-platform task start --task <task_id>",
     )
     sub.add_argument("--wg", required=True, help="the workgroup ID (`wg list --org <org_id>`, `status`)")
+    sub.add_argument(
+        "--id",
+        help="the task ID to use (a UUIDv7): the `task_id` a failed attempt names; again with it, no second task",
+    )
     _ticket_arguments(sub, edit=False)
     sub = tree.add(
         group,
@@ -1090,7 +1122,7 @@ def _org_commands(tree: Tree) -> None:
         writing(cmd_org_member_name),
         "give or change the provisional name of a member or an invitation (admins)",
         example=(
-            'agent-platform org member-name --org <org_id> --user <user_id|account code|invite_id> --name "Bob Example"'
+            'agent-platform org member-name --org <org_id> --user=<user_id|account code|invite_id> --name "Bob Example"'
         ),
         words="umbenennen vorläufiger name mitglied rename member provisional name",
     )
@@ -1152,6 +1184,21 @@ def _org_commands(tree: Tree) -> None:
     sub.add_argument("--user", required=True)
     sub.add_argument("--access", choices=["read", "write"], default="write")
     sub.add_argument("--history", action="store_true")
+    sub = tree.add(
+        group,
+        "logs",
+        writing(cmd_wg_logs),
+        "production logs: release the workgroup (--on/--off, admins) and its sessions' log queries",
+        example="agent-platform wg logs --wg <wg_id> --on",
+        words="loki logs produktionslogs protokolle freigabe freigeben production logs release audit queries abfragen",
+        then="agent-platform wg logs --wg <wg_id> --before <next_before>",
+    )
+    sub.add_argument("--wg", required=True)
+    switch = sub.add_mutually_exclusive_group()
+    switch.add_argument("--on", action="store_true", help="release the workgroup's sessions to query production logs")
+    switch.add_argument("--off", action="store_true", help="withdraw the release")
+    sub.add_argument("--before", help="next_before of the previous call: older log queries")
+    sub.add_argument("--limit", type=int, help=f"log queries per page (default {orgs.LOGS_PAGE}, at most 200)")
     _placement_commands(tree, group)
 
 

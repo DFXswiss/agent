@@ -10,11 +10,14 @@ A context archive (v1) is a tar stream with the members, in this order:
    transcript paths relative to the session's Claude directory ``home/.claude`` (sorted), ``workspace_omitted`` the
    number of workspace entries the export left out (see below)
 2. ``transcript/<path>`` - only the conversation's own files below ``home/.claude``: ``projects/<cwd key>/<id>.jsonl``,
-   the companion directory ``projects/<cwd key>/<id>/**`` (tool results, subagents), ``todos/<id>*`` and
-   ``file-history/<id>/**``. Every ``.jsonl`` among them is cut after its last line feed (an incomplete last line -
-   the agent was writing - is left out; nothing else of a transcript is ever changed). Settings, ``.claude.json``,
-   commands, agents, skills, hooks and credentials are never exported, so a session cannot plant configuration into
-   its successor
+   the companion directory ``projects/<cwd key>/<id>/**`` (tool results, subagents) and ``todos/<id>*``. Every
+   ``.jsonl`` among them is cut after its last line feed (an incomplete last line - the agent was writing - is left
+   out; nothing else of a transcript is ever changed). Settings, ``.claude.json``, commands, agents, skills, hooks and
+   credentials are never exported, so a session cannot plant configuration into its successor. Claude Code's
+   ``file-history/<id>/`` is not exported either (ADR-072 addendum 2026-12-08): it holds a copy of every file the agent
+   edited, before each edit, for Claude Code's own rewind - not the conversation, and not needed to resume it; on
+   2026-12-08 it made up 95 % of the largest checkpoint (1.5 GB against a conversation of 21 MB). An archive of an
+   older guest that still carries it is staged and restored as before
 3. ``work/<path>`` - the workspace: every directory (empty ones too, ``0755``), every regular file of the session user
    (``0755`` when any execute bit is set, else ``0644``) and every symbolic link whose target stays inside the
    workspace (a relative target as it is, an absolute one below the work directory made relative)
@@ -52,16 +55,16 @@ directories, path rules, entry and header limits, at most ``MAX_STAGE_BYTES``; e
 below ``work/`` with a relative target inside it) into a fresh directory first and then checked: top level only
 ``context.json`` (regular, at most ``MAX_CONTEXT_JSON`` bytes, a valid v1 object), ``transcript/`` and ``work/``;
 ``transcript/`` holds only the files of the conversation ``claude_session_id`` (``projects/<key of cwd>/<id>.jsonl``,
-``projects/<key of cwd>/<id>/``, ``todos/<id>*``, ``file-history/<id>/``; review no. 19). Transcript lines are not
-parsed one by one (review no. 13): the runner verified the archive (AEAD, digest, signed manifest) and Claude Code
-tolerates damaged lines of its own transcripts. Then the heavy part of the restore is done here, not in the
-``POST /v1/sessions`` that follows (review no. 9): in the contents of every transcript file the old session directory
-``/srv/sessions/<old id>/`` and the old cwd key are replaced byte for byte by those of the staged session ID, and so
-is the key in every file name (``projects/<cwd key>/`` itself included) - nothing else of the transcript changes,
-entries are never filtered or reordered (spike KOR-33: filtering broke compacted transcripts) -, and the record keys
-of the conversation files are written to ``transcript-baseline.json`` of the staging. A refused archive leaves an
-earlier staging of the session as it was; an accepted one replaces it. Stagings older than ``STAGE_TTL_SECONDS`` are
-removed at every stage and by the session cleanup (``prune``).
+``projects/<key of cwd>/<id>/``, ``todos/<id>*`` and, in an archive of an older guest, ``file-history/<id>/``; review
+no. 19). Transcript lines are not parsed one by one (review no. 13): the runner verified the archive (AEAD, digest,
+signed manifest) and Claude Code tolerates damaged lines of its own transcripts. Then the heavy part of the restore is
+done here, not in the ``POST /v1/sessions`` that follows (review no. 9): in the contents of every transcript file the
+old session directory ``/srv/sessions/<old id>/`` and the old cwd key are replaced byte for byte by those of the staged
+session ID, and so is the key in every file name (``projects/<cwd key>/`` itself included) - nothing else of the
+transcript changes, entries are never filtered or reordered (spike KOR-33: filtering broke compacted transcripts) -, and
+the record keys of the conversation files are written to ``transcript-baseline.json`` of the staging. A refused archive
+leaves an earlier staging of the session as it was; an accepted one replaces it. Stagings older than
+``STAGE_TTL_SECONDS`` are removed at every stage and by the session cleanup (``prune``).
 
 ``restore(staged, base, chown)`` (``sessions.SessionManager`` while it creates or resumes the sandbox, before
 ``sandbox_ready``, so the workspace scanner takes the restored tree as its baseline) only renames: the transcript
@@ -95,7 +98,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from agent_guest import files, transcript
+from agent_guest import files, fscrypt, transcript
 from agent_guest.driver import AGENT_KIND
 from agent_guest.files import FilesError
 from agent_guest.journal import canonical
@@ -109,6 +112,8 @@ WORK = "work"
 TRASH = ".replaced"
 TRANSCRIPT_TOPS = frozenset({"projects", "todos", "file-history"})
 STAGE_DIR = ".contexts"
+NEW_PREFIX = ".new-"
+"""An unfinished extraction: ``.new-<session>.<hex>`` (``stage``)."""
 MAX_STAGE_BYTES = 16 * 1024 * 1024 * 1024
 MAX_CONTEXT_JSON = 1024 * 1024
 MAX_LINK = 4096
@@ -430,7 +435,6 @@ def _transcript(export: _ContextExport, base: int, claude_session_id: str, slug:
         export.listed(claude, f"projects/{slug}/{claude_session_id}")
         for todo in _todos(claude, claude_session_id):
             export.listed(claude, f"todos/{todo}")
-        export.listed(claude, f"file-history/{claude_session_id}")
     finally:
         os.close(claude)
 
@@ -585,9 +589,26 @@ def prune(sessions_root: str, now: float, ttl: float = STAGE_TTL_SECONDS) -> lis
         except OSError:
             continue
         if age > ttl:
-            shutil.rmtree(path, ignore_errors=True)
+            drop(sessions_root, path, _staged_session(name))
             removed.append(name)
     return removed
+
+
+def _staged_session(name: str) -> str:
+    """The session of a staging's name: the session ID, or `.new-<session>.<hex>` of an unfinished extraction."""
+    return name.removeprefix(NEW_PREFIX).split(".", 1)[0]
+
+
+def drop(sessions_root: str, path: str, session_id: str) -> bool:
+    """Remove a staging (or an unfinished extraction) of ``session_id`` and its folder key (ADR-776 section 4,
+    ``fscrypt.drop``) - the key stays while the session's own directory, encrypted with the same key, exists: the
+    session's purge removes it then. False when the kernel kept the key."""
+    return fscrypt.drop(sessions_root, path, keep_key=os.path.isdir(f"{sessions_root}/{session_id}"))
+
+
+def drop_session(sessions_root: str, session_id: str) -> bool:
+    """``drop`` the staging of ``session_id`` (the ID is a checked UUID)."""
+    return drop(sessions_root, f"{stage_root(sessions_root)}/{session_id}", session_id)
 
 
 def check_context(data: bytes) -> dict[str, Any]:
@@ -694,13 +715,19 @@ def _rewrite(tree: str, context: dict[str, Any], base: str) -> None:
     transcript.write_baseline(tree, transcript.baseline_keys(conversations))
 
 
-def stage(sessions_root: str, session_id: str, stream: files.Readable, *, now: float) -> dict[str, int]:
-    """Stage the context archive ``stream`` for ``session_id`` (see the module docstring); ``{files, bytes}``."""
+def stage(
+    sessions_root: str, session_id: str, stream: files.Readable, *, now: float, key: bytes | None = None
+) -> dict[str, int]:
+    """Stage the context archive ``stream`` for ``session_id`` (see the module docstring); ``{files, bytes}``. With
+    the session's folder ``key`` the staging directory is encrypted with it before anything is written (ADR-776
+    section 4, `fscrypt`): the restore moves its files into the session directory, encrypted with the same key."""
     root = _ensure_root(sessions_root)
     prune(sessions_root, now)
-    temporary = f"{root}/.new-{uuid.uuid4().hex}"
+    temporary = f"{root}/{NEW_PREFIX}{session_id}.{uuid.uuid4().hex}"
     os.mkdir(temporary, 0o700)
     try:
+        if key is not None:
+            _encrypt_staging(sessions_root, temporary, session_id, key)
         tree = os.open(temporary, files.DIR_FLAGS)
         try:
             owner = files.Owner(os.getuid(), os.getgid())
@@ -713,9 +740,23 @@ def stage(sessions_root: str, session_id: str, stream: files.Readable, *, now: f
         shutil.rmtree(target, ignore_errors=True)
         os.rename(temporary, target)
     except BaseException:
-        shutil.rmtree(temporary, ignore_errors=True)
+        drop(sessions_root, temporary, session_id)
         raise
     return {"files": done.files, "bytes": done.bytes}
+
+
+def _encrypt_staging(sessions_root: str, temporary: str, session_id: str, key: bytes) -> None:
+    """The empty ``temporary`` encrypted with the session's folder ``key``; a refusal is ``FilesError unavailable``,
+    and a key added before the refusal leaves the kernel again (unless the session's directory uses it)."""
+    identifier = None
+    try:
+        identifier = fscrypt.add_key(sessions_root, key)
+        fscrypt.set_policy(temporary, identifier)
+    except fscrypt.FscryptError:
+        if identifier is not None and not os.path.isdir(f"{sessions_root}/{session_id}"):
+            with contextlib.suppress(fscrypt.FscryptError):
+                fscrypt.remove_key(sessions_root, identifier)
+        raise FilesError("unavailable") from None
 
 
 def staged(sessions_root: str, session_id: str) -> Staged | None:
@@ -729,7 +770,9 @@ def staged(sessions_root: str, session_id: str) -> Staged | None:
 
 
 def discard(found: Staged) -> None:
-    shutil.rmtree(found.path, ignore_errors=True)
+    """Remove a staging after its use (``drop``: its key goes with it unless the session's directory exists)."""
+    root = os.path.dirname(found.path)
+    drop(os.path.dirname(root), found.path, os.path.basename(found.path))
 
 
 # -- restore -------------------------------------------------------------------------------------------------------

@@ -1,0 +1,277 @@
+"""Children that run on another device than their parent (ADR-631 section 7, contracts/changes/ADR-631.md).
+
+The hub places such a child (`agent_hub.operations.placement`) and from then on carries what passed between the
+parent's and the child's device locally before:
+
+- **Instructions** (`hub.child_prompt`, one row per instruction of a child on another device): the `subagent.request`
+  is the first one (`record_start`, written with the child); every `subagent.instruct` and `subagent.stop` of the parent
+  is **routed** by the parent's device with the outbox item `child_prompt` (step `routed`). The hub takes it only from
+  the device the parent session (the operation's session) runs on now and only for a session whose
+  `parent_session_id` is that session (else `403 forbidden`; an unknown operation or session `404 not_found`, another
+  type, a child on the parent's device or an operation that is not `accepted` or `executing` - refused or ended -
+  `request_invalid`). A routed stop moves the child to `stopping` (the stop of any session: the hint `session.control`
+  and its device's reconcile end it); every other instruction is listed to the child's device with its
+  `operation.params` event (`child_prompts` of the child in `sessions`, `placed`: at most `LIST_MAX` per child, oldest
+  first, only while its operation is `accepted` or `executing`) until that device answers step `accepted`, or step
+  `refused` with the code when it can never hand it over - only for a session that runs on it and an instruction
+  routed to it; the first answer counts. Repeated items change nothing.
+- **What the parent's device sees** (`remote_children` of its device state, `listing`): every child of its sessions on
+  another device that has not ended or ended within `RECENT`, with its state and the `subagent.instruct` operations
+  the child's device accepted (`accepted`) or refused (`refused`, with the code) whose operation the parent's device
+  has not completed yet, at most `LIST_MAX` each (`INSTRUCT`: never the request or a stop).
+- **What keeps the task** (`busy`, for the release decision of ADR-631 section 2): a child on another device that
+  is not `idle`, `suspended` or ended, or one that has not ended with an instruction routed to it that its device has
+  neither accepted nor refused while its operation is `accepted` or `executing` (a refused instruction, or one whose
+  operation ended, keeps nothing) or with a job running in one of its work VMs, which its device reports with `jobs`
+  of the child's `session_transition` (`jobs`, `hub.child_jobs`: one row per run, kept with its `ended_at` after the
+  run ended, E-66; section 5: such a job runs on after the child's turn and a move would end it). It answers
+  `remote_child_reported_busy` of `agent_hub.capacity.marks` (ADR-631 step 3, #672), which returns
+  `remote.busy(connection, task_id) is not None` for `marks.busy` and `marks.cut_prompt`, the release decision and the
+  cut pre-filter; nothing acts on it while the switch `AGENT_HUB_CAPACITY_MOVE` is off. One case stays open: `busy`
+  counts a child on another device than its parent (`ELSEWHERE`), while #672 compares with the device of the task's
+  main session. A grandchild
+  on device B whose parent is itself a child placed on B counts there by its state (#672's `remote_child_busy`), but
+  its jobs do not: its device reports `jobs` only for a child placed for a parent on another device
+  (`parent_elsewhere`, the contract's `jobs`), and `jobs` keeps only such a child.
+- **The end** (`agent_hub.sessions.transitions.record`): a session that ends lists every child of it on another device
+  `stopping` (`stopping_children`); the parent's device ends only its local children.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.crypto.ids import uuid7
+from agent_hub.errors import HubError
+from agent_hub.outbox.base import ItemContext
+from agent_hub.outbox.bodies import ChildPromptBody
+from agent_hub.sessions.derive import FINAL, STOPPING
+from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task
+from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session
+
+Connection = psycopg.Connection[Any]
+RECENT = timedelta(hours=1)
+"""An ended child stays in `remote_children` this long, so its parent's device learns its end and final state."""
+INSTRUCT = "subagent.instruct"
+"""The only type `listing` names in `accepted` and `refused` (the contract): never the `subagent.request` a child was
+placed with, nor a `subagent.stop`, which the hub marks accepted itself when it stops the child (`_routed`)."""
+STOP = "subagent.stop"
+ROUTED = frozenset({INSTRUCT, STOP})
+RESTING = ("idle", "suspended", "stopped", "failed")
+"""States of a child on another device that do not keep its task (section 2)."""
+CONTROL_HINT = "session.control"
+RECONCILE_HINT = "reconcile"
+ELSEWHERE = "c.device_id IS DISTINCT FROM p.device_id"
+"""SQL over a child `c` and its parent `p`: the child runs on another device than its parent."""
+LIVE = ("accepted", "executing")
+"""States of an operation whose instruction may still be routed, listed or answered (not refused, not ended)."""
+LIVE_SQL = "('accepted', 'executing')"
+OPEN_SQL = "(r.accepted_at IS NULL AND r.refusal IS NULL)"
+"""SQL over `hub.child_prompt r`: neither accepted nor refused by the child's device."""
+LIST_MAX = 100
+"""At most this many instructions per child in `child_prompts`, `accepted` and `refused` (the contract's maxItems)."""
+
+
+def elsewhere(connection: Connection, child_id: UUID | str) -> bool:
+    """The child runs on another device than its parent."""
+    row = connection.execute(
+        f"SELECT {ELSEWHERE} FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id WHERE c.id = %s",
+        (child_id,),
+    ).fetchone()
+    return row is not None and bool(row[0])
+
+
+def record_start(connection: Connection, child_id: UUID, operation_id: UUID, now: datetime) -> None:
+    """The `subagent.request` as the first instruction of a child placed on another device."""
+    connection.execute(
+        "INSERT INTO hub.child_prompt (operation_id, session_id, routed_at) VALUES (%s, %s, %s)",
+        (operation_id, child_id, now),
+    )
+
+
+def placed(connection: Connection, session_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+    """For each of `session_ids` whose parent runs on another device: its instructions but stops that its device has
+    neither accepted nor refused (`OPEN_SQL`) while their operation is `accepted` or `executing` (`LIVE_SQL`), at most
+    `LIST_MAX`, oldest first (`child_prompts`, module docstring)."""
+    found: dict[str, list[dict[str, Any]]] = {
+        str(row[0]): []
+        for row in connection.execute(
+            f"SELECT c.id FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
+            f" WHERE c.id = ANY(%s::uuid[]) AND {ELSEWHERE}",
+            (session_ids,),
+        ).fetchall()
+    }
+    for child, operation, event, triggered in connection.execute(
+        "SELECT session_id, operation_id, params_event_id, triggered_by FROM (SELECT r.session_id, r.operation_id,"
+        " r.routed_at, o.params_event_id, o.triggered_by, row_number() OVER (PARTITION BY r.session_id"
+        " ORDER BY r.routed_at, r.operation_id) AS n FROM hub.child_prompt r JOIN hub.operation o"
+        f" ON o.id = r.operation_id WHERE r.session_id = ANY(%s::uuid[]) AND {OPEN_SQL} AND o.type <> %s"
+        f" AND o.state IN {LIVE_SQL}) w WHERE n <= %s ORDER BY routed_at, operation_id",
+        (list(found), STOP, LIST_MAX),
+    ).fetchall():
+        found[str(child)].append(
+            {
+                "operation_id": str(operation),
+                "params_event_id": str(event),
+                "triggered_by": None if triggered is None else str(triggered),
+            }
+        )
+    return found
+
+
+def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict[str, Any]]:
+    """`remote_children` of the device (module docstring), oldest first."""
+    rows = connection.execute(
+        "SELECT c.id, c.parent_session_id, c.state, ARRAY(SELECT r.operation_id::text FROM hub.child_prompt r"
+        " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.accepted_at IS NOT NULL"
+        f" AND o.type = %s AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id"
+        " LIMIT %s), ARRAY(SELECT ARRAY[r.operation_id::text, r.refusal] FROM hub.child_prompt r"
+        " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.refusal IS NOT NULL"
+        f" AND o.type = %s AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id LIMIT %s)"
+        " FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
+        f" WHERE p.device_id = %s AND {ELSEWHERE} AND (c.ended_at IS NULL OR c.ended_at > %s)"
+        " ORDER BY c.created_at, c.id",
+        (INSTRUCT, LIST_MAX, INSTRUCT, LIST_MAX, device_id, now - RECENT),
+    ).fetchall()
+    found = []
+    for child, parent, state, accepted, refused in rows:
+        item: dict[str, Any] = {"session_id": str(child), "parent_session_id": str(parent), "state": state}
+        if accepted:
+            item["accepted"] = list(accepted)
+        if refused:
+            item["refused"] = [{"operation_id": operation, "code": code} for operation, code in refused]
+        found.append(item)
+    return found
+
+
+def busy(connection: Connection, task_id: UUID | str) -> str | None:
+    """`remote_child` while a child of the task on another device works, or a child that has not ended holds an
+    instruction its device has neither accepted nor refused and whose operation is live (`accepted` or `executing`:
+    one the parent's device already completed or that failed keeps nothing) or - also when it is idle or suspended -
+    has a job running in one of its work VMs (`jobs`; ADR-631 section 5: a move would end it), None otherwise: the
+    task may move as far as its remote children go. It answers `remote_child_reported_busy` of
+    `agent_hub.capacity.marks` (ADR-631 step 3, #672), which returns `remote.busy(connection, task_id) is not None`
+    for `marks.busy` and `marks.cut_prompt` (module docstring, also for the jobs of a grandchild on its parent's
+    device)."""
+    row = connection.execute(
+        "SELECT EXISTS (SELECT 1 FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
+        f" WHERE c.task_id = %s AND {ELSEWHERE} AND (c.state <> ALL(%s) OR (c.state NOT IN ('stopped', 'failed')"
+        " AND (EXISTS (SELECT 1 FROM hub.child_prompt r JOIN hub.operation o ON o.id = r.operation_id"
+        f" WHERE r.session_id = c.id AND {OPEN_SQL} AND o.state IN {LIVE_SQL})"
+        " OR EXISTS (SELECT 1 FROM hub.child_jobs j WHERE j.session_id = c.id AND j.ended_at IS NULL)))))",
+        (task_id, list(RESTING)),
+    ).fetchone()
+    return "remote_child" if cast(tuple[bool], row)[0] else None
+
+
+def with_jobs(connection: Connection, session_ids: list[str]) -> set[str]:
+    """Those of `session_ids` with a job reported running (`jobs`, a run not ended), listed back to the child's device
+    as `jobs: true`, so it reports again what the hub did not take."""
+    return {
+        str(row[0])
+        for row in connection.execute(
+            "SELECT session_id FROM hub.child_jobs WHERE session_id = ANY(%s::uuid[]) AND ended_at IS NULL",
+            (session_ids,),
+        ).fetchall()
+    }
+
+
+def jobs(connection: Connection, session_id: UUID | str, running: bool, now: datetime) -> None:
+    """The device of a child on another device than its parent reports whether a job runs in one of the child's work
+    VMs (`jobs` of its `session_transition`; the handler checked that the child runs on the pushing device). The
+    report of any other session is left out: only a child elsewhere keeps its parent's task by it (`busy`).
+    The hub deletes and overwrites nothing (E-66): a run is one row from its first running report (`reported_at`, kept
+    by every repeated one) to the report that none runs (`ended_at`); a running report after an end opens a new row."""
+    if not running:
+        connection.execute(
+            "UPDATE hub.child_jobs SET ended_at = %s WHERE session_id = %s AND ended_at IS NULL", (now, session_id)
+        )
+        return
+    connection.execute(
+        "INSERT INTO hub.child_jobs (id, session_id, reported_at) SELECT %s, c.id, %s FROM hub.session c"
+        f" JOIN hub.session p ON p.id = c.parent_session_id WHERE c.id = %s AND {ELSEWHERE}"
+        " ON CONFLICT (session_id) WHERE ended_at IS NULL DO NOTHING",
+        (uuid7(), now, session_id),
+    )
+
+
+def stopping_children(connection: Connection, task: TaskRow, session_id: UUID, now: datetime, *, effects: Any) -> None:
+    """List every child of the ended session `session_id` that runs on another device `stopping` (module docstring);
+    the caller holds the task and the session."""
+    rows = connection.execute(
+        "SELECT c.id, c.task_id, c.device_id, c.state FROM hub.session c"
+        f" JOIN hub.session p ON p.id = c.parent_session_id WHERE p.id = %s AND {ELSEWHERE}"
+        " AND c.state NOT IN ('stopping', 'stopped', 'failed') ORDER BY c.id FOR UPDATE OF c",
+        (session_id,),
+    ).fetchall()
+    for row in rows:
+        _stop(connection, task, SessionRow(*row), now, effects)
+
+
+def _stop(connection: Connection, task: TaskRow, child: SessionRow, now: datetime, effects: Any) -> None:
+    """The stop of a session with a device (as `agent_hub.tasks.service.control`): `stopping` and the hint
+    `session.control` for its device; a session already ending is left as it is."""
+    if hub_transition(connection, task, child, STOPPING, now, actor=HUB, effects=effects):
+        effects.hint(cast(UUID, child.device_id), CONTROL_HINT, {"session_id": str(child.id), "action": "stop"})
+
+
+def handle(item: ItemContext, body: ChildPromptBody) -> None:
+    """The outbox item `child_prompt` (module docstring), after the base handler: it already checked the device time
+    and the pushing device - for `routed` the device of the operation's session, for `accepted` and `refused` the
+    device of the child (`agent_hub.outbox.handlers_child_prompt.handle`) - so this extension checks neither again."""
+    if body.step == "routed":
+        _routed(item, body)
+    else:
+        _answered(item, body)
+
+
+def _routed(item: ItemContext, body: ChildPromptBody) -> None:
+    connection = item.connection
+    row = connection.execute(
+        "SELECT o.type, o.task_id, c.parent_session_id = o.session_id, c.device_id = p.device_id, o.state"
+        " FROM hub.operation o JOIN hub.session p ON p.id = o.session_id JOIN hub.session c ON c.id = %s"
+        " WHERE o.id = %s",
+        (body.session_id, body.operation_id),
+    ).fetchone()
+    op_type, task_id, own_child, same_device, op_state = cast(tuple[Any, ...], row)  # the base handler found both
+    if not own_child:
+        raise HubError("forbidden")  # the parent's device routes only for a child of the operation's session
+    if op_type not in ROUTED or same_device or op_state not in LIVE:
+        raise HubError("request_invalid")  # another type, a local child, or an operation refused or ended
+    task = cast(TaskRow, lock_task(connection, task_id))
+    child = cast(SessionRow, lock_session(connection, body.session_id))
+    inserted = connection.execute(
+        "INSERT INTO hub.child_prompt (operation_id, session_id, routed_at) VALUES (%s, %s, %s)"
+        " ON CONFLICT (operation_id) DO NOTHING RETURNING operation_id",
+        (body.operation_id, body.session_id, item.now),
+    ).fetchone()
+    if inserted is None or child.state in FINAL:
+        return
+    if op_type == STOP:
+        connection.execute(
+            "UPDATE hub.child_prompt SET accepted_at = %s WHERE operation_id = %s", (item.now, body.operation_id)
+        )
+        _stop(connection, task, child, item.now, item.effects)
+    else:
+        item.effects.hint(cast(UUID, child.device_id), RECONCILE_HINT, {})
+
+
+def _answered(item: ItemContext, body: ChildPromptBody) -> None:
+    """Step `accepted` or `refused` of the child's device: the first answer of an instruction counts."""
+    session_id = body.session_id
+    refused = body.code if body.step == "refused" else None
+    row = item.connection.execute(
+        "UPDATE hub.child_prompt SET accepted_at = CASE WHEN refusal IS NULL AND %s::text IS NULL"
+        " THEN COALESCE(accepted_at, %s) ELSE accepted_at END, refusal = CASE WHEN accepted_at IS NULL"
+        " THEN COALESCE(refusal, %s) ELSE refusal END WHERE operation_id = %s AND session_id = %s"
+        " RETURNING (SELECT p.device_id FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
+        " WHERE c.id = %s)",
+        (refused, item.now, refused, body.operation_id, session_id, session_id),
+    ).fetchone()
+    if row is None:
+        raise HubError("not_found")
+    item.effects.hint(cast(UUID, row[0]), RECONCILE_HINT, {})  # the parent's device lists the acceptance

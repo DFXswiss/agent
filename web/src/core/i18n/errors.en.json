@@ -329,6 +329,11 @@
     "body": "A platform limit was reached.",
     "action": "Wait until running work finishes, then try again."
   },
+  "load_unknown": {
+    "title": "No device reports its load",
+    "body": "The devices are online, but none sent a current load measurement – the task starts as soon as one does.",
+    "action": "No action needed. A device that never reports its load needs a newer runner version."
+  },
   "local_session_removed": {
     "title": "Local session removed",
     "body": "Local sessions on a person's own computer (the icon \"DFX Agent\") were removed; this one was still running and was ended. Its text log stays here.",
@@ -441,8 +446,8 @@
   },
   "model_not_allowed": {
     "title": "Model not allowed",
-    "body": "The chosen model is not allowed for this access kind.",
-    "action": "Choose another model under “AI subscriptions › Model access”."
+    "body": "The model is not allowed for this access kind. A session runs only on the provider family it was started with.",
+    "action": "Choose another model under “AI subscriptions › Model access”, or write a new prompt: the task continues in a new session."
   },
   "model_quota_exhausted": {
     "title": "Model quota used up",
@@ -546,7 +551,7 @@
   },
   "placement_forbidden": {
     "title": "Device not available",
-    "body": "This device is not assigned to the workgroup, so tasks of the workgroup cannot run on it.",
+    "body": "This device is not assigned to the workgroup or runs no tasks (a central executor of the platform), so tasks of the workgroup cannot run on it.",
     "action": "Choose another device or “Automatic”."
   },
   "placement_full": {
@@ -693,6 +698,11 @@
     "title": "Too large",
     "body": "The content is larger than allowed.",
     "action": "Shorten the content and try again."
+  },
+  "skills_unavailable": {
+    "title": "Organization skills unavailable",
+    "body": "The skill source an admin named for this organization could not be read, pinned or checked, or the workgroup's VM runs a guest that is too old; the session did not start without the skills.",
+    "action": "Ask an admin to check the source in Organization → Organization skills, then retry the task; when the chat names guest_outdated, the workgroup's VM must first follow the newest golden."
   },
   "stalled": {
     "title": "Session stalled",

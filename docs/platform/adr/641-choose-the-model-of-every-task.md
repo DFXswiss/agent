@@ -1,10 +1,11 @@
 # ADR-641: Choose the cloud model of every task freely, from one list of the platform
 
-Status: Accepted (2026-12-04)
+Status: Accepted (2026-12-04). Section 3 superseded by [ADR-791](791-one-model-and-provider-family-per-session.md)
+(2026-12-08): a session never changes its model.
 
 - [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-56](../KONZEPT.md#e-56), [E-50](../KONZEPT.md#e-50), [E-30](../KONZEPT.md#e-30)
 - Deviates from DESIGN.md: no
-- Summary: a task carries the model a person chose for it (`task.model_id`, null = the person's default `settings.model_id`). It is chosen when the task is created (web form, `task create`, `task start`, `window new --model`) and changed with `PUT /v1/tasks/{task}/model`; the main session and every subagent that names no model of its own run on it, as a required model, from the next turn. The models one may choose come from one list of the hub, `GET /v1/orgs/{org}/models`, built from the model catalog and the caller's accesses with their quota states: per model and access whether it is offered now and why not. Quota and billing follow the model.
+- Summary: a task carries the model a person chose for it (`task.model_id`, null = the person's default `settings.model_id`). It is chosen when the task is created (web form, `task create`, `task start`, `window new --model`) and changed with `PUT /v1/tasks/{task}/model`; the main session and every subagent that names no model of its own run on it, as a required model, from their start (ADR-791: a running session keeps its model; a change applies to the task's next session). The models one may choose come from one list of the hub, `GET /v1/orgs/{org}/models`, built from the model catalog and the caller's accesses with their quota states: per model and access whether it is offered now and why not. Quota and billing follow the model.
 
 Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/README.md`.)
 
@@ -45,9 +46,17 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    `Desired.model_required` and resolves the access exactly as for a subagent that asked for a model: only accesses
    whose catalog allows the model, in the order of the person's access preference; no access that serves it fails the
    session `model_access_unavailable` (it is never run on another model), a used-up one makes it wait as before
-   (ADR-081 section 3). A subagent that names a `model_id` of its own keeps it (HOT-31); one that names none runs on the
-   task's model (its entry of the device state carries it; until it is listed, the parent's entry).
-3. **From the next turn.** A main session whose task's model differs from the model it runs on gets the new model at
+   (ADR-081 section 3). A subagent that names a `model_id` of its own keeps it (HOT-31) - at its start, at every resume
+   and when the startguard sets a stalled start up again (`prompts.resume.child_model`) -; one that names none runs on
+   the task's model (its entry of the device state carries it; until it is listed, the parent's entry).
+
+   *Changed 2026-12-08 by ADR-631 section 7 (implementation step 4, #675): for a child whose parent runs on another
+   device the entry names, without a task's model, the model its parent runs on (not required), else the person's
+   default.*
+3. **From the next turn.** *Superseded by [ADR-791](791-one-model-and-provider-family-per-session.md)
+   (2026-12-08): a session keeps the model and provider family it was bound to at its first resolution; a changed or
+   cleared task model applies to the task's next main session, and the runner no longer suspends a session to switch
+   its model. The text below is the former rule.* A main session whose task's model differs from the model it runs on gets the new model at
    its next turn: the runner suspends it while it is idle (the guest action `suspend` of the idle rule, at once instead
    of after `SESSION_IDLE_SECONDS`) and resumes it with the next prompt (`claude --resume` with the new `--model`: the
    same conversation, `agent_runner.prompts.resume`). A prompt that reaches an idle session before that suspends and

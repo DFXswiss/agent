@@ -106,8 +106,10 @@ def _count(digits: str, factor: int = 1) -> int:
 
 def _percent(text: str) -> float:
     """A PSI value clamped to 0-100: root inside a work VM can write anything into its `/proc` view, and one value
-    outside the contract would make the hub refuse the samples of every entity of the device."""
-    return min(float(text), 100.0)
+    outside the contract would make the hub refuse the samples of every entity of the device. Rounded to 4 decimals
+    (the kernel prints 2): a forged tiny value such as `0.000…01` becomes 0.0 instead of a float the hub's `real`
+    column cannot hold."""
+    return round(min(float(text), 100.0), 4)
 
 
 def parse_proc(text: str) -> VmMemory | None:

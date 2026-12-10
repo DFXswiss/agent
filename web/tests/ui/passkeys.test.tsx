@@ -85,6 +85,62 @@ describe('passkeys section', () => {
     expect(await screen.findAllByTestId('passkeys.item')).toHaveLength(2);
   });
 
+  it('says why a passkey was not added: the gesture cancelled, or the authenticator already holds one', async () => {
+    const { auth, userId, hub } = await settingsPage();
+    auth.refuse = 'NotAllowedError';
+    fireEvent.click(screen.getByTestId('passkeys.add.this-device'));
+    expect(await screen.findByTestId('passkeys.add.notice')).toHaveTextContent('The passkey ceremony was cancelled');
+    // `excludeCredentials` names the passkeys of the account: the browser refuses an authenticator holding one
+    auth.refuse = 'InvalidStateError';
+    fireEvent.click(screen.getByTestId('passkeys.add.this-device'));
+    await waitFor(() =>
+      expect(screen.getByTestId('passkeys.add.notice')).toHaveTextContent(
+        'This authenticator already holds a passkey of your account',
+      ),
+    );
+    expect(hub.users.get(userId)!.credentials.size).toBe(1);
+  });
+
+  it('asks for a roaming authenticator for a passkey on another device', async () => {
+    const { auth } = await settingsPage();
+    fireEvent.click(screen.getByTestId('passkeys.add.other-device'));
+    await waitFor(() => expect(screen.getByTestId('passkeys.add')).toHaveAttribute('data-step', 'confirm'));
+    // the platform then offers its QR code and security keys, not the passkeys of this device
+    expect(auth.lastCreate!.authenticatorSelection!.authenticatorAttachment).toBe('cross-platform');
+  });
+
+  it('keeps a passkey when its removal is cancelled', async () => {
+    const { hub, userId } = await settingsPage();
+    fireEvent.click(screen.getByTestId('passkeys.add.this-device'));
+    fireEvent.click(await screen.findByTestId('passkeys.add.confirm'));
+    await waitFor(() => expect(screen.getAllByTestId('passkeys.item')).toHaveLength(2));
+    fireEvent.click(screen.getAllByTestId('passkeys.remove')[0]!);
+    fireEvent.click(await screen.findByTestId('passkeys.remove.cancel'));
+    expect(screen.queryByTestId('passkeys.remove.confirm')).toBeNull();
+    expect(screen.getAllByTestId('passkeys.item')).toHaveLength(2);
+    expect(hub.users.get(userId)!.credentials.size).toBe(2);
+  });
+
+  it('names when a passkey was last used for a sign-in', async () => {
+    const { app } = await settingsPage();
+    const used = Date.parse('2026-12-01T09:30:00.000Z');
+    act(() =>
+      app.store.update('me', (me) => ({
+        ...me,
+        profile: {
+          ...me.profile!,
+          passkeys: (me.profile!.passkeys as Record<string, unknown>[]).map((row) => ({
+            ...row,
+            last_used_at: new Date(used).toISOString(),
+          })),
+        },
+      })),
+    );
+    const item = screen.getByTestId('passkeys.item');
+    expect(item).toHaveTextContent(/Last used /);
+    expect(item).not.toHaveTextContent('Not used for a sign-in yet');
+  });
+
   it('says so when a refused passkey cannot be removed from the account', async () => {
     const { hub, auth, userId } = await settingsPage();
     auth.prf = false;
@@ -267,6 +323,80 @@ describe('the recovery code in the settings (KOR-01, KOR-22)', () => {
       view.unmount();
       await act(async () => answer());
       expect(screen.queryByTestId('passkeys.recovery')).toBeNull();
+    }
+  });
+});
+
+describe('the settings page after it and its window are gone', () => {
+  it('sets no state when the hub answers or fails after the test environment was torn down', async () => {
+    // The order of a test file that ends before the hub answers, as on a loaded CI runner: the page is unmounted, the
+    // environment is torn down (no window), then the answers come. A state update then reads `window.event` in React
+    // and fails with "window is not defined" outside of every test (#763: RecoveryCode.tsx, SecurityActivity.tsx).
+    const subtle = globalThis.crypto.subtle;
+    const tick = globalThis.setTimeout;
+    for (const fails of [false, true]) {
+      const hub = new SimHub();
+      const auth = new FakeAuthenticator();
+      let open: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => (open = resolve));
+      const held: string[] = [];
+      // requests and key operations still running: the page has had its answers when both are 0
+      let running = 0;
+      const counted = async <T,>(work: () => Promise<T>): Promise<T> => {
+        running += 1;
+        try {
+          return await work();
+        } finally {
+          running -= 1;
+        }
+      };
+      const { view } = await renderApp('/settings', { hub, auth }, async (made) => {
+        const registration = await register(made.app.anon, auth, hub.addInvite());
+        await giveRecoveryCode(hub, registration);
+        await made.app.begin(await signIn({ anon: made.app.anon, credentials: auth, origin: ORIGIN }));
+        await made.app.unlock(registration.identity);
+        hub.override.set('GET /v1/me/audit', () => ({ rows: [], next_before: null }));
+        // from here every answer of the hub waits for the gate (each request settles the hub's invitations first),
+        // and fails like a lost connection in the second round
+        const settle = hub.settle.bind(hub);
+        hub.settle = async () => {
+          held.push(`${hub.log.at(-1)!.method} ${hub.log.at(-1)!.target}`);
+          await gate;
+          if (fails) throw new TypeError('Failed to fetch');
+          return settle();
+        };
+        const request = made.app.client.request.bind(made.app.client);
+        vi.spyOn(made.app.client, 'request').mockImplementation((...args) => counted(() => request(...args)));
+      });
+      for (const name of ['importKey', 'deriveBits', 'digest', 'sign', 'verify', 'decrypt'] as const) {
+        const real = (subtle[name] as (...args: unknown[]) => Promise<unknown>).bind(subtle);
+        vi.spyOn(subtle, name).mockImplementation(((...args: unknown[]) => counted(() => real(...args))) as never);
+      }
+      // the loads of the recovery-code section and of the security activity are waiting for their answers
+      await waitFor(() =>
+        expect(held).toEqual(expect.arrayContaining(['GET /v1/me/bundles/recovery', 'GET /v1/me/audit?limit=100'])),
+      );
+      expect(screen.getByTestId('passkeys.recovery')).toHaveAttribute('data-status', 'loading');
+      view.unmount();
+      const thrown: unknown[] = [];
+      const record = (reason: unknown) => thrown.push(reason);
+      process.on('unhandledRejection', record);
+      vi.stubGlobal('window', undefined);
+      try {
+        open();
+        // every answer was read and checked (requests, then key operations such as the recovery slot's check), then
+        // one more turn for what the page would do with it
+        await vi.waitFor(async () => {
+          await new Promise((resolve) => tick(resolve, 0));
+          expect(running).toBe(0);
+        });
+        await new Promise((resolve) => tick(resolve, 0));
+      } finally {
+        vi.unstubAllGlobals();
+        process.off('unhandledRejection', record);
+        vi.restoreAllMocks();
+      }
+      expect(thrown).toEqual([]);
     }
   });
 });

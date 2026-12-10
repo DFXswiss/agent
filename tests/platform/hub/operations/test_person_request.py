@@ -155,6 +155,41 @@ def test_requests_the_hub_refuses(ops: Ops, who: str) -> None:
     assert ops.state(str(body["operation_id"])) == "rejected"
 
 
+def test_a_member_without_access_to_the_workgroup_is_refused(ops: Ops) -> None:
+    """The person must read the workgroup of the asking task: a member of the organization is not enough."""
+    asking, session = ops.session()
+    ops.desk.execute(
+        "UPDATE hub.wg_access SET revoked_seq = 0 WHERE user_id = %s AND wg_id = (SELECT wg_id FROM hub.task"
+        " WHERE id = %s)",
+        ops.scene.admin.id,
+        asking,
+    )
+    _body, task, answer = _ask(ops, session, ops.scene.admin.id)
+    assert answer == {"state": "rejected", "error_code": "params_invalid"}
+    assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(0,)]
+
+
+def test_a_meta_event_without_a_header_object_is_refused(ops: Ops) -> None:
+    _task, session = ops.session()
+    body, _task_id = _body(ops, session, ops.scene.admin.id)
+    body["person_request"]["meta_event"]["header"] = "task.meta"
+    response = ops.register(body, extensions=NOT_CONTRACT)
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"]["pointers"] == ["/person_request/meta_event/header"]
+
+
+def test_a_task_id_that_is_taken_is_refused(ops: Ops) -> None:
+    """The device chooses the ID of the new task; an ID that names an existing task captures nothing."""
+    asking, session = ops.session()
+    body = ops.request(session, TYPE)
+    body["person_request"] = {"task_id": asking, "assignee_id": ops.scene.admin.id, "meta_event": _meta(ops, asking)}
+    response = ops.register(body, extensions=NOT_CONTRACT)
+    assert (response.status_code, response.json()["error"]) == (409, "id_conflict"), response.text
+    assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE request_operation_id = %s", body["operation_id"]) == [
+        (0,)
+    ]
+
+
 def test_a_meta_event_of_another_task_is_refused(ops: Ops) -> None:
     _task, session = ops.session()
     body, _task_id = _body(ops, session, ops.scene.admin.id)

@@ -34,6 +34,8 @@ def test_render_for_a_known_device_adds_only_new_files_and_the_readme(infra: Pat
     alerts = read(infra, f"{ALERTING}/agent-platform.yaml")
     assert 'server=~"runner-a"' in alerts
     assert assets.PLACEHOLDER not in alerts
+    # the CI queue rules of ADR-817, as they are
+    assert read(infra, f"{ALERTING}/ci-queue.yaml") == assets.CI_ALERT_FILE.read_text(encoding="utf-8")
     folder = infra / STACK / "grafana/provisioning/dashboards/json/Agent platform"
     assert sorted(path.name for path in folder.iterdir()) == sorted(f"{uid}.json" for uid in assets.DASHBOARD_UIDS)
     readme = read(infra, "infrastructure/runner-a/README.md")

@@ -1,0 +1,11 @@
+{
+  "state": "skills",
+  "outcome": "failed",
+  "origin": "org",
+  "repo": null,
+  "ref": null,
+  "manifest": null,
+  "sha": null,
+  "skills": [],
+  "error": "settings_unreadable"
+}

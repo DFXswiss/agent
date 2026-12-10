@@ -17,6 +17,8 @@ from typing import Any
 ASSETS = Path(__file__).resolve().parents[1]
 PLACEHOLDER = "<runner-device>"
 ALERT_FILE = ASSETS / "alerting" / "agent-platform.yaml"
+CI_ALERT_FILE = ASSETS / "alerting" / "ci-queue.yaml"
+"""The CI queue rules (ADR-817 section 5); no device placeholder, copied as it is."""
 DASHBOARD_DIR = ASSETS / "dashboards"
 DASHBOARD_FOLDER = "Agent platform"
 DASHBOARD_UIDS = ("agent-platform-devices", "agent-platform-vms", "agent-platform-sessions")
@@ -30,6 +32,8 @@ RULE_UIDS = (
     "agent-runner-sync-fatal",
     "agent-runner-hub-disconnected",
     "agent-hub-database-per-task",
+    "agent-hub-data-volume-warning",
+    "agent-hub-data-volume-critical",
     "agent-runner-vm-broken",
     "agent-runner-store-pool-timeouts",
     "agent-runner-vm-start-failed",
@@ -52,6 +56,8 @@ RULE_UIDS = (
     "agent-runner-memory-high",
     "agent-runner-loop-stalls",
     "agent-runner-github-quota-low",
+    "agent-runner-task-wipe-failed",
+    "agent-runner-hub-unreachable",
 )
 DEVICE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 METRIC_RE = re.compile(r"\bagent_runner_[a-z0-9_]+\b")

@@ -144,11 +144,26 @@ def _io_uring() -> str:
 
 
 def _unshare() -> str:
-    libc = ctypes.CDLL(None, use_errno=True)
-    if libc.unshare(CLONE_NEWUSER) != 0:
-        code = ctypes.get_errno()
+    """``unshare(CLONE_NEWUSER)`` in a child process, whose exit code is the errno of the attempt: where it succeeds
+    (outside the unit) the probe itself stays in its user namespace, so the checks after this one and the writes of the
+    probe's process (the coverage data of a measured run) are not done as an unmapped user. The child always ends
+    here, also when the attempt itself fails unexpectedly (exit code 255): it never goes on with the probe's checks."""
+    pid = os.fork()
+    if pid == 0:
+        code = 255
+        try:
+            code = _unshare_errno()
+        finally:
+            os._exit(code)
+    code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    if code != 0:  # an errno, or the negative number of a signal that ended the child (no expectation accepts it)
         raise OSError(code, os.strerror(code))
     return "ok"
+
+
+def _unshare_errno() -> int:
+    libc = ctypes.CDLL(None, use_errno=True)
+    return 0 if libc.unshare(CLONE_NEWUSER) == 0 else ctypes.get_errno() or 255
 
 
 def _stat(path: str) -> str:

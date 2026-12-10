@@ -5,18 +5,30 @@
 # (docs/platform/spec/07-testing.md section 8). It is the required A38 job
 # `platform-static` of .github/a38.json, so every local CI report (`agent a38 run`) of a private adopter runs it on the
 # head it reports; here, a public repository, it runs on a GitHub-hosted runner (ADR-552). The platform tests run in
-# platform-runner.yml, the web client in platform-web.yml. The execution of every run stays under ten minutes. On a
-# pull request the job starts with the step `review 1` (ADR-692): it fails, and with it the job, until the defect-free
-# Review 1 comment of the head exists; platform-review-hold re-runs a held run then.
+# platform-runner.yml, the web client in platform-web.yml. The execution of every run stays under ten minutes.
+# It is a light check (lint, format, types, no service, no database) under the CI start rule of CONTRIBUTING.md
+# (ADR-889): on a pull request it runs only while the pull request is not a draft or carries the label `ci`; the label
+# `ci` starts it on the current head. No label starts a heavy suite; those run only on an explicit manual start.
 name: platform-static
 
 # A pull request runs it only when it touches what ruff, mypy and the migration series check read (the platform paths
 # of the Makefile's PY_PATHS, their configuration and the series declaration; the migrations are under src/**);
-# develop always runs it. staging and main are the branches of the STG and production environments (ADR-758): their
-# release pull requests and every push to them run the same gate.
+# develop always runs it. staging and main are the branches of the STG and production environments (ADR-758): every
+# push to them runs the same gate. Their release pull requests are drafts: their pull_request run is skipped and, newer
+# than the push run, is the check GitHub counts - no evidence - and the label `ci` starts the real run that decides the
+# merge. Leaving draft (`ready_for_review`) starts nothing: the shared CI start rule (ADR-889) - a draft gets its light
+# run from the label `ci`. (Where a guard marks Ready with a GitHub App token, a run started by its Ready would return
+# Triage and fork pull requests to draft without end; this repository's guard uses GITHUB_TOKEN, which starts no run.)
+# One marked ready without `ci` keeps its skipped run; the guard's write hold may keep it ready, and back in draft only
+# `ci` helps (a push there gives another skipped run), so it is not merged before a real run (ADR-889). Every
+# `labeled` event runs it again on a pull request that is not a draft or carries `ci`
+# (light, so allowed): it is never skipped there, so no skipped run can become the newest suite of a pull request that
+# carries `ci` and hide a red one from branch protection (GitHub counts only the newest suite of a workflow, and a
+# skipped job reports success).
 on:
   pull_request:
     branches: [develop, staging, main]
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - "src/**"
       - "scripts/**"
@@ -30,51 +42,23 @@ on:
       - ".github/workflows/platform-static.yml"
   push:
     branches: [develop, staging, main]
+  workflow_dispatch:
 
-# actions, pull-requests and issues: the step `review 1` reads whether the release workflow is active, the pull request
-# and its comments
 permissions:
   contents: read
-  actions: read
-  pull-requests: read
-  issues: read
 
-# one group per workflow and pull request (a push: per branch): a newer head cancels the run of the older one
 concurrency:
-  group: platform-static-${{ github.event.pull_request.number || github.ref }}
+  # One group per pull request (or pushed ref): a newer commit cancels the run of the older one at once.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   static:
+    # CI start rule (CONTRIBUTING.md): on a pull request only when it is not a draft or carries the label `ci`.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')
     runs-on: ubuntu-latest
     timeout-minutes: 9
     steps:
-      # ADR-692: the decision runs from the sources of the default branch, never from the pull request; a push to
-      # develop skips both steps
-      - name: Sources of the review hold (default branch)
-        if: github.event_name == 'pull_request'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          path: .review-hold
-          persist-credentials: false
-          sparse-checkout: |
-            scripts
-            src/agent_cli
-      - name: review 1
-        if: github.event_name == 'pull_request'
-        working-directory: .review-hold
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HOLD_REPO: ${{ github.repository }}
-          HOLD_PR: ${{ github.event.pull_request.number }}
-          HOLD_HEAD: ${{ github.event.pull_request.head.sha }}
-          HOLD_BASE_REF: ${{ github.event.pull_request.base.ref }}
-          HOLD_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          HOLD_HEAD_REF: ${{ github.event.pull_request.head.ref }}
-        run: |
-          if [ ! -f scripts/review_hold.py ]; then echo "review 1: the default branch holds no pull request CI"; exit 0; fi
-          PYTHONPATH=src python3 -P scripts/review_hold.py gate
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

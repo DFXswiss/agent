@@ -1,0 +1,11 @@
+{
+  "state": "skills",
+  "outcome": "failed",
+  "origin": "wg",
+  "repo": "example-org/team-skills",
+  "ref": "main",
+  "manifest": "skills.json",
+  "sha": null,
+  "skills": [],
+  "error": "source_not_found"
+}

@@ -1,6 +1,11 @@
 # ADR-626: Device placement follows the real CPU load
 
-Status: Accepted (2026-12-04). Amends ADR-471 §4 and ADR-075 §3 (the order of the devices).
+Status: Superseded by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-71): the order of §1, the
+placement log of §2, "no stored figure" of §3, the note and the addendum of 2026-12-07 (the runner's refusal, the last
+resort) and the simulation no longer apply - a new session goes to the eligible device with the lowest stored load
+score, the smallest device ID among equal scores. §4 (the size of a session VM on a small device) stays as
+information. The text below is kept as the record of the decision of 2026-12-04. Was: Accepted (2026-12-04), amending
+ADR-471 §4 and ADR-075 §3 (the order of the devices).
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [§3](../KONZEPT.md#k-3), [§7 b6](../KONZEPT.md#k-7-b6)
 - Deviates from DESIGN.md: no
@@ -210,6 +215,10 @@ subagent follows its parent's device and is not placed by it. `tests/platform/hu
 pins this with the finding's figures. Before this ADR the order ranked by the warning and the free RAM, where a running
 VM of the workgroup could still win on such a device; this ADR was merged at 16:49 UTC of the same day, so the
 restarts of the finding were placed by the old order or by the new one within a heartbeat's lag.
+
+*Changed 2026-12-08 by ADR-631 section 7 (implementation step 4, #675): with `AGENT_HUB_CAPACITY_MOVE` on, a new
+subagent is placed by `agent_hub.operations.placement.device_for` from this order's candidates: its parent's device
+while it is not short and has room, else the first other device with room, else its parent's device.*
 
 **Runner.** What the hub cannot see, the runner refuses: the hub's view lags the device's heartbeat (15 s), and a
 running VM's room check measures that VM only (05-runner.md §3.3.1), never the host. So a new

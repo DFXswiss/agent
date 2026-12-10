@@ -26,10 +26,14 @@
   "reason.no_device": "Dieser Workgroup ist kein Ausführungsgerät zugewiesen.",
   "reason.placement_offline": "Das gewählte Gerät {device} ist offline – die Aufgabe startet, sobald es wieder da ist.",
   "reason.keys_pending": "Das Gerät mit freiem Platz erhält noch die Schlüssel dieser Workgroup – die Aufgabe startet, sobald sie da sind.",
+  "reason.load_unknown": "Kein Gerät meldet seine Auslastung – die Aufgabe startet, sobald eines eine aktuelle Messung sendet.",
   "reason.platform_access_required": "Diese Organisation hat noch kein Ausführungsgerät – DFX wurde benachrichtigt.",
   "reason.device_failed": "Unterbrochen: Gerät ausgefallen – die Aufgabe läuft weiter, sobald das Gerät zurück ist oder ein anderes passendes Gerät sie übernehmen kann.",
   "chosen-device": "Gerät",
   "assign-device": "Gerät zuweisen",
   "ask-admin": "Ein Admin der Organisation kann eines zuweisen.",
-  "choose-automatic": "Automatisch wählen"
+  "choose-automatic": "Automatisch wählen",
+  "code.expires": "Der Code läuft in {time} ab.",
+  "code.expired": "Der Code ist abgelaufen.",
+  "code.expires.announce": "Der Code läuft in weniger als {minutes} Min. ab."
 }

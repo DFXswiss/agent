@@ -37,9 +37,15 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
     # start threads or open files + the admission's longest wait and idle cores (Release 44) + the free disk inside a
     # VM, its minimum and its alarm (ADR-539) + the memory of the runner daemon, the stalls of its event loop and the
     # store connections retired after a large message (2026-12-04) + the outdated work image (HOT-60) + whether the
-    # volume of the work VM slot homes is mounted (HOT-25) + the refused foreign GitHub identities (ADR-628)
-    assert len(names) == 105
+    # volume of the work VM slot homes is mounted (HOT-25) + the refused foreign GitHub identities (ADR-628) + the
+    # fallback reads and the webhook counts of GitHub's webhooks (ADR-798 addendum 1)
+    # + the seven series of the hub client's lanes (c92f3ca0) + the failed wipes of closed tasks (ADR-776)
+    assert len(names) == 115
     assert 'agent_runner_store_connections_retired_total{pool="agent-runner"} 3' in text
+    assert 'agent_runner_hub_requests_in_flight{lane="control"} 2' in text
+    assert 'agent_runner_hub_connections_max{lane="bulk"} 8' in text
+    assert 'agent_runner_hub_client_rebuilds_total{lane="bulk"} 1' in text
+    assert values(text, "agent_runner_hub_unreachable_seconds") == [0.0, 0.0]
     assert values(text, "agent_runner_process_threads") == [180]
     assert values(text, "agent_runner_process_memory_bytes") == [400 * 1024**2]
     assert values(text, "agent_runner_device_loop_stalls_total") == [2]

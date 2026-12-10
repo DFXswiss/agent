@@ -18,10 +18,15 @@ from __future__ import annotations
 
 from agent_guest import sessions
 from agent_guest.control import ControlContext
+from agent_guest.control_routes import purge
 from agent_guest.routing import HttpError, Request, Response, Route, json_response
 from agent_guest.state import StateError
 
 SESSION_ID = {"id": "common.json#/$defs/uuid"}
+CREATE_MAX_BODY = 8 * 1024 * 1024
+"""The largest ``POST /v1/sessions``: an initial prompt of 256 Ki characters, a context of 64 Ki and personal rules of
+20 000, each up to 6 bytes per character as JSON escapes, next to the largest organization skill set (ADR-433: 1 MiB
+of content as base64url and 64 x 64 files with their paths), about 4.7 MB together."""
 
 
 def create(context: ControlContext, request: Request) -> Response:
@@ -34,7 +39,11 @@ def create(context: ControlContext, request: Request) -> Response:
 
 def control(context: ControlContext, request: Request) -> Response:
     session_id, action = request.params["id"], request.data["action"]
-    if context.state.session(session_id) is None:
+    task_id = request.data.get("task_id")
+    if task_id is not None and action != "purge":  # only `purge` names a task (ADR-776)
+        raise HttpError("request_invalid")
+    # `purge` of an unknown session still removes a context staged for it (`SessionManager.purge`), then not_found
+    if context.state.session(session_id) is None and action != "purge":
         raise HttpError("not_found")
     try:
         if action == "stop":
@@ -43,7 +52,10 @@ def control(context: ControlContext, request: Request) -> Response:
             handler = sessions.control_actions().get(action)
             if handler is None:
                 raise HttpError("request_invalid")
-            handler(context, session_id)
+            if task_id is not None:
+                purge.purge(context, session_id, task_id)
+            else:
+                handler(context, session_id)
     except (sessions.SessionError, StateError) as error:
         raise HttpError(error.code) from None
     return json_response({})
@@ -59,9 +71,8 @@ def startup(context: ControlContext) -> None:
 
 STARTUP = startup
 ROUTES = [
-    # The initial prompt may have 256 Ki characters, up to 6 bytes each as JSON escapes.
     Route(
-        "POST", "/v1/sessions", create, request_schema="guest/sessions-create.request.json", max_body=2 * 1024 * 1024
+        "POST", "/v1/sessions", create, request_schema="guest/sessions-create.request.json", max_body=CREATE_MAX_BODY
     ),
     Route(
         "POST",

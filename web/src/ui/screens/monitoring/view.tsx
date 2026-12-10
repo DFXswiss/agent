@@ -1,6 +1,7 @@
-// What the monitoring page (`MonitoringScreen`) and the subpage of the unassigned entries (`UnassignedScreen`) share
-// (06-web.md section 9.1): the overview with its live frames and reads, the tree with titles, names and staleness, the
-// notes of a cut or failed overview and the windowed list of rows. Each page shows one part of the tree (`tree.ts`).
+// What the monitoring page (`MonitoringScreen`, its warnings), the page "Devices" (the open cards of the devices) and the
+// subpage of the unassigned entries (`UnassignedScreen`) share (06-web.md sections 7.3 and 9.1, ADR-760): the overview
+// with its live frames and reads, what the rows are built from (titles, names, open nodes, staleness; `tree.ts`), the
+// notes of a cut or failed overview and the windowed list of the unassigned rows.
 //
 // Live: while a page is open the org's channel carries `metrics` frames (`AppSession.watchMonitoring`); values are
 // greyed with their age once the client clock is past the hub's `stale_at` of their sample (counted every second).
@@ -17,19 +18,17 @@ import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react
 import { useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { buildTree, type MonitoredSession, type Overview, type Tree } from '../../../core/monitoring/overview';
-import { selectDeviceLabels, DEVICE_PROFILE } from '../../../core/org/devices';
 import { loadOverview, type OrgMonitoring, orgMonitoring, RELOAD_MS } from '../../../core/store/slices/monitoring';
 import type { Selector, StoreState } from '../../../core/store/store';
 import { selectTitle } from '../../../core/tasks/directory';
 import { titles as pullTitles } from '../../../core/tasks/list';
-import { pullOnce } from '../../../core/tasks/pull';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { type TreeActions, TreeContext, TreeRowView, treeRowAttributes } from './rows';
-import { nextStaleAt, rowKey, sameRow, type TreePart, type TreeRow, treeRows } from './tree';
+import { nextStaleAt, rowKey, sameRow, type TreeInput, type TreeRow, unassignedRows } from './tree';
 
 /** The overview is read again this often (new devices, VMs, sessions and presence). */
 export const POLL_MS = 60_000;
@@ -94,36 +93,48 @@ function useLive(org: string): void {
   }, [app, org, unknown, loadedAt]);
 }
 
-export interface MonitoringView {
+/** The overview of the route's org as it is loaded and kept live. */
+export interface OverviewData {
   readonly org: string;
   readonly entry: OrgMonitoring;
   readonly overview: Overview | null;
-  /** Null until the overview is loaded. */
-  readonly tree: Tree | null;
-  /** The rows of the page's part of the tree. */
-  readonly rows: readonly TreeRow[];
-  readonly actions: TreeActions;
 }
 
-/** The overview of the route's org, live, as the rows of one part of the tree (module comment). */
-export function useMonitoringView(part: TreePart): MonitoringView {
+/** The overview of the route's org, live, and nothing more: what the monitoring page's warnings need (no titles, names
+ *  or rows, which only the pages with rows read). */
+export function useOverview(): OverviewData {
   const { org } = useParams() as { org: string };
+  const { app } = useAppEnv();
+  useLive(org);
+  const entry = useStore((s) => orgMonitoring(s.monitoring, org), app.store);
+  return { org, entry, overview: entry.overview };
+}
+
+export interface MonitoringData extends OverviewData {
+  /** Null until the overview is loaded. */
+  readonly tree: Tree | null;
+  readonly actions: TreeActions;
+  /** What the rows are built from, null until the overview is loaded (`tree.ts`). */
+  readonly input: TreeInput | null;
+}
+
+export interface MonitoringView extends MonitoringData {
+  /** The rows of the unassigned entries. */
+  readonly rows: readonly TreeRow[];
+}
+
+/** The overview of the route's org, live, with the open drill-downs and what the rows are built from (module comment). */
+export function useMonitoringData(): MonitoringData {
+  const { org, entry, overview } = useOverview();
   const { app } = useAppEnv();
   const { state } = useOrgView(org);
   const ready = state !== null;
   const directory = useDirectory(org, ready);
-  useLive(org);
-  const entry = useStore((s) => orgMonitoring(s.monitoring, org), app.store);
-  const labels = useStore(selectDeviceLabels(org), app.store);
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
-  const overview = entry.overview;
   const sessions = overview?.sessions ?? NO_SESSIONS;
   const selectSessionTitles = useMemo(() => selectTitles(sessions), [sessions]);
   const titles = useStore(selectSessionTitles, app.store);
   const now = useStaleNow(overview);
-  useEffect(() => {
-    if (ready) pullOnce(app.tasks, org, org, { kinds: [DEVICE_PROFILE] }).catch(() => 0);
-  }, [app, org, ready]);
   useEffect(() => {
     if (overview === null || !ready) return;
     // the titles once per list (newest `task.meta` pages per workgroup), never a pull per row
@@ -149,27 +160,39 @@ export function useMonitoringView(part: TreePart): MonitoringView {
   const actions = useMemo(() => ({ org, flip }), [org, flip]);
   const tree = useMemo(() => (overview === null ? null : buildTree(overview)), [overview]);
   const workgroups = directory.workgroups;
-  const rows = useMemo(
-    () =>
-      tree === null
-        ? []
-        : treeRows({ tree, workvms: overview!.workvms, opened, labels, workgroups, titles, now }, part),
-    [tree, overview, opened, labels, workgroups, titles, now, part],
+  const input = useMemo(
+    () => (tree === null ? null : { tree, workvms: overview!.workvms, opened, workgroups, titles, now }),
+    [tree, overview, opened, workgroups, titles, now],
   );
-  return { org, entry, overview, tree, rows, actions };
+  return { org, entry, overview, tree, actions, input };
+}
+
+/** The overview as the rows of the entries not assigned to a listed device or VM. */
+export function useMonitoringView(): MonitoringView {
+  const data = useMonitoringData();
+  const { input } = data;
+  const rows = useMemo(() => (input === null ? [] : unassignedRows(input)), [input]);
+  return { ...data, rows };
+}
+
+/** The note of a failed read of the overview. */
+export function OverviewError({ view }: { readonly view: OverviewData }) {
+  const { t } = useI18n();
+  const { entry } = view;
+  return entry.status === 'error' ? (
+    <p className="text-red-800" role="alert" data-testid="monitoring.error">
+      {t('monitoring.failed', { code: entry.code! })}
+    </p>
+  ) : null;
 }
 
 /** The notes of a failed read and of an overview the hub cut (sessions or devices). */
-export function OverviewNotes({ view }: { readonly view: MonitoringView }) {
+export function OverviewNotes({ view }: { readonly view: MonitoringData }) {
   const { t, locale } = useI18n();
-  const { entry, overview } = view;
+  const { overview } = view;
   return (
     <>
-      {entry.status === 'error' && (
-        <p className="text-red-800" role="alert" data-testid="monitoring.error">
-          {t('monitoring.failed', { code: entry.code! })}
-        </p>
-      )}
+      <OverviewError view={view} />
       {overview?.truncated === true && (
         <p className="rounded bg-gray-100 p-3 text-gray-800" data-testid="monitoring.truncated">
           {t('monitoring.truncated', {

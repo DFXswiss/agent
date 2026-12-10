@@ -36,6 +36,10 @@ never written, logged or passed on):
   (`ops.app_installation_lists`).
 - uses of one token key wait for each other while it is minted (`AppTokens.locks`, one lock per key); no other use
   waits, so a mint for one repository never holds up another.
+- every token of one key keeps its answers under that key (`Grant.cache_key`, `quota.installation_key`; ADR-809
+  section 1): the token renewed after an hour, or minted again after a `401`, finds what the one before kept without
+  a request (objects named by their SHA, fresh answers, kept archives); its first conditional read is counted, because
+  GitHub's `ETag` follows the token.
 
 **The operation's scope.** Which repository and which permissions a client of an App record needs comes from the
 operation it is opened for (`scope_of`: the operation's type and the `repo` of its parameters): every client of an
@@ -60,6 +64,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from agent_runner.github import quota
 from agent_runner.github.app_form import (
     ACCOUNT_RE,
     CLIENT_ID_RE,
@@ -126,7 +131,9 @@ WANTED: Mapping[str, Mapping[str, str]] = {
         ("github.create_branch", "github.commit", "github.push", "github.rebase", "github.merge_base"), BRANCH
     ),
     "github.keeper_merge": {**BRANCH, "pull_requests": "read"},  # the open pull requests and a pull request's files
-    "github.merge": BRANCH,  # PUT /pulls/{n}/merge; the gates' reads come from the settings (`reading`)
+    # PUT /pulls/{n}/merge; the gates' reads come from the settings (`reading`), the migration check's `pull_requests`
+    # from a declaring base (`merge.MIGRATION_READS`, ADR-855)
+    "github.merge": BRANCH,
     "github.create_pull_request": {**META, "pull_requests": "write"},  # with a body also CONTRIBUTING (`TEXT`)
     "github.update_pull_request": {**META, "pull_requests": "write"},  # labels: PATCH /issues/{n} of a pull request
     # POST /issues/{n}/comments: GitHub decides by `issues` on an issue and by `pull_requests` on a pull request, so
@@ -148,12 +155,25 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     "github.read_pull_status": READ,  # the background readers (`ops.READ_*`)
     "github.read_pulls": PULLS,
     "github.read_contents": CONTENTS,
+    # the approval gate (ADR-871): the pull request, its files, comments, commits and review threads, the trusted
+    # `pr-guard.json` and override, the head's checks and status; its own check run and the approval of held runs
+    "github.approval_gate": {
+        **READ,
+        "checks": "write",
+        "statuses": "read",
+        "actions": "write",
+        # the guard's attribution patterns for the gate's own A38 assessment (the repository's or the organization's
+        # Actions variable)
+        "actions_variables": "read",
+        "organization_actions_variables": "read",
+    },
 }
 ACTIONS_HEAD = {"number": frozenset({"pull_requests"}), "ref": frozenset({"contents"})}
 """What `github.get_job_logs` also reads for the commit whose runs it lists (`scope_of`): the head of pull request
 `number` (`GET /pulls/{n}`) or the commit `ref` names (`GET /commits/{ref}`); a `run_id` adds nothing."""
 BRIEF = frozenset({"checks", "statuses"})
-"""What a `brief` `github.get_pull_request` also reads (the head's check runs and status, `scope_of`)."""
+"""What a brief `github.get_pull_request` (`brief` true or absent) also reads (the head's check runs and status,
+`scope_of`)."""
 TEXT = frozenset({"contents"})
 """What a pull request's body also reads: the base's `CONTRIBUTING.md` of the comment gate (`scope_of`)."""
 REVIEW = frozenset({"contents", "pull_requests"})
@@ -262,7 +282,7 @@ def reads_of(op_type: object, params: Mapping[str, Any]) -> frozenset[str]:
     `ACTIONS_HEAD` for the commit of `github.get_job_logs`."""
     from agent_runner.github import text_rules  # noqa: PLC0415 - text_rules is a leaf, app is imported early
 
-    if op_type == "github.get_pull_request" and params.get("brief") is True:
+    if op_type == "github.get_pull_request" and params.get("brief") is not False:
         return BRIEF
     if op_type == "github.get_job_logs":
         return frozenset().union(*(reads for name, reads in ACTIONS_HEAD.items() if name in params))
@@ -319,6 +339,9 @@ class Grant:
     token: str
     expires: float
     permissions: Mapping[str, str] = field(default_factory=dict)
+    cache_key: str | None = None
+    """The key of the token's kept answers (`quota.installation_key`: the App, the installation, the repository the
+    token is narrowed to and its permissions, ADR-809 section 1), shared by every token minted for the same key."""
 
 
 TokenKey = tuple[int, int, str | None, tuple[tuple[str, str], ...]]
@@ -426,10 +449,11 @@ class AppTokens:
                 repositories = [scope.repo.split("/", 1)[1]]
             name = None if repositories is None else repositories[0].lower()
             key = (app.app_id, number, name, tuple(sorted(permissions.items())))
+            shared = quota.installation_key(app.app_id, number, name, permissions)
             async with self.locks.setdefault(key, asyncio.Lock()):
                 cached = self.tokens.get(key)
                 if cached is not None and cached[1] - TOKEN_MARGIN_S > now:
-                    return Grant(number, cached[0], cached[1], permissions)
+                    return Grant(number, cached[0], cached[1], permissions, shared)
                 try:
                     token, until = await mint(jwt, number, repositories=repositories, permissions=permissions)
                 except GitHubError as error:
@@ -444,7 +468,7 @@ class AppTokens:
                         raise
                     raise NotInstalled(scope.repo, app.slug) from None
                 self.tokens[key] = (token, until)
-                return Grant(number, token, until, permissions)
+                return Grant(number, token, until, permissions, shared)
 
     def forget(self, app: App, number: int, repo: str) -> None:
         """Drop the kept installation of `repo` and the kept permissions of installation `number`."""

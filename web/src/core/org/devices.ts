@@ -5,7 +5,7 @@
 // devices carry the `platform_seq` of their certification), its assigned workgroups and – for platform devices – whether
 // the verified platform log still certifies it. The hub's device list (`GET /v1/orgs/{org}/devices`) only adds what the
 // hub may know in plaintext: presence, last seen, agent version, capacity with the hub's figures of it (`capacity_low`
-// and its reasons, the memory and CPU use, the session limit per VM; 03-api.md sections 4.5 and 4.6.2 – the client
+// and its reasons, the memory use, the load score, the session limit per VM; 03-api.md sections 4.5 and 4.6.2 – the client
 // judges none of them itself) and the hardware name the device's runner proposed (`name_hint`, `name-hint.ts`); a device the hub lists but
 // the log does not know is not shown. The hub's list is read page by page
 // (`pages.ts`); while older pages are not read the rows end with the last device they name (`listedRows`). Labels come from the newest verified
@@ -82,12 +82,12 @@ export function deviceLabel(input: string): string | null {
 
 // --- the hub's view ---
 
-export { type Capacity, type CapacityFigures, type CpuUse, isCapacity, type MemoryUse } from './capacity';
+export { type Capacity, type CapacityFigures, type DeviceLoad, isCapacity, type MemoryUse } from './capacity';
 
-/** The optional details of a capacity report that are present and well-formed, in display order. */
+/** The optional details of a capacity report that are present and well-formed, in display order (the installed memory
+ *  is none: it always stands beside the memory bar, `CapacityBars`, ADR-760). */
 export const DETAIL_FIELDS = [
   'cpus',
-  'memory_total_mib',
   'disk_free_mib',
   'vms_running',
   'sessions_active',
@@ -101,30 +101,15 @@ export const DETAIL_FIELDS = [
 ] as const;
 export type DetailField = (typeof DETAIL_FIELDS)[number];
 
-/** `[field, value]` of every reported detail (malformed values are left out); the cores only while there is no CPU bar
- *  (the hub's `cpu_use` in cores), which names them (one presentation per piece of information, 06-web.md section
- *  12.3b). */
-export function capacityDetails(hub: Pick<HubDevice, 'capacity' | 'cpu_use'>): [DetailField, number][] {
+/** `[field, value]` of every reported detail (malformed values are left out), each only where no bar of the device
+ *  card names it (one presentation per piece of information, 06-web.md section 12.3b, ADR-760): the free disk only
+ *  while there is no disk bar (`diskBar`, the measured use of the same volume). The cores are always among them: the
+ *  CPU bar of the card shows the use of the whole device in percent and names no cores (ADR-819). */
+export function capacityDetails(hub: Pick<HubDevice, 'capacity'>, diskBar = false): [DetailField, number][] {
   const record = hub.capacity as unknown as Record<string, unknown>;
-  const bar = hub.cpu_use !== null && hub.cpu_use.cores !== null;
-  const shown = bar ? DETAIL_FIELDS.filter((field) => field !== 'cpus') : DETAIL_FIELDS;
+  const shown = DETAIL_FIELDS.filter((field) => !(field === 'disk_free_mib' && diskBar));
   return shown.flatMap((field): [DetailField, number][] => (count(record[field]) ? [[field, record[field]]] : []));
 }
-
-/** A live VM of a workgroup on a device with its occupying sessions (`GET /v1/orgs/{org}/devices`, `vms`). */
-export interface DeviceVm {
-  readonly vm_id: string;
-  readonly wg_id: string;
-  readonly state: string;
-  readonly sessions: number;
-}
-
-const isDeviceVm = (value: unknown): value is DeviceVm =>
-  isRecord(value) &&
-  typeof value.vm_id === 'string' &&
-  typeof value.wg_id === 'string' &&
-  typeof value.state === 'string' &&
-  count(value.sessions);
 
 /** One row of `GET /v1/orgs/{org}/devices`: what the device reports and the hub's figures of it (`CapacityFigures`). */
 export interface HubDevice extends CapacityFigures {
@@ -141,8 +126,8 @@ export interface HubDevice extends CapacityFigures {
   readonly assigned_wgs: readonly string[];
   /** Assigned to the whole organization (display data, ADR-075 section 5). */
   readonly assigned_org?: boolean;
-  /** Live VMs of the workgroups the user may read, with their sessions. */
-  readonly vms?: readonly DeviceVm[];
+  // the row's `vms` is not read here: the VMs of a device are the drill-down of its card, from the monitoring overview
+  // (ADR-760); the agent tool's `device list` still shows them
   /** The hardware name the device's runner proposed (`name-hint.ts`), absent while none is known. */
   readonly name_hint?: string;
   /** Platform devices (ADR-471, E-50): whom the device serves and how much runs on it (counts only). */
@@ -185,7 +170,6 @@ const isHubDevice = (value: unknown): value is HubDevice =>
   Array.isArray(value.assigned_wgs) &&
   value.assigned_wgs.every((wg) => typeof wg === 'string') &&
   (value.assigned_org === undefined || typeof value.assigned_org === 'boolean') &&
-  (value.vms === undefined || (Array.isArray(value.vms) && value.vms.every(isDeviceVm))) &&
   (value.serves === undefined || isDeviceServes(value.serves));
 
 /**
@@ -201,16 +185,6 @@ export async function loadOrgDevices(
   const page = await readHubPage(context.client, path, 'devices', before, LIMIT_MAX);
   if (!page.items.every(isHubDevice)) throw new HubError('unavailable', 200);
   return { rows: page.items.map(hubDevice), nextBefore: page.nextBefore, truncated: page.truncated };
-}
-
-/** The decimals of the load and the bound in cores (the hub's `cpu_use`): none from a load of 10 cores on, else one,
- *  and more (at most two) while two different figures would print alike – "load 34 of 36 cores · limit 34" in red
- *  would not say why. Formatting only: the figures are the hub's. */
-export function cpuDigits(load: number, bound: number): number {
-  let digits = load >= 10 ? 0 : 1;
-  const shown = (value: number) => Math.round(value * 10 ** digits);
-  while (digits < 2 && load !== bound && shown(load) === shown(bound)) digits += 1;
-  return digits;
 }
 
 /** The memory figures of the device card beside the measured use (CAPACITY-STATE), in MiB, each null while the runner

@@ -66,9 +66,10 @@ SPEC_GUEST = {
     ("GET", "/v1/health"): ("", "guest_version claude_version state org_id wg_id sessions landlock_abi boot_id"),
     ("POST", "/v1/assign"): ("vm_id org_id wg_id", ""),
     ("POST", "/v1/sessions"): (
-        # restore: contracts/changes/KOR-33.md; profile: contracts/changes/KOR-51.md
+        # restore: contracts/changes/KOR-33.md; profile: contracts/changes/KOR-51.md; fs_key:
+        # contracts/changes/GUEST-FSCRYPT.md
         "session_id task_id parent_session_id depth harness model resume_claude_session_id restore initial_prompt"
-        " limits profile",
+        " limits profile fs_key",
         "state",
     ),
     ("PUT", "/v1/sessions/{id}/credential"): (
@@ -77,7 +78,7 @@ SPEC_GUEST = {
         "",
     ),
     ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker", "state"),  # speaker: ADR-083
-    ("POST", "/v1/sessions/{id}/control"): ("action", ""),
+    ("POST", "/v1/sessions/{id}/control"): ("action task_id", ""),  # task_id: only with purge (ADR-776)
     ("POST", "/v1/sessions/{id}/files/import"): ("dir replace changes", "files bytes"),
     # known and omitted: contracts/changes/FIX-02.md
     ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known head", "files skipped omitted"),
@@ -99,6 +100,9 @@ SPEC_GUEST = {
     # the hosted orchestrator moves with its session: contracts/changes/ADR-320.md (05-runner.md section 17.7)
     ("POST", "/v1/sessions/{id}/orchestrator/export"): ("", "pairing_id files"),
     ("POST", "/v1/sessions/{id}/orchestrator/import"): ("pairing_id files", ""),
+    ("POST", "/v1/sessions/{id}/orchestrator/telegram"): ("text prompt_id", "event_id scope_seq session_id"),
+    # a voice message, transcribed by the guest (ADR-835)
+    ("POST", "/v1/sessions/{id}/orchestrator/telegram/voice"): ("audio prompt_id", "event_id scope_seq session_id"),
     ("POST", "/v1/relay/{id}/answer"): ("status headers body error", ""),
     ("GET", "/v1/metrics"): ("", "vm sessions services"),  # services: optional, HOT-55 (#394)
     ("POST", "/v1/profile"): (
@@ -110,13 +114,16 @@ SPEC_GUEST = {
 SPEC_GUEST_TAR = {("POST", "/v1/sessions/{id}/files/export"), ("POST", "/v1/sessions/{id}/context/export")}
 # 03-api.md section 7.1, nested objects.
 SPEC_GUEST_NESTED = {
-    ("guest/sessions-create.request.json", "/properties/harness"): "context_markdown personal_rules",  # ADR-344
+    # ADR-344 (personal_rules), ADR-433 (skills)
+    ("guest/sessions-create.request.json", "/properties/harness"): "context_markdown personal_rules skills",
     ("guest/sessions-create.request.json", "/properties/model"): "access model_id env",
     ("guest/sessions-create.request.json", "/properties/initial_prompt"): "prompt_id text speaker",
     ("guest/sessions-create.request.json", "/properties/limits"): "memory_max cpu_quota tasks_max runtime_max_sec",
     ("guest/sessions-create.request.json", "/properties/restore"): "claude_session_id object_id note",
-    ("guest/objects.json", "/$defs/vm_metrics"): "cpu_usage_usec mem_used_bytes mem_total_bytes disk_used_bytes"
-    " disk_total_bytes net_rx_bytes net_tx_bytes uptime_seconds load1"
+    # The optional CPU health before `cpu_usage_usec`: CPU-HEALTH (contracts/changes/CPU-HEALTH.md).
+    ("guest/objects.json", "/$defs/vm_metrics"): "cpu_total_usec cpu_psi_some_avg10 cpu_psi_some_total_usec"
+    " cpu_usage_usec mem_used_bytes mem_total_bytes disk_used_bytes disk_total_bytes net_rx_bytes net_tx_bytes"
+    " uptime_seconds load1"
     # memory inside the VM, optional (08-monitoring.md section 1.1, contracts/changes/FLEET.md)
     " mem_free_bytes swap_total_bytes mem_psi_some_avg10 mem_psi_some_avg60 mem_psi_full_avg10 mem_psi_full_avg60"
     " oom_kills swap_used_bytes",
@@ -268,8 +275,13 @@ SPEC_TOOLS = {
     "get_whiteboard": ("level task_id workgroup_id", "entries=entry_id,author_id,created_at,updated_at,text"),
     "get_notifications": ("", "notifications=ping_id,kind,level,ref,at"),
     # HOT-52: a pending answer names its GitHub wait (`waiting`)
-    "request_operation": ("type params idempotency_key", "operation_id status result error duplicate_of waiting"),
-    "get_operation": ("operation_id wait_seconds", "operation_id status result error duplicate_of waiting"),
+    # contracts/changes/PARAMS-JSON.md: params also as the text of one JSON object
+    "request_operation": (
+        "type params params_json idempotency_key",
+        "operation_id status result error duplicate_of waiting",
+    ),
+    # `wake`: the sentence of a pending answer to a main session (contracts/changes/WAKE-NOTE.md)
+    "get_operation": ("operation_id wait_seconds", "operation_id status result error duplicate_of waiting wake"),
     "list_operations": ("limit", "operations=operation_id,type,state,error_code,created_at"),
     # ADR-097 section 3 (contracts/changes/KOR-53.md): the analysis reads of one workgroup; the alternatives of
     # list_audit and list_workgroup_operations (rows or groups) are in SPEC_NESTED
@@ -289,7 +301,10 @@ SPEC_TOOLS = {
         "workgroup_id entity_kind entity_id metric since until step",
         "entity_kind entity_id metric points",
     ),
-    "get_subagent_result": ("session_id wait_seconds", "session_id state final_text finished_at instruction_id"),
+    "get_subagent_result": (
+        "session_id wait_seconds",
+        "session_id state final_text finished_at instruction_id wake",
+    ),
     # 13-work-vm.md section 3 (contracts/changes/KOR-29.md): the work VM tools, answered through workvm.call;
     # workvm_exec and workvm_browse also answer a work VM still starting (contracts/changes/KOR-29-implicit-start.md);
     # workvm_exec names the size its script declared (contracts/changes/ADR-390.md)
@@ -332,7 +347,7 @@ SPEC_TOOLS = {
     "browser_screenshot": ("path full_page snapshot", BROWSER_ANSWER),
     # ADR-110 section 5 (contracts/changes/DBG-01.md): the query DTO of the operation dfx.debug, its outcome
     "dfx_debug": (
-        "table select where groupBy orderBy limit offset",
+        "table select where where_json groupBy orderBy limit offset",
         "operation_id status result error duplicate_of waiting",
     ),
 }
@@ -820,7 +835,12 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     ),
     # ADR-094 section 4 (contracts/changes/KOR-51.md)
     "github.list_reviews": ("repo number github_identity", "number head_sha reviews verdicts truncated", "", None),
-    "github.get_checks": ("repo ref github_identity", "sha state check_runs statuses truncated", "", None),
+    "github.get_checks": (
+        "repo ref github_identity wait_seconds",  # ADR-798 addendum 1: wait for the checks to finish
+        "sha state check_runs statuses truncated waited_seconds wait_ended",
+        "",
+        None,
+    ),
     "review.verdict": (
         "repo number head_sha outcome summary evidence",
         "verdict_id repo number head_sha outcome profile",
@@ -886,6 +906,13 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "cloudflare.pages_rollback": (
         "project deployment_id",
         "project deployment_id previous_deployment_id url address smoke",
+        "",
+        None,
+    ),
+    # ADR-775 section 4 (LOKI-01): one read-only query of the production logs through the hub, no dedupe
+    "loki.query": (
+        "query since_minutes start end limit direction step",
+        "result_type entries series rows_total truncated",
         "",
         None,
     ),
@@ -1161,6 +1188,8 @@ def test_model_catalog_example(contracts: Contracts) -> None:
 ALLOWED_OPEN = {
     **{f"mcp/hooks/{event}.request.json": ["/"] for event in SPEC_HOOK_EVENTS.split()},
     "mcp/initialize.params.json": ["/properties/clientInfo"],
+    # ADR-798 addendum 1: GitHub's webhook payload, verified by its signature; the hub reads only routed fields
+    "api/github-webhooks.request.json": ["/"],
 }
 
 

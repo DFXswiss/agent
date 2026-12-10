@@ -1,8 +1,9 @@
 // E2E-17 (07-testing.md section 2.1; 08-monitoring.md sections 1-7; ADR-018): monitoring device → VM → session. A
 // session runs on the platform device; the runner writes its Prometheus textfile, which the local monitoring stack of
 // the agent checkout (Prometheus, node_exporter and Grafana in the versions of the existing stack, a Lima VM with the
-// run prefix, hermetic) scrapes. The monitoring screen shows all three levels with CPU, RAM, disk, network, uptime,
-// reachability, state, free capacity and history, with the same values as the hub API; Prometheus has the series of
+// run prefix, hermetic) scrapes. The device's one card on the page "Devices" (ADR-760) shows its disk, network, uptime,
+// reachability and history and, below it, the VM and session with CPU, RAM, disk, network, uptime, reachability, state
+// and history, with the same values as the hub API; Prometheus has the series of
 // device, VM and session with the documented labels; the stack's checks pass (promtool check metrics/rules, promtool
 // test rules, Grafana dashboards with data). After the capacity is lowered the `capacity_low` badge shows, Grafana's
 // capacity rule turns pending/firing and `promtool test rules` with the live value fires the alert. Runs on T1.
@@ -75,6 +76,8 @@ interface Overview {
     online: boolean;
     capacity_low: boolean;
     capacity: { vm_slots_total: number; vm_slots_free: number; pool_ready: number };
+    memory_use: { used_mib: number; budget_mib: number };
+    load: { score_pct: number; cpu_pct: number | null; memory_pct: number | null; fresh: boolean } | null;
     latest: Sample | null;
   }[];
   readonly vms: readonly {
@@ -213,36 +216,53 @@ test('@E2E-17 @R-7.1 @R-7.2 @R-7.3 @R-7.4 @R-7.5 @R-7.6 @R-7.7 @R-13.4 @R-15.3 @
     const sessionOf = async () => (await overview()).sessions.find((item) => item.session_id === sessionId)!;
     const childOf = async () => (await overview()).sessions.find((item) => item.session_id === childId)!;
 
-    // The monitoring screen: device → VM → session with every value, the same as the hub API.
+    // The device's one card on the page "Devices" (ADR-760), then VM → session below it, every value the same as the
+    // hub API; the monitoring page shows no device.
     await navTo(page, 'monitoring');
     await expect(page).toHaveURL(new RegExp(`/o/${org}/monitoring$`));
-    const deviceItem = page.locator(`[data-testid="monitoring.device"][data-device="${uuid(device)}"]`);
-    await expect(deviceItem.getByTestId('monitoring.device.online')).toHaveAttribute('data-online', 'true');
-    await expect(deviceItem.getByTestId('monitoring.device.reachable')).toHaveAttribute('data-reachable', 'true');
+    await expect(page.getByTestId('devices.item')).toHaveCount(0);
+    await navTo(page, 'devices');
+    await expect(page).toHaveURL(new RegExp(`/o/${org}/devices$`));
+    const deviceItem = page.locator(`[data-testid="devices.item"][data-device="${uuid(device)}"]`);
+    await expect(deviceItem.getByTestId('devices.item.online')).toHaveAttribute('data-online', 'true');
+    await expect(deviceItem.getByTestId('devices.item.reachable')).toHaveCount(0);
     // the badge follows the hub's flag (a small device may be low already before the capacity is lowered)
     const lowAtStart = (await deviceOf()).capacity_low;
-    await expect(deviceItem.getByTestId('monitoring.device.capacity-low')).toHaveCount(lowAtStart ? 1 : 0);
-    await agrees(deviceItem, 'monitoring.device.state', async () => (await deviceOf()).latest!.state);
-    await agrees(deviceItem, 'monitoring.device.memory', async () => {
-      const latest = (await deviceOf()).latest!;
-      return pair(latest.mem_used_bytes, latest.mem_limit_bytes, latest.mem_share);
+    await expect(deviceItem.getByTestId('devices.item.capacity-low')).toHaveCount(lowAtStart ? 1 : 0);
+    // one memory figure, the hub's bar (`memory_use` in whole GiB, as the card rounds it); the sample's own CPU and
+    // memory are in the history
+    await agrees(deviceItem, 'devices.item.memory', async () => {
+      const memory = (await deviceOf()).memory_use;
+      return `${Math.round(memory.used_mib / 1024)} of ${Math.round(memory.budget_mib / 1024)} GiB memory in use`;
     });
-    await agrees(deviceItem, 'monitoring.device.disk', async () => {
-      const latest = (await deviceOf()).latest!;
-      return pair(latest.disk_used_bytes, latest.disk_limit_bytes, latest.disk_share);
+    // the device's load (R-7.2, ADR-819): the hub's `load` as one score with the CPU use and the RAM use of the whole
+    // device as its two bars, a dash while the device never reported a measurement; the history of its CPU is the
+    // CPU chart below in either case
+    await agrees(deviceItem, 'devices.item.load', async () => {
+      const load = (await deviceOf()).load;
+      if (load === null) return 'Load –';
+      return load.fresh ? `Load ${load.score_pct}%` : `Load ${load.score_pct}% · no current measurement`;
     });
-    await agrees(deviceItem, 'monitoring.device.uptime', async () =>
-      formatDuration((await deviceOf()).latest!.uptime_seconds!),
+    if ((await deviceOf()).load === null) await expect(deviceItem.getByTestId('devices.item.cpu')).toHaveCount(0);
+    else await expect(deviceItem.getByTestId('devices.item.cpu')).toHaveText(/^CPU \d+% in use$/);
+    await agrees(deviceItem, 'devices.item.disk', async () => {
+      const latest = (await deviceOf()).latest!;
+      return `${formatBytes(latest.disk_used_bytes!, LOCALE)} of ${formatBytes(latest.disk_limit_bytes!, LOCALE)} disk space in use`;
+    });
+    await agrees(
+      deviceItem,
+      'devices.item.uptime',
+      async () => `Running for ${formatDuration((await deviceOf()).latest!.uptime_seconds!)}`,
     );
-    await agrees(deviceItem, 'monitoring.device.capacity', async () => {
-      const item = await deviceOf();
-      return `memory free, ${item.capacity.pool_ready} warm VMs`; // no VM slots (ADR-364)
-    });
-    await expect(deviceItem.getByTestId('monitoring.device.cpu')).toContainText(/\d\.\d{2} cores/);
-    await expect(deviceItem.getByTestId('monitoring.device.network')).not.toContainText('–');
+    await agrees(
+      deviceItem,
+      'devices.item.pool',
+      async () => `Prepared VMs: ${(await deviceOf()).capacity.pool_ready}`,
+    );
+    await expect(deviceItem.getByTestId('devices.item.network')).not.toContainText('–');
     await history(page, deviceItem, 'device');
 
-    await deviceItem.getByTestId('monitoring.device.vms-toggle').click();
+    await deviceItem.getByTestId('devices.item.vms-toggle').click();
     const vmItem = page.locator(`[data-testid="monitoring.vm"][data-vm="${vmId}"]`);
     await expect(vmItem.getByTestId('monitoring.vm.state')).toHaveAttribute('data-state', (await vmOf()).state);
     await expect(vmItem.getByTestId('monitoring.vm.reachable')).toHaveAttribute('data-reachable', 'true');
@@ -368,8 +388,9 @@ test('@E2E-17 @R-7.1 @R-7.2 @R-7.3 @R-7.4 @R-7.5 @R-7.6 @R-7.7 @R-13.4 @R-15.3 @
     await orchestrator.call('POST', '/runners/capacity', { slots: occupied });
     await expect.poll(async () => (await deviceOf()).capacity_low, { timeout: 120_000, intervals: [2000] }).toBe(true);
     await navTo(page, 'home');
+    await navTo(page, 'devices');
+    await expect(deviceItem.getByTestId('devices.item.capacity-low')).toBeVisible({ timeout: 90_000 });
     await navTo(page, 'monitoring');
-    await expect(deviceItem.getByTestId('monitoring.device.capacity-low')).toBeVisible({ timeout: 90_000 });
     await expect(page.getByTestId('monitoring.capacity-warning')).toBeVisible();
     await expect
       .poll(

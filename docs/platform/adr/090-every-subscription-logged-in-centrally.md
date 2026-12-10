@@ -3,6 +3,7 @@
 Status: Accepted (2026-11-25); amended by ADR-703 (2026-12-03): §3 - the hub's mirror of the use also decides which
 other users see a subscription their sessions may use
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §2 and §4: login, renewal and measurement run in the central executor, not on a runner device of the platform; devices of an organization keep this decision until D-538-1 (§6).
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-71): §4 - the hub names the measuring device; the devices no longer elect one among themselves.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-07](../KONZEPT.md#e-07), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -63,8 +64,10 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
   address, e.g. an alias delivered into it). With `subscription_id` the device reads the current record (if any),
   keeps its name, note and use, puts the new token and address and stores it with `PUT /v1/device/subscriptions/{id}`
   while answering the request; without it everything is as before (the primary record). A runner that understands
-  the new fields announces the feature `subscriptions` (ADR-060 decision 6); clients send them only to a device that
-  announced it (`GET /v1/me/devices` lists the features), so an older runner never gets a body it refuses.
+  the new fields announces the feature `subscriptions` (ADR-060 decision 6) - as long as its login program is found
+  (2026-12-08: while it is missing the runner announces `login.cli_missing` instead, so it takes no login; 05-runner.md
+  section 11.2); clients send them only to a device that announced it (`GET /v1/me/devices` lists the features), so
+  an older runner never gets a body it refuses.
 - The authorization happens in the owner's own browser (link and code as today) or by the mailbox automation; the
   token is created on the device and never sent to a computer of the user.
 - A setup token lives a year and has no refresh token; "renewal by the device" is therefore the device's own new

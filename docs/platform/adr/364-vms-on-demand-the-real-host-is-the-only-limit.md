@@ -79,6 +79,11 @@ pool clones in flight (rate protection of one process).
 
 ### 3. Admission rule
 
+> **Amended by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-71).** The VM of a session the hub placed is no longer refused for the
+> CPU: the runner measures and reports its CPU use and the hub places by it. A session's VM is refused only for
+> what is physically impossible (`memory`, `turn`, `disk`, `macos`, a VM that cannot be cloned or booted); the CPU
+> check stays for work, browser, test and CI VMs and for the warm pool.
+
 A new VM - workgroup VM or work, browser, test or later CI VM - of `need` = its memory plus its host share is admitted
 when all of these hold, checked in the device's one admission transaction (05 §3.8):
 
@@ -134,9 +139,11 @@ The heartbeat keeps its contract (`common.json#/$defs/capacity`, no schema chang
 `vm_memory_budget_mib` the RAM above the reserve, `vm_memory_used_mib` the memory the host really uses (the promise
 when unmeasured), `vm_slots_total` and `vm_slots_free` how many VMs of the default size the RAM above the reserve holds
 and how many fit into the really free room now - both derived from the bytes, `vm_slots_free` 0 while the CPU is over
-its bound. The hub's warning `capacity_low` (`vm_slots_free < 10 % of vm_slots_total`) therefore says that the host is
+its bound (ended by [ADR-819](819-one-load-score-per-device.md) §8: the free slots follow the RAM only). The hub's warning `capacity_low` (`vm_slots_free < 10 % of vm_slots_total`) therefore says that the host is
 really short. The web shows "X of Y GiB memory in use" in the device list and "Z memory free" on the monitoring page;
-the words "VM-Plätze" and the old warning are gone. `agent-runner` keeps `promised_mib` and the room in its capacity
+the words "VM-Plätze" and the old warning are gone. (Amended by [ADR-760](760-one-presentation-of-a-device.md),
+2026-12-07: "memory free" is no longer shown; the device's one card on "Devices" carries the memory bar, and the
+monitoring page shows no device.) `agent-runner` keeps `promised_mib` and the room in its capacity
 (`vm.capacity.Capacity`); the field for the promise on the wire is F1.
 
 Addendum (owner, 2026-12-04: "Hier verstehe ich nicht, warum der sagt, dass die Kapazität knapp ist. Berechnet er das
@@ -148,6 +155,12 @@ reports no free memory its VM slots ("Kapazität knapp: VM-Plätze", an older ru
 of this section.
 
 ### 6. Follow-ups (each its own pull request, in this order)
+
+> **Amended by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-71).** Of step F1 (DEVICE-CPU) the two heartbeat counters `cpu_load_pct`
+> and `cpu_load_max_pct`, the reason `cpu` of the capacity warning and the CPU bar against the admission's bound
+> are ended: the heartbeat carries the real CPU use and RAM use of the device (`cpu_use_pct`, `memory_use_pct`),
+> and the device card shows the load score with a CPU and a RAM bar. The memory counters, `capacity_low` with its
+> memory reasons and the admission by physically free RAM stay.
 
 - **F1 - capacity contract in bytes.** Add `memory_promised_mib`, `memory_free_mib` (really free beyond the reserve),
   `cpu_load_pct` and `capacity_low` (the runner's own verdict) to `common.json#/$defs/capacity` (additive, contract
@@ -312,6 +325,10 @@ of this section.
 None.
 
 ## Addendum (2026-12-04, M6): the hub serves the figures of the warning
+
+> **Amended by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-71).** Of the figures below `cpu_use` is removed; every device row
+> carries `load` instead (`{score_pct, cpu_pct, memory_pct, measured_at, fresh}`, null for a device that never
+> reported a measurement).
 
 Owner's decision of 2026-12-04: "Kann nicht sein, dass irgendwas im Frontend berechnet wird, was ins Backend gehört."
 The web client judged the reasons of `capacity_low` and the memory and CPU figures behind them a second time from the

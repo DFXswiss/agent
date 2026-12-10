@@ -1,10 +1,11 @@
-// The monitoring screen (06-web.md section 9.1, 08-monitoring.md section 6) against the real hub and the device double:
-// samples, VMs and usage are pushed through the hub's outbox as the device (scripts/hub_test_metrics.py), rollups seeded
-// for the long ranges. Device → VM → session with units and live `metrics` frames (requested only while the screen is
-// open), stale values greyed with their age, charts with legend, tooltip, range switch and data table (uPlot under the
-// hub CSP: the fixture fails on any violation), the capacity-low badge, the rights of another org on a shared platform
-// device, the subpage of the entries not assigned to a listed device or VM with its link, and the phone layout with
-// sparklines.
+// The measured values of a device on its one card of the page "Devices" and the monitoring pages (06-web.md sections 7.3
+// and 9.1, 08-monitoring.md section 6, ADR-760) against the real hub and the device double: samples, VMs and usage are
+// pushed through the hub's outbox as the device (scripts/hub_test_metrics.py), rollups seeded for the long ranges. The
+// device card with disk, uptime and live `metrics` frames (requested only while a page of them is open), then VM →
+// session below it, stale values greyed with their age, charts with legend, tooltip, range switch and data table (uPlot
+// under the hub CSP: the fixture fails on any violation), the capacity-low badge and the warning of the monitoring page,
+// the rights of another org on a shared platform device, the subpage of the entries not assigned to a listed device or
+// VM with its link, and the phone layout with sparklines.
 import { type Page, type Request } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, newDevice, walk } from '../helpers/director.ts';
@@ -16,13 +17,14 @@ import { PageUser } from '../helpers/user.ts';
 import { openPage } from '../helpers/nav.ts';
 
 const GIB = 1024 ** 3;
-const device = (page: Page, id: string) => page.locator(`[data-testid="monitoring.device"][data-device="${id}"]`);
+const device = (page: Page, id: string) => page.locator(`[data-testid="devices.item"][data-device="${id}"]`);
 const vm = (page: Page, id: string) => page.locator(`[data-testid="monitoring.vm"][data-vm="${id}"]`);
 const session = (page: Page, id: string) => page.locator(`[data-testid="monitoring.session"][data-session="${id}"]`);
 
-/** A user whose task runs on a fresh platform device, with a VM and samples of all three levels. */
-async function running(page: Page, origin: string, prompt: string) {
-  const user = await freshUser(page, origin, { poolReady: 2 });
+/** A user whose task runs on a fresh platform device, with a VM and samples of all three levels (`device`: what the
+ *  device double reports, e.g. its CPU load). */
+async function running(page: Page, origin: string, prompt: string, device: { cpuUsePct?: number } = {}) {
+  const user = await freshUser(page, origin, { poolReady: 2, ...device });
   const task = await sendPrompt(page, prompt);
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
@@ -44,7 +46,8 @@ test('shows device, VM and session with units, live values, charts and the capac
   baseURL,
 }) => {
   const urls = streams(page);
-  const user = await running(page, baseURL!, 'Watch the load');
+  // the device reports its CPU load (50 % of 8 cores) as a current runner does, so its card shows the CPU bar (R-7.2)
+  const user = await running(page, baseURL!, 'Watch the load', { cpuUsePct: 50 });
   await seedSamples(user.device, [
     // a dense history of the last ten minutes for the charts (raw samples every 15 s) and the newest values
     ...Array.from({ length: 40 }, (_, index) => ({
@@ -76,25 +79,32 @@ test('shows device, VM and session with units, live values, charts and the capac
   await seedUsage(user.device, user.session);
   await seedRollups(user.device, [{ entity_kind: 'device', entity_id: user.device, age_h: 72, cpu_ratio_avg: 3 }]);
 
+  // the monitoring page shows no device, it links to their one place
   await openPage(page, 'monitoring');
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/monitoring$`));
+  await expect(page.getByTestId('devices.item')).toHaveCount(0);
+  await page.getByTestId('monitoring.devices.link').click();
+  await expect(page).toHaveURL(new RegExp(`/o/${user.org}/devices$`));
   const item = device(page, user.device);
-  await expect(item.getByTestId('monitoring.device.online')).toHaveAttribute('data-online', 'true');
-  await expect(item.getByTestId('monitoring.device.cpu')).toContainText('1.50 cores');
-  await expect(item.getByTestId('monitoring.device.memory')).toContainText('24 GiB / 64 GiB (37.5%)');
-  await expect(item.getByTestId('monitoring.device.disk')).toContainText('200 GiB / 1,000 GiB (20%)');
-  await expect(item.getByTestId('monitoring.device.uptime')).toContainText('3 d 4 h');
-  await expect(item.getByTestId('monitoring.device.capacity')).toContainText('40 GiB memory free');
-  await expect(item.getByTestId('monitoring.device.reachable')).toHaveAttribute('data-reachable', 'true');
-  await expect(item.getByTestId('monitoring.device.state')).toHaveText('ready');
+  await expect(item.getByTestId('devices.item.online')).toHaveAttribute('data-online', 'true');
+  // one memory figure (the hub's bar), the disk as a bar, uptime as a sentence; the sample's own CPU and memory are
+  // in the charts only
+  await expect(item.getByTestId('devices.item.memory')).toContainText(/^\d+ of \d+ GiB memory in use$/);
+  // the device's load (ADR-819): the hub's `load` as one score with its CPU use and RAM use as two bars
+  await expect(item.getByTestId('devices.item.load')).toHaveText(/^Load \d+%$/);
+  await expect(item.getByTestId('devices.item.cpu')).toHaveText(/^CPU 50% in use$/);
+  await expect(item.getByTestId('devices.item.ram')).toHaveText(/^Memory of the device \d+% in use$/);
+  await expect(item.getByTestId('devices.item.disk')).toContainText('200 GiB of 1,000 GiB disk space in use');
+  await expect(item.getByTestId('devices.item.uptime')).toContainText('Running for 3 d 4 h');
+  await expect(item.getByTestId('devices.item.reachable')).toHaveCount(0);
   await expect(item).toHaveAttribute('data-stale', 'false');
-  await expect(item.getByTestId('monitoring.device.capacity-low')).toHaveCount(0);
-  await expect(item.getByTestId('monitoring.device.age')).toContainText(/Updated \d+ s ago/);
-  // metrics frames only while the screen is open
+  await expect(item.getByTestId('devices.item.capacity-low')).toHaveCount(0);
+  await expect(item.getByTestId('devices.item.age')).toContainText(/Updated \d+ s ago/);
+  // metrics frames only while a page of them is open
   await expect.poll(() => urls.at(-1) ?? '').toContain('monitoring=1');
 
   // drill-down: the VM (stale, greyed with its age), then its session with usage
-  await item.getByTestId('monitoring.device.vms-toggle').click();
+  await item.getByTestId('devices.item.vms-toggle').click();
   const vmItem = vm(page, user.vm);
   await expect(vmItem.getByTestId('monitoring.vm.state')).toHaveText('Running');
   await expect(vmItem.getByTestId('monitoring.vm.uptime')).toContainText('2 h 5 min');
@@ -116,8 +126,8 @@ test('shows device, VM and session with units, live values, charts and the capac
   await expect(page.getByTestId('monitoring.unassigned.link')).toHaveCount(0);
 
   // a new sample arrives live (the hub's frame job runs every 15 s)
-  await seedSamples(user.device, [{ entity_kind: 'device', entity_id: user.device, cpu_ratio: 2.25 }]);
-  await expect(item.getByTestId('monitoring.device.cpu')).toContainText('2.25 cores', { timeout: 40_000 });
+  await seedSamples(user.device, [{ entity_kind: 'device', entity_id: user.device, uptime_seconds: 5 * 86_400 }]);
+  await expect(item.getByTestId('devices.item.uptime')).toContainText('Running for 5 d', { timeout: 40_000 });
 
   // charts: uPlot with legend and tooltip, the data table, the range switch to the rollups
   await item.getByTestId('monitoring.device.charts-toggle').click();
@@ -161,9 +171,10 @@ test('shows device, VM and session with units, live values, charts and the capac
   await newDevice();
   await page.getByTestId('shell.nav.home').click();
   await expect.poll(() => urls.at(-1) ?? '').not.toContain('monitoring=1');
+  await openPage(page, 'devices');
+  await expect(item.getByTestId('devices.item.capacity-low')).toBeVisible();
+  await expect(item.getByTestId('devices.item.online')).toHaveAttribute('data-online', 'false');
   await openPage(page, 'monitoring');
-  await expect(item.getByTestId('monitoring.device.capacity-low')).toBeVisible();
-  await expect(item.getByTestId('monitoring.device.online')).toHaveAttribute('data-online', 'false');
   await expect(page.getByTestId('monitoring.capacity-warning')).toContainText('1 device');
 });
 
@@ -182,15 +193,16 @@ test('shows a session without a VM only on the subpage of the unassigned entries
     { entity_kind: 'session', entity_id: main.session_id, cpu_ratio: 0.25 },
   ]);
 
-  // the monitoring page shows the device, not the session, and one link with the number of unassigned entries
-  await openPage(page, 'monitoring');
-  await expect(page).toHaveURL(new RegExp(`/o/${user.org}/monitoring$`));
-  await expect(device(page, user.device)).toBeVisible();
-  const link = page.getByTestId('monitoring.unassigned.link');
-  await expect(link).toHaveText('Not assigned (1)');
-  await device(page, user.device).getByTestId('monitoring.device.vms-toggle').click();
+  // the device card has no VM and so no session below it
+  await openPage(page, 'devices');
+  await device(page, user.device).getByTestId('devices.item.vms-toggle').click();
   await expect(page.getByTestId('monitoring.device.no-vms')).toBeVisible();
   await expect(page.getByTestId('monitoring.session')).toHaveCount(0);
+  // the monitoring page has one link with the number of unassigned entries
+  await openPage(page, 'monitoring');
+  await expect(page).toHaveURL(new RegExp(`/o/${user.org}/monitoring$`));
+  const link = page.getByTestId('monitoring.unassigned.link');
+  await expect(link).toHaveText('Not assigned (1)');
 
   // the subpage: exactly that session, with its values, live updates and charts
   await link.click();
@@ -198,7 +210,7 @@ test('shows a session without a VM only on the subpage of the unassigned entries
   await expect(page.getByTestId('monitoring.unassigned.title')).toHaveText(
     'Sessions and VMs without a running VM or without a listed device',
   );
-  await expect(page.getByTestId('monitoring.device')).toHaveCount(0);
+  await expect(page.getByTestId('devices.item')).toHaveCount(0);
   await expect(page.getByTestId('monitoring.session')).toHaveCount(1);
   const item = session(page, main.session_id);
   await expect(item.getByTestId('monitoring.session.state')).toHaveText('Working');
@@ -240,11 +252,11 @@ test('a member of another org sees the shared device but none of its VMs and ses
   const bobVm = await seedVm(ada.device, bobSession.session_id);
   await seedSamples(ada.device, [{ entity_kind: 'vm', entity_id: bobVm }]);
 
-  await openPage(other, 'monitoring');
-  await expect(other).toHaveURL(new RegExp(`/o/${bob.org}/monitoring$`));
+  await openPage(other, 'devices');
+  await expect(other).toHaveURL(new RegExp(`/o/${bob.org}/devices$`));
   const shared = device(other, ada.device);
-  await expect(shared.getByTestId('monitoring.device.cpu')).toContainText('0.50 cores');
-  await shared.getByTestId('monitoring.device.vms-toggle').click();
+  await expect(shared.getByTestId('devices.item.age')).toContainText(/Updated \d+ s ago/);
+  await shared.getByTestId('devices.item.vms-toggle').click();
   await expect(other.getByTestId('monitoring.vm')).toHaveCount(1);
   await expect(vm(other, bobVm)).toBeVisible();
   await expect(vm(other, ada.vm)).toHaveCount(0);
@@ -275,10 +287,10 @@ test.describe('on a phone', () => {
       { entity_kind: 'device', entity_id: user.device, age_s: 120, cpu_ratio: 1 },
       { entity_kind: 'device', entity_id: user.device, cpu_ratio: 2 },
     ]);
-    await page.goto(`/o/${user.org}/monitoring`);
+    await page.goto(`/o/${user.org}/devices`);
     await page.getByTestId('login.submit').click();
     const item = device(page, user.device);
-    await expect(item.getByTestId('monitoring.device.cpu')).toContainText('2.00 cores');
+    await expect(item.getByTestId('devices.item.age')).toContainText(/Updated \d+ s ago/);
     await item.getByTestId('monitoring.device.charts-toggle').click();
     const cpu = item.locator('[data-testid="monitoring.chart"][data-chart="cpu"]');
     await expect(cpu.getByTestId('monitoring.chart.sparkline')).toContainText('CPU: 2.00 cores');

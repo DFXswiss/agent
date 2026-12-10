@@ -9,6 +9,12 @@ unique and every kind must be an event kind of `crypto.log.events.KIND_RULES`.
 writes and the cursor commit together (at-least-once; a consumer must tolerate a repeat after a crash before the
 commit). A consumer that raises rolls the transaction back: the cursor stays and the scope is retried at the next
 pull, later events of that scope wait (strict order per scope).
+
+An event that passed E1-E5 but is sealed with an epoch this device holds no key of and will never get (`key_missing`),
+or whose body opens to something other than an object (else refused `header_invalid`), is skipped, unless a consumer
+of its kind names `unopened`: that handle then gets it with `opened` False and an empty
+`body` (the header and the sealed form are verified), so a setting the device cannot read is known as unreadable
+instead of missing (the skill sources, ADR-433 section 1).
 """
 
 from __future__ import annotations
@@ -41,6 +47,8 @@ class VerifiedEvent:
     body: Mapping[str, object]
     sealed: Mapping[str, object]
     """The event as received (header, ct, sig), e.g. to forward or to store."""
+    opened: bool = True
+    """False for an event of an epoch this device holds no key of (`body` is empty; module docstring)."""
 
     @property
     def kind(self) -> str:
@@ -63,6 +71,8 @@ class Consumer:
     name: str
     kinds: frozenset[str]
     handle: Handle
+    unopened: Handle | None = None
+    """Also take the events of its kinds that this device cannot open (module docstring)."""
 
 
 def consumers(package: str = registry.ROOT_PACKAGE) -> list[Consumer]:

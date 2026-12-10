@@ -72,6 +72,8 @@ FAILURE_REASONS = frozenset(
         "device_failed",
         "stalled",
         "device_short",
+        "skills_unavailable",
+        "model_not_allowed",
     }
 )
 """Exactly `contracts/enums/session-failure-reasons.json` (`tests/platform/runner/sessions/test_journal.py`):
@@ -88,6 +90,14 @@ TERMINAL_WAKE = "terminal_wake"
 """`resume_reason` (and the reason of the `resuming` transition) of a session woken for a person's terminal without a
 prompt (KONZEPT E-56; `prompts.deliver.Deliverer.wake_session`, `subagents.turns.Turns.wake_child`): once its resumed
 agent is ready it is `idle` (`sessions.journal`)."""
+TELEGRAM_WAKE = "telegram_wake"
+"""`resume_reason` (and the reason of the `resuming` transition) of a hosted orchestrator's main session resumed by the
+Telegram bridge for a text of a linked account (ADR-706, `telegram.inbound._resume`): the text is not a prompt of the
+runner's queue, so nothing sends it to the resumed agent; once that agent is ready the session is `idle`
+(`sessions.journal`) and the bridge hands the text over as for any running session."""
+WAKE_REASONS = frozenset({TERMINAL_WAKE, TELEGRAM_WAKE})
+"""The `resume_reason`s of a resume without a prompt of the runner's queue: such a session is `idle` once its resumed
+agent is ready (`sessions.journal`)."""
 
 
 class Outbox(Protocol):
@@ -112,7 +122,7 @@ class LocalSession:
     ready_at: datetime | None
     ended_at: datetime | None
     resume_reason: str | None = None
-    """Why the last resume began (migration `0075_subagent_result_message`): `TERMINAL_WAKE` or None."""
+    """Why the last resume began (migration `0075_subagent_result_message`): one of `WAKE_REASONS` or None."""
     prompt_turn: int | None = None
     """A subagent's transcript turn of its last accepted prompt (`subagents.session_state`), None before."""
 

@@ -58,9 +58,13 @@ Tasks                                   (category `work`)
   └─ Whiteboards                        /o/:org/whiteboard, /o/:org/w/:wg/whiteboard
 Orchestrator                            /orchestrator
 AI subscriptions ("KI-Abos")            (category `ai`)
-  ├─ Overview                           /subscriptions
+  ├─ My subscriptions                   /subscriptions              (the entry said "Overview" until ADR-796)
+  │    └─ every subscription             /subscriptions/all          categories, three levels
   ├─ Who used how much                  /subscriptions/usage
+  │    ├─ every subscription             /subscriptions/usage/all
+  │    └─ one subscription               /subscriptions/usage/:subscription
   ├─ Manage subscriptions               /subscriptions/manage       Claude subscriptions: add, log in, use, remove
+  │    └─ every subscription             /subscriptions/manage/all
   └─ Model access                       /subscriptions/access       model access, credentials, model access and quotas
 Community                               /community
 Organization                            (category `org`)
@@ -86,7 +90,14 @@ Public                                  /, /login, /recover, /invite, /connect, 
 
 (Amended by [ADR-765](765-header-without-navigation.md), 2026-12-07: "Platform" is a category of the main navigation
 with the pages "Devices and VMs" `/platform/fleet` and "Invitations" `/platform/invites`, shown to the platform roles
-only; the category "Account" is reached from one account entry of the header on every width, no longer from "More".)
+only; the category "Account" is reached from one account entry of the header on every width, no longer from "More".
+Amended by [ADR-796](796-calm-pages.md), 2026-12-08: a full list is a sub-page of its landing page, as the tree
+shows for the subscriptions; "Devices and VMs" has `/platform/fleet/all` (every device) and
+`/platform/fleet/:device` (one device with its VMs).)
+
+(Amended by [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md): "Connections" `/settings/connections` also
+holds the section "Telegram", the one place of the user's Telegram bot of the hosted orchestrator: GitHub, mailboxes,
+Telegram.)
 
 On a phone the bar keeps Home, Orchestrator, Tasks (the category "Tasks"), Notifications and More; More lists the
 other items of the top level, the settings and the security page.
@@ -151,13 +162,17 @@ also opens that page of the chosen one.
 
 ### 6. Kept, with the reason
 
-- Devices and Monitoring: the page Devices manages the devices (assignment, labels, kind, unpairing) and shows the
-  capacity check by which a device starts new VMs, with its rule; Monitoring shows the measured time series of devices,
-  VMs and sessions with their charts. Different things of the same devices.
+- (Withdrawn by [ADR-760](760-one-presentation-of-a-device.md), 2026-12-07: a device is shown once, as its card on the
+  page "Devices", which also holds its measured values, its VMs and its charts; the monitoring page keeps its warnings
+  and links there.) Formerly: Devices and Monitoring: the page Devices manages the devices (assignment, labels, kind,
+  unpairing) and shows the capacity check by which a device starts new VMs, with its rule; Monitoring shows the
+  measured time series of devices, VMs and sessions with their charts. Different things of the same devices.
 - The platform overview of devices and VMs (`/platform/fleet`): every device of the platform for platform admins – a
   different scope than an organization's monitoring.
-- Home and "All tasks": Home lists the open tasks by situation (HOT-53, the user's next step); "All tasks" is the table
-  of every task with its filters, and its filter by the hub's three groups (ADR-108) – each classification once.
+- Home and "All tasks": Home lists the open tasks by situation (HOT-53, the user's next step); "All tasks" is the one
+  view of every task, with one List | Table | Board switch (ADR-455 section 5), its situation filter, and its board of
+  the hub's `attention.overview` columns (ADR-108) – each classification once. A task's facts remain on its one
+  Details tab; the board has no preview.
 - "Needs a decision" on Home lists the subscriptions that wait for their owner (2026-12-01) as requests, each linking to
   its login on the overview.
 - The tabs "Chat" and "Claude Code" draw the conversation of a task in the two looks the owner chose
@@ -190,7 +205,10 @@ also opens that page of the chosen one.
   §2): the form is the action at the place of need – where the automatic login of the Claude subscription
   (`LoginFlow`) is set up, which reads that record – like "Connect GitHub" above; "Mailboxes" is the place of every
   mailbox of the account, with the login's mailbox marked. Removing either would take the register or that step of
-  the login's setup away.
+  the login's setup away. (Amended by [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md): the sections
+  where a record is used include "Telegram" on "Connections"; the register's row of the kind `telegram_bot` names the
+  record with a link to its one place, the section "Telegram", instead of "delete", as that section connects,
+  links and disconnects the bot.)
 - The Claude subscriptions that served a session (`servedText`, ADR-103 §5) in the header of the session page
   (`SessionServed`) and in the session's row on the tab "Consumption": the session page is the detail of one session
   (its chat, its work VM, what served it); the tab is the task's account of all its sessions. The same facts at

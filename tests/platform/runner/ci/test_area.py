@@ -22,7 +22,7 @@ from agent_runner.admission import CI
 from agent_runner.ci.area import NOT_READY, TIME, UNPACK_SCRIPT, Area, Owner, bearer, owner_of
 from agent_runner.ci.controller import target_of
 from agent_runner.ci.link import LinkRefused
-from agent_runner.crypto.encoding import b64u_encode, body_json
+from agent_runner.crypto.encoding import b64u_encode, body_json, format_time
 from agent_runner.crypto.event import new_header, seal_event
 from agent_runner.crypto.ids import uuid7
 from agent_runner.operations import settings as workgroup_settings
@@ -35,6 +35,7 @@ from agent_runner.workvm import records
 from agent_runner.workvm.billing_vms import work_vms
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import CallFailed, WorkVms
+from agent_runner.workvm.testrun import ANSWER_MARGIN
 from tests.platform.contracts.harness import Contracts
 
 from ..workvm.kit import START, World, review_body
@@ -321,16 +322,184 @@ def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(wo
     assert answer["summary"] == {"passed": 3, "failed": 0, "skipped": None, "errors": None}
     assert answer["log"] == {"log_ref": "lg-1", "bytes": len(TAIL)}
     assert answer["reason"] is None
+    # JOB-TIMELINE: the answer names the check's job, whose timeline the controller's audit row carries on
+    assert answer["job_id"] == logs[0][1]
+    assert answer["job_id"].startswith("j-")
     assert world.browser.uploads == [
         ("/workspace", {"example-repo-aaaaaaa/README.md": b"hello", "example-repo-aaaaaaa/app.py": b"x = 1\n"})
     ]
     started = world.started[-1]
     assert (started["command"], started["cwd"], started["timeout"]) == (PASSING, "/workspace/service", "600")
+    assert started["env"] == {}  # a controller that names no head (before ADR-817)
     assert [(task, total) for task, _job, total, _ref in logs] == [(PR_TASK, len(TAIL))]
     assert logs[0][3] == logs[0][1]  # the log's ref is its job ID (04-crypto.md section 4.12), like a work VM job's
     assert logs[0][3].startswith("j-")
     assert any(line.startswith("runner.ci check_ended") and "state=passed" in line for line in world.logs)
     assert not any(PASSING in line or REPO in line for line in world.logs)
+
+
+def test_a_slow_log_capture_does_not_shift_the_check_s_timeline(world: World, spool: Path) -> None:
+    """JOB-TIMELINE: the timeline's window is the job's own start and end on the runner's clock, never moved by a log
+    capture that took minutes (the VM's own times then lie outside the window's slack and would be dropped)."""
+    world.scripts[PASSING] = (TAIL, "exited", 0)
+    world.reported = []
+    world.timelines["*"] = {
+        "interval_ms": 5000,
+        "step_ms": 5000,
+        "started_at": 1,  # a VM clock far off: the runner's window counts
+        "ended_at": 2,
+        "peak_bytes": 4096,
+        "oom_kills": 0,
+        "samples": [[0, 1024, 8192, 0, 0, 0]],
+    }
+    world.now = START
+
+    async def capture(vm: Any, identity: Any, job_id: str, total: int, ref: str) -> dict[str, Any]:
+        world.now = START + timedelta(minutes=5)  # the capture of a large log
+        return {"log_ref": "lg-1", "bytes": total}
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        check_id = (await area.handle("check", request()))["check_id"]
+        return await _ended(area, check_id)
+
+    answer = _run(world, body, spool=spool, capture=capture)
+    [item] = world.reported
+    assert item["job_id"] == answer["job_id"]
+    assert (item["started_at"], item["ended_at"]) == (format_time(START), format_time(START))
+
+
+def test_a_check_whose_vm_raised_its_alarm_is_not_asked_for_the_timeline(world: World, spool: Path) -> None:
+    """HOT-45 at the teardown of a CI VM: a VM whose unresponsive alarm is raised is not asked (the call would only
+    delay its own teardown); the check has no timeline and the log line says why."""
+    world.scripts[PASSING] = (TAIL, "exited", 0)
+    world.reported = []
+    world.timelines["*"] = {
+        "interval_ms": 5000,
+        "step_ms": 5000,
+        "started_at": 1,
+        "ended_at": 2,
+        "peak_bytes": 4096,
+        "oom_kills": 0,
+        "samples": [[0, 1024, 8192, 0, 0, 0]],
+    }
+    areas: list[Area] = []
+
+    async def capture(vm: Any, identity: Any, job_id: str, total: int, ref: str) -> dict[str, Any]:
+        areas[0].workvms.alerted.add(vm.id)  # the alarm rose while the check ran
+        return {"log_ref": "lg-1", "bytes": total}
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        areas.append(area)
+        check_id = (await area.handle("check", request()))["check_id"]
+        return await _ended(area, check_id)
+
+    answer = _run(world, body, spool=spool, capture=capture)
+    assert answer["state"] == "passed"
+    assert world.reported == []
+    assert f"runner.workvm job_memory_missing job_id={answer['job_id']} reason=unresponsive" in world.logs
+    assert "memory" not in {command for _vm, command in world.shell_calls}
+
+
+def test_a_check_whose_vm_stopped_answering_is_not_asked_for_the_timeline(world: World, spool: Path) -> None:
+    """HOT-45 at the teardown of a CI VM: a VM that did not answer for the job (the check ends `vm_lost`, and the
+    summary's call fails too) is not asked for the timeline again, even without its alarm; the log line says why."""
+    world.scripts[PASSING] = (TAIL, "exited", 0)
+    world.reported = []
+    world.timelines["*"] = {
+        "interval_ms": 5000,
+        "step_ms": 5000,
+        "started_at": 1,
+        "ended_at": 2,
+        "peak_bytes": 4096,
+        "oom_kills": 0,
+        "samples": [[0, 1024, 8192, 0, 0, 0]],
+    }
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        original = area.workvms.deps.shell_for
+
+        def silent(vm: Any) -> Any:
+            shell = original(vm)
+
+            async def call(argv: Any, **kwargs: Any) -> ShellResult:
+                if len(argv) > 3 and argv[3] == "wait":  # the VM stops answering once the job runs
+                    raise WorkVmError("workvm_timeout")
+                return await shell(argv, **kwargs)
+
+            return call
+
+        area.workvms.deps.shell_for = silent
+        return await _ended(area, (await area.handle("check", request()))["check_id"])
+
+    answer = _run(world, body, spool=spool, lost_s=0.0)  # the first silence loses the check (`lost_s`, HOT-45)
+    assert (answer["state"], answer["reason"]) == ("error", "vm_lost")
+    assert world.reported == []
+    assert f"runner.workvm job_memory_missing job_id={answer['job_id']} reason=unresponsive" in world.logs
+    assert "memory" not in {command for _vm, command in world.shell_calls}
+
+
+HEAD = {"repo": REPO, "number": 7, "sha": SHA, "base_ref": "develop"}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "o/r#7",
+        [REPO, 7, SHA, "develop"],
+        {**HEAD, "repo": "no-slash"},
+        {**HEAD, "repo": None},
+        {**HEAD, "number": True},
+        {**HEAD, "number": "7"},
+        {**HEAD, "number": 0},
+        {**HEAD, "number": 2**31},
+        {**HEAD, "sha": "abc"},
+        {**HEAD, "sha": SHA.upper()},
+        {**HEAD, "sha": 5},
+        {**HEAD, "base_ref": "develop\nX=1"},
+        {**HEAD, "base_ref": "a b"},
+        {**HEAD, "base_ref": "x" * 256},
+        {**HEAD, "base_ref": None},
+    ],
+)
+def test_a_head_that_is_not_one_is_refused_before_anything_runs(world: World, spool: Path, bad: Any) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        with pytest.raises(LinkRefused, match="request_invalid"):
+            await area.handle("check", {**request(), "head": bad})
+        assert area.checks == {}
+
+    _run(world, body, spool=spool)
+
+
+def test_a_check_gets_the_head_it_checks_as_its_environment(world: World, spool: Path) -> None:
+    """ADR-817: repository, pull request, head SHA and base branch as `AGENT_CI_*`, so the command can fetch the history
+    GitHub's archive leaves out; nothing else of the request reaches the VM's environment."""
+    world.scripts[PASSING] = (b"", "exited", 0)
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        check_id = (await area.handle("check", {**request(), "head": HEAD}))["check_id"]
+        assert (await _ended(area, check_id))["state"] == "passed"
+
+    _run(world, body, spool=spool)
+    assert world.started[-1]["env"] == {
+        "AGENT_CI_REPOSITORY": REPO,
+        "AGENT_CI_PULL_REQUEST": "7",
+        "AGENT_CI_HEAD_SHA": SHA,
+        "AGENT_CI_BASE_REF": "develop",
+    }
+
+
+@pytest.mark.parametrize("base", ["_wip", "release/2026.12", "b" * 255, "a/b/c/d/e/f/g/h/i/j/k/l"])
+def test_every_base_branch_the_controller_accepts_is_taken(world: World, spool: Path, base: str) -> None:
+    """The base branch is checked by the controller's own rule (`github.REF`): a head the controller follows never ends
+    `request_invalid` here for its branch name alone."""
+    world.scripts[PASSING] = (b"", "exited", 0)
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        check_id = (await area.handle("check", {**request(), "head": {**HEAD, "base_ref": base}}))["check_id"]
+        assert (await _ended(area, check_id))["state"] == "passed"
+
+    _run(world, body, spool=spool)
+    assert world.started[-1]["env"]["AGENT_CI_BASE_REF"] == base
 
 
 def test_the_unpack_strips_github_s_top_directory() -> None:
@@ -501,13 +670,176 @@ def test_failures_around_the_job_end_the_check_with_error(world: World, spool: P
         area.workvms.deps.shell_for = original
         return reasons
 
-    assert _run(world, body, spool=spool) == [
+    # `lost_s` 0: a VM that never answers its poll is lost at the first silence (the tolerance is tested below)
+    assert _run(world, body, spool=spool, lost_s=0.0) == [
         "transfer_failed",
         "start_failed",
         "vm_lost",
         "transfer_failed",
         "start_failed",
     ]
+
+
+class Ticks:
+    """A monotonic clock that advances by `step` seconds on every read."""
+
+    def __init__(self, step: float) -> None:
+        self.now = 0.0
+        self.step = step
+
+    def __call__(self) -> float:
+        self.now += self.step
+        return self.now
+
+
+LATE = ShellResult(124, b"", False)
+"""What `VmShell` answers for a call that did not end within its budget (`EXIT_TIMEOUT`)."""
+
+Answer = Callable[[int, str], ShellResult | None]
+
+
+def _polls(area: Area, answer: Answer) -> list[float]:
+    """Every poll of a check's job (`wait` from the end without output, limit `0`) goes through `answer(n, job_id)`
+    first (n counts from 1); None: the job helper answers. Returns the budgets the polls were given."""
+    original = area.workvms.deps.shell_for
+    budgets: list[float] = []
+
+    def shell_for(vm: Any) -> Any:
+        call = original(vm)
+
+        async def wrapped(argv: Any, **kwargs: Any) -> ShellResult:
+            if len(argv) > 6 and argv[3] == "wait" and argv[6] == "0":
+                budgets.append(kwargs["timeout"])
+                result = answer(len(budgets), argv[4])
+                if result is not None:
+                    return result
+            return await call(argv, **kwargs)
+
+        return wrapped
+
+    area.workvms.deps.shell_for = shell_for
+    return budgets
+
+
+def test_a_vm_that_answers_late_does_not_lose_the_check(world: World, spool: Path) -> None:
+    """HOT-45 for CI (backend checks 2026-12-09): five of six checks of one head ended `vm_lost` about a minute after
+    they started, because one poll of each did not answer within 15 s while all six VMs worked at full load. Now the
+    area asks again, reports the silence to the work VMs and takes the job's result once the VM answers."""
+    world.scripts[PASSING] = (TAIL, "running", None)
+
+    def answer(n: int, job_id: str) -> ShellResult | None:
+        if n == 4:  # the job ended while its VM was silent
+            world.helper.jobs[job_id].state, world.helper.jobs[job_id].exit_code = "exited", 0
+        return LATE if 2 <= n <= 5 else None
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> tuple[dict[str, Any], list[float], list[Any]]:
+        budgets = _polls(area, answer)
+        seen: list[Any] = []
+        unheard, heard = area.workvms.unheard, area.workvms.heard
+
+        async def silent(vm: Any) -> int:
+            seen.append(("unheard", len(budgets)))
+            return await unheard(vm)
+
+        def answered(vm: Any) -> None:
+            # whether the VM was silent before this answer and is after it (the VM still runs: no deletion cleared it)
+            before = vm.id in area.workvms.silent
+            heard(vm)
+            seen.append(("heard", len(budgets), before, vm.id in area.workvms.silent))
+
+        area.workvms.unheard = silent  # type: ignore[method-assign]
+        area.workvms.heard = answered  # type: ignore[method-assign]
+        result = await _ended(area, (await area.handle("check", request()))["check_id"])
+        return result, budgets, seen
+
+    found, budgets, seen = _run(world, body, spool=spool, clock=Ticks(10.0), lost_s=900.0)
+    assert (found["state"], found["exit_code"], found["reason"]) == ("passed", 0, None)
+    assert found["summary"] == {"passed": 3, "failed": 0, "skipped": None, "errors": None}
+    assert budgets == [ANSWER_MARGIN] * 6  # `poll_s` (0 here) plus the margin of a test run; the sixth heard the end
+    # the first poll answered; polls 2-5 were silent and reported; the sixth answer ended the VM's silence
+    assert seen == [
+        ("heard", 1, False, False),
+        ("unheard", 2),
+        ("unheard", 3),
+        ("unheard", 4),
+        ("unheard", 5),
+        ("heard", 6, True, False),
+    ]
+    assert not any("runner.ci unresponsive" in line for line in world.logs)
+    assert world.sleeps == [0.0] * 4  # each silent poll waits `poll_s` (0 here) before it asks again
+
+
+def test_a_vm_silent_for_lost_s_loses_the_check(world: World, spool: Path) -> None:
+    """Silence counts from the last answer, not from the job's start: nine answered polls take longer than `lost_s`,
+    and only `lost_s` of silence after them ends the check."""
+    world.scripts[PASSING] = (TAIL, "running", None)
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> tuple[str, dict[str, Any], int]:
+        budgets = _polls(area, lambda n, _job: LATE if n >= 10 else None)
+        check_id = (await area.handle("check", request()))["check_id"]
+        return check_id, await _ended(area, check_id), len(budgets)
+
+    check_id, found, polls = _run(world, body, spool=spool, clock=Ticks(10.0), lost_s=60.0, poll_s=0.5)
+    assert (found["state"], found["reason"]) == ("error", "vm_lost")
+    # each silent poll reads the clock once (10 s): the fifth silent poll is the first at `lost_s` (at, not after it)
+    assert polls == 9 + 5
+    (line,) = [line for line in world.logs if "runner.ci unresponsive" in line]
+    assert line == f"runner.ci unresponsive check_id={check_id} silent_s=60"
+    assert world.sleeps == [0.5] * 4  # the silent polls before the last waited `poll_s` each
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ("job_unknown", ("error", "vm_lost")),
+        ("vm_deleted", ("error", "vm_lost")),
+        ("superseded", ("cancelled", "superseded")),
+        ("credit", ("cancelled", "credit_exhausted")),
+        ("late", ("timed_out", None)),
+    ],
+)
+def test_a_silent_poll_ends_the_check_at_once_when_waiting_cannot_help(
+    world: World, spool: Path, change: str, expected: tuple[str, str | None]
+) -> None:
+    """A job the VM forgot, a VM whose row is no longer `running`, a cancel, used-up credit or the time limit end the
+    check on the first silent poll, without waiting `lost_s`."""
+    world.scripts[PASSING] = (TAIL, "running", None)
+    ticks = Ticks(10.0)
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> tuple[dict[str, Any], int]:
+        check_id = (await area.handle("check", request(timeout_seconds=600)))["check_id"]
+        found = area.checks[check_id]
+        before = 1  # the polls before the change: the first one answers
+
+        def answer(n: int, _job_id: str) -> ShellResult | None:
+            if n < 2:
+                return None
+            if change == "job_unknown":
+                return ShellResult(0, b'{"error": "not_found"}\n', False)
+            if change == "superseded":
+                found.cancel = "superseded"
+            elif change == "credit":
+                world.exhausted.add(ORG)
+            elif change == "late":
+                ticks.now += 1000.0
+            return LATE
+
+        budgets = _polls(area, answer)
+        if change == "vm_deleted":  # something else tore the VM down while the check ran (a release, the sweep)
+            while found.job_id is None:
+                await asyncio.sleep(0)
+            vm = await records.get(area.db, str(found.workvm_id))
+            assert vm is not None
+            await area.workvms.delete(vm, reason="released")
+            before = len(budgets)  # silent polls of a running VM went on until the deletion
+        ended = await _ended(area, check_id)
+        return ended, len(budgets) - before
+
+    # `lost_s` far beyond the time limit: only the change itself can end the check this early
+    found, polls = _run(world, body, spool=spool, clock=ticks, lost_s=100_000.0)
+    assert (found["state"], found["reason"]) == expected
+    assert polls <= 1  # the first poll after the change ended the check
+    assert not any("runner.ci unresponsive" in line for line in world.logs)
 
 
 def test_a_failed_capture_keeps_the_state(world: World, spool: Path) -> None:
@@ -802,7 +1134,13 @@ def test_audit_rows_go_through_the_outbox_with_ids_only(world: World) -> None:
                 "detail": detail,
             }
         ]
+        # JOB-TIMELINE: an ended check names its job; a controller before it sends no `job_id` (taken as it is above)
+        ended = {**detail, "stage": "ended", "reason": None, "result": "passed", "job_id": "j-0123456789ab"}
+        await area.handle("audit", {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": ended})
+        assert audits[-1]["detail"] == ended
         for bad in (
+            {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": {**ended, "job_id": "tr-0123456789ab"}},
+            {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": {**ended, "job_id": 5}},
             {"task_id": "x", "target_id": target, "result": "ok", "detail": detail},
             {"task_id": PR_TASK, "target_id": "bad target", "result": "ok", "detail": detail},
             {"task_id": PR_TASK, "target_id": f"pull:7:{SHA[:12]}", "result": "ok", "detail": detail},

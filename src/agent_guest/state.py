@@ -20,7 +20,10 @@ Interface:
   (``operation.request``, ``platform.query`` or ``workvm.call`` with ``pending_id`` added) in one transaction;
   ``answer(pending_id, answer)`` stores the runner's answer once (an identical repeat is accepted, a different one is
   ``state_conflict``); ``wait(pending_id, timeout, session_id) -> answer | None`` blocks until answered, the time
-  limit or ``close()``
+  limit or ``close()``. With the journal's ``sealer`` the request and the answer are stored sealed under the session's
+  journal key (``journalseal``, ADR-776 section 4); an answer that no longer opens (the session's folder locked) is
+  no answer, and a call or answer of a session whose folder is locked is refused ``not_found`` (never stored in
+  clear)
 """
 
 from __future__ import annotations
@@ -33,8 +36,10 @@ import time
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from agent_guest import journalseal
 from agent_guest.clock import iso_ms, uuid7
 from agent_guest.journal import Journal, canonical
+from agent_guest.journalseal import ANSWER, REQUEST
 
 INACTIVE_STATES = frozenset({"stopped", "failed"})
 PENDING_KINDS = {
@@ -108,6 +113,16 @@ class State:
         with self._lock:
             self._sessions[session.id] = session
 
+    def forget_session(self, session_id: str, db: sqlite3.Connection) -> None:
+        """Delete the row inside the caller's transaction (ADR-776: the purge of a closed task's session); the cache
+        follows after the commit."""
+        db.execute("DELETE FROM session WHERE id = ?", (session_id,))
+        self.journal.after_commit(lambda: self._uncache(session_id))
+
+    def _uncache(self, session_id: str) -> None:
+        with self._lock:
+            self._sessions.pop(session_id, None)
+
     def resolve(self, token_hash: str) -> Session | None:
         wanted = token_hash.encode("ascii", "replace")
         found: Session | None = None
@@ -180,24 +195,40 @@ class Pending:
             db.execute(
                 "INSERT INTO pending (id, session_id, kind, request, state, created_at)"
                 " VALUES (?, ?, ?, ?, 'waiting', ?)",
-                (pending_id, session_id, kind, canonical(record), iso_ms(now)),
+                (pending_id, session_id, kind, self._sealed(session_id, REQUEST, canonical(record)), iso_ms(now)),
             )
             self.journal.insert(db, PENDING_KINDS[kind], record, session_id)
         return pending_id
 
+    def _sealed(self, session_id: str, purpose: str, text: str) -> str:
+        """A payload column under the session's journal key (``journalseal``, ADR-776 section 4); ``not_found`` for a
+        session whose folder is locked (nothing of it is stored in clear; the runner counts a refused answer as
+        delivered)."""
+        sealer = self.journal.sealer
+        try:
+            return text if sealer is None else sealer.column(session_id, purpose, text)
+        except journalseal.Locked:
+            raise StateError("not_found") from None
+
+    def _opened(self, session_id: str, purpose: str, stored: str) -> str | None:
+        sealer = self.journal.sealer
+        return stored if sealer is None else sealer.opened(session_id, purpose, stored)
+
     def answer(self, pending_id: str, answer: dict[str, Any]) -> None:
         text = canonical(answer)
         with self.journal.transaction() as db:
-            row = db.execute("SELECT state, answer FROM pending WHERE id = ?", (pending_id,)).fetchone()
+            row = db.execute("SELECT session_id, state, answer FROM pending WHERE id = ?", (pending_id,)).fetchone()
             if row is None:
                 raise StateError("not_found")
-            if row[0] == "answered":
-                if row[1] != text:
+            session_id, state, stored = row
+            if state == "answered":
+                # the same answer again is no change; one that does not open any more (a locked folder) is taken as it
+                if self._opened(session_id, ANSWER, stored) not in (text, None):
                     raise StateError("state_conflict")
                 return
             db.execute(
                 "UPDATE pending SET state = 'answered', answer = ?, answered_at = ? WHERE id = ?",
-                (text, iso_ms(self.journal.clock.now()), pending_id),
+                (self._sealed(session_id, ANSWER, text), iso_ms(self.journal.clock.now()), pending_id),
             )
             self.journal.after_commit(self._wake)
 
@@ -210,7 +241,8 @@ class Pending:
             row = db.execute("SELECT session_id, answer FROM pending WHERE id = ?", (pending_id,)).fetchone()
         if row is None or row[0] != session_id:
             raise StateError("not_found")
-        return None if row[1] is None else dict(json.loads(row[1]))
+        text = None if row[1] is None else self._opened(session_id, ANSWER, row[1])
+        return None if text is None else dict(json.loads(text))
 
     def wait(self, pending_id: str, timeout: float, session_id: str) -> dict[str, Any] | None:
         deadline = time.monotonic() + max(0.0, timeout)

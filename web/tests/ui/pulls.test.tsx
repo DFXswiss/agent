@@ -527,6 +527,13 @@ describe('row variants', () => {
     expect(old).toHaveAttribute('data-applies', 'no');
     expect(old).toHaveTextContent('Review rejected on bbbbbbb.');
     expect(old).toHaveTextContent('the verdict does not cover them');
+    cleanup();
+    // no state read yet: the head GitHub reports is unknown, so the verdict is shown without saying whether it applies
+    await rows([[A, null]], (w) => putEvents(w.store, w.wg, verdict('v4', 7, 'passed', SHA, 20)));
+    const unknown = await within(item(A)).findByTestId('pulls.verdict');
+    expect(unknown).toHaveAttribute('data-applies', '');
+    expect(unknown).toHaveTextContent('Review passed on aaaaaaa.');
+    expect(unknown).not.toHaveTextContent('the verdict does not cover them');
   });
 });
 

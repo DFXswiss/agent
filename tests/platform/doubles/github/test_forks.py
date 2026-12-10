@@ -193,8 +193,11 @@ def test_the_old_name_of_a_renamed_repository_redirects(
     assert gh.api("GET", "/repos/octo-user/hello-mine", token=READER).status == 301
     assert gh.get("/repos/octo-user/hello-ours", token=READER)["full_name"] == "octo-user/hello-ours"
     assert gh.api("GET", "/repos/octo-user/never", token=READER).status == 404
+    assert gh.api("GET", "/repos/octo-user/hello-mine", token="double-other-token").status == 404
     with pytest.raises(SeedError, match="invalid or taken"):
         world.rename(mine, "hello-ours")  # a name in use
+    # a name in use never redirects
+    assert world.moved_to("octo-user", "hello-ours") is None
 
 
 @pytest.mark.parametrize(

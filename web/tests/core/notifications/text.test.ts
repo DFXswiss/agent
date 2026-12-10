@@ -13,9 +13,11 @@ import {
   type Names,
   notificationMessage,
   notificationNames,
+  notificationOrg,
   notificationTarget,
   OPERATOR_REASONS,
   REPLY_KIND,
+  SKILLS_KIND,
   switchedOf,
 } from '../../../src/core/notifications/text';
 import type { NotificationRow, NotificationTarget } from '../../../src/core/store/slices/notifications';
@@ -289,6 +291,41 @@ describe('requests to the operator and computers needed (ADR-079)', () => {
     expect(notificationMessage(row, NONE, FALLBACK)).toEqual({
       key: 'notifications.text.device.needed',
       params: { wg: 'a workgroup', org: 'an organization' },
+    });
+  });
+});
+
+describe('a skill source that could not be used (ADR-433 section 5)', () => {
+  const failed = (detail: Record<string, unknown> | null) =>
+    notification('n1', {
+      kind: SKILLS_KIND,
+      org_id: ORG,
+      wg_id: WG,
+      task_id: TASK,
+      ref: 'skills:0190f000-0000-7000-8000-0000000000f1:symlink',
+      detail,
+      target: { kind: 'org_skills', org: ORG },
+    });
+
+  it("names the task, the organization and the hub's skill error, and leads to its organization's skills page", () => {
+    const row = failed({ setting: '0190f000-0000-7000-8000-0000000000f1', error: 'symlink' });
+    expect(notificationMessage(row, NAMES, FALLBACK)).toEqual({
+      key: 'notifications.text.skills.failed',
+      params: { task: 'Fix the build', org: 'Acme', error: 'symlink' },
+    });
+    expect(notificationTarget(row)).toBe(`/o/${ORG}/skills`);
+    // the page's section shows the active organization: the click makes the hub's target organization active first
+    expect(notificationOrg(row)).toBe(ORG);
+    expect(notificationOrg(row, false)).toBeNull(); // no member: nothing to switch to
+    expect(notificationOrg({ ...row, target: { kind: 'org_skills' } })).toBeNull(); // a target without its organization
+    const failedTask = notification('n1', { kind: 'task.failed', detail: {}, target: { kind: 'org', org: ORG } });
+    expect(notificationOrg(failedTask)).toBeNull(); // its route names its organization
+  });
+
+  it('says what it can without a detail the hub could split', () => {
+    expect(notificationMessage(failed(null), NONE, FALLBACK)).toEqual({
+      key: 'notifications.text.skills.failed',
+      params: { task: 'a task', org: 'an organization', error: '' },
     });
   });
 });

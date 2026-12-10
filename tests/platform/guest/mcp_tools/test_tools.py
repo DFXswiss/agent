@@ -133,6 +133,7 @@ def many_reads(api_server: ApiHttpServer) -> None:
 def quick(monkeypatch: pytest.MonkeyPatch) -> None:
     """Short guest-side waits so that unanswered calls end quickly."""
     monkeypatch.setattr(_forward, "READ_WAIT_SECONDS", 0.3)
+    monkeypatch.setattr(_forward, "DEFAULT_WAIT_SECONDS", 0)
     monkeypatch.setattr(request_operation, "WAIT_SECONDS", 0.3)
 
 
@@ -199,7 +200,7 @@ def test_invalid_arguments_are_params_invalid_and_not_forwarded(
         ("get_operation", "wait-31", {"operation_id": CHILD_ID, "wait_seconds": 31}),
         ("get_subagent_result", "session-in-arguments", {"session_id": CHILD_ID, "caller": SESSION_ID}),
         ("request_operation", "params-array", {"type": "task.set_title", "params": []}),
-        ("request_operation", "no-params", {"type": "task.set_title"}),
+        ("request_operation", "params-json-number", {"type": "task.set_title", "params_json": 1}),
         ("get_whiteboard", "org-with-id", {"level": "org", "task_id": TASK_ID}),
         ("get_whiteboard", "workgroup-with-id", {"level": "workgroup", "task_id": TASK_ID}),
         ("get_whiteboard", "task-without-id", {"level": "task"}),
@@ -438,6 +439,7 @@ def test_read_limits_follow_the_specification() -> None:
     assert _forward.READ_WAIT_SECONDS == 10.0
     assert request_operation.WAIT_SECONDS == 20.0
     assert _forward.MAX_WAIT_SECONDS == 33.0
+    assert _forward.DEFAULT_WAIT_SECONDS == 30
 
 
 class RecordingControl:
@@ -456,7 +458,7 @@ class RecordingControl:
         return None
 
 
-@pytest.mark.parametrize(("wait_seconds", "expected"), [(None, 10.0), (0, 10.0), (5, 15.0), (23, 33.0), (30, 33.0)])
+@pytest.mark.parametrize(("wait_seconds", "expected"), [(None, 33.0), (0, 10.0), (5, 15.0), (23, 33.0), (30, 33.0)])
 @pytest.mark.parametrize("tool", WAITING_TOOLS)
 def test_waiting_reads_wait_for_the_runner_up_to_the_route_limit(
     schemas: SchemaSet, tool: str, wait_seconds: int | None, expected: float
@@ -474,7 +476,10 @@ def test_waiting_reads_wait_for_the_runner_up_to_the_route_limit(
             load_tools()[tool].handler(call)
         assert caught.value.code == "timeout"
     assert control.waits == [expected]
-    assert control.created == [(SESSION_ID, "query", {"tool": tool, "arguments": arguments})]
+    # a call without `wait_seconds` waits 30 s: the runner gets that value and holds its answer as long
+    forwarded_arguments = {**arguments, "wait_seconds": 30 if wait_seconds is None else wait_seconds}
+    assert control.created == [(SESSION_ID, "query", {"tool": tool, "arguments": forwarded_arguments})]
+    assert call.arguments == arguments  # the call itself is not changed
 
 
 def test_reads_wait_ten_seconds(schemas: SchemaSet) -> None:
@@ -597,7 +602,7 @@ def test_get_subagent_result_child_check_is_the_runners(
     assert tool_json(stranger) == {"error": "not_found", "message": "The session is not a child of this session."}
     bodies = [record["body"] for record in forwarded(context)]
     assert [body["arguments"] for body in bodies] == [
-        {"session_id": CHILD_ID},
+        {"session_id": CHILD_ID, "wait_seconds": 30},  # without `wait_seconds` the read waits 30 s
         {"session_id": OTHER_SESSION_ID, "wait_seconds": 0},
     ]
 

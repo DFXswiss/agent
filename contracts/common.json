@@ -79,6 +79,12 @@
       "minimum": 1,
       "maximum": 9007199254740991
     },
+    "telegram_counter": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647,
+      "description": "ADR-706: a counter of refused updates or blocked messages of a Telegram bot; the bound of the integer columns refused and blocked of hub.telegram_bot_use; the device stops its counters there (COUNTER_MAX of the runner's and of the hub's telegram store)"
+    },
     "epoch": {
       "type": "integer",
       "minimum": 1,
@@ -317,7 +323,9 @@
         "stalled",
         "local_unreachable",
         "local_session_removed",
-        "device_short"
+        "device_short",
+        "skills_unavailable",
+        "model_not_allowed"
       ],
       "description": "enums/session-failure-reasons.json"
     },
@@ -326,7 +334,7 @@
       "enum": [
         "device_short"
       ],
-      "description": "why the hub moves a task off its device while that device works (ADR-631 section 1): device_short - the device is over its bound and a work VM start of it waits, while another device has room. The reasons of the release request and of the audit row task.moved; each is also a session failure reason, with which the device ends a released session stopping and stopped (as device_failed for a failed device)"
+      "description": "why the hub moves a task off its device while that device works (ADR-631 section 1): device_short - the device is short: its capacity warning is on and a work VM start of it waits longer than 60 s (03-api.md section 4.6.2), while another device has room. The reasons of the release request and of the audit row task.moved; each is also a session failure reason, with which the device ends a released session stopping and stopped (as device_failed for a failed device)"
     },
     "release_request": {
       "description": "the hub's request to release a main session for a move (ADR-631 sections 3 and 6): reason, within_s - the seconds after the device read the request within which it may still answer releasing or cutting (the hub's RELEASE_TIMEOUT), cut - the session's turn waits for a work VM start and may be cut and repeated on the target (section 6) instead of a release between turns; prompt_event_id - with cut only and required there: the queue prompt the hub will deliver again (its redeliver_event_id), which must have started the running turn; requested_at - required: the hub's time of the request and its identity; the hub keeps it while the request stands and sets a new one for every new request (after busy, after its RELEASE_TIMEOUT, after the session's next start), and the device answers each requested_at of a session once (session_release) and a new one again, so a re-ask after busy or a timeout is answered",
@@ -393,7 +401,7 @@
     },
     "handed_run": {
       "type": "object",
-      "description": "a test.run the hub handed from the session's device to another device with room (ADR-631 section 8): the operation, its session, task and workgroup, the object that holds the encrypted copy of the workspace the run uses, decided_at - the hub time of the operation's acceptance (the hub expires it 30 minutes later while it has not started; absent from a hub before this field), and cancel - the run must end: task_closed (its task closed) or session_ended (the session it runs for ended); absent: it may run",
+      "description": "a test.run the hub handed from the session's device to another device with room (ADR-631 section 8): the operation, its session, task and workgroup, the object that holds the encrypted copy of the workspace the run uses, decided_at - the hub time of the operation's acceptance (the hub expires it 30 minutes later while it has not started; absent from a hub before this field), and cancel - this operation's run must end (another run of the same session goes on): task_closed (its task closed), session_ended (the session it runs for ended) or operation_ended (the hub or the session's device ended the operation while its session and task live on); absent: it may run",
       "properties": {
         "operation_id": {
           "$ref": "#/$defs/uuid"
@@ -417,7 +425,8 @@
           "type": "string",
           "enum": [
             "task_closed",
-            "session_ended"
+            "session_ended",
+            "operation_ended"
           ]
         }
       },
@@ -438,6 +447,39 @@
     "model_id": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"
+    },
+    "model_family": {
+      "type": "string",
+      "enum": [
+        "claude",
+        "openrouter"
+      ],
+      "description": "ADR-791: the provider family that may serve a session - claude: the owner's own subscription or API key and the organization's subscriptions (model access subscription, api_key); openrouter: DFX access over OpenRouter (model access platform)"
+    },
+    "model_binding": {
+      "type": "object",
+      "required": [
+        "family",
+        "model_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "family": {
+          "$ref": "#/$defs/model_family"
+        },
+        "model_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/model_id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the model the session was started on; null: the family's default model"
+        }
+      },
+      "description": "ADR-791: the model and provider family a session is bound to for its whole lifetime"
     },
     "version_text": {
       "type": "string",
@@ -707,6 +749,7 @@
         "whiteboard.edit",
         "whiteboard.delete",
         "settings.workgroup",
+        "settings.skills",
         "rules.org",
         "rules.workgroup",
         "support.info",
@@ -756,7 +799,8 @@
         "dfx_debug",
         "personal_rules",
         "kas",
-        "cloudflare_pages"
+        "cloudflare_pages",
+        "telegram_bot"
       ]
     },
     "request_kind": {
@@ -770,7 +814,8 @@
         "vnc.open",
         "mac.restore",
         "process.profile",
-        "terminal.attach"
+        "terminal.attach",
+        "telegram.link"
       ]
     },
     "request_state": {
@@ -863,13 +908,21 @@
           "$ref": "#/$defs/count",
           "description": "the work and CI VMs waiting in the device's queue (CAPACITY-STATE.md)"
         },
+        "cpu_use_pct": {
+          "$ref": "#/$defs/load_pct",
+          "description": "the load measurement of the device, first figure (contracts/changes/E-71.md, ADR-819): the busy share of all cores over the time since the previous measurement, 15 seconds, in whole percent (a device measures with its regular heartbeat every 15 seconds; an early heartbeat and the later frames of a split heartbeat carry no measurement) - the real use of the CPU, not the load average. Present together with memory_use_pct or not at all"
+        },
+        "memory_use_pct": {
+          "$ref": "#/$defs/load_pct",
+          "description": "the load measurement of the device, second figure (E-71.md): the RAM in use of the whole host in whole percent, 100 x (total - available) / total. Present together with cpu_use_pct or not at all"
+        },
         "cpu_load_pct": {
           "$ref": "#/$defs/count",
-          "description": "the host's 1-minute load average per core in whole percent (100 = every core busy), on the side of the admission's verdict: at most cpu_load_max_pct while the admission still finds an idle core for a session (a higher load is reported at the bound), at least one percent over it when it refuses a session for the CPU"
+          "description": "tolerated in a heartbeat only (E-71.md, the one remaining old form of roll-out step 1): the load average per core a runner before ADR-819 still sends. The hub accepts it so that such a device stays connected and drops it - it is not stored, not served and not read, so no API answer carries it; it leaves this contract with step 2"
         },
         "cpu_load_max_pct": {
           "$ref": "#/$defs/count",
-          "description": "the admission's bound for cpu_load_pct in whole percent: over it no VM is admitted, except a work VM waiting in its queue while no other start of that queue boots"
+          "description": "tolerated in a heartbeat only, as cpu_load_pct (E-71.md): the bound of the admission a runner before ADR-819 still sends; accepted and dropped by the hub"
         }
       },
       "required": [
@@ -879,22 +932,149 @@
         "vm_slots_free",
         "pool_ready"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "type": "object",
+          "description": "with a load measurement: both figures. Every counter of this object is named here again without a schema of its own (the properties above check the values), because a required property must be defined in the same schema object and an object with properties is closed",
+          "properties": {
+            "vm_memory_budget_mib": {},
+            "vm_memory_used_mib": {},
+            "vm_slots_total": {},
+            "vm_slots_free": {},
+            "pool_ready": {},
+            "cpus": {},
+            "memory_total_mib": {},
+            "disk_free_mib": {},
+            "vms_running": {},
+            "sessions_active": {},
+            "work_vms_running": {},
+            "sessions_per_vm": {},
+            "vms_max": {},
+            "macs_total": {},
+            "macs_free": {},
+            "macs_assigned": {},
+            "macs_erasing": {},
+            "memory_free_mib": {},
+            "memory_measured_free_mib": {},
+            "memory_promised_mib": {},
+            "memory_promise_max_mib": {},
+            "memory_queued_mib": {},
+            "vms_queued": {},
+            "cpu_use_pct": {},
+            "memory_use_pct": {},
+            "cpu_load_pct": {},
+            "cpu_load_max_pct": {}
+          },
+          "required": [
+            "cpu_use_pct",
+            "memory_use_pct"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "without a load measurement: neither figure (every other counter of this object is named here)",
+          "propertyNames": {
+            "enum": [
+              "vm_memory_budget_mib",
+              "vm_memory_used_mib",
+              "vm_slots_total",
+              "vm_slots_free",
+              "pool_ready",
+              "cpus",
+              "memory_total_mib",
+              "disk_free_mib",
+              "vms_running",
+              "sessions_active",
+              "work_vms_running",
+              "sessions_per_vm",
+              "vms_max",
+              "macs_total",
+              "macs_free",
+              "macs_assigned",
+              "macs_erasing",
+              "memory_free_mib",
+              "memory_measured_free_mib",
+              "memory_promised_mib",
+              "memory_promise_max_mib",
+              "memory_queued_mib",
+              "vms_queued",
+              "cpu_load_pct",
+              "cpu_load_max_pct"
+            ]
+          }
+        }
+      ]
+    },
+    "load_pct": {
+      "type": "integer",
+      "description": "a figure of a device's load in whole percent of the whole device, from 0 to 100 (E-71.md)",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "device_load": {
+      "description": "the load of a device in a device row of the API (E-71.md, ADR-819): null for a device that never reported a measurement, else its newest stored measurement - the score (the larger of the two figures, the one number the hub orders the devices by), the CPU use and the RAM use it was computed from (null only where the history row is not readable), the hub's time of the measurement and whether the hub counts it as fresh (measured at most 30 seconds ago; a device without a fresh score takes no new session)",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "score_pct": {
+              "$ref": "#/$defs/load_pct"
+            },
+            "cpu_pct": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/load_pct"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "memory_pct": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/load_pct"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "measured_at": {
+              "$ref": "#/$defs/time"
+            },
+            "fresh": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "score_pct",
+            "cpu_pct",
+            "memory_pct",
+            "measured_at",
+            "fresh"
+          ],
+          "additionalProperties": false
+        }
+      ]
     },
     "capacity_reasons": {
       "type": "array",
-      "description": "what makes a device's capacity low, in this order (contracts/changes/CAPACITY-STATE.md): cpu - the CPU load is over the bound; memory - less than 10 % of the RAM above the reserve is really free; promised - the RAM is free, but the promise to the VMs leaves less than 10 %; queued - the VMs waiting in the device's queue leave less than 10 % once they have their RAM (alone when the RAM itself is free and promisable); slots - a runner that reports no free memory has less than 10 % of its VM slots free. Empty while nothing is short.",
+      "description": "what makes a device's capacity low, in this order (contracts/changes/CAPACITY-STATE.md; the reason cpu ended with E-71.md): memory - less than 10 % of the RAM above the reserve is really free; promised - the RAM is free, but the promise to the VMs leaves less than 10 %; queued - the VMs waiting in the device's queue leave less than 10 % once they have their RAM (alone when the RAM itself is free and promisable); slots - a runner that reports no free memory has less than 10 % of its VM slots free. Empty while nothing is short. The warning shows room, not load, and orders nothing.",
       "items": {
         "type": "string",
         "enum": [
-          "cpu",
           "memory",
           "promised",
           "queued",
           "slots"
         ]
       },
-      "maxItems": 5
+      "maxItems": 4
     },
     "empty": {
       "type": "object",
@@ -1001,9 +1181,11 @@
                 "not_requested",
                 "orchestrator",
                 "device_short",
-                "exists"
+                "exists",
+                "bot_in_use",
+                "record_outdated"
               ],
-              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2), or why POST /v1/tasks creates no hosted orchestrator (`not_private`: outside the user's private organization; `exists`: the user has one already, exactly one per user, ADR-763); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the built-in profile `orchestrator` comes only with the creation of a hosted orchestrator, so no task gets it by a change and a task with it never changes it (ADR-320 section 3); unavailable with `device_short`: the registration of an operation while its task moves to a device with room (ADR-631 section 3 step 1), retried after Retry-After"
+              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2), or why POST /v1/tasks creates no hosted orchestrator (`not_private`: outside the user's private organization; `exists`: the user has one already, exactly one per user, ADR-763), or why POST /v1/tasks/{task}/prompts with running_only stores nothing (`not_running`: the task has no main session, its main session is stopping, stopped or failed, or the task is closed; a Telegram text never starts or reopens one, ADR-706); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the built-in profile `orchestrator` comes only with the creation of a hosted orchestrator, so no task gets it by a change and a task with it never changes it (ADR-320 section 3); unavailable with `device_short`: the registration of an operation while its task moves to a device with room (ADR-631 section 3 step 1), retried after Retry-After; id_conflict with `bot_in_use`: the Telegram bot of a telegram_bot record is claimed by another user (a bot whose token that user's serving device confirmed, ADR-706); version_conflict with `record_outdated`: a device's report (of any state) names another telegram_bot record or another version of it than the stored one (`expected` the stored version; PUT /v1/device/telegram/{owner}, ADR-706)"
             }
           },
           "additionalProperties": false
@@ -1224,6 +1406,7 @@
             "whiteboard.edit",
             "whiteboard.delete",
             "settings.workgroup",
+            "settings.skills",
             "rules.org",
             "rules.workgroup",
             "support.info",
@@ -3584,13 +3767,14 @@
     },
     "context_fallback_reason": {
       "type": "string",
-      "description": "why a session continued with a new conversation instead of restoring its checkpoint (ADR-072 section 7)",
+      "description": "why a session continued with a new conversation instead of restoring its checkpoint (ADR-072 section 7; model_family_changed: the checkpoint's session was served across provider families, ADR-791)",
       "enum": [
         "context_missing",
         "context_invalid",
         "context_unavailable",
         "version_incompatible",
-        "restore_failed"
+        "restore_failed",
+        "model_family_changed"
       ]
     },
     "context_reason": {
@@ -3602,6 +3786,7 @@
         "context_unavailable",
         "version_incompatible",
         "restore_failed",
+        "model_family_changed",
         "workspace_partial",
         "workspace_omitted",
         "golden_switch"
@@ -3780,6 +3965,7 @@
         "placement_full",
         "placement_offline",
         "keys_pending",
+        "load_unknown",
         "recovering"
       ],
       "description": "reasons of a waiting (scheduling) task beyond the session failure reasons (03-api.md section 4.6.2, ADR-075 section 7; enums/task-states.json)"
@@ -4484,6 +4670,23 @@
       ],
       "additionalProperties": false
     },
+    "skill_error": {
+      "type": "string",
+      "description": "why a session's organization skill set could not be used (ADR-433 section 5)",
+      "enum": [
+        "settings_unreadable",
+        "github_not_connected",
+        "source_unreachable",
+        "source_not_found",
+        "tree_truncated",
+        "manifest_invalid",
+        "path_invalid",
+        "symlink",
+        "skill_invalid",
+        "size_exceeded",
+        "guest_outdated"
+      ]
+    },
     "ci_cancel_reason": {
       "type": "string",
       "enum": [
@@ -4750,7 +4953,7 @@
     },
     "child_prompt": {
       "type": "object",
-      "description": "an instruction of a child whose parent runs on another device, listed to the child's device until it answers its acceptance (ADR-631 section 7): operation_id - the parent's subagent.request (the first instruction, handed over with the start) or subagent.instruct; params_event_id - its operation.params event, sealed by the parent's device, which the child's device reads from its inbox; triggered_by - the acting user of the operation, whom the child's sender line names (null: the task owner). The hub lists it only after it checked that the parent's current device wrote it and that the session is the writer's child",
+      "description": "an instruction of a child whose parent runs on another device, listed to the child's device while that device has neither accepted nor refused it (the first answer of step accepted or refused ends it) and its operation is accepted or executing (ADR-631 section 7): operation_id - the parent's subagent.request (the first instruction, handed over with the start) or subagent.instruct; params_event_id - its operation.params event, sealed by the parent's device, which the child's device reads from its inbox; triggered_by - the acting user of the operation, whom the child's sender line names (null: the task owner). The hub lists it only after it checked that the parent's current device wrote it and that the session is the writer's child",
       "properties": {
         "operation_id": {
           "$ref": "#/$defs/uuid"

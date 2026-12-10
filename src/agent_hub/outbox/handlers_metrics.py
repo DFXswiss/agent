@@ -12,7 +12,9 @@ whole item).
 A sample whose key (`entity_kind`, `entity_id`, `ts`) is already stored is ignored (the same sample reported twice).
 The optional `cpus` of a VM or work VM sample (the configured vCPUs) is stored with it for the platform overview
 (`agent_hub.platform.fleet`), and so is the optional memory inside the VM with its light (`MEMORY_COLUMNS`,
-08-monitoring.md section 1.1).
+08-monitoring.md section 1.1). The CPU health of a VM or work VM (CPU-HEALTH) is stored as it came; a sample of an
+older runner has none (NULL). Every float bound for a `real` column is rounded to 6 decimals first
+(`bodies.REAL_SAMPLE_FIELDS`), so a forged tiny value is stored as 0.0.
 Rollups and pruning belong to the monitoring area (HUB-16).
 
 The VM start queue of a device sample (`vm_queue`, VM-QUEUE) is not a series: the hub keeps the newest one per device
@@ -43,7 +45,14 @@ COLUMNS = (
     "free_mem_bytes",
     "cpus",
     *MEMORY_COLUMNS,
+    "cpu_busy_ratio",
+    "cpu_job_busy_ratio",
+    "cpu_psi_some_avg10",
+    "cpu_psi_some_total_usec",
+    "load1",
+    "cpu_probe",
 )
+
 INSERT = (
     f"INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, {', '.join(COLUMNS)})"
     f" VALUES ({', '.join(['%s'] * (5 + len(COLUMNS)))}) ON CONFLICT DO NOTHING"

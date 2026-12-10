@@ -1,0 +1,9 @@
+{
+  "telegram": {
+    "bot_id": 123456789,
+    "state": "ok",
+    "state_at": "2026-12-07T10:10:00.000Z",
+    "refused": -1,
+    "blocked": 0
+  }
+}

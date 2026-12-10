@@ -161,6 +161,7 @@ def start(connection: Connection, task: TaskRow, attempt: Attempt, effects: Effe
             (created + timedelta(seconds=settings.refusal_hold_seconds()), session_id),
         )
     if attempt.failover[0] is not None:
+        # `failover_of` carries the cut of ADR-631 along (`derive.failover_cut_sql` reads it from the session it names)
         connection.execute(
             "UPDATE hub.session SET failover_of = %s, restore_object = %s WHERE id = %s",
             (*attempt.failover, session_id),

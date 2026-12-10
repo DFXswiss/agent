@@ -32,7 +32,7 @@ deploy move to the central executor of ADR-538 in task 01a2518c-af98-7b51-808d-c
 ### 2. The token as a platform credential
 - A new credential kind `cloudflare_pages`, one record per user (primary), sealed under the user's `CK`; the hub never
   sees its content (hub migration `0090_cloudflare_pages_credential`: the change notices learn the kind; a `CK`
-  rotation carries up to eight records now). Body (`contracts/credentials/cloudflare_pages.json`): `api_token`
+  rotation carries up to eight records then, nine since ADR-706 adds the kind `telegram_bot`). Body (`contracts/credentials/cloudflare_pages.json`): `api_token`
   (printable ASCII), `account_id` (32 hex digits), `projects` (1–50 Pages project names, each once) and the release
   `use {wgs}`.
 - Agent tool: `agent-platform credentials set-cloudflare-pages --account <id> [--project <name>]... [--release <wg>]...`

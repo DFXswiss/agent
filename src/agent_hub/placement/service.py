@@ -1,14 +1,20 @@
 """Choosing device and VM (03-api.md sections 4.5, 4.6; ADR-075 section 6).
 
 - `check(connection, wg, device, vm)`: a chosen device must be a candidate of the workgroup (assigned to it directly or
-  through the organization, an active member of the org, `device.state = active`): else `403 placement_forbidden`;
-  nobody chooses a device that is not assigned to the workgroup. A device a platform operator closed for new sessions
+  through the organization, an active member of the org, `device.state = active`, named in no central certificate):
+  else `403 placement_forbidden`; nobody chooses a device that is not assigned to the workgroup. A device a central
+  certificate names (`hub.central_certificate`, any row; rule E-62, ADR-538 section 1) is no candidate, as for the
+  scheduler (`agent_hub.scheduler.load`): a central executor runs no session VM, so a new choice of it is refused and
+  a stored default naming it is ignored. A device a platform operator closed for new sessions
   (`device.placement_paused_at`, ADR-075 addendum 11) cannot be chosen anew: `409 placement_invalid` with the
   pointer of `device_id`. A chosen VM must be a live VM (`hub.vm`, state not `deleted`) of that workgroup on that
   device: else `409 placement_invalid` with the pointer of `vm_id`. A choice stored before the device was closed stays
   (the default and the task's choice): the scheduler counts the closed device as offline, so the task waits as for a
   chosen device that is offline (`placement_offline`). The `PUT` of the workgroup default may send its stored device
-  again (the web dialog and the CLI do so when only `vm_per_task` changes); the `PUT` of a task's choice may not.
+  again (the web dialog and the CLI do so when only `vm_per_task` changes), and so may `POST /v1/tasks` as its
+  `placement` (picked again in the web composer, or sent by another client such as the agent tool; the composer's
+  untouched preselection sends none and the default applies): the task is created and waits `placement_offline`.
+  The `PUT` of a task's choice may not.
 - `effective_default(connection, wg)`: the workgroup default while it still holds - a default whose device is no
   longer a candidate is ignored (None, automatic), one whose VM is gone counts as the device alone. This rule is the
   hub's alone (KONZEPT E-58): `view` serves it as `effective_placement` with `default_stale` (the stored default no
@@ -50,7 +56,8 @@ def is_candidate(connection: Connection, wg_id: UUID | str, device_id: UUID | st
         "SELECT 1 FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
-        " WHERE a.wg_id = %s AND a.device_id = %s AND a.unassigned_seq IS NULL",
+        " WHERE a.wg_id = %s AND a.device_id = %s AND a.unassigned_seq IS NULL"
+        " AND NOT EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = a.device_id)",
         (wg_id, device_id),
     ).fetchone()
     return row is not None
@@ -112,7 +119,9 @@ def for_new_task(connection: Connection, wg_id: UUID, requested: Requested) -> P
     if isinstance(requested, str):
         return None
     if requested is not None:
-        return check(connection, wg_id, requested[0], requested[1], "/placement")
+        stored = default(connection, wg_id)
+        kept = stored is not None and stored.device_id == str(requested[0])  # the stored default sent again
+        return check(connection, wg_id, requested[0], requested[1], "/placement", kept=kept)
     return effective_default(connection, wg_id)
 
 

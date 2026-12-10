@@ -59,7 +59,7 @@ function Waiting({ since }: { readonly since: number | null }) {
 function Older({ engine }: { readonly engine: Community }) {
   const { t, error } = useI18n();
   const [busy, setBusy] = useState(false);
-  // the failure text, empty while there is none (kept as text: no branch in the markup, ADR-069 web coverage)
+  // the failure text, empty while there is none
   const [failure, setFailure] = useState('');
   const load = async () => {
     setBusy(true);
@@ -159,7 +159,7 @@ export function CommunityScreen() {
     const org = app.landingOrg();
     if (org !== null) app.activate(org);
   }, [app, engine, unlocked]);
-  if (!unlocked) return <Navigate to={loginTarget(location.pathname, location.search)} replace />;
+  if (!unlocked) return <Navigate to={loginTarget(location.pathname, location.search, location.hash)} replace />;
   return (
     <main
       className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4"

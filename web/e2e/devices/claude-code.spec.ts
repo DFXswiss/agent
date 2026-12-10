@@ -7,7 +7,7 @@
 //   layout, touch-target or accessibility problem on the desktop and both phones, no runtime <style> (CSP fixture).
 // - Use: Enter sends a signed prompt (it appears in the protocol and the chat), Shift+Enter starts a line, Esc
 //   interrupts the turn (`interrupt` control); a failed send and being offline are lines above the input (the browser
-//   half of the merged coverage, decision WEB-03 section 18c).
+//   half of the merged line coverage, decision WEB-03 section 18).
 // - Queue: a prompt sent while the session works is Claude Code's queued message above the input; a click on its text
 //   reaches the prompt bar drawn over the touch target of "Withdraw" below it, never the button.
 import type { Page } from '@playwright/test';

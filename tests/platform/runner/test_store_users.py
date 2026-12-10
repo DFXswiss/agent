@@ -125,6 +125,22 @@ def test_the_daemon_restarts_and_starts_its_cluster_only_alone(tmp_path: Path) -
     assert "waited again" not in events
 
 
+def test_an_owner_without_a_waiting_callback_waits_for_the_user_as_well(tmp_path: Path) -> None:
+    pg_dir = tmp_path / "pg"
+    alone = threading.Event()
+
+    def daemon() -> None:
+        with store_owner(pg_dir):
+            alone.set()
+
+    with store_user(pg_dir):
+        thread = threading.Thread(target=daemon)
+        thread.start()
+        assert not alone.wait(0.2)  # the command still uses the cluster
+    assert alone.wait(5)
+    thread.join(5)
+
+
 def test_an_unusable_lock_is_store_unavailable(tmp_path: Path) -> None:
     (tmp_path / "store.lock").symlink_to(tmp_path / "elsewhere")
     with pytest.raises(RunnerError) as caught, store_user(tmp_path / "pg"):

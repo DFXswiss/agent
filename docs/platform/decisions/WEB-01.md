@@ -15,9 +15,10 @@ merged coverage gate (06-web.md §2.1–§2.5, §10.1–§10.4, §13; 07-testing
    typescript-eslint recommended with unused names only behind `_`; `--max-warnings 0`. Added: React hooks rules for
    `src/` and `tests/`, a rule against `import.meta.env.MODE` and a rule keeping `src/core` free of React and `ui/`.
 4. **Coverage.** `npm run test:coverage` collects with `@vitest/coverage-v8` through the `vitest-monocart-coverage`
-   provider: Vitest's own thresholds enforce 100 % (lines, branches, functions, statements) for `src/core/**` alone,
-   and the raw V8 data of all of `src/` is kept. `npm run test:e2e` (Playwright) adds browser V8 data; its global
-   teardown merges both with monocart and fails below 100 % lines or branches, and also when a file of `src/` has no
+   provider: Vitest's own thresholds enforce 100 % (lines, branches, functions, statements) for `src/core/**` and,
+   since #789, for `src/ui/**` with unit tests alone, and the raw V8 data of all of `src/` is kept. `npm run test:e2e` (Playwright) adds browser V8 data; its global
+   teardown merges both with monocart and fails below 100 % lines or branches (the branches of `src/ui/**` from
+   Vitest alone, decision WEB-03 18d), and also when a file of `src/` has no
    coverage data at all. Order of the gate: `test:coverage` before `test:e2e` (Makefile, workflow).
 5. **Coverage data location:** `web/node_modules/.coverage/` instead of `web/coverage/`. The raw V8 files hold
    absolute paths; the repository hygiene scan (`tests/platform/test_hygiene.py`, owned by FND-00) skips

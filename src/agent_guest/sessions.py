@@ -13,6 +13,8 @@
 * no login of Claude Code's own: every create, resume and restore removes ``home/.claude/.credentials.json``
   (``forget_logins``, HOT-26) - the model access is the gateway's (``ANTHROPIC_AUTH_TOKEN`` = session token), and an
   old login file kept in a resumed or restored sandbox would win over it ("OAuth access token has expired")
+* the organization's skills of ``harness.skills`` at ``home/.claude/skills``, root-owned and read-only, replacing any
+  earlier set at every create, resume and restore (``skills.py``, ADR-433)
 * the harness file ``/run/agent-guest/harness/<id>.md`` (``harness.py``; the name of the start's ``profile`` decides
   about its block ``## Process analysis``, ADR-097)
 * journal ``session.state sandbox_ready`` with ``harness_version``
@@ -50,7 +52,8 @@ SIGKILL: ``TimeoutStopSec=10s``), close the tmux session, ``stopping`` then ``st
 file of an ended session are removed by the cleanup job (``cleanup``, every minute, ADR-539) once the host holds its
 final state (an export after its end, ``saved``; a subagent at once, it has none): ``SAVED_GRACE_SECONDS`` (1 h) after
 that, under disk pressure (``DISK_PRESSURE_FREE_FRACTION``) already ``PRESSURE_SETTLE_SECONDS`` after it, oldest
-first; ``RETENTION_SECONDS`` (7 days) after its end in any case. ``stop(..., final=
+first; ``RETENTION_SECONDS`` (7 days) after its end in any case. ``purge`` (control action ``purge``, ADR-776)
+removes the same at once when the runner wipes the session's closed task. ``stop(..., final=
 "suspended")`` is the building block of GST-06's suspend; the session keeps its state (``idle``) until the stop ended,
 so the suspend is recorded in the session's root-only meta file (``"suspending": true``) until then, and a restarted
 control process finishes it as ``suspended`` (``reattach``; KOR-09, AUD-02 NA-03).
@@ -76,7 +79,12 @@ when a conversation starts fresh. The meta file therefore records the fact lines
 ``harness.fact_lines``) and a pending notice (``notice {sentences, facts}``), see ``notice_keys``: a fresh start
 knows the current facts; a restore (or a resume into a new sandbox) knows nothing certain - its notice carries the
 runner's ``restore.note`` (or ``CONTINUED_SENTENCE``) and every current fact line; a resume of this sandbox's own
-conversation keeps what it knows and gets ``RESUMED_SENTENCE`` with the changed lines only when a fact changed.
+conversation keeps what it knows and gets ``RESUMED_SENTENCE`` with the changed lines only when a fact changed. The
+organization's skills (ADR-433 section 4) are told the same way: the meta file keeps the digest of the skills block
+the conversation knows (``skills``), and a start whose block differs puts it into the notice (``notice.skills``).
+Claude Code adds at most 10 000 characters of a hook's context to the conversation, so the notice only announces the
+block and ``take_notice`` hands it over in pieces on the following decorated answers (``skills_parts``, cleared by
+every new start); the block becomes known with its last piece.
 ``take_notice`` (api.sock op ``session.notice``, ``hook_addons/notice.py``) hands the notice out once - the first
 decorated hook answer after the start - and records its facts as known; the meta file is root-only and replaced
 atomically, so a restart of the control process neither loses nor repeats it. Repeating the request of an
@@ -124,7 +132,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
-from agent_guest import contexts, harness, profiles, registry, tmux, toolsready
+from agent_guest import contexts, fscrypt, harness, journalseal, profiles, registry, skills, tmux, toolsready
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.driver import AgentDriver, ClaudeCodeDriver, DriverError, Launch
@@ -158,6 +166,8 @@ TMUX_CHECK_SECONDS = 2.0
 STOP_TIMEOUT = "10s"
 SANDBOX_EXIT = 126
 BASE_MODE = 0o711
+DEFERRED_FILE = ".deferred-prompt"
+"""The deferred initial prompt in the root-owned session directory (`_deferred_file`, encrypted with the folder)."""
 SECRET_ENV = frozenset({"PLATFORM_SESSION_TOKEN", "ANTHROPIC_AUTH_TOKEN"})
 TOKEN_BYTES = 32
 # States in which the unit may run (the watcher owns the end); suspended/stopped/failed sessions have no unit.
@@ -438,6 +448,10 @@ class SessionManager:
     tmux_check: float = TMUX_CHECK_SECONDS
     disk: Callable[[str], tuple[int, int]] = field(default=disk_space)
     """Free and total bytes of the file system holding a path (``disk_space``; tests replace it)."""
+    encrypted: Callable[[str], bool] = field(default=fscrypt.encrypted)
+    """Whether a session directory has an fscrypt policy (``fscrypt.encrypted``; tests replace it)."""
+    sealer: journalseal.Sealer = field(init=False)
+    """The sessions' journal keys (``journalseal``, ADR-776 section 4), installed on the journal by ``install``."""
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False)
     _saved: dict[str, float] = field(default_factory=dict, init=False)
     """When the host got the final state of an ended session (``saved``), also when the meta file could not take it."""
@@ -454,6 +468,9 @@ class SessionManager:
     _running: dict[str, _Running] = field(default_factory=dict, init=False)
     _stopping: set[str] = field(default_factory=set, init=False)
     _deferred: dict[str, tuple[str, str]] = field(default_factory=dict, init=False)
+
+    def __post_init__(self) -> None:
+        self.sealer = journalseal.Sealer(self.paths.session_dir, self.encrypted, marks=self.paths.meta_dir)
 
     # -- creation ---------------------------------------------------------------------------------------------
 
@@ -511,6 +528,10 @@ class SessionManager:
             raise SessionError("request_invalid")
         if any("\x00" in text or not _encodable(text) for text in texts):
             raise SessionError("request_invalid")
+        try:
+            skills.check(data["harness"].get("skills"))
+        except ValueError:
+            raise SessionError("request_invalid") from None
 
     def _facts(self, data: Mapping[str, Any], restarted: bool) -> harness.SessionFacts:
         limits, profile = data["limits"], data.get("profile")
@@ -542,6 +563,7 @@ class SessionManager:
             self._facts(data, restarted),
             data["harness"]["context_markdown"],
             data["harness"].get("personal_rules"),
+            skills.texts(skills.check(data["harness"].get("skills"))),
         )
         model, prompt = data["model"], data.get("initial_prompt")
         start = _Start(
@@ -591,8 +613,9 @@ class SessionManager:
             os.makedirs(self.paths.sessions_root, mode=0o755, exist_ok=True)
             # The base stays root's (0711): a session cannot replace work/ or home/ by links that root code follows.
             os.mkdir(base, BASE_MODE)
-            undo.append(lambda: shutil.rmtree(base, ignore_errors=True))
+            undo.append(partial(self._drop_folder, session_id, base))
             os.chmod(base, BASE_MODE)
+            folder_key = self._encrypt(session_id, base, data)
             for sub in ("work", "home", "home/.claude"):
                 os.mkdir(f"{base}/{sub}", 0o700)
             seeded = f"{base}/home/.claude/.claude.json"
@@ -603,6 +626,7 @@ class SessionManager:
             if staged is not None:
                 contexts.restore(staged, base, lambda parent, name: self.system.chown(name, uid, dir_fd=parent))
             forget_logins(base)
+            skills.install(base, data["harness"].get("skills"), lambda path: self.system.chown(path, uid))
             harness.write(self.paths.harness_file(session_id), text)
             undo.append(lambda: Path(self.paths.harness_file(session_id)).unlink(missing_ok=True))
             keys = notice_keys(
@@ -610,9 +634,11 @@ class SessionManager:
                 self._fact_lines(data),
                 start="fresh" if resume is None else "replaced",
                 sentence=_note(data),
+                skills_text=skills.block(skills.check(data["harness"].get("skills"))),
             )
             meta = {
                 "request_sha256": digest,
+                **({} if folder_key is None else {"folder_key": folder_key}),
                 "identity": _identity(data),
                 "access": data["model"]["access"],
                 "profile": data.get("profile"),
@@ -681,6 +707,13 @@ class SessionManager:
         restarted: bool,
         staged: contexts.Staged | None,
     ) -> None:
+        folder_key = self._unlock(data) or self._meta(existing.id).get("folder_key")
+        if data.get("fs_key") is not None:
+            try:
+                # the journal key again (its file opens again with the folder key; a lost one is written anew)
+                self.sealer.put(existing.id, fscrypt.decode_key(data["fs_key"]))
+            except OSError:
+                raise SessionError("sandbox_failed") from None
         resume = data.get("resume_claude_session_id") or existing.claude_session_id
         if staged is not None:
             resume = data["restore"]["claude_session_id"]
@@ -695,7 +728,13 @@ class SessionManager:
         else:
             # this sandbox's own conversation; a start lost with a restart of the control process adds no sentence
             start_kind, sentence = "kept", RESUMED_SENTENCE if existing.state == "suspended" else None
-        keys = notice_keys(self._meta(existing.id), self._fact_lines(data), start=start_kind, sentence=sentence)
+        keys = notice_keys(
+            self._meta(existing.id),
+            self._fact_lines(data),
+            start=start_kind,
+            sentence=sentence,
+            skills_text=skills.block(skills.check(data["harness"].get("skills"))),
+        )
         try:
             base = self.paths.session_dir(existing.id)
             if staged is not None:
@@ -703,9 +742,11 @@ class SessionManager:
                     staged, base, lambda parent, name: self.system.chown(name, existing.uid, dir_fd=parent)
                 )
             forget_logins(base)
+            skills.install(base, data["harness"].get("skills"), lambda path: self.system.chown(path, existing.uid))
             harness.write(self.paths.harness_file(existing.id), text)
             meta = {
                 "request_sha256": digest,
+                **({} if folder_key is None else {"folder_key": folder_key}),
                 "identity": _identity(data),
                 "access": data["model"]["access"],
                 "profile": data.get("profile"),
@@ -934,18 +975,49 @@ class SessionManager:
             return self._deferred.pop(session_id, None)
 
     def take_notice(self, session_id: str) -> str | None:
-        """The pending session notice (see the module docstring), handed out once; its facts become known."""
+        """The pending session notice (see the module docstring), handed out once; its facts become known. A changed
+        skills block follows in pieces, one per later call (``skills_parts``, ``harness.skills_part``); it becomes
+        known with its last piece."""
         with self._lock:
             meta = self._meta(session_id)
             pending = meta.get("notice")
             if not isinstance(pending, dict):
-                return None
+                return self._next_skills_part(session_id, meta)
             current = _lines(pending.get("facts")) or []
-            text = harness.notice(_lines(pending.get("sentences")) or [], current, _lines(meta.get("facts")))
+            told = pending.get("skills")
+            told = told if isinstance(told, str) else None
+            text = harness.notice(_lines(pending.get("sentences")) or [], current, _lines(meta.get("facts")), told)
             del meta["notice"]
             meta["facts"] = current
+            if told is not None:
+                meta.pop("skills_parts", None)
+                parts = harness.skills_parts(told) if told else []
+                if parts:
+                    meta["skills_parts"] = {"parts": parts, "total": len(parts), "digest": _digest(told)}
+                else:
+                    meta["skills"] = _digest(told)
             self._write_meta(session_id, meta)
             return text
+
+    def _next_skills_part(self, session_id: str, meta: dict[str, Any]) -> str | None:
+        """The next piece of a skills block being handed over (``take_notice``); None when there is none."""
+        queue = meta.get("skills_parts")
+        parts = _lines(queue.get("parts")) if isinstance(queue, dict) else None
+        total, digest = (queue.get("total"), queue.get("digest")) if isinstance(queue, dict) else (None, None)
+        if not parts or not isinstance(total, int) or not isinstance(digest, str):
+            if queue is not None:
+                del meta["skills_parts"]
+                self._write_meta(session_id, meta)
+            return None
+        part = parts.pop(0)
+        text = harness.skills_part(part, total - len(parts), total)
+        if parts:
+            meta["skills_parts"] = {"parts": parts, "total": total, "digest": digest}
+        else:
+            del meta["skills_parts"]
+            meta["skills"] = digest
+        self._write_meta(session_id, meta)
+        return text
 
     # -- end of the agent ---------------------------------------------------------------------------------
 
@@ -1160,12 +1232,12 @@ class SessionManager:
             sys.stderr.write("agent-guest-control: run of a session not recorded\n")
 
     def _deferred_file(self, session_id: str) -> str:
-        return f"{self.paths.meta_dir}/{session_id}.prompt"
+        return f"{self.paths.session_dir(session_id)}/{DEFERRED_FILE}"
 
     def _deferred_file_write(self, session_id: str, prompt: tuple[str, str]) -> None:
-        """The deferred initial prompt until it is handed out (root 0600 in the root-only meta directory; the VM
-        holds the plaintext of its workgroup anyway, 00-overview.md section 3 B4)."""
-        descriptor, temporary = tempfile.mkstemp(dir=self.paths.meta_dir, prefix=".prompt-")
+        """The deferred initial prompt until it is handed out (root 0600 in the root-owned session directory, which the
+        session's user cannot list: encrypted with the session's folder, ADR-776 section 4)."""
+        descriptor, temporary = tempfile.mkstemp(dir=self.paths.session_dir(session_id), prefix=".prompt-")
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             json.dump({"prompt_id": prompt[0], "text": prompt[1]}, handle, ensure_ascii=False)
         os.replace(temporary, self._deferred_file(session_id))
@@ -1334,10 +1406,60 @@ class SessionManager:
                 self._write_meta(session_id, {**meta, "stopped_at": now})
             return meta, now
 
+    def purge(self, session_id: str, task_id: str | None = None) -> str | None:
+        """Remove what is left of the ended session at once (ADR-776: the runner wipes its closed task), whether or not
+        the host holds its final state - the host closed the task and keeps what it holds: its directories, harness,
+        meta and deferred files and user (``_remove``), then its rows in the journal database (``journal``,
+        ``pending``, ``prompt_registry``, ``ping``, ``session``) with its journal mark (``journalseal.Sealer.unmark``)
+        and the draft pull-request state of its task (``guest_meta`` ``draft_pr:<task>``: ``task_id``, else the task of
+        its meta file). ``StateError state_conflict`` for a session that has not ended, ``not_found`` for an unknown one
+        (also once purged). None when everything went, else why the runner must ask again: ``journal_unacked`` while
+        the runner has not acknowledged a journal record of the session (nothing is removed: the records still have to
+        reach the host), ``user_left`` when its user could not be removed, ``key_left`` while the kernel keeps the
+        folder key of its directory or staging (ADR-776 section 4: files still in use). A context staged for the session
+        (``contexts.stage``, outside its directory) goes in the unknown and the purged case: the runner counts
+        ``not_found`` as purged. The journal's freed pages are zeroed (``secure_delete``) and its WAL is emptied after
+        the deletion (``Journal.truncate``), so nothing of the session is left in the database files."""
+        session = self.context.state.session(session_id)
+        if session is None:
+            if not self._discard_staged(session_id):
+                return "key_left"
+            raise StateError("not_found")
+        if session.state not in FINAL_STATES:
+            raise StateError("state_conflict")
+        journal = self.context.journal
+        with journal.transaction() as db:
+            unacked = db.execute(
+                "SELECT 1 FROM journal WHERE session_id = ? AND acked_at IS NULL LIMIT 1", (session_id,)
+            ).fetchone()
+        if unacked is not None:
+            return "journal_unacked"
+        task_id = task_id or self.task_id(session_id)  # before `_remove` takes the meta file
+        if not self._lock_folder(session_id):
+            return "key_left"
+        if not self._remove(session):
+            return "user_left"
+        with journal.transaction() as db:
+            for table in ("journal", "pending", "prompt_registry", "ping"):
+                db.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
+            if task_id is not None:
+                db.execute("DELETE FROM guest_meta WHERE key = ?", (f"draft_pr:{task_id}",))
+            self.context.state.forget_session(session_id, db)
+        self.sealer.unmark(session_id)  # its rows are gone: nothing of it is written any more
+        journal.truncate()
+        return None if self._discard_staged(session_id) else "key_left"
+
+    def _discard_staged(self, session_id: str) -> bool:
+        """Remove the context staged for ``session_id`` (also an unreadable one; the ID is a checked UUID) with its
+        folder key (``contexts.drop_session``); False when the kernel kept the key."""
+        return contexts.drop_session(self.paths.sessions_root, session_id)
+
     def _remove(self, session: Session) -> bool:
         """Remove what is left of the ended ``session``; False when its user could not be removed (retried by the next
         run; the metadata file keeps the end time)."""
         # Ended sessions never change again (a new request for them is state_conflict): no lock needed.
+        if not self._lock_folder(session.id):
+            return False
         shutil.rmtree(self.paths.session_dir(session.id), ignore_errors=True)
         Path(self.paths.harness_file(session.id)).unlink(missing_ok=True)
         name = unit.user_name(session.id)
@@ -1350,6 +1472,57 @@ class SessionManager:
             self._saved.pop(session.id, None)
             self._stopped.pop(session.id, None)
         return True
+
+    def _drop_folder(self, session_id: str, base: str) -> None:
+        """The undo of a new session's folder: the folder with its folder key, and the journal key it held."""
+        fscrypt.drop(self.paths.sessions_root, base)
+        self.sealer.forget(session_id)
+
+    def _encrypt(self, session_id: str, base: str, data: Mapping[str, Any]) -> str | None:
+        """Encrypt the new, empty session directory with the folder key of the request (`fs_key`, ADR-776 section 4):
+        the key into the file system's keyring, the policy on the directory, then the session's journal key into it
+        (`journalseal`: its records are sealed from now on); the key's identifier (hex), None without a key. A refusal
+        of the kernel is `sandbox_failed` (the session's files are never written unencrypted when the runner sent a
+        key); a journal key that cannot be written is an `OSError` (the caller's undo removes the directory)."""
+        text = data.get("fs_key")
+        if text is None:
+            return None
+        identifier = None
+        try:
+            key = fscrypt.decode_key(text)
+            identifier = fscrypt.add_key(self.paths.sessions_root, key)
+            fscrypt.set_policy(base, identifier)
+        except (ValueError, fscrypt.FscryptError):
+            if identifier is not None:  # the base has no policy yet: its undo cannot find the key
+                with contextlib.suppress(fscrypt.FscryptError):
+                    fscrypt.remove_key(self.paths.sessions_root, identifier)
+            raise SessionError("sandbox_failed") from None
+        self.sealer.put(session_id, key)
+        return identifier.hex()
+
+    def _unlock(self, data: Mapping[str, Any]) -> str | None:
+        """The folder key of a resume into the file system's keyring again (a restart of the VM emptied it; the same key
+        has the same identifier, and a key that is there already stays); its identifier (hex), None without a key."""
+        text = data.get("fs_key")
+        if text is None:
+            return None
+        try:
+            return fscrypt.add_key(self.paths.sessions_root, fscrypt.decode_key(text)).hex()
+        except (ValueError, fscrypt.FscryptError):
+            raise SessionError("sandbox_failed") from None
+
+    def _lock_folder(self, session_id: str) -> bool:
+        """Remove the folder key of the session from the file system's keyring (its plaintext leaves the caches); True
+        when it is gone or the session has none, False when the kernel refused or removed it only in part (files still
+        in use: the next run asks again)."""
+        self.sealer.forget(session_id)  # its journal key goes with the folder key (the file is unreadable after)
+        found = self._meta(session_id).get("folder_key")
+        if not isinstance(found, str):
+            return True
+        try:
+            return fscrypt.remove_key(self.paths.sessions_root, bytes.fromhex(found))
+        except (ValueError, fscrypt.FscryptError):
+            return False
 
     def cleanup_loop(self, interval: float = CLEANUP_INTERVAL_SECONDS) -> None:
         while not self._closed.wait(interval):
@@ -1445,27 +1618,47 @@ def _note(data: Mapping[str, Any]) -> str:
     return note if isinstance(note, str) else CONTINUED_SENTENCE
 
 
-def notice_keys(previous: Mapping[str, Any], current: list[str], *, start: str, sentence: str | None) -> dict[str, Any]:
-    """The ``facts`` and ``notice`` keys of a session's new meta file (see the module docstring).
+def notice_keys(
+    previous: Mapping[str, Any], current: list[str], *, start: str, sentence: str | None, skills_text: str = ""
+) -> dict[str, Any]:
+    """The ``facts``, ``skills`` and ``notice`` keys of a session's new meta file (see the module docstring).
 
     ``start`` is ``fresh`` (no ``--resume``: the harness file reaches the model, which then knows ``current``),
     ``replaced`` (the conversation files came from elsewhere: what it knows is unknown, an earlier pending notice is
     void, ``sentence`` is always told) or ``kept`` (this sandbox's own conversation: the known facts and a pending
     notice of ``previous`` stay, ``sentence`` is told only when a fact line changed).
+
+    ``skills_text`` is the harness block of this start's skills (``skills.block``, ``""`` for none; ADR-433 section
+    4). ``skills`` records the digest of the block the conversation knows (null: unknown, as after a replace until
+    its notice was handed out, and while the pieces of a block are being handed over; a meta file without it is of a
+    conversation from before the skills: none); when this start's block differs, or the known one is unknown, the
+    notice carries it (``notice.skills``), so a resumed conversation never keeps skills that were changed or removed.
     """
+    digest = _digest(skills_text)
     if start == "fresh":
-        return {"facts": current}
+        return {"facts": current, "skills": digest}
     kept = start == "kept"
     known = _lines(previous.get("facts")) if kept else None
+    # a hand-over in progress (`skills_parts`) may have given the conversation part of another block: unknown
+    handing_over = isinstance(previous.get("skills_parts"), dict)
+    known_skills = previous.get("skills", _digest("")) if kept and not handing_over else None
     pending = previous.get("notice") if kept else None
     sentences = (_lines(pending.get("sentences")) if isinstance(pending, dict) else None) or []
     changed = known is None or any(line not in known for line in current)
-    if sentence is not None and sentence not in sentences and (not kept or changed):
+    skills_changed = known_skills != digest
+    if sentence is not None and sentence not in sentences and (not kept or changed or skills_changed):
         sentences.append(sentence)
     keys: dict[str, Any] = {} if known is None else {"facts": known}
-    if sentences or changed:
+    keys["skills"] = known_skills if isinstance(known_skills, str) else None
+    if sentences or changed or skills_changed:
         keys["notice"] = {"sentences": sentences, "facts": current}
+        if skills_changed:
+            keys["notice"]["skills"] = skills_text
     return keys
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _encodable(text: str) -> bool:
@@ -1537,8 +1730,10 @@ _manager_lock = threading.Lock()
 
 
 def install(context: ControlContext, created: SessionManager) -> SessionManager:
-    """Attach ``created`` to ``context`` (tests and ``manager``); it closes with the control process."""
+    """Attach ``created`` to ``context`` (tests and ``manager``); it closes with the control process. The journal's
+    keys of the sessions (``journalseal``) follow its session paths."""
     vars(context)[_MANAGER] = created
+    context.journal.sealer = created.sealer
     context.on_close(created.close)
     return created
 

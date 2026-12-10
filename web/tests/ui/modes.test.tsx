@@ -179,6 +179,8 @@ describe('the working modes of a task', () => {
         mode('test', { way: 'inherited', origin_task: ORIGIN, changed_at: '2026-11-26T11:00:00.000Z' }),
         mode('merge_lane', { way: 'sentence', chosen_by: STRANGER }),
         mode('gone', { way: 'inherited', origin_task: STRANGER }),
+        // an inherited mode whose origin task the hub no longer names
+        mode('lost', { way: 'inherited', origin_task: null }),
         mode('other', { way: 'tool' }),
       ],
       { writer: false, locale: 'de' },
@@ -190,6 +192,7 @@ describe('the working modes of a task', () => {
       ['Testmodus', 'Eingeschaltet von Ada – weitergegeben von Task #7'],
       ['Merge-Spur', 'Eingeschaltet von jemandem – aus der Anweisung'],
       ['gone', 'Eingeschaltet von Ada – weitergegeben von einer anderen Task'],
+      ['lost', 'Eingeschaltet von Ada – weitergegeben von einer anderen Task'],
       ['other', 'Eingeschaltet von Ada – mit dem Agentenwerkzeug'],
     ]);
     expect(screen.getByTestId('task.modes.notice')).toHaveTextContent(

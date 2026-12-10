@@ -265,6 +265,7 @@ READERS = {
 REVIEW = "EN:\nA review.\n\n<!-- A38-REVIEW:v1 -->\n```json\n{}\n```\n<!-- /A38-REVIEW:v1 -->\n"
 VARIANTS: list[tuple[str, dict[str, Any], frozenset[str]]] = [
     ("github.get_pull_request", {"brief": True}, app.BRIEF),
+    ("github.get_pull_request", {}, app.BRIEF),  # brief is the default
     ("github.get_pull_request", {"brief": False}, frozenset()),
     ("github.list_issues", {"brief": True}, frozenset()),
     ("github.create_pull_request", {"body": "EN:\nA change."}, app.TEXT),

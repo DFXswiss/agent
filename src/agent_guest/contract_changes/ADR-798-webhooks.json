@@ -1,0 +1,6 @@
+{
+  "summary": "github.get_checks takes wait_seconds and answers waited_seconds and wait_ended while it waited for GitHub's webhooks (ADR-798 addendum 1).",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result_github_get_checks"
+  ]
+}

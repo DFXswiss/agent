@@ -1,1138 +1,140 @@
-"""`scripts/review_hold.py` (ADR-692): the pull request CI of this repository waits for the defect-free Review 1
-comment of its head.
-
-The gate and the release decide with the guard's own `first_review_on_head_at` through the guard's real GitHub client
-(`agent_cli.a38_guard.GitHubApi`) against a mocked GitHub: only the accepted first-run comment of the pull request's
-author that names exactly the current head releases a run. The workflows are read as they are committed and their
-jobs are played through GitHub's `needs`/`if` rules for a held, a released and a push run; the held state is then fed
-to the guard's real lifecycle check (`agent_cli.pr_lifecycle.ci_state`) with this repository's `.github/pr-guard.json`.
-"""
+"""scripts/review_hold.py and the triggers of the CI workflows (ADR-863, ADR-889): the heavy suites run only on an
+explicit manual start, the label `ci` starts only the light checks, and every old gate copy stays held. The whole CI
+start rule is enforced by test_ci_start_rule.py."""
 
 from __future__ import annotations
 
-import copy
 import importlib.util
 import json
-import os
-import re
-import subprocess
 import sys
-import urllib.parse
-from collections.abc import Callable, Mapping
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
 import yaml
 
-from agent_cli.a38_errors import GuardError
-from agent_cli.a38_guard import GITHUB_ACTIONS_BOT_ID, GitHubApi
-from agent_cli.a38_review import REVIEW_BEGIN, REVIEW_END, render_review_record
-from agent_cli.pr_lifecycle import ci_state
-
 ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS = ROOT / ".github" / "workflows"
+SPEC = importlib.util.spec_from_file_location("review_hold", ROOT / "scripts" / "review_hold.py")
+assert SPEC is not None
+assert SPEC.loader is not None
+hold = importlib.util.module_from_spec(SPEC)
+sys.modules["review_hold"] = hold
+SPEC.loader.exec_module(hold)
 
-
-def load() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("review_hold_under_test", ROOT / "scripts" / "review_hold.py")
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-hold = load()
-
-REPO = "o/r"
-FORK = "fork-owner/r"
-NUMBER = 7
-HEAD = "a" * 40
-OLD = "b" * 40
-BASE = "e" * 40
-AUTHOR = 10
-OTHER = 11
-HEAD_AT = "2026-12-07T10:00:00Z"
-AFTER = "2026-12-07T11:00:00Z"
-BEFORE = "2026-12-07T09:00:00Z"
-Response = tuple[int, Any, dict[str, str]]
-
-
-def review_body(*, head: str = HEAD, defects: int = 0, second: bool = False) -> str:
-    """A review comment in the shape the guard counts (v1, no REVIEW.md at the base), as in the guard's own tests."""
-    ids = ("conformity-b", "logic-b") if second else ("conformity-a", "logic-a")
-    lanes = [{"id": lane, "result": "pass", "status": "complete"} for lane in ids]
-    payload: dict[str, Any] = {"schema": "a38-review/v1", "head": head, "passes": 2, "defects": defects, "lanes": lanes}
-    shown = copy.deepcopy(payload)
-    shown["lanes"] = [
-        {**lane, "provider": "Acme", "model": "Acme model", "model_number": "acme-1", "prompt": "Review this in full."}
-        for lane in lanes
-    ]
-    visible = (
-        "EN:\nSecond review with Acme model\nNo defects.\n\nDE:\nZweiter Review mit Acme model\nKeine Mängel.\n\n"
-        if second
-        else "EN:\nFirst review with Acme model\nReady after 2 review passes.\nThe change is covered.\n\n"
-        "DE:\nErster Review mit Acme model\nBereit nach 2 Review-Durchläufen.\nDie Änderung ist abgedeckt.\n\n"
-    )
-    return (
-        visible
-        + "<details>\n<summary>Details</summary>\n\n"
-        + render_review_record(shown, rules_bound=False)
-        + f"{REVIEW_BEGIN}\n```json\n{json.dumps(payload)}\n```\n{REVIEW_END}\n"
-    )
-
-
-def comment(body: str, *, user: int = AUTHOR, at: str = AFTER, ident: int = 1) -> dict[str, Any]:
-    return {"id": ident, "body": body, "user": {"id": user}, "created_at": at}
-
-
-def run(
-    ident: int,
-    path: str,
-    *,
-    sha: str = HEAD,
-    status: str = "completed",
-    attempt: int = 1,
-    repo: str = REPO,
-    conclusion: str = "failure",
-    at: str = AFTER,
-) -> dict[str, Any]:
-    return {
-        "id": ident,
-        "path": path,
-        "head_sha": sha,
-        "status": status,
-        "conclusion": conclusion,
-        "run_attempt": attempt,
-        "head_repository": {"full_name": repo},
-        "created_at": at,
-        "event": "pull_request",
-    }
-
-
-def jobs(step_conclusion: str | None) -> dict[str, Any]:
-    steps = [{"name": "Set up job", "conclusion": "success"}]
-    if step_conclusion is not None:
-        steps.append({"name": "review 1", "conclusion": step_conclusion})
-    return {"jobs": [{"name": "other", "steps": None}, {"name": "review 1", "steps": steps}]}
-
-
-class GitHub:
-    """A mocked api.github.com for the guard's client: the pull request, its comments and the facts the guard reads."""
-
-    def __init__(
-        self,
-        *,
-        comments: list[dict[str, Any]] | None = None,
-        head: str = HEAD,
-        head_repo: str = REPO,
-        state: str = "open",
-    ) -> None:
-        self.routes: dict[str, Response | Callable[[], Response]] = {}
-        self.calls: list[str] = []
-        self.posts: list[str] = []
-        self.pull = {
-            "number": NUMBER,
-            "state": state,
-            "user": {"id": AUTHOR},
-            "head": {"sha": head, "ref": "feature", "repo": {"full_name": head_repo}},
-            "base": {"sha": BASE, "ref": "develop"},
-        }
-        self.set(f"/repos/{REPO}/pulls/{NUMBER}", 200, self.pull)
-        self.set(f"/repos/{REPO}/issues/{NUMBER}/comments?per_page=100", 200, comments or [])
-        self.set("/user", 403, {"message": "Resource not accessible by integration"})
-        self.set(
-            "/users/github-actions%5Bbot%5D",
-            200,
-            {"id": GITHUB_ACTIONS_BOT_ID, "login": "github-actions[bot]", "type": "Bot"},
-        )
-        self.set(f"/repos/{REPO}/commits/{head}", 200, {"sha": head, "commit": {"committer": {"date": HEAD_AT}}})
-        self.set(f"/repos/{REPO}/commits/{BASE}", 200, {"sha": BASE, "commit": {"committer": {"date": BEFORE}}})
-        self.set(f"/repos/{REPO}/contents/REVIEW.md?ref={BASE}", 404, {"message": "Not Found"})
-        self.set(
-            f"/repos/{REPO}/pulls/{NUMBER}/files?per_page=100",
-            200,
-            [{"filename": "scripts/x.py", "status": "modified"}],
-        )
-        self.set(f"/repos/{REPO}/actions/workflows/platform-review-hold.yml", 200, {"state": "active"})
-
-    def set(self, path: str, status: int, data: Any) -> None:
-        self.routes[path] = (status, data, {})
-
-    def request(self, method: str, url: str, body: bytes | None = None) -> Response:
-        parsed = urllib.parse.urlparse(url)
-        key = parsed.path + (f"?{parsed.query}" if parsed.query else "")
-        self.calls.append(f"{method} {key}")
-        if method == "POST":
-            self.posts.append(key)
-        found = self.routes.get(key, (404, {"message": "Not Found"}, {}))
-        return found() if callable(found) else found
-
-    def api(self) -> GitHubApi:
-        return GitHubApi("token", request_fn=self.request, sleep_fn=lambda _seconds: None)
-
-
-@pytest.fixture(autouse=True)
-def actions_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The guard's client resolves its own identity as the Actions bot, as on GitHub's runners."""
-    monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    monkeypatch.delenv("A38_ACTOR_APP_SLUG", raising=False)
-
-
-def event(**changes: Any) -> Any:
-    values = {
-        "repo": REPO,
-        "number": NUMBER,
-        "head": HEAD,
-        "base_ref": "develop",
-        "head_repo": REPO,
-        "head_ref": "feature",
-    }
-    values.update(changes)
-    return hold.PullEvent(**values)
-
-
-def decide(github: GitHub, **changes: Any) -> tuple[bool, str]:
-    result: tuple[bool, str] = hold.gate(github.api, hold.CONFIG, event(**changes))
-    return result
-
-
-# --- the trigger decision -------------------------------------------------------------------------------------------
-
-
-def test_the_accepted_review_1_comment_of_exactly_the_head_starts_the_run() -> None:
-    github = GitHub(comments=[comment(review_body())])
-    assert decide(github) == (True, hold.RELEASED)
-    assert hold.review_1_at(github.api(), repo=REPO, number=NUMBER, head=HEAD) == AFTER
-
-
-def test_the_oldest_accepted_comment_counts_and_a_newer_one_never_hides_it() -> None:
-    github = GitHub(comments=[comment(review_body(), at="2026-12-07T12:00:00Z", ident=2), comment(review_body())])
-    assert hold.review_1_at(github.api(), repo=REPO, number=NUMBER, head=HEAD) == AFTER
-
-
-@pytest.mark.parametrize(
-    ("comments", "case"),
-    [
-        ([], "no comment"),
-        ([comment(review_body(head=OLD))], "comment for an older head"),
-        ([comment(review_body(defects=1))], "Review 1 with a defect"),
-        ([comment(review_body(second=True))], "a second run is no Review 1"),
-        ([comment(review_body().replace(REVIEW_END, ""))], "malformed: end marker missing"),
-        ([comment(review_body().replace('"defects": 0', '"defects": 0, "defects": 0'))], "malformed: duplicate key"),
-        ([comment(review_body().replace('"defects": 0', '"defects": false'))], "malformed: defects not a number"),
-        ([comment(review_body().replace("```json", "```"))], "malformed: no json fence"),
-        ([{"id": 1, "body": None, "user": {"id": AUTHOR}, "created_at": AFTER}], "malformed: no body"),
-        (["not an object"], "malformed: not an object"),
-        ([comment(review_body(), user=OTHER)], "untrusted author: another account"),
-        ([comment(review_body(), user=GITHUB_ACTIONS_BOT_ID)], "untrusted author: the guard's own identity"),
-        (
-            [{"id": 1, "body": review_body(), "user": {"id": "10"}, "created_at": AFTER}],
-            "untrusted author: no numeric ID",
-        ),
-        ([{"id": 1, "body": review_body(), "user": None, "created_at": AFTER}], "untrusted author: no user"),
-        ([comment(review_body(), at=BEFORE)], "posted before the head commit"),
-    ],
+HEAVY = ("test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml")
+"""The heavy suites: only `workflow_dispatch` starts them."""
+FAST = ("platform-static.yml",)
+"""The light check of the change that the label `ci` starts (besides the required platform-pr-check.yml)."""
+GATE = (
+    "github.event_name != 'pull_request' || !github.event.pull_request.draft || "
+    "contains(github.event.pull_request.labels.*.name, 'ci')"
 )
-def test_nothing_else_starts_the_run(comments: list[Any], case: str) -> None:
-    assert decide(GitHub(comments=comments)) == (False, hold.HELD), case
+REQUIRED = "platform-pr-check.yml"
+"""The required check of every pull request (.github/pr-guard.json)."""
 
 
-@pytest.mark.parametrize(
-    "item",
-    [
-        comment(review_body(), user=OTHER),
-        comment(review_body(defects=1)),
-        comment(review_body(head=OLD)),
-        comment("LGTM"),
-    ],
-)
-def test_a_comment_that_cannot_count_costs_no_more_than_three_reads(item: dict[str, Any]) -> None:
-    """The gate shares the token's quota with every other run: a held head costs the release workflow's state, the
-    pull request and its comments; the guard's facts are read only for a comment of the author for this head."""
-    github = GitHub(comments=[item])
-    assert decide(github) == (False, hold.HELD)
-    assert github.calls == [
-        f"GET /repos/{REPO}/actions/workflows/platform-review-hold.yml",
-        f"GET /repos/{REPO}/pulls/{NUMBER}",
-        f"GET /repos/{REPO}/issues/{NUMBER}/comments?per_page=100",
-    ]
-
-
-def test_a_fork_accounts_comment_on_a_fork_pull_request_does_not_start_it() -> None:
-    """A fork pull request: a comment of any account but the pull request's author releases nothing, also one that
-    copies the author's well-formed body."""
-    github = GitHub(comments=[comment(review_body(), user=OTHER)], head_repo=FORK)
-    assert decide(github, head_repo=FORK) == (False, hold.HELD)
-    github = GitHub(comments=[comment(review_body())], head_repo=FORK)
-    assert decide(github, head_repo=FORK) == (True, hold.RELEASED)
-
-
-def test_a_head_the_pull_request_moved_past_waits_for_its_own_comment() -> None:
-    """A push after Review 1: the run of the old head finds the pull request on a newer head and stays held."""
-    github = GitHub(comments=[comment(review_body(head=OLD))], head=HEAD)
-    assert decide(github, head=OLD) == (False, hold.HELD)
-
-
-def test_the_release_pull_requests_of_this_repository_are_not_held() -> None:
-    """ADR-758: `develop` -> `staging` and `staging` -> `main` are the release pull requests."""
-    assert hold.CONFIG.release_pairs == (("staging", "develop"), ("main", "staging"))
-    github = GitHub()
-    assert decide(github, base_ref="staging", head_ref="develop") == (True, hold.RELEASE_PULL)
-    assert decide(github, base_ref="main", head_ref="staging") == (True, hold.RELEASE_PULL)
-    assert github.calls == []
-    # The same branch names from a fork, or another pair of branches, wait: `develop` -> `main` skips an environment.
-    assert decide(github, base_ref="staging", head_ref="develop", head_repo=FORK) == (False, hold.HELD)
-    assert decide(github, base_ref="main", head_ref="staging", head_repo=FORK) == (False, hold.HELD)
-    assert decide(github, base_ref="main", head_ref="develop") == (False, hold.HELD)
-    assert decide(github, base_ref="develop", head_ref="develop") == (False, hold.HELD)
-    assert decide(github, base_ref="develop", head_ref="staging") == (False, hold.HELD)
-    assert decide(github, base_ref="main", head_ref="feature") == (False, hold.HELD)
-
-
-OFF = hold.HoldConfig(
-    enabled=False, workflows=(), release_workflow=".github/workflows/x.yml", release_pairs=(("main", "develop"),)
-)
-
-
-def test_a_hold_that_is_off_starts_every_run_without_reading_github() -> None:
-    github = GitHub()
-    assert hold.gate(github.api, OFF, event()) == (True, hold.OFF)
-    assert github.calls == []
-
-
-@pytest.mark.parametrize(("status", "data"), [(200, {"state": "disabled_manually"}), (404, {"message": "Not Found"})])
-def test_no_run_waits_while_nothing_would_release_it(status: int, data: dict[str, Any]) -> None:
-    """A disabled or missing release workflow would leave every held run held: the gate lets the run start instead."""
-    github = GitHub()
-    github.set(f"/repos/{REPO}/actions/workflows/platform-review-hold.yml", status, data)
-    assert decide(github) == (True, hold.NO_RELEASE)
-    assert not any("/comments" in call for call in github.calls)
-
-
-@pytest.mark.parametrize(("status", "data"), [(500, {}), (200, []), (200, {"state": None})])
-def test_an_unreadable_release_workflow_holds_the_run(status: int, data: Any) -> None:
-    github = GitHub()
-    github.set(f"/repos/{REPO}/actions/workflows/platform-review-hold.yml", status, data)
-    with pytest.raises(hold.HoldError, match="state of the release workflow unreadable"):
-        decide(github)
-
-
-@pytest.mark.parametrize(
-    ("route", "status", "message"),
-    [
-        (f"/repos/{REPO}/pulls/{NUMBER}", 404, "pull request unavailable"),
-        (f"/repos/{REPO}/commits/{HEAD}", 500, "head commit time unavailable"),
-        (f"/repos/{REPO}/contents/REVIEW.md?ref={BASE}", 500, "review rules unavailable"),
-    ],
-)
-def test_an_unreadable_fact_holds_the_run(route: str, status: int, message: str) -> None:
-    github = GitHub(comments=[comment(review_body())])
-    github.set(route, status, {"message": "boom"})
-    with pytest.raises(hold.HoldError, match=message):
-        decide(github)
-
-
-def test_unreadable_comments_hold_the_run() -> None:
-    github = GitHub()
-    github.set(f"/repos/{REPO}/issues/{NUMBER}/comments?per_page=100", 403, {"message": "denied"})
-    with pytest.raises(GuardError):
-        decide(github)
-
-
-# --- the release ----------------------------------------------------------------------------------------------------
-
-TEST, STATIC, WEB, RUNNER = hold.CONFIG.workflows
-RUNS = f"/repos/{REPO}/actions/runs?head_sha={HEAD}&event=pull_request&per_page=100"
-
-
-def released(runs: list[dict[str, Any]], **kwargs: Any) -> GitHub:
-    github = GitHub(comments=[comment(review_body())], **kwargs)
-    github.set(RUNS, 200, {"total_count": len(runs), "workflow_runs": runs})
-    return github
-
-
-def held_jobs(github: GitHub, run_id: int, step: str | None = "failure") -> None:
-    github.set(f"/repos/{REPO}/actions/runs/{run_id}/jobs?filter=latest&per_page=100", 200, jobs(step))
-    github.set(f"/repos/{REPO}/actions/runs/{run_id}", 200, run(run_id, TEST))
-
-
-def test_the_release_re_runs_the_held_runs_of_the_reviewed_head() -> None:
-    runs = [
-        run(1, TEST, at=BEFORE),  # an older attempt of the same workflow and head: the newest decides
-        run(2, TEST),
-        run(3, STATIC),
-        run(4, WEB, status="in_progress"),  # still running: left to the next sweep
-        run(5, RUNNER, attempt=hold.MAX_ATTEMPTS),  # held after two re-runs: left failed
-        run(6, ".github/workflows/other.yml"),  # not held by this rule
-        run(7, STATIC, sha=OLD),  # another head
-        run(8, WEB, repo=FORK),  # another head repository
-    ]
-    github = released(runs)
-    held_jobs(github, 2)
-    held_jobs(github, 3, "cancelled")
-    github.set(f"/repos/{REPO}/actions/runs/2/rerun", 201, {})
-    github.set(f"/repos/{REPO}/actions/runs/3/rerun", 201, {})
-    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == ["rerun:2", "rerun:3"]
-    assert github.posts == [f"/repos/{REPO}/actions/runs/2/rerun", f"/repos/{REPO}/actions/runs/3/rerun"]
-
-
-def test_a_run_whose_gate_never_ran_because_its_checkout_failed_is_held_too() -> None:
-    github = released([run(2, TEST)])
-    held_jobs(github, 2, "skipped")
-    github.set(f"/repos/{REPO}/actions/runs/2/rerun", 201, {})
-    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == ["rerun:2"]
-
-
-def test_the_release_leaves_a_run_whose_gate_passed() -> None:
-    github = released([run(2, TEST), run(3, STATIC)])
-    held_jobs(github, 2, "success")
-    held_jobs(github, 3, None)
-    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == []
-    assert github.posts == []
-
-
-def test_the_release_dry_run_writes_nothing() -> None:
-    github = released([run(2, TEST)])
-    held_jobs(github, 2)
-    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER, dry_run=True) == ["dry-run:rerun:2"]
-    assert github.posts == []
-
-
-def test_the_release_re_runs_nothing_without_the_comment_or_for_a_closed_pull_request() -> None:
-    github = released([run(2, TEST)])
-    held_jobs(github, 2)
-    github.set(f"/repos/{REPO}/issues/{NUMBER}/comments?per_page=100", 200, [comment(review_body(head=OLD))])
-    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == []
-    assert any("/comments" in call for call in github.calls)  # a held run: the comment was checked, and holds
-    closed = released([run(2, TEST)], state="closed")
-    assert hold.release_pull(closed.api(), hold.CONFIG, repo=REPO, number=NUMBER) == []
-    assert github.posts == closed.posts == []
-    assert not any("/actions/" in call for call in closed.calls)
-
-
-def test_a_head_without_a_held_run_costs_no_read_of_its_comments() -> None:
-    """A reviewed head whose suites ran and failed on their own stays among the failed runs the sweep reads; the
-    release finds no held run there and does not run the guard's check of the comment."""
-    github = released([run(2, TEST), run(3, STATIC, status="in_progress")])
-    held_jobs(github, 2, "success")
-    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == []
-    assert not any("/comments" in call for call in github.calls)
-
-
-@pytest.mark.parametrize(
-    "now",
-    [run(2, TEST, status="queued", conclusion=""), run(2, TEST, attempt=2)],
-)
-def test_a_run_another_release_already_started_is_not_an_error(now: dict[str, Any]) -> None:
-    """A review comment and the schedule can release the same head at once; GitHub refuses the second re-run."""
-    github = released([run(2, TEST)])
-    held_jobs(github, 2)
-    github.set(f"/repos/{REPO}/actions/runs/2/rerun", 403, {"message": "This workflow is already running"})
-    github.set(f"/repos/{REPO}/actions/runs/2", 200, now)
-    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == ["rerun:2:already"]
-
-
-def test_a_fork_pull_request_is_released_through_a_re_run_of_its_own_run() -> None:
-    github = released([run(2, TEST, repo=FORK)], head_repo=FORK)
-    held_jobs(github, 2)
-    github.set(f"/repos/{REPO}/actions/runs/2/rerun", 201, {})
-    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == ["rerun:2"]
-
-
-@pytest.mark.parametrize(
-    ("change", "message"),
-    [
-        (lambda g: g.set(f"/repos/{REPO}/actions/runs/2/rerun", 403, {"message": "denied"}), "answered HTTP 403"),
-        (lambda g: g.set(RUNS, 200, {"workflow_runs": [run(2, TEST) | {"id": "2"}]}), "id or attempt unreadable"),
-        (lambda g: g.set(RUNS, 200, {"workflow_runs": [run(2, TEST) | {"run_attempt": None}]}), "id or attempt"),
-        (lambda g: g.set(RUNS, 200, {"workflow_runs": None}), "workflow runs is not a list"),
-        (lambda g: g.set(RUNS, 200, ["not an object"]), "workflow run list is not an object"),
-        (lambda g: g.set(RUNS, 200, {"workflow_runs": ["x"]}), "workflow run is not an object"),
-        (lambda g: g.set(RUNS, 200, {"workflow_runs": [run(2, TEST) | {"head_repository": None}]}), "run head repo"),
-        (
-            lambda g: g.set(f"/repos/{REPO}/actions/runs/2/jobs?filter=latest&per_page=100", 200, {"jobs": [1]}),
-            "job is not an object",
-        ),
-        (
-            lambda g: g.set(
-                f"/repos/{REPO}/actions/runs/2/jobs?filter=latest&per_page=100", 200, {"jobs": [{"steps": [1]}]}
-            ),
-            "step is not an object",
-        ),
-        (
-            lambda g: g.set(
-                f"/repos/{REPO}/actions/runs/2/jobs?filter=latest&per_page=100", 200, {"jobs": [{"steps": 1}]}
-            ),
-            "steps is not a list",
-        ),
-    ],
-)
-def test_a_malformed_answer_re_runs_nothing(change: Callable[[GitHub], None], message: str) -> None:
-    github = released([run(2, TEST)])
-    held_jobs(github, 2)
-    change(github)
-    with pytest.raises(hold.HoldError, match=message):
-        hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER)
-
-
-@pytest.mark.parametrize(
-    "pull",
-    [
-        {"state": "open", "head": {"sha": "not-a-sha", "repo": {"full_name": REPO}}},
-        {"state": "open", "head": {"sha": HEAD, "repo": {"full_name": None}}},
-        {"state": "open", "head": {"sha": HEAD, "repo": "o/r"}},
-        {"state": "open", "head": None},
-    ],
-)
-def test_an_unreadable_pull_request_head_re_runs_nothing(pull: dict[str, Any]) -> None:
-    github = released([run(2, TEST)])
-    github.set(f"/repos/{REPO}/pulls/{NUMBER}", 200, pull)
-    with pytest.raises(hold.HoldError):
-        hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER)
-
-
-def test_a_pull_request_whose_fork_was_deleted_is_no_error() -> None:
-    """GitHub keeps such a pull request open with `head.repo` null; none of its runs can be matched or re-run."""
-    github = released([run(2, TEST)])
-    github.set(f"/repos/{REPO}/pulls/{NUMBER}", 200, {"state": "open", "head": {"sha": HEAD, "repo": None}})
-    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == []
-    assert github.posts == []
-
-
-def sweep_github(runs_failed: list[dict[str, Any]], runs_cancelled: list[dict[str, Any]]) -> GitHub:
-    """Open pull requests 7 (head HEAD, its Review 1 posted), 8 (head OLD, its Review 1 posted), 11 (head `c...`, no
-    comment) and three that cannot be read (a number that is no integer, no head SHA, no author)."""
-    github = GitHub()
-    github.set(
-        f"/repos/{REPO}/pulls?state=open&per_page=100",
-        200,
-        [
-            {"number": 7, "head": {"sha": HEAD}, "user": {"id": AUTHOR}},
-            {"number": 8, "head": {"sha": OLD}, "user": {"id": AUTHOR}},
-            {"number": 11, "head": {"sha": "c" * 40}, "user": {"id": AUTHOR}},
-            {"number": "9", "head": {"sha": BASE}, "user": {"id": AUTHOR}},
-            {"number": 10, "head": {"sha": None}, "user": {"id": AUTHOR}},
-            {"number": 12, "head": {"sha": "d" * 40}, "user": None},
-        ],
-    )
-    github.set(f"/repos/{REPO}/issues/7/comments?per_page=100", 200, [comment(review_body())])
-    github.set(f"/repos/{REPO}/issues/8/comments?per_page=100", 200, [comment(review_body(head=OLD))])
-    github.set(f"/repos/{REPO}/issues/11/comments?per_page=100", 200, [comment("LGTM")])
-    github.set(
-        f"/repos/{REPO}/actions/runs?event=pull_request&status=failure&per_page=100",
-        200,
-        {"workflow_runs": runs_failed},
-    )
-    github.set(
-        f"/repos/{REPO}/actions/runs?event=pull_request&status=cancelled&per_page=100",
-        200,
-        {"workflow_runs": runs_cancelled},
-    )
-    return github
-
-
-def test_the_sweep_names_open_pull_requests_whose_held_head_has_a_candidate_review_1() -> None:
-    github = sweep_github(
-        [
-            run(1, TEST),
-            run(2, ".github/workflows/other.yml", sha=OLD),
-            run(3, STATIC, sha=BASE),
-            run(4, WEB, sha="c" * 40),  # pull request 11: held, but no Review 1 comment
-            run(6, STATIC),  # a second held run of the same head names its pull request once
-            run(7, TEST, sha="d" * 40),  # pull request 12 has no readable author
-            run(8, TEST, sha="e" * 39 + "f"),  # no open pull request has this head
-        ],
-        [run(5, RUNNER, sha=OLD, conclusion="cancelled")],
-    )
-    assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == [7, 8]
-
-
-def many_held(count: int, reviewed: set[int]) -> GitHub:
-    """`count` open pull requests 100.. with one held run each, the newest last; those in `reviewed` have their
-    Review 1 posted."""
-    github = GitHub()
-    shas = [f"{index + 1:040x}" for index in range(count)]
-    github.set(
-        f"/repos/{REPO}/pulls?state=open&per_page=100",
-        200,
-        [{"number": 100 + index, "head": {"sha": sha}, "user": {"id": AUTHOR}} for index, sha in enumerate(shas)],
-    )
-    for index, sha in enumerate(shas):
-        body = [comment(review_body(head=sha))] if 100 + index in reviewed else []
-        github.set(f"/repos/{REPO}/issues/{100 + index}/comments?per_page=100", 200, body)
-    failed = [run(index, TEST, sha=sha, at=f"2026-12-07T10:{index:02d}:00Z") for index, sha in enumerate(shas)]
-    github.set(
-        f"/repos/{REPO}/actions/runs?event=pull_request&status=failure&per_page=100", 200, {"workflow_runs": failed}
-    )
-    github.set(
-        f"/repos/{REPO}/actions/runs?event=pull_request&status=cancelled&per_page=100", 200, {"workflow_runs": []}
-    )
-    return github
-
-
-def test_the_sweep_finds_a_reviewed_head_behind_newer_pushes_without_review() -> None:
-    """The pull requests still being pushed have the newest held runs; the reviewed one whose release was missed is
-    older and is still found."""
-    github = many_held(12, reviewed={101})
-    assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == [101]
-
-
-def test_the_sweep_releases_at_most_sweep_pulls_and_reads_at_most_sweep_checks() -> None:
-    count = hold.SWEEP_CHECKS + 5
-    everyone = many_held(count, reviewed=set(range(100, 100 + count)))
-    newest = list(range(100 + count - hold.SWEEP_PULLS, 100 + count))
-    assert hold.sweep_numbers(everyone.api(), hold.CONFIG, REPO) == newest
-    oldest_only = many_held(count, reviewed={100})
-    assert hold.sweep_numbers(oldest_only.api(), hold.CONFIG, REPO) == []
-    assert sum("/comments" in call for call in oldest_only.calls) == hold.SWEEP_CHECKS
-
-
-@pytest.mark.parametrize(
-    ("event_name", "payload", "numbers"),
-    [
-        ("issue_comment", {"issue": {"number": 7, "pull_request": {}}}, [7]),
-        ("issue_comment", {"issue": {"number": 7}}, []),
-        ("issue_comment", {"issue": {"number": "7", "pull_request": {}}}, []),
-        # not a trigger of the release workflow (every run would leave a check run on the default branch's tip)
-        ("workflow_run", {"workflow_run": run(1, TEST) | {"head_branch": "feature"}}, []),
-        ("workflow_dispatch", {"inputs": {"pr": "7"}}, [7]),
-        ("workflow_dispatch", {"inputs": {"pr": "0"}}, []),
-        ("workflow_dispatch", {"inputs": {"pr": "x"}}, []),
-        ("workflow_dispatch", {"inputs": {"pr": "²"}}, []),  # a digit int() cannot read
-        ("workflow_dispatch", {"inputs": {"pr": "", "all_open": "true"}}, [7]),
-        ("workflow_dispatch", {"inputs": {"all_open": True}}, [7]),
-        ("workflow_dispatch", {}, []),
-        ("schedule", {}, [7]),
-        ("push", {}, []),
-    ],
-)
-def test_each_release_event_names_the_pull_requests_it_may_release(
-    event_name: str, payload: dict[str, Any], numbers: list[int]
-) -> None:
-    github = sweep_github([run(1, TEST)], [])
-    found = hold.event_numbers(github.api(), hold.CONFIG, event_name=event_name, payload=payload, repo=REPO)
-    assert found == numbers
-
-
-def test_a_failure_to_find_the_pull_requests_is_an_error_of_the_result_not_an_exception() -> None:
-    github = GitHub()
-    github.set(f"/repos/{REPO}/pulls?state=open&per_page=100", 502, {"message": "Bad Gateway"})
-    result = hold.release(github.api(), hold.CONFIG, event_name="schedule", payload={}, repo=REPO)
-    assert result == {"ok": False, "writes": [], "errors": ["schedule: GitHub API HTTP 502 while paginating"]}
-    bad = hold.release(github.api(), hold.CONFIG, event_name="issue_comment", payload={"issue": None}, repo=REPO)
-    assert bad == {"ok": False, "writes": [], "errors": ["issue_comment: issue is not an object"]}
-
-
-def test_a_pull_request_whose_comments_the_sweep_cannot_read_is_released_and_names_its_error() -> None:
-    github = sweep_github([run(1, TEST), run(2, TEST, sha=OLD)], [])
-    github.set(f"/repos/{REPO}/issues/8/comments?per_page=100", 403, {"message": "denied"})
-    assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == [7, 8]
-
-
-def test_one_pull_request_that_fails_does_not_stop_the_others() -> None:
-    github = sweep_github([run(2, TEST), run(3, TEST, sha=OLD)], [])
-    github.set(RUNS, 200, {"workflow_runs": [run(2, TEST)]})
-    github.set(f"/repos/{REPO}/issues/{NUMBER}/comments?per_page=100", 200, [comment(review_body())])
-    held_jobs(github, 2)
-    github.set(f"/repos/{REPO}/actions/runs/2/rerun", 201, {})
-    # pull request 8 is unreadable
-    result = hold.release(github.api(), hold.CONFIG, event_name="schedule", payload={}, repo=REPO)
-    assert result == {
-        "ok": False,
-        "writes": ["rerun:2"],
-        "errors": ["#8: GitHub API not found (404) for /repos/o/r/pulls/8"],
-    }
-    assert hold.release(github.api(), OFF, event_name="schedule", payload={}, repo=REPO) == {
-        "ok": True,
-        "writes": [],
-        "errors": [],
-        "reason": hold.OFF,
-    }
-
-
-# --- the command line -----------------------------------------------------------------------------------------------
-
-
-def gate_env(tmp_path: Path, **changes: str) -> dict[str, str]:
-    env = {
-        "GH_TOKEN": "token",
-        "HOLD_REPO": REPO,
-        "HOLD_PR": str(NUMBER),
-        "HOLD_HEAD": HEAD,
-        "HOLD_BASE_REF": "develop",
-        "HOLD_HEAD_REPO": REPO,
-        "HOLD_HEAD_REF": "feature",
-        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
-    }
-    env.update(changes)
-    return env
-
-
-def test_the_gate_command_holds_and_releases(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    github = GitHub()
-    factory = lambda token: GitHubApi(token, request_fn=github.request)  # noqa: E731
-    assert hold.main(["gate"], env=gate_env(tmp_path), api_factory=factory) == 1
-    assert f"::error title=review 1::{hold.HELD}" in capsys.readouterr().out
-    assert hold.HELD in (tmp_path / "summary.md").read_text(encoding="utf-8")
-    github.set(f"/repos/{REPO}/issues/{NUMBER}/comments?per_page=100", 200, [comment(review_body())])
-    assert hold.main(["gate"], env=gate_env(tmp_path), api_factory=factory) == 0
-    assert f"review 1: {hold.RELEASED} ({HEAD[:12]})" in capsys.readouterr().out
-    # without a summary file the hold is still printed
-    github.set(f"/repos/{REPO}/issues/{NUMBER}/comments?per_page=100", 200, [])
-    assert hold.main(["gate"], env=gate_env(tmp_path, GITHUB_STEP_SUMMARY=""), api_factory=factory) == 1
-
-
-@pytest.mark.parametrize(
-    ("changes", "message"),
-    [
-        ({"HOLD_PR": "x"}, "HOLD_PR or HOLD_HEAD"),
-        ({"HOLD_PR": "0"}, "HOLD_PR or HOLD_HEAD"),
-        ({"HOLD_HEAD": "abc"}, "HOLD_PR or HOLD_HEAD"),
-        ({"HOLD_REPO": "no-slash"}, "repository must be owner/name"),
-        ({"GH_TOKEN": ""}, "GH_TOKEN is not set"),
-    ],
-)
-def test_a_gate_without_its_facts_holds(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], changes: dict[str, str], message: str
-) -> None:
-    github = GitHub()
-    factory = lambda token: GitHubApi(token, request_fn=github.request)  # noqa: E731
-    assert hold.main(["gate"], env=gate_env(tmp_path, **changes), api_factory=factory) == 1
-    assert message in capsys.readouterr().out
-
-
-def test_the_release_command_reads_the_event_of_the_release_workflow(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    github = released([run(2, TEST)])
-    held_jobs(github, 2)
-    github.set(f"/repos/{REPO}/actions/runs/2/rerun", 201, {})
-    payload = tmp_path / "event.json"
-    payload.write_text(json.dumps({"issue": {"number": NUMBER, "pull_request": {}}}), encoding="utf-8")
-    env = {
-        "GH_TOKEN": "token",
-        "GITHUB_EVENT_NAME": "issue_comment",
-        "GITHUB_EVENT_PATH": str(payload),
-        "GITHUB_REPOSITORY": REPO,
-    }
-    factory = lambda token: GitHubApi(token, request_fn=github.request)  # noqa: E731
-    assert hold.main(["release"], env=env, api_factory=factory) == 0
-    assert json.loads(capsys.readouterr().out) == {"errors": [], "ok": True, "writes": ["rerun:2"]}
-    assert hold.main(["release", "--dry-run"], env=env, api_factory=factory) == 0
-    capsys.readouterr()
-    # a pull request that fails to release is a warning, never a red run on the default branch's tip
-    github.set(f"/repos/{REPO}/actions/runs/2/rerun", 403, {})
-    assert hold.main(["release"], env=env, api_factory=factory) == 0
-    out = capsys.readouterr().out
-    assert f"::warning title=review 1::#{NUMBER}: re-run of workflow run 2 answered HTTP 403" in out
-    assert json.loads(out.splitlines()[-1])["ok"] is False
-    payload.write_text("[]", encoding="utf-8")
-    assert hold.main(["release"], env=env, api_factory=factory) == 1
-    assert "event payload is not an object" in capsys.readouterr().out
-    assert (
-        hold.main(["release"], env=env | {"GITHUB_EVENT_PATH": str(tmp_path / "missing.json")}, api_factory=factory)
-        == 1
-    )
-
-
-def test_the_release_command_of_a_hold_that_is_off_uses_the_guard_client_and_reads_nothing(tmp_path: Path) -> None:
-    payload = tmp_path / "event.json"
-    payload.write_text("{}", encoding="utf-8")
-    env = {
-        "GH_TOKEN": "token",
-        "GITHUB_EVENT_NAME": "schedule",
-        "GITHUB_EVENT_PATH": str(payload),
-        "GITHUB_REPOSITORY": REPO,
-    }
-    assert hold.main(["release"], env=env, config=OFF) == 0
-    assert hold.main(["gate"], env=gate_env(tmp_path), config=OFF) == 0
-
-
-def test_the_script_runs_as_the_workflows_start_it(tmp_path: Path) -> None:
-    """`PYTHONPATH=src python3 -P scripts/review_hold.py gate` from a checkout of the default branch, no install."""
-    env = {key: value for key, value in os.environ.items() if not key.startswith(("HOLD_", "GH_TOKEN"))}
-    env["PYTHONPATH"] = "src"
-    done = subprocess.run(
-        [sys.executable, "-P", "scripts/review_hold.py", "gate"],
-        cwd=ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-    )
-    assert done.returncode == 1
-    assert "::error title=review 1::HOLD_PR or HOLD_HEAD" in done.stdout
-
-
-# --- the workflows as committed ---------------------------------------------------------------------------------------
-
-
-def workflow(path: str) -> dict[Any, Any]:
-    """A committed workflow; PyYAML reads the bare key `on` as True."""
-    data: dict[Any, Any] = yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))
+def workflow(name: str) -> dict[Any, Any]:
+    data: dict[Any, Any] = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
     return data
 
 
-def gate_steps(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [step for step in steps if step.get("name") in ("Sources of the review hold (default branch)", "review 1")]
+def triggers(name: str) -> dict[str, Any]:
+    on = workflow(name)[True]  # YAML 1.1 reads the key `on` as True
+    return {on: None} if isinstance(on, str) else dict(on)
 
 
-def test_every_held_workflow_runs_the_gate_from_the_default_branch_before_any_pull_request_code() -> None:
-    for path in hold.CONFIG.workflows:
-        jobs_ = workflow(path)["jobs"]
-        carriers = [name for name, job in jobs_.items() if gate_steps(job.get("steps", []))]
-        assert carriers, path
-        for name in carriers:
-            steps = jobs_[name]["steps"]
-            source, step = gate_steps(steps)
-            # first in the job: no checkout of the pull request and no install runs before the decision
-            assert steps[:2] == [source, step], (path, name)
-            assert source["if"] == step["if"] == "github.event_name == 'pull_request'"
-            assert source["with"]["ref"] == "${{ github.event.repository.default_branch }}"
-            assert source["with"]["persist-credentials"] is False
-            assert step["working-directory"] == source["with"]["path"] == ".review-hold"
-            assert step["run"].splitlines()[-1] == "PYTHONPATH=src python3 -P scripts/review_hold.py gate"
-            # attacker-controlled values reach the step as data only, never as shell text
-            assert "${{" not in step["run"]
-            assert step["env"]["HOLD_HEAD"] == "${{ github.event.pull_request.head.sha }}"
-            assert step["env"]["HOLD_HEAD_REF"] == "${{ github.event.pull_request.head.ref }}"
-        # the read-only token may read the pull request and its comments, and nothing is writable
-        assert workflow(path)["permissions"] == {
-            "contents": "read",
-            "actions": "read",
-            "pull-requests": "read",
-            "issues": "read",
-        }, path
-        assert not {"pull_request_target", "issue_comment", "workflow_run"} & set(workflow(path)[True]), path
+# --- the stub: every old gate copy is held ----------------------------------------------------------------------
 
 
-def test_the_release_workflow_starts_on_comments_and_its_schedule_and_checks_out_only_the_default_branch() -> None:
-    release = workflow(hold.CONFIG.release_workflow)
-    # no workflow_run: every run, also a skipped one, leaves a check run on the head of the release pull request, and
-    # the completion of every suite run would add one
-    assert set(release[True]) == {"issue_comment", "schedule", "workflow_dispatch"}
-    assert release[True]["schedule"] == [{"cron": "7,37 * * * *"}]
-    assert release["permissions"] == {"actions": "write", "contents": "read", "issues": "read", "pull-requests": "read"}
-    (job,) = release["jobs"].values()
-    # no concurrency group: a replaced pending run would end cancelled on the head of the release pull request
-    assert "concurrency" not in job
-    assert "concurrency" not in release
-    source, release_step = job["steps"]
-    assert source["uses"].startswith("actions/checkout@")
-    assert source["with"]["ref"] == "${{ github.event.repository.default_branch }}"
-    assert source["with"]["persist-credentials"] is False
-    assert release_step["run"] == "PYTHONPATH=src python3 -P scripts/review_hold.py release"
-    assert release_step["env"] == {"GH_TOKEN": "${{ github.token }}"}
-    assert release_step["working-directory"] == source["with"]["path"]
+def test_the_gate_with_output_holds_every_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    output = tmp_path / "output"
+    output.write_text("before=1\n", encoding="utf-8")
+    assert hold.main(["gate", "--output", str(output)]) == 0
+    assert output.read_text(encoding="utf-8") == "before=1\nreleased=false\n"
+    assert "heavy CI held" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize(
-    ("event_name", "github_event", "starts"),
-    [
-        ("issue_comment", {"issue": {"pull_request": {}}, "comment": {"body": review_body()}}, True),
-        ("issue_comment", {"issue": {"pull_request": {}}, "comment": {"body": "LGTM"}}, False),
-        ("issue_comment", {"issue": {}, "comment": {"body": review_body()}}, False),
-        ("schedule", {}, True),
-        ("workflow_dispatch", {}, True),
-    ],
-)
-def test_the_release_job_starts_only_for_what_can_release(
-    event_name: str, github_event: dict[str, Any], starts: bool
-) -> None:
-    (job,) = workflow(hold.CONFIG.release_workflow)["jobs"].values()
-    text = job["if"].strip()
-    assert text.startswith("${{")
-    assert text.endswith("}}")
-    text = text[3:-2]
-    text = re.sub(
-        r"contains\(github\.event\.comment\.body, 'A38-REVIEW:v1'\)",
-        repr("A38-REVIEW:v1" in str(github_event.get("comment", {}).get("body", ""))),
-        text,
-    )
-    text = text.replace("github.event_name", repr(event_name))
-    text = text.replace(
-        "github.event.issue.pull_request", repr(bool(github_event.get("issue", {}).get("pull_request") is not None))
-    )
-    text = text.replace("&&", " and ").replace("||", " or ")
-    assert re.fullmatch(r"[\sA-Za-z0-9_'=!():-]*", text), text
-    assert eval(text, {"__builtins__": {}}, {}) is starts  # the alphabet above leaves only literals and operators
+def test_the_gate_before_adr_823_holds_with_its_exit_code(capsys: pytest.CaptureFixture[str]) -> None:
+    assert hold.main(["gate"]) == 1
+    assert capsys.readouterr().out.startswith("::error title=review 1::")
 
 
-# GitHub's rules for one run, for the expressions these workflows use: a job without `if` runs when every job it needs
-# succeeded, else it is skipped; `always()` and `!cancelled()` run it anyway, and an `if` without such a status function
-# also needs every job it needs to have succeeded (GitHub adds `success()`). A step without `if` runs while the job has
-# not failed, a step whose `if` has no status function likewise only then. Every other expression is refused, so a new
-# one needs this player first.
-_EXPR = re.compile(r"needs\.([A-Za-z0-9_-]+)\.result")
-_OUTPUT = re.compile(r"needs\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)")
-_STATUS = ("always()", "cancelled()", "success()", "failure()")
-# The outputs of the `scope` jobs of test.yml and platform-runner.yml and of the job `plan` of platform-runner.yml: a
-# change that needs every test (also every push), one of Markdown files alone in the platform areas (no legacy suite;
-# the docs job instead of the shards and the guest tests), and a code change whose selection leaves the Linux guest
-# tests out (#621).
-FULL = {
-    ("scope", "code"): "true",
-    ("scope", "legacy"): "true",
-    ("scope", "readers"): "",
-    ("plan", "guest_linux"): "true",
-}
-NARROW = {("scope", "code"): "false", ("scope", "legacy"): "false", ("scope", "readers"): ""}
-SELECTED = {**FULL, ("plan", "guest_linux"): "false"}
-SCOPES = {"full": FULL, "narrow": NARROW, "selected": SELECTED}
-DECIDES_NOTHING = frozenset({"scope", "plan"})
-"""Jobs that read the pull request's file list or change and test nothing: they run held or not and carry no test's
-check."""
+def test_release_starts_nothing(capsys: pytest.CaptureFixture[str]) -> None:
+    assert hold.main(["release", "--dry-run"]) == 0
+    assert capsys.readouterr().out.startswith("nothing to release")
 
 
-def _status_free(expression: object) -> bool:
-    return not any(function in str(expression) for function in _STATUS)
+def test_the_old_gate_copies_find_the_file_and_its_output_option() -> None:
+    """The job `review 1` of an old copy runs the gate only when the file exists and names `--output`; without the file
+    it would answer `released=true` and start the heavy jobs."""
+    text = (ROOT / "scripts" / "review_hold.py").read_text(encoding="utf-8")
+    assert "--output" in text
 
 
-def evaluate(
-    expression: str,
-    *,
-    event_name: str,
-    needs: Mapping[str, str],
-    inputs: Mapping[str, bool] | None = None,
-    outputs: Mapping[tuple[str, str], str] | None = None,
-) -> bool:
-    text = expression.strip()
-    if text.startswith("${{") and text.endswith("}}"):
-        text = text[3:-2].strip()
-    text = text.replace("!cancelled()", "True").replace("always()", "True")
-    text = text.replace("github.event_name", repr(event_name))
-    found = FULL if outputs is None else outputs
-    text = _OUTPUT.sub(lambda match: repr(found.get((match.group(1), match.group(2)), "")), text)
-    text = _EXPR.sub(lambda match: repr(needs[match.group(1)]), text)
-    text = re.sub(r"inputs\.([A-Za-z0-9_-]+)", lambda match: repr(bool((inputs or {}).get(match.group(1)))), text)
-    text = text.replace("&&", " and ").replace("||", " or ")
-    assert re.fullmatch(r"[\sA-Za-z0-9_'=!()-]*", text), expression
-    assert "!" not in text.replace("!=", ""), expression
-    result: bool = eval(text, {"__builtins__": {}}, {})  # the alphabet above leaves only literals and operators
-    return result
+# --- the triggers of the workflows ----------------------------------------------------------------------------------
 
 
-def play(
-    path: str,
-    *,
-    event_name: str,
-    review_1: str,
-    inputs: Mapping[str, bool] | None = None,
-    outputs: Mapping[tuple[str, str], str] | None = None,
-) -> dict[str, str]:
-    """The conclusion of every job of one run. `review_1` is what the step `review 1` ends with; every other step
-    passes, except a step whose script is `exit 1`; `outputs` are those of the `scope` and `plan` jobs (`FULL` by
-    default). A job that calls a reusable workflow of this repository ends as the jobs of that workflow do, played with
-    the job's `with` as its inputs."""
-    jobs_ = workflow(path)["jobs"]
-    results: dict[str, str] = {}
-    pending = list(jobs_)
-    while pending:
-        name = next(n for n in pending if all(need in results for need in _needs(jobs_[n])))
-        pending.remove(name)
-        job = jobs_[name]
-        needs = {need: results[need] for need in _needs(job)}
-        condition = job.get("if")
-        succeeded = all(r == "success" for r in needs.values())
-        if condition is None:
-            runs = succeeded
-        else:
-            runs = evaluate(condition, event_name=event_name, needs=needs, inputs=inputs, outputs=outputs)
-            runs = runs and (succeeded or not _status_free(condition))
-        if not runs:
-            results[name] = "skipped"
-            continue
-        if "uses" in job:
-            called = {
-                key: evaluate(str(value), event_name=event_name, needs=needs, inputs=inputs, outputs=outputs)
-                for key, value in (job.get("with") or {}).items()
-            }
-            inner = play(
-                job["uses"].removeprefix("./"), event_name=event_name, review_1=review_1, inputs=called, outputs=outputs
-            )
-            results[name] = "failure" if "failure" in inner.values() else "success"
-            continue
-        status = "success"
-        for step in job.get("steps", []):
-            if "if" in step:
-                if status != "success" and _status_free(step["if"]):
-                    continue
-                if not evaluate(step["if"], event_name=event_name, needs=needs, inputs=inputs, outputs=outputs):
-                    continue
-            elif status != "success":
+@pytest.mark.parametrize("name", HEAVY)
+def test_a_heavy_suite_starts_only_by_hand(name: str) -> None:
+    assert triggers(name) == {"workflow_dispatch": None}
+    jobs = workflow(name)["jobs"]
+    assert not {"scope", "review-1", "docs"} & set(jobs)
+    assert "review_hold" not in (WORKFLOWS / name).read_text(encoding="utf-8")
+
+
+def test_the_guest_tests_start_only_through_a_manual_run() -> None:
+    assert triggers("platform-guest-linux.yml") == {"workflow_call": None, "workflow_dispatch": None}
+    job = workflow("platform-runner.yml")["jobs"]["guest-linux"]
+    assert job["uses"] == "./.github/workflows/platform-guest-linux.yml"
+    assert "with" not in job
+
+
+def test_no_other_workflow_starts_a_heavy_suite() -> None:
+    """Only the manual run of platform-runner.yml calls the guest tests; no workflow names a heavy suite in `uses`."""
+    for path in sorted(WORKFLOWS.glob("*.y*ml")):
+        for job_name, job in (workflow(path.name).get("jobs") or {}).items():
+            uses = job.get("uses", "")
+            if path.name == "platform-runner.yml" and job_name == "guest-linux":
                 continue
-            if step.get("name") == "review 1":
-                status = "success" if review_1 == "success" else "failure"
-            elif "exit 1" in str(step.get("run", "")):
-                status = "failure"
-        results[name] = status
-    return results
+            assert not any(heavy in uses for heavy in (*HEAVY, "platform-guest-linux.yml")), (path.name, job_name)
 
 
-def _needs(job: Mapping[str, Any]) -> list[str]:
-    needs = job.get("needs", [])
-    return [needs] if isinstance(needs, str) else list(needs)
+@pytest.mark.parametrize("name", [*FAST, REQUIRED])
+def test_the_label_ci_starts_only_the_light_checks(name: str) -> None:
+    pull = triggers(name)["pull_request"]
+    # leaving draft starts nothing: the shared CI start rule, the light run of a draft comes from `ci` (ADR-889)
+    assert pull["types"] == ["opened", "synchronize", "reopened", "labeled"]
+    [job] = workflow(name)["jobs"].values()
+    assert " ".join(job["if"].split()) == GATE
+    # every label event of a non-draft pull request runs the light check again (no skipped suite can hide a red one,
+    # ADR-889), so a label event has no group of its own
+    assert (
+        workflow(name)["concurrency"]["group"]
+        == "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+    )
 
 
-# The jobs that decide each held workflow (ADR-552 names them for Ready); a held run fails each of them.
-DECIDING = {TEST: "pytest", STATIC: "static", WEB: "web", RUNNER: "combine"}
+def test_the_required_check_runs_for_every_pull_request_and_push() -> None:
+    assert set(triggers(REQUIRED)) == {"pull_request", "push", "workflow_dispatch"}
+    assert "branches" not in triggers(REQUIRED)["pull_request"]  # every base branch
+    assert triggers(REQUIRED)["push"] == {"branches": ["develop", "staging", "main"]}
+    assert list(workflow(REQUIRED)["jobs"]) == ["check"]
+    config = json.loads((ROOT / ".github" / "pr-guard.json").read_text(encoding="utf-8"))
+    lifecycle = config["lifecycle"]
+    assert lifecycle["required_workflows"] == [f".github/workflows/{REQUIRED}"]
+    assert lifecycle["required_checks"] == {f".github/workflows/{REQUIRED}": ["check"]}
+    assert lifecycle.get("conditional_workflows", []) == []
+    assert config["workflow_approval"]["workflows"] == [f".github/workflows/{name}" for name in (REQUIRED, *FAST)]
+    named = json.dumps(config)
+    assert not any(heavy in named for heavy in HEAVY)
 
 
-@pytest.mark.parametrize("scope", sorted(SCOPES))
-@pytest.mark.parametrize("path", hold.CONFIG.workflows)
-def test_a_held_run_never_looks_green(path: str, scope: str) -> None:
-    outputs = SCOPES[scope]
-    held = play(path, event_name="pull_request", review_1="failure", outputs=outputs)
-    released = play(path, event_name="pull_request", review_1="success", outputs=outputs)
-    assert held[DECIDING[path]] == "failure"
-    for name, job in workflow(path)["jobs"].items():
-        if name in DECIDES_NOTHING:
-            # held or not, as the scope of the change has it (`plan` serves only a code change)
-            expected = released[name]
-        elif released[name] == "skipped":
-            # the scope of the change rules the job out: it has nothing to check, held or not
-            expected = "skipped"
-        else:
-            # a check that carries a job's own name fails; only a matrix job, whose check keeps the unexpanded name of
-            # the matrix while it never starts, is skipped
-            expected = "skipped" if (job.get("strategy") or {}).get("matrix") else "failure"
-        assert held[name] == expected, (path, scope, name)
-
-
-def first_step_that_runs(path: str, job: str, *, review_1_result: str) -> str:
-    """The step a job of a held run executes first (the held guard steps carry an `if`)."""
-    for step in workflow(path)["jobs"][job].get("steps", []):
-        condition = step.get("if")
-        needs = {
-            "review-1": review_1_result,
-            "scope": "success",
-            "shard": "skipped",
-            "runner": "skipped",
-            "docs": "skipped",
-            "timing": "failure",
-            "guest-linux": "failure",
-        }
-        if condition is None or evaluate(condition, event_name="pull_request", needs=needs, inputs={"held": True}):
-            return str(step.get("name") or step.get("uses") or step.get("run"))
-    return ""
-
-
-@pytest.mark.parametrize(
-    ("path", "job"),
-    [
-        (TEST, "timing"),
-        (TEST, "pytest"),
-        (RUNNER, "combine"),
-        (RUNNER, "docs"),
-        (".github/workflows/platform-guest-linux.yml", "guest-linux"),
-    ],
-)
-def test_a_held_job_fails_before_it_checks_out_or_installs_anything(path: str, job: str) -> None:
-    assert first_step_that_runs(path, job, review_1_result="failure") == "The run is not held for Review 1"
-
-
-@pytest.mark.parametrize("path", hold.CONFIG.workflows)
-def test_a_released_run_and_a_push_run_every_job(path: str) -> None:
-    for event_name, review_1 in (("pull_request", "success"), ("push", "skipped")):
-        ran = play(path, event_name=event_name, review_1=review_1, outputs=FULL)
-        # every job runs and passes; only the docs job, which runs for documentation alone, is ruled out
-        others = {name: result for name, result in ran.items() if result != "success"}
-        assert others == ({"docs": "skipped"} if path == RUNNER else {}), (path, event_name)
-    # documentation alone in the platform areas: the docs job instead of the shards and the guest tests, no legacy
-    # suite; the deciding job passes
-    narrow = play(path, event_name="pull_request", review_1="success", outputs=NARROW)
-    assert narrow[DECIDING[path]] == "success", path
-    assert "failure" not in narrow.values(), path
-
-
-def test_a_code_change_skips_only_what_its_plan_left_out() -> None:
-    """A code change whose selection leaves the Linux guest tests out (scripts/ci_plan.py, #621) skips them, and only
-    them besides the docs job, and the run passes; held, `plan` still answers and the run fails at `combine`, and a
-    `plan` that failed answers nothing, so the guest tests run."""
-    released = play(RUNNER, event_name="pull_request", review_1="success", outputs=SELECTED)
-    others = {name: result for name, result in released.items() if result != "success"}
-    assert others == {"docs": "skipped", "guest-linux": "skipped"}
-    held = play(RUNNER, event_name="pull_request", review_1="failure", outputs=SELECTED)
-    assert (held["plan"], held["guest-linux"], held["combine"]) == ("success", "skipped", "failure")
-    unanswered = {**FULL, ("plan", "guest_linux"): ""}
-    assert play(RUNNER, event_name="pull_request", review_1="success", outputs=unanswered)["guest-linux"] == "success"
-
-
-def test_the_guard_lifecycle_refuses_a_held_head_and_accepts_the_released_one() -> None:
-    """`ci_state` of the guard with this repository's lifecycle configuration, on the check runs a held head and a
-    released head produce (`play`)."""
-    lifecycle = json.loads((ROOT / ".github/pr-guard.json").read_text(encoding="utf-8"))["lifecycle"]
-
-    def state(review_1: str, *, release_run: str | None = None) -> list[str]:
-        github = GitHub()
-        runs: list[dict[str, Any]] = []
-        checks: list[dict[str, Any]] = []
-        if release_run is not None:
-            # a run of the release workflow on the default branch's tip, which is the head of the release pull request
-            runs.append(run(9, hold.CONFIG.release_workflow, conclusion=release_run) | {"check_suite_id": 900})
-            checks.append(
-                {
-                    "id": 999,
-                    "name": "release",
-                    "status": "completed",
-                    "conclusion": release_run,
-                    "check_suite": {"id": 900},
-                    "app": {"id": 15368},
-                }
-            )
-        for index, path in enumerate(hold.CONFIG.workflows, start=1):
-            results = play(path, event_name="pull_request", review_1=review_1)
-            conclusion = "failure" if "failure" in results.values() else "success"
-            runs.append(run(index, path, conclusion=conclusion) | {"check_suite_id": 100 + index, "pull_requests": []})
-            for job, result in results.items():
-                # GitHub names a check after the job's name; a matrix job that never started keeps its placeholder
-                name = str(workflow(path)["jobs"][job].get("name", job))
-                if result != "skipped":
-                    name = name.replace("${{ matrix.shard }}", "1")
-                checks.append(
-                    {
-                        "id": 1000 + len(checks),
-                        "name": name,
-                        "status": "completed",
-                        "conclusion": result,
-                        "check_suite": {"id": 100 + index},
-                        "app": {"id": 15368},
-                    }
-                )
-        github.set(
-            f"/repos/{REPO}/actions/runs?head_sha={HEAD}&per_page=100&page=1",
-            200,
-            {"total_count": len(runs), "workflow_runs": runs},
-        )
-        github.set(
-            f"/repos/{REPO}/commits/{HEAD}/check-runs?filter=latest&per_page=100&page=1",
-            200,
-            {"total_count": len(checks), "check_runs": checks},
-        )
-        github.set(f"/repos/{REPO}/commits/{HEAD}/statuses?per_page=100", 200, [])
-        assessment = SimpleNamespace(
-            repo=REPO, pr=NUMBER, head_sha=HEAD, base_ref="develop", ok=False, status="fail", report_status="missing"
-        )
-        pull: dict[str, Any] = {
-            "labels": [],
-            "head": {"sha": HEAD, "repo": {"full_name": REPO}},
-            "merge_commit_sha": None,
-        }
-        reasons, _latest = ci_state(github.api(), assessment, lifecycle, pull)
-        return reasons
-
-    held = state("failure")
-    assert "CI not green: .github/workflows/test.yml (failure)" in held
-    assert "Required CI check not green: .github/workflows/test.yml / pytest" in held
-    for name in ("review 1", "static", "web", "combine"):
-        assert f"CI check not green: {name} (failure)" in held
-    assert state("success") == []
-    # the release workflow is ignored by the lifecycle like the guard itself: a failed or cancelled release run on the
-    # head of the release pull request never holds it
-    assert state("success", release_run="failure") == []
-    assert state("success", release_run="cancelled") == []
-    assert hold.CONFIG.release_workflow in lifecycle["ignored_workflows"]
+def test_no_label_signal_or_release_workflow_is_left() -> None:
+    assert not (WORKFLOWS / "platform-review-hold.yml").exists()
+    assert not (WORKFLOWS / "platform-ci-signal.yml").exists()
+    for path in sorted(WORKFLOWS.glob("*.y*ml")):
+        on = triggers(path.name)
+        pull = on.get("pull_request") or {}
+        if "labeled" in (pull.get("types") or []):
+            assert path.name in (*FAST, REQUIRED), path.name

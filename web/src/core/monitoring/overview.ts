@@ -14,6 +14,11 @@
 // - **the tree** device → VM → session: a session belongs to the listed VM its row names (`vm_id`); anything else is
 //   listed separately. Work VMs (KOR-29; agent docs/platform/spec/13-work-vm.md section 10) hang below the session they
 //   belong to (device → VM → session → work VM); an older hub sends no `workvms` list (none).
+// - **CPU health** of a VM and a work VM (CPU-HEALTH, 08-monitoring.md sections 1 and 6): the guest's busy share, a
+//   work VM's busy share of its job limit (vCPUs − 1), the CPU pressure (PSI, percent 0…100) and the load, and the hub's
+//   `cpu_state` of the item (ok, tight, full or null); an older hub omits all of them. A live `metrics` frame carries the
+//   CPU state of its sample, which replaces the item's with the sample, so a badge always belongs to the values shown
+//   beside it.
 import { HubError } from '../net/signedFetch';
 import {
   type Capacity,
@@ -23,7 +28,6 @@ import {
   capacityReasons,
   isCapacity,
 } from '../org/capacity';
-import { withNameHint } from '../org/name-hint';
 import { isRecord } from '../registry';
 
 export interface MetricSample {
@@ -50,7 +54,33 @@ export interface MetricSample {
   readonly guest_mem_available_share: number | null;
   /** When the sample turns stale (the hub's, 60 s after `ts`). */
   readonly stale_at: string;
+  // CPU health measured inside the guest of a VM or work VM (CPU-HEALTH); absent from an older hub
+  /** Busy share of the guest's vCPUs since the previous sample (0…1). */
+  readonly cpu_busy_ratio?: number | null;
+  /** A work VM's busy share of the vCPUs its jobs may use (vCPUs − 1, #374) since the previous sample (0…1). */
+  readonly cpu_job_busy_ratio?: number | null;
+  /** Percent (0…100) of the last 10 s in which some task waited for a CPU. */
+  readonly cpu_psi_some_avg10?: number | null;
+  readonly cpu_psi_some_total_usec?: number | null;
+  readonly load1?: number | null;
+  /** Whether the guest's CPU probe answered (null: not asked). */
+  readonly cpu_probe?: CpuProbe | null;
 }
+
+export type CpuProbe = 'ok' | 'unavailable';
+
+/** The optional CPU health fields of a sample (number or null when present). */
+export const CPU_FIELDS = [
+  'cpu_busy_ratio',
+  'cpu_job_busy_ratio',
+  'cpu_psi_some_avg10',
+  'cpu_psi_some_total_usec',
+  'load1',
+] as const;
+
+/** The levels of `cpu_state` (`contracts/api/objects.json#/$defs/cpu_state`). */
+export const CPU_STATES = ['ok', 'tight', 'full'] as const;
+export type CpuState = (typeof CPU_STATES)[number];
 
 /** The hub's shares of a sample. */
 export const SHARE_FIELDS = ['mem_share', 'disk_share', 'guest_mem_available_share'] as const;
@@ -110,8 +140,7 @@ export interface MonitoredDevice extends Sampled, CapacityFigures {
   readonly capacity_low: boolean;
   /** What the hub found short (`capacityReasons`, CAPACITY-STATE; null from an older hub). */
   readonly capacity_reasons: readonly CapacityReason[] | null;
-  /** The hardware name the device's runner proposed (`nameHint`), absent while none is known. */
-  readonly name_hint?: string;
+  // the hub's `name_hint` of a row is not read here: a device is named on its card from the device list (ADR-760)
 }
 
 export interface MonitoredVm extends Sampled {
@@ -119,6 +148,10 @@ export interface MonitoredVm extends Sampled {
   readonly device_id: string;
   readonly wg_id: string | null;
   readonly state: string;
+  /** The hub's CPU state of the VM; null without a fresh measured sample and from an older hub. */
+  readonly cpu_state: CpuState | null;
+  /** The `ts` of the live sample whose CPU state a `metrics` frame brought (absent: that of the read). */
+  readonly judged?: string;
 }
 
 export interface MonitoredSession extends Sampled {
@@ -140,6 +173,10 @@ export interface MonitoredWorkvm extends Sampled {
   readonly task_id: string;
   readonly wg_id: string;
   readonly state: string;
+  /** The hub's CPU state of the work VM; null without a fresh measured sample and from an older hub. */
+  readonly cpu_state: CpuState | null;
+  /** The `ts` of the live sample whose CPU state a `metrics` frame brought (absent: that of the read). */
+  readonly judged?: string;
 }
 
 /** What the screen warns about, counted by the hub over everything the member sees and before the session cap. */
@@ -183,8 +220,43 @@ export function isSample(value: unknown): value is MetricSample {
     typeof value.reachable === 'boolean' &&
     isText(value.state) &&
     NUMERIC_FIELDS.every((field) => isNumberOrNull(value[field])) &&
-    SHARE_FIELDS.every((field) => isShareOrNull(value[field]))
+    SHARE_FIELDS.every((field) => isShareOrNull(value[field])) &&
+    CPU_FIELDS.every((field) => value[field] === undefined || isNumberOrNull(value[field])) &&
+    (value.cpu_probe === undefined || value.cpu_probe === null || isCpuProbe(value.cpu_probe))
   );
+}
+
+const isCpuProbe = (value: unknown): value is CpuProbe => value === 'ok' || value === 'unavailable';
+
+/** The hub's `cpu_state` of an item; null when absent, null or unknown (an older hub). */
+export function cpuState(value: unknown): CpuState | null {
+  return (CPU_STATES as readonly unknown[]).includes(value) ? (value as CpuState) : null;
+}
+
+export interface CpuHealth {
+  /** Busy share of the vCPUs (0…1), null for the first sample of a VM. */
+  readonly busy: number | null;
+  /** A work VM's busy share of its job limit (0…1); null for a workgroup VM or when unknown. */
+  readonly jobBusy: number | null;
+  /** CPU pressure: percent (0…100) of the last 10 s in which some task waited for a CPU. */
+  readonly psiSome: number | null;
+  readonly load1: number | null;
+  readonly probe: CpuProbe | null;
+}
+
+const CPU_HEALTH_FIELDS = ['cpu_busy_ratio', 'cpu_job_busy_ratio', 'cpu_psi_some_avg10', 'load1'] as const;
+
+/** The CPU health of a sample, null when it carries none (an older hub, a device or session). */
+export function cpuHealth(sample: MetricSample | null): CpuHealth | null {
+  if (sample === null) return null;
+  if (sample.cpu_probe === undefined && CPU_HEALTH_FIELDS.every((field) => sample[field] === undefined)) return null;
+  return {
+    busy: sample.cpu_busy_ratio ?? null,
+    jobBusy: sample.cpu_job_busy_ratio ?? null,
+    psiSome: sample.cpu_psi_some_avg10 ?? null,
+    load1: sample.load1 ?? null,
+    probe: sample.cpu_probe ?? null,
+  };
 }
 
 export function isUsage(value: unknown): value is Usage {
@@ -220,7 +292,6 @@ function device(item: unknown): MonitoredDevice | null {
     capacity_low: item.capacity_low,
     ...figures,
     capacity_reasons: capacityReasons(item.capacity_reasons),
-    ...withNameHint(item.name_hint),
     ...part,
   };
 }
@@ -230,7 +301,8 @@ function vm(item: unknown): MonitoredVm | null {
   if (item.wg_id !== null && !isText(item.wg_id)) return null;
   const part = sampled(item);
   if (part === null) return null;
-  return { vm_id: item.vm_id, device_id: item.device_id, wg_id: item.wg_id, state: item.state, ...part };
+  const { vm_id, device_id, wg_id, state } = item;
+  return { vm_id, device_id, wg_id, state, cpu_state: cpuState(item.cpu_state), ...part };
 }
 
 function session(item: unknown): MonitoredSession | null {
@@ -250,7 +322,7 @@ function workvm(item: unknown): MonitoredWorkvm | null {
   const part = sampled(item);
   if (part === null) return null;
   const { workvm_id, device_id, session_id, task_id, wg_id, state } = item;
-  return { workvm_id, device_id, session_id, task_id, wg_id, state, ...part };
+  return { workvm_id, device_id, session_id, task_id, wg_id, state, cpu_state: cpuState(item.cpu_state), ...part };
 }
 
 function items<T>(value: unknown, parse: (item: unknown) => T | null): T[] {
@@ -290,17 +362,30 @@ export interface LiveSample {
   readonly entity_kind: EntityKind;
   readonly entity_id: string;
   readonly sample: MetricSample;
+  /** A VM's or work VM's CPU state of this very sample (CPU-HEALTH); absent from an older hub. */
+  readonly cpu_state?: CpuState | null;
 }
 
 const KINDS: readonly string[] = ['device', 'vm', 'session', 'workvm'];
 
-/** The samples of a `metrics` frame (`{samples:[{entity_kind, entity_id, sample}]}`); malformed ones are left out. */
+/**
+ * The samples of a `metrics` frame (`{samples:[{entity_kind, entity_id, sample, cpu_state?}]}`); malformed ones are
+ * left out.
+ */
 export function frameSamples(data: unknown): LiveSample[] {
   if (!isRecord(data) || !Array.isArray(data.samples)) return [];
-  return data.samples.filter(
-    (item): item is LiveSample =>
-      isRecord(item) && KINDS.includes(item.entity_kind as string) && isText(item.entity_id) && isSample(item.sample),
-  );
+  const found: LiveSample[] = [];
+  for (const item of data.samples) {
+    if (!isRecord(item) || !KINDS.includes(item.entity_kind as string) || !isText(item.entity_id)) continue;
+    if (!isSample(item.sample)) continue;
+    found.push({
+      entity_kind: item.entity_kind as EntityKind,
+      entity_id: item.entity_id,
+      sample: item.sample,
+      ...(item.cpu_state !== undefined && { cpu_state: cpuState(item.cpu_state) }),
+    });
+  }
+  return found;
 }
 
 type Monitored = MonitoredDevice | MonitoredVm | MonitoredSession | MonitoredWorkvm;
@@ -323,10 +408,21 @@ const listOf = (overview: Overview, kind: EntityKind): readonly Monitored[] =>
         ? overview.sessions
         : overview.workvms;
 
-/** `item` with `sample` as its newest sample, if it is newer than the current one (else `item` itself). */
-function withSample<T extends Sampled>(item: T, sample: MetricSample): T {
+/**
+ * `item` with the live sample as its newest sample, if it is newer than the current one (else `item` itself); a VM's
+ * or work VM's CPU state comes with it when the frame carries it, so a badge never belongs to an older sample than the
+ * values beside it.
+ */
+function withSample<T extends Sampled>(item: T, live: LiveSample): T {
+  const { sample } = live;
   if (item.latest !== null && Date.parse(sample.ts) <= Date.parse(item.latest.ts)) return item;
-  return { ...item, latest: sample, stale: false };
+  const judged = 'cpu_state' in item && live.cpu_state !== undefined;
+  return {
+    ...item,
+    latest: sample,
+    stale: false,
+    ...(judged && { cpu_state: live.cpu_state, judged: sample.ts }),
+  };
 }
 
 /** The key of an entity in `unknown` lists: `<kind> <id>`. */
@@ -354,14 +450,15 @@ export function applySamples(
   };
   const unknown: string[] = [];
   let changed = false;
-  for (const { entity_kind: kind, entity_id: id, sample } of samples) {
+  for (const live of samples) {
+    const { entity_kind: kind, entity_id: id } = live;
     const list = all[kind] as Monitored[];
     const index = list.findIndex((item) => idOf(kind, item) === id);
     if (index < 0) {
       unknown.push(entityKey(kind, id));
       continue;
     }
-    const next = withSample(list[index]!, sample);
+    const next = withSample(list[index]!, live);
     if (next !== list[index]) {
       list[index] = next;
       changed = true;
@@ -380,13 +477,17 @@ const tsOf = (sample: MetricSample): number => Date.parse(sample.ts);
 function carry<T extends Sampled>(old: T | undefined, item: T): T {
   if (old === undefined || old.latest === null) return item;
   if (item.latest === null || tsOf(item.latest) < tsOf(old.latest)) {
-    return { ...item, latest: old.latest, stale: old.stale };
+    // the newer live sample stays, and with it the CPU state a frame brought for that very sample
+    const vm = old as Partial<MonitoredWorkvm>;
+    const own = vm.judged !== undefined && vm.judged === old.latest.ts;
+    const judged = own && { cpu_state: vm.cpu_state, judged: vm.judged };
+    return { ...item, latest: old.latest, stale: old.stale, ...judged };
   }
   return item;
 }
 
 /** A newly read overview with the samples of the previous one carried over: a live sample newer than the read one is
- *  kept. */
+ *  kept, with the CPU state a frame brought for it. */
 export function carryOver(previous: Overview | null, next: Overview): Overview {
   if (previous === null) return next;
   const devices = new Map(previous.devices.map((item) => [item.device_id, item]));

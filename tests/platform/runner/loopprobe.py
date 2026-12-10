@@ -26,8 +26,10 @@ from typing import Any
 import pytest
 
 MIB = 1024 * 1024
-BOUND_S = 0.2
-"""How long the loop may stand still: a concurrent trivial coroutine is answered within this bound."""
+BOUND_S = 0.4
+"""How long the loop may stand still: a concurrent trivial coroutine is answered within this bound. It lies below the
+`SlowDisk` wait (0.5 s), so a single write in the loop's thread still exceeds it, and far enough above the scheduling
+delays of a loaded test machine (0.226 s measured with 12 xdist workers beside the export's worker threads)."""
 PROBE_S = 0.005
 
 

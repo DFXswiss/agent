@@ -125,7 +125,8 @@ async def app_client(context: Any, found: app.App, scope: app.Scope) -> AsyncIte
     tokens = app.tokens_for(settings)
     async with jwt_client(context, found) as signer:
         grant = await tokens.grant(signer, found, scope, settings.wall())
-    client = settings.client(grant.token, f"installation:{grant.installation_id}")
+    # its kept answers are the installation's, repository's and permission set's, not the hourly token's (ADR-809)
+    client = settings.client(grant.token, f"installation:{grant.installation_id}", cache_key=grant.cache_key)
     client.source, client.company_app, client.bot_id = app.SOURCE, found.slug, found.user_id
     client.app_permissions = dict(grant.permissions)
     async with client:
@@ -153,7 +154,7 @@ async def app_installation_lists(
         async with jwt_client(context, found) as signer:
             for number in await tokens.every(signer, found):
                 grant = await tokens.grant(signer, found, app.Scope(None, None), settings.wall(), installation=number)
-                async with settings.client(grant.token, f"installation:{number}") as client:
+                async with settings.client(grant.token, f"installation:{number}", cache_key=grant.cache_key) as client:
                     lists.append(await client.items(path, key=key))
     return lists
 

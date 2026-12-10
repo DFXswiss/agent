@@ -115,7 +115,7 @@ function Picture({ watch, current }: { readonly watch: BrowserWatch; readonly cu
             <span className="rounded bg-red-700 px-2 py-0.5 font-semibold text-white" data-testid="browser.live.badge">
               {t('browser.live.badge')}
             </span>
-            {/* always rendered, hidden while the frame is fresh (no branch the built chunk could reprint) */}
+            {/* always rendered, hidden while the frame is fresh */}
             <span className="text-amber-800" data-testid="browser.live.age" hidden={!showsAge(age)}>
               {t('browser.live.age', { age: formatRuntime(age) })}
             </span>

@@ -112,6 +112,7 @@ Signature/AAD labels (all prefixed with `P`): `invite-register\0` (registration 
 `agent-recover\0` **(new, ADR-071)**: the account of an agent alone proves possession with Ed25519 signatures instead
 of WebAuthn and needs no PRF-derived key (the agent holds the identity, as after a pairing); `context\0` (manifest signature) and `context-chunk\0` (chunk AAD)
 **(new, KOR-33)**; `platform-key-cert\0`, `platform-wrap\0` and `platform-cred\0` **(new, ADR-470, §4.15)**;
+`platform-github-delivery\0` **(new, ADR-798 addendum 1, §4.15)**;
 `password-kek\0`, `passphrase-kek\0`, `opaque-cid\0`, `opaque-rid\0`, `opaque-server`, `session-bind\0`,
 `access-key\0`, `bundle-key\0`, `key-login\0`, `key-register\0`, `method-add\0`, `method-proof\0` and `email-verify\0`
 **(new, ADR-563, §4.16–§4.18; built from AUTH-02)**. With ADR-563 the agent labels `agent-account\0` and
@@ -186,6 +187,7 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 | `whiteboard.entry` / `whiteboard.edit` / `whiteboard.delete` (org level, `ref` = entry) | org | user | org admin |
 | `whiteboard.entry` / `.edit` / `.delete` (wg level: `task=""`; task level: `task` set) | wg | user | wg write |
 | `settings.workgroup` | wg | user | wg write |
+| `settings.skills` | org | user | org admin; header `wg`/`task` empty, `ref` = the organization or a workgroup (ADR-433; the hub requires a `ref`, the device refuses one that is neither in its verified log at `lh`) |
 | `rules.org` (`wg`, `task`, `session`, `ref` empty; the rules of the organization, ADR-478 §2) | org | user | org admin |
 | `rules.workgroup` (`wg` = `scope_id`; `task`, `session`, `ref` empty; the rules of the workgroup, ADR-478 §2) | wg | user | wg write |
 | `task.meta` | wg | user or device | user: wg write; device: assigned to wg (only as result of `task.set_title`, or of `person.request` for the task it captures, ADR-351); at the hub also: `task` names a task of the event's workgroup, for a task created in the same request the workgroup it is created in, while no stored event of another workgroup names that task ID (`header_invalid`) |
@@ -208,9 +210,9 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 ```
 
 `kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`, `personal_rules`, `kas`,
-`cloudflare_pages`}; `cloudflare_pages {api_token, account_id, projects, use?}` is a Cloudflare API token for Pages
-deployments with its account, the owner's list of projects and the release (ADR-524; only the device opens it, for
-`cloudflare.pages_deploy` and `cloudflare.pages_rollback`).
+`cloudflare_pages`, `telegram_bot`}; `cloudflare_pages {api_token, account_id, projects, use?}` is a Cloudflare API
+token for Pages deployments with its account, the owner's list of projects and the release (ADR-524; only the device
+opens it, for `cloudflare.pages_deploy` and `cloudflare.pages_rollback`).
 Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}` (or, for a company record
 only, the GitHub App form below), `anthropic_api_key {key}`,
 `claude_subscription {token, email, kind:"setup_token"|"login_token", expires_at?}` (`login_token`: transferred from
@@ -221,7 +223,21 @@ into every new session of the user; ADR-344 – no secret, but user content the 
 general record, with `wg` the user's record for that workgroup, whose text may be empty, ADR-478 §3; `quote` and
 `prompt` only together and only with `wg`), `kas {login, password}` (the login of the user's KAS account at the mail
 provider; only the user's agent tool uses it, for `subscriptions mailbox --from-kas`, 11-agent-access.md section 8.4;
-devices cache it like every record of the user, no device request uses it). Authors: the
+devices cache it like every record of the user, no device request uses it), `telegram_bot {token, bot_id,
+bot_username|null, accounts:[{user_id, chat_id, linked_at}], notice_confirmed_at}` (ADR-706: the user's own Telegram
+bot of the hosted orchestrator, one record per user; `bot_id` the token's numeric prefix, also sent in plaintext with
+the `PUT` and kept in `hub.telegram_bot_use`; `accounts` the explicitly linked Telegram accounts, at most 10, each
+`user_id` once, added by the device that answers a `telegram.link` (§4.5) and removed by the owner; `notice_confirmed_at`
+when the owner confirmed that Telegram chats are not end-to-end encrypted; the token is opened only on the executing
+device, never in a session, a VM or a log, and that device also handles the chat texts in plaintext and downloads a
+linked account's voice messages with the token (`getFile` and the download), carrying the audio in memory, for the one
+hand-over only, to the orchestrator's guest, which transcribes it offline; the transcript becomes the prompt
+(ADR-835) - ADR-538 already
+places the bridge, its token and `telegram.link` at the central executor, only their package step (a §2 row and an
+entry in P4) waits for the owner's decision, and the deviation ends at the latest with P6, whose strip removes the
+credential cache the bridge reads the record through, while the chat texts are session content under ADR-538 §4a /
+P7 (D-538-3); open deviation (ADR-706)).
+Authors: the
 owner (browser) or a device that holds `CK` and acted on a device request of the owner. `version` = previous version
 + 1 (1 for a new record), set by the author and checked by the hub against `expected_version`.
 
@@ -246,7 +262,7 @@ from it is stored, logged or sealed anywhere else; installation tokens live in t
 
 ### 4.5 Device request and response **(new)**
 
-Requests from a user to one device (GitHub connect, Claude login, credential and mailbox check, the fresh read of pull-request states `github.pull_status` of ADR-084 §2):
+Requests from a user to one device (GitHub connect, Claude login, credential and mailbox check, the fresh read of pull-request states `github.pull_status` of ADR-084 §2, the link of a Telegram account `telegram.link` of ADR-706 – its body carries `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`, never the code):
 `{"header":{"v":1,"id","user","device","kind","follows","ts","enc_alg":"HPKE-X25519-A256GCM"},"ct":b64u(enc‖ct),"sig"}`
 with HPKE to the device X25519 key, `info = P‖"request-wrap\0"‖canonical(header)`, signature by the user
 identity over `P‖"request-sig\0"‖canonical(header)‖ct_raw`. Responses use the same format, encrypted to the user
@@ -601,6 +617,13 @@ Implementations: `agent_hub.crypto.attachment`, the runner's copy `agent_runner.
   active platform device any more. A reader keeps the wrapper with the `CK` it took and drops that `CK` once its
   platform log no longer holds the wrapper's certification valid - also after a new certification of the same device
   (it never seals such a `CK` again).
+- **A GitHub delivery's routed fields** (ADR-798 addendum 1, A1.3a): `b64u(enc‖ct)` = HPKE seal of
+  `canonical({"head_sha","number","repo","state"})` (each null when the delivery names none) to the `kem` of the newest
+  certified epoch e with `info = P‖"platform-github-delivery\0"‖canonical({"epoch":e,"seq":s})`, s the delivery's
+  `seq` in the hub's feed. The hub seals them when it stores a verified delivery and keeps only the ciphertext
+  (`hub.github_delivery.sealed`); a platform device opens them with `PK_e` (`open_github_delivery`). No signature: the
+  hub is the only writer and a device acts on a delivery only to end kept answers early and to wake waits, which the
+  slow fallback poll reaches anyway. A ciphertext moved to another `seq` or epoch does not open.
 - Recipients are platform devices only (`hub.device.kind = platform`, certified); a device of an organization never
   receives `PK` (the hub refuses, its runner never asks). Every platform device seals each user `CK` it holds from its
   own source (a wrap or a package, never one it took through the platform key) for the newest usable epoch and opens
@@ -612,6 +635,23 @@ Implementations: `agent_hub.crypto.attachment`, the runner's copy `agent_runner.
 > devices named in a root-signed central certificate, and every `CK` is sealed for it; nobody seals a `CK` for an
 > epoch of the platform key above any more. Runner devices keep the platform key above only for reading until the
 > strip (P6) and receive no platform-key wrap afterwards (§6.3). This section describes the state built today.
+
+### 4.15a Central certificate **(new, ADR-538 §1, step P1, rule E-62)**
+
+The role of a central executor - a platform device the platform log certifies like every other - is named by a
+root-signed certificate outside the platform log, as the platform-key certificate of §4.15 is, so that older verifiers
+do not stop at an unknown entry type (`agent_hub.crypto.central`):
+
+- **Certificate.** `{"cert": {"device", "seq", "v": 1}, "sig"}` with
+  `sig = Ed25519_root(P‖"central-cert\0"‖canonical(cert))`; `device` a UUIDv7, `seq` the head of the platform log the
+  root saw when it signed.
+- **Validity.** A verifier takes a certificate only when its signature verifies under the platform root key and its
+  verified platform log certifies `device` at `seq`: the device's current certification was made at or before `seq`
+  and has not ended. A decertification ends the role at once; a recertified device needs a new certificate.
+- **Use.** Only new code reads it. From step P1 the hub routes credential work only to devices named in a valid
+  certificate (03-api.md §4.16a); from step P5 the central platform key is wrapped only for them (the note of §4.15).
+  A runner device is never named in one; the operator signs it with `agent-hub platform central --device ID` at the
+  head of the platform log it verified itself.
 
 ### 4.16 Access key **(new, ADR-563 §5; built by AUTH-02 and AUTH-04)**
 
@@ -1130,18 +1170,21 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 | User settings (model access preference, model choice, locale) | session start |
 | Admission (ADR-060): `user_certify` entries, the identity proof of a platform registration, the capabilities a device announced (`device.features`), which account looked up which identity or account code (read log); the hardware name a device's runner proposes for it (`device.name_hint`: a Mac's model and chip, a Linux computer's maker and model, else its host name – never the label, which stays sealed in `device.profile`) | direct admission without consent steps; the name of a device without a label |
 | Conflict watch of pull-request links (ADR-608): per link (opaque tag, epoch) the merge state the device last read (`clean`, `conflict`, `checking`, `merged`, `closed`), when it was read (`checked_at`) and reported (`polled_at`), since when the link has been in a conflict (`conflict_since`), the opaque conflict key (an HMAC under `k_conflict`, §4.11b; never a SHA), the key, time and session a session was told of (`told_*`), and at most one conflict notice sealed under `k_notice` of fixed length with its task (`hub.pr_link_notice`, §4.11b); in `GET /v1/device/pr-watch` the link's origin and the state of the task's newest main session; the audits `pr.conflict {epoch, event}` and `read.device.pr_watch`; never repository, number, branch, path or text | the order of the assignment, `pr list`/`pr show` without a device read (except `pr show` of a kept conflict), once per conflict, the notice for a session that ended (relayed to the task's next session) |
+| GitHub's webhooks (ADR-798 addendum 1): per hook the GitHub owner's login, the hub's own HMAC secret (made by the hub, answered once to the platform operator, never to a device), who created it and when, when it ends; per verified delivery its GitHub delivery ID, hook, event, action, the time the payload names and the receipt time, and the daily counts of received deliveries by event and refused ones by reason. The body of a delivery passes through the hub's memory while it verifies it (signature, owner) and is never stored; its repository, head commit, pull request number and state are stored only sealed for the platform key (§4.15) | verifying GitHub's deliveries, replay guard, the feed of the platform devices, monitoring |
 | Context checkpoints (ADR-072): object, task, session, author device and workgroup IDs, epoch, chunk count, sizes, digest and chunk hashes, the manifest (salt, times), upload and commit times; pull-request links: opaque tag, epoch, task and session or the user who linked it (KOR-48), when, and the sealed body of fixed length (§4.11a); per operation that touched a pull request the same tag with the task, session, role and time, per person who asked a task the same with the user (ADR-650); restore outcomes (`context_restore`, `context_reason`: restored, workspace partial/omitted, fallback reason) | storage, quotas, pruning, the newest checkpoint for a restore, PR → task lookup, the notice on the task |
 | Attachments of prompts (ADR-109): object, workgroup, organization and uploading user IDs, chunk count, sizes, chunk hashes and the digest, upload and commit times; never the file name, the media type, the content or which prompt names the object | storage, quotas, removal of abandoned uploads |
 | Agents of a user (`11-agent-access.md` §2): agent ID, public keys, state, times, claim hash, the source address of an open pairing (≤ 70 min), which login confirmed which pairing, which actions were taken by an agent (`agent_id` of audit rows), whether a pairing is a remote one and its nonce; the sealed identity, the sealed label and the sealed handover of a remote pairing are ciphertexts the hub cannot open | delegated agent access (ADR-056, ADR-067) |
 | Shared sessions (ADR-083): which person triggered an operation, a session and a consumption item (`triggered_by`, IDs only), the daily consumption sum per person, which prompt came through the author's agent, withdrawal requests of prompts (event ID, author, times, outcome) | audit ("triggered by"), consumption per person, the visible queue |
 | Session reads (ADR-089 §4): which session read which workgroup, task or level, when, with which result, on the instruction of which person (`read.session.<tool>` audit with `read_wg_id`, `triggered_by`; IDs only); the subagent limits of the hub (operator settings, ADR-088) | audit of reads ([§8 point 6](../KONZEPT.md#k-8-b6)), check H4 |
 | Device request kind `github.pull_status` (KOR-48, ADR-084 §2): which user asked which device for a fresh read of pull-request states, when; the body (organization, workgroup, task, repositories, numbers) and the answer are HPKE end to end | routing of device requests |
+| The Telegram bot of a user's hosted orchestrator (ADR-706): the record's metadata as for every credential, the columns of `hub.telegram_bot_use` beside its row ID `id`, `credential_id` and `owner_id`: `bot_id` (the bot's numeric ID, the token's public prefix), `state` (`unchecked`, `ok`, `token_revoked`, `conflict`, `unreachable`, `mismatch`), `state_at` (when the state was last set), the counters `refused` and `blocked`, `device_id` (the reporting device), `removed_at` (when the record was deleted or replaced by another bot: the row stays, unclaimed, E-66) and `claimed` (the reporting device's `getMe` named the bot with the owner's token: the claim that keeps the bot from other users; the device of an ended newest main session takes no new claim, a held claim stays; a stored mismatch keeps the counters and the `device_id` of the device that counted them; a bot ID alone claims nothing, so naming another person's bot without its token blocks nobody - the remaining window is the time until a device confirmed a claim, and a device that reports `ok` without a check, ADR-706 "Security"); the record ID and version every report of a device names; the `telegram.status` audit detail (the state, the counters, the claim; when a report replaces the counters or the reporting device, the former device and the counters it replaced; for a stored mismatch, the counters it reported (`reported_*`)); the device request kind `telegram.link` (which user asked which device, when). Never the token, the bot's name, a linked account or chat, the link code or its hash (HPKE inside the request) or a text: Telegram texts are sealed `prompt` and session events like every other | one bot per user, the status in the settings |
 | Rights profiles (ADR-094): names of the own profiles of an organization or workgroup, the operation types they allow, their read reach, who changed them and when; the profile snapshot of a task or a child session (name, types, reach); the profile name a subagent request names (`child_profile`) | checks H2b of the hub, the device state, the session tree |
 | Working modes (ADR-098, KOR-75; `hub.task_mode`): the names and catalogue versions of the modes of a task, on or off, who chose them (`chosen_by`), how (`web`, `tool`, `sentence`, `inherited`), the `task.mode` operation and the originating task, who changed them when and why (`person`, `session`, `chooser_left`); the driver state as metadata (step name, counters, times). The quote of a sentence never reaches the hub (sealed in `operation.params`); settings only sealed under the workgroup key (`settings_sealed`) | the device state `task_modes`, the task row, audit `task.mode_on`/`task.mode_off`, revocation when the chooser loses write access |
 | Support (ADR-096): which users hold the role `support` and the display names the operator set for them, which workgroups are released to support with which access since when and by whom, the first access of a person per release, every read and write of a support person as audit metadata | rights, notifications, the organization's audit |
 | Platform key (ADR-470): the certificates of its epochs (X25519 public key, platform-log `seq`, root signature), which platform device holds a wrap of which epoch and who wrapped it, which user's `CK` epoch is sealed for which platform epoch and by whom; the wraps themselves are HPKE ciphertext | delivery to the platform devices, change notices |
 | Captured tasks as tickets (ADR-107, ADR-455): a task's status, urgency, person (user ID) and topic ID; links between two tasks of one organization (`hub.task_link`: link ID, the two task IDs, the kind `relates`/`blocks`/`duplicates`, who created it and when) and their audit rows on both tasks; which person pinned which task of an organization to the top of the view "Who started whom", when, and when the pin ended (`hub.task_pin`, ADR-715, kept after an unpin by E-66, with the audit rows `task.pin`/`task.unpin`); that a task came from a bulk import (`imported` in its `task.create` row). Titles, descriptions, repositories, topic and label names, custom field definitions and values, labels of a task and saved views stay sealed (`task.meta`, `topic.profile`, `topic.fields`, `task.fields`, `label.profile`, `view.profile`) | filters, counters and order of the dashboard at the hub; links shown on both tasks without a scan; the task history; the order of "Who started whom" in every browser of the person |
 | Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device for new sessions, which operator (user ID), and the reason the operator wrote (`device.placement_pause_reason`, one line of at most 200 characters; never in an audit detail) | scheduling, the platform overview, audit `device.pause`/`device.resume` |
+| Production logs (ADR-775): which workgroups are released for them, by whom and since when; for every attempt of a session's `loki.query` the LogQL text, the time range, limit, direction, outcome and number of entries, with task, session, task owner, the person of the turn and device (`hub.log_query`; audit `loki.read` with the text's SHA-256). While it runs the query the hub holds the query's result in memory only and relays it to the device; it never stores, caches or logs it - the session's history keeps it sealed under the workgroup key | the hub runs the query with its own read login at the log store; release, bounds, audit |
 | Community metadata of `14-community.md` §2.3 (message IDs, authors, times, sizes, tombstones, key epochs and checks, key requests, members, read positions, mutes, moderators) | community (ADR-069); names and texts are ciphertext under the community key |
 
 Not visible: everything listed as confidential in `00-overview.md` §3, invitation and recovery codes, PRF
@@ -1183,6 +1226,7 @@ Log: `seq_conflict`, `log_empty`, `log_chain`, `log_genesis`, `log_accept`, `log
 | Malicious org member with write access | rights enforced at hub and verified by every reader; full audit | Abuse within granted rights |
 | Model provider / OpenRouter upstreams | user-chosen access; OpenRouter key guardrail (ZDR/allow-list) recorded per request (`provider` audit) | Upstream sees prompts in plaintext (inherent) |
 | GitHub token leak | token only on execution devices (memory + CK-encrypted record); App scoped to selected repositories; disconnect deletes everywhere. Target of ADR-538 (E-62): used only by the central executor from P4; on no runner device of the platform from P6 | Token valid until revoked at GitHub |
+| Telegram channel of the hosted orchestrator (ADR-706) | only accounts the user linked by a one-time code (hash compared on the device in constant time, 5 attempts per Telegram account, which never end the request, 10 minutes) reach the orchestrator, only from a private chat; their texts become prompts signed by the user's agent; the token only in the `CK`-sealed record and the executing device's memory, never in a URL-bearing log or error; one bot per user at the hub | Telegram sees every text of the chat (not end to end encrypted; the user confirms the notice); whoever controls a linked Telegram account instructs the orchestrator as the user until the account is removed; a leaked token reads the bot's updates and writes into the linked chats until revoked at BotFather (`conflict` and `token_revoked` are reported); the token is opened, and the chat texts are handled in plaintext, on the runner device that serves the orchestrator - ADR-538 already places the bridge, its token and `telegram.link` at the central executor, only their package step (a §2 row and an entry in P4) waits for the owner's decision, and the deviation ends at the latest with P6, whose strip removes the credential cache the bridge reads the record through; the chat texts are session content under ADR-538 §4a / P7 (D-538-3). ADR-835 widens it: the same device downloads a linked account's voice messages with the token (`getFile` and the download) and carries the audio in memory, for the one hand-over only, to the orchestrator's guest, which transcribes it offline; the transcript becomes the prompt. No new key, no new key holder; open deviation (ADR-706) |
 
 ## 10. Test vectors (`contracts/vectors/`)
 

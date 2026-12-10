@@ -654,10 +654,11 @@ def test_the_plan_names_a_host_part_left_to_do_so_the_release_again_finishes_it(
     assert f"release.plan commit={NEW[:12]} runner=keep golden=keep workvm=keep host=do" in stripped(device)
 
 
-def test_a_host_without_claude_code_gets_none(device: FakeDevice) -> None:
-    """Rule E-62: a stripped device has no Claude Code on its host, and a release never puts one there - not even
-    with an unreadable pin."""
+def test_a_stripped_host_without_claude_code_gets_none(device: FakeDevice) -> None:
+    """Rule E-62: a stripped device (no login browser) has no Claude Code on its host, and a release never puts one
+    there - not even with an unreadable pin."""
     with_workvms(device, "")  # no work VMs either: nothing else for the host
+    (device.home / ru.BROWSERS).rmdir()
     device.claude = None
     device.pin_text = ""
     assert main(device, "all", "--commit", NEW) == 0
@@ -665,6 +666,33 @@ def test_a_host_without_claude_code_gets_none(device: FakeDevice) -> None:
     assert not any("npm" in call for call in device.calls)
     assert f"release.plan commit={NEW[:12]} runner=switch golden=build host=keep" in stripped(device)
     assert "release.host workvm=not_installed claude=absent" in stripped(device)
+
+
+def uninstall_claude(device: FakeDevice) -> None:
+    """The host has no Claude Code (the device of 2026-12-07)."""
+    device.claude = None
+
+
+def test_a_legacy_path_host_without_claude_code_gets_the_pin(device: FakeDevice) -> None:
+    """A device of the legacy path (its login browser exists) without Claude Code fails every subscription login with
+    `login_cli_failed` (production, 2026-12-07): the release installs the golden's pin, also when nothing else of the
+    release changes the device, and the next release finds it current."""
+    with_workvms(device, "")
+    uninstall_claude(device)
+    assert main(device, "all", "--commit", NEW) == 0
+    assert device.claude == "2.1.0"
+    assert f"release.plan commit={NEW[:12]} runner=switch golden=build host=do" in stripped(device)
+    assert "release.host workvm=not_installed claude=installed_2.1.0" in stripped(device)
+    # a release that changes nothing else: the plan still names the missing program, `all` installs it alone
+    uninstall_claude(device)
+    device.changes = {}
+    device.lines.clear()
+    assert main(device, "all", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=keep host=do" in stripped(device)
+    assert "release.host workvm=not_installed claude=installed_2.1.0" in stripped(device)
+    device.lines.clear()
+    assert main(device, "plan", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=keep host=keep" in stripped(device)
 
 
 def test_a_broken_claude_code_on_the_host_is_installed_again(device: FakeDevice) -> None:

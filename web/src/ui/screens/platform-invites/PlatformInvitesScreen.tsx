@@ -5,6 +5,7 @@
 // warning); the list shows open, used, revoked and expired invitations, open ones can be revoked. The rows are a
 // `WindowedList` (ADR-086 section 1: at most `MAX_ROWS` rendered) over the hub's list read page by page ("Load more");
 // a capped answer of an old hub says so.
+import '../../../core/i18n/lazy/platform-invites';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import type { ListPaging } from '../../../core/lists/window';
@@ -18,6 +19,7 @@ import {
   revokePlatformInvite,
   USER_EXPIRY_HOURS,
 } from '../../../core/platform/invites';
+import { CopyButton } from '../../calm/CopyButton';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
@@ -27,7 +29,7 @@ import { WindowedList } from '../../lists/WindowedList';
 import { BUTTON, PRIMARY } from '../members/ActionDialog';
 import { MAX_ROWS, PAGE, sameValue } from '../members/lists';
 import { usePagedList } from '../members/usePagedList';
-import { CopyButton, ExpirySelect } from '../devices/parts';
+import { ExpirySelect } from '../devices/parts';
 import { useInviter } from './useInviter';
 
 function CreateForm(props: {

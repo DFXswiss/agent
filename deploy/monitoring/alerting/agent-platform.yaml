@@ -35,8 +35,8 @@
 # R-7.7, ADR-364): agent_runner_device_capacity_low is 1 while a new VM is
 # short of room: less than 10 % of the RAM above its reserve is free for it -
 # really free (vm_stat, idle work VMs counted as given back) or still to be
-# promised (the bounded promise), whichever is less - or its CPU is over the
-# admission's bound. New work goes to another device or waits. The web's
+# promised (the bounded promise), whichever is less. The CPU is no part of
+# it (ADR-819): the hub places by the device's load score. The web's
 # capacity_low badge is the hub's verdict on the heartbeat's figures: it also
 # counts the VMs waiting in the device's queue (which this metric leaves out)
 # and names what is short (capacity_reasons, CAPACITY-STATE).
@@ -77,6 +77,12 @@
 # own textfile agent_hub.prom, HOT-37). What a task really needs - its
 # conversation, one small checkpoint, its audit rows - is far below that, so a
 # table without a working bound shows up here before the disk fills.
+#
+# agent-hub-data-volume-warning (warning, 10m) and agent-hub-data-volume-critical
+# (critical, 5m). The file system that holds the hub database is more than 80
+# (90) percent used: agent_hub_data_volume_used_ratio of agent_hub.prom, measured
+# by the hub with statvfs of AGENT_HUB_DATA_VOLUME_DIR (ADR-111 addendum of
+# 2026-12-07: that day the disk ran full and PostgreSQL stopped).
 #
 # agent-runner-store-pool-timeouts (warning, 0m). A request of the runner got
 # no connection of its own store within the pool's waiting time (PoolTimeout):
@@ -233,6 +239,27 @@
 # minutes. One refusal is enough; nothing reached GitHub with that account. The
 # runner log line runner.alert github_identity_foreign names the operation, the
 # task, the session and the source of the choice.
+#
+# agent-runner-task-wipe-failed (critical, 0m). A runner failed to remove what
+# a closed task left on it within the last two hours (increase of
+# agent_runner_device_task_wipe_failures_total over 2h, ADR-776). The runner
+# retries at least hourly until it succeeds; the log line runner.alert
+# task_wipe_failed and the audit runner.task_wiped (result failed) name the task
+# and the closed reason.
+#
+# agent-runner-hub-unreachable (critical, 0m). A lane of the runner's hub
+# client (control: the requests that steer the device, bulk: large transfers)
+# has failed hub_unreachable for more than 10 minutes without one answer
+# (agent_runner_hub_unreachable_seconds over 600; the runner counts the time
+# itself while the failures go on, at least one every 2 minutes, so an idle
+# lane with one old failure never fires). After a minute of failures the runner
+# probes the hub on a fresh connection and builds the lane's pool anew when the
+# hub answers (runner log line runner.alert hub_client_rebuilt, counter
+# agent_runner_hub_client_rebuilds_total); a rebuild does not reset the time,
+# only an answer does. So this fires when the hub or the network does not
+# answer (runner.sync hub_probe_failed) or the rebuilds did not help. On 2026-12-08 a runner failed every hub request with PoolTimeout
+# for over an hour while the hub answered other devices; five tasks showed no
+# event and their prompts did not arrive until the daemon was restarted.
 
 apiVersion: 1
 
@@ -362,15 +389,16 @@ groups:
           severity: warning
           component: agent-platform
         annotations:
-          summary: A runner device has no room for new VMs (memory, promise or CPU)
+          summary: A runner device has no room for new VMs (memory or promise)
           description: >-
             agent_runner_device_capacity_low is 1 for 10 minutes: less than 10 %
             of the device's RAM above its reserve is free for a new VM - really
             free (idle work VMs already counted as given back) or still to be
-            promised, whichever is less - or its CPU load is over the
-            admission's bound (ADR-364). New sessions are placed on another
-            device or wait. The device page names which of them is short.
-            Check what uses the host's memory and CPU, or add a device.
+            promised, whichever is less (ADR-364). The warning is about room
+            for a new VM, not about load: new sessions go to the eligible
+            device with the lowest load score (ADR-819). The device page names
+            which of them is short. Check what uses the host's memory, or add
+            a device.
         data:
           - refId: A
             relativeTimeRange: { from: 300, to: 0 }
@@ -665,6 +693,110 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [52428800] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-data-volume-warning
+        title: Agent hub data volume above 80 percent
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 10m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The file system of the hub database is more than 80 percent used
+          description: >-
+            agent_hub_data_volume_used_ratio is above 0.8 for 10 minutes.
+            PostgreSQL stops when the disk is full. Look at agent_hub_table_bytes
+            (runbook hub-storage.md, section 6) and free or grow the volume.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_hub_data_volume_used_ratio)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0.8] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-data-volume-critical
+        title: Agent hub data volume above 90 percent
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 5m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: The file system of the hub database is more than 90 percent used
+          description: >-
+            agent_hub_data_volume_used_ratio is above 0.9 for 5 minutes. The
+            hub stops when PostgreSQL can no longer write: free space now
+            (runbook hub-storage.md, section 6).
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_hub_data_volume_used_ratio)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0.9] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }
@@ -1890,6 +2022,121 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: lt, params: [0.2] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-task-wipe-failed
+        title: Agent runner cannot wipe a closed task
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: A runner failed to remove what a closed task left on it
+          description: >-
+            increase(agent_runner_device_task_wipe_failures_total[2h]) is above 0:
+            an attempt to wipe a closed task from the device failed within the
+            last two hours (ADR-776). The runner retries at least every hour, so
+            the alert stays while the wipe keeps failing and ends two hours after
+            the last failure. The runner log line runner.alert task_wipe_failed
+            and the audit runner.task_wiped (result failed) name the task and
+            the closed reason; held_<precondition> means a session, VM, upload
+            or report of the task did not end within a day.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 7200, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server) (increase(agent_runner_device_task_wipe_failures_total[2h]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 7200, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 7200, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-hub-unreachable
+        title: Agent runner cannot reach the hub
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: A lane of a runner's hub client has had no answer for more than 10 minutes
+          description: >-
+            agent_runner_hub_unreachable_seconds of a lane (control, bulk) is
+            over 600: every hub request of that lane failed hub_unreachable for
+            10 minutes. Prompts, events and results of the device's sessions do
+            not arrive meanwhile. The runner probes and rebuilds the lane's pool
+            itself once a minute (runner.alert hub_client_rebuilt), and only an
+            answer resets the time, so rebuild lines while this fires mean the
+            rebuilds did not help; runner.sync hub_probe_failed means the hub or
+            the network does not answer a fresh connection either. Then restart
+            the runner daemon and keep its log for the analysis.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, lane) (agent_runner_hub_unreachable_seconds)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [600] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }

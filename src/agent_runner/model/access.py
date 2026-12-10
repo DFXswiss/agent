@@ -47,6 +47,17 @@ not open) and without any release time the start fails with `model_access_unavai
 fails with `model_quota_exhausted` (towards a hub without `model_fallback.api`: `model_access_unavailable`).
 `decide(env, desired)` answers what a start or resume would get now without binding anything (`model.fallback`).
 
+**Production logs stay with Anthropic** (ADR-775 section 3): once the task has read production logs (`logs_read`:
+the hub's mark `logs_read` of the desired state, which outlives the task's close, the wipe of a closed task and a move
+to another device, or a `loki.query` of the task executing or succeeded here, `loki.reads.task_read`), a step
+outside Anthropic (`anthropic`: `platform`) is skipped for every start, resume and fallback of the task's sessions
+(`Walk.logs`), whatever the settings allow. What is left decides as for any used-up access: a running session waits
+(`model_quota_exhausted` with `wait_until`) or keeps its access, a subagent ends with `model_quota_exhausted`, and a
+start or resume without any Anthropic access left fails with `model_quota_exhausted` (towards a hub without
+`model_fallback.api`: `model_access_unavailable`) instead of moving to the platform access; the log line
+`model_logs_kept session_id=...` names it, and a subagent that requires a model of another access gets `LOGS` as its
+refusal.
+
 A resume that moves a session to another access because its access was used up, could not be used (also: the owner's
 own record of it was removed, cause `unusable`; ADR-081 section 4 point 9), or was released again writes the audit
 `session.model_switched` (towards a hub with `model_fallback.api`). What the session ran on is the label and the
@@ -74,6 +85,8 @@ from typing import Any
 from agent_runner.billing import state as billing
 from agent_runner.credentials import cache
 from agent_runner.errors import RunnerError
+from agent_runner.loki import claims as log_claims
+from agent_runner.loki import reads as log_reads
 from agent_runner.model import (
     dfxkey,
     exhaustion,
@@ -102,6 +115,11 @@ DEFAULT_UPSTREAM_ANTHROPIC = "https://api.anthropic.com"
 ATTRIBUTE = "model_provisions"
 OPERATOR = "operator"
 """The step of the operator's pool in the order of `resolve` (reported as `subscription`)."""
+LOGS = (
+    "This task has read production logs, which may carry personal data: its sessions run only on an Anthropic model"
+    " access (the owner's Claude subscription or Anthropic API key, or the operator's Claude subscription), never on"
+    " DFX model access."
+)
 
 
 class AccessRefused(Exception):
@@ -110,6 +128,19 @@ class AccessRefused(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+class ClaimUnanswered(AccessRefused):
+    """The hub did not answer the claim of a start outside Anthropic (`loki.claims`, ADR-775 section 3): a start or
+    resume tries again (`CLAIM_UNANSWERED`); every other caller sees no access (`UNAVAILABLE`)."""
+
+    def __init__(self) -> None:
+        super().__init__(UNAVAILABLE)
+
+
+CLAIM_UNANSWERED = "claim_unanswered"
+"""The internal reason of a start or resume whose claim the hub did not answer: retried, never reported; the session
+fails `UNAVAILABLE` only once its attempts are used up."""
 
 
 @dataclass(frozen=True)
@@ -134,12 +165,9 @@ class Provisions:
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     """One lock per session: renewal and withdrawal of a session never interleave (`model.gateways`)."""
     withdrawn: set[str] = field(default_factory=set)
-    models: dict[str, tuple[str | None, bool]] = field(default_factory=dict)
-    """Session ID -> `(model_id_pref, model_required)` its last resolution was made with (`resolve`): a running main
-    session last resolved with a required model whose entry is no longer required (a cleared task model) changes its
-    model from its next turn; a clear that needs no switch is recorded as resolved with the entry's preference
-    (`prompts.deliver.Deliverer._new_model`, ADR-641 section 3). Unknown after a restart of the daemon - such a session
-    then keeps its model until its next resume."""
+    refused: set[str] = field(default_factory=set)
+    """Sessions whose gateway refused a model of another provider family (`model.usage`, ADR-791 section 5): the
+    renewal ends them with `model_not_allowed` (`model.gateways.misbound`)."""
 
     def lock(self, session_id: str) -> asyncio.Lock:
         return self.locks.setdefault(session_id, asyncio.Lock())
@@ -286,6 +314,65 @@ PROBE_KEY = "probe"
 DFX_STEPS = frozenset({OPERATOR, "platform"})
 KIND_OF = {"subscription": "subscription", "api_key": "api_key", OPERATOR: OPERATOR, "platform": "platform"}
 """The access value of the audit `session.model_switched` of each label (the operator's pool as `operator`)."""
+CLAUDE, OPENROUTER = "claude", "openrouter"
+FAMILY_OF = {"subscription": CLAUDE, "api_key": CLAUDE, OPERATOR: CLAUDE, "platform": OPENROUTER}
+"""The provider family of each step, label and access kind (ADR-791): the owner's subscription and API key and the
+organization's subscriptions are `claude`, DFX access over OpenRouter (`platform`) is `openrouter`."""
+KINDS_OF = {CLAUDE: ("subscription", "api_key"), OPENROUTER: ("platform",)}
+"""The catalog access kinds of each family."""
+NOT_ALLOWED = "model_not_allowed"
+"""The failure reason of a session whose model its access does not serve: a binding whose model its family does not
+serve (a session served across families before ADR-791), or a provider refusal of a model of another family."""
+BINDING_SQL = "SELECT bound_family, bound_model_id FROM runner.session WHERE id = %s"
+
+
+def family_serves(catalog: Any, family: str, model: str | None) -> bool:
+    """`model` is one the catalog allows for an access kind of `family` (None: the family's default, always)."""
+    return model is None or any(model in catalog.policy(kind).allowed for kind in KINDS_OF[family])
+
+
+def foreign(catalog: Any, family: str, model: object) -> bool:
+    """`model` is a model of another family than `family`: the catalog allows it only for access kinds of others."""
+    if not isinstance(model, str) or family_serves(catalog, family, model):
+        return False
+    return any(family_serves(catalog, other, model) for other in KINDS_OF if other != family)
+
+
+def family_kinds(kinds: tuple[str, ...], family: str) -> tuple[str, ...]:
+    """The access kinds a session bound to `family` walks: those of the owner's preference in that family, else -
+    the preference changed to another family after the session was bound - every kind of the family in the order of
+    `auto`. The other family's kinds are never walked, so they neither serve the session nor put the owner into the
+    cost class `own` for it (a session bound to DFX access is on it already: no crossing)."""
+    kept = tuple(kind for kind in kinds if FAMILY_OF[kind] == family)
+    return kept or tuple(kind for kind in selection.AUTO_ORDER if FAMILY_OF[kind] == family)
+
+
+async def binding(env: Any, desired: Desired) -> tuple[str | None, str | None]:
+    """`(family, model)` the session is bound to (ADR-791): what its first resolution on this device stored
+    (`runner.session.bound_family`/`bound_model_id`), else the hub's binding (`Desired.bound_family`, also that of a
+    session it continues on this device after a failure elsewhere); `(None, None)` while it is not bound."""
+    if env.context is not None:
+        async with store_session(env.context.pool) as conn:
+            row = await (await conn.execute(BINDING_SQL, (desired.session_id,))).fetchone()
+        if row is not None and row[0] is not None:
+            return row[0], row[1]
+    return desired.bound_family, desired.bound_model_id
+
+
+async def bound(env: Any, desired: Desired) -> Desired:
+    """The session as its walk serves it (ADR-791): a bound session runs only on its family and on its bound model -
+    the model as a required model, the family's default (no model) for none -, whatever its preferences say; an
+    unbound one as its entry says. A binding to a model of the other family is refused (`NOT_ALLOWED`); a model of its
+    own family that this device's catalog does not list stays a required model (no access serves it: a wait or
+    `model_access_unavailable`, as for any required model)."""
+    family, model = await binding(env, desired)
+    if family is None:
+        return desired
+    if foreign(env.catalog, family, model):
+        raise AccessRefused(NOT_ALLOWED)
+    return replace(
+        desired, bound_family=family, bound_model_id=model, model_id_pref=model, model_required=model is not None
+    )
 
 
 @dataclass
@@ -306,6 +393,8 @@ class Walk:
     """A probe found the organization's platform budget spent."""
     missing: set[str] = field(default_factory=set)
     """The own steps (`subscription`, `api_key`) of the preference for which the owner has no record (removed)."""
+    logs: bool = False
+    """A step outside Anthropic was skipped because the task has read production logs (module docstring)."""
 
     def wait(self, state: Any, org_id: str) -> Wait | None:
         if not self.releases:
@@ -471,9 +560,55 @@ async def _offered(env: Any, desired: Desired, step: str) -> bool:
     return _key_held(env, desired.org_id) and _active(await _limits(env), _dfx_key(env)) is None
 
 
+def anthropic(step: str) -> bool:
+    """The access of `step` runs Anthropic's models: the kinds of `provision.CREDENTIAL_KINDS` (`loki.access.
+    ANTHROPIC_ACCESS`); the operator's pool is reported as `subscription`."""
+    return ("subscription" if step == OPERATOR else step) in provision.CREDENTIAL_KINDS
+
+
+async def logs_read(env: Any, desired: Desired) -> bool:
+    """The session's task has read production logs: the hub marks it in the desired state (`policy.logs_read`, from its
+    record of the log queries: it survives the task's close, the wipe of a closed task and a move to another device),
+    or a `loki.query` of the task executes or succeeded on this device (`loki.reads.task_read`: the mark before the hub
+    has sent its next desired state); without a daemon context only the hub's mark is known."""
+    if policy.logs_read(env.desired, desired.task_id):
+        return True
+    if env.context is None:
+        return False
+    async with store_session(env.context.pool) as conn:
+        return await log_reads.task_read(conn, desired.task_id)
+
+
+def kept(found: Walk, step: str, *, logs: bool) -> bool:
+    """`step` is left out because the task has read production logs (`logs`) and its access is outside Anthropic:
+    production logs never leave Anthropic, whatever the settings allow (`Walk.logs` records it)."""
+    if not logs or anthropic(step):
+        return False
+    found.logs = True
+    return True
+
+
+async def _claimed(env: Any, desired: Desired, found: Walk) -> bool:
+    """A start or resume on the `platform` step - the only step outside Anthropic (`anthropic`) - is claimed at the hub
+    first while the hub asks for it (`loki.claims`, ADR-775 section 3: a log query on another device this device has
+    not heard of yet); a refusal because the task read production logs leaves the step out as `kept` does. A claim
+    the hub does not answer ends the walk with `ClaimUnanswered`: the start or resume is tried again, never moved
+    outside on a guess."""
+    answer = await log_claims.claim(env.context, env.desired, desired.session_id)
+    if answer == log_claims.UNANSWERED:
+        raise ClaimUnanswered
+    if answer == log_claims.READ:
+        found.logs = True
+        return False
+    return True
+
+
 def serves(env: Any, desired: Desired, step: str) -> bool:
-    """The access of `step` may run the session's model: always, unless the model is required
+    """The access of `step` may run the session's model: never when the step is of another provider family than the
+    one the session is bound to (`Desired.bound_family`, ADR-791); else always, unless the model is required
     (`Desired.model_required`) and the catalog does not allow it for the step's access kind."""
+    if desired.bound_family is not None and FAMILY_OF[step] != desired.bound_family:
+        return False
     if not desired.model_required:
         return True
     kind = "subscription" if step == OPERATOR else step
@@ -487,6 +622,8 @@ def refusal(env: Any, desired: Desired, found: Walk) -> tuple[str, str] | None:
     if not desired.model_required or found.found is not None or found.releases:
         return None
     model = desired.model_id_pref
+    if found.logs:
+        return "model_not_allowed", f"The model {model} needs DFX model access. {LOGS}"
     if found.budget:
         return BUDGET, f"The model {model} needs DFX model access and the organization's platform budget is spent."
     if found.barred:
@@ -528,12 +665,17 @@ async def _hosted_step(env: Any, desired: Desired, base: selection.Request, foun
 async def walk(env: Any, desired: Desired, *, probe: bool = False) -> Walk:
     """The steps of the preference (`plan`) in order, skipping used-up accesses; a step after the owner's own
     credential that is a `dfx` step only with the crossing rule (`policy.Settings.crossing`), `platform` after a
-    used-up pool only with `operator_to_platform` (module docstring of `model.fallback`). `probe` changes nothing
-    (no binding, no budget refusal)."""
+    used-up pool only with `operator_to_platform` (module docstring of `model.fallback`), and a step outside Anthropic
+    never once the task has read production logs (`logs_read`, module docstring). `probe` changes nothing (no binding,
+    no budget refusal). A bound session walks only the steps of its family, on its bound model (`bound`,
+    `family_kinds`, ADR-791)."""
     try:
         kinds = selection.order(desired.model_access_pref)
     except RunnerError:
         raise AccessRefused(UNAVAILABLE) from None
+    desired = await bound(env, desired)
+    if desired.bound_family is not None:
+        kinds = family_kinds(kinds, desired.bound_family)
     base = selection.Request(
         preference=desired.model_access_pref,
         model_pref=desired.model_id_pref,
@@ -558,6 +700,7 @@ async def _steps(
         parent_id=desired.parent_session_id,
     )
     own = pool_used_up = False
+    logs = await logs_read(env, desired)
     for step in plan(kinds):
         fits = serves(env, desired, step)
         if step not in DFX_STEPS:
@@ -571,7 +714,7 @@ async def _steps(
             if fits:
                 found.fitting.append(step)
                 await _own_step(env, desired, base, step, status, walk=found)
-        elif not fits:
+        elif not fits or kept(found, step, logs=logs):
             continue
         elif own and not settings.crossing:
             found.fitting.append(step)
@@ -583,6 +726,8 @@ async def _steps(
             pool_used_up = await _operator_step(env, desired, base, found, probe=probe)
         else:
             if pool_used_up and not settings.operator_to_platform:
+                continue
+            if not probe and not await _claimed(env, desired, found):
                 continue
             found.fitting.append(step)
             await _platform_step(env, desired, base, found, probe=probe)
@@ -605,12 +750,18 @@ async def resolve(env: Any, desired: Desired) -> Resolved:
     """The model access of a session start or resume (module docstring); `AccessRefused` when there is none. With a
     wait a main session starts on the skipped access with the earliest release and its pause is recorded (`hold`); a
     subagent fails with `model_quota_exhausted` (towards a hub without `model_fallback.api`:
-    `model_access_unavailable`)."""
+    `model_access_unavailable`), and so does any session of a task that has read production logs when only an access
+    outside Anthropic is left (`Walk.logs`)."""
     previous = None if env.context is None else await _previous(env, desired.session_id)
     found = await walk(env, desired)
     resolved = found.found
+    if found.logs:
+        _line(env, f"model_logs_kept session_id={desired.session_id} to={'-' if resolved is None else resolved.label}")
     if resolved is None:
         wait = found.wait(env.desired, desired.org_id)
+        if wait is None and found.logs:
+            # the platform access would serve it, but the task's production logs stay with Anthropic
+            raise AccessRefused(QUOTA if policy.api(env.desired) else UNAVAILABLE)
         if wait is None:
             raise AccessRefused(UNAVAILABLE)
         if desired.depth > 0:
@@ -621,12 +772,11 @@ async def resolve(env: Any, desired: Desired) -> Resolved:
         resolved = replace(await build(), wait=wait)
     if env.context is not None:
         provisions(env.context).stamps[desired.session_id] = resolved.stamp
-        provisions(env.context).models[desired.session_id] = (desired.model_id_pref, desired.model_required)
         # a new provisioning: a withdrawal of the former access no longer applies (`model.gateways`)
         provisions(env.context).withdrawn.discard(desired.session_id)
         if resolved.stamp.operator is None:
             await operator.unbind(env.context, desired.session_id)
-        await _remember(env, desired.session_id, resolved.label, resolved.key)
+        await _remember(env, desired.session_id, resolved)
         await _audit(env, desired, previous, resolved, found.unusable, removed=previous_missing(previous, found))
         if resolved.wait is not None:
             await hold(env, desired, resolved)
@@ -641,13 +791,18 @@ def previous_missing(previous: tuple[str, str | None, str | None] | None, found:
 LABEL_SQL = "SELECT model_label, model_key FROM runner.session WHERE id = %s"
 
 
-async def _remember(env: Any, session_id: str, label: str, key: str | None) -> None:
+async def _remember(env: Any, session_id: str, resolved: Resolved) -> None:
     """Keep the label and the access key of the access the session resolved to (`runner.session.model_label`,
     `model_key`): they survive a pause, a restart of the daemon and a binding the renewal dropped, so the next
-    resolution knows what the session ran on and whether that was used up."""
+    resolution knows what the session ran on and whether that was used up. The first resolution also binds the session
+    to the family of that access and to its model (`bound_family`, `bound_model_id`, ADR-791); a bound session keeps
+    its binding (the walk served it from that family and on that model)."""
+    family = FAMILY_OF[resolved.label]
     async with store_session(env.context.pool) as conn:
         await conn.execute(
-            "UPDATE runner.session SET model_label = %s, model_key = %s WHERE id = %s", (label, key, session_id)
+            "UPDATE runner.session SET model_label = %s, model_key = %s, bound_family = COALESCE(bound_family, %s),"
+            " bound_model_id = CASE WHEN bound_family IS NULL THEN %s ELSE bound_model_id END WHERE id = %s",
+            (resolved.label, resolved.key, family, resolved.choice.model_id, session_id),
         )
 
 

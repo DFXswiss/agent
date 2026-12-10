@@ -8,6 +8,7 @@ import { formatUsd, loadOrgBilling, type OrgBilling } from '../../../core/billin
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../context';
+import { ShellIcon } from '../icons';
 
 export const REFRESH_MS = 60_000;
 
@@ -33,16 +34,21 @@ export function CreditBadge() {
     };
   }, [app, org]);
   if (org === null || billing === null || !billing.active) return null;
+  const label = billing.exhausted
+    ? t('billing.exhausted.header')
+    : t('billing.balance.header', { amount: formatUsd(billing.balanceMicroUsd, locale) });
   return (
     <Link
       to={`/o/${encodeURIComponent(org)}/billing`}
-      className={`min-h-11 px-2 py-2 ${billing.exhausted ? 'font-semibold text-red-700' : ''}`}
+      className={`flex h-11 w-11 min-w-0 items-center justify-center px-2 py-2 sm:w-auto sm:max-w-40 ${
+        billing.exhausted ? 'font-semibold text-red-700' : ''
+      }`}
+      aria-label={label}
       data-testid="credit.badge"
       data-exhausted={billing.exhausted ? 'yes' : 'no'}
     >
-      {billing.exhausted
-        ? t('billing.exhausted.header')
-        : t('billing.balance.header', { amount: formatUsd(billing.balanceMicroUsd, locale) })}
+      <ShellIcon id="ai" className="h-5 w-5 sm:hidden" />
+      <span className="hidden min-w-0 truncate sm:inline">{label}</span>
     </Link>
   );
 }

@@ -52,7 +52,7 @@
           },
           "can": {
             "type": "array",
-            "description": "the purposes the device can serve by the features it announced, computed by the hub (agent_hub.requests.purposes, E-58): github_sign_in (github.device_flow or github.operator, or an older runner that announces no github.ways), github_oauth_app (github.oauth_app), subscription_login (subscriptions), subscription_parallel (and subscriptions.parallel), subscription_screen (and vnc)",
+            "description": "the purposes the device can serve by the features it announced, computed by the hub (agent_hub.requests.purposes, E-58): github_sign_in (github.device_flow or github.operator, or an older runner that announces no github.ways), github_oauth_app (github.oauth_app), subscription_login (subscriptions), subscription_parallel (and subscriptions.parallel), subscription_screen (and vnc); none of the three while the device announced login.cli_missing (its login program is missing)",
             "items": {
               "enum": [
                 "github_sign_in",

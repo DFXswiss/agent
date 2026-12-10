@@ -6,7 +6,20 @@
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
   owner's model preference (`user_settings`, default `auto`). `model_id_pref` is the task's model when one is chosen
   for the task (`task.model_id`, KONZEPT E-65, ADR-641 section 2), then also `model_required: true` (the session runs
-  only on an access whose catalog allows it), else the owner's default model. A main session names
+  only on an access whose catalog allows it), else - for a child whose parent runs on another device - the model its
+  parent runs on (`hub.session.model_id`, as the parent's device reported it; not required, ADR-631 section 7), else
+  the owner's default model. `binding` `{family, model_id}` once
+  the session is bound (ADR-791: `bound_family`/`bound_model_id`, set by its first transition that reported a model
+  access), else the binding of the session it continues after a device failure or a failed attempt (`failover_of`),
+  else - for a child whose parent runs on another device and whose task has no model - its parent's binding as the
+  parent's own device state lists it (ADR-791 section 2: the parent's own, else that of its `failover_of`), absent while
+  none is bound: the runner then serves the session only from that family and on that model, whatever the preferences
+  say. A local child takes its parent's binding on its parent's device instead
+  (`agent_runner.subagents.controller.inherited`). The hub never sees the parameters of a `subagent.request`: a child
+  whose request named a `model_id` keeps that model as a required model on its device, which drops a listed binding -
+  also one to that very model - as a local child with a model of its own takes none
+  (`agent_runner.prompts.resume.requested`, also after a resume), so the child binds itself to its requested model's
+  family at its first resolution. A main session names
   - `resume_from`: the task's previous main session when it had ended (`stopped`/`failed`) by the time the new one
     was created, **on any device** (a session still `stopping` is never resumed from); a session a device refused
     for lack of capacity before it ever worked ran no agent and is skipped: the session before it counts (KOR-14);
@@ -17,13 +30,20 @@
     on whatever VM or device it starts the session (03-api.md section 4.6.3, ADR-072 sections 5 and 7). Old runners
     ignore the field; without it a new runner reports the emergency path. A checkpoint whose restored start failed
     (`agent_hub.contexts.start_failures`) is not offered to the next main session and never after two such failures:
-    the entry names `context_refused {object_id}` instead, on whichever device the session starts.
+    the entry names `context_refused {object_id}` instead, on whichever device the session starts; `context` also
+    names the provider `family` of its conversation when known, and a checkpoint whose conversation crossed families
+    is offered to none (`context_refused {object_id, reason: "model_family"}`, ADR-791, `start_failures.conversation`).
 - per session, only when set: the chosen VM of its task (`vm_id_pref`, ADR-075 section 6, while it is a live VM of the
   workgroup on this device; a subagent has none) and `task_closed: true` while its task is closed (the runner deletes
-  the task's work VMs at once, ADR-080 section 5). `vm_new_allowed` is no longer sent: no fixed number of VMs per
-  workgroup exists (ADR-075 addendum 2; absent means true). `vm_dedicated: true` for every session of a test
-  workgroup (`hub.wg_vm_policy.vm_per_task`, ADR-112: the runner runs the task in a fresh VM of its own and deletes it
-  after the task) - such a session gets no `vm_id_pref` (a chosen VM would be shared);
+  the task's work VMs at once, ADR-080 section 5, and starts the wipe of the task from the device, ADR-776).
+  `logs_read: true` once the hub ran a production log query for a session of the task that answered or has not
+  finished (`hub.log_query`, outcome `ok` or none yet; ADR-775 section 3): the runner never starts, resumes or moves a
+  session of that task outside Anthropic. The record is never deleted (rule E-66), so the mark outlives the task's
+  close, the runner's wipe of a closed task and a move to another device.
+  `vm_new_allowed` is no longer sent: no fixed number of VMs per workgroup exists (ADR-075 addendum 2; absent means
+  true). `vm_dedicated: true` for every session of a test workgroup (`hub.wg_vm_policy.vm_per_task`, ADR-112: the
+  runner runs the task in a fresh VM of its own and deletes it after the task) - such a session gets no `vm_id_pref`
+  (a chosen VM would be shared);
 - per session, always: `github_identity` / `task_github_identity`, the GitHub identities chosen for the session and its
   task (ADR-078 section 3, null without a choice); `fallback`, the owner's crossing rules of model access
   (`{own_to_dfx, operator_to_platform}`, defaults false/true without settings), and `model_consent`, the task's
@@ -31,8 +51,12 @@
 - per session, only when set: `interrupt_at`, the hub time of the newest interrupt accepted during the current turn of
   a `working` session, while that turn lasts (`agent_hub.sessions.controls`): the runner carries it out even when the
   hint `session.control` was lost. A stop needs no field: the session is listed `stopping`.
+- per main session, only behind the gate `AGENT_HUB_CAPACITY_MOVE` and while its mark `release_requested` is open
+  and unanswered: `release {reason, within_s, cut, prompt_event_id?}`, the request to release it so that its task
+  moves to a device with room (ADR-631 section 3, `agent_hub.capacity.marks.listing`).
 - `pending_prompts` / `delivered_prompt_event_ids`: the prompt routing of `agent_hub.sessions.prompts` for the main
-  sessions in `sessions` (pending only while the session is not `stopping`).
+  sessions in `sessions` (pending only while the session is not `stopping` and the hub does not hold its prompts back
+  for a move, `agent_hub.capacity.marks.held`).
 - `prompt_queue` (KOR-46, ADR-083 sections 1 and 3), always sent: among `pending_prompts`, `via_agent` the prompts the
   hub received from their author's agent (the runner's sender line names it) and `withdrawn` those whose author asked
   to withdraw them and whose withdrawal the device has not confirmed yet (the runner withdraws a prompt that has not
@@ -40,6 +64,10 @@
   `triggered_by` and `session.prompt_withdrawn`.
 - `restore_reports: true`, always sent: this hub reads `restored_object` of a failed `session_transition`
   (`agent_hub.contexts.start_failures`).
+- per child whose parent runs on another device (ADR-631 section 7, `agent_hub.operations.remote.placed`):
+  `parent_elsewhere: true`, while some are open `child_prompts`, its instructions the device has neither accepted nor
+  refused yet while their operation is `accepted` or `executing` (never a `subagent.stop`, at most `LIST_MAX`), and
+  `jobs: true` while the hub keeps a job of it reported running (`agent_hub.operations.remote.with_jobs`).
 """
 
 from __future__ import annotations
@@ -47,11 +75,35 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from agent_hub.capacity import marks
 from agent_hub.contexts import start_failures
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
+from agent_hub.operations import remote
 from agent_hub.sessions import controls, prompts
 from agent_hub.sessions.derive import STOPPING
+
+LOGS_READ_OUTCOME = "ok"
+"""The outcome of a `hub.log_query` attempt whose lines reached the session; an attempt without an outcome yet (it runs,
+or its hub restarted before it finished) counts as well, one that ended otherwise does not (module docstring)."""
+PARENT_MODEL = (
+    "(SELECT p.model_id FROM hub.session p"
+    " WHERE p.id = s.parent_session_id AND p.device_id IS DISTINCT FROM s.device_id)"
+)
+"""SQL over a session `s`: the model its parent runs on when that parent runs on another device (a child placed
+elsewhere, `agent_hub.operations.remote.ELSEWHERE`), else NULL (module docstring)."""
+BINDING_OF = (
+    "WHEN s.bound_family IS NOT NULL THEN s.bound_family WHEN f.bound_family IS NOT NULL THEN f.bound_family"
+    " WHEN ps.bound_family IS NOT NULL THEN ps.bound_family ELSE pf.bound_family"
+)
+"""The `CASE` branches of the family of `binding` of a session `s` (module docstring): its own, else that of the
+session it continues (`f`, `failover_of`), else - for a child placed on another device than its parent whose task has
+no model (`ps`) - its parent's own, else that of the session its parent continues (`pf`); NULL while none is bound."""
+BINDING_MODEL_OF = (
+    "WHEN s.bound_family IS NOT NULL THEN s.bound_model_id WHEN f.bound_family IS NOT NULL THEN f.bound_model_id"
+    " WHEN ps.bound_family IS NOT NULL THEN ps.bound_model_id ELSE pf.bound_model_id"
+)
+"""The `CASE` branches of the model of that `binding`, from the same session as `BINDING_OF`."""
 
 
 def _resume_from(request: StateRequest, task_id: str, session_id: str) -> str | None:
@@ -76,72 +128,112 @@ def _interrupts(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
             item["interrupt_at"] = format_time(found[item["session_id"]])
 
 
+def _placed(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
+    """`parent_elsewhere` and `child_prompts` of each child whose parent runs on another device (module docstring)."""
+    found = remote.placed(request.connection, [item["session_id"] for item in sessions if item["depth"] > 0])
+    running = remote.with_jobs(request.connection, list(found))
+    for item in sessions:
+        prompts_of = found.get(item["session_id"])
+        if prompts_of is None:
+            continue
+        item["parent_elsewhere"] = True
+        if prompts_of:
+            item["child_prompts"] = prompts_of
+        if item["session_id"] in running:
+            item["jobs"] = True
+
+
+def _moves(request: StateRequest, mains: list[dict[str, Any]]) -> set[str]:
+    """`release` of each main session the hub asks to release (behind the gate), and the main sessions whose prompts
+    the hub holds back for a move (module docstring; with the gate off only one `stopping` for a move,
+    `marks.held`)."""
+    ids = [item["session_id"] for item in mains]
+    releases = marks.listing(request.connection, ids) if request.config.capacity_move else {}
+    for item in mains:
+        if item["session_id"] in releases:
+            item["release"] = releases[item["session_id"]]
+    return marks.held(request.connection, ids, gate=request.config.capacity_move)
+
+
+def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
+    """The entry of one session of `sessions` (module docstring) from a row of `provide`'s query."""
+    item: dict[str, Any] = {
+        "session_id": str(row[0]),
+        "task_id": str(row[1]),
+        "org_id": str(row[2]),
+        "wg_id": str(row[3]),
+        "state": row[4],
+        "parent_session_id": None if row[5] is None else str(row[5]),
+        "depth": row[6],
+        "owner_id": str(row[7]),
+        "model_access_pref": row[8],
+        "model_id_pref": row[9],
+        "github_identity": None if row[11] is None else str(row[11]),
+        "task_github_identity": None if row[12] is None else str(row[12]),
+        "fallback": {"own_to_dfx": row[14], "operator_to_platform": row[15]},
+        "model_consent": row[16],
+    }
+    if row[19]:
+        item["model_required"] = True  # the task's model (ADR-641 section 2)
+    if row[20] is not None:
+        item["binding"] = {"family": row[20], "model_id": row[21]}  # ADR-791
+    if row[18]:
+        # a test workgroup (ADR-112): a fresh VM of the task's own, never a chosen one, outside the VM limit
+        item["vm_dedicated"] = True
+    elif row[10] is not None:
+        item["vm_id_pref"] = row[10]
+    if row[13]:
+        item["task_closed"] = True
+    if row[22]:
+        item["logs_read"] = True  # the task's production logs stay with Anthropic (ADR-775 section 3)
+    if row[6] == 0:
+        previous = _resume_from(request, item["task_id"], item["session_id"])
+        if previous is not None:
+            item["resume_from"] = previous
+        checkpoint, refused = start_failures.offered(
+            request.connection, request.config.model_catalog, item["task_id"], item["session_id"], row[17]
+        )
+        if checkpoint is not None:
+            item["context"] = checkpoint
+        elif refused is not None:
+            item["context_refused"] = refused
+    return item
+
+
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The five fields for the device of `request` (module docstring)."""
     rows = request.connection.execute(
         "SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state, s.parent_session_id, s.depth, s.owner_id,"
-        " COALESCE(u.model_access, 'auto'), COALESCE(t.model_id, u.model_id),"
+        f" COALESCE(u.model_access, 'auto'), COALESCE(t.model_id, {PARENT_MODEL}, u.model_id),"
         " (SELECT v.id FROM hub.vm v WHERE v.id = t.placement_vm_id AND v.device_id = s.device_id"
         " AND v.wg_id = s.wg_id AND v.state <> 'deleted' AND s.depth = 0), s.github_identity, t.github_identity,"
         " t.state = 'closed', COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true),"
-        " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false), t.model_id IS NOT NULL"
+        " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false), t.model_id IS NOT NULL,"
+        f" CASE {BINDING_OF} END, CASE {BINDING_MODEL_OF} END,"
+        " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s))"
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
         " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
         " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
+        " LEFT JOIN hub.session f ON f.id = s.failover_of"
+        " LEFT JOIN hub.session ps ON ps.id = s.parent_session_id AND ps.device_id IS DISTINCT FROM s.device_id"
+        " AND t.model_id IS NULL"
+        " LEFT JOIN hub.session pf ON pf.id = ps.failover_of"
         " WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
         " ORDER BY s.created_at, s.id",
-        (request.device_id,),
+        (LOGS_READ_OUTCOME, request.device_id),
     ).fetchall()
-    sessions: list[dict[str, Any]] = []
-    for row in rows:
-        if not request.view.reads_wg(row[3]):
-            continue
-        item: dict[str, Any] = {
-            "session_id": str(row[0]),
-            "task_id": str(row[1]),
-            "org_id": str(row[2]),
-            "wg_id": str(row[3]),
-            "state": row[4],
-            "parent_session_id": None if row[5] is None else str(row[5]),
-            "depth": row[6],
-            "owner_id": str(row[7]),
-            "model_access_pref": row[8],
-            "model_id_pref": row[9],
-            "github_identity": None if row[11] is None else str(row[11]),
-            "task_github_identity": None if row[12] is None else str(row[12]),
-            "fallback": {"own_to_dfx": row[14], "operator_to_platform": row[15]},
-            "model_consent": row[16],
-        }
-        if row[19]:
-            item["model_required"] = True  # the task's model (ADR-641 section 2)
-        if row[18]:
-            # a test workgroup (ADR-112): a fresh VM of the task's own, never a chosen one, outside the VM limit
-            item["vm_dedicated"] = True
-        elif row[10] is not None:
-            item["vm_id_pref"] = row[10]
-        if row[13]:
-            item["task_closed"] = True
-        if row[6] == 0:
-            previous = _resume_from(request, item["task_id"], item["session_id"])
-            if previous is not None:
-                item["resume_from"] = previous
-            checkpoint, refused = start_failures.offered(
-                request.connection, item["task_id"], item["session_id"], row[17]
-            )
-            if checkpoint is not None:
-                item["context"] = checkpoint
-            elif refused is not None:
-                item["context_refused"] = {"object_id": refused}
-        sessions.append(item)
+    sessions = [_entry(request, row) for row in rows if request.view.reads_wg(row[3])]
+    _placed(request, sessions)
     _interrupts(request, sessions)
     mains = [item for item in sessions if item["depth"] == 0]
+    held = _moves(request, mains)
     routed = prompts.routing(request.connection, sorted({item["task_id"] for item in mains}))
     pending: list[dict[str, Any]] = []
     delivered: dict[str, list[str]] = {}
     for item in mains:
         found = routed[item["session_id"]]
         delivered[item["session_id"]] = [p.event_id for p in found.delivered[-prompts.DELIVERED_KEEP :]]
-        if item["state"] == STOPPING:
+        if item["state"] == STOPPING or item["session_id"] in held:
             continue
         pending.extend(
             {

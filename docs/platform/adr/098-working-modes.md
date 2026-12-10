@@ -2,8 +2,10 @@
 
 Status: Accepted (2026-11-26, KOR-72; design only, built by the packages named in §9; the draft was reviewed by two
 reviewers with fresh context – conformity with the concept, completeness of the inventory – and their findings are
-worked in)
+worked in); §5 `notifications` and the alternative "Replies by mail or Telegram as instructions" amended by ADR-706
+for the hosted orchestrator's linked Telegram accounts, pending the owner's E-57 decision
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the mode `subscription_login` logs in and renews subscriptions in the central executor, never on a runner device of the platform (§2, P2); in §4 and §7 a driver in the runner uses no credential and reads no external state with one - it requests operations, which the central executor runs with the credential (§4, P4) -, and an access of §7 is a record sealed to the central executor, never a sealed credential on the platform devices that serve the mode; in §3 the check of the quote of `task.mode` against the person's prompt moves, with the last steps of P7, from the device to the party open decision D-538-3 names for verifying a prompt (§4a); devices of an organization keep this decision until D-538-1 (§6).
+Amended in part by [ADR-840](840-coordinator-mode-first-slice.md) (proposed 2026-12-09): §5 - the row `coordinator` resolves a conflict on a head in a fork by the rebase of the task's own fork branch while the merge commit is refused for it; §9 - the first slice of step 4 needs step 1 only.
 
 - [KONZEPT](../KONZEPT.md): [E-32](../KONZEPT.md#e-32), [§10](../KONZEPT.md#k-10), [Idee 34](../KONZEPT.md#k-idee-34)
 - Deviates from DESIGN.md: no
@@ -208,7 +210,7 @@ stays open in [KONZEPT part D](../KONZEPT.md#d-offen) until closed.
 | `merge_lane` | One lane per repository and base: precheck of a branch against the current base, a train of the waiting branches, renumbering of the repository's registers by a recipe in the repository (run in a test VM), one gate run, then the base moves forward. **Following A2 the train updates branches by merge commit** (ADR-084), and the base moves by `github.merge` (with the workgroup's criteria, ADR-094 §6) or, where the workgroup sets no merge rule, by a fast-forward `github.push`. A rebasing train, as the local lane does it, is the owner decision D9 (§7). A red train names the red tests and the package; nothing is forced. |
 | `mac_checks` | Test runs on macOS VMs of platform Macs (`test.run` kind `macos`), with the result, log and teardown rules of ADR-080; end-to-end runs that need several VMs as one run with a declared size; capacity by the device's core and memory budget. |
 | `release_ops` | A release proposal (version, changes, gates) approved by a person; the build in a fresh VM, signing and notarisation of the built artefact by the driver, deploys to the hosts the workgroup names and the operations checks afterwards, each as an operation with result and log; only with the accesses of §7. |
-| `notifications` | Messages to the person (mail, Telegram) on events the person chose (needs a decision, blocked, done). **Messages are content-free** like the pings of [§12 Punkt 5](../KONZEPT.md#k-12-b5): the kind of event, the task's number and a link, never a title, prompt or output. A reply does not become an instruction; the link leads to the task, where the person answers as always (ADR-083). This amends ADR-020, which built no outside channel. |
+| `notifications` | Messages to the person (mail, Telegram) on events the person chose (needs a decision, blocked, done). **Messages are content-free** like the pings of [§12 Punkt 5](../KONZEPT.md#k-12-b5): the kind of event, the task's number and a link, never a title, prompt or output. A reply does not become an instruction; the link leads to the task, where the person answers as always (ADR-083). This amends ADR-020, which built no outside channel. Amended by [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md) for one case outside this mode: the hosted orchestrator's conversation reaches the Telegram accounts its user linked explicitly, and their texts become prompts signed by the user's agent, pending the owner's E-57 decision; for this mode and for mail the rule stays. |
 | `prod_error_fix` | Reads new errors of the production logs the workgroup names, records each once, lets the session triage (fix, skip with reason), and fixes in an ordinary task with a draft pull request through the `a38` rules if chosen. |
 | `subscription_login` | Logs in and renews every subscription on the platform device (ADR-090, ADR-092; the mailbox sign-in link exists, ADR-011) and reads the usage of further vendors the legacy tool reads; nothing is transferred from a user's computer. Using a further vendor's agent software for sessions is not part of this mode (ADR-021). |
 
@@ -314,7 +316,10 @@ Most local work first. Each package removes the local parts named with it once a
   credentials in the VM ([E-08](../KONZEPT.md#e-08): the work VM holds none).
 - **GitHub webhooks to the hub**: plaintext events at the hub; the runner reads the state instead.
 - **Replies by mail or Telegram as instructions**: a mail sender is easy to forge and the content would leave the
-  platform; the link back to the task keeps instructions signed (ADR-083).
+  platform; the link back to the task keeps instructions signed (ADR-083). This stays for the mode `notifications`
+  and for mail; [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md) lets the texts of the hosted
+  orchestrator's explicitly linked Telegram accounts become prompts, because there the user's own agent signs them
+  and marks them as coming over Telegram - pending the owner's E-57 decision.
 
 ## Deviation from DESIGN.md
 DESIGN.md §19 (static scripts own lanes, tests and GitHub; models never poll) is kept: drivers are those scripts on

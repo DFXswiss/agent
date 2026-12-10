@@ -1,0 +1,11 @@
+{
+  "name": "Board",
+  "shared": false,
+  "mode": "board",
+  "filters": {},
+  "columns": [],
+  "sort": {
+    "column": "activity",
+    "direction": "desc"
+  }
+}

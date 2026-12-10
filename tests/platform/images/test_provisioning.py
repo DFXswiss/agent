@@ -138,7 +138,8 @@ def test_install_reads_every_pin_from_versions_json() -> None:
 
 def test_every_download_is_verified_before_use() -> None:
     text = INSTALL.read_text(encoding="utf-8")
-    assert text.count("$(fetch ") == 5  # Claude Code (2), Node, every wheel of the agent tool, py-spy
+    # Claude Code (2), Node, every wheel of the agent tool, py-spy, the transcription engine's source and model
+    assert text.count("$(fetch ") == 7
     assert 'sha256sum -c --status || die "sha256 mismatch for $url"' in text
     assert len(re.findall(r"^\s*curl ", text, re.MULTILINE)) == 1  # only inside fetch()
 
@@ -171,8 +172,189 @@ def test_install_places_the_specified_artefacts() -> None:
         'find "$tool_dir.part" -type d -exec chmod 0750 {} +',
         'find "$tool_dir.part/lib" -type f -exec chmod 0640 {} +',
         "runuser -u agent-orch -- /usr/bin/python3 -I -c",
+        # the transcription of Telegram voice messages (ADR-835 section 3)
+        "install -y -q --no-install-recommends opus-tools libgomp1\n",
+        "apt-mark manual opus-tools libgomp1",
+        "install -y -q --no-install-recommends build-essential cmake\n",
+        "--target whisper-cli",
+        "-DGGML_NATIVE=OFF",  # built for the architecture, not for the build VM's CPU
+        'install -m 0755 -o root -g root "$CACHE/whisper.cpp/build/bin/whisper-cli" /opt/agent-transcribe/whisper-cli',
+        'install -m 0644 -o root -g root "$model" /opt/agent-transcribe/ggml-small.bin',
+        "purge -y -q $build_packages\n",  # exactly what the build tools' install added, never `--autoremove`
     ):
         assert fragment in text, fragment
+
+
+def test_the_transcription_engine_is_where_the_guest_runs_it() -> None:
+    """`agent_guest.transcribe` runs the engine and the model of `ENGINE_DIR`, by the script the image installs."""
+    from agent_guest import transcribe  # noqa: PLC0415 - the guest's constants, only for the comparison
+
+    text = INSTALL.read_text(encoding="utf-8")
+    assert f"{transcribe.ENGINE_DIR}/whisper-cli" in text
+    assert f"{transcribe.ENGINE_DIR}/ggml-small.bin" in text
+    script = (IMAGES / "files" / transcribe.SCRIPT.lstrip("/")).read_text(encoding="utf-8")
+    assert '"$ENGINE_DIR/whisper-cli" -m "$ENGINE_DIR/ggml-small.bin"' in script
+    # the Ogg reader is the guest package's file, installed readable by every account
+    assert 'python3 -I "$OGG_READER"' in script
+    assert transcribe.OGG_READER == "/opt/agent-guest/agent_guest/ogg.py"
+    assert 'cp -R "$BUNDLE/src/agent_guest" /opt/agent-guest/agent_guest' in text
+    assert "find /opt/agent-guest/agent_guest -type f -exec chmod 0644 {} +" in text
+    # the build tools are removed in the same step that installed them, by name (no `--autoremove`): the installed
+    # packages before their install - written once into the cache, before the first try, so a run cut short inside the
+    # install diffs against it again - and after it, and the purge of exactly that difference after the build
+    start = text.index("# The transcription of Telegram voice messages")
+    step = text[start : text.index("command -v opusdec >/dev/null")]
+    order = (
+        "install -y -q --no-install-recommends opus-tools libgomp1\n",
+        "build_before=$CACHE/whisper-packages-before\n",
+        'if [ ! -f "$build_before" ]; then\n',
+        '  installed_packages >"$build_before.part"\n',
+        '  mv -f "$build_before.part" "$build_before"\n',
+        "install -y -q --no-install-recommends build-essential cmake\n",
+        'LC_ALL=C comm -13 "$build_before" <(installed_packages) >>"$build_list"\n',
+        'build_packages=$(LC_ALL=C sort -u "$build_list")\n',
+        '--build "$CACHE/whisper.cpp/build"',
+        "purge -y -q $build_packages\n",
+        "left=$(LC_ALL=C comm -12 <(printf '%s\\n' \"$build_packages\") <(installed_packages))\n",
+        '[ -z "$left" ] || die "build packages left in the image: $left"\n',
+        'gone=$(LC_ALL=C comm -23 "$build_before" <(installed_packages))\n',
+        '[ -z "$gone" ] || die "packages of the image purged with the build tools: $gone"\n',
+        'rm -f "$build_list" "$build_before"\n',
+        '/opt/agent-transcribe/whisper-cli --help >/dev/null 2>&1 || die "whisper-cli does not run"\n',
+    )
+    found = [step.index(fragment) for fragment in order]
+    assert found == sorted(found)
+    # only installed packages count (`ii`), not those that left only their configuration
+    assert "dpkg-query -W -f='${db:Status-Abbrev} ${Package}\\n' | awk '$1 == \"ii\" { print $2 }'" in step
+    # the comment names the command that runs
+    assert "(`dpkg-query -W -f='${db:Status-Abbrev} ${Package}\\n'`, only the lines of status\n# `ii`" in step
+    assert "build-essential cmake\n" not in step[step.index("purge -y -q") :]  # no purge by the two names alone
+    assert "--autoremove" not in text.replace("`--autoremove`", "")
+
+
+FAKE_DPKG = """#!/bin/bash
+# the fake package database: one installed package per line of $STATE
+[ "$1 $2" = "-W -f=\\${db:Status-Abbrev} \\${Package}\\n" ] || exit 9
+sed 's/^/ii /' "$STATE"
+printf 'rc only-its-configuration\\n'
+"""
+"""`dpkg-query` of the fake package database: every package of `$STATE` installed (`ii`), and one that left only its
+configuration (`rc`), which counts as not installed."""
+FAKE_APT = """#!/bin/bash
+# apt-get -o DPkg::Lock::Timeout=300 install|purge -y -q [--no-install-recommends] <packages>
+shift 2
+action=$1
+shift 3
+[ "$1" != "--no-install-recommends" ] || shift
+echo "$action $*" >>"$CALLS"
+case "$action" in
+install)
+  if [ "$*" = "build-essential cmake" ]; then
+    printf '%s\\n' $ADDS >>"$STATE"
+    [ -z "${CUT:-}" ] || { rm -f "$CUT"; exit 100; }
+  fi
+  printf '%s\\n' "$@" >>"$STATE"
+  ;;
+purge)
+  for package in "$@" $ALSO_PURGED; do
+    [ "$package" = "${KEEPS:-}" ] || sed -i "/^$package\\$/d" "$STATE"
+  done
+  ;;
+esac
+LC_ALL=C sort -u -o "$STATE" "$STATE"
+"""
+"""`apt-get` of the fake package database: the install of the build tools adds `$ADDS` and the two named packages (once
+`$CUT` names a file: only `$ADDS`, then it fails, as an install cut short), a purge removes the packages it names and
+`$ALSO_PURGED` (a purge that takes more), all but `$KEEPS` (a purge that leaves one); each call is written to
+`$CALLS`."""
+BEFORE = ["base-files", "libc6", "python3"]
+"""The packages of the image before the step."""
+BUILD = ["binutils", "cpp", "g++", "gcc", "make"]
+"""What the build tools' install adds besides `build-essential` and `cmake`."""
+
+
+def _purge_step(tmp_path: Path, **env: str) -> tuple[subprocess.CompletedProcess[str], list[str], list[str]]:
+    """Run the step of `install.sh` from its install of the decoder to its last check against the fake package database
+    (`FAKE_DPKG`, `FAKE_APT`; the downloads, the build and `install` are no-ops): its result, the installed packages
+    after it and the purges it asked for."""
+    text = INSTALL.read_text(encoding="utf-8")
+    start = text.index("whisper_version=$(version whisper_cpp)")
+    step = text[start : text.index("/opt/agent-transcribe/whisper-cli --help")]
+    bin_dir, cache = tmp_path / "bin", tmp_path / "cache"
+    bin_dir.mkdir(exist_ok=True)
+    cache.mkdir(exist_ok=True)
+    fakes = {"dpkg-query": FAKE_DPKG, "apt-get": FAKE_APT}
+    fakes.update(dict.fromkeys(("apt-mark", "cmake", "install", "tar"), "#!/bin/bash\nexit 0\n"))
+    for name, body in fakes.items():
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    state = tmp_path / "state"
+    if not state.exists():
+        state.write_text("".join(f"{package}\n" for package in BEFORE))
+    prelude = 'set -euo pipefail\ndie() { echo "$*" >&2; exit 1; }\nlog() { :; }\nversion() { echo "$1"; }\n'
+    prelude += 'fetch() { echo "$CACHE/$3"; }\n'
+    done = subprocess.run(
+        ["bash", "-c", prelude + step],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+        env={
+            "PATH": f"{bin_dir}:/usr/bin:/bin",
+            "CACHE": str(cache),
+            "STATE": str(state),
+            "CALLS": str(tmp_path / "calls"),
+            "ADDS": " ".join(BUILD),
+            **env,
+        },
+    )
+    calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
+    return done, state.read_text(encoding="utf-8").split(), [call for call in calls if call.startswith("purge ")]
+
+
+def test_the_purge_takes_exactly_what_the_build_tools_install_added(tmp_path: Path) -> None:
+    """Against a fake package database: the step purges by name exactly the packages the build tools' install added
+    (not the decoder and `libgomp1`, installed before it, not a package of the image), leaves the image's packages and
+    the decoder, and keeps no list in the cache."""
+    done, after, purges = _purge_step(tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert after == sorted([*BEFORE, "libgomp1", "opus-tools"])
+    assert purges == [f"purge {' '.join(sorted([*BUILD, 'build-essential', 'cmake']))}"]
+    assert list((tmp_path / "cache").iterdir()) == []
+
+
+def test_a_run_cut_short_inside_the_build_tools_install_is_purged_by_the_next_run(tmp_path: Path) -> None:
+    """The first try of the build tools' install is cut short after it added some packages: the list before it stays in
+    the cache, so the next run diffs against it and purges what both tries added."""
+    cut = tmp_path / "cut"
+    cut.write_text("once")
+    first, after_first, _ = _purge_step(tmp_path, CUT=str(cut))
+    assert first.returncode != 0
+    assert set(BUILD) <= set(after_first)
+    assert (tmp_path / "cache" / "whisper-packages-before").read_text(encoding="utf-8").split() == sorted(
+        [*BEFORE, "libgomp1", "opus-tools"]
+    )
+    second, after, _ = _purge_step(tmp_path)
+    assert second.returncode == 0, second.stderr
+    assert after == sorted([*BEFORE, "libgomp1", "opus-tools"])
+
+
+@pytest.mark.parametrize(
+    ("env", "message"),
+    [
+        ({"KEEPS": "make"}, "build packages left in the image: make"),
+        ({"ALSO_PURGED": "python3"}, "packages of the image purged with the build tools: python3"),
+    ],
+    ids=["one_left", "one_taken"],
+)
+def test_the_step_fails_when_the_purge_leaves_one_or_takes_one_of_the_image(
+    tmp_path: Path, env: dict[str, str], message: str
+) -> None:
+    """A purge that leaves a build package, or that takes a package the image had before the build tools' install,
+    fails the build with the package's name."""
+    done, _after, _purges = _purge_step(tmp_path, **env)
+    assert done.returncode == 1
+    assert done.stderr.strip().splitlines()[-1] == message
 
 
 def test_install_never_starts_the_guest_services() -> None:

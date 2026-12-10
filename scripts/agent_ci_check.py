@@ -1,0 +1,496 @@
+"""One check of this repository on the platform CI (ADR-817): the command of every check of `.agent/ci.json`.
+
+    python3 -I scripts/agent_ci_check.py platform|legacy|static|web
+
+The CI controller (spec 16 section 18.1) runs it as root in a fresh CI VM, in `/workspace`, which holds the head's
+files from GitHub's archive (no `.git`), with the head it checks as `AGENT_CI_REPOSITORY`, `AGENT_CI_PULL_REQUEST`,
+`AGENT_CI_HEAD_SHA` and `AGENT_CI_BASE_REF` (`agent_runner.ci.area.head_env`). The VM holds no credential, and this
+script needs none: the repository is public. It runs each suite with the steps, options and gates of its GitHub
+workflow, on the merge of the head into its base, as GitHub tests a pull request. The heavy GitHub workflows
+(`test.yml`, `platform-runner.yml`, `platform-web.yml`) run only by hand there (ADR-863, ADR-889); this script keeps
+the pull request selection they had: `platform` runs what `scripts/ci_plan.py` selects for the change. Which check
+starts when is the kind in `.agent/ci.json` (ADR-889): `static` is light, `platform`, `legacy` and `web` are heavy and
+start only on a person's manual command.
+
+1. **History** (`history`): many tests compare with the target branch (`test_legacy_untouched`, `test_hygiene`,
+   `scripts/ci_plan.py`). The script makes `/workspace` a git checkout of the head without touching a file: `git
+   init`, a partial fetch (`--filter=blob:none`: commits and trees, blobs on demand) of the head and of the base branch
+   as `origin/<base>` from the public repository, and `git reset` to the head, which sets the index only. Then it
+   merges the base into the head (`git merge --no-ff`), as GitHub checks out `refs/pull/<n>/merge` for a pull
+   request's run; a change that does not merge fails the check there.
+2. **Scope** (`scope`): the files the pull request changes since its merge base. A suite whose GitHub workflow would
+   not run for them passes at once, naming why: `static` and `web` by the `paths` of `platform-static.yml` and the
+   former `paths` of `platform-web.yml` (`STATIC_PATHS`, `WEB_PATHS`), `legacy` by the rule `legacy_needed` (the one
+   the job `scope` of `test.yml` applied until that suite became manual-only, ADR-863). `platform` runs what
+   `scripts/ci_plan.py platform` selects, as the job `plan` does.
+3. **Tools** (`tools`): what GitHub's runner image has and the CI image does not - PostgreSQL 16, Node.js of
+   `web/.nvmrc`, Rust (`rustup`, the OPAQUE binding needs 1.85), a virtual environment with the package - and an
+   account `ci`: PostgreSQL's `initdb` refuses root, and GitHub runs its jobs as such an account too. Only the guest
+   tests that need root (`-m linux`) run as root, as `platform-guest-linux.yml` runs them with `sudo`.
+4. **The suite** (`suite`), with the steps, options and coverage gates of its workflow: `platform` (the shards, the
+   guest tests and `combine` in one VM with every CPU as an xdist worker), `legacy` (the shards with `fail_under`, then
+   the `timing` tests without coverage), `static` (`make platform-lint platform-types`), `web` (`build:check`, `lint`,
+   `typecheck`, `test:coverage`, `build`).
+
+Every step is printed before it runs; the first that fails ends the check with its exit code. The output stays in the
+encrypted log of the task on agent.dfx.swiss; GitHub gets only the state (`agent/ci`).
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import os
+import subprocess
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SUITES = ("platform", "legacy", "static", "web")
+USER = "ci"
+VENV = "/opt/agent-ci/venv"
+NODE_DIR = "/opt/agent-ci/node"
+CARGO_HOME = "/opt/agent-ci/cargo"
+RUSTUP_HOME = "/opt/agent-ci/rustup"
+BROWSERS = "/opt/agent-ci/ms-playwright"
+HUB_PG = "postgresql://postgres:postgres@127.0.0.1:5432/postgres"
+LEGACY_PG = "host=127.0.0.1 port=5432 user=agent dbname=postgres"
+RECORD_PG = "host=127.0.0.1 port=5433 user=agent dbname=postgres"
+PG_VERSION = "16"
+"""PostgreSQL of Ubuntu 24.04, the CI image's base, as in the workflows' `postgres:16` service containers."""
+STATIC_PATHS = (
+    "src/**",
+    "scripts/**",
+    "deploy/monitoring/**",
+    "tests/platform/**",
+    "native/**",
+    "pyproject.toml",
+    "Makefile",
+    ".agent/migrations.json",
+    ".github/workflows/platform-static.yml",
+)
+"""The `paths` of `platform-static.yml` (a test keeps both equal)."""
+WEB_PATHS = (
+    "web/**",
+    "contracts/**",
+    "tests/vectors/**",
+    "src/agent_platform/guide.md",
+    ".github/workflows/platform-web.yml",
+)
+"""The `paths` `platform-web.yml` had while it ran on pull requests (ADR-854); since ADR-889 it is a heavy suite that
+runs only by hand, and these paths keep the scope of the platform check `web`."""
+LEGACY_ALWAYS = (
+    "scripts/pytest_shard.py",
+    "tests/platform/conftest.py",
+    "tests/platform/threadcheck.py",
+    "src/agent_runner/__init__.py",
+    "src/agent_runner/bulkio.py",
+)
+LEGACY_NEVER = (
+    "src/agent_hub/*",
+    "src/agent_runner/*",
+    "src/agent_guest/*",
+    "src/agent_doubles/*",
+    "src/agent_platform/*",
+    "tests/platform/*",
+    "docs/platform/*",
+    "contracts/*",
+    "scripts/*",
+    "images/*",
+    "deploy/monitoring/*",
+    "web/*",
+    "native/*",
+    "e2e/platform/*",
+    "Makefile",
+    ".coveragerc-platform",
+    ".agent/ci.json",
+)
+"""The case patterns of the job `scope` of `test.yml`, in its order: the files of `LEGACY_ALWAYS` run the legacy
+suite, then the platform areas of ADR-001 do not, and every other file does (a test keeps both equal)."""
+
+
+class CheckFailed(Exception):
+    """A step ended other than 0; the check ends with its exit code."""
+
+    def __init__(self, code: int, what: str) -> None:
+        super().__init__(f"{what} ended with {code}")
+        self.code = code
+
+
+@dataclass(frozen=True)
+class Head:
+    """The head the controller named (`AGENT_CI_*`)."""
+
+    repo: str
+    number: int
+    sha: str
+    base: str
+
+
+def head_of(env: Mapping[str, str]) -> Head:
+    repo, number = env.get("AGENT_CI_REPOSITORY", ""), env.get("AGENT_CI_PULL_REQUEST", "")
+    sha, base = env.get("AGENT_CI_HEAD_SHA", ""), env.get("AGENT_CI_BASE_REF", "")
+    if not repo or not number.isdigit() or len(sha) != 40 or not base:
+        raise CheckFailed(2, "the platform CI named no head (AGENT_CI_*): a controller before ADR-817")
+    return Head(repo, int(number), sha, base)
+
+
+Run = Callable[[Sequence[str], Mapping[str, str]], int]
+Read = Callable[[Sequence[str], Mapping[str, str]], tuple[int, str]]
+
+
+def _run(argv: Sequence[str], env: Mapping[str, str]) -> int:
+    return subprocess.run(list(argv), cwd=ROOT, env={**os.environ, **env}, check=False).returncode
+
+
+def _read(argv: Sequence[str], env: Mapping[str, str]) -> tuple[int, str]:
+    done = subprocess.run(list(argv), cwd=ROOT, env={**os.environ, **env}, capture_output=True, text=True, check=False)
+    return done.returncode, done.stdout
+
+
+@dataclass
+class Steps:
+    """Runs the steps of one check (`run` and `read` are replaced in the tests); `log` receives each step before it
+    runs."""
+
+    run: Run = _run
+    read: Read = _read
+    log: Callable[[str], None] = field(default=lambda line: print(line, flush=True))
+    """Flushed at once, so each line stands before the output of the step it names."""
+    done: list[str] = field(default_factory=list)
+
+    def __call__(self, argv: Sequence[str], env: Mapping[str, str] | None = None, *, what: str) -> None:
+        self.log(f"agent-ci: {what}")
+        self.done.append(what)
+        code = self.run(argv, dict(env or {}))
+        if code != 0:
+            raise CheckFailed(code, what)
+
+    def output(self, argv: Sequence[str], env: Mapping[str, str] | None = None) -> str:
+        """The standard output of a command that only reads (git, the plan); a failure ends the check."""
+        code, text = self.read(argv, dict(env or {}))
+        if code != 0:
+            raise CheckFailed(code, " ".join(argv[:3]))
+        return text
+
+
+def as_user(argv: Sequence[str], env: Mapping[str, str]) -> list[str]:
+    """`argv` as the account `ci` with `env`. `runuser -u` keeps root's environment except `HOME`, `SHELL`, `USER` and
+    `LOGNAME`, so `env` sets `PATH` and `HOME` for the account; root's environment holds no credential in the CI VM."""
+    pairs = [f"{name}={value}" for name, value in env.items()]
+    return ["runuser", "-u", USER, "--", "env", f"PATH={tool_path()}", f"HOME=/home/{USER}", *pairs, *argv]
+
+
+def tool_path() -> str:
+    return f"{VENV}/bin:{NODE_DIR}/bin:{CARGO_HOME}/bin:{pg_bin()}:/usr/local/bin:/usr/bin:/bin"
+
+
+def pg_bin(root: Path = Path("/usr/lib/postgresql")) -> str:
+    """The newest PostgreSQL's binaries (`initdb` for the runner's ephemeral clusters), as the workflows find them."""
+    found = sorted(root.glob("*/bin"), key=lambda path: int(path.parent.name) if path.parent.name.isdigit() else 0)
+    return str(found[-1]) if found else str(root / PG_VERSION / "bin")
+
+
+def pg_version() -> str:
+    """The version directory of `pg_bin` (the cluster commands name it)."""
+    return Path(pg_bin()).parent.name
+
+
+def _checkout() -> bool:
+    """Whether the workspace is a git checkout already (a run outside the CI VM). `stat`, never `Path.exists`
+    (CONTRIBUTING.md, "Python versions"): only a missing `.git` is no checkout; one that cannot be read ends the
+    check."""
+    try:
+        (ROOT / ".git").stat()
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        raise CheckFailed(1, f"{ROOT / '.git'} cannot be read ({error.strerror})") from error
+    return True
+
+
+def history(steps: Steps, head: Head) -> None:
+    """Module docstring step 1. Root reads the checkout after it belongs to the account `ci` (the plan, the scope), so
+    git is told to trust it."""
+    steps(["git", "config", "--global", "--add", "safe.directory", str(ROOT)], what="git trusts the workspace")
+    if _checkout():
+        return
+    steps(["git", "init", "-q"], what="git init")
+    steps(["git", "remote", "add", "origin", f"https://github.com/{head.repo}.git"], what="git remote")
+    steps(
+        [
+            "git",
+            "fetch",
+            "-q",
+            "--filter=blob:none",
+            "origin",
+            head.sha,
+            f"+refs/heads/{head.base}:refs/remotes/origin/{head.base}",
+        ],
+        what=f"git fetch {head.sha[:12]} and {head.base}",
+    )
+    steps(["git", "reset", "-q", head.sha], what="git reset (index only)")
+    steps(
+        [
+            "git",
+            "-c",
+            "user.name=agent-ci",
+            "-c",
+            "user.email=agent-ci@localhost",
+            "merge",
+            "-q",
+            "--no-ff",
+            "--no-edit",
+            f"origin/{head.base}",
+        ],
+        what=f"merge {head.base} into the head, as GitHub tests it",
+    )
+
+
+def scope(steps: Steps, head: Head) -> list[str]:
+    """The files of the change since its merge base with the target branch, also the old name of a renamed one."""
+    base = steps.output(["git", "merge-base", f"origin/{head.base}", head.sha]).strip()
+    text = steps.output(["git", "diff", "--name-status", "--no-renames", base, head.sha])
+    return sorted({line.split("\t")[-1] for line in text.splitlines() if "\t" in line})
+
+
+def matches(path: str, patterns: Sequence[str]) -> bool:
+    """GitHub's `paths` for these patterns: `**` any depth, otherwise an exact name."""
+    return any(
+        path.startswith(pattern[:-2]) if pattern.endswith("/**") else fnmatch.fnmatchcase(path, pattern)
+        for pattern in patterns
+    )
+
+
+def legacy_needed(files: Sequence[str]) -> bool:
+    """The rule of the job `scope` of `test.yml`; no files (an unreadable change) runs the suite."""
+    if not files:
+        return True
+    for path in files:
+        if path in LEGACY_ALWAYS or not any(fnmatch.fnmatchcase(path, pattern) for pattern in LEGACY_NEVER):
+            return True
+    return False
+
+
+def tools(steps: Steps, suite: str) -> None:
+    """Module docstring step 3: only what the suite needs. The legacy suite's container tests (`A38_TEST_DOCKER`) need
+    the account in the group `docker`; the workspace belongs to it after the installs, which write into it as root
+    (the editable install's metadata, the OPAQUE binding's build)."""
+    steps(
+        ["bash", "-c", f"id -u {USER} >/dev/null 2>&1 || useradd --create-home --shell /bin/bash {USER}"],
+        what=f"account {USER}",
+    )
+    if suite == "legacy":
+        steps(["usermod", "-aG", "docker", USER], what=f"{USER} may use docker")
+    _install(steps, suite)
+    steps(["chown", "-R", f"{USER}:{USER}", str(ROOT)], what="the workspace belongs to ci")
+
+
+def _install(steps: Steps, suite: str) -> None:
+    if suite in ("platform", "legacy"):
+        steps(["apt-get", "-qq", "update"], what="apt-get update")
+        steps(
+            ["apt-get", "-qq", "install", "-y", "postgresql", "postgresql-contrib"],
+            {"DEBIAN_FRONTEND": "noninteractive"},
+            what="PostgreSQL",
+        )
+    if suite in ("platform", "web"):
+        version = (ROOT / "web/.nvmrc").read_text(encoding="utf-8").strip()
+        steps(
+            [
+                "bash",
+                "-c",
+                'set -euo pipefail; arch=$(uname -m | sed "s/aarch64/arm64/;s/x86_64/x64/"); mkdir -p "$1"; '
+                'curl -fsSL "https://nodejs.org/dist/latest-v$2.x/node-v$(curl -fsSL '
+                'https://nodejs.org/dist/latest-v$2.x/SHASUMS256.txt | grep -o "node-v[0-9.]*-linux-$arch.tar.xz" '
+                '| head -1 | sed "s/node-v//;s/-linux.*//")-linux-$arch.tar.xz" | tar -xJ --strip-components=1 -C "$1"',
+                "node",
+                NODE_DIR,
+                version,
+            ],
+            what=f"Node.js {version}",
+        )
+    if suite == "web":
+        return
+    steps(["python3", "-m", "venv", VENV], what="virtual environment")
+    extras = "test" if suite == "legacy" else "platform,platform-test,login"
+    packages = [f".[{extras}]"] + (["pytest-xdist>=3.8"] if suite == "legacy" else [])
+    steps([f"{VENV}/bin/pip", "install", "-q", "-e", *packages], what=f"pip install .[{extras}]")
+    if suite == "platform":
+        rust = {"CARGO_HOME": CARGO_HOME, "RUSTUP_HOME": RUSTUP_HOME}
+        steps(
+            ["bash", "-c", "curl -fsSL https://sh.rustup.rs | sh -s -- -y -q --profile minimal --no-modify-path"],
+            rust,
+            what="Rust (rustup)",
+        )
+        steps(
+            [f"{VENV}/bin/pip", "wheel", "-q", "--no-deps", "--wheel-dir", "/opt/agent-ci/wheel", "./native/opaque"],
+            {**rust, "PATH": tool_path()},
+            what="OPAQUE binding",
+        )
+        steps(
+            ["bash", "-c", f"{VENV}/bin/pip install -q --no-index --no-deps /opt/agent-ci/wheel/agent_opaque-*.whl"],
+            what="install the OPAQUE binding",
+        )
+        steps(
+            [f"{VENV}/bin/python", "-m", "playwright", "install", "--with-deps", "chromium"],
+            {"PLAYWRIGHT_BROWSERS_PATH": BROWSERS},
+            what="Chromium (Playwright)",
+        )
+
+
+def postgres(steps: Steps, suite: str) -> None:
+    """The servers of the workflows' service containers: the hub tests' (`platform`), or the two of the legacy suite
+    (trust, user `agent`: the agent_cli tests and the record tests of agent_core)."""
+    version = pg_version()
+    if suite == "platform":
+        steps(["pg_ctlcluster", version, "main", "restart"], what="PostgreSQL 5432")
+        steps(
+            ["runuser", "-u", "postgres", "--", "psql", "-qc", "ALTER USER postgres PASSWORD 'postgres'"],
+            what="password of postgres",
+        )
+        return
+    for port, name in (("5432", "main"), ("5433", "record")):
+        if name != "main":
+            steps(["pg_createcluster", version, name, "--port", port], what=f"cluster {name}")
+        conf = f"/etc/postgresql/{version}/{name}/pg_hba.conf"
+        steps(
+            ["bash", "-c", f'printf "local all all trust\\nhost all all 127.0.0.1/32 trust\\n" > {conf}'],
+            what=f"trust on {port}",
+        )
+        steps(["pg_ctlcluster", version, name, "restart"], what=f"PostgreSQL {port}")
+        steps(
+            ["runuser", "-u", "postgres", "--", "createuser", "-p", port, "--superuser", "agent"], what=f"agent@{port}"
+        )
+
+
+def platform_plan(steps: Steps, head: Head) -> dict[str, str]:
+    """The outputs of `scripts/ci_plan.py platform` for the pull request, as the job `plan` writes them."""
+    text = steps.output(
+        [f"{VENV}/bin/python", "scripts/ci_plan.py", "platform"], {"EVENT": "pull_request", "BASE_REF": head.base}
+    )
+    return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+
+
+def suite(steps: Steps, name: str, head: Head) -> str:
+    """Module docstring step 4; the answer says what ran."""
+    workers = str(os.cpu_count() or 4)
+    if name == "static":
+        steps(["make", f"PYTHON={VENV}/bin/python", "platform-lint", "platform-types"], what="platform-lint/types")
+        return "lint and types passed"
+    if name == "web":
+        npm = f"{NODE_DIR}/bin/npm"
+        for script in ("ci", "run build:check", "run lint", "run typecheck", "run test:coverage", "run build"):
+            steps(as_user([npm, "--prefix", "web", *script.split()], {}), what=f"npm {script}")
+        return "web client passed"
+    postgres(steps, name)
+    if name == "legacy":
+        env = {"AGENT_TEST_PG": LEGACY_PG, "AGENT_CORE_TEST_POSTGRES": RECORD_PG, "A38_TEST_DOCKER": "1"}
+        env["PYTHONPATH"] = "scripts"
+        steps(as_user(["coverage", "run", "-m", "pytest", "-n", workers, "-m", "not timing"], env), what="legacy suite")
+        steps(as_user(["coverage", "combine"], {}), what="coverage combine")
+        steps(as_user(["coverage", "report"], {}), what="coverage report (fail_under)")
+        steps(as_user(["pytest", "-m", "timing"], {"AGENT_TEST_PG": LEGACY_PG}), what="timing tests")
+        return "legacy suite passed"
+    plan = platform_plan(steps, head)
+    steps(as_user(["npm", "ci", "--prefix", "contracts"], {}), what="npm ci contracts")
+    env = {
+        "AGENT_HUB_TEST_POSTGRES": HUB_PG,
+        "PYTHONPATH": "scripts",
+        "PLAYWRIGHT_BROWSERS_PATH": BROWSERS,
+        "COVERAGE_FILE": ".coverage.platform",
+    }
+    pytest = [
+        "-m",
+        "pytest",
+        "-c",
+        "tests/platform/pytest.ini",
+        "--confcutdir=tests/platform",
+        "--import-mode=importlib",
+    ]
+    targets = plan.get("targets", "tests/platform").split()
+    steps(
+        as_user(
+            [
+                "coverage",
+                "run",
+                "--rcfile=.coveragerc-platform",
+                *pytest,
+                "-n",
+                workers,
+                "-m",
+                "not linux and not live",
+                *targets,
+            ],
+            env,
+        ),
+        what=f"platform tests ({len(targets)} targets)",
+    )
+    if plan.get("guest_linux") != "false" and any((ROOT / "tests/platform/guest_linux").glob("test_*.py")):
+        steps(
+            [
+                "env",
+                f"PATH={tool_path()}",
+                "COVERAGE_FILE=.coverage.linux",
+                f"{VENV}/bin/coverage",
+                "run",
+                "--rcfile=.coveragerc-platform",
+                *pytest,
+                "-m",
+                "linux",
+                "tests/platform/guest_linux",
+            ],
+            what="Linux guest tests (root)",
+        )
+        steps(["bash", "-c", f"chown {USER}:{USER} .coverage.linux.*"], what="guest coverage to ci")
+    steps(as_user(["coverage", "combine", "--rcfile=.coveragerc-platform", "."], {}), what="coverage combine")
+    cover = plan.get("cover", "")
+    steps(as_user(["python", "scripts/ci_plan.py", "measured"], {"COVER": cover}), what="every changed module measured")
+    if cover == "none":
+        return "platform suite passed; it changed no platform module"
+    include = [f"--include={cover}"] if cover else []
+    steps(as_user(["coverage", "report", "--rcfile=.coveragerc-platform", *include], {}), what="coverage gate")
+    return "platform suite passed"
+
+
+def needed(name: str, files: Sequence[str]) -> str | None:
+    """Why the suite has nothing to check for these files, or None when it runs (module docstring step 2)."""
+    if name == "static" and files and not any(matches(path, STATIC_PATHS) for path in files):
+        return "no file platform-static.yml checks changed"
+    if name == "web" and files and not any(matches(path, WEB_PATHS) for path in files):
+        return "no file platform-web.yml checks changed"
+    if name == "legacy" and not legacy_needed(files):
+        return "only platform areas changed (ADR-001); the legacy suite has nothing to check"
+    return None
+
+
+def check(name: str, env: Mapping[str, str], steps: Steps) -> str:
+    if name not in SUITES:
+        raise CheckFailed(2, f"unknown suite {name!r} (one of {', '.join(SUITES)})")
+    head = head_of(env)
+    history(steps, head)
+    files = scope(steps, head)
+    skip = needed(name, files)
+    if skip is not None:
+        return skip
+    tools(steps, name)
+    return suite(steps, name, head)
+
+
+def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None, steps: Steps | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    environ = os.environ if env is None else env
+    runner = Steps() if steps is None else steps
+    try:
+        if len(args) != 1:
+            raise CheckFailed(2, "usage: agent_ci_check.py platform|legacy|static|web")
+        runner.log(f"agent-ci: {args[0]}: {check(args[0], environ, runner)}")
+    except CheckFailed as failed:
+        runner.log(f"agent-ci: {failed}")
+        return failed.code
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

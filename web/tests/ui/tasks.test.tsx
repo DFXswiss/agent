@@ -29,6 +29,13 @@ import derived from '../../../contracts/fixtures/api/workgroup-get.response/vali
 
 afterEach(() => vi.useRealTimers());
 
+/**
+ * The instant at which a test with a standing clock runs: noon of a fixed day in the local time zone, so that a step
+ * 12.4 s before it is on the same day in every time zone at any wall-clock time (a clock time of today is shown
+ * without its date; a run that crossed midnight saw the date).
+ */
+const NOON = new Date(2026, 11, 8, 12, 0, 0).getTime();
+
 function mount(t: TaskWorld, routes: { path: string; element: ReactNode }[], path: string, locale: 'en' | 'de' = 'en') {
   const router = createMemoryRouter([...routes, { path: '*', element: <p data-testid="elsewhere">elsewhere</p> }], {
     initialEntries: [path],
@@ -334,7 +341,7 @@ describe('countdown panel', () => {
 
   it('counts down with digits and ring, the assignment step and the steps reached', async () => {
     // the clock stands still: the expected digits must not depend on how long the setup takes on a loaded device
-    vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ['Date'] });
+    vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ['Date'], now: NOON });
     await panel(
       (t, task) => {
         putLaunch(t.store, task.task_id, { sessionId: 's9', localAt: Date.now(), estimateMs: 8000, assignedMs: 1234 });
@@ -352,7 +359,7 @@ describe('countdown panel', () => {
 
   it('shows "Delayed" with the current step and the elapsed time, in German with a decimal comma', async () => {
     // the clock stands still: the expected digits must not depend on how long the setup takes on a loaded device
-    vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ['Date'] });
+    vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ['Date'], now: NOON });
     await panel(
       (t, task) => {
         putSession(
@@ -578,7 +585,7 @@ describe('countdown panel', () => {
   });
 
   it('follows the clock while counting', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ['setInterval', 'clearInterval', 'Date'] });
+    vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ['setInterval', 'clearInterval', 'Date'], now: NOON });
     await panel(
       (t, task) =>
         putLaunch(t.store, task.task_id, { sessionId: 'x', localAt: Date.now(), estimateMs: 5000, assignedMs: null }),
@@ -608,7 +615,7 @@ describe('start as terminal lines (task tab "Claude Code", KONZEPT E-43)', () =>
   }
 
   it("counts down in Claude Code's accent with the steps as lines below", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ['Date'] });
+    vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ['Date'], now: NOON });
     await start(
       (t, task) =>
         putLaunch(t.store, task.task_id, { sessionId: 's9', localAt: Date.now(), estimateMs: 8000, assignedMs: null }),
@@ -625,7 +632,7 @@ describe('start as terminal lines (task tab "Claude Code", KONZEPT E-43)', () =>
   });
 
   it('names the current step after the estimate, with the elapsed time of each step reached', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ['Date'] });
+    vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ['Date'], now: NOON });
     await start(
       (t, task) =>
         putSession(
@@ -797,8 +804,9 @@ describe('task list and home', () => {
     fireEvent.click(screen.getByTestId('tasks.more'));
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(3));
     const last = screen.getAllByTestId('tasks.row')[2]!;
-    // a row without the hub's attention record shows no state word: the client never guesses one
-    expect(last.querySelector('[data-testid="tasks.row.state"]')).toBeNull();
+    // a row without the hub's attention record shows loading: the client never guesses a state
+    expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveTextContent('Loading…');
+    expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveAttribute('data-situation', '');
     expect(last.querySelector('[data-testid="tasks.row.owner"]')).toHaveTextContent('Member');
     expect(screen.queryByTestId('tasks.more')).toBeNull();
     act(() =>

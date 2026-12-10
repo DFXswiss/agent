@@ -10,11 +10,13 @@ import pytest
 
 from agent_runner.crypto.ids import uuid7
 from agent_runner.operations import records as op_records
+from agent_runner.pings import note
 from agent_runner.queries.tools import get_operation as get_operation_module
 from agent_runner.queries.tools.list_operations import ERROR_CODES
 from agent_runner.subagents import guest_features
 
 from ..reconcile.rig import Rig
+from ..sync.fakehub import SCHEMAS
 from .kit import ORG, TASK, TASK_B, WG, RKit, run
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -83,6 +85,51 @@ def test_a_running_operation_is_pending_after_the_wait(rig: Rig) -> None:
             "status": "pending",
         }
         assert k.env.clock.now - before >= 3
+
+    run(rig, body)
+
+
+def test_a_pending_answer_tells_a_main_session_that_it_is_woken(rig: Rig) -> None:
+    """`pings.note`: a main session that asks for its own pending operation learns that it gets a prompt when the
+    operation is final; not for an operation of another session of its task (that session gets the notice), not for a
+    duplicate whose original still runs (no notice of its own), not for an operation of the class `ask`, not for a
+    subagent (never woken), not for a guest without the change WAKE-NOTE, and never on a final answer."""
+
+    async def body(k: RKit) -> None:
+        main = await k.session(1)
+        child = await k.session(2, depth=1, parent=main)
+        op_id = await _received(k, main, "task.set_title")
+        asked = await _received(k, main, "human.question")
+        own = await _received(k, child, "task.set_title")
+        done = await _received(k, main, "task.set_title")
+        duplicate = await _received(k, main, "task.set_title")
+        async with k.env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.golden SET guest_version = '0.33.0', guest_changes = %s", (["WAKE-NOTE"],)
+            )
+            await op_records.update(conn, done, answer={"operation_id": done, "status": "succeeded", "result": {}})
+            await op_records.update(conn, duplicate, state="duplicate", duplicate_of=op_id)
+        assert await k.ok(main, "get_operation", {"operation_id": own}) == {"operation_id": own, "status": "pending"}
+        assert await k.ok(main, "get_operation", {"operation_id": duplicate}) == {
+            "operation_id": duplicate,
+            "status": "pending",
+            "duplicate_of": op_id,
+        }
+        woken = {"operation_id": op_id, "status": "pending", "wake": note.NOTES[note.OPERATION]}
+        assert await k.ok(main, "get_operation", {"operation_id": op_id}) == woken
+        assert not SCHEMAS.errors("mcp/tools/get_operation.output.json", woken)
+        assert await k.ok(main, "get_operation", {"operation_id": asked}) == {
+            "operation_id": asked,
+            "status": "pending",
+        }
+        assert await k.ok(child, "get_operation", {"operation_id": own}) == {"operation_id": own, "status": "pending"}
+        assert "wake" not in await k.ok(main, "get_operation", {"operation_id": done})
+        async with k.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.golden SET guest_changes = %s", ([],))
+        assert await k.ok(main, "get_operation", {"operation_id": op_id}) == {
+            "operation_id": op_id,
+            "status": "pending",
+        }
 
     run(rig, body)
 

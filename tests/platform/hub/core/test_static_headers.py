@@ -161,6 +161,8 @@ def concrete(path: str) -> str:
         .replace("{wg}", "wg1")
         .replace("{task}", "task1")
         .replace("{session}", "s1")
+        .replace("{subscription}", "0192f3a0-0000-7000-8000-000000000002")
+        .replace("{device}", "0192f3a0-0000-7000-8000-000000000003")
     )
 
 
@@ -177,8 +179,11 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # 27 + the support area (ADR-096) + the hosted orchestrator, unassigned monitoring, "Who used how much" and the
     # platform overview of devices and VMs, and the way into the app next to the landing page (06-web.md section 2.4a),
     # and the pages of the categories (ADR-642): two of the account, two of "AI subscriptions", the organization credit;
-    # "Who started whom" (ADR-715)
-    assert len(SPA_ROUTES) == 41
+    # "Who started whom" (ADR-715); "Organization skills" (ADR-433 section 6); and the sub-pages of the calm pages
+    # (ADR-796): the full list and one subscription of "Who used how much", the full list of "Manage subscriptions",
+    # the full list of "My subscriptions", every device and one device of the platform overview
+    assert len(SPA_ROUTES) == 48
+    assert "/o/{org}/skills" in SPA_ROUTES
     assert "/o/{org}/starts" in SPA_ROUTES
     assert "/app" in SPA_ROUTES
     assert "/orchestrator" in SPA_ROUTES
@@ -186,10 +191,14 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     assert "/o/{org}/monitoring/unassigned" in SPA_ROUTES
     assert "/subscriptions" in SPA_ROUTES
     assert "/subscriptions/usage" in SPA_ROUTES
+    assert {"/subscriptions/usage/all", "/subscriptions/usage/{subscription}"} <= set(SPA_ROUTES)
+    assert {"/subscriptions/manage/all", "/subscriptions/all"} <= set(SPA_ROUTES)
+    assert {"/platform/fleet/all", "/platform/fleet/{device}"} <= set(SPA_ROUTES)
     assert {"/settings/preferences", "/settings/connections", "/subscriptions/manage", "/subscriptions/access"} <= set(
         SPA_ROUTES
     )
     assert "/o/{org}/billing" in SPA_ROUTES
+    assert "/o/{org}/skills" in SPA_ROUTES
     assert "/invite" in SPA_ROUTES
     assert "/connect" in SPA_ROUTES
     assert "/o/{org}/s/{session}" in SPA_ROUTES

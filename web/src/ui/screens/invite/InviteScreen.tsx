@@ -78,7 +78,9 @@ export function InviteScreen() {
         const secrets = await codeToSecrets(code);
         setStep({ step: 'lookup' });
         const lookup = await lookupInvite(app.anon, secrets);
-        const found = invite.pairing === null ? null : await lookupPairing(app.anon, invite.pairing, origin);
+        // one `await` for both cases: Vitest's V8 conversion counts the code after an `await` inside one arm of a
+        // conditional with that arm's count, which gave the `if (live)` below a negative `else` count
+        const found = await (invite.pairing === null ? null : lookupPairing(app.anon, invite.pairing, origin));
         if (live) setExpectedCode(found?.agentCode ?? null);
         if (live) setStep(afterLookup(lookup));
       } catch (caught) {

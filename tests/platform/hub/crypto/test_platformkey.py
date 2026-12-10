@@ -1,5 +1,6 @@
 """U-CRY-platformkey (04-crypto.md section 4.15, ADR-470): derivation, certificate, the wrap of the platform key to a
-device with key confirmation and a user's credential key sealed for the platform key."""
+device with key confirmation, a user's credential key sealed for the platform key and the routed fields of a GitHub
+delivery sealed for it (ADR-798 addendum 1)."""
 
 from __future__ import annotations
 
@@ -89,3 +90,46 @@ def test_a_credential_key_sealed_for_the_platform_key() -> None:
     short = b64u_encode(hpke.seal(public, info, b"sixteen-bytes-ok"))
     with pytest.raises(CryptoError, match="decrypt_failed"):
         crypto.unwrap_cred_key(key, user=user, cred_epoch=5, platform_epoch=2, wrap=short)
+
+
+def test_the_routed_fields_of_a_github_delivery_sealed_for_the_platform_key() -> None:
+    key = crypto.derive_platform_key(SEED, 2)
+    public = b64u_decode(crypto.platform_kem_public(key), 32)
+    fields: dict[str, object] = {"head_sha": "a" * 40, "number": 7, "repo": "octo-org/hello", "state": "success"}
+    sealed = crypto.seal_github_delivery(public, epoch=2, seq=9, fields=fields)
+    assert crypto.open_github_delivery(key, epoch=2, seq=9, sealed=sealed) == fields
+    # nothing named is null; the label binds the epoch and the place in the feed
+    empty: dict[str, object] = {"head_sha": None, "number": None, "repo": None, "state": None}
+    assert (
+        crypto.open_github_delivery(
+            key, epoch=2, seq=1, sealed=crypto.seal_github_delivery(public, epoch=2, seq=1, fields=empty)
+        )
+        == empty
+    )
+    for epoch, seq in ((2, 10), (3, 9)):
+        with pytest.raises(CryptoError):
+            crypto.open_github_delivery(key, epoch=epoch, seq=seq, sealed=sealed)
+    with pytest.raises(CryptoError):
+        crypto.open_github_delivery(crypto.derive_platform_key(SEED, 1), epoch=2, seq=9, sealed=sealed)
+    # only the four fields, each of its form
+    for wrong in (
+        {**fields, "extra": 1},
+        {key_: value for key_, value in fields.items() if key_ != "state"},
+        {**fields, "repo": ""},
+        {**fields, "repo": "x" * (crypto.DELIVERY_TEXT_MAX + 1)},
+        {**fields, "head_sha": 5},
+        {**fields, "number": 0},
+        {**fields, "number": "7"},
+    ):
+        with pytest.raises(CryptoError, match="header_invalid"):
+            crypto.seal_github_delivery(public, epoch=2, seq=9, fields=wrong)
+    with pytest.raises(CryptoError, match="header_invalid"):
+        crypto.seal_github_delivery(public, epoch=0, seq=9, fields=fields)
+    with pytest.raises(CryptoError, match="header_invalid"):
+        crypto.seal_github_delivery(public, epoch=2, seq=0, fields=fields)
+    # a sealed text that is no object of the four fields is refused after it opens
+    info = P + crypto.LABEL_DELIVERY + canonical({"epoch": 2, "seq": 9})
+    for plaintext in (b"[]", b'{"repo":"x"}', b"not json"):
+        odd = b64u_encode(hpke.seal(public, info, plaintext))
+        with pytest.raises(CryptoError, match="header_invalid"):
+            crypto.open_github_delivery(key, epoch=2, seq=9, sealed=odd)

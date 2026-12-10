@@ -14,7 +14,9 @@ repository, then the note of the former `agent-core` repository.
    /v1/sessions/{id}/context/export`) as root with the `O_NOFOLLOW` walk of `files.py` (`contexts._ContextExport`
    extends `_Export`): only files of the session user; the transcript is limited to the conversation's own files
    (`projects/<key>/<id>.jsonl` and its companion directory, `todos/<id>*`, `file-history/<id>/`), so a session cannot
-   plant settings or instructions into its successor.
+   plant settings or instructions into its successor. *Note 2026-12-08:* the export no longer includes
+   `file-history/<id>/` ([ADR-111](../adr/111-bounded-hub-storage.md), addendum 2026-12-08); the stage still accepts
+   it from an older archive.
 2. **Verbatim transcript.** Entries are never filtered or reordered; the export cuts the incomplete last line of
    **every** exported `.jsonl` (subagent files too). A file that shrinks while it is read is `503 unavailable`.
 3. **Workspace as it was** (review 1 no. 5): execute bits (`0755`/`0644`), empty directories and links whose target

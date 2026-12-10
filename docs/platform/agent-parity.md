@@ -72,8 +72,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | credential-rotate | jobs (CK re-wrap) | `credentials rotate` | done |
 | quotas | screens/subscriptions (the own subscription is a row of the overview with its windows on the third level; the section of its own is gone, ADR-642) | `quotas` | done |
 | subscriptions-list | screens/subscriptions, the one place of the subscriptions (ADR-642: every own subscription with status - also `relogin` when the device could not renew it -, use, expiry, plan and the remaining quota per window, for the operator also the token-file subscriptions; apart, every subscription of another owner the user's sessions may use, grouped by the organization it is usable through and the pool last, one shared with an organization named by its owner's member name (ADR-754), its third level linking to "Who used how much" for the user's own use and tasks (rule E-61); the tool gives them with each one; ADR-091, ADR-092, ADR-703, rules E-30, E-31) | `subscriptions list` (its list "shared"; token files: `quotas --org`) | done |
-| subscriptions-usage | screens/subscriptions, sub-page `/subscriptions/usage` "Who used how much" (tokens, sessions, share of the tokens and the estimated share of the quota per person and subscription for the 5-hour window, the week or a chosen span; the owner sees everybody, everybody else their own use; below each person the latest sessions with their task; the link to the usage through DFX access per person on the page "Credit and usage", ADR-642; ADR-103) | `subscriptions usage --period --since --until --session --task` (every session per person; DFX access: `billing --org`) | done |
-| subscriptions-summary | screens/subscriptions, the one place of the subscriptions (ADR-642): every figure of the page – per category and provider the number of subscriptions, "usable now: x of y", "net x% free", the next release, per subscription its figure and windows, the control "Sorted by" (alphabetical, least free, usable again) – computed by the hub (`GET /v1/me/subscriptions/summary`, SUB-SUMMARY, ADR-091 §3e) | `subscriptions summary --fable --sort` | done |
+| subscriptions-usage | screens/subscriptions, the page `/subscriptions/usage` "Who used how much" with its full list `/subscriptions/usage/all` and the page of one subscription `/subscriptions/usage/:subscription` (calm pages, ADR-796: the landing page opens with the hub's rows as figures and the ten fullest subscriptions in use, one row each; the page of a subscription lists its people – tokens, share of the tokens and the estimated share of the quota per person, the tokens by kind and the sessions with their task on request – for the 5-hour window, the week or a chosen span; the owner sees everybody, everybody else their own use; the link to the usage through DFX access per person on the page "Credit and usage", ADR-642; ADR-103) | `subscriptions usage --period --since --until --session --task` (every session per person; DFX access: `billing --org`) | done |
+| subscriptions-summary | screens/subscriptions, the one place of the subscriptions (ADR-642): every figure of the page – per category and provider the number of subscriptions, "usable now: x of y", "net x% free", the next release, per subscription its figure and windows, the control "Sort by" of the full list `/subscriptions/all` (alphabetical, least free, usable again; until ADR-796 "Sorted by") – computed by the hub (`GET /v1/me/subscriptions/summary`, SUB-SUMMARY, ADR-091 §3e) | `subscriptions summary --fable --sort` | done |
 | subscriptions-history | screens/subscriptions, the chart at the top (the course of "net x% free" per category – "DFX Workspace", "View only" – and provider over 1, 5 or 24 hours, 7, 30 or 90 days, following the switch "Fable"; gaps where nothing was measured; the hub's course, SUB-HISTORY, ADR-091 §3c and §3e) | `subscriptions history --range --fable` | done |
 | subscriptions-hours | screens/subscriptions, the bar chart "Token use per hour" below the chart "net free" (per hour of the range of that chart the tokens the usage overview counts – every use of the own subscriptions and the own use of other owners' –, hours of the viewer's clock, also an hour without use; summed by the hub; SUB-HOURS) | `subscriptions hours --range --minute` | done |
 | subscriptions-preview | screens/subscriptions, the switch "Preview" of the chart at the top (on by default: how each line recovers over the next R of the chosen range R if nothing more is used, the axis `[now − R, now + R]` with "now" in the middle – steps at the resets and releases, the line "now" – and below the chart when each line reaches 50, 75 and 100 % free within 7 days; written exception: the agent tool gives the same rule over those 7 days, whatever the range, and not the chart's preview of the range – reason: it answers with data, has no time axis whose middle "now" would be, and its points and milestones are the 7 days of the milestones the page shows; the hub's `preview` and `ahead` of `GET /v1/me/subscriptions/summary`; ADR-091 §3d and §3e) | `subscriptions history --preview --fable` | done |
@@ -95,6 +95,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | rules-show | settings/personal-rules (the personal rules every new session reads; ADR-344) | `rules show` | done |
 | rules-save | settings/personal-rules (save the rules: a new version of the record `personal_rules`) | `rules set` | done |
 | rules-remove | settings/personal-rules (remove the rules) | `rules clear` | done |
+| telegram-status | settings/telegram (the own Telegram bot of the hosted orchestrator, ADR-706: bot ID, username, the linked accounts with their link time, the time the notice on end-to-end encryption was confirmed, never the token; the state the platform reports, `GET /v1/me/telegram`) | `telegram status` | done |
+| telegram-connect | settings/telegram (confirm the notice that bot chats are not end-to-end encrypted, then connect a bot with its token and username: the record `telegram_bot` sealed under the user's `CK` with the plaintext `bot_id`; a bot of another account is refused, `bot_in_use`; the user's own command on their own command line; an agent never runs `telegram connect` through the connector (the `USERS_OWN` refusal, reason `users_own_command`); the only exception is an account that is only an agent, whose agent runs `agent-platform telegram connect` on its own command line with the token on stdin, never in a conversation) | `telegram connect --username --confirm-notice` | done |
+| telegram-link | settings/telegram (link a Telegram account: a one-time code, the device request `telegram.link` with its hash to the device of the hosted orchestrator's main session, the link to the bot, the outcome linked or expired; wrong codes bar their Telegram account, never the request) | `telegram link --request --wait` | done |
+| telegram-unlink | settings/telegram (remove a linked Telegram account: the record's next version without it; the user or the user's own agent, never the hosted orchestrator) | `telegram unlink` | done |
+| telegram-disconnect | settings/telegram (disconnect the bot: the record deleted with its token and every linked account; the user or the user's own agent, never the hosted orchestrator) | `telegram disconnect` | done |
+| org-skills-show | settings/org-skills on the page screens/org-skills (`/o/:org/skills`, ADR-642: the organization's skill source and the workgroup overrides; the starts in the org audit, linked; ADR-433) | `org skills show` | done |
+| org-skills-set | settings/org-skills (an admin names the source of the organization or a workgroup) | `org skills set` | done |
+| org-skills-clear | settings/org-skills (an admin removes the source or a workgroup's override) | `org skills clear` | done |
 | model-quotas | settings/model-quotas on the page "Model access" (`/subscriptions/access`, ADR-642: model access of the active organization – operator subscriptions with state and release or "not readable" with the last observed limit, DFX access, and the own subscription's last observed limit; the own subscription's windows are on screens/subscriptions; ADR-081) | `quotas --org` | done |
 | github-status | settings/github | `github status` | done |
 | github-connect | settings/github | `github connect --device --request --wait` | done |
@@ -169,6 +177,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | devices-assign | screens/devices | `device assign --wg\|--org` | done |
 | devices-unassign-org | screens/devices | `device unassign --org` (with rotation) | done |
 | wg-placement | screens/workgroups | `wg placement` | done |
+| wg-logs | screens/wg-settings (Production logs: whether the workgroup's sessions may query the production logs through the hub, released and withdrawn by an admin of the organization, and the record of its sessions' log queries newest first - the query text and metadata, never a log line; ADR-775) | `wg logs --wg [--on\|--off\|--before <next_before>] [--limit]` | done |
 | wg-vm-switch | screens/workgroups | `wg vm-switch --wg --vm [--preview]` | done |
 | devices-unassign | screens/devices | `device unassign` | done |
 | devices-invite | screens/devices | `device invite` | done |
@@ -176,8 +185,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | devices-own-mac | screens/devices (this computer becomes an execution device: the signed runner package with one macOS dialog; the screen offers the same package as a download, ADR-074) | `device add --this-computer --org --wg` | done |
 | devices-own-mac-remove | screens/devices (unpair; the Mac then removes its installation by itself, ADR-074) | `device remove --this-computer` | done |
 | tasks-list | screens/tasks | `task list` | done |
-| tasks-overview | screens/tasks (overview of an org) | `task overview --org --state --mine --search` | done |
-| tasks-dashboard | screens/tasks (the task dashboard over every organization and workgroup: counters of the start page's three groups of the open tasks, per status and urgency, filters by organization, workgroup, state, the three groups, status, urgency, person, topic, GitHub organisation, repository, "only mine" and title, order; ADR-108) | `task overview [--org\|--wg] --state --mine --search --overview --status --urgency --assignee --topic --github-org --repo --order`, `task list --org\|--wg` with the same filters | done |
+| tasks-overview | screens/tasks (overview of an org; one loaded set in one view switch's List \| Table \| Board modes, whose board columns are the hub attention `overview`) | `task overview --org --state --mine --search` (the three modes are web presentations of the same rows) | done |
+| tasks-dashboard | screens/tasks (the task dashboard over every organization and workgroup: one List \| Table \| Board switch, counters of the hub's nine situations (`by_situation`), and board columns for the hub attention `overview` values waiting, working and no agent plus "closed"; per status and urgency; filters by organization, workgroup, state, overview, status, urgency, person, topic, GitHub organisation, repository, "only mine" and title; order; ADR-108) | `task overview [--org\|--wg] --state --mine --search --overview --status --urgency --assignee --topic --github-org --repo --order`, `task list --org\|--wg` with the same filters | done |
 | task-create | screens/home, screens/tasks | `task create --device --vm --auto --github-identity` | done |
 | task-github-identity | screens/home, screens/tasks, screens/task (the task's GitHub identity at creation and changed later, ADR-078 section 3) | `task create --github-identity`, `task github-identity --task --identity --none` | done |
 | task-model | screens/home, screens/tasks, screens/task (the model picker of the form "New task" and of the tab "Details": the task's model at creation and changed later by the task's owner only, "Default (settings)" clears it; choosing one waits for devices that announced `task.model`; ADR-641) | `task create --model`, `task start --model`, `window new --model`, `task model --task --model` | done |
@@ -214,11 +223,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | whiteboard-write | screens/whiteboard | `whiteboard add\|edit\|delete --notify` | done |
 | notifications-list | screens/notifications | `notifications list --unread --before` | done |
 | notifications-read | screens/notifications | `notifications read --id --all` | done |
-| monitoring | screens/monitoring (devices, VMs, sessions, work VMs) | `monitoring --org --entity-kind --entity-id --metric --range` | done |
+| monitoring | screens/devices (the one card of a device with its VMs, sessions and work VMs below it, ADR-760), screens/monitoring (warnings, the unassigned VMs and sessions) | `monitoring --org --entity-kind --entity-id --metric --range` | done |
+| job-timeline | task-tabs/ci (the job of an ended check), chat cards `test.run` and `workvm.run` (the memory and CPU timeline of an ended job; JOB-TIMELINE) | `test show --session\|--task` | done |
 | audit | screens/audit (filters, the time window applied by the hub, rule E-58) | `audit --org --verify --action --actor --wg --task --session --from --to --before` | done |
 | platform-invites | screens/platform-invites (every user while the switch `open_platform_invites` is on, ADR-079) | `platform invite\|list\|revoke` | done |
 | platform-settings | screens/platform-invites (whether the user may invite: role or switch of the verified platform log, ADR-079) | `platform settings` | done |
-| platform-fleet | screens/platform-fleet (every device and VM of the platform for platform admins, role operator or inviter; names only where the admin decrypts them) | `platform fleet` | done |
+| platform-fleet | screens/platform-fleet (every device and VM of the platform for platform admins, role operator or inviter; names only where the admin decrypts them; calm pages, ADR-796: the hub's summary and ten devices on `/platform/fleet`, every device on `/platform/fleet/all`, the VMs of one device on `/platform/fleet/:device`) | `platform fleet` | done |
 | task-model-access | screens/task (the card that connects the Claude subscription after `model_access_unavailable`; the hub continues the task, ADR-079) | `task show`, `claude connect` | done |
 | task-auto-assign | screens/home (an admin's first task in a workgroup without a device assigns a platform device, ADR-079) | `task create` | done |
 | security | screens/security | `security` | done |
@@ -260,7 +270,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | labels | screens/tasks, screens/task (the labels of the organization – created, renamed, colored, archived – and the labels of a task; sealed `label.profile` and `task.fields`; ADR-455 §3) | `label list --org`, `label create --org --name --color`, `label edit --org --label --name --color --archive\|--unarchive`, `task edit --task --label --unlabel`, `task capture --label` | done |
 | tasks-label-filter | screens/tasks (filters of the lists and the dashboard by label, by custom field value – equal, a range of an integer or date field, no value – and "not unique", applied on the client to the opened `task.fields`; ADR-455 §§2-3, §5) | `task list --wg\|--org --label --field --not-unique`, `task overview --label --field --not-unique` | done |
 | task-links | screens/task, screens/tasks (links between tasks: relates to, blocks, is blocked by, duplicates, is duplicated by; shown on both tasks; ADR-455 §4) | `task link --task --to --kind`, `task unlink --task --link`, `task links --task` | done |
-| tasks-table | screens/tasks (the view switch "List \| Table" of the dashboard: chosen columns – custom fields of the chosen topic too –, sort and filter per column, inline edit, widths and order; ADR-455 §5) | `task view apply --org --view` (the rows of a view's columns in its sort), `task view save --org --name --columns --sort --width --mode`, `task overview` with its filters, `task edit --task` (inline edit) | done |
+| tasks-table | screens/tasks (the view switch "List \| Table \| Board" of the dashboard: chosen columns – custom fields of the chosen topic too –, sort and filter per column, inline edit, widths and order; ADR-455 §5) | `task view apply --org --view` (the rows of a view's columns in its sort), `task view save --org --name --columns --sort --width --mode`, `task overview` with its filters, `task edit --task` (inline edit) | done |
 | task-views | screens/tasks ("Views" beside the view switch: save, save as, rename, share, delete, apply; private or shared; sealed `view.profile`; ADR-455 §6) | `task view save --org --name --view --shared --mode --columns --sort --width --filter-org --wg --state --overview --status --urgency --assignee --topic --github-org --repo --label --field-filter --mine --search --not-unique --number-range --created --activity --column-title --clear-widths --no-group-by --clear-collapsed --clear-titles`, `task view list --org`, `task view apply --org --view`, `task view rename --org --view --name`, `task view share --org --view --private`, `task view delete --org --view` | done |
 | tasks-grouping | screens/tasks (group the list and the table by topic in one click, or by label, status, urgency, person or a single choice field; collapsible groups kept in a saved view; ADR-455 §5a) | `task list --wg\|--org --group-by`, `task overview --group-by`, `task view save --org --name --group-by --collapsed`, `task view apply --org --view` | done |
 | session-starts | screens/starts, screens/task (tab "Sessions": the tree of one task with start times and how many each session started, and the link to the organization's) ("Who started whom": the start tree of the sessions of an organization or of one task in one read – the creator of each task, its main session, every subagent at any depth with short ID, model, start time and how many it started; the time of the data and the sessions per model; pin a task to the top, stored on the hub; ADR-715) | `session starts --org --task`, `task pin --task`, `task unpin --task` | done |
@@ -273,8 +283,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/agent-pairings/{pairing}` | agents-pair |
 | `POST /v1/agent-pairings/{pairing}/orchestrator-handover` | session-orchestrator |
 | `GET /v1/config` | connect-agent, settings-model |
-| `POST /v1/device-requests` | github-connect, github-token, github-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox |
-| `GET /v1/device-requests/{request}` | github-connect, github-token, github-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox |
+| `POST /v1/device-requests` | github-connect, github-token, github-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox, telegram-link |
+| `GET /v1/device-requests/{request}` | github-connect, github-token, github-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox, telegram-link |
 | `PUT /v1/github-defaults/{scope}/{scope_id}` | github-company-accounts, github-wg-default |
 | `GET /v1/github-identities/{identity}` | github-accounts, github-rewrap, operations-identity |
 | `PUT /v1/github-identities/{identity}` | github-company-accounts, github-rewrap |
@@ -285,7 +295,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `POST /v1/invites/lookup` | register, org-join |
 | `GET /v1/me` | me-view, passkey-list, notifications-list, credential-rotate |
 | `GET /v1/me/agents` | agents-list |
-| `GET /v1/me/orchestrator` | hosted-orchestrator-open, hosted-orchestrator-start |
+| `GET /v1/me/orchestrator` | hosted-orchestrator-open, hosted-orchestrator-start, telegram-link |
+| `GET /v1/me/telegram` | telegram-status |
 | `POST /v1/me/agents` | agents-pair, agents-confirm |
 | `DELETE /v1/me/agents` | agents-revoke |
 | `DELETE /v1/me/agents/{agent}` | agents-revoke |
@@ -295,9 +306,9 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `PUT /v1/me/bundles/{slot}` | login-unlock, passkey-add |
 | `GET /v1/me/credentials` | credential-list, github-status |
 | `POST /v1/me/credentials/rotate` | credential-rotate |
-| `GET /v1/me/credentials/{kind}` | credential-list, github-status, task-waiting |
-| `PUT /v1/me/credentials/{kind}` | credential-api-key, credential-mailbox, credential-claude-login |
-| `DELETE /v1/me/credentials/{kind}` | credential-delete, github-disconnect |
+| `GET /v1/me/credentials/{kind}` | credential-list, github-status, task-waiting, telegram-status, telegram-connect, telegram-unlink |
+| `PUT /v1/me/credentials/{kind}` | credential-api-key, credential-mailbox, credential-claude-login, telegram-connect, telegram-unlink |
+| `DELETE /v1/me/credentials/{kind}` | credential-delete, github-disconnect, telegram-disconnect |
 | `GET /v1/me/github-identities` | github-accounts, github-company-accounts, github-wg-default, task-github-identity, operations-identity, github-rewrap |
 | `GET /v1/me/invitees` | members-invitees |
 | `GET /v1/me/devices` | github-connect, github-token, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts |
@@ -318,6 +329,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `PUT /v1/me/settings` | settings-language, settings-model, attention-model-always |
 | `GET /v1/monitoring/overview` | monitoring |
 | `GET /v1/monitoring/series` | monitoring |
+| `GET /v1/monitoring/job` | test-runs, job-timeline |
 | `GET /v1/community` | community-read |
 | `POST /v1/community/join` | community-read |
 | `GET /v1/community/messages` | community-read |
@@ -413,6 +425,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/workgroups/{wg}` | task-create |
 | `GET /v1/workgroups/{wg}/device-candidates` | devices-assign, task-create |
 | `PUT /v1/workgroups/{wg}/placement` | wg-placement |
+| `GET /v1/workgroups/{wg}/logs` | wg-logs |
+| `PUT /v1/workgroups/{wg}/logs` | wg-logs |
 | `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` | prompt-attachments |
 | `GET /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` | prompt-attachments |
 | `POST /v1/workgroups/{wg}/attachments/{object}/commit` | prompt-attachments |
@@ -483,6 +497,12 @@ persons. `tests/platform/test_without_person.py` keeps the table complete and ev
 | action:credential-claude-relay | `claude connect`, `credentials set-api-key` (the relayed login needs a person at claude.ai) | outside |
 | action:task-waiting | `github connect --from-gh`, `github connect --token` (the waiting card's next step `github connect` needs a person at GitHub's device page; an access step at GitHub - install, approval, SSO - needs the account at GitHub) | outside |
 | action:github-token | `github connect --from-gh` (the GitHub CLI login of this computer), `github connect --token` (any existing token) | built |
+| action:telegram-link | `telegram link` gives the code and the link to the bot; the code is sent to the bot from the Telegram account to be linked, an account at Telegram outside the platform (ADR-706); it needs the hosted orchestrator, whose session only a person's browser approves (hosted-orchestrator-start), so an account of an agent alone gets the error no_device with the reason no_orchestrator | outside |
+| next:wait_needs_request | `telegram link` answers the code at once, without a wait, and the agent follows the request with `telegram link --request <request_id> --wait 60`; the code is sent to the bot from the Telegram account to be linked, an account at Telegram outside the platform (ADR-706) | outside |
+| next:no_telegram_bot | an agent never runs telegram connect through the connector (the USERS_OWN refusal, reason users_own_command); the only exception is an account that is only an agent, whose agent runs `telegram connect` on its own command line with the token on stdin, never in a conversation; the token comes from @BotFather at Telegram, an account outside the platform (ADR-706) | outside |
+| next:invalid_token | the agent of an account that is only an agent runs `telegram connect` on its own command line with the token again on stdin, as @BotFather at Telegram gave it, never in a conversation and never through the connector (ADR-706) | outside |
+| next:bot_in_use | the agent of an account that is only an agent runs `telegram connect` on its own command line with the token of another bot on stdin, created with @BotFather at Telegram, an account outside the platform, never in a conversation and never through the connector (ADR-706) | outside |
+| next:users_own_command | an agent never runs telegram connect through the connector (the USERS_OWN refusal, reason users_own_command); the only exception is an account that is only an agent, whose agent runs `telegram connect` on its own command line with the token on stdin, never in a conversation (ADR-706 §7) | outside |
 | action:github-connect | `github connect --from-gh` (the GitHub CLI login of this computer), `github connect --token` (any existing token; the device page needs a person at GitHub) | outside |
 | next:human_only | `subscriptions check --relay` (gives the automation up: link and code); the check for humans of the provider's sign-in page is answered by a person by design and never by a model (ADR-100 §4) | outside |
 | next:vnc_target | `vnc --login --session --task` names exactly one screen; taking a screen over by VNC is for the user's own identity by design, never a model (ADR-106 §1); without a person a login's check for humans is given up with `subscriptions check --relay` | outside |

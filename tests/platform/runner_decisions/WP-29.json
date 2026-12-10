@@ -1,0 +1,51 @@
+{
+  "ceiling": 31,
+  "names": {
+    "agent_cli.a38": {
+      "MAX_TIMEOUT_S": "EB-01",
+      "_cmd_policy": "EB-01",
+      "_loads_policy_json": "EB-01",
+      "_policy_jobs_by_id": "EB-01",
+      "_policy_required_ids": "EB-01",
+      "load_policy": "EB-01",
+      "run_policy": "EB-01"
+    },
+    "agent_cli.a38_guard": {
+      "ASSESS_RETRIES": "EB-01",
+      "SWEEP_RESERVE_FRACTION": "EB-01",
+      "_active_policy": "EB-01",
+      "_sweep_budget_low": "EB-01",
+      "check_workflows_against_policy": "EB-01",
+      "choose_author_report": "EB-01",
+      "fetch_policy_text": "EB-01",
+      "load_base_policy": "EB-01",
+      "pick_latest_author_report": "EB-01",
+      "select_gate_report": "EB-01"
+    },
+    "agent_cli.a38_job_adapters.common": {
+      "CLEANUP_BUDGET_S": "EB-01",
+      "DEFAULT_LOCK_BUDGET_S": "EB-01"
+    },
+    "agent_cli.a38_review": {
+      "_decision_marker": "GU-31",
+      "_review_candidates": "GU-31",
+      "_second_run_selection": "GU-31",
+      "select_review_comment": "GU-31"
+    },
+    "agent_runner.github.a38": {
+      "CALL_TIMEOUT_S": "GA-01"
+    },
+    "agent_runner.github.approval_gate": {
+      "EVENT_MIN_S": "EB-03",
+      "QUIET_S": "EB-03",
+      "REJUDGE_S": "EB-03",
+      "SWEEP_S": "EB-03"
+    },
+    "agent_runner.github.merge": {
+      "LOCK_WAIT_S": "DY-02",
+      "_decide": "GA-47",
+      "merge.decide": "GA-47"
+    }
+  },
+  "settings": {}
+}

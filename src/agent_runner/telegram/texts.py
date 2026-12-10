@@ -1,0 +1,95 @@
+"""The fixed texts of the Telegram bridge (`telegram/`): the only texts the platform itself sends to a Telegram chat.
+
+Each is English, then German, in one message; none carries personal data, a host name or an address - the web client
+is named by its page, never by a URL.
+"""
+
+from __future__ import annotations
+
+TEXT_ONLY = (
+    "Only text and voice messages you write or speak reach your orchestrator. Videos, stickers, forwarded and edited"
+    " messages are not passed on."
+    "\n\n"
+    "Nur Text- und Sprachnachrichten, die du schreibst oder sprichst, erreichen deinen Orchestrator. Videos, Sticker,"
+    " weitergeleitete und bearbeitete Nachrichten werden nicht weitergegeben."
+)
+FILES_NOT_YET = (
+    "Files and pictures are not accepted yet. Please describe what you need as a text or voice message."
+    "\n\n"
+    "Dateien und Bilder werden noch nicht angenommen. Bitte beschreibe, was du brauchst, als Text- oder"
+    " Sprachnachricht."
+)
+FILE_TOO_LARGE = (
+    "Your voice message is too large: Telegram lets the bot download at most 20 MB."
+    "\n\n"
+    "Deine Sprachnachricht ist zu gross: Telegram lässt den Bot höchstens 20 MB herunterladen."
+)
+VOICE_TOO_LONG = (
+    "Your voice message is too long: at most 10 minutes are transcribed. Please split it or write it as text."
+    "\n\n"
+    "Deine Sprachnachricht ist zu lang: höchstens 10 Minuten werden transkribiert. Bitte teile sie auf oder schreibe"
+    " sie als Text."
+)
+UNTRANSCRIBABLE = (
+    "Your voice message could not be transcribed. Please send it again or write it as text."
+    "\n\n"
+    "Deine Sprachnachricht konnte nicht transkribiert werden. Bitte sende sie noch einmal oder schreibe sie als Text."
+)
+NOT_FETCHED = (
+    "Your voice message could not be fetched from Telegram. Please send it again."
+    "\n\n"
+    "Deine Sprachnachricht konnte nicht von Telegram geholt werden. Bitte sende sie noch einmal."
+)
+"""Telegram will not give the voice message's file: a `400` (other than "file is too big") or a `404` of `getFile` or
+of the download - an unknown or expired `file_id`, a path it no longer serves (`inbound._audio`). Not `NOT_DELIVERED`,
+which says the orchestrator could not take it in time; the person can only send it again."""
+NOT_RUNNING = (
+    'Your orchestrator is not running. Open the page "Orchestrator" in the web client to start it again.'
+    "\n\n"
+    'Dein Orchestrator läuft nicht. Öffne im Web-Client die Seite "Orchestrator", um ihn wieder zu starten.'
+)
+NOTICE = (
+    "This chat is linked to your orchestrator. Telegram bot chats are not end-to-end encrypted: do not send"
+    " confidential content here."
+    "\n\n"
+    "Dieser Chat ist mit deinem Orchestrator verbunden. Chats mit Telegram-Bots sind nicht Ende-zu-Ende-verschlüsselt:"
+    " sende hier keine vertraulichen Inhalte."
+)
+MAY_NOT_HAVE_ARRIVED = (
+    "Your message may not have arrived. Check the conversation in the web client before you send it again."
+    "\n\n"
+    "Deine Nachricht ist vielleicht nicht angekommen. Prüfe das Gespräch im Web-Client, bevor du sie noch einmal"
+    " sendest."
+)
+NOT_DELIVERED = (
+    "Your message was not delivered: your orchestrator could not take it in time. Please send it again later."
+    "\n\n"
+    "Deine Nachricht wurde nicht zugestellt: dein Orchestrator konnte sie nicht rechtzeitig annehmen. Bitte sende sie"
+    " später noch einmal."
+)
+GAP = (
+    "Some answers of your orchestrator could not be delivered here. You find them in the conversation in the web"
+    " client."
+    "\n\n"
+    "Einige Antworten deines Orchestrators konnten hier nicht zugestellt werden. Du findest sie im Gespräch im"
+    " Web-Client."
+)
+LINK_FAILED = (
+    "The link failed. Request a new code in the web client and send it again."
+    "\n\n"
+    "Die Verknüpfung ist fehlgeschlagen. Fordere im Web-Client einen neuen Code an und sende ihn noch einmal."
+)
+ALL = (
+    TEXT_ONLY,
+    NOT_RUNNING,
+    NOTICE,
+    MAY_NOT_HAVE_ARRIVED,
+    NOT_DELIVERED,
+    GAP,
+    LINK_FAILED,
+    FILES_NOT_YET,
+    FILE_TOO_LARGE,
+    VOICE_TOO_LONG,
+    UNTRANSCRIBABLE,
+    NOT_FETCHED,
+)

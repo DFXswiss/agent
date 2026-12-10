@@ -86,8 +86,9 @@ async function world(): Promise<CredWorld> {
   return t;
 }
 
+/** The landing page with its charts opened (they are closed until asked for, ADR-796: `?charts=1`). */
 const page = (t: CredWorld) =>
-  mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+  mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions?charts=1');
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
@@ -113,8 +114,9 @@ describe('the token use per hour', () => {
     expect(within(section).getByTestId('subscriptions.hours.note')).toHaveTextContent(
       "Every bar is one hour of your clock in the range above: the tokens of all use of your subscriptions and of your own use of other people's.",
     );
-    // the hub is asked for the hours of the viewer's zone from the hour that holds now minus 24 hours
-    expect(t.client.of(HOURS)[0]!.target).toBe(hoursTarget(DAY));
+    // the hub is asked for the hours of the viewer's zone from the hour that holds now minus 24 hours (the chart
+    // asks in an effect, which runs after the section is in the page: wait for the request as the later checks do)
+    await waitFor(() => expect(t.client.of(HOURS)[0]?.target).toBe(hoursTarget(DAY)));
     const chart = await within(section).findByTestId('uplot');
     expect(chart).toHaveTextContent('Token use per hour: Tokens | Hour (your time) | Tokens per hour');
     expect(chart).toHaveAttribute('data-bars', '3600');

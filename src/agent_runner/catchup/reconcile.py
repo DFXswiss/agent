@@ -1,4 +1,4 @@
-"""Reconcile step 8: catch-up wrapping (05-runner.md sections 2.2 step 8 and 2.5, 04-crypto.md section 5.11,
+"""Reconcile step 9: catch-up wrapping (05-runner.md sections 2.2 step 9 and 2.5, 04-crypto.md section 5.11,
 03-api.md section 6.1 `POST /v1/device/wraps`).
 
 After every reconcile run (order 80, after the wraps of step 3 were stored) the device plans the wraps it may create

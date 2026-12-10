@@ -10,6 +10,9 @@ sent after the commit (inputs of the session pings of HUB-15):
   dedupe slot on `failed`/`expired`.
 - `session_transition`: when a child session (one with a parent) ended now (`stopped`/`failed`, `ended_at` = this
   push's time), the signal `subagent.finished` (`session_id` = the child, `parent_session_id`, `task_id`, `org_id`).
+- `child_prompt` (ADR-631 section 7): the routing, the acceptance and the refusal of an instruction of a child on
+  another device than its parent, after the base handler checked the item's device time and its pushing device, which
+  this extension does not check again (`agent_hub.operations.remote.handle`).
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from uuid import UUID
 
+from agent_hub.operations import remote
 from agent_hub.operations.steps import FINISHED_SIGNAL, FINISHED_STATES
 from agent_hub.outbox.base import Handler, ItemContext
 from agent_hub.outbox.bodies import OperationTransitionBody, SessionTransitionBody
@@ -66,4 +70,5 @@ def subagent_finished(item: ItemContext, body: SessionTransitionBody) -> None:
 HANDLERS: Mapping[str, Handler] = {
     "operation_transition": operation_finished,
     "session_transition": subagent_finished,
+    "child_prompt": remote.handle,
 }

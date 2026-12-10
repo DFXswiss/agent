@@ -51,6 +51,7 @@ ITEM_BOUNDS = {
     "wrap": "one per key wrap the device writes (key rotations)",
     "runtime": "one per session and VM per billing.meter.TICK_S (5 s) on a platform device while the hub bills",
     "session_wait": "one per change of a session's model wait (until, choice); unchanged states are not sent again",
+    "job_memory": "one per ended job of a work VM (its memory timeline, at most 4320 points; JOB-TIMELINE)",
     "operator_quota": "one per changed operator quota snapshot, at most every quota.operator.REPORT_S",
     "dfx_key_state": "one per change of the device's issuer role (management key present or not)",
     "dfx_key_issued": "one per DFX key the issuer answers (one per org device request)",

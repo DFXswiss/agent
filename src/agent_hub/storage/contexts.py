@@ -46,9 +46,10 @@ class Rule:
 
 
 def closed(cutoff: datetime) -> Rule:
-    """Checkpoints and logs (complete or uploading) of tasks closed before `cutoff`."""
+    """Checkpoints and logs (complete or uploading) of tasks closed before `cutoff`; never a workspace copy of a
+    handed run or check (ADR-631 section 8), which the hub keeps (KONZEPT E-66)."""
     return Rule(
-        "EXISTS (SELECT 1 FROM hub.task t WHERE t.id = o.task_id AND t.state = 'closed'"
+        "o.kind <> 'workspace' AND EXISTS (SELECT 1 FROM hub.task t WHERE t.id = o.task_id AND t.state = 'closed'"
         " AND t.closed_at < %(cutoff)s FOR SHARE)",
         {"cutoff": cutoff},
     )

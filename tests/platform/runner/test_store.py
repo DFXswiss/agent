@@ -66,6 +66,7 @@ from agent_runner.store.migrate import (
     load_migrations,
     migrate,
 )
+from agent_runner.store.migration_files import NUMBER_DIGITS, version_text
 from agent_runner.store.pool import open_pool
 
 TABLES = {
@@ -73,7 +74,15 @@ TABLES = {
     "log_entry": ["org_id", "seq", "entry_text", "entry_hash"],
     "log_head": ["org_id", "seq", "hash"],
     "platform_log_entry": ["seq", "entry_text", "entry_hash"],
-    "outbox": ["origin_seq", "item_kind", "body_ct", "sealed", "created_at", "pushed_at"],
+    "outbox": [
+        "origin_seq",
+        "item_kind",
+        "body_ct",
+        "sealed",
+        "created_at",
+        "pushed_at",
+        "task_tag",  # 0083_sealed_results (ADR-776 section 2a): the digest of the item's task
+    ],
     "sync_state": ["key", "value"],
     "inbox_cursor": ["scope_id", "scope_seq"],
     "golden": [
@@ -130,6 +139,11 @@ TABLES = {
         # subagent's last accepted prompt
         "resume_reason",
         "prompt_turn",
+        # 0078_session_model_binding (ADR-791): the provider family and model the session is bound to, and whether
+        # this device ended it for being served across families
+        "bound_family",
+        "bound_model_id",
+        "model_crossed",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
     # 0026 (KOR-46, ADR-083) adds via_agent
@@ -186,6 +200,9 @@ TABLES = {
         "held_next",
         # 0046 (ADR-110 section 6): the admission of a `dfx.debug` query
         "dfx_admitted_at",
+        # 0083_sealed_results (ADR-776 section 2a): result and answer sealed with the task's key
+        "result_ct",
+        "answer_ct",
     ],
     "guest_cursor": ["vm_id", "journal_seq"],
     "credential_cache": ["owner_id", "kind", "version", "record"],
@@ -262,7 +279,8 @@ TABLES = {
     # 0005 (RUN-15): metric samples waiting for the hub
     "metric_pending": ["id", "taken_at", "samples"],
     # 0008 (RUN-14): content-free session pings handed to guests
-    "ping": ["id", "session_id", "kind", "level", "ref", "created_at", "sent_at", "delivered_at"],
+    # 20261210102738_wait_wake: `wake` false for a ping that never wakes an idle session
+    "ping": ["id", "session_id", "kind", "level", "ref", "created_at", "sent_at", "delivered_at", "wake"],
     # 0010 (KOR-08, ADR-047): scope queues of the outbox
     "outbox_held": [
         "id",
@@ -275,6 +293,7 @@ TABLES = {
         "min_epoch",
         "created_at",
         "held_at",
+        "task_tag",  # 0083_sealed_results
     ],
     # 0011 (KOR-23, ADR-052): the operator's token file a session is bound to
     "operator_binding": ["session_id", "file_name", "bound_at"],
@@ -433,6 +452,31 @@ TABLES = {
     "context_pr_link": ["operation_id", "state", "attempts", "next_at", "updated_at", "epoch", "tag"],
     # who took part in a pull request: the registration of each operation (ADR-650, migration 0071_pr_involvement)
     "context_pr_involvement": ["operation_id", "state", "attempts", "waits", "next_at", "updated_at"],
+    # the Telegram bridge of the hosted orchestrator: IDs, offsets, states and counters only (0077_telegram)
+    "telegram_poll": [
+        "owner_id",
+        "session_id",
+        "session_created_at",
+        "record_version",
+        "record_id",
+        "bot_id",
+        "update_offset",
+        "state",
+        "refused",
+        "blocked",
+        "reported_state",
+        "reported_refused",
+        "reported_blocked",
+        "retired",
+        "served",
+        "confirmed_version",
+        "linked_version",
+        "linked_record",
+        "updated_at",
+    ],
+    "telegram_update": ["owner_id", "update_id", "state", "attempts", "event_id", "unknown", "owed", "updated_at"],
+    "telegram_out": ["session_id", "message_id", "chat_id", "state", "parts_sent", "attempts", "next_at", "updated_at"],
+    "telegram_notice": ["owner_id", "user_id", "sent_at"],
     # the last audited list of OPERATOR_GITHUB_USERS, keyed hashes only (KOR-47, migration 0022)
     "operator_github_user": ["user_hmac"],
     # the preparation of a merge commit and the workspace digests (KOR-48, migration 0027_merge_prep)
@@ -461,6 +505,8 @@ TABLES = {
     # 0055 (ADR-113): the workgroups each company GitHub record is enabled for, and whether a hub sent them
     "github_enablement": ["identity_id", "wg_id"],
     "github_enablement_known": ["id"],
+    # 0076_skill_settings (ADR-433): the newest settings.skills event per organization and target
+    "skill_settings": ["org_id", "target_id", "event_id", "scope_seq", "author_sig", "sealed"],
     # 0026 (KOR-46, ADR-083): withdrawals this device carried out and reported
     "prompt_withdrawal": ["event_id", "withdrawn_at"],
     # 0029 (KOR-35, ADR-086): usage deltas of a session merged over 10 s
@@ -480,7 +526,33 @@ TABLES = {
         "turn_ceiling",
         "ceiling_message",
         "result_message",
+        # 0079_remote_children (ADR-631 section 7): the model a child placed here for a parent elsewhere requested
+        "requested_model",
     ],
+    # 0079_remote_children (ADR-631 section 7): children on another device than their parent
+    "remote_child": [
+        "session_id",
+        "parent_id",
+        "task_id",
+        "org_id",
+        "wg_id",
+        "operation_id",
+        "created_at",
+        "state",
+        "ended_at",
+    ],
+    "remote_child_event": [
+        "event_id",
+        "session_id",
+        "kind",
+        "turn_end",
+        "instruction_id",
+        "scope_seq",
+        "author_sig",
+        "sealed",
+        "received_at",
+    ],
+    "child_params": ["event_id", "operation_id", "org_id", "wg_id", "session_id", "author_sig", "sealed", "kept_at"],
     # 0032 (KOR-69, ADR-090): subscription records fetched by ID
     "subscription_cache": ["id", "owner_id", "is_primary", "version", "record"],
     # 0033 (KOR-71, ADR-092): renewals not yet confirmed by the hub (ciphertext only)
@@ -550,6 +622,19 @@ TABLES = {
     "task_mode": ["task_id", "mode", "version", "chosen_by", "way", "changed_at", "driver"],
     "mode_driver": ["task_id", "mode", "step", "counters", "next_at", "updated_at", "wake_ref"],
     "mode_rate": ["identity", "window_start", "used"],
+    # 0081_task_wipe (ADR-776): the closed tasks whose traces the device has not wiped yet
+    "task_wipe": ["task_id", "closed_at", "state", "reason", "attempts", "next_at", "learned"],
+    # and the tasks that used each kept GitHub archive and blob (the wipe removes the ones only its task used)
+    "github_archive_use": ["name", "task_id"],
+    "context_blob_use": ["sha", "task_id"],
+    # 0082_read_refetch (ADR-776): the scopes a wiped task's reads ask the hub for again
+    "read_refetch": ["scope_id", "task_tag", "from_seq", "upto_seq", "title_seq", "agent_name_seq"],
+    "read_refetch_withdrawn": ["event_tag"],
+    # 0084_merge_gate_facts (ADR-776 section 4): what the merge gate reads of a wiped task, references and tags only
+    "merge_gate_fact": [
+        *("seq", "wg_id", "kind", "session_tag", "repo", "number", "head_sha", "outcome", "profile", "sha"),
+        "created_at",
+    ],
     "schema_version": ["version", "name", "checksum", "applied_at"],
 }
 OUTBOX_KINDS = [
@@ -638,6 +723,27 @@ def test_the_wrapper_migration_drops_platform_keys_without_a_wrapper(runner_dsn:
             "SELECT epoch, source, wrapped_by FROM runner.scope_key WHERE scope_id = %s", (owner,)
         ).fetchall()
     assert rows == [(2, "wrap", None)]
+
+
+def test_the_skill_settings_migration_pulls_the_org_scopes_again(runner_dsn: str, tmp_path: Path) -> None:
+    """`0076_skill_settings` (ADR-433 section 1): an older runner moved its cursor past `settings.skills` events it had
+    no consumer for; the org scopes start again from 0, a workgroup scope keeps its cursor."""
+    early = tmp_path / "early"
+    early.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < "0066_":
+            (early / path.name).write_bytes(path.read_bytes())
+    migrate(runner_dsn, early)
+    org, wg = uid(), uid()
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        conn.execute("INSERT INTO runner.log_head VALUES (%s, 0, 'hash')", (org,))
+        conn.execute("INSERT INTO runner.inbox_cursor VALUES (%s, 41), (%s, 17)", (org, wg))
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn) as conn:
+        rows: dict[str, int] = dict(
+            conn.execute("SELECT scope_id::text, scope_seq FROM runner.inbox_cursor").fetchall()
+        )
+    assert rows == {org: 0, wg: 17}
 
 
 def test_mig01_constraints_with_fixtures(runner_dsn: str) -> None:
@@ -730,11 +836,22 @@ def test_checksum_mismatch_is_refused(runner_dsn: str, tmp_path: Path) -> None:
     assert (caught.value.code, caught.value.name) == ("migration_checksum_mismatch", "0001_runner")
 
 
+def _next_number() -> int:
+    """The next free number of the runner series: its migrations with an ID (ADR-504) take no number."""
+    return max(item.version for item in load_migrations() if len(version_text(item.version)) == NUMBER_DIGITS) + 1
+
+
+def test_the_next_number_leaves_the_ids_out() -> None:
+    numbered = [item for item in load_migrations() if len(version_text(item.version)) == NUMBER_DIGITS]
+    assert _next_number() == len(numbered) + 1 == numbered[-1].version + 1
+
+
 def test_unknown_applied_version_is_refused(runner_dsn: str, tmp_path: Path) -> None:
     directory = copy_migrations(tmp_path / "m")
-    following = len(load_migrations()) + 1
+    following = _next_number()
     (directory / f"{following:04d}_more.sql").write_text("CREATE TABLE runner.more (id int);\n", encoding="utf-8")
-    assert migrate(runner_dsn, directory) == MigrationResult("applied", count=following)
+    count = len(load_migrations()) + 1
+    assert migrate(runner_dsn, directory) == MigrationResult("applied", count=count)
     with pytest.raises(RunnerError) as caught:
         migrate(runner_dsn)
     assert (caught.value.code, caught.value.name) == ("migration_unknown", f"{following:04d}")
@@ -743,16 +860,16 @@ def test_unknown_applied_version_is_refused(runner_dsn: str, tmp_path: Path) -> 
 def test_next_migration_applies_on_previous_schema(runner_dsn: str, tmp_path: Path) -> None:
     assert migrate(runner_dsn).status == "applied"
     directory = copy_migrations(tmp_path / "m")
-    following = len(load_migrations()) + 1
+    following = _next_number()
     more = directory / f"{following:04d}_more.sql"
     more.write_text("ALTER TABLE runner.sync_state ADD COLUMN note text;\n", encoding="utf-8")
     assert migrate(runner_dsn, directory) == MigrationResult("applied", count=1)
-    assert migrate(runner_dsn, directory) == MigrationResult("unchanged", count=following)
+    assert migrate(runner_dsn, directory) == MigrationResult("unchanged", count=len(load_migrations()) + 1)
 
 
 def test_failing_migration_reports_the_step_only(runner_dsn: str, tmp_path: Path) -> None:
     directory = copy_migrations(tmp_path / "m")
-    following = len(load_migrations()) + 1
+    following = _next_number()
     step = f"{following:04d}_broken"
     (directory / f"{step}.sql").write_text("CREATE TABLE runner.vm (secret_detail int);\n", encoding="utf-8")
     result = migrate(runner_dsn, directory)
@@ -804,32 +921,40 @@ def _version_type(dsn: str) -> str:
 
 
 def test_id_migrations_apply_in_version_order_also_late(runner_dsn: str, tmp_path: Path) -> None:
-    # ADR-504: IDs follow the numbers; an ID created earlier but merged later is applied after a newer one.
+    # ADR-504: IDs follow the numbers; an ID created earlier but merged later is applied after a newer one. The IDs
+    # are later than every real one of the series.
     directory = copy_migrations(tmp_path / "m")
     count = len(load_migrations())
-    (directory / "20261203101535_newer.sql").write_text("CREATE TABLE runner.id_newer (id int);\n", encoding="utf-8")
+    (directory / "20991203101535_newer.sql").write_text("CREATE TABLE runner.id_newer (id int);\n", encoding="utf-8")
     assert migrate(runner_dsn, directory) == MigrationResult("applied", count=count + 1)
     assert _version_type(runner_dsn) == "bigint"
-    (directory / "20261203101530_older.sql").write_text(
+    (directory / "20991203101530_older.sql").write_text(
         "-- requires: 0001_runner\nCREATE TABLE runner.id_older (id int);\n", encoding="utf-8"
     )
     assert migrate(runner_dsn, directory) == MigrationResult("applied", count=1)
     with psycopg.connect(runner_dsn) as conn:
         versions = [row[0] for row in conn.execute("SELECT version FROM runner.schema_version ORDER BY version")]
-    assert versions[-2:] == [20261203101530, 20261203101535]
+    assert versions[-2:] == [20991203101530, 20991203101535]
     assert migrate(runner_dsn, directory) == MigrationResult("unchanged", count=count + 2)
     with pytest.raises(RunnerError) as caught:
         migrate(runner_dsn)
-    assert (caught.value.code, caught.value.name) == ("migration_unknown", "20261203101530")
+    assert (caught.value.code, caught.value.name) == ("migration_unknown", "20991203101530")
 
 
-def test_an_integer_version_column_of_an_older_store_is_widened(runner_dsn: str) -> None:
-    assert migrate(runner_dsn).status == "applied"
+def test_an_integer_version_column_of_an_older_store_is_widened(runner_dsn: str, tmp_path: Path) -> None:
+    # the store of a runner before ADR-504 knows only the numbered migrations; the IDs apply after the widening
+    directory = copy_migrations(tmp_path / "m")
+    ids = [path for path in directory.glob("*.sql") if len(path.name.split("_", 1)[0]) != NUMBER_DIGITS]
+    assert ids  # the series has migrations with an ID (20261210102738_wait_wake the first)
+    for path in ids:
+        path.unlink()
+    assert migrate(runner_dsn, directory).status == "applied"
     with psycopg.connect(runner_dsn, autocommit=True) as conn:
         conn.execute("ALTER TABLE runner.schema_version ALTER COLUMN version TYPE integer")
     assert _version_type(runner_dsn) == "integer"
-    assert migrate(runner_dsn).status == "unchanged"
+    assert migrate(runner_dsn) == MigrationResult("applied", count=len(ids))
     assert _version_type(runner_dsn) == "bigint"
+    assert migrate(runner_dsn).status == "unchanged"
 
 
 def test_unreachable_store() -> None:

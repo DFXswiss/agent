@@ -241,9 +241,33 @@ def test_the_object_quota(checkpoints: Checkpoints, limits: Limits) -> None:
     # the refusal is audited although its transaction was rolled back (review 1 decision 6)
     detail = {**quota, "reason": "quota_exceeded", "requested": len(second)}
     assert refusals(checkpoints) == [("denied", session, "context", sealed.object_id, detail)]
+    # the refusal deletes nothing: the chunk stored before stays
+    assert stored(checkpoints) == [sealed.object_id]
     limits(context_max_object_bytes=len(first) + len(second))
     assert checkpoints.put(sealed.object_id, 1, session, second).status_code == 200
     assert checkpoints.commit(sealed).status_code == 200
+
+
+def test_the_default_object_limit_is_32_mib(checkpoints: Checkpoints) -> None:
+    """ADR-111 addendum 2026-12-08: the chunk that crosses 32 MiB is refused; the refusal deletes nothing, the
+    unfinished upload stays until `contexts.expire` like any other."""
+    limit = 32 * 1024 * 1024
+    assert checkpoints.outbox.desk.hub.config.context_max_object_bytes == limit
+    task, session = checkpoints.outbox.session()
+    sealed = checkpoints.seal(task, session)
+    first, second = sealed.chunks
+    assert checkpoints.put(sealed.object_id, 0, session, first).status_code == 200
+    near = limit - len(second) + 1  # as if the chunks before had brought the object this close
+    checkpoints.outbox.desk.execute("UPDATE hub.context_object SET size = %s WHERE id = %s", near, sealed.object_id)
+    refused = checkpoints.put(sealed.object_id, 1, session, second)
+    quota = {"scope": "object", "limit": limit, "used": near}
+    assert error(refused) == (413, {"error": "quota_exceeded", "detail": {"quota": quota}})
+    assert stored(checkpoints) == [sealed.object_id]
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.context_chunk") == [(1,)]
+    clock = checkpoints.outbox.hub.clock
+    clock.advance(store.STALE_UPLOAD.total_seconds() + 1)
+    assert jobs.expire(SimpleNamespace(pool=checkpoints.outbox.hub.pool, clock=clock)) == 1
+    assert stored(checkpoints) == []
 
 
 def test_the_organisation_quota_counts_every_object_of_the_org(checkpoints: Checkpoints, limits: Limits) -> None:

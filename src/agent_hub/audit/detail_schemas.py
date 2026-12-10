@@ -303,6 +303,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "size": [{"type": "string", "enum": ["standard", "large", "xlarge"]}, {"type": "null"}],
             "duration_ms": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}, {"type": "null"}],
             "workvm_id": [{"type": "string", "pattern": "^wvm-[0-9a-f]{8}$"}, {"type": "null"}],
+            "job_id": [{"type": "string", "pattern": "^j-[0-9a-f]{12}$"}, {"type": "null"}],
         },
         "required": ["stage", "event", "basis", "reason", "result", "size", "duration_ms", "workvm_id"],
     },
@@ -355,6 +356,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "personal_rules",
                         "kas",
                         "cloudflare_pages",
+                        "telegram_bot",
                     ],
                 }
             ],
@@ -380,6 +382,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "personal_rules",
                         "kas",
                         "cloudflare_pages",
+                        "telegram_bot",
                     ],
                 }
             ],
@@ -423,6 +426,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["device_kind"],
     },
     "device.pause": {"properties": {}, "required": []},
+    "github_hook.create": {
+        "properties": {
+            "owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}],
+            "rotated": [{"type": "integer", "minimum": 0, "maximum": 20}],
+        },
+        "required": ["owner", "rotated"],
+    },
+    "github_hook.retire": {
+        "properties": {"owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}]},
+        "required": ["owner"],
+    },
     "device.resume": {
         "properties": {
             "since": [
@@ -452,6 +466,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mac.restore",
                         "process.profile",
                         "terminal.attach",
+                        "telegram.link",
                     ],
                 }
             ],
@@ -474,6 +489,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mac.restore",
                         "process.profile",
                         "terminal.attach",
+                        "telegram.link",
                     ],
                 }
             ],
@@ -496,6 +512,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mac.restore",
                         "process.profile",
                         "terminal.attach",
+                        "telegram.link",
                     ],
                 }
             ],
@@ -518,6 +535,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mac.restore",
                         "process.profile",
                         "terminal.attach",
+                        "telegram.link",
                     ],
                 }
             ],
@@ -540,6 +558,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mac.restore",
                         "process.profile",
                         "terminal.attach",
+                        "telegram.link",
                     ],
                 }
             ],
@@ -627,6 +646,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "whiteboard.edit",
                         "whiteboard.delete",
                         "settings.workgroup",
+                        "settings.skills",
                         "rules.org",
                         "rules.workgroup",
                         "support.info",
@@ -831,6 +851,57 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "log.wg_create": {
         "properties": {"seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}]},
         "required": ["seq"],
+    },
+    "logs.release": {"properties": {"enabled": [{"type": "boolean"}]}, "required": ["enabled"]},
+    "loki.claim": {"properties": {"granted": [{"type": "boolean"}]}, "required": ["granted"]},
+    "loki.read": {
+        "properties": {
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "owner_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "attempt": [{"type": "integer", "minimum": 1, "maximum": 4}],
+            "outcome": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "started",
+                        "ok",
+                        "params_invalid",
+                        "upstream_error",
+                        "timeout",
+                        "rights_denied",
+                        "limit_exceeded",
+                    ],
+                }
+            ],
+            "range_start": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
+                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+            "range_end": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
+                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+            "range_seconds": [{"type": "integer", "minimum": 1, "maximum": 86400}],
+            "limit": [{"type": "integer", "minimum": 1, "maximum": 1000}],
+            "direction": [{"type": "string", "enum": ["backward", "forward"]}],
+            "entries": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "logql_sha256": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
+        },
+        "required": ["operation_id", "owner_id", "attempt", "outcome"],
     },
     "mail.read": {
         "properties": {
@@ -1464,6 +1535,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "session_wait",
                         "session_release",
                         "child_prompt",
+                        "job_memory",
                     ],
                 }
             ],
@@ -1697,6 +1769,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.pr_link": {"properties": {}, "required": []},
     "read.device.pr_watch": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
+    "read.device.github_events": {"properties": {}, "required": []},
+    "read.platform.github_hooks": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
     "read.device.logs": {"properties": {}, "required": []},
@@ -1722,6 +1796,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.personal_rules": {"properties": {}, "required": []},
     "read.me.agents": {"properties": {}, "required": []},
     "read.me.orchestrator": {"properties": {}, "required": []},
+    "read.me.telegram": {"properties": {}, "required": []},
     "read.me.audit": {"properties": {}, "required": []},
     "read.me.bundles.recovery": {"properties": {}, "required": []},
     "read.me.credential": {"properties": {}, "required": []},
@@ -1743,6 +1818,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.subscriptions.summary": {"properties": {}, "required": []},
     "read.monitoring.overview": {"properties": {}, "required": []},
     "read.monitoring.series": {"properties": {}, "required": []},
+    "read.monitoring.job": {"properties": {}, "required": []},
     "read.notifications": {"properties": {}, "required": []},
     "read.operation": {"properties": {}, "required": []},
     "read.org.attention": {"properties": {}, "required": []},
@@ -1989,6 +2065,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.support.releases": {"properties": {}, "required": []},
     "read.platform.key": {"properties": {}, "required": []},
     "read.device.platform_key": {"properties": {}, "required": []},
+    "read.platform.central": {"properties": {}, "required": []},
     "read.modes": {"properties": {}, "required": []},
     "read.task.charges": {"properties": {}, "required": []},
     "read.task.consumption": {"properties": {}, "required": []},
@@ -2009,6 +2086,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup.charges": {"properties": {}, "required": []},
     "read.workgroup.device_candidates": {"properties": {}, "required": []},
     "read.workgroup": {"properties": {}, "required": []},
+    "read.workgroup.logs": {"properties": {}, "required": []},
     "read.workgroup.placement": {"properties": {}, "required": []},
     "read.workgroup.pr_link": {"properties": {}, "required": []},
     "read.workgroup.pr_involvement": {"properties": {}, "required": []},
@@ -2074,6 +2152,18 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["count", "added", "removed"],
     },
+    "runner.task_wiped": {
+        "properties": {
+            "rows": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "entries": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "bytes": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "guest": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "guest_left": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "attempts": [{"type": "integer", "minimum": 1, "maximum": 1000000}],
+            "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+        },
+        "required": ["rows", "entries", "bytes", "guest", "guest_left", "attempts", "reason"],
+    },
     "session.agent_starting": {
         "properties": {
             "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
@@ -2093,6 +2183,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "context_unavailable",
                         "version_incompatible",
                         "restore_failed",
+                        "model_family_changed",
                     ],
                 }
             ]
@@ -2175,6 +2266,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "local_unreachable",
                         "local_session_removed",
                         "device_short",
+                        "skills_unavailable",
+                        "model_not_allowed",
                     ],
                 }
             ],
@@ -2296,6 +2389,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "local_unreachable",
                         "local_session_removed",
                         "device_short",
+                        "skills_unavailable",
+                        "model_not_allowed",
                     ],
                 }
             ],
@@ -2343,6 +2438,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "local_unreachable",
                         "local_session_removed",
                         "device_short",
+                        "skills_unavailable",
+                        "model_not_allowed",
                     ],
                 }
             ],
@@ -2373,6 +2470,38 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "model_id": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}, {"type": "null"}],
         },
         "required": ["reason", "model_access", "model_id"],
+    },
+    "session.skills": {
+        "properties": {
+            "outcome": [{"type": "string", "enum": ["loaded", "failed"]}],
+            "origin": [{"type": "string", "enum": ["org", "wg"]}],
+            "sha": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}, {"type": "null"}],
+            "setting": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "skills": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "error": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "settings_unreadable",
+                        "github_not_connected",
+                        "source_unreachable",
+                        "source_not_found",
+                        "tree_truncated",
+                        "manifest_invalid",
+                        "path_invalid",
+                        "symlink",
+                        "skill_invalid",
+                        "size_exceeded",
+                        "guest_outdated",
+                    ],
+                },
+                {"type": "null"},
+            ],
+        },
+        "required": ["outcome", "origin", "sha", "setting", "skills", "error"],
     },
     "session.stopped": {
         "properties": {
@@ -2447,6 +2576,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["stored", "ignored"],
     },
+    "platform_central.put": {
+        "properties": {
+            "seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "replaced": [{"type": "boolean"}],
+        },
+        "required": ["seq", "replaced"],
+    },
     "support.people": {
         "properties": {"change": [{"type": "string", "enum": ["joined", "left"]}]},
         "required": ["change"],
@@ -2470,6 +2606,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "whiteboard.edit",
                         "whiteboard.delete",
                         "settings.workgroup",
+                        "settings.skills",
                         "rules.org",
                         "rules.workgroup",
                         "support.info",
@@ -2744,5 +2881,65 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "ignored": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
         },
         "required": ["stored", "ignored"],
+    },
+    "telegram.status": {
+        "properties": {
+            "state": [
+                {"type": "string", "enum": ["unchecked", "ok", "token_revoked", "conflict", "unreachable", "mismatch"]}
+            ],
+            "refused": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "blocked": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "claimed": [{"type": "boolean"}],
+            "previous_device_id": [
+                {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                }
+            ],
+            "previous_refused": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "previous_blocked": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "reported_refused": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "reported_blocked": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+        },
+        "required": ["state", "refused", "blocked", "claimed"],
+        "anyOf": [
+            {
+                "required": [
+                    "previous_device_id",
+                    "previous_refused",
+                    "previous_blocked",
+                    "reported_refused",
+                    "reported_blocked",
+                ],
+                "closed": [
+                    "state",
+                    "refused",
+                    "blocked",
+                    "claimed",
+                    "previous_device_id",
+                    "previous_refused",
+                    "previous_blocked",
+                    "reported_refused",
+                    "reported_blocked",
+                ],
+            },
+            {
+                "required": ["previous_device_id", "previous_refused", "previous_blocked"],
+                "closed": [
+                    "state",
+                    "refused",
+                    "blocked",
+                    "claimed",
+                    "previous_device_id",
+                    "previous_refused",
+                    "previous_blocked",
+                ],
+            },
+            {
+                "required": ["reported_refused", "reported_blocked"],
+                "closed": ["state", "refused", "blocked", "claimed", "reported_refused", "reported_blocked"],
+            },
+            {"required": [], "closed": ["state", "refused", "blocked", "claimed"]},
+        ],
     },
 }

@@ -9,7 +9,8 @@ What a scope returns:
 
 - workgroup scope: every kind except the watched kinds (`agent_hub.events.watched`: the browser record is read only
   by browsers, ADR-085), `support.info` (ADR-096), `ci.check` (ADR-691) and `task.fields` (ADR-455);
-- org scope: `org.profile`, `wg.profile`, `member.profile`, `device.profile` and the org-level whiteboard kinds.
+- org scope: `org.profile`, `wg.profile`, `member.profile`, `device.profile`, the org-level whiteboard kinds and
+  `settings.skills` (the skill sources the runner keeps for every session start, ADR-433 section 1).
 
 `kinds` narrows this further (an unknown kind is `400 request_invalid`; a watched kind is never returned). The
 answer holds at most `limit` events (default 200, max 1000) and, like a page of the events endpoint, at most
@@ -33,7 +34,10 @@ an epoch of at least `held_epoch`, the lowest of
   04-crypto.md section 4.2 W2), because the runner opens every event whose key it has.
 
 The runner skips an event of an older epoch anyway (no key, not a holder: `key_missing`); an event it would open or
-wait for (`key_waiting`) is at or above `held_epoch` and always returned. The first such event after the cursor is
+wait for (`key_waiting`) is at or above `held_epoch` and always returned. The one exception is `ANY_EPOCH_KINDS` of
+the org scope, `settings.skills`: those come of every epoch, because a skill source the device cannot open must stop
+the organization's session starts loudly instead of being missing (the runner keeps it as unreadable, ADR-433
+section 1); they are few, and `first_older_seq` finds the first of them. The first such event after the cursor is
 found by `agent_hub.events.read.first_seq`, so the first page after a skipped range costs one index probe per epoch
 however many events of older epochs the scope holds, and the runner's cursor moves past them with that page.
 
@@ -41,8 +45,9 @@ however many events of older epochs the scope holds, and the runner's cursor mov
 A scope that left events behind is not drained. A scope after the one that ended the page is probed for one event: it
 is drained when it has none left, and the first one that has an event ends the probing, so it and every scope after it
 are not drained. For a pull in the runner's form (cursors, no `kinds`) the route
-stores them with `record_drained` in `device_presence.inbox_drained` (in a transaction of its own, after the read);
-the scheduler prefers a device that drained the workgroup's scope (`agent_hub.scheduler.load`). A connect clears the
+stores them with `record_drained` in `device_presence.inbox_drained` (in a transaction of its own, after the read).
+The write stays, because the data stays (E-66), but the placement has no reader of it any more: the scheduler orders
+the devices by their load score alone (ADR-819 section 4) and no longer prefers a drained device. A connect clears the
 list (`agent_hub.stream.presence.connect`); a pull while the device's connection has ended records nothing (the
 list says nothing after the device was away).
 """
@@ -59,7 +64,7 @@ import psycopg
 from agent_hub.device.access import DeviceView, OrgView
 from agent_hub.errors import HubError
 from agent_hub.events import watched
-from agent_hub.events.read import PAGE_BYTES, EventPage, first_seq, read_events
+from agent_hub.events.read import PAGE_BYTES, EventPage, first_older_seq, first_seq, read_events
 from agent_hub.log.events import KIND_RULES
 from agent_hub.log.state import ORG
 from agent_hub.log.verify import VerifiedLog
@@ -87,9 +92,12 @@ ORG_KINDS = frozenset(
         "whiteboard.entry",
         "whiteboard.edit",
         "whiteboard.delete",
+        "settings.skills",
     }
 )
 KNOWN_KINDS = frozenset(rule.kind for rule in KIND_RULES)
+ANY_EPOCH_KINDS = frozenset({"settings.skills"})
+"""Org-scope kinds a device gets of every epoch, also one it can never open (module docstring)."""
 
 
 @dataclass(frozen=True)
@@ -170,17 +178,38 @@ def held_epoch(connection: Connection, view: DeviceView, scope_id: UUID) -> int:
 
 
 def _read(
-    connection: Connection, view: DeviceView, cursor: Cursor, *, limit: int, kinds: list[str], max_bytes: int
+    connection: Connection,
+    view: DeviceView,
+    cursor: Cursor,
+    *,
+    scope: str,
+    limit: int,
+    kinds: list[str],
+    max_bytes: int,
 ) -> EventPage:
-    """The events of one scope for the device: from the first event of a held epoch on (module docstring)."""
+    """The events of one scope for the device: from the first event of a held epoch on, and the org scope's
+    `ANY_EPOCH_KINDS` of every epoch (module docstring)."""
     after, min_epoch = cursor.after, held_epoch(connection, view, cursor.scope_id)
+    any_epoch = sorted(ANY_EPOCH_KINDS.intersection(kinds)) if scope == ORG else []
     if min_epoch > 1:
-        start = first_seq(connection, cursor.scope_id, after=after, min_epoch=min_epoch)
-        if start is None:
+        starts = [first_seq(connection, cursor.scope_id, after=after, min_epoch=min_epoch)]
+        if any_epoch:
+            starts.append(
+                first_older_seq(connection, cursor.scope_id, after=after, below_epoch=min_epoch, kinds=any_epoch)
+            )
+        found = [start for start in starts if start is not None]
+        if not found:
             return EventPage([], None, 0)
-        after = max(after, start - 1)
+        after = max(after, min(found) - 1)
     return read_events(
-        connection, cursor.scope_id, after=after, limit=limit, kinds=kinds, max_bytes=max_bytes, min_epoch=min_epoch
+        connection,
+        cursor.scope_id,
+        after=after,
+        limit=limit,
+        kinds=kinds,
+        max_bytes=max_bytes,
+        min_epoch=min_epoch,
+        any_epoch_kinds=any_epoch,
     )
 
 
@@ -214,7 +243,13 @@ def pull_page(
         # a scope that left events behind (the count or the byte bound) ends the page: later scopes are only probed
         remaining = 0 if more else limit - len(events)
         page = _read(
-            connection, view, cursor, limit=max(remaining, 1), kinds=selected, max_bytes=max(PAGE_BYTES - size, 0)
+            connection,
+            view,
+            cursor,
+            scope=scope,
+            limit=max(remaining, 1),
+            kinds=selected,
+            max_bytes=max(PAGE_BYTES - size, 0),
         )
         if remaining == 0:
             if page.events:

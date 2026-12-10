@@ -1,0 +1,21 @@
+{
+  "hooks": [
+    {
+      "id": "01930028-0000-7000-8000-000000000082",
+      "owner": "example-org",
+      "created_at": "2026-12-08T15:00:00.000Z",
+      "active": true,
+      "deliveries": 3,
+      "last_delivery_at": "2026-12-08T15:05:00.000Z"
+    },
+    {
+      "id": "01930028-0000-7000-8000-000000000081",
+      "owner": "example-org",
+      "created_at": "2026-12-07T15:00:00.000Z",
+      "retired_at": "2026-12-09T15:00:00.000Z",
+      "active": true,
+      "deliveries": 0
+    }
+  ],
+  "truncated": false
+}

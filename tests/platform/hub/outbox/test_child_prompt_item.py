@@ -1,9 +1,10 @@
 """U-HUB-outbox (ADR-631 contracts): the item `child_prompt` of a child whose parent runs on another device.
 
-The hub of this release places no child elsewhere, so it routes and accepts nothing yet
-(`agent_hub.outbox.handlers_child_prompt`): it checks the device time, the operation (for every step) and the pushing
-device - for `routed` the device of the operation's session, for `accepted` and `refused` the device of the child - and
-keeps everything as it is.
+The base handler (`agent_hub.outbox.handlers_child_prompt`) checks the device time, the operation (for every step) and
+the pushing device - for `routed` the device of the operation's session, for `accepted` and `refused` the device of the
+child; the operations area routes and answers after it (`agent_hub.operations.remote`, ADR-631 step 4, whose cases are
+`tests/platform/hub/operations/test_remote_children.py`). Here the "child" is a session of another task on the other
+device, no child of the parent: step 4 refuses each item, and nothing changes.
 """
 
 from __future__ import annotations
@@ -40,31 +41,33 @@ def _parent_and_child(outbox: Outbox) -> tuple[str, str, str]:
     return parent, _instruct(outbox, parent), child
 
 
-def test_a_routed_instruction_is_taken_from_the_device_of_the_parent_and_changes_nothing(outbox: Outbox) -> None:
+def test_a_routed_instruction_for_a_session_no_child_of_the_writer_is_refused(outbox: Outbox) -> None:
     _parent, instruct, child = _parent_and_child(outbox)
     before = outbox.desk.session(child)
-    assert outbox.statuses(_prompt(outbox, 1, instruct, child, "routed")) == [(1, "ok", None)]
+    assert outbox.statuses(_prompt(outbox, 1, instruct, child, "routed")) == [(1, "rejected", "forbidden")]
     assert outbox.desk.session(child) == before
-    assert outbox.receipts() == [(1, "child_prompt", "ok", None)]
+    assert outbox.receipts() == [(1, "child_prompt", "rejected", "forbidden")]
 
 
-def test_an_acceptance_is_taken_from_the_device_of_the_child_and_changes_nothing(outbox: Outbox) -> None:
+def test_an_acceptance_of_an_instruction_never_routed_to_the_child_is_refused(outbox: Outbox) -> None:
     _parent, instruct, child = _parent_and_child(outbox)
     other = outbox.scene.other_device
     before = outbox.desk.session(child)
-    assert outbox.statuses(_prompt(outbox, 1, instruct, child, "accepted"), device=other) == [(1, "ok", None)]
+    assert outbox.statuses(_prompt(outbox, 1, instruct, child, "accepted"), device=other) == [
+        (1, "rejected", "not_found")
+    ]
     assert outbox.desk.session(child) == before
-    assert outbox.receipts(other) == [(1, "child_prompt", "ok", None)]
+    assert outbox.receipts(other) == [(1, "child_prompt", "rejected", "not_found")]
 
 
-def test_a_refusal_is_taken_from_the_device_of_the_child_with_its_code(outbox: Outbox) -> None:
+def test_a_refusal_comes_only_from_the_device_of_the_child_with_its_code(outbox: Outbox) -> None:
     _parent, instruct, child = _parent_and_child(outbox)
     other = outbox.scene.other_device
     refused = _prompt(outbox, 1, instruct, child, "refused")
     refused["body"]["code"] = "not_found"  # type: ignore[index]
     wrong = _prompt(outbox, 1, instruct, child, "refused")
     wrong["body"]["code"] = "not_found"  # type: ignore[index]
-    assert outbox.statuses(refused, device=other) == [(1, "ok", None)]
+    assert outbox.statuses(refused, device=other) == [(1, "rejected", "not_found")]  # never routed to it
     assert outbox.statuses(wrong) == [(1, "rejected", "forbidden")]
     no_code = _prompt(outbox, 2, instruct, child, "refused")
     response = outbox.push(no_code, device=other, extensions=NOT_CONTRACT)

@@ -45,6 +45,7 @@ import {
 } from '../store/slices/community';
 import type { Store } from '../store/store';
 import { selectDirectory } from '../tasks/directory';
+import { agentUser } from './agent-author';
 
 export const PAGE = 50;
 export const PULL = 100;
@@ -532,11 +533,12 @@ export class Community {
 
   /**
    * An agent author (ADR-082): its certificate must verify under its user's signing key, which is pinned like the key
-   * of a user author (first sight, then it must not change); true when it does, null otherwise. The check is loaded
-   * only when an agent author appears (`agent-author.ts`, initial JavaScript guard).
+   * of a user author (first sight, then it must not change); true when it does, null otherwise. `agent-author.ts` is a
+   * static import: the engine is loaded lazily and the bundler puts both into one chunk, where a dynamic import names
+   * no chunk and the integrity-checking loader refuses it (`core/assets/integrity.ts`).
    */
   async #agentOk(agentId: string, author: Author): Promise<true | null> {
-    const user = await import('./agent-author').then((check) => check.agentUser(agentId, author.sig_pub, author.agent));
+    const user = await agentUser(agentId, author.sig_pub, author.agent);
     return user !== null && this.#pinned(user.id, user.sigPub) ? true : null;
   }
 

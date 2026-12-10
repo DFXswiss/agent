@@ -10,7 +10,12 @@ produce it.
   checked signature and `wg:write` at `lh` and in its verified head at receipt) - never the text. The name is that
   person's own `member.profile` (`display_name`, `profiles.name`: the latest verified event with `ref` = the author),
   normalised (`clean_name`). The form is `PERSON`; the parenthesis names the full user ID, with `VIA_AGENT` when the
-  hub reports the prompt came through the person's agent (`prompt_delivery.via_agent`). Optional parts, in this order:
+  hub reports the prompt came through the person's agent (`prompt_delivery.via_agent`), or instead `VIA_TELEGRAM` when
+  the hub reports `via_agent` and the verified prompt body says it came over Telegram (`channel: "telegram"`,
+  `verify.Opened.channel`: the hosted orchestrator's agent signed a text the person sent from their linked Telegram
+  account; the one wording replaces `VIA_AGENT`). Without `via_agent` the body's `channel` is ignored: a prompt the
+  person signed never gets the Telegram wording (the hub reports no channel, so the body names it). Optional parts,
+  in this order:
 
   * `SAME_NAME` after the name when another member of the organisation has a stored profile whose name is equal after
     NFKC and case folding (`name_key`);
@@ -33,16 +38,18 @@ produce it.
   keeper (`github.keeper`, HOT-43) that a pull request of the task conflicts with its base or must renumber its
   migrations (a moved base alone sends none, ADR-497), with the same acting user. `PLATFORM_RULE`: the answer to a
   turn that ended with a moved target branch as its reason (`github.moved_target`, ADR-497), with the same acting
-  user. A platform line (`PLATFORM`) gets `IMITATION` as a person's line does when the text it is registered with
-  contains a look-alike (`register`, `platform_line`): such a text may name repository data - a path, a branch name,
-  a commit message. The branch keeper writes repository data into its notice only through `inline`: on one line, every
-  control character, format character (zero width, a change of the writing direction), lone surrogate, line or
-  paragraph separator and backslash escaped as Python writes it (`\\n`, `\\x1b`, `\\u200b`, `\\u2028`, `\\\\`), so no
-  such value starts a line of its own, none of these characters hides in a value and two different values never give
-  the same text (other characters stay as they are, also one that looks like another or shows nothing). `register`
-  checks the escaped text: a sender-line sequence that an escaped character breaks up stands there with the visible
-  escape and, as a rule, is no look-alike any more, unlike the same sequence in a person's text (the letters of an
-  escape can form one by chance, which only adds the note).
+  user. `PLATFORM_WAIT`: the wake of an idle main session when a turn of its subagent ended or its pending operation
+  finished (`pings.wake`), with the acting user of its last turn. A platform line (`PLATFORM`) gets `IMITATION` as a
+  person's line does when the text it is registered with contains a look-alike (`register`, `platform_line`): such a
+  text may name repository data - a path, a branch name, a commit message. The branch keeper writes repository data
+  into its notice only through `inline`: on one line, every control character, format character (zero width, a
+  change of the writing direction), lone surrogate, line or paragraph separator and backslash escaped as Python writes
+  it (`\\n`, `\\x1b`, `\\u200b`, `\\u2028`, `\\\\`), so no such value starts a line of its own, none of these
+  characters hides in a value and two different values never give the same text (other characters stay as they are,
+  also one that looks like another or shows nothing). `register` checks the escaped text: a sender-line sequence that
+  an escaped character breaks up stands there with the visible escape and, as a rule, is no look-alike any more,
+  unlike the same sequence in a person's text (the letters of an escape can form one by chance, which only adds the
+  note).
 - **Older guest** (`register`, `unsupported`): a guest whose golden does not know the field refuses it with
   `400 request_invalid` (the line passed the contract, so nothing else can be meant). The registration is sent once
   more without it; this is logged (`runner.prompts speaker_unsupported ...`) and reported once per VM and daemon as
@@ -62,6 +69,7 @@ from psycopg import AsyncConnection
 
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.sessions import profiles
+from agent_runner.telegram.forms import CHANNEL
 
 PREFIX = "agent.dfx.swiss instruction from: "
 MAX_LENGTH = 2048
@@ -73,6 +81,9 @@ PERSON = (
     " this turn act as this person; GitHub steps act only with a GitHub identity of the task or of its owner."
 )
 VIA_AGENT = "; the hub reports it came through their agent"
+VIA_TELEGRAM = "; it came over Telegram from their linked account, as the signed instruction says"
+TELEGRAM = CHANNEL
+"""The `channel` of a verified prompt body that `VIA_TELEGRAM` names."""
 SAME_NAME = " (another member uses the same name)"
 CHANGED = " The person instructing you changed: the previous instruction came from {name} (member {user_id})."
 IMITATION = (
@@ -105,6 +116,7 @@ PLATFORM_BRANCH = (
 PLATFORM_RULE = (
     PLATFORM + "your last turn ended for a reason the session rules exclude, and the interrupted work continues."
 )
+PLATFORM_WAIT = PLATFORM + "a subagent or an operation this session waits for has finished; this is no new instruction."
 UNSUPPORTED = "speaker_unsupported"
 _SEPARATORS_RE = re.compile(r"[\W_]+")
 _LINE_RE = re.compile(r"agent\.dfx\.swiss instruction from: [^\n\r]+")
@@ -193,15 +205,20 @@ def person_line(
     previous: tuple[str, str | None] | None,
     text: str,
     max_length: int = MAX_LENGTH,
+    channel: str | None = None,
 ) -> str:
-    """The line of a person (module docstring); `previous` = (user ID, name) of another person who spoke before."""
+    """The line of a person (module docstring); `previous` = (user ID, name) of another person who spoke before,
+    `channel` the verified prompt body's channel. `VIA_TELEGRAM` only together with the hub's `via_agent`: the body's
+    channel is the author's word, and only the hosted orchestrator's agent sends a Telegram text; a prompt the person
+    signed in the web that names the channel gets no qualifier."""
+    via = "" if not via_agent else VIA_TELEGRAM if channel == TELEGRAM else VIA_AGENT
 
     def build(room: int) -> str:
         line = PREFIX + PERSON.format(
             name=_quoted(name, room),
             same=SAME_NAME if same_name and name is not None else "",
             user_id=user_id,
-            via=VIA_AGENT if via_agent else "",
+            via=via,
         )
         if previous is not None:
             line += CHANGED.format(name=_quoted(previous[1], room), user_id=previous[0])
@@ -262,10 +279,16 @@ async def previous_author(conn: AsyncConnection[Any], task_id: str, scope_seq: i
 
 
 async def for_prompt(
-    conn: AsyncConnection[Any], storage_key: bytes, event_id: str, text: str, *, via_agent: bool
+    conn: AsyncConnection[Any],
+    storage_key: bytes,
+    event_id: str,
+    text: str,
+    *,
+    via_agent: bool,
+    channel: str | None = None,
 ) -> str | None:
-    """The sender line of a stored prompt; None when its verified author is not recorded (a prompt stored before
-    migration 0016 whose header named no user)."""
+    """The sender line of a stored prompt (`channel`: its verified body's); None when its verified author is not
+    recorded (a prompt stored before migration `0016_acting_user` whose header named no user)."""
     cur = await conn.execute(
         "SELECT org_id::text, task_id::text, scope_seq, author_id::text FROM runner.prompt_event WHERE event_id = %s",
         (event_id,),
@@ -286,6 +309,7 @@ async def for_prompt(
         via_agent=via_agent,
         previous=previous,
         text=text,
+        channel=channel,
     )
 
 

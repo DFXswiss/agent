@@ -92,6 +92,8 @@ describe('event reader', () => {
     expect(summary()).toEqual([[1, 'verified', null]]);
     // the decrypted body's bytes count towards the store's byte bound
     expect(entries()[0]!.bodyBytes).toBeGreaterThan(0);
+    // the author's verified kind (the channel mark of a prompt, core/chat/channel.ts)
+    expect(entries()[0]!.authorKind).toBe('user');
   });
 
   it('does not wait for itself when the log advances but stays below lh (fork after a real refresh)', async () => {

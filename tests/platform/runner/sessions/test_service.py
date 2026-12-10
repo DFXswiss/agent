@@ -391,6 +391,37 @@ def test_a_session_stopped_while_the_stopped_vms_are_looked_at_is_left_stopping(
     run(rig, body)
 
 
+def test_a_start_stopped_while_its_stopped_vm_is_looked_at_is_not_failed(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one start session of the stopped VM is read, then stopped by its owner before the transition locks it:
+    the locked row is `stopped`, so nothing fails it and nothing is reported (deterministic: the stop commits while
+    the VM row of exactly this session is read)."""
+
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        svc = make_service(found)
+        starting = await start_one(found, svc)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET state = 'prompt_delivering' WHERE id = %s", (starting,))
+            await conn.execute("UPDATE runner.vm SET state = 'stopped'")
+        before = len(await found.transitions(starting))
+        real_get = vm_records.get
+
+        async def get_while_stopping(db: Any, vm_id: str) -> Any:
+            async with env.pool.connection() as other:
+                await other.execute("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (starting,))
+            return await real_get(db, vm_id)
+
+        monkeypatch.setattr(vm_records, "get", get_while_stopping)
+        assert await svc.vms_stopped() == 0
+        assert (await found.stored(starting)).state == "stopped"
+        assert len(await found.transitions(starting)) == before
+        assert not any(f"vm_stopped session_id={starting}" in line for line in found.lines)
+
+    run(rig, body)
+
+
 def test_the_guestlink_task_suspends_the_sessions_of_stopped_vms_after_the_start(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await kit(env)

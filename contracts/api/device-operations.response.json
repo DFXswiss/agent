@@ -34,12 +34,16 @@
         },
         "handed_to": {
           "$ref": "../common.json#/$defs/uuid",
-          "description": "test.run with workspace_copy (ADR-631 section 8): the device with room the hub handed the run to; it runs there and reports the operation, the session's device does not run it. Absent: the run starts on the session's device as today (the hub deleted the copy)"
+          "description": "test.run with workspace_copy (ADR-631 section 8): the device with room the hub handed the run to; it runs there and reports the operation, the session's device does not run it. Absent: the run starts on the session's device as today (the hub released the copy: kept, KONZEPT E-66)"
         },
         "child_elsewhere": {
           "type": "boolean",
           "const": true,
           "description": "subagent.request (ADR-631 section 7): the hub placed the child on another device with room; the requesting device keeps a record of the remote child and reaches it through the hub instead of starting it. Absent: the child starts on the requesting device as before"
+        },
+        "executor_id": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "an operation that needs a credential (ADR-538 section 4, step P1): the central executor the hub routed it to, only for a registering runner that announced central.handover; that device executes and reports the operation, the session's device does not. Absent: the session's device executes it as before"
         }
       },
       "required": [

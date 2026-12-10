@@ -38,7 +38,7 @@ from agent_runner.sessions.desired import Desired
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.records import LocalSession
-from agent_runner.sync.outbox import open_item
+from agent_runner.sync.outbox import open_plain as opened
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.lifecycle import Bond
 from agent_runner.vm.records import VmRow
@@ -83,12 +83,18 @@ def desired(n: int = 1, **overrides: Any) -> Desired:
 
 def wire(item: Desired) -> dict[str, Any]:
     """The desired session as `GET /v1/device/state` lists it (`resume_from` only when set; `model_required` only when
-    true: the hub names the task's model so, ADR-641 section 2, and an older hub never sends the field)."""
-    return {
+    true: the hub names the task's model so, ADR-641 section 2, and an older hub never sends the field; the binding as
+    `binding` only when the session is bound, ADR-791)."""
+    found = {
         key: value
         for key, value in item.__dict__.items()
-        if (key != "model_required" or value) and (key != "resume_from" or value is not None)
+        if (key != "model_required" or value)
+        and (key != "resume_from" or value is not None)
+        and key not in ("bound_family", "bound_model_id")
     }
+    if item.bound_family is not None:
+        found["binding"] = {"family": item.bound_family, "model_id": item.bound_model_id}
+    return found
 
 
 @dataclass
@@ -304,9 +310,10 @@ class Kit:
     first_prompts: list[str] = field(default_factory=list)
 
     async def outbox(self) -> list[tuple[str, dict[str, Any]]]:
-        """`(item_kind, body)` of every local outbox item, opened with the storage key."""
+        """`(item_kind, body)` of every local outbox item, opened with the storage key (an event draft's body with its
+        task's key as well, `taskseal`)."""
         rows = await self.env.rows("SELECT origin_seq, item_kind, body_ct FROM runner.outbox ORDER BY origin_seq")
-        return [(kind, open_item(self.env.sync.storage_key, seq, kind, bytes(blob))) for seq, kind, blob in rows]
+        return [(kind, opened(self.env.sync.storage_key, seq, kind, bytes(blob))) for seq, kind, blob in rows]
 
     async def transitions(self, sid: str | None = None) -> list[tuple[str, str | None]]:
         found = [(b["state"], b["reason"]) for k, b in await self.outbox() if k == "session_transition"]

@@ -114,6 +114,10 @@ SPEC_SESSION_FAILURES = (
     " local_session_removed"
     # ADR-631 section 3 (contracts/changes/ADR-631.md): the device released the session so that its task moves
     " device_short"
+    # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md): the organization's skill set could not be used
+    " skills_unavailable"
+    # ADR-791 section 5 (contracts/changes/ADR-791.md): the session was served across provider families
+    " model_not_allowed"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
@@ -122,6 +126,7 @@ SPEC_OUTBOX_KINDS = (
     " operator_quota dfx_key_state dfx_key_issued dfx_key_usage session_wait"  # ADR-081 (contracts/changes/KOR-50.md)
     " session_release"  # ADR-631 sections 3 and 6 (contracts/changes/ADR-631.md)
     " child_prompt"  # ADR-631 section 7 (contracts/changes/ADR-631.md)
+    " job_memory"  # 08-monitoring.md section 4.1 (contracts/changes/JOB-TIMELINE.md)
 )
 SPEC_OUTBOX_AUDIT = (
     "hook.denied read.session.<tool> ping.delivered session.prompt_refused session.prompt_withdrawn"
@@ -134,7 +139,9 @@ SPEC_OUTBOX_AUDIT = (
     " session.continued"  # ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md)
     " ci.job"  # spec 16 section 18.1 (contracts/changes/CI-01.md)
     " session.pr_missing"  # the draft pull request before the code (contracts/changes/DRAFT-PR.md)
+    " runner.task_wiped"  # ADR-776: a closed task wiped from a runner device (contracts/changes/ADR-776.md)
     " cloudflare.pages"  # ADR-524 section 6 (contracts/changes/CFP-01.md)
+    " session.skills"  # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -200,7 +207,14 @@ DECIDED_AUDIT = (
 KOR31_AUDIT = "credit.changed billing.fx_set billing.export"
 
 ADR544_AUDIT = "terminal.connect terminal.close"
+# ADR-798 addendum 1: a platform operator creates or ends a GitHub webhook of a GitHub owner
+ADR798_WEBHOOKS_AUDIT = "github_hook.create github_hook.retire"
 """ADR-544: the tunnel of the person's terminal on a session's pane joined and ended (metadata only)."""
+ADR706_AUDIT = "telegram.status"
+"""ADR-706: a change of the state, the claim, the reporting device or the counters of the owner's Telegram bot - a
+report of the device of the hosted orchestrator, which sends higher counters alone at most once per window of 300 s
+(ADR-063) -, each with the former device and the counters it replaced when it replaced them, or a new version of the
+record with the same bot set the state back to `unchecked`. The read `read.me.telegram` comes from INDEX.json."""
 # ADR-477 section 7 (contracts/changes/ADR-477.md): the operator adds a market price of the USD equivalent.
 ADR477_AUDIT = "consumption.price_added"
 # ADR-608: a linked pull request's new conflict, the session told of it, the session started for it.
@@ -223,6 +237,8 @@ KOR51_AUDIT = "agent_profile.set agent_profile.delete task.agent_profile"
 KOR56_AUDIT = "support.people support.write support.name"
 # ADR-470 (contracts/changes/ADR-470.md): the platform key stored by the operator and wraps stored by a platform device
 ADR470_AUDIT = "platform_key.put platform_key.wraps"
+# ADR-538 step P1 (contracts/changes/ADR-538.md): the operator stored the central certificate of a platform device
+ADR538_AUDIT = "platform_central.put"
 # ADR-107 section 5 (contracts/changes/KOR-77.md): the ticket fields of a task changed
 KOR77_AUDIT = "task.fields"
 # ADR-455 section 4 (contracts/changes/TICKETS.md): a link between two tasks created or deleted, a row on each task
@@ -236,6 +252,12 @@ KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 
 DBG01_AUDIT = "dfx.read"
 # ADR-524 section 6 (contracts/changes/CFP-01.md): a session deployed to Cloudflare Pages or rolled production back.
 CFP01_AUDIT = "cloudflare.pages"
+LOKI01_AUDIT = "loki.read logs.release"
+"""ADR-775 sections 3 and 5 (contracts/changes/LOKI-01.md): the hub ran a session's log query; an admin released a
+workgroup for production logs."""
+LOKI02_AUDIT = "loki.claim"
+"""ADR-775 section 3 (contracts/changes/LOKI-02.md): the hub decided a claim of a start outside the permitted model
+access."""
 HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
 HOT51_AUDIT = "session.recovered session.recovery_exhausted"
@@ -257,13 +279,18 @@ PWA_PUSH_AUDIT = "notification.push_subscribe notification.push_unsubscribe"
 DRAFT_PR_AUDIT = "session.pr_missing"
 ADR631_AUDIT = "task.moved ci.handover ci.handover_reported ci.handover_cancelled"
 """ADR-631 section 9 (contracts/changes/ADR-631.md): the hub moved a task off a device that was short of room."""
+# ADR-433 section 5 (contracts/changes/ORG-SKILLS.md): the organization's skill set of one start of a session
+ADR433_AUDIT = "session.skills"
 DEVICE_PAUSE_AUDIT = "device.pause device.resume"
 """ADR-075 addendum 11 (contracts/changes/DEVICE-PAUSE.md): a platform operator closed a device for new
 sessions or opened it again."""
+# ADR-776: a runner device wiped a closed task (or an attempt failed)
+TASK_WIPE_AUDIT = "runner.task_wiped"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (
     "no_device platform_access_required wg_vm_limit placement_full placement_offline keys_pending"
+    " load_unknown"  # ADR-819 section 6 (contracts/changes/E-71.md): no device reports a fresh load measurement
     " recovering"  # ADR-371 (contracts/changes/HOT-51.md): the hub's automatic next attempt waits for its time
 )
 # ADR-076 section 1 (KOR-39): category -> (order, reasons).
@@ -279,7 +306,8 @@ SPEC_ATTENTION = {
         " device_failed"  # ADR-087
         " limit_reached"  # ADR-088
         " vm_set_aside"  # HOT-34
-        " quota_wait",  # 2026-12-01: no agent works while it waits (before: working)
+        " quota_wait"  # 2026-12-01: no agent works while it waits (before: working)
+        " skills_unavailable",  # ADR-433 section 5
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait"),  # HOT-52
     "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted
@@ -303,6 +331,7 @@ SPEC_EVENT_MATRIX = [
     ("whiteboard.edit", "wg", "user", "wg_write"),
     ("whiteboard.delete", "wg", "user", "wg_write"),
     ("settings.workgroup", "wg", "user", "wg_write"),
+    ("settings.skills", "org", "user", "org_admin"),  # ADR-433 section 1 (contracts/changes/ORG-SKILLS.md)
     # ADR-478 section 2 (contracts/changes/ADR-478.md)
     ("rules.org", "org", "user", "org_admin"),
     ("rules.workgroup", "wg", "user", "wg_write"),
@@ -343,7 +372,9 @@ SPEC_EVENT_KINDS = (
     "org.profile wg.profile member.profile member.name topic.profile device.profile task.meta task.agent_name prompt"
     " session.input"
     " whiteboard.entry"
-    " whiteboard.edit whiteboard.delete settings.workgroup support.info session.output session.tool session.hook"
+    " whiteboard.edit whiteboard.delete settings.workgroup"
+    " settings.skills"  # ADR-433 section 1
+    " support.info session.output session.tool session.hook"
     " session.file"
     " session.status session.error operation.params operation.result platform.read workvm.run"
     " workvm.state test.run browser.action browser.state mac.state"

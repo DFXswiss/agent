@@ -5,11 +5,13 @@ agent" of the overview of the open tasks) and the overview filter and counters o
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
 
 from agent_hub.attention import jobs as attention_jobs
+from agent_hub.crypto.encoding import b64u_encode, canonical
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -337,12 +339,18 @@ def test_the_list_filters_by_the_fields(desk: Desk) -> None:
     assert listed("overview=waiting") == [first]
     assert listed("overview=waiting&urgency=high") == [first]
     assert listed("overview=no_agent&urgency=high") == []
+    # the same tasks by situation (HOT-53): it waits for the reader as a person, nobody started the other one
+    assert listed("situation=person") == [first]
+    assert listed("situation=todo") == [second]
+    assert listed("situation=working") == [third]
+    assert listed("situation=todo&urgency=high") == []
     for query, pointer in (
         ("status=done", "/status"),
         ("urgency=x", "/urgency"),
         ("assignee=x", "/assignee"),
         ("topic=x", "/topic"),
         ("overview=no-agent", "/overview"),
+        ("situation=closed", "/situation"),
     ):
         response = desk.scene.reader.browser.get(f"{base}&{query}", extensions={"contract": False})
         assert response.status_code == 400, query
@@ -461,7 +469,11 @@ def test_the_list_by_urgency(desk: Desk) -> None:
             break
         target = f"{base}&before={cursor}"
     assert seen == [found["urgent"], found["done"], found["agent"], found["mine"]]
-    for cursor in ("x", "e30", "eyJhdCI6MCwiaWQiOiIwMCIsInJhbmsiOjl9"):
+    task = new_id()
+    unknown_rank = b64u_encode(canonical({"at": 0, "id": task, "rank": 9}))
+    # the fields of a valid cursor, but not in its canonical form
+    other_form = b64u_encode(json.dumps({"rank": 1, "id": task, "at": 0}).encode())
+    for cursor in ("x", "e30", "eyJhdCI6MCwiaWQiOiIwMCIsInJhbmsiOjl9", unknown_rank, other_form):
         response = desk.scene.reader.browser.get(f"{base}&before={cursor}", extensions={"contract": False})
         assert (response.status_code, response.json()["detail"]["pointers"]) == (400, ["/before"])
     response = desk.scene.reader.browser.get(

@@ -1,8 +1,9 @@
-// U-WEB-ui-monitoring (screen): the tree device → VM → session → work VM with names, units, freshness and the capacity warning,
-// the entries not assigned to a listed device or VM on their own subpage (the link with their number, the subpage with
-// the same rows, charts and live values), live frames, the overview reload for unknown entities, load and error states,
-// and the chart panel (range switch, data table, failed and loading series) – in jsdom against the org world, phone
-// layout (sparklines; the uPlot chart itself is covered in the browser).
+// U-WEB-ui-monitoring (screen): the monitoring page with its warnings, the link to the devices and the entries not
+// assigned to a listed device or VM on their own subpage (the link with their number, the subpage with the same rows,
+// charts and live values); the tree below the one card of a device on the page "Devices" (ADR-760): VM → session →
+// work VM with names, units and freshness, the measured values of the card; live frames, the overview reload for
+// unknown entities, load and error states, and the chart panel (range switch, data table, failed and loading series) –
+// in jsdom against the org world, phone layout (sparklines; the uPlot chart itself is covered in the browser).
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import figures from '../../../contracts/fixtures/api/monitoring-overview.response/valid/figures.json';
@@ -10,11 +11,21 @@ import { putEvents } from '../../src/core/store/slices/events';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { frames, RELOAD_MS } from '../../src/core/store/slices/monitoring';
 import { HubError } from '../../src/core/net/signedFetch';
+import type { HubDevice } from '../../src/core/org/devices';
+import { DevicesScreen } from '../../src/ui/screens/devices/DevicesScreen';
 import { MonitoringScreen } from '../../src/ui/screens/monitoring/MonitoringScreen';
 import { UnassignedScreen } from '../../src/ui/screens/monitoring/UnassignedScreen';
 import { POLL_MS, selectTitles, TREE_MAX_ROWS, TREE_SIZE } from '../../src/ui/screens/monitoring/view';
 import { SECOND_MS } from '../../src/ui/screens/monitoring/clock';
-import { nextStaleAt, sameRow, type TreeInput, type TreeRow, treeRows } from '../../src/ui/screens/monitoring/tree';
+import {
+  deviceChildren,
+  nextStaleAt,
+  sameRow,
+  treeBuilder,
+  type TreeInput,
+  type TreeRow,
+  unassignedRows,
+} from '../../src/ui/screens/monitoring/tree';
 import {
   buildTree,
   type MonitoredSession,
@@ -27,8 +38,9 @@ import { CAPACITY, FIGURES, iso, sample, usage } from '../core/monitoring/fixtur
 import { labelDevice } from './device-labels';
 import { mount, names } from './org-world';
 
-const DEV = '01930000-0000-7000-8000-00000000d001';
-const DEV2 = '01930000-0000-7000-8000-00000000d002';
+/** The org devices dev1 and dev2 of the world (their IDs come with the world, `setup`). */
+let DEV = '';
+let DEV2 = '';
 const GONE = '01930000-0000-7000-8000-00000000d0ff';
 const TASK = '01930000-0000-7000-8000-00000000c001';
 const S1 = '01930000-0000-7000-8000-00000000e001';
@@ -124,17 +136,46 @@ function overview(w: OrgWorld, now: number) {
   };
 }
 
-async function setup(options: { body?: (w: OrgWorld) => unknown; path?: (w: OrgWorld) => string } = {}) {
-  const w = await orgWorld();
+/** A row of the hub's device list for a device of the world (`GET /v1/orgs/{org}/devices`). */
+const hubRow = (id: string, extra: Partial<HubDevice> = {}): HubDevice => ({
+  device_id: id,
+  kind: 'org',
+  state: 'active',
+  online: true,
+  last_seen_at: null,
+  agent_version: '0.1.0',
+  capacity: CAPACITY,
+  capacity_low: false,
+  ...FIGURES,
+  capacity_reasons: [],
+  assigned_wgs: [],
+  ...extra,
+});
+
+async function setup(
+  options: { body?: (w: OrgWorld) => unknown; path?: (w: OrgWorld) => string; hub?: (w: OrgWorld) => HubDevice[] } = {},
+) {
+  const w = await orgWorld({
+    setup: async (world, a) => {
+      await world.admitDevice(a.ada, a.dev1, [world.defaultWg]);
+      await world.admitDevice(a.ada, a.dev2, [world.defaultWg]);
+    },
+  });
+  DEV = w.others.dev1.id;
+  DEV2 = w.others.dev2.id;
   const now = Date.now();
   w.hub.now = now;
   names(w, {}, { [w.world.defaultWg]: 'Default' });
   w.client.on('GET /v1/monitoring/overview', () => (options.body ?? ((world) => overview(world, now)))(w));
+  const rows = options.hub?.(w) ?? [hubRow(DEV), hubRow(DEV2, { online: false })];
+  w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [...rows] }));
+  w.client.on(`GET /v1/scopes/${w.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
   const release = vi.fn();
   const watchMonitoring = vi.fn(() => release);
   const at = [
     { path: '/o/:org/monitoring', element: <MonitoringScreen /> },
     { path: '/o/:org/monitoring/unassigned', element: <UnassignedScreen /> },
+    { path: '/o/:org/devices', element: <DevicesScreen /> },
   ];
   setActiveOrg(w.store, w.org);
   const mounted = mount(w, at, options.path?.(w) ?? `/o/${w.org}/monitoring`, { watchMonitoring });
@@ -142,86 +183,110 @@ async function setup(options: { body?: (w: OrgWorld) => unknown; path?: (w: OrgW
 }
 
 const unassignedPath = (w: OrgWorld) => `/o/${w.org}/monitoring/unassigned`;
-const device = (id: string) => screen.queryAllByTestId('monitoring.device').find((node) => node.dataset.device === id)!;
+const devicesPath = (w: OrgWorld) => `/o/${w.org}/devices`;
+/** The card of a device on the page "Devices" once the overview's values reached it. */
+const cards = () => waitFor(() => expect(screen.getAllByTestId('devices.item.vms-toggle')).toHaveLength(2));
+const device = (id: string) => screen.queryAllByTestId('devices.item').find((node) => node.dataset.device === id)!;
 const vm = (id: string) => screen.queryAllByTestId('monitoring.vm').find((node) => node.dataset.vm === id)!;
 const session = (id: string) =>
   screen.queryAllByTestId('monitoring.session').find((node) => node.dataset.session === id)!;
 
 describe('monitoring screen', () => {
-  it('names a device without a label by its hardware name', async () => {
-    await setup({
-      body: (w) => {
-        const body = overview(w, Date.now());
-        return { ...body, devices: body.devices.map((item) => ({ ...item, name_hint: 'Mac Studio M5 Ultra' })) };
-      },
-    });
-    await screen.findAllByTestId('monitoring.device');
-    expect(within(device(DEV2)).getByTestId('monitoring.device.name')).toHaveTextContent('Mac Studio M5 Ultra');
-    expect(screen.queryByText('Device without a name')).toBeNull();
-  });
-
-  it('names what the hub found short in the badge (CAPACITY-STATE), the queue with its number', async () => {
-    await setup({
+  it('shows the warnings and links to the devices without repeating them (ADR-760)', async () => {
+    const t = await setup({
       body: (w) => {
         const body = overview(w, Date.now());
         const [first, second] = body.devices;
         return {
           ...body,
           devices: [
-            { ...first, capacity: { ...first!.capacity, vms_queued: 2 }, capacity_reasons: ['queued'] },
+            { ...first, capacity_reasons: ['queued'] },
             { ...second, capacity_low: true, capacity_reasons: ['promised'] },
           ],
           summary: { ...body.summary, capacity_low: 2 },
         };
       },
     });
-    await screen.findAllByTestId('monitoring.device');
-    const queued = within(device(DEV)).getByTestId('monitoring.device.capacity-low');
-    expect(queued).toHaveTextContent(/^VMs waiting for memory: 2$/);
-    expect(queued).toHaveAttribute('data-tone', 'amber');
-    const promised = within(device(DEV2)).getByTestId('monitoring.device.capacity-low');
-    expect(promised).toHaveTextContent(/^All VM places promised$/);
-    expect(promised).toHaveAttribute('data-reasons', 'promised');
-    // no host is short: the banner is amber and states no cause of its own, the badges name it
-    const banner = screen.getByTestId('monitoring.capacity-warning');
-    expect(banner).toHaveTextContent('Capacity low on 2 device(s): the badge of each device names what is short.');
+    // no host is short: the banner is amber and states no cause of its own, the badges of the devices name it
+    const banner = await screen.findByTestId('monitoring.capacity-warning');
+    expect(banner).toHaveTextContent(
+      'Capacity low on 2 device(s): on the page Devices the badge of each device names what is short.',
+    );
     expect(banner).toHaveAttribute('data-tone', 'amber');
+    // the devices are shown once, on their page: none of them here, the link leads there
+    expect(screen.queryByTestId('devices.item')).toBeNull();
+    expect(screen.queryByTestId('monitoring.calm')).toBeNull();
+    const link = screen.getByTestId('monitoring.devices.link');
+    expect(link).toHaveAttribute('href', devicesPath(t.w));
+    fireEvent.click(link);
+    expect(await screen.findByTestId('devices.screen')).toBeInTheDocument();
+    await cards();
   });
 
-  it('shows the tree with units, freshness, names and the capacity warning', async () => {
+  it('reads no task titles on the monitoring page, which shows no session, but on the page of the devices', async () => {
+    const t = await setup();
+    const wg = t.w.world.defaultWg;
+    const titleReads = () =>
+      t.w.client.of(`GET /v1/scopes/${wg}/events`).filter((call) => String(call.target).includes('task.meta')).length;
+    await screen.findByTestId('monitoring.capacity-warning');
+    // the overview is read and kept live, but nothing of its sessions is looked up
+    expect(t.w.client.of('GET /v1/monitoring/overview').length).toBeGreaterThan(0);
+    expect(titleReads()).toBe(0);
+    await act(async () => {
+      t.router.navigate(devicesPath(t.w));
+    });
+    await cards();
+    await waitFor(() => expect(titleReads()).toBeGreaterThan(0));
+  });
+
+  it('says that nothing needs attention while the hub counts no warning', async () => {
+    await setup({
+      body: (w) => ({ ...overview(w, Date.now()), summary: { capacity_low: 0, memory_alarms: 0, unassigned: 0 } }),
+    });
+    expect(await screen.findByTestId('monitoring.calm')).toHaveTextContent('No warnings');
+    expect(screen.queryByTestId('monitoring.capacity-warning')).toBeNull();
+    expect(screen.queryByTestId('monitoring.unassigned.link')).toBeNull();
+  });
+
+  it('shows the measured values on the device card and the tree below it', async () => {
     // the clock stands still: the age shown must not depend on how long the setup takes on a loaded device
     vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ['Date'] });
-    const t = await setup();
+    const t = await setup({ path: devicesPath });
     expect(t.watchMonitoring).toHaveBeenCalledWith(t.w.org);
-    await screen.findAllByTestId('monitoring.device');
-    expect(screen.getByTestId('monitoring.capacity-warning')).toHaveTextContent('Capacity low on 1 device(s)');
-    // a hub that names no reasons: red, as before
-    expect(screen.getByTestId('monitoring.capacity-warning')).toHaveAttribute('data-tone', 'red');
-    expect(screen.queryByTestId('monitoring.memory-warning')).toBeNull(); // no VM reports the memory inside
+    await cards();
     const first = within(device(DEV));
-    expect(first.getByTestId('monitoring.device.name')).toHaveTextContent('Device without a name');
-    expect(first.getByTestId('monitoring.device.reachable')).toHaveTextContent('Unreachable');
-    expect(first.getByTestId('monitoring.device.uptime')).toHaveTextContent('–');
-    expect(first.getByTestId('monitoring.device.capacity')).toHaveTextContent('– memory free, 1 warm VMs');
-    expect(first.getByTestId('monitoring.device.network')).toHaveTextContent('↓ 1,000 B ↑ 500 B total');
-    expect(first.getByTestId('monitoring.device.age')).toHaveTextContent(/Updated \d s ago/);
+    expect(first.getByTestId('devices.item.name')).toHaveTextContent('Device without a name');
+    expect(first.getByTestId('devices.item.reachable')).toHaveTextContent('Unreachable');
+    expect(first.getByTestId('devices.item.reachable')).toHaveAttribute('data-reachable', 'false');
+    expect(first.queryByTestId('devices.item.state')).toBeNull();
+    // no uptime in the sample: no sentence for it; the totals of the network without the hub's rates
+    expect(first.queryByTestId('devices.item.uptime')).toBeNull();
+    expect(first.getByTestId('devices.item.network')).toHaveTextContent('Network: ↓ 1,000 B ↑ 500 B in total');
+    expect(first.getByTestId('devices.item.pool')).toHaveTextContent('Prepared VMs: 1');
+    expect(first.getByTestId('devices.item.disk')).toHaveTextContent('10 GiB of 100 GiB disk space in use');
+    // one memory figure: the hub's bar, never the sample's "used / limit"
+    expect(first.getAllByText(/memory in use/)).toHaveLength(1);
+    expect(first.getByTestId('devices.item.age')).toHaveTextContent(/Updated \d s ago/);
+    expect(first.getByTestId('devices.item.vms-toggle')).toHaveTextContent('VMs of your workgroups (2)');
     const second = within(device(DEV2));
     expect(device(DEV2)).toHaveAttribute('data-stale', 'true');
-    expect(second.getByTestId('monitoring.device.online')).toHaveTextContent('Offline');
-    expect(second.getByTestId('monitoring.device.age')).toHaveTextContent('No data');
-    expect(second.queryByTestId('monitoring.device.state')).toBeNull();
-    expect(second.queryByTestId('monitoring.device.reachable')).toBeNull();
-    expect(second.getByTestId('monitoring.device.cpu')).toHaveTextContent('–');
-    // a drill-down adds rows after its node (one flat windowed list)
-    fireEvent.click(second.getByTestId('monitoring.device.vms-toggle'));
-    expect(second.getByTestId('monitoring.device.vms-toggle')).toHaveAttribute('aria-expanded', 'true');
+    expect(second.getByTestId('devices.item.online')).toHaveTextContent('Offline');
+    expect(second.getByTestId('devices.item.age')).toHaveTextContent('No data');
+    expect(second.queryByTestId('devices.item.state')).toBeNull();
+    expect(second.queryByTestId('devices.item.reachable')).toBeNull();
+    expect(second.queryByTestId('devices.item.disk')).toBeNull();
+    expect(second.queryByTestId('devices.item.network')).toBeNull();
+    expect(second.getByTestId('devices.item.pool')).toHaveTextContent('Prepared VMs: 1');
+    // a drill-down adds rows after its card (one flat windowed list)
+    fireEvent.click(second.getByTestId('devices.item.vms-toggle'));
+    expect(second.getByTestId('devices.item.vms-toggle')).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByTestId('monitoring.device.no-vms')).toHaveAttribute('data-device', DEV2);
     expect(device(DEV2).nextElementSibling).toBe(screen.getByTestId('monitoring.device.no-vms'));
-    fireEvent.click(second.getByTestId('monitoring.device.vms-toggle'));
+    fireEvent.click(second.getByTestId('devices.item.vms-toggle'));
     expect(screen.queryByTestId('monitoring.device.no-vms')).toBeNull();
 
     // VMs of the first device; the session S1 is linked to vm-1 by its row, S2's row names no VM
-    fireEvent.click(first.getByTestId('monitoring.device.vms-toggle'));
+    fireEvent.click(first.getByTestId('devices.item.vms-toggle'));
     const vm1 = within(vm('vm-00000001'));
     expect(vm('vm-00000001')).toHaveAttribute('data-stale', 'true');
     expect(vm1.getByTestId('monitoring.vm.wg')).toHaveTextContent('Default');
@@ -243,40 +308,86 @@ describe('monitoring screen', () => {
     fireEvent.click(vm1.getByTestId('monitoring.vm.sessions-toggle'));
     expect(session(S1)).toBeUndefined();
 
-    // the unassigned entries are not on this page: the VM of an unlisted device, S2 and S3 (their rows name no VM) –
-    // only one quiet link with the hub's number of them
+    // the unassigned entries are not on this page: the VM of an unlisted device, S2 and S3 (their rows name no VM)
     expect(vm('vm-00000003')).toBeUndefined();
     expect(session(S2)).toBeUndefined();
     expect(session(S3)).toBeUndefined();
+    expect(screen.getAllByTestId('devices.item')).toHaveLength(2);
+    // card 1, its two VMs, "no sessions" under the open vm-2, card 2
+    expect(screen.getByTestId('devices.list')).toHaveAttribute('data-total', '5');
+    // the monitoring page has one quiet link with the hub's number of them, and no device
+    await act(async () => {
+      t.router.navigate(`/o/${t.w.org}/monitoring`);
+    });
     await waitFor(() => expect(screen.getByTestId('monitoring.unassigned.link')).toHaveTextContent('Not assigned (3)'));
     const link = screen.getByTestId('monitoring.unassigned.link');
     expect(screen.getAllByTestId('monitoring.unassigned.link')).toHaveLength(1);
     expect(link).toHaveAttribute('data-count', '3');
     expect(link).toHaveAttribute('href', `/o/${t.w.org}/monitoring/unassigned`);
-    expect(screen.getAllByTestId('monitoring.device')).toHaveLength(2);
-    // device 1, its two VMs, "no sessions" under the open vm-2, device 2
-    expect(screen.getByTestId('monitoring.devices')).toHaveAttribute('data-total', '5');
+    expect(screen.getByTestId('monitoring.capacity-warning')).toHaveTextContent('Capacity low on 1 device(s)');
+    // a hub that names no reasons: red, as before
+    expect(screen.getByTestId('monitoring.capacity-warning')).toHaveAttribute('data-tone', 'red');
+    expect(screen.queryByTestId('monitoring.memory-warning')).toBeNull(); // no VM reports the memory inside
+    expect(screen.queryByTestId('devices.item')).toBeNull();
   });
 
-  it('shows the hub figures of the shared overview fixture: warnings, low capacity, rates, tree and unassigned', async () => {
+  it('names a stopped synchronisation of a device and the session limit of its VMs', async () => {
+    await setup({
+      path: devicesPath,
+      // the runner reports its free disk as well
+      hub: (w) => [
+        hubRow(w.others.dev1.id, { capacity: { ...CAPACITY, disk_free_mib: 75 * 1024 } as HubDevice['capacity'] }),
+        hubRow(w.others.dev2.id, { online: false }),
+      ],
+      body: (w) => {
+        const body = overview(w, Date.now());
+        const [first, second] = body.devices;
+        // a sample without the hub's disk share (its values do not fit together, or an older hub): no disk bar, the
+        // client computes no share, and the free disk stays a detail; an unreachable VM without the hub's network
+        // rates
+        const disk = { disk_used_bytes: 25 * GIB, disk_limit_bytes: 100 * GIB, disk_share: null };
+        return {
+          ...body,
+          devices: [
+            { ...first, latest: { ...first!.latest, ...disk, state: 'sync_fatal' }, session_limit: 16 },
+            second,
+          ],
+          vms: body.vms.map((item) =>
+            item.vm_id === 'vm-00000001'
+              ? { ...item, latest: sample(Date.now(), { reachable: false }), stale: false }
+              : item.vm_id === 'vm-00000002'
+                ? { ...item, latest: sample(Date.now(), { net_rx_rate: 1000, net_tx_rate: 2048 }), stale: false }
+                : item,
+          ),
+        };
+      },
+    });
+    await cards();
+    expect(within(device(DEV)).getByTestId('devices.item.state')).toHaveTextContent('Synchronisation stopped');
+    expect(within(device(DEV)).queryByTestId('devices.item.disk')).toBeNull();
+    expect(within(device(DEV)).getByTestId('devices.item.details')).toHaveTextContent('Free disk: 75 GiB');
+    // a device without any sample has no disk bar either
+    expect(within(device(DEV2)).queryByTestId('devices.item.disk')).toBeNull();
+    fireEvent.click(within(device(DEV)).getByTestId('devices.item.vms-toggle'));
+    const vm1 = within(vm('vm-00000001'));
+    expect(vm1.getByTestId('monitoring.vm.sessions-toggle')).toHaveTextContent('Sessions (1 of 16)');
+    expect(vm1.getByTestId('monitoring.vm.reachable')).toHaveTextContent('Unreachable');
+    expect(vm1.getByTestId('monitoring.vm.reachable')).toHaveAttribute('data-reachable', 'false');
+    expect(vm1.getByTestId('monitoring.vm.network')).toHaveTextContent('↓ 1,000 B ↑ 500 B total');
+    // with the hub's rates of the newest sample
+    expect(within(vm('vm-00000002')).getByTestId('monitoring.vm.network')).toHaveTextContent('↓ 1,000 B/s ↑ 2.0 KiB/s');
+  });
+
+  it('shows the hub figures of the shared overview fixture: warnings and unassigned', async () => {
     // contracts/fixtures/api/monitoring-overview.response/valid/figures.json: the hub tests produce it, the agent tool
-    // prints it
+    // prints it; its devices are not devices of this world, so the page "Devices" lists none of them
     const t = await setup({ body: () => figures });
-    await screen.findAllByTestId('monitoring.device');
-    const [low, ok] = figures.devices.map((item) => item.device_id);
-    expect(screen.getByTestId('monitoring.capacity-warning')).toHaveTextContent('Capacity low on 1 device(s)');
-    expect(screen.getByTestId('monitoring.memory-warning')).toHaveTextContent(/^1 VM\(s\) need attention/);
-    // the hub's reason `cpu`: the device with the load above its bound carries the badge, the other one none
-    expect(within(device(low!)).getByTestId('monitoring.device.capacity-low')).toHaveTextContent('Capacity low');
-    expect(within(device(ok!)).queryByTestId('monitoring.device.capacity-low')).toBeNull();
-    // the hub's rates of the newest sample; without them the totals
-    expect(within(device(low!)).getByTestId('monitoring.device.network')).toHaveTextContent('↓ 1,000 B/s ↑ 2.0 KiB/s');
-    expect(within(device(ok!)).getByTestId('monitoring.device.network')).toHaveTextContent('↓ 100 B ↑ 200 B total');
-    // the session below the VM its row names
-    fireEvent.click(within(device(low!)).getByTestId('monitoring.device.vms-toggle'));
-    expect(screen.getAllByTestId('monitoring.vm').map((node) => node.dataset.vm)).toEqual(['vm-0a000071']);
-    fireEvent.click(within(vm('vm-0a000071')).getByTestId('monitoring.vm.sessions-toggle'));
-    expect(vm('vm-0a000071').nextElementSibling).toBe(session(figures.sessions[0]!.session_id));
+    expect(await screen.findByTestId('monitoring.memory-warning')).toHaveTextContent(/^1 VM\(s\) need attention/);
+    // the fixture's device has its CPU fully in use: that is its load score, and the hub counts no capacity warning
+    // for it (the warning shows room for a new VM, ADR-819)
+    expect(figures.devices[0]!.load.score_pct).toBe(100);
+    expect(figures.summary.capacity_low).toBe(0);
+    expect(screen.queryByTestId('monitoring.capacity-warning')).toBeNull();
     // the hub's count of the unassigned entries, and on the subpage exactly those two
     const link = await screen.findByTestId('monitoring.unassigned.link');
     expect(link).toHaveTextContent('Not assigned (2)');
@@ -293,8 +404,7 @@ describe('monitoring screen', () => {
   it('shows the unassigned entries on their subpage with the same rows, charts and live values', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ['Date'] });
     const t = await setup();
-    await screen.findAllByTestId('monitoring.device');
-    fireEvent.click(screen.getByTestId('monitoring.unassigned.link'));
+    fireEvent.click(await screen.findByTestId('monitoring.unassigned.link'));
     expect(await screen.findByTestId('monitoring.unassigned.screen')).toBeInTheDocument();
     expect(t.router.state.location.pathname).toBe(unassignedPath(t.w));
     expect(screen.getByTestId('monitoring.unassigned.title')).toHaveTextContent(
@@ -303,7 +413,7 @@ describe('monitoring screen', () => {
     expect(screen.getByTestId('monitoring.unassigned.hint')).toHaveTextContent('Mostly paused sessions');
     // exactly the unassigned entries, no device and no assigned session; the live view is open here as well
     await screen.findAllByTestId('monitoring.session');
-    expect(screen.queryByTestId('monitoring.device')).toBeNull();
+    expect(screen.queryByTestId('devices.item')).toBeNull();
     expect(screen.queryByTestId('monitoring.unassigned.link')).toBeNull();
     expect(screen.getAllByTestId('monitoring.vm').map((node) => node.dataset.vm)).toEqual(['vm-00000003']);
     expect(screen.getAllByTestId('monitoring.session').map((node) => node.dataset.session)).toEqual([S2, S3]);
@@ -334,7 +444,7 @@ describe('monitoring screen', () => {
   });
 
   it('shows the verified task title and live rates', async () => {
-    const t = await setup();
+    const t = await setup({ path: devicesPath });
     putEvents(t.w.store, t.w.world.defaultWg, [
       {
         org: t.w.org,
@@ -348,7 +458,7 @@ describe('monitoring screen', () => {
         body: { title: 'Build it' },
       },
     ]);
-    await screen.findAllByTestId('monitoring.device');
+    await cards();
     act(() =>
       frames.metrics(t.w.store, {
         samples: [
@@ -362,20 +472,21 @@ describe('monitoring screen', () => {
       }),
     );
     const first = within(device(DEV));
-    expect(first.getByTestId('monitoring.device.network')).toHaveTextContent('↓ 1,000 B/s ↑ 500 B/s');
-    expect(first.getByTestId('monitoring.device.reachable')).toHaveTextContent('Reachable');
-    fireEvent.click(first.getByTestId('monitoring.device.vms-toggle'));
+    expect(first.getByTestId('devices.item.network')).toHaveTextContent('Network: ↓ 1,000 B/s ↑ 500 B/s');
+    expect(first.queryByTestId('devices.item.reachable')).toBeNull();
+    expect(first.getByTestId('devices.item.uptime')).toHaveTextContent('Running for 1 h');
+    fireEvent.click(first.getByTestId('devices.item.vms-toggle'));
     fireEvent.click(within(vm('vm-00000001')).getByTestId('monitoring.vm.sessions-toggle'));
     expect(within(session(S1)).getByTestId('monitoring.session.task')).toHaveTextContent('Build it');
-    // a device label renames the device row
+    // a device label renames the card
     act(() => labelDevice(t.w.store, t.w.org, DEV, 'Rack 1'));
-    expect(within(device(DEV)).getByTestId('monitoring.device.name')).toHaveTextContent('Rack 1');
+    expect(within(device(DEV)).getByTestId('devices.item.name')).toHaveTextContent('Rack 1');
   });
 
   it('reads the overview again for unknown entities and on the poll', async () => {
     const intervals = vi.spyOn(globalThis, 'setInterval');
     const t = await setup();
-    await screen.findAllByTestId('monitoring.device');
+    await screen.findByTestId('monitoring.capacity-warning');
     const calls = () => t.w.client.of('GET /v1/monitoring/overview').length;
     expect(calls()).toBe(1);
     // the reload waits for RELOAD_MS after the last read
@@ -418,7 +529,7 @@ describe('monitoring screen', () => {
     await act(async () => {
       t.router.navigate(`/o/${t.w.org}/monitoring`);
     });
-    expect(await screen.findByTestId('monitoring.empty')).toBeInTheDocument();
+    expect(await screen.findByTestId('monitoring.calm')).toBeInTheDocument();
     // nothing unassigned: no link, and the subpage says so
     expect(screen.queryByTestId('monitoring.unassigned.link')).toBeNull();
     await act(async () => {
@@ -471,13 +582,13 @@ describe('monitoring screen', () => {
 
   it('works before the org log is verified', async () => {
     await setup({ path: () => '/o/unknown-org/monitoring' });
-    expect(await screen.findAllByTestId('monitoring.device')).toHaveLength(2);
+    expect(await screen.findByTestId('monitoring.capacity-warning')).toHaveTextContent('Capacity low on 1 device(s)');
   });
 });
 
 describe('chart panel', () => {
   it('switches ranges, shows sparklines and the data table, failed and loading series', async () => {
-    const t = await setup();
+    const t = await setup({ path: devicesPath });
     let failMemory = true;
     // the hub answers the window of the range it was asked for (`agent_hub.monitoring.read.RANGES`)
     const windows: Record<string, { step: number; rollup: boolean }> = {
@@ -507,7 +618,7 @@ describe('chart panel', () => {
         ...window,
       };
     });
-    await screen.findAllByTestId('monitoring.device');
+    await cards();
     const first = within(device(DEV));
     fireEvent.click(first.getAllByTestId('monitoring.device.charts-toggle')[0]!);
     const panel = within(await first.findByTestId('monitoring.charts'));
@@ -593,6 +704,7 @@ describe('chart panel', () => {
 describe('work VMs (KOR-29)', () => {
   it('shows the work VMs of a session below it, with resources, runtime, freshness and charts', async () => {
     const t = await setup({
+      path: devicesPath,
       body: (w) => {
         const body = overview(w, Date.now());
         const of = (id: string, extra: Record<string, unknown>) => ({
@@ -617,8 +729,8 @@ describe('work VMs (KOR-29)', () => {
       kinds.push(new URL(target, 'https://hub.example').searchParams.get('entity_kind'));
       return { points: [], from: iso(Date.now() - 3_600_000), to: iso(Date.now()), step: 15, rollup: false };
     });
-    await screen.findAllByTestId('monitoring.device');
-    fireEvent.click(within(device(DEV)).getByTestId('monitoring.device.vms-toggle'));
+    await cards();
+    fireEvent.click(within(device(DEV)).getByTestId('devices.item.vms-toggle'));
     fireEvent.click(within(vm('vm-00000001')).getByTestId('monitoring.vm.sessions-toggle'));
     // the work VM rows follow their session's row in the flat list
     expect(within(session(S1)).getByTestId('monitoring.session.workvms')).toHaveTextContent('Work VMs (2)');
@@ -668,7 +780,7 @@ describe('work VMs (KOR-29)', () => {
       guest_mem_available_share: 0.5, // the hub's share of 4 of 8 GiB
       ...extra,
     });
-    await setup({
+    const t = await setup({
       body: (w) => {
         const body = overview(w, Date.now());
         const full = inside({
@@ -705,10 +817,13 @@ describe('work VMs (KOR-29)', () => {
         };
       },
     });
-    await screen.findAllByTestId('monitoring.device');
-    // the page names the alarmed VMs before any device is opened
-    expect(screen.getByTestId('monitoring.memory-warning')).toHaveTextContent(/^1 VM\(s\) need attention/);
-    fireEvent.click(within(device(DEV)).getByTestId('monitoring.device.vms-toggle'));
+    // the monitoring page names the alarmed VMs; their device's card opens to them
+    expect(await screen.findByTestId('monitoring.memory-warning')).toHaveTextContent(/^1 VM\(s\) need attention/);
+    await act(async () => {
+      t.router.navigate(devicesPath(t.w));
+    });
+    await cards();
+    fireEvent.click(within(device(DEV)).getByTestId('devices.item.vms-toggle'));
     const vm1 = within(vm('vm-00000001'));
     const badge = vm1.getByTestId('monitoring.vm.memory-state');
     expect(badge).toHaveAttribute('data-state', 'full');
@@ -744,6 +859,110 @@ describe('work VMs (KOR-29)', () => {
   });
 });
 
+describe('CPU health of VMs and work VMs', () => {
+  it('shows the CPU state, the busy shares, the CPU pressure and the load, and the CPU charts', async () => {
+    // the device cards with their VMs and work VMs are on the page "Devices" (ADR-760)
+    const t = await setup({
+      path: devicesPath,
+      body: (w) => {
+        const body = overview(w, Date.now());
+        const of = (id: string, extra: Record<string, unknown>) => ({
+          workvm_id: id,
+          device_id: DEV,
+          session_id: S1,
+          task_id: TASK,
+          wg_id: w.world.defaultWg,
+          state: 'running',
+          latest: sample(Date.now(), { cpu_probe: 'unavailable' }),
+          stale: false,
+          cpu_state: null,
+          ...extra,
+        });
+        const measured = { cpu_busy_ratio: 0.7, cpu_psi_some_avg10: 25.5, load1: 3.25, cpu_probe: 'ok' as const };
+        return {
+          ...body,
+          vms: [
+            { ...body.vms[0], latest: sample(Date.now(), measured), stale: false, cpu_state: 'full' },
+            { ...body.vms[1], cpu_state: null },
+            body.vms[2],
+          ],
+          workvms: [
+            of('wvm-0000000a', {}),
+            of('wvm-0000000b', {
+              latest: sample(Date.now(), { ...measured, cpu_job_busy_ratio: 0.9333, cpu_psi_some_avg10: 1 }),
+              cpu_state: 'tight',
+            }),
+          ],
+        };
+      },
+    });
+    const metrics: (string | null)[] = [];
+    t.w.client.on('GET /v1/monitoring/series', (_body, target) => {
+      const metric = new URL(target, 'https://hub.example').searchParams.get('metric');
+      metrics.push(metric);
+      // the hub's window of the range (`from`, `to`, `step`, `rollup`)
+      const window = { from: iso(t.now - 3_600_000), to: iso(t.now), step: 15, rollup: false };
+      if (metric === 'cpu_psi_some_avg10') return { points: [[iso(t.now), 25]], ...window };
+      if (metric === 'cpu_busy_ratio') return { points: [[iso(t.now), 0.5]], ...window };
+      if (metric === 'guest_mem_available_bytes') return { points: [[iso(t.now), 2 * 2 ** 30]], ...window };
+      return { points: [], ...window };
+    });
+    await cards();
+    fireEvent.click(within(device(DEV)).getByTestId('devices.item.vms-toggle'));
+    const first = within(vm('vm-00000001'));
+    const badge = first.getByTestId('monitoring.vm.cpu-state');
+    expect(badge).toHaveAttribute('data-level', 'full');
+    expect(badge).toHaveTextContent('CPU: full');
+    // a workgroup VM's busy time stands once, in its "CPU" cell; beside it the CPU pressure and the load
+    expect(first.queryByTestId('monitoring.vm.cpu-health')).toBeNull();
+    // the CPU pressure in #385's format of the memory pressure on the same row
+    expect(first.getByTestId('monitoring.vm.cpu-wait')).toHaveTextContent('25.5 %');
+    expect(first.getByTestId('monitoring.vm.load')).toHaveTextContent('3.25');
+    // no state, no sample (and an older hub): neither badge nor values
+    const pool = within(vm('vm-00000002'));
+    expect(pool.queryByTestId('monitoring.vm.cpu-state')).toBeNull();
+    expect(pool.queryByTestId('monitoring.vm.cpu-wait')).toBeNull();
+    // the CPU charts of the VM: the CPU pressure in percent and the load; its busy time is its "CPU" chart, once
+    fireEvent.click(first.getByTestId('monitoring.vm.charts-toggle'));
+    const panel = within(await first.findByTestId('monitoring.charts'));
+    const chart = (id: string) => panel.getAllByTestId('monitoring.chart').find((node) => node.dataset.chart === id);
+    await waitFor(() =>
+      expect(panel.getAllByTestId('monitoring.chart').map((node) => node.dataset.chart)).toEqual([
+        'cpu',
+        'memory',
+        'disk',
+        'network',
+        'inside',
+        'wait',
+        'load',
+      ]),
+    );
+    // the memory inside the VM over time (available against total), beside the host's footprint in "memory"
+    expect(within(chart('inside')!).getByRole('heading')).toHaveTextContent('Memory in the VM');
+    // MemAvailable in #385's words, as on the row and in a job's timeline
+    expect(await within(chart('inside')!).findByTestId('monitoring.chart.sparkline')).toHaveTextContent(
+      'Available in the VM: 2.0 GiB · Total: no data',
+    );
+    expect(metrics).toEqual(expect.arrayContaining(['guest_mem_available_bytes', 'guest_mem_total_bytes']));
+    expect(within(chart('wait')!).getByRole('heading')).toHaveTextContent('CPU pressure');
+    expect(within(chart('wait')!).getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Waiting (10 s): 25 %');
+    expect(metrics).toEqual(expect.arrayContaining(['cpu_ratio', 'cpu_psi_some_avg10', 'load1']));
+    expect(metrics).not.toContain('cpu_busy_ratio');
+    expect(metrics).not.toContain('cpu_job_busy_ratio');
+    expect(metrics).not.toContain('cpu_psi_some_total_usec');
+    // the work VMs (below the session the hub names under the VM): a probe that did not answer, a measured one with the
+    // busy share of its job limit
+    fireEvent.click(first.getByTestId('monitoring.vm.sessions-toggle'));
+    const [silent, busy] = screen.getAllByTestId('monitoring.workvm').map((node) => within(node));
+    expect(silent!.getByTestId('monitoring.workvm.cpu-health')).toHaveTextContent('not measured');
+    expect(silent!.queryByTestId('monitoring.workvm.cpu-state')).toBeNull();
+    expect(busy!.getByTestId('monitoring.workvm.cpu-state')).toHaveTextContent('CPU: tight');
+    expect(busy!.getByTestId('monitoring.workvm.cpu-health')).toHaveTextContent('70%');
+    expect(busy!.getByTestId('monitoring.workvm.job-busy')).toHaveTextContent('93.3%');
+    expect(busy!.getByTestId('monitoring.workvm.cpu-wait')).toHaveTextContent('1 %');
+  });
+});
+
 describe('monitoring tree volume', () => {
   const many = (count: number, unassigned = count) => ({
     devices: [],
@@ -769,7 +988,7 @@ describe('monitoring tree volume', () => {
     // the hub counts them before its session cap: more than the overview lists
     await setup({ body: () => many(LARGE, 4812) });
     expect(await screen.findByTestId('monitoring.unassigned.link')).toHaveTextContent('Not assigned (4812)');
-    expect(screen.getByTestId('monitoring.empty')).toBeInTheDocument();
+    expect(screen.getByTestId('monitoring.calm')).toBeInTheDocument();
     expect(screen.queryByTestId('monitoring.session')).toBeNull();
   });
 
@@ -799,8 +1018,8 @@ describe('monitoring tree volume', () => {
   });
 
   it('says when the hub cut the sessions', async () => {
-    const t = await setup();
-    await screen.findAllByTestId('monitoring.device');
+    const t = await setup({ path: devicesPath });
+    await cards();
     expect(screen.queryByTestId('monitoring.truncated')).toBeNull();
     const cut = (extra: object) =>
       act(() =>
@@ -830,9 +1049,9 @@ describe('monitoring tree volume', () => {
   it('counts the ages in their cells every second', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ['Date'] });
     const intervals = vi.spyOn(globalThis, 'setInterval');
-    const t = await setup();
-    await screen.findAllByTestId('monitoring.device');
-    const age = () => within(device(DEV)).getByTestId('monitoring.device.age');
+    const t = await setup({ path: devicesPath });
+    await cards();
+    const age = () => within(device(DEV)).getByTestId('devices.item.age');
     expect(age()).toHaveTextContent('Updated 5 s ago');
     const ticks = intervals.mock.calls.filter((call) => call[1] === SECOND_MS);
     expect(ticks).toHaveLength(1);
@@ -845,23 +1064,49 @@ describe('monitoring tree volume', () => {
     });
     vi.setSystemTime(t.now + 10_000);
     await act(async () => {
-      t.router.navigate(`/o/${t.w.org}/monitoring`);
+      t.router.navigate(devicesPath(t.w));
     });
+    await cards();
     expect(age()).toHaveTextContent('Updated 15 s ago');
   });
 
   it('greys an entity when its value turns stale, without a tick per second', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ['Date'] });
     const timeouts = vi.spyOn(globalThis, 'setTimeout');
-    const t = await setup();
-    await screen.findAllByTestId('monitoring.device');
+    const t = await setup({
+      path: devicesPath,
+      // a stopped synchronisation of the (unreachable) device: both are values of its sample
+      body: (w) => {
+        const body = overview(w, Date.now());
+        const [first, second] = body.devices;
+        return { ...body, devices: [{ ...first, latest: { ...first!.latest, state: 'sync_fatal' } }, second] };
+      },
+    });
+    await cards();
     expect(device(DEV)).toHaveAttribute('data-stale', 'false');
+    expect(within(device(DEV)).getByTestId('devices.item.disk')).toHaveAttribute('data-stale', 'false');
+    expect(within(device(DEV)).getByTestId('devices.item.disk').querySelector('[role="meter"] > div')).toHaveClass(
+      'bg-blue-700',
+    );
+    expect(within(device(DEV)).getByTestId('devices.item.network')).not.toHaveClass('text-gray-600');
+    expect(within(device(DEV)).getByTestId('devices.item.reachable')).not.toHaveClass('text-gray-600');
+    expect(within(device(DEV)).getByTestId('devices.item.state')).toHaveClass('text-red-900');
     // the device's sample is 5 s old: it turns stale 55 s later
     const timer = timeouts.mock.calls.find((call) => call[1] === 55_001)!;
     vi.setSystemTime(t.now + 55_001);
     act(() => (timer[0] as () => void)());
     expect(device(DEV)).toHaveAttribute('data-stale', 'true');
-    expect(device(DEV)).toHaveClass('text-gray-600');
+    // the disk bar of the sample: its text and its fill
+    const disk = within(device(DEV)).getByTestId('devices.item.disk');
+    expect(disk).toHaveAttribute('data-stale', 'true');
+    expect(within(disk).getByText(/disk space in use/)).toHaveClass('text-gray-600');
+    expect(disk.querySelector('[role="meter"] > div')).toHaveClass('bg-gray-400');
+    // what the sample measured is greyed, not what the hub's device list says (the prepared VMs)
+    expect(within(device(DEV)).getByTestId('devices.item.network')).toHaveClass('text-gray-600');
+    expect(within(device(DEV)).getByTestId('devices.item.reachable')).toHaveClass('text-gray-600');
+    expect(within(device(DEV)).getByTestId('devices.item.state')).toHaveClass('text-gray-600');
+    expect(within(device(DEV)).getByTestId('devices.item.state')).not.toHaveClass('text-red-900');
+    expect(within(device(DEV)).getByTestId('devices.item.pool')).not.toHaveClass('text-gray-600');
   });
 
   it('reads the task titles with one selector for the list', async () => {
@@ -906,14 +1151,15 @@ describe('monitoring tree rows', () => {
   });
 
   describe('the parts of the tree', () => {
+    const CARD = '01930000-0000-7000-8000-00000000d001';
     const now = Date.parse('2026-12-01T12:00:00.000Z');
     const wg = 'wg-1';
     const body: Overview = parseOverview({
       devices: [
-        { device_id: DEV, online: true, capacity: CAPACITY, capacity_low: false, ...FIGURES, latest: sample(now) },
+        { device_id: CARD, online: true, capacity: CAPACITY, capacity_low: false, ...FIGURES, latest: sample(now) },
       ],
       vms: [
-        { vm_id: 'vm-0000000a', device_id: DEV, wg_id: wg, state: 'running', latest: sample(now) },
+        { vm_id: 'vm-0000000a', device_id: CARD, wg_id: wg, state: 'running', latest: sample(now) },
         { vm_id: 'vm-0000000b', device_id: GONE, wg_id: 'wg-2', state: 'stopped', latest: null },
       ],
       sessions: [
@@ -952,7 +1198,7 @@ describe('monitoring tree rows', () => {
       workvms: [
         {
           workvm_id: 'wvm-0000000a',
-          device_id: DEV,
+          device_id: CARD,
           session_id: S2,
           task_id: TASK,
           wg_id: wg,
@@ -967,32 +1213,32 @@ describe('monitoring tree rows', () => {
       tree,
       workvms: body.workvms,
       opened: new Set(opened),
-      labels: new Map(),
       workgroups: new Map(),
       titles: new Map([[TASK, 'Build it']]),
       now,
     });
     const keys = (rows: TreeRow[]) => rows.map((row) => `${row.level} ${row.key}`);
 
-    it('shows only the devices with their VMs and sessions on the monitoring page', () => {
-      expect(keys(treeRows(input(), 'assigned'))).toEqual([`0 d ${DEV}`]);
-      expect(keys(treeRows(input([`vms ${DEV}`, 'sessions vm-0000000a']), 'assigned'))).toEqual([
-        `0 d ${DEV}`,
-        '1 v vm-0000000a',
-        `2 s ${S1}`,
-      ]);
+    it('gives the VMs of an open device card with their open sessions, or "No VMs"', () => {
+      const build = treeBuilder(input(['sessions vm-0000000a']));
+      deviceChildren(build, tree.devices[0]!);
+      expect(keys(build.rows)).toEqual(['1 v vm-0000000a', `2 s ${S1}`]);
+      expect(build.rows[0]).toMatchObject({ kind: 'vm', limit: null, count: 1, open: true });
+      const empty = treeBuilder(input());
+      deviceChildren(empty, { ...tree.devices[0]!, vms: [] });
+      expect(empty.rows).toEqual([{ kind: 'none', key: `nv ${CARD}`, level: 1, of: 'device', id: CARD }]);
     });
 
     it('shows only the unassigned entries on the subpage, a session with its work VMs', () => {
-      const rows = treeRows(input(), 'unassigned');
+      const rows = unassignedRows(input());
       expect(keys(rows)).toEqual(['0 v vm-0000000b', `0 s ${S2}`, '1 w wvm-0000000a']);
       expect(rows[1]).toMatchObject({ kind: 'session', title: 'Build it', workvms: 1, stale: true, charts: false });
       // an unassigned VM opens to its sessions; a chart panel is a flag of its row
-      const opened = treeRows(input(['sessions vm-0000000b', `charts session ${S2}`]), 'unassigned');
+      const opened = unassignedRows(input(['sessions vm-0000000b', `charts session ${S2}`]));
       expect(keys(opened)).toEqual(['0 v vm-0000000b', `1 s ${S3}`, `0 s ${S2}`, '1 w wvm-0000000a']);
       expect(opened[2]).toMatchObject({ kind: 'session', charts: true });
-      // nothing of the devices' part
-      expect(opened.some((row) => row.kind === 'device')).toBe(false);
+      // no row of a device: a device is its card on the page "Devices"
+      expect(opened.some((row) => row.kind === 'none' && row.of === 'device')).toBe(false);
     });
   });
 

@@ -55,10 +55,20 @@ IMAGE_MASKED_UNITS = (
 )
 SNAP_UNITS = "snap.*"
 # systemd's manager environment on the golden image (`systemctl show-environment`): every service, a session unit
-# too, gets it. A host may set more for all services (GitHub's runners: `SGX_AESM_ADDR`, by `DefaultEnvironment=` or
-# `systemctl set-environment`), which the session units would then carry.
+# too, gets it. A host may set more for all services (GitHub's runners: `SGX_AESM_ADDR`, by `DefaultEnvironment=`,
+# `systemctl set-environment` or a system environment generator), which the session units would then carry.
 MANAGER_ENV = ("LANG", "PATH")
 MANAGER_RESET = Path("/etc/systemd/system.conf.d/zzzz-agent-guest-tests.conf")
+# The directories of the system environment generators, the first one with an executable file or a mask of a name
+# winning for it (systemd.environment-generator(7)): a generator is masked by a link to /dev/null of its name in the
+# first.
+ENV_GENERATOR_DIRS = (
+    Path("/run/systemd/system-environment-generators"),
+    Path("/etc/systemd/system-environment-generators"),
+    Path("/usr/local/lib/systemd/system-environment-generators"),
+    Path("/usr/lib/systemd/system-environment-generators"),
+)
+GENERATOR_TIMEOUT_S = 10
 NFT_TABLE = "agent_sessions_test"
 NFT_RULES = f"""
 table inet {NFT_TABLE} {{
@@ -125,10 +135,59 @@ def _foreign_manager_env() -> list[str]:
     return sorted(name for name in names if name not in MANAGER_ENV)
 
 
+def _generators_setting(names: list[str]) -> list[str]:
+    """The names of the system environment generators in effect (`ENV_GENERATOR_DIRS`) whose output sets one of
+    `names`. As systemd does, a name is taken by the first directory that holds an executable file or a mask of it (a
+    link to /dev/null or an empty file, which runs nothing); a file that is not executable is skipped and hides
+    nothing, and one that cannot be started runs nothing. Each runs as systemd runs it, with stdin from /dev/null and
+    a time limit (`GENERATOR_TIMEOUT_S`): one that hangs fails the run naming it."""
+    effective: dict[str, Path | None] = {}
+    for directory in ENV_GENERATOR_DIRS:
+        if directory.is_dir():
+            for path in sorted(directory.iterdir()):
+                if path.name in effective:
+                    continue
+                if os.path.realpath(path) == os.devnull or (path.is_file() and path.stat().st_size == 0):
+                    effective[path.name] = None
+                elif path.is_file() and os.access(path, os.X_OK):
+                    effective[path.name] = path
+    setting = []
+    for name, generator in sorted(effective.items()):
+        if generator is None:
+            continue
+        try:
+            out = subprocess.run(
+                [str(generator)],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=GENERATOR_TIMEOUT_S,
+            ).stdout
+        except OSError:  # no interpreter or not an executable format: systemd cannot run it either
+            continue
+        if any(line.split("=", 1)[0].strip() in names for line in out.splitlines() if "=" in line):
+            setting.append(name)
+    return setting
+
+
+def _mask_generators(names: list[str]) -> None:
+    """Masks the system environment generators `names` for this boot (a link to /dev/null in the first directory)."""
+    masks = ENV_GENERATOR_DIRS[0]
+    masks.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        mask = masks / name
+        if mask.is_symlink() or mask.exists():
+            mask.unlink()
+        mask.symlink_to(os.devnull)
+
+
 def _clear_manager_env() -> None:
     """Gives systemd the golden image's manager environment: a name set with `systemctl set-environment` goes with
     `unset-environment`; one of `DefaultEnvironment=`, which `unset-environment` keeps, goes with a drop-in that
-    empties that list (`MANAGER_RESET`, read after the other drop-ins) and a re-execution of the manager."""
+    empties that list (`MANAGER_RESET`, read after the other drop-ins) and a re-execution of the manager; one a system
+    environment generator emits, which both keep and every re-execution sets again, goes with a mask of that generator
+    (`_generators_setting`, `_mask_generators`) and one more re-execution."""
     foreign = _foreign_manager_env()
     if foreign:
         subprocess.run(["systemctl", "unset-environment", *foreign], check=True)
@@ -137,6 +196,11 @@ def _clear_manager_env() -> None:
         MANAGER_RESET.write_text("[Manager]\nDefaultEnvironment=\n")
         subprocess.run(["systemctl", "daemon-reexec"], check=True)
     left = _foreign_manager_env()
+    generators = _generators_setting(left) if left else []
+    if generators:
+        _mask_generators(generators)
+        subprocess.run(["systemctl", "daemon-reexec"], check=True)
+        left = _foreign_manager_env()
     if left:
         pytest.fail(f"systemd's manager environment still holds {', '.join(left)}")
 

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-central-get.response.json",
+  "title": "GET /v1/platform/central response",
+  "description": "The newest stored central certificate of every device (by device; the hub keeps the older ones, E-66, but does not list them) and the devices whose newest certificate is valid now: an active platform device with a valid certification in the verified platform log made at or before the certificate's seq (03-api.md section 4.16a, ADR-538 section 1). The operator CLI verifies every certificate under its own root key.",
+  "type": "object",
+  "properties": {
+    "certificates": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "objects.json#/$defs/central_certificate"
+      }
+    },
+    "valid": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      }
+    }
+  },
+  "required": [
+    "certificates",
+    "valid"
+  ],
+  "additionalProperties": false
+}

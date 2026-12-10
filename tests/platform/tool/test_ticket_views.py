@@ -44,6 +44,7 @@ VIEW: dict[str, Any] = {
 def test_stored_view() -> None:
     empty: dict[str, Any] = {"widths": {}, "group_by": None, "collapsed": [], "titles": {}, "deleted": False}
     assert taskviews.stored_view(VIEW) == {**VIEW, **empty}
+    assert taskviews.stored_view({**VIEW, "mode": "board"}) == {**VIEW, **empty, "mode": "board"}
     titled = taskviews.stored_view({**VIEW, "titles": {"number": "Nr.", "title": 3}})
     assert titled is not None
     assert titled["titles"] == {"number": "Nr."}
@@ -54,7 +55,7 @@ def test_stored_view() -> None:
     assert taskviews.stored_view({**VIEW, "widths": []})["widths"] == {}  # type: ignore[index]
     for broken in (
         {**VIEW, "name": ""},
-        {**VIEW, "mode": "board"},
+        {**VIEW, "mode": "kanban"},
         {**VIEW, "filters": []},
         {**VIEW, "columns": "number"},
         {**VIEW, "sort": []},

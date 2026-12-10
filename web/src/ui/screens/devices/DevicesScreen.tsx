@@ -1,13 +1,15 @@
-// Devices of an organization (06-web.md section 7.3, route `/o/:org/devices`, right org:member, edit: admin). The list
-// is the verified log's (labels from `device.profile`, kind, assigned workgroups) with what the hub reports: online,
-// last seen, agent version, a memory and a CPU bar and the capacity-low badge with its reason and its (i)
-// (`Capacity.tsx`, 03-api.md section 4.6.2). The hub list is read
-// again whenever the verified log changes (a device enrolled live, an assignment) and every `POLL_MS` for presence –
-// only while the tab is visible (a hidden tab spends no requests of the rate limit); it reads again when it is shown.
+// Devices of an organization (06-web.md section 7.3, route `/o/:org/devices`, right org:member, edit: admin): the one
+// place of a device (ADR-760, ADR-642). The list is the verified log's (labels from `device.profile`, kind, assigned
+// workgroups) with what the hub reports and what the monitoring overview measured, each device as its one card
+// (`DeviceCard.tsx`): online, last seen, agent version, the memory, CPU and disk bars, the capacity-low badge with its
+// reason and its (i) (`Capacity.tsx`, 03-api.md section 4.6.2), network, uptime, the prepared VMs, the drill-down to the
+// VMs of the user's workgroups with their sessions and work VMs, and the charts. The hub list is read again whenever the
+// verified log changes (a device enrolled live, an assignment) and every `POLL_MS` for presence – only while the tab is
+// visible (a hidden tab spends no requests of the rate limit); it reads again when it is shown. The overview is read and
+// kept live as on the monitoring pages (`monitoring/view.tsx`).
 //
-// A row shows its workgroups or "Whole organization" (ADR-075 section 5, from the verified log), the capacity details
-// the runner reports (CPUs, memory, free disk, running VMs, active sessions and the limits) and per VM its workgroup
-// and sessions.
+// A card shows its workgroups or "Whole organization" (ADR-075 section 5, from the verified log) and the capacity details
+// the runner reports (CPUs, free disk, running VMs, active sessions and the limits), each only where no bar names it.
 //
 // Admins get the controls: add an org device, assign a platform device (only with platform access, ADR-026 – else the
 // reason from the error catalog, `platform_access_denied`, instead of the button), assign an org device to a further
@@ -15,21 +17,20 @@
 // batch), unpair (rotation batch) and rename. Controls the user's verified rights do not
 // allow are not rendered (section 1.2).
 //
-// The rows are a `WindowedList` (ADR-086 section 1: at most `MAX_ROWS` rendered), rebuilt when their inputs change and
-// memoized on their content, so a presence poll re-renders only the rows whose presence changed. The hub's list is read
-// page by page (pages of 200, newest enrolment first): while older pages exist the rows end with the last device the
-// loaded pages name and "Load more" reads the next page (`listedRows`); the log change and the presence poll read the
-// whole loaded range again (one request per loaded page), so every shown row has current presence. A capped answer of
-// an old hub says so.
+// The cards and the rows of an open card's VMs are one `WindowedList` (ADR-086 section 1: at most `MAX_ROWS` rendered),
+// rebuilt when their inputs change and memoized on their content, so a presence poll re-renders only the rows whose
+// content changed. The hub's list is read page by page (pages of 200, newest enrolment first): while older pages exist
+// the rows end with the last device the loaded pages name and "Load more" reads the next page (`listedRows`); the log
+// change and the presence poll read the whole loaded range again (one request per loaded page), so every shown row has
+// current presence. A capped answer of an old hub says so.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import type { ListPaging } from '../../../core/lists/window';
+import type { MonitoredDevice } from '../../../core/monitoring/overview';
 import { submitBatch } from '../../../core/org/batch';
 import {
   canAssignToOrg,
   canManageDevices,
-  capacityDetails,
   DEVICE_PROFILE,
   deviceRows,
   type DeviceRow,
@@ -47,30 +48,33 @@ import { pullOnce } from '../../../core/tasks/pull';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
-import { useNow } from '../../countdown/useNow';
-import { WindowedList } from '../../lists/WindowedList';
-import { ActionDialog, BUTTON, PRIMARY } from '../members/ActionDialog';
-import { Chips } from '../members/Chips';
+import { type RowAttributes, type RowProps, WindowedList } from '../../lists/WindowedList';
+import { ActionDialog, PRIMARY } from '../members/ActionDialog';
 import { MAX_ROWS, PAGE, sameValue } from '../members/lists';
 import { PagedNotes } from '../members/PagedNotes';
 import { type PagedList, usePagedList } from '../members/usePagedList';
+import { type TreeActions, TreeContext, TreeRowView, treeRowAttributes } from '../monitoring/rows';
+import {
+  chartsKey,
+  deviceChildren,
+  sameRow,
+  staleAt,
+  treeBuilder,
+  type TreeInput,
+  type TreeRow,
+  vmsKey,
+} from '../monitoring/tree';
+import { OverviewNotes, useMonitoringData } from '../monitoring/view';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { AddDevice } from './AddDevice';
-import { CapacityBars, CapacityLow } from './Capacity';
+import { cardAttributes, type CardContext, type CardRow, DeviceCard, type Open } from './DeviceCard';
 import { AssignOrgDialog, AssignPlatformDialog, AssignToWorkgroupDialog, RenameDialog } from './dialogs';
 import { deviceName } from './parts';
 
+export type { Open } from './DeviceCard';
+
 /** Presence is re-read this often (the hub's online window is 30 s). */
 export const POLL_MS = 15_000;
-
-export type Open =
-  | { readonly kind: 'assign' }
-  | { readonly kind: 'to-wg'; readonly row: DeviceRow }
-  | { readonly kind: 'rename'; readonly row: DeviceRow }
-  | { readonly kind: 'unpair'; readonly row: DeviceRow }
-  | { readonly kind: 'assign-org'; readonly row: DeviceRow }
-  | { readonly kind: 'unassign-org'; readonly row: DeviceRow }
-  | { readonly kind: 'unassign'; readonly row: DeviceRow; readonly wg: string };
 
 const hubKey = (row: HubDevice) => row.device_id;
 
@@ -102,236 +106,92 @@ function useHubDevices(org: string, head: string | null): PagedList<HubDevice> {
 
 const NO_HUB: readonly HubDevice[] = [];
 
-/** The capacity details the runner reports (ADR-075 section 2); memory and disk in GiB. */
-function CapacityDetails({ hub }: { readonly hub: HubDevice }) {
-  const { t, locale } = useI18n();
-  const gib = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
-  const details = capacityDetails(hub);
-  if (details.length === 0) return null;
-  return (
-    <ul className="flex flex-wrap gap-x-3 text-sm text-gray-700" data-testid="devices.item.details">
-      {details.map(([field, value]) => {
-        const text =
-          (field === 'sessions_per_vm' || field === 'vms_max') && value === 0
-            ? t(`devices.detail.${field}.none`)
-            : t(`devices.detail.${field}`, {
-                value: field.endsWith('_mib') ? gib.format(value / 1024) : String(value),
-              });
-        return (
-          <li key={field} data-detail={field}>
-            {text}
-          </li>
-        );
-      })}
-    </ul>
-  );
+/** A row of the device list: a device card, or a row of the VMs below an open card. */
+export type DeviceListRow = CardRow | TreeRow;
+
+/**
+ * The rows of the list: per device its card (with what the overview measured of it; `input` null while the overview is
+ * not loaded) and, while the card is open, the rows of the VMs of the user's workgroups on it (`deviceChildren`) – "No
+ * VMs" for a device the overview does not list.
+ */
+export function deviceListRows(
+  rows: readonly DeviceRow[],
+  context: CardContext,
+  input: TreeInput | null,
+): DeviceListRow[] {
+  const nodes = new Map((input?.tree.devices ?? []).map((node) => [node.device.device_id, node]));
+  const build = input === null ? null : treeBuilder(input);
+  const list: DeviceListRow[] = [];
+  for (const row of rows) {
+    const node = nodes.get(row.id);
+    const monitored = node?.device ?? null;
+    const open = input !== null && input.opened.has(vmsKey(row.id));
+    list.push({
+      kind: 'card',
+      key: `d ${row.id}`,
+      level: 0,
+      row,
+      context,
+      monitored,
+      count: input === null ? null : (node?.vms.length ?? 0),
+      open,
+      charts: input !== null && input.opened.has(chartsKey('device', row.id)),
+      stale: monitored !== null && input !== null && staleAt(monitored, input.now),
+    });
+    if (!open || build === null) continue;
+    deviceChildren(build, node ?? { device: { device_id: row.id, session_limit: null } as MonitoredDevice, vms: [] });
+    list.push(...build.rows.splice(0));
+  }
+  return list;
 }
 
-/** Per VM of the device: its workgroup and sessions ("vm-… · Research · 3 of 16 sessions"). */
-function VmList({ hub, wgName }: { readonly hub: HubDevice; readonly wgName: (wg: string) => string }) {
-  const { t } = useI18n();
-  const vms = hub.vms ?? [];
-  if (vms.length === 0) return null;
-  const limit = hub.session_limit;
-  return (
-    <ul className="flex flex-col text-sm text-gray-700" aria-label={t('devices.vms')}>
-      {vms.map((vm) => (
-        <li key={vm.vm_id} data-testid="devices.vm" data-vm={vm.vm_id} data-wg={vm.wg_id} data-sessions={vm.sessions}>
-          {[
-            vm.vm_id,
-            wgName(vm.wg_id),
-            limit === null
-              ? t('devices.vm.sessions', { sessions: vm.sessions })
-              : t('devices.vm.sessions-of', { sessions: vm.sessions, limit }),
-          ].join(' · ')}
-        </li>
-      ))}
-    </ul>
-  );
+function DeviceListRowView({ item }: RowProps<DeviceListRow>) {
+  return item.kind === 'card' ? <DeviceCard card={item} /> : <TreeRowView item={item} />;
 }
 
-/** What a device row shows: the row, the viewer's rights, the workgroup names (one selector for the list). */
-interface DeviceEntry {
-  readonly row: DeviceRow;
-  readonly admin: boolean;
-  /** The user may give devices to the whole organization (admin holding the current `OK`). */
-  readonly toOrg: boolean;
-  readonly names: ReadonlyMap<string, string>;
-  readonly onOpen: (open: Open) => void;
-}
+const listRowAttributes = (item: DeviceListRow): RowAttributes =>
+  item.kind === 'card' ? cardAttributes(item) : treeRowAttributes(item);
 
-function DeviceRowView({ item }: { readonly item: DeviceEntry }) {
-  const { row, admin, toOrg, names, onOpen } = item;
-  const { t, locale } = useI18n();
-  const now = useNow(false);
-  const name = deviceName(t, row);
-  const hub = row.hub;
-  const wgName = (wg: string) => names.get(wg) ?? t('devices.wg.unnamed');
-  return (
-    <>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="font-medium" data-testid="devices.item.name">
-          {name}
-        </span>
-        <span className="rounded bg-gray-100 px-2 text-sm" data-testid="devices.item.kind">
-          {t(`devices.kind.${row.kind}`)}
-        </span>
-        <span className="text-sm" data-testid="devices.item.online" data-online={String(hub?.online ?? false)}>
-          {hub === null ? t('devices.presence.unknown') : hub.online ? t('devices.online') : t('devices.offline')}
-        </span>
-        {hub !== null && <CapacityLow hub={hub} />}
-        {row.decertified && (
-          <span className="rounded bg-red-100 px-2 text-sm text-red-900" data-testid="devices.item.decertified">
-            {t('devices.decertified')}
-          </span>
-        )}
-      </div>
-      {hub !== null && (
-        <div className="flex flex-wrap gap-3 text-sm text-gray-700">
-          <span data-testid="devices.item.last-seen">
-            {hub.last_seen_at === null
-              ? t('devices.never-seen')
-              : t('devices.last-seen', {
-                  time: formatEventTime(Date.parse(hub.last_seen_at), { locale, timeZone: localTimeZone(), now }),
-                })}
-          </span>
-          <span data-testid="devices.item.version">{t('devices.version', { version: hub.agent_version })}</span>
-        </div>
-      )}
-      {hub !== null && <CapacityBars hub={hub} />}
-      {hub !== null && <CapacityDetails hub={hub} />}
-      {hub !== null && <VmList hub={hub} wgName={wgName} />}
-      <Chips
-        items={row.explicit}
-        wgOf={sameWg}
-        testId="devices.item.wgs"
-        label={t('devices.workgroups')}
-        more="devices.wgs.more"
-        {...(row.workgroups.length === 0 && {
-          empty: <li className="text-gray-600">{t('devices.no-workgroups')}</li>,
-        })}
-        {...(row.org && {
-          lead: (
-            <li className="rounded border border-gray-200 px-2 font-medium" data-testid="devices.item.org">
-              {t('devices.whole-org')}
-            </li>
-          ),
-        })}
-        render={(wg) => (
-          <>
-            <span>{wgName(wg)}</span>
-            {admin && (
-              <button
-                type="button"
-                className="min-h-11 min-w-11 underline"
-                onClick={() => onOpen({ kind: 'unassign', row, wg })}
-                aria-label={t('devices.unassign.label', { name, wg: wgName(wg) })}
-                data-testid="devices.item.unassign"
-              >
-                ×
-              </button>
-            )}
-          </>
-        )}
-      />
-      {admin && (
-        <div className="flex flex-wrap gap-2">
-          {row.kind === 'org' && !row.org && (
-            <button
-              type="button"
-              className={BUTTON}
-              onClick={() => onOpen({ kind: 'to-wg', row })}
-              data-testid="devices.item.to-wg"
-            >
-              {t('devices.to-wg.open')}
-            </button>
-          )}
-          {!row.org && toOrg && !row.decertified && (
-            <button
-              type="button"
-              className={BUTTON}
-              onClick={() => onOpen({ kind: 'assign-org', row })}
-              data-testid="devices.item.assign-org"
-            >
-              {t('devices.assign-org.open')}
-            </button>
-          )}
-          {/* a device that joined by itself would join again (ADR-471): "Unpair" keeps it out */}
-          {row.org && !row.selfJoined && (
-            <button
-              type="button"
-              className={BUTTON}
-              onClick={() => onOpen({ kind: 'unassign-org', row })}
-              data-testid="devices.unassign-org"
-            >
-              {t('devices.unassign-org.open')}
-            </button>
-          )}
-          <button
-            type="button"
-            className={BUTTON}
-            onClick={() => onOpen({ kind: 'rename', row })}
-            data-testid="devices.item.rename"
-          >
-            {t('devices.rename.open')}
-          </button>
-          <button
-            type="button"
-            className={BUTTON}
-            onClick={() => onOpen({ kind: 'unpair', row })}
-            data-testid="devices.item.unpair"
-          >
-            {t('devices.unpair.open')}
-          </button>
-        </div>
-      )}
-    </>
-  );
-}
+/** Whether two builds of a row render the same: a card by the content of its device (a presence poll reads every hub
+ *  row anew, so only a card whose content changed re-renders, `sameValue`), a VM row by its fields (`sameRow`). */
+export const sameListRow = (a: DeviceListRow, b: DeviceListRow): boolean =>
+  a.kind === 'card' || b.kind === 'card' ? sameValue(a, b) : sameRow(a, b);
 
-const sameWg = (wg: string) => wg;
-const deviceKey = (entry: DeviceEntry) => entry.row.id;
-const deviceAttributes = (entry: DeviceEntry) => ({
-  'data-testid': 'devices.item',
-  'data-device': entry.row.id,
-  'data-assigned-org': String(entry.row.org),
-});
+const listRowKey = (item: DeviceListRow): string => item.key;
 
-/** The device rows, newest member first, windowed; a presence poll re-renders only rows whose content changed. */
+/** The entries of the whole list while only the devices of the loaded pages are shown: every device of the log and the
+ *  rows of the open cards (the list counts entries, a card and each row below it). */
+export const listTotal = (devices: number, shown: number, items: number): number => devices + (items - shown);
+
+/** The device cards with the rows of the open ones, newest device first, windowed; a poll re-renders only rows whose
+ *  content changed. */
 export function DeviceList(props: {
-  readonly rows: readonly DeviceRow[];
-  readonly admin: boolean;
-  readonly names: ReadonlyMap<string, string>;
-  /** The user may give devices to the whole organization (admin holding the current `OK`). */
-  readonly toOrg: boolean;
-  readonly onOpen: (open: Open) => void;
+  readonly items: readonly DeviceListRow[];
+  readonly actions: TreeActions;
   /** "Load more" of the hub's next page, and the number of all devices while only some are shown. */
   readonly paging?: ListPaging;
   readonly total?: number;
 }) {
-  const { rows, admin, names, toOrg, onOpen, paging, total } = props;
-  const entries = useMemo(
-    () => rows.map((row): DeviceEntry => ({ row, admin, toOrg, names, onOpen })),
-    [rows, admin, toOrg, names, onOpen],
-  );
+  const { items, actions, paging, total } = props;
   return (
-    <WindowedList
-      listId="devices"
-      items={entries}
-      getKey={deviceKey}
-      Row={DeviceRowView}
-      same={sameValue}
-      newest="start"
-      page={PAGE}
-      maxRows={MAX_ROWS}
-      testId="devices.list"
-      labels={{ older: 'devices.list.more', newer: 'devices.list.above', newest: 'devices.list.top' }}
-      rowClassName="flex flex-col gap-2 border-b border-gray-200 py-3"
-      rowAttributes={deviceAttributes}
-      rowHeight="lg"
-      {...(paging !== undefined && { hasMore: paging.hasMore, loading: paging.loading, onLoadMore: paging.loadMore })}
-      {...(total !== undefined && { total })}
-    />
+    <TreeContext.Provider value={actions}>
+      <WindowedList
+        listId="devices"
+        items={items}
+        getKey={listRowKey}
+        Row={DeviceListRowView}
+        same={sameListRow}
+        newest="start"
+        page={PAGE}
+        maxRows={MAX_ROWS}
+        testId="devices.list"
+        labels={{ older: 'devices.list.more', newer: 'devices.list.above', newest: 'devices.list.top' }}
+        rowAttributes={listRowAttributes}
+        rowHeight="lg"
+        {...(paging !== undefined && { hasMore: paging.hasMore, loading: paging.loading, onLoadMore: paging.loadMore })}
+        {...(total !== undefined && { total })}
+      />
+    </TreeContext.Provider>
   );
 }
 
@@ -366,6 +226,7 @@ export function DevicesScreen() {
   const labels = useStore(selectDeviceLabels(org), app.store);
   // the verified platform log (grants and certifications re-render the screen)
   const verified = useStore((s) => s.orgs.platform?.state ?? null, app.store);
+  const monitoring = useMonitoringData();
   const ready = state !== null;
   useEffect(() => {
     if (ready) pullOnce(app.tasks, org, org, { kinds: [DEVICE_PROFILE] }).catch(() => 0);
@@ -384,20 +245,25 @@ export function DevicesScreen() {
     [state, verified, hubRows, labels],
   );
   const rows = useMemo(() => listedRows(all, hub.more), [all, hub.more]);
+  const member = state !== null && userId !== null && state.member(userId) !== null;
+  const admin = member && canManageDevices(state, userId!);
+  const toOrg = admin && canAssignToOrg(state!, keyRing(app.store, org));
+  const names = directory.workgroups;
+  const context = useMemo((): CardContext => ({ admin, toOrg, names, onOpen: setOpen }), [admin, toOrg, names]);
+  const input = monitoring.input;
+  const items = useMemo(() => deviceListRows(rows, context, input), [rows, context, input]);
   if (state === null)
     return (
       <p className="p-4" data-testid="devices.loading">
         {t('devices.loading')}
       </p>
     );
-  if (userId === null || state.member(userId) === null)
+  if (!member)
     return (
       <p className="p-4" data-testid="devices.not-found">
         {t('devices.not-found')}
       </p>
     );
-  const admin = canManageDevices(state, userId);
-  const toOrg = admin && canAssignToOrg(state, keyRing(app.store, org));
   const close = () => setOpen(null);
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="devices.screen">
@@ -414,6 +280,7 @@ export function DevicesScreen() {
           {error(hub.code).title}
         </p>
       )}
+      <OverviewNotes view={monitoring} />
       {all.length === 0 && (
         <p className="text-gray-600" data-testid="devices.empty">
           {t('devices.empty')}
@@ -421,13 +288,10 @@ export function DevicesScreen() {
       )}
       <PagedNotes list={hub} shown={rows.length} note="devices.truncated" rows="devices.list" testId="devices" />
       <DeviceList
-        rows={rows}
-        admin={admin}
-        names={directory.workgroups}
-        toOrg={toOrg}
-        onOpen={setOpen}
+        items={items}
+        actions={monitoring.actions}
         paging={hub.paging}
-        {...(hub.more && { total: all.length })}
+        {...(hub.more && { total: listTotal(all.length, rows.length, items.length) })}
       />
       {open?.kind === 'assign' && (
         <AssignPlatformDialog org={org} state={state} directory={directory} onClose={close} />

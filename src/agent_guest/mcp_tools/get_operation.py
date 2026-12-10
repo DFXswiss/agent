@@ -1,7 +1,7 @@
 """MCP tool ``get_operation`` (03-api.md §8.1, §12; 05-runner.md §12).
 
 Forwarded to the runner as ``platform.query`` (answered by RUN-07 from its operation store): the runner answers once
-the operation is final or after ``wait_seconds`` (≤ 30, default 0) with ``status:"pending"``; the guest waits that
+the operation is final or after ``wait_seconds`` (≤ 30, default 30) with ``status:"pending"``; the guest waits that
 long plus the read limit (``_forward.waiting_read``). No answer in that time is ``{operation_id, status:"pending"}``,
 as for ``request_operation`` (the operation is not known to be final). Operations outside this session's task scope
 are ``not_found`` (runner). An answer about another operation than the one asked for is ``unavailable``.
@@ -25,7 +25,7 @@ def get_operation(call: ToolCall) -> Any:
 
 TOOL = Tool(
     name="get_operation",
-    description="Return the state and result of an operation of this task; wait_seconds (at most 30) waits for a "
-    "final state.",
+    description="Return the state and result of an operation of this task; wait_seconds (at most 30, default 30) waits "
+    "for a final state.",
     handler=get_operation,
 )

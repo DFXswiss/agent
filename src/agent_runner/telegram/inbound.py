@@ -1,0 +1,1066 @@
+"""One Telegram update of an owner's bot (ADR-706 section 4, inbound): who may write, what reaches the orchestrator,
+what is answered.
+
+The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
+orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
+Telegram chat texts in plaintext; ADR-538 already places the bridge, its token and `telegram.link` at the central
+executor (Summary, §1, §4), only their package step (a §2 row and an entry in P4) waits for the owner's decision, and
+the deviation ends at the latest with P6, whose strip removes the credential cache the bridge reads the record through;
+the chat texts it handles are session content under ADR-538 §4a / P7
+(D-538-3). ADR-835 widens it: the same device downloads a linked account's voice messages with the token (`getFile`
+and the download) and carries the audio in memory, for the one hand-over only, to the orchestrator's guest, which
+transcribes it offline; the transcript becomes the prompt.
+
+`classify(update, bot)` - only a `message` with a `text` from a person (`from` present, `from.is_bot` false) in a
+private chat (`chat.type == "private"`) whose `from.id` is a linked account of the owner's record and whose chat is that
+account's chat is a prompt. A `/start` of a private chat from a person is the link (`telegram.linking`) - also from an
+account that is not linked yet; a `/start@<name>` only when `<name>` is the bot's username of the record
+(`linking.start_argument`), otherwise it is text like any other. A bare `/start` (no code) of a linked account is
+settled without an answer and counts neither as a wrong code nor `refused`; any other `/start` of a linked account that
+links nothing (a wrong code, which still counts as a miss of that sender, a barred sender, no open request) is settled
+without an answer and not counted `refused` either. A linked account gets the end-to-end notice once (`_linked`). A
+voice message of a linked account (`media.voice_of`, ADR-835) is a prompt too, whose text the guest transcribes
+(`VOICE`); a document, a photo or an audio file (`FILES`) gets the fixed text that files are not accepted yet (the
+owner's decision D-835-2 is open), once per album (`media_group_id`, `_once_per_album`). An authorized private message
+of another kind (sticker, video, an `edited_message`, any other message without text, and a forwarded
+message - one with `forward_origin`, whose text another person wrote) gets the fixed text-only answer, also once per
+album (an album of videos); a service
+message in that chat (`SERVICE_FIELDS`: a message pinned, a setting changed) is settled without an answer and not
+counted `refused`. Everything
+else - another
+person, a group or supergroup, a `channel_post`, a bot, no `from`, any other update kind - gets no answer and is counted
+`refused`.
+
+`handle(context, poll, bot, client, update)` - `SETTLED` when the update is settled (the poller confirms its offset),
+`LINKED` when it is settled and linked an account (the poller confirms it and ends the batch: the rest is judged at the
+next pass with the record that names the new account), `WAIT` when it must wait (the poller stops the batch there and
+offers it again):
+
+- **prompt**: the orchestrator's session (`telegram_poll.session_id`) ended - stopped, failed, stopping, no longer known
+  on this device, or running with its orchestrator revoked (`runner.orchestrator` `ended`) - : the fixed "not running"
+  text, nothing is started. Paused (`deliver.RESUMABLE`): resumed by the existing path (`prompts.resume` under the
+  delivery's lock, as `prompts.deliver` resumes; read again under that lock, resumed only while still resumable and not
+  `pause.deferred`, not during its backoff after a `retry`, and a `resuming` session only while the resumer counts a
+  failed attempt for it, `_resume`) and kept. Starting, or running while its orchestrator's keys are
+  not registered yet (no `runner.orchestrator` row; the orchestrator is starting): kept. Running on a guest without the
+  change `ADR-706` (`GUEST`: an older golden has no Telegram route): kept. Running: the update is stored `delivering`
+  with its event ID, then the guest's agent tool signs the text as a prompt of its own task with that event ID
+  (`guestlink.orchestrator_telegram`, ADR-706 section 4) - `prompt_id(bot, update)` at the first hand-over, the stored
+  one at every later hand-over on this device, also after a new token of the same bot (another device, or this one
+  after a record of another bot dropped the rows, derives it afresh: the residual risk of ADR-706 section 4): an answer
+  stores `accepted`
+  with the prompt's `event_id`; `id_conflict` (`prompt_taken`: the hub holds that prompt, handed over before - by this
+  device after a lost answer, or by another device that served the bot) stores `accepted` too and sends nothing;
+  `state_conflict` with the cause
+  `not_orchestrator` (the hub names no running hosted orchestrator for this session) gets the fixed "not running" text
+  at once; any other `state_conflict` or `not_found` keeps it; `request_invalid` (nothing was sent, and this text never
+  will be) gets the fixed "not delivered" text; anything else - a timeout, an unreachable guest, `unavailable`, an
+  outcome nobody can tell - keeps it too, and it is handed over again with the same event ID: the hub refuses a repeat
+  (`prompt_taken`, then `accepted`), so the text arrives at most once (but for the residual risk above).
+- **voice** (ADR-835): the same path as a prompt, with three differences. A voice message longer than
+  `media.VOICE_MAX_SECONDS` or larger than Telegram's download bound by its named size gets its fixed text at once ("too
+  long", "too large"). Only a guest with the change `ADR-835` (`VOICE_GUEST`, the route
+  `.../orchestrator/telegram/voice`) takes it; an older golden keeps it like any prompt. Right before each hand-over the
+  audio is downloaded (`media.fetch`, held in memory for that hand-over only): `FileTooLarge` and Telegram's own refusal
+  of a file that is too big get the "too large" text, any other `400` and a `404` of either (`NOT_FOUND`; also a `2xx`
+  with `ok: false` and such an `error_code`) and a `getFile` answer without a usable `file_path` (`FileUnavailable`)
+  the text that the voice message could not be fetched from Telegram (`texts.NOT_FETCHED`: Telegram will not give this
+  file - an unknown or expired `file_id`, a path it no longer serves -, and the person can only send it again), a `401`
+  raises `Revoked`, every other failure keeps the update (nothing was handed over) - one that did not reach Telegram
+  or ran out of time (`UNREACHABLE`) is not downloaded again before `VOICE_HOLD_S` -, bounded by `MAX_HOLDS`: a
+  download that failed in the last of them gets `texts.NOT_FETCHED`. A pass while the bot's pause after a `429` holds
+  downloads nothing and counts no pass. Each pass that downloads is counted in the stored
+  `attempts` before the download starts (`_count_pass`), so a daemon that crashes during the download or hand-over (a
+  crash loop, which never reaches a hold) still runs into `MAX_VOICE_HOLDS` (below), its only bound. The guest
+  transcribes it and its tool signs the transcript as the prompt; the guest's `request_invalid` with the cause
+  `untranscribable` or `voice_too_long` (the decoded audio is longer than the bound) gets that fixed text - nothing was
+  sent; its `unavailable` with the cause `transcriber_unavailable` (the transcription's call failed, the audio was not
+  judged) keeps the update without an unknown outcome - after `MAX_UNAVAILABLE_HOLDS` such answers in a row (a failed
+  download between them keeps the count) it is
+  settled with "not delivered" ("may not have arrived" after an unknown outcome), so the owner's later texts do not wait
+  behind it for the `MAX_HOLDS` passes of other holds. Every hold of a voice message after its
+  hand-over - that one, a refusal of `KEEP` and an outcome nobody can tell - is neither downloaded nor handed over again
+  before `VOICE_HOLD_S` (`_hold_handed`; the poller waits that long, `voice_wait`), still bounded by `MAX_HOLDS`. The
+  guest's `state_conflict` with the cause `voice_in_progress` (a former hand-over of the same voice message still
+  transcribes) keeps the update with an unknown outcome, the cause `transcriber_busy` (another voice message is being
+  transcribed; the guest runs one at a time) without one; either way it is neither downloaded nor handed over again
+  for `VOICE_HOLD_S`, for `VOICE_HOLD_MAX_S` from the first such refusal since the last hand-over with another outcome
+  (or since a restart) - not ended by `MAX_HOLDS`, though these passes count in the stored `attempts` -, then "may not
+  have arrived", or "not delivered" when no hand-over of it had an unknown outcome (`_voice_busy`). Every fixed text
+  of a voice message after its download or hand-over that is kept for the bot's pause is owed (`_voice_text`,
+  `_VoiceWait.owed`): a later pass sends only that text, without a new download or hand-over, however long the pause
+  lasts; its wait goes when the update settles, whatever it reads as then, at the owner's next update after a record of
+  another bot (`handle`), and when the owner's bridge stops or the owner retires here (`forget`: the owner's updates
+  are not polled any more; a hand-over still running then keeps nothing afterwards, `_Item.epoch`). The waits live in
+  the daemon's memory and start anew after a restart, which also forgets an owed text: the next pass downloads and
+  hands the voice message over again. The update's stored passes bound such repeats across restarts: a voice message
+  without a wait whose stored passes reached `MAX_VOICE_HOLDS` is settled with "not delivered" ("may not have
+  arrived" after an unknown outcome) without a download (`_voice_prompt`). An update found `delivering` (the daemon
+  stopped after the hand-over) is handed over again the same way. A kept update gets `MAX_HOLDS` passes, then the
+  fixed "not delivered" text, or "may not have arrived" (`uncertain`) once any hand-over had an unknown outcome.
+  Such an update (`unknown` on its row, also one found `delivering`) is never told "not running" or "not delivered":
+  an ended or not relaying session, `not_orchestrator` and `request_invalid` settle it `uncertain` with "may not have
+  arrived" and nothing else; an account no longer linked settles it `uncertain` with no text (the chat is no longer
+  linked), never counted `refused`.
+- the fixed texts go at most once: the update's state is stored first, then the text is sent (`_fixed`). A text that
+  fails otherwise is logged and not tried again (a `403` counts a blocked chat; a timeout or a server error may have
+  delivered it), and a `401` raises `Revoked` (the poller stops until the record changes). The bot's pause after a
+  `429` (`bot.pause_of`, ADR-706 section 6) loses no text: while it holds, an update that would get one is kept
+  (`WAIT`, `held`, nothing stored as settled), and a text Telegram refused with `429`, or refused before any request
+  for a pause the mirror set meanwhile, was not delivered - the update goes back to `held` and gets its text at a pass
+  after the pause.
+
+The text of an update is never stored or logged; the rows hold IDs and states only.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import math
+import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from typing import Any, cast
+
+from agent_runner.billing import pause
+from agent_runner.crypto.ids import uuid7
+from agent_runner.errors import RunnerError
+from agent_runner.guestlink.client import VOICE_TIMEOUT_S
+from agent_runner.guestlink.errors import GuestError, GuestRefused
+from agent_runner.orchestrator import store as orchestrator_store
+from agent_runner.orgs.db import session
+from agent_runner.prompts.deliver import RESUMABLE, Deliverer, deliverer_for
+from agent_runner.prompts.resume import RETRY, vm_running
+from agent_runner.sessions import records
+from agent_runner.sessions.env import SessionEnv
+from agent_runner.subagents import guest_features
+from agent_runner.telegram import linking, media, store, texts
+from agent_runner.telegram.bot import Bot, Revoked
+from agent_runner.telegram.client import FileTooLarge, FileUnavailable, TelegramClient, TelegramError, integer
+from agent_runner.telegram.store import Poll
+from agent_runner.vm import records as vm_records
+
+REFUSE, TEXT_ONLY, START, PROMPT, IGNORE = "refuse", "text_only", "start", "prompt", "ignore"
+VOICE, FILES = "voice", "files"
+"""A voice message (a prompt whose text the guest transcribes) and a file (not accepted yet; ADR-835)."""
+HANDED = frozenset({PROMPT, VOICE})
+"""The verdicts whose update is handed over to the orchestrator."""
+TRANSCRIBER_UNAVAILABLE = "transcriber_unavailable"
+"""`detail.cause` of the guest's `503 unavailable` when the transcription's call failed (the unit could not be run, did
+not start, a child of it was killed or could not be run, the engine could not load its model, it ended with any other
+status, or the call's own wait ran out): nothing about the audio is known and nothing was sent, so the update is held
+- without an unknown outcome - and handed over again every `VOICE_HOLD_S`, not every `bridge.HOLD_S` (`_hold_voice`),
+until `MAX_UNAVAILABLE_HOLDS` such answers in a row settle it with "not delivered" (or `MAX_HOLDS` passes in all). Only
+for a voice message: the text route never transcribes, so there the cause is a tool's code like any other, and its
+`unavailable` an unknown outcome."""
+REFUSED_VOICE = {"untranscribable": texts.UNTRANSCRIBABLE, "voice_too_long": texts.VOICE_TOO_LONG}
+"""`detail.cause` of the guest's `request_invalid` for a voice message that is not transcribed (nothing was sent), with
+its fixed text."""
+TOO_BIG = "too big"
+"""What Telegram's description of a `400` of `getFile` says for a file over its download bound ("file is too big")."""
+NOT_FOUND = 404
+"""The status of a file Telegram no longer serves (`getFile` or the download of an expired file path): answered like a
+`400`, with `texts.NOT_FETCHED` (`_audio`)."""
+UNREACHABLE = "unreachable"
+"""The error kind of a download that did not reach Telegram or ran out of time (`client.DOWNLOAD_TIMEOUT_S` per read,
+`DOWNLOAD_MAX_S` in all): the voice message is not downloaded again before `VOICE_HOLD_S` (`_audio`)."""
+SERVICE_FIELDS = frozenset(
+    {
+        "new_chat_members",
+        "left_chat_member",
+        "new_chat_title",
+        "new_chat_photo",
+        "delete_chat_photo",
+        "group_chat_created",
+        "supergroup_chat_created",
+        "channel_chat_created",
+        "message_auto_delete_timer_changed",
+        "migrate_to_chat_id",
+        "migrate_from_chat_id",
+        "pinned_message",
+        "users_shared",
+        "chat_shared",
+        "write_access_allowed",
+        "proximity_alert_triggered",
+        "chat_background_set",
+        "video_chat_scheduled",
+        "video_chat_started",
+        "video_chat_ended",
+        "video_chat_participants_invited",
+    }
+)
+"""The fields of a Telegram service message (a member joined or left, a message pinned, a setting changed): nobody
+wrote it, so one in a linked account's chat is settled without an answer (`IGNORE`), not answered text-only."""
+SETTLED, LINKED, WAIT = "settled", "linked", "wait"
+"""The outcomes of `handle` (module docstring)."""
+SENT, LATER, DROPPED = "sent", "later", "dropped"
+"""The outcomes of `send_fixed`."""
+MAX_HOLDS = 60
+"""Passes an update waits for the orchestrator (a resume, a start, a guest that is not ready, a hold after a hand-over)
+before the fixed "not delivered" text; the poller offers a kept update again after `bridge.HOLD_S` seconds, a voice
+message held after its hand-over after `VOICE_HOLD_S` (`_hold_handed`)."""
+VOICE_IN_PROGRESS = "voice_in_progress"
+"""`detail.cause` of the guest's `409 state_conflict` while a former hand-over of the same voice message still
+transcribes (`_voice_busy`)."""
+VOICE_HOLD_S = 30.0
+"""The wait before a voice message held after its hand-over is downloaded and handed over again - the guest still
+transcribes it (`VOICE_IN_PROGRESS`) or another one (`TRANSCRIBER_BUSY`), its transcription's call failed
+(`TRANSCRIBER_UNAVAILABLE`), a refusal of `KEEP` or an outcome nobody can tell (`_hold_voice`) - and before a
+download that did not reach Telegram or ran out of time is tried again (`UNREACHABLE`, `_audio`): no download and no
+hand-over of 20 MiB every `bridge.HOLD_S`."""
+VOICE_HOLD_MAX_S = VOICE_TIMEOUT_S + VOICE_HOLD_S
+"""How long after the first `VOICE_IN_PROGRESS` (or `TRANSCRIBER_BUSY`) since its last hand-over with another outcome a
+voice message is kept for it: the former hand-over ends within `guestlink.VOICE_TIMEOUT_S` of its start, which was
+before, and one more `VOICE_HOLD_S` gives the hand-over after it its turn. Its passes are `VOICE_HOLD_S` apart, at most
+21 in that time. `MAX_HOLDS` does not end it: that bound counts every pass the update had, also those of its holds
+before (a guest not ready, a resume), so a voice message that used up its passes there would lose the budget of a
+hand-over that still runs; these passes count in the stored `attempts` all the same, which `MAX_VOICE_HOLDS` bounds."""
+MAX_VOICE_HOLDS = MAX_HOLDS + math.ceil(VOICE_HOLD_MAX_S / VOICE_HOLD_S)
+"""The most passes of an update in all (its stored `attempts`) before a voice hold settles it whatever its budget in
+memory says: the budget of `VOICE_HOLD_MAX_S` lives in the daemon's memory and starts anew after a restart, the stored
+passes do not, so a restart never makes the hold endless - nor a crash in each pass, which is counted before its
+download (`_count_pass`): such a crash loop never reaches a hold, so this is its only bound (81 passes, 80
+hand-overs)."""
+MAX_UNAVAILABLE_HOLDS = 5
+"""The most `TRANSCRIBER_UNAVAILABLE` answers in a row for one voice message (`_VoiceWait.unavailable`) before it is
+settled with "not delivered" ("may not have arrived" after an unknown outcome): the poller stops its batch at a held
+update, so the owner's later texts wait behind it - 5 failed calls, each at least `VOICE_HOLD_S` apart, rather than
+the `MAX_HOLDS` passes of other holds. An answer of another kind in between starts the count anew; a restart forgets it
+(then `MAX_HOLDS` still bounds the holds)."""
+TRANSCRIBER_BUSY = "transcriber_busy"
+"""`detail.cause` of the guest's `409 state_conflict` while it transcribes another voice message (one at a time):
+nothing was sent for this one, so it is held as for `VOICE_IN_PROGRESS` but without an unknown outcome."""
+VOICE_WAITS = "telegram_voice_waits"
+"""The attribute of the daemon's context that holds the `_VoiceWait` of each update the guest still transcribes."""
+ALBUMS = "telegram_file_albums"
+"""The attribute of the daemon's context that holds the albums (`media_group_id`) of files or videos answered already
+(`_once_per_album`), each with its text."""
+EPOCHS = "telegram_owner_epochs"
+"""The attribute of the daemon's context that holds each owner's epoch (`_epochs`): how often `forget` dropped what this
+daemon kept for the owner."""
+ALBUMS_MAX = 256
+"""The most albums kept in memory (`ALBUMS`), the oldest dropped first: a Telegram album arrives within seconds."""
+KEEP = frozenset({"state_conflict", "not_found"})
+"""Refusals of the guest route that leave the update for a later pass (the session is not the claimed running one)."""
+NOT_ORCHESTRATOR = "not_orchestrator"
+"""`detail.cause` of the guest's `409 state_conflict` when the hub does not name this session as the user's running
+hosted orchestrator: answered with the fixed "not running" text at once, never held."""
+PROMPT_TAKEN = "prompt_taken"
+"""`detail.cause` of the guest's `409 id_conflict`: the hub holds the prompt of this update (module docstring)."""
+GUEST = guest_features.Change("ADR-706")
+"""The guest change that brings the route `.../orchestrator/telegram` with `prompt_id`
+(`contract_changes/ADR-706.json`): an older golden gets no Telegram text."""
+VOICE_GUEST = guest_features.Change("ADR-835")
+"""The guest change that brings the route `.../orchestrator/telegram/voice` and the transcription
+(`contract_changes/ADR-835.json`): an older golden gets no voice message."""
+RUNNING = frozenset({"working", "idle"})
+ENDED = frozenset({*records.FINAL, "stopping"})
+
+
+@dataclass(frozen=True)
+class Verdict:
+    action: str
+    user_id: int = 0
+    chat_id: int = 0
+    text: str = field(default="", repr=False)
+    """The message text of a `/start` (never in a `repr`)."""
+    voice: media.Voice | None = None
+    """The voice message of a `VOICE` verdict."""
+    album: str | None = None
+    """The `media_group_id` of a `FILES` or `TEXT_ONLY` verdict's message, when it belongs to an album (photos and
+    files, or videos): its fixed text goes once per album (`_once_per_album`)."""
+
+
+@dataclass(frozen=True)
+class _VoiceWait:
+    """A voice message the guest still transcribes (`_voice_busy`) or held after its hand-over otherwise
+    (`_hold_handed`), on the host's monotonic clock: handed over again not before `next_at`; for the former kept
+    until `until` (its `VOICE_HOLD_MAX_S` from the first `VOICE_IN_PROGRESS` or `TRANSCRIBER_BUSY` since its last
+    hand-over with another outcome, `budget`)."""
+
+    until: float
+    next_at: float
+    unknown: bool = True
+    """Whether a hand-over of it may still send the prompt (`VOICE_IN_PROGRESS`); not for `TRANSCRIBER_BUSY`."""
+    budget: bool = True
+    """Whether `until` is the budget of `VOICE_HOLD_MAX_S` (`_voice_busy`); not for the spacing of another hold after
+    the hand-over (`_hold_handed`), which `MAX_HOLDS` bounds - the next `VOICE_IN_PROGRESS` starts a new budget."""
+    owed: str | None = None
+    """The fixed text a voice message is owed after its download or hand-over, kept for the bot's pause
+    (`_voice_text`): a later pass sends only that text, without a new download or hand-over (`_act`). Such a wait never
+    expires by time; it is dropped when its update settles, at the owner's next update after a record of another bot
+    (`handle`), when the owner's bridge stops or the owner retires here (`forget`) or with a restart."""
+    unavailable: int = 0
+    """The `TRANSCRIBER_UNAVAILABLE` answers in a row the wait follows (`MAX_UNAVAILABLE_HOLDS`)."""
+
+
+VoiceKey = tuple[str, int | None, int]
+"""A voice wait's key: the owner, the bot (`telegram_poll.bot_id`: update IDs are per bot) and the update ID."""
+
+
+def _voice_waits(context: Any) -> dict[VoiceKey, _VoiceWait]:
+    """The `_VoiceWait` of each update by owner, bot and update ID, in this daemon's memory (`VOICE_WAITS`). The
+    owner's waits go when the owner's bridge stops or the owner retires here (`forget`). After a restart they are gone:
+    a voice message the guest still transcribes starts a new budget, bounded by its stored passes
+    (`MAX_VOICE_HOLDS`)."""
+    found = getattr(context, VOICE_WAITS, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, VOICE_WAITS, found)
+    return cast(dict[VoiceKey, _VoiceWait], found)
+
+
+def _voice_key(item: _Item) -> VoiceKey:
+    return (item.owner, item.poll.bot_id, item.update_id)
+
+
+def _epochs(context: Any) -> dict[str, int]:
+    """Each owner's epoch in this daemon's memory (`EPOCHS`; 0 until the first `forget` of the owner)."""
+    found = getattr(context, EPOCHS, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, EPOCHS, found)
+    return cast(dict[str, int], found)
+
+
+def _current(item: _Item) -> bool:
+    """Whether nothing was forgotten for the update's owner since its handling began (`_Item.epoch`): a hand-over that
+    still ran when the owner retired here or the owner's bridge stopped (`forget`) keeps nothing in memory afterwards,
+    so the forget is never undone."""
+    return _epochs(item.context).get(item.owner, 0) == item.epoch
+
+
+def _keep_wait(item: _Item, wait: _VoiceWait) -> None:
+    """Keep `wait` for the update's voice message - unless the owner was forgotten meanwhile (`_current`)."""
+    if _current(item):
+        _voice_waits(item.context)[_voice_key(item)] = wait
+
+
+def voice_wait(context: Any, owner: str, bot_id: int | None, update_id: int) -> float:
+    """The seconds until the kept update `update_id` of the owner's bot `bot_id` - the one that stopped the poller's
+    batch, not yet settled - may be handed over again (0 when it has no wait): the poller offers it after them, not
+    after `bridge.HOLD_S`. Only that update's own wait counts: no wait of another bot, of another update or of one
+    settled meanwhile. A wait is dropped when its update settles, whatever its verdict then, and the waits of a former
+    bot of the owner at the owner's next update (`handle`), and every wait of the owner when the owner's bridge stops
+    or the owner retires here (`forget`: its updates are not polled any more); one left behind otherwise is dropped
+    once its `until` lies `VOICE_HOLD_MAX_S` behind - but not one that owes a text (`_VoiceWait.owed`), which waits
+    for its update however long the bot's pause lasts and goes with the update, the bridge's stop, the owner's
+    retirement here or a restart."""
+    waits, now = _voice_waits(context), context.host.clock()
+    for key in [key for key, wait in waits.items() if wait.owed is None and wait.until + VOICE_HOLD_MAX_S <= now]:
+        del waits[key]
+    found = waits.get((owner, bot_id, update_id))
+    return 0.0 if found is None else max(0.0, found.next_at - now)
+
+
+@dataclass(frozen=True)
+class _Item:
+    """One update in hand: the owner's poll, the client of the owner's bot, the update's ID, passes and verdict."""
+
+    context: Any
+    poll: Poll
+    client: TelegramClient
+    update_id: int
+    attempts: int
+    verdict: Verdict
+    prompt_id: str
+    """The event ID of the prompt (`prompt_id`, or the one stored with an earlier hand-over); empty for an update that
+    is no prompt (`handle` derives it only for one)."""
+    unknown: bool = False
+    """Once any hand-over of the update had an outcome nobody can tell: its only fixed text is "may not have
+    arrived"."""
+    owed: str | None = None
+    """The text a `/start` kept for the bot's pause is owed (`store.Update.owed`), stored when it was kept."""
+    epoch: int = 0
+    """The owner's epoch when the update's handling began (`_epochs`): what it keeps in memory afterwards (a voice
+    wait, an album answered) is kept only while the owner's epoch is still this one (`_current`)."""
+    counted: bool = False
+    """Whether this pass was counted in the stored `attempts` before its work started (`_count_pass`, before a voice
+    message's download and hand-over): a hold after it (`_keep`) counts no second attempt."""
+
+    @property
+    def owner(self) -> str:
+        return self.poll.owner_id
+
+
+def prompt_id(found_bot: Bot, update: Mapping[str, Any]) -> str:
+    """The event ID of the prompt of an update: a UUIDv7 whose millisecond part is the message's `date` (0 without one)
+    and whose random part is an HMAC of the bot and the update ID under a key derived from the bot's token
+    (`Bot.prompt_key`) - every device that holds the token derives the same ID, so the hub refuses a second hand-over of
+    one update (module docstring), and nobody without the token can guess it. Only the first hand-over derives it:
+    `handle` reuses the ID stored with that hand-over, so a new token of the same bot makes no second prompt while the
+    stored row exists. Another device, or this one after a record of another bot dropped the rows (`store.set_record`),
+    derives the ID afresh: after a new token it differs (the residual risk of ADR-706 section 4)."""
+    found = _message(update)
+    date = integer(found[0].get("date")) if found is not None else None
+    message = f"{found_bot.bot_id}:{int(update['update_id'])}".encode()
+    digest = hmac.new(found_bot.prompt_key, message, hashlib.sha256).digest()
+    return uuid7(max(date or 0, 0) * 1000, digest[:10])
+
+
+def _message(update: Mapping[str, Any]) -> tuple[Mapping[str, Any], object] | None:
+    """The update's message and its text; an `edited_message` never carries a prompt (no text), another kind is None."""
+    message, edited = update.get("message"), update.get("edited_message")
+    if isinstance(message, Mapping):
+        return message, message.get("text")
+    if isinstance(edited, Mapping):
+        return edited, None
+    return None
+
+
+def _private_person(message: Mapping[str, Any]) -> tuple[int, int] | None:
+    """`(user_id, chat_id)` of a message from a person in a private chat, else None."""
+    chat, sender = message.get("chat"), message.get("from")
+    if not isinstance(chat, Mapping) or chat.get("type") != "private":
+        return None
+    if not isinstance(sender, Mapping) or sender.get("is_bot") is not False:
+        return None
+    user_id, chat_id = integer(sender.get("id")), integer(chat.get("id"))
+    if user_id is None or chat_id is None:
+        return None
+    return user_id, chat_id
+
+
+def classify(update: Mapping[str, Any], bot: Bot) -> Verdict:
+    """What the update is (module docstring)."""
+    found = _message(update)
+    ids = _private_person(found[0]) if found is not None else None
+    if found is None or ids is None:  # another update kind, or no person in a private chat
+        return Verdict(REFUSE)
+    message, text = found
+    user_id, chat_id = ids
+    if isinstance(text, str) and linking.start_argument(text, bot.username) is not None:
+        return Verdict(START, user_id, chat_id, text)
+    account = bot.account(user_id)
+    if account is None or account.chat_id != chat_id:
+        return Verdict(REFUSE)
+    return _of_account(update, message, text, (user_id, chat_id))
+
+
+def _of_account(update: Mapping[str, Any], message: Mapping[str, Any], text: object, ids: tuple[int, int]) -> Verdict:
+    """What a message of a linked account in its own chat is (module docstring)."""
+    user_id, chat_id = ids
+    if any(name in message for name in SERVICE_FIELDS):
+        return Verdict(IGNORE, user_id, chat_id)
+    found = message.get("media_group_id")
+    album = found if isinstance(found, str) and found else None
+    # an edit never carries a prompt, and a forwarded message was written or spoken by another person
+    if not isinstance(update.get("message"), Mapping) or "forward_origin" in message:
+        return Verdict(TEXT_ONLY, user_id, chat_id, album=album)
+    voice = media.voice_of(message)
+    if voice is not None:
+        return Verdict(VOICE, user_id, chat_id, voice=voice)
+    if media.has_file(message):
+        return Verdict(FILES, user_id, chat_id, album=album)
+    if not isinstance(text, str) or not text.strip():  # a video, a sticker, ...: a video album gets one answer
+        return Verdict(TEXT_ONLY, user_id, chat_id, album=album)
+    return Verdict(PROMPT, user_id, chat_id, text)
+
+
+def _as_start(update: Mapping[str, Any]) -> Verdict:
+    """The verdict of a `/start` kept with an owed text (`handle`): it was a `/start` of a person in a private chat when
+    it was kept (only `_start` keeps an update with `owed`), and an update never changes, so its sender and chat are
+    there."""
+    message, text = cast(tuple[Mapping[str, Any], object], _message(update))
+    user_id, chat_id = cast(tuple[int, int], _private_person(message))
+    return Verdict(START, user_id, chat_id, text if isinstance(text, str) else "")
+
+
+def log_line(context: Any, text: str) -> None:
+    """One line of the bridge in the daemon log (`runner.telegram ...`; IDs, kinds and outcomes only, never a text)."""
+    context.log.write(f"runner.telegram {text}\n")
+    context.log.flush()
+
+
+async def send_fixed(context: Any, owner: str, client: TelegramClient, chat_id: int, text: str) -> str:
+    """One fixed text (module docstring): `SENT` when Telegram took it; `LATER` when it refused it for the bot's pause
+    (a `429`, or the pause of one, which raises before any request) - nothing was delivered, and the caller keeps the
+    text for a later pass; `DROPPED` for any other failure, which is not tried again (a timeout or a server error may
+    have delivered it; a `403` counts a blocked chat). Every failure is logged; a `401` raises `Revoked`."""
+    try:
+        await client.send_message(chat_id, text)
+    except TelegramError as error:
+        if error.kind == "unauthorized":
+            raise Revoked from None
+        log_line(context, f"fixed_text_failed owner={owner} kind={error.kind}")
+        if error.kind == "rate_limited":
+            return LATER
+        if error.kind == "forbidden":
+            async with session(context.pool) as conn:
+                await store.count(conn, owner, blocked=1)
+        return DROPPED
+    return SENT
+
+
+async def _mark(context: Any, owner: str, update_id: int, state: str, event_id: str | None = None) -> None:
+    async with session(context.pool) as conn:
+        await store.mark(conn, owner, update_id, state, event_id=event_id)
+
+
+async def _settle(context: Any, owner: str, update_id: int, state: str, refused: int = 0) -> bool:
+    async with session(context.pool) as conn:
+        await store.mark(conn, owner, update_id, state)
+        if refused:
+            await store.count(conn, owner, refused=refused)
+    return True
+
+
+async def _fixed(item: _Item, state: str, text: str, *, unknown: bool, owed: str | None = None) -> bool:
+    """Settle the update `state` with a fixed text: stored first, then sent, so a crash in between sends nothing twice.
+    While the bot's pause holds, nothing is stored and the update is kept (`_keep`); a text Telegram did not take for a
+    pause (`LATER`: a `429`, or a pause the mirror set after the check - nothing was delivered) keeps it as well. A kept
+    update is offered again after the pause and its text sent then: at most once, and none lost to a pause. `unknown`
+    stays on the kept row (the "may not have arrived" text), and so does `owed` (the text a kept `/start` is owed)."""
+    if item.client.paused() > 0:
+        return await _keep(item, unknown=unknown, owed=owed)
+    await _mark(item.context, item.owner, item.update_id, state)
+    try:
+        outcome = await send_fixed(item.context, item.owner, item.client, item.verdict.chat_id, text)
+    except Revoked:
+        # Telegram refused the token (`401`): nothing was delivered, so the update is kept as it was before (not settled
+        # without its text) for the bot's next token, and the bridge sets `token_revoked`
+        await _keep(item, unknown=unknown, owed=owed)
+        raise
+    if outcome == LATER:
+        return await _keep(item, unknown=unknown, owed=owed)
+    return True
+
+
+async def _answer(item: _Item, text: str, *, owed: str | None = None) -> bool:
+    """Settle the update `answered` with a fixed text (`_fixed`); False when it is kept for the bot's pause (with
+    `owed` on its row)."""
+    return await _fixed(item, store.ANSWERED, text, unknown=False, owed=owed)
+
+
+async def _final(item: _Item, text: str) -> bool:
+    """Settle an update with a fixed text, or with "may not have arrived" once any hand-over of it had an unknown
+    outcome (`item.unknown`): never a text that says it was not delivered for one that may have arrived."""
+    return await (_uncertain(item) if item.unknown else _answer(item, text))
+
+
+async def _uncertain(item: _Item) -> bool:
+    """Settle the update `uncertain` with "may not have arrived" (`_fixed`); False when it is kept for the bot's pause,
+    with `unknown` on its row."""
+    settled = await _fixed(item, store.UNCERTAIN, texts.MAY_NOT_HAVE_ARRIVED, unknown=True)
+    if settled:
+        log_line(item.context, f"uncertain owner={item.owner} update_id={item.update_id}")
+    return settled
+
+
+def _event_id(answer: object) -> str | None:
+    found = answer.get("event_id") if isinstance(answer, Mapping) else None
+    try:
+        return str(uuid.UUID(found)) if isinstance(found, str) else None
+    except ValueError:
+        return None
+
+
+async def _start(item: _Item, bot: Bot) -> str:
+    """A `/start` (`telegram.linking.on_start`): `LINKED` when it linked an account, `WAIT` when its fixed text must
+    wait for the bot's pause, else `SETTLED`.
+
+    While the pause holds, nothing is compared (`WAIT`, nothing stored): the link's texts could not go. A bare `/start`
+    of a linked account (Telegram's client sends it when the chat with the bot is opened again) is no link attempt: it
+    is settled without an answer, counted neither as a wrong code of the open request nor `refused`. Any other `/start`
+    of a linked account that links nothing (a wrong code - still a miss of that sender -, a barred sender, no open
+    request) is settled without an answer and not counted `refused`; a stranger's is. A `/start` whose text Telegram
+    did not take for a pause set meanwhile is kept (`held`, `_fixed`; no other path keeps a `/start`) with the text it
+    is owed (`owed`: the notice of its link, or "link failed"), decided then: at the next pass it is not compared again
+    (its request is answered) but gets that text (`_owed`) - whatever the record says by then (a link that failed for an
+    account linked before, an account unlinked after its link, a new username of the bot under which the update reads
+    as no `/start` of this bot any more, `handle`)."""
+    context, owner, verdict = item.context, item.owner, item.verdict
+    if item.client.paused() > 0:
+        return WAIT
+    if item.owed is not None:
+        return await _owed(item, item.owed)
+    linked = bot.account(verdict.user_id) is not None
+    if linked and not linking.start_argument(verdict.text, bot.username):
+        await _settle(context, owner, item.update_id, store.ANSWERED)
+        return SETTLED
+    outcome = await linking.on_start(
+        context,
+        owner,
+        verdict.text,
+        verdict.user_id,
+        verdict.chat_id,
+        username=bot.username,
+        bot_id=bot.bot_id,
+        linked=linked,
+    )
+    if outcome == linking.LINKED:
+        return LINKED if await _linked(item) else WAIT
+    if outcome == linking.FAILED:  # the right code, but the record could not be written: the sender is told once
+        return await _owed(item, store.OWED_LINK_FAILED)
+    if linked:
+        await _settle(context, owner, item.update_id, store.ANSWERED)
+    else:
+        await _settle(context, owner, item.update_id, store.REFUSED, refused=1)
+    return SETTLED
+
+
+async def _owed(item: _Item, owed: str) -> str:
+    """Send the text a `/start` is owed (`_start`): the notice of its link (`store.OWED_NOTICE`, `_linked`), or the
+    "link failed" text (`store.OWED_LINK_FAILED`); `WAIT` when it is kept for the bot's pause again, with `owed` on its
+    row."""
+    if owed == store.OWED_NOTICE:
+        return SETTLED if await _linked(item) else WAIT
+    return SETTLED if await _answer(item, texts.LINK_FAILED, owed=store.OWED_LINK_FAILED) else WAIT
+
+
+async def _linked(item: _Item) -> bool:
+    """Settle the `/start` that linked its account `answered` and send the account's end-to-end notice once: it is
+    recorded only after Telegram took it (`store.noticed`). A notice Telegram did not take for a pause keeps the update
+    with the notice owed (`_keep`, False: `_owed` sends it at the next pass, also when the account was unlinked
+    meanwhile); one that failed otherwise (`DROPPED`) stays unrecorded and goes at the account's next link."""
+    context, owner, verdict = item.context, item.owner, item.verdict
+    await _mark(context, owner, item.update_id, store.ANSWERED)
+    async with session(context.pool) as conn:
+        sent = await store.notice_sent(conn, owner, verdict.user_id)
+    if sent:
+        return True
+    outcome = await send_fixed(context, owner, item.client, verdict.chat_id, texts.NOTICE)
+    if outcome == LATER:
+        return await _keep(item, owed=store.OWED_NOTICE)
+    if outcome == SENT:
+        async with session(context.pool) as conn:
+            await store.noticed(conn, owner, verdict.user_id)
+    return True
+
+
+async def _prompt(item: _Item) -> bool:
+    """Hand a prompt to the orchestrator's session, or answer or keep it by the session's state (module docstring)."""
+    deliverer = deliverer_for(item.context)
+    if deliverer is None:
+        return await _hold(item)
+    async with deliverer.env.transaction() as conn:
+        current = await records.get(conn, item.poll.session_id)
+        pairing = await orchestrator_store.get(conn, item.poll.session_id)
+    if current is None or current.state in ENDED:
+        return await _final(item, texts.NOT_RUNNING)
+    waiting = await _not_ready(item, deliverer, current, pairing)
+    if waiting is not None:
+        return waiting
+    row = await vm_running(deliverer.env, current)
+    change = GUEST if item.verdict.voice is None else VOICE_GUEST
+    if row is None or not await guest_features.current_guest(item.context.pool, current.vm_id, change):
+        return await _hold(item)
+    return await _hand_over(item, deliverer.env, row)
+
+
+async def _not_ready(
+    item: _Item, deliverer: Deliverer, current: records.LocalSession, pairing: orchestrator_store.Pairing | None
+) -> bool | None:
+    """The outcome for a session that cannot take the prompt now (paused, starting, not relaying), else None.
+
+    A paused session (`deliver.RESUMABLE`) is resumed as `prompts.deliver` resumes one (`_resume`); the update is kept
+    meanwhile."""
+    if current.state in RESUMABLE:
+        await _resume(item, deliverer)
+        return await _hold(item)
+    if current.state not in RUNNING or pairing is None:  # starting: its orchestrator's keys are not registered yet
+        return await _hold(item)
+    if pairing.state not in orchestrator_store.RELAYING:  # the orchestrator was revoked while the session goes on
+        return await _final(item, texts.NOT_RUNNING)
+    return None
+
+
+async def _resume(item: _Item, deliverer: Deliverer) -> None:
+    """Resume the paused session as `prompts.deliver` resumes one, with the reason `records.TELEGRAM_WAKE` (once its
+    agent is ready the journal makes it `idle`, as for a session woken for a terminal): not while its backoff runs
+    (`backing_off`), under the delivery's lock with the session read again there (a delivery or a wake may have resumed
+    it since: no second resume), only while it is still `deliver.RESUMABLE` and `pause.deferred` does not hold it (its
+    organization's credit is used up or a model pause holds it: it stays paused). A resume that answers `retry` backs
+    off (`Deliverer.backoff`); a later pass resumes it again once the backoff ran out. A `resuming` session is resumed
+    only while the resumer counts a failed attempt for it (`Resumer.attempts`: a `retry` after its `resuming`
+    transition, of whichever path, cleared by every resume that went through or failed); otherwise its agent is still
+    starting after a resume that went through. After a restart of the daemon that count is gone: such a session is no
+    longer resumed by the bridge, and the update gets the fixed "not delivered" text after `MAX_HOLDS` passes (a prompt
+    delivery of the hub still resumes it)."""
+    session_id = item.poll.session_id
+    if deliverer.backing_off(session_id):
+        return
+    async with deliverer.wanting(session_id):  # a text waits: the branch keeper gives way, as to a prompt delivery
+        async with deliverer.env.transaction() as conn:
+            latest = await records.get(conn, session_id)
+        if latest is None or latest.state not in RESUMABLE or pause.deferred(deliverer.env, latest):
+            return
+        if latest.state == "resuming" and not deliverer.resumer.attempts.get(session_id):
+            return
+        # `TELEGRAM_WAKE`: no prompt of the runner's queue follows this resume, so the journal makes the session `idle`
+        # once its resumed agent is ready and a later pass hands the text over (without it the session stayed
+        # `resuming` and every text ended "not delivered")
+        outcome = await deliverer.resumer.resume(latest, reason=records.TELEGRAM_WAKE)
+        if outcome == RETRY:
+            deliverer.backoff(session_id)
+    log_line(item.context, f"resume owner={item.owner} session_id={session_id} outcome={outcome}")
+
+
+async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> bool:
+    """Store `delivering`, then let the guest sign the text as a prompt of its own task (module docstring); a voice
+    message is downloaded first and handed over for its transcription - not before the `_VoiceWait.next_at` of a former
+    hand-over the guest still transcribes (kept without a download meanwhile), and only once this pass is counted in
+    the stored `attempts` (`_count_pass`)."""
+    voice = item.verdict.voice
+    audio = b""
+    waiting = _voice_waits(item.context).get(_voice_key(item))
+    if voice is not None:
+        item, fetched = await _voice_audio(item, voice, waiting)
+        if isinstance(fetched, bool):
+            return fetched
+        audio = fetched
+    # the event ID is stored with the first hand-over and reused by every later one (`handle`)
+    await _mark(item.context, item.owner, item.update_id, store.DELIVERING, item.prompt_id)
+    session_id = item.poll.session_id
+    try:
+        async with await env.client(row) as guest:
+            if voice is None:
+                answer = await guest.orchestrator_telegram(session_id, item.verdict.text, item.prompt_id)
+            else:
+                answer = await guest.orchestrator_telegram_voice(session_id, audio, item.prompt_id)
+    except GuestRefused as refused:
+        busy = refused.error == "state_conflict" and refused.cause in (VOICE_IN_PROGRESS, TRANSCRIBER_BUSY)
+        if voice is not None and busy:
+            return await _voice_busy(item, waiting, unknown=refused.cause == VOICE_IN_PROGRESS)
+        return await _refused(item, refused, waiting)
+    except (GuestError, RunnerError) as error:
+        log_line(item.context, f"deliver_unknown owner={item.owner} error={type(error).__name__}")
+        return await _hold_handed(item, unknown=True)
+    except Exception as exc:  # an outcome nobody can tell: handed over again with the same event ID
+        log_line(item.context, f"deliver_error owner={item.owner} error={type(exc).__name__}")
+        return await _hold_handed(item, unknown=True)
+    await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, _event_id(answer))
+    return True
+
+
+async def _voice_audio(item: _Item, voice: media.Voice, waiting: _VoiceWait | None) -> tuple[_Item, bytes | bool]:
+    """The item of this pass and the audio for a hand-over of a voice message (`_audio`), or the update's outcome: kept
+    without a download while its wait lasts (`_VoiceWait.next_at`: a hold after a hand-over, or after a download that
+    did not reach Telegram or ran out of time) and while the bot's pause after a `429` holds (the client would ask
+    Telegram for nothing: no download is tried and no pass counted); else the pass is counted before the download
+    (`_count_pass`, the item returned says so). A downloaded voice message is handed over anew, so its wait is dropped
+    here; `_voice_busy` puts it back, with its first budget, if that former hand-over still runs. (A wait that owes a
+    text never gets here: `_voice_prompt` sends that text first.)"""
+    if waiting is not None and item.context.host.clock() < waiting.next_at:
+        return item, await _keep(item, unknown=waiting.unknown)
+    if item.client.paused() > 0:
+        return item, await _keep(replace(item, counted=True))  # `counted`: this pass counts no attempt
+    item = await _count_pass(item)
+    fetched = await _audio(item, voice)
+    if not isinstance(fetched, bool):
+        _voice_waits(item.context).pop(_voice_key(item), None)
+    return item, fetched
+
+
+async def _audio(item: _Item, voice: media.Voice) -> bytes | bool:
+    """The audio of a voice message (`media.fetch`), or the outcome of the update when it cannot be had (module
+    docstring): nothing was handed over for this attempt, so a failure keeps the update without an unknown outcome -
+    one that did not reach Telegram or ran out of time (`unreachable`, which may have taken the download's whole
+    `DOWNLOAD_MAX_S`) not downloaded again before `VOICE_HOLD_S` (`_hold_voice`), still bounded by `MAX_HOLDS`, after
+    which a download that failed in the last pass (a server error, a `429`, `unreachable`) gets `texts.NOT_FETCHED`. A
+    failed download hands nothing over, so it keeps the count of `TRANSCRIBER_UNAVAILABLE` answers in a row the wait
+    carries (`_unavailable`) - `unreachable` as a server error or a `429`. A fixed text kept for the bot's pause is owed
+    (`_voice_text`): no new download for it."""
+    try:
+        return await media.fetch(item.client, voice)
+    except FileTooLarge:
+        return await _voice_text(item, texts.FILE_TOO_LARGE)
+    except FileUnavailable:  # Telegram names no file to download: asking again gives the same answer
+        log_line(item.context, f"voice_download_failed owner={item.owner} kind=file_unavailable")
+        return await _voice_text(item, texts.NOT_FETCHED)
+    except TelegramError as error:
+        if error.kind == "unauthorized":
+            raise Revoked from None
+        log_line(item.context, f"voice_download_failed owner={item.owner} kind={error.kind}")
+        if error.kind == "bad_request" or error.status == NOT_FOUND:
+            too_big = TOO_BIG in (error.description or "").lower()
+            return await _voice_text(item, texts.FILE_TOO_LARGE if too_big else texts.NOT_FETCHED)
+        former = _voice_waits(item.context).get(_voice_key(item))
+        failed = former.unavailable if former is not None else 0  # handed nothing over: the count in a row goes on
+        return await _hold_voice(item, spaced=error.kind == UNREACHABLE, final=texts.NOT_FETCHED, unavailable=failed)
+
+
+async def _voice_busy(item: _Item, former: _VoiceWait | None, *, unknown: bool) -> bool:
+    """The guest transcribes now: a former hand-over of this voice message (`VOICE_IN_PROGRESS`, `unknown`: it may still
+    send the prompt) or another voice message (`TRANSCRIBER_BUSY`: nothing was sent for this one). Kept without a text,
+    and neither downloaded nor handed over again before `VOICE_HOLD_S` passed (`_hand_over`, `voice_wait`). Its budget
+    is `VOICE_HOLD_MAX_S` from the first such refusal since its last hand-over with another outcome (`former` without
+    a budget, or none after a restart); `MAX_HOLDS` does not end it, but its passes count in the stored `attempts` (a
+    later hold of another kind ends sooner for them), and `MAX_VOICE_HOLDS` bounds them all (a restart forgets the
+    budget, not the passes). Once either ran out the update is settled with "may not have arrived", or with "not
+    delivered" when no hand-over of it had an unknown outcome (`_voice_text`: a text kept for the bot's pause is
+    owed)."""
+    now = item.context.host.clock()
+    until = now + VOICE_HOLD_MAX_S if former is None or not former.budget else former.until
+    unknown = unknown or item.unknown
+    if now >= until or item.attempts + 1 >= MAX_VOICE_HOLDS:
+        return await _voice_text(item, texts.NOT_DELIVERED, unknown=unknown)
+    _keep_wait(item, _VoiceWait(until=until, next_at=now + VOICE_HOLD_S, unknown=unknown))
+    return await _keep(item, unknown=unknown)
+
+
+async def _voice_text(item: _Item, text: str, *, unknown: bool = False) -> bool:
+    """Settle a voice message with a fixed text after its download or hand-over: "may not have arrived" once any
+    hand-over of it had an unknown outcome (`unknown` now, or on its row), else `text` (`_fixed`). A text kept for the
+    bot's pause is owed: a wait without a budget carries it (`_VoiceWait.owed`), so the next pass sends only that text
+    (`_act`) - no new download or hand-over, however long the pause lasts; so is one Telegram refused for the token
+    (`401`, `Revoked`: kept for the bot's next token). Settled, the update's wait is dropped."""
+    unknown = unknown or item.unknown
+    now = item.context.host.clock()
+    owed = _VoiceWait(until=now, next_at=now, unknown=unknown, budget=False, owed=text)
+    try:
+        settled = await (_uncertain(item) if unknown else _answer(item, text))
+    except Revoked:
+        _keep_wait(item, owed)
+        raise
+    if settled:
+        _voice_waits(item.context).pop(_voice_key(item), None)
+    else:
+        _keep_wait(item, owed)
+    return settled
+
+
+async def _hold_voice(
+    item: _Item, *, unknown: bool = False, spaced: bool = False, final: str = texts.NOT_DELIVERED, unavailable: int = 0
+) -> bool:
+    """`_hold` for a voice message after its download or hand-over: after `MAX_HOLDS` passes its fixed text `final` -
+    "not delivered", or `texts.NOT_FETCHED` when the download failed in the last pass (`_audio`) - goes as `_voice_text`
+    ("may not have arrived" after an unknown outcome; owed when kept for the bot's pause); before that it is kept, and
+    with `spaced` neither downloaded nor handed over again before `VOICE_HOLD_S` (a wait without a budget,
+    `voice_wait`). A wait with a budget that is there already (`_voice_busy`: a download that failed while a former
+    hand-over may still run) keeps its budget and its unknown outcome; only its next pass moves, so a failed download
+    never starts the budget anew. `unavailable` is the count of `TRANSCRIBER_UNAVAILABLE` answers in a row the wait
+    carries (`_refused`; `_audio` passes it on for a failed download, which hands nothing over); any other hold starts
+    it anew."""
+    unknown = unknown or item.unknown
+    if item.attempts + 1 >= MAX_HOLDS:
+        return await _voice_text(item, final, unknown=unknown)
+    if spaced:
+        now = item.context.host.clock()
+        existing = _voice_waits(item.context).get(_voice_key(item))
+        if existing is not None and existing.budget:
+            _keep_wait(item, replace(existing, next_at=now + VOICE_HOLD_S, unavailable=unavailable))
+        else:
+            spaced_wait = _VoiceWait(
+                until=now + VOICE_HOLD_S,
+                next_at=now + VOICE_HOLD_S,
+                unknown=unknown,
+                budget=False,
+                unavailable=unavailable,
+            )
+            _keep_wait(item, spaced_wait)
+    return await _keep(item, unknown=unknown)
+
+
+async def _hold_handed(item: _Item, *, unknown: bool = False) -> bool:
+    """Keep an update after its hand-over (`_hold`): a voice message - downloaded for that hand-over - is held as any
+    other update, by `MAX_HOLDS`, but neither downloaded nor handed over again before `VOICE_HOLD_S` (`_hold_voice`),
+    so up to 20 MiB are not downloaded every `bridge.HOLD_S`: after a refusal of `KEEP` and an outcome nobody can tell
+    (`unknown`). (The guest's `TRANSCRIBER_UNAVAILABLE` is held by `_hold_voice` directly, with its count in a row,
+    `_refused`.)"""
+    if item.verdict.voice is not None:
+        return await _hold_voice(item, unknown=unknown, spaced=True)
+    return await _hold(item, unknown=unknown)
+
+
+async def _final_handed(item: _Item, text: str) -> bool:
+    """`_final` after a hand-over; a voice message's text kept for the bot's pause is owed (`_voice_text`)."""
+    if item.verdict.voice is not None:
+        return await _voice_text(item, text)
+    return await _final(item, text)
+
+
+async def _refused(item: _Item, refused: GuestRefused, former: _VoiceWait | None = None) -> bool:
+    """The outcome of a refusal of the guest (module docstring); `former` is the voice message's wait before this
+    hand-over (`_unavailable`)."""
+    if refused.error == "state_conflict" and refused.cause == NOT_ORCHESTRATOR:  # the hub names no running orchestrator
+        return await _final_handed(item, texts.NOT_RUNNING)
+    # handed over before: by this device after a lost answer, or by another device that served the bot
+    if refused.error == "id_conflict" and refused.cause == PROMPT_TAKEN:
+        await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, item.prompt_id)
+        return True
+    if refused.error in KEEP:
+        return await _hold_handed(item)
+    voice = item.verdict.voice is not None
+    if voice and refused.error == "unavailable" and refused.cause == TRANSCRIBER_UNAVAILABLE:  # nothing was sent
+        return await _unavailable(item, former)
+    if refused.error == "request_invalid":  # nothing was sent now, and this text never will be
+        return await _final_handed(item, REFUSED_VOICE.get(refused.cause or "", texts.NOT_DELIVERED))
+    return await _hold_handed(item, unknown=True)
+
+
+async def _unavailable(item: _Item, former: _VoiceWait | None) -> bool:
+    """The guest's `TRANSCRIBER_UNAVAILABLE` for a voice message: held and handed over again after `VOICE_HOLD_S`
+    (`_hold_voice`), its count in a row continued from `former` (the wait before this hand-over); the
+    `MAX_UNAVAILABLE_HOLDS`-th in a row settles it with "not delivered" ("may not have arrived" after an unknown
+    outcome), as the owner's later texts wait behind it."""
+    failed = 1 + (former.unavailable if former is not None else 0)
+    if failed >= MAX_UNAVAILABLE_HOLDS:
+        return await _voice_text(item, texts.NOT_DELIVERED)
+    return await _hold_voice(item, spaced=True, unavailable=failed)
+
+
+async def _hold(item: _Item, *, unknown: bool = False) -> bool:
+    """Keep the update for a later pass; after `MAX_HOLDS` passes a fixed text settles it: "not delivered", or, once
+    any hand-over of the update had an unknown outcome (`unknown` now, or `item.unknown` kept on its row, also for an
+    update found `delivering`), "may not have arrived" (`uncertain`) - never "not delivered" for a text that may have
+    arrived. A kept update is handed over again with the same event ID: the hub refuses a repeat (`prompt_taken`), so
+    nothing arrives twice. Every hold of a prompt ends here (the orchestrator starting, `orchestrator_starting`, a
+    resume, an older guest, `state_conflict`, `not_found`, an unknown outcome), so each ends by this rule - but for a
+    voice message the guest still transcribes (`voice_in_progress`) or held while it transcribes another
+    (`transcriber_busy`), which has its own budget in time and in passes (`_voice_busy`)."""
+    unknown = unknown or item.unknown
+    if item.attempts + 1 >= MAX_HOLDS:
+        return await (_uncertain(item) if unknown else _answer(item, texts.NOT_DELIVERED))
+    return await _keep(item, unknown=unknown)
+
+
+async def _keep(item: _Item, *, unknown: bool = False, owed: str | None = None) -> bool:
+    """Keep the update `held` for a later pass: one more attempt (none when the pass was counted before its work,
+    `_Item.counted`), and `unknown` and `owed` once set stay set (`store.mark`); False (the poller offers it again)."""
+    async with session(item.context.pool) as conn:
+        await store.mark(
+            conn, item.owner, item.update_id, store.HELD, unknown=unknown, owed=owed, count=not item.counted
+        )
+    return False
+
+
+async def _count_pass(item: _Item) -> _Item:
+    """Count this pass in the update's stored `attempts` before a voice message's download and hand-over start
+    (`store.count_pass`): a daemon that stops or crashes during them - a crash loop - still counts each pass. Such a
+    loop never reaches a hold, so `MAX_HOLDS` never ends it; it is bounded only by `MAX_VOICE_HOLDS`, which
+    `_voice_prompt` checks before the download (81 passes, 80 hand-overs). The hold after a pass that ends counts
+    nothing more."""
+    async with session(item.context.pool) as conn:
+        await store.count_pass(conn, item.owner, item.update_id)
+    return replace(item, counted=True)
+
+
+async def _once_per_album(item: _Item, text: str) -> bool:
+    """A fixed text that goes once per album (`media_group_id`: Telegram sends each picture or video of an album as an
+    update of its own): `FILES_NOT_YET` for a file, `TEXT_ONLY` for a video. The other messages of an album answered
+    with that text already are settled without one (an album of photos and videos gets each text once). The albums
+    answered are kept in this daemon's memory (`ALBUMS`, at most `ALBUMS_MAX`, the oldest dropped first); a text kept
+    for the bot's pause does not count its album as answered."""
+    album = item.verdict.album
+    if album is None:
+        return await _answer(item, text)
+    albums = _albums(item.context)
+    key = (item.owner, item.verdict.chat_id, album, text)
+    if key in albums:
+        return await _settle(item.context, item.owner, item.update_id, store.ANSWERED)
+    settled = await _answer(item, text)
+    if settled and _current(item):  # an owner forgotten meanwhile (`forget`) keeps no album
+        albums[key] = None
+        while len(albums) > ALBUMS_MAX:
+            del albums[next(iter(albums))]
+    return settled
+
+
+def forget(context: Any, owner: str) -> None:
+    """Drop what this daemon keeps in memory for the owner: the voice waits (also an owed text) and the albums answered
+    - when the owner's bridge stops (`bridge.Bridge.stop`) or the owner retires here (the hub names another session,
+    `bridge._retire`): the owner's updates are not polled any more. The owner's epoch moves on (`_epochs`), so a
+    hand-over that still runs keeps nothing afterwards (`_current`) and cannot undo this."""
+    epochs = _epochs(context)
+    epochs[owner] = epochs.get(owner, 0) + 1
+    waits, albums = _voice_waits(context), _albums(context)
+    for key in [key for key in waits if key[0] == owner]:
+        del waits[key]
+    for album in [album for album in albums if album[0] == owner]:
+        del albums[album]
+
+
+def _albums(context: Any) -> dict[tuple[str, int, str, str], None]:
+    """The albums answered already with each text, oldest first (`_once_per_album`, `ALBUMS`)."""
+    found = getattr(context, ALBUMS, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, ALBUMS, found)
+    return cast(dict[tuple[str, int, str, str], None], found)
+
+
+async def _act(item: _Item, bot: Bot) -> bool:
+    """Act on the verdict of an update that was not handed over before."""
+    action = item.verdict.action
+    if action == REFUSE:
+        return await _settle(item.context, item.owner, item.update_id, store.REFUSED, refused=1)
+    if action == TEXT_ONLY:
+        return await _once_per_album(item, texts.TEXT_ONLY)
+    if action == IGNORE:  # a service message: nobody wrote it, so no answer and not counted `refused`
+        return await _settle(item.context, item.owner, item.update_id, store.ANSWERED)
+    if action == FILES:  # the sealed upload waits for the owner's decision D-835-2 (ADR-835)
+        return await _once_per_album(item, texts.FILES_NOT_YET)
+    voice = item.verdict.voice
+    if voice is None:
+        return await _prompt(item)
+    return await _voice_prompt(item, voice)
+
+
+async def _voice_prompt(item: _Item, voice: media.Voice) -> bool:
+    """Hand a voice message over (`_prompt`): one too long or too large gets its fixed text at once, and one whose
+    fixed text was kept for the bot's pause only that text (`_VoiceWait.owed`), without a new download or hand-over.
+    Without a wait in memory - after a restart, which forgets the waits and an owed text - an update whose stored
+    passes reached `MAX_VOICE_HOLDS` is settled with "not delivered" ("may not have arrived" after an unknown outcome)
+    without a download: the stored passes bound the repeats across restarts, also of a daemon that crashes in each
+    pass during the download or the hand-over (`_count_pass` counts the pass before them)."""
+    early = media.too_long_or_large(voice)
+    if early is not None:
+        return await _final(item, early)
+    waiting = _voice_waits(item.context).get(_voice_key(item))
+    if waiting is not None and waiting.owed is not None:
+        return await _voice_text(item, waiting.owed, unknown=waiting.unknown)
+    if waiting is None and item.attempts + 1 >= MAX_VOICE_HOLDS:
+        return await _voice_text(item, texts.NOT_DELIVERED)
+    return await _prompt(item)
+
+
+async def handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, update: Mapping[str, Any]) -> str:
+    """Handle one update (module docstring): `SETTLED`, `LINKED` or `WAIT`. The voice waits of the owner's former bots
+    are dropped first (their updates are not polled any more), and once the update settled - whatever its verdict now,
+    also an account unlinked during the bot's pause - its own wait, owed text or not, has no use any more."""
+    owner, update_id = poll.owner_id, int(update["update_id"])
+    waits = _voice_waits(context)
+    for key in [key for key in waits if key[0] == owner and key[1] != poll.bot_id]:
+        del waits[key]
+    outcome = await _handle(context, poll, bot, client, update)
+    if outcome != WAIT:
+        waits.pop((owner, poll.bot_id, update_id), None)
+    return outcome
+
+
+async def _handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, update: Mapping[str, Any]) -> str:
+    """`handle` without the voice waits."""
+    owner, update_id = poll.owner_id, int(update["update_id"])
+    epoch = _epochs(context).get(owner, 0)  # before any wait: a `forget` during the handling moves it on
+    async with session(context.pool) as conn:
+        found = await store.update(conn, owner, update_id)
+    if found is not None and found.state in store.SETTLED:
+        return SETTLED  # a duplicate delivery of an update handled before
+    attempts = 0 if found is None else found.attempts
+    # an update found `delivering` was handed over when the daemon stopped: its outcome is unknown
+    unknown = found is not None and (found.unknown or found.state == store.DELIVERING)
+    owed = found.owed if found is not None else None
+    verdict = classify(update, bot)
+    if owed is not None and verdict.action != START:
+        # a `/start` kept with the text it is owed takes that path whatever it reads as now (a new username of the bot
+        # makes it no `/start` of this bot any more, `linking.start_argument`): the owed text goes to its sender
+        verdict = _as_start(update)
+    # the event ID of an update handed over before is the stored one, also after a new token of the same bot; it is
+    # derived only for a prompt (no other update is handed over, and its HMAC is no work for a stranger's update)
+    event_id = found.event_id if found is not None and found.event_id is not None else None
+    if event_id is None:
+        event_id = prompt_id(bot, update) if verdict.action in HANDED else ""  # a text or a voice message
+    item = _Item(context, poll, client, update_id, attempts, verdict, event_id, unknown, owed, epoch)
+    if item.unknown and item.verdict.action not in HANDED:
+        # it may have arrived (handed over before the daemon stopped, or a hand-over with an unknown outcome while it
+        # was kept), and its account is no longer linked: `uncertain`, not counted `refused`, and no text to a chat
+        # that is no longer linked
+        await _settle(context, owner, update_id, store.UNCERTAIN)
+        return SETTLED
+    if item.verdict.action == START:
+        return await _start(item, bot)
+    # also an update found `delivering` (the daemon stopped after the hand-over): handed over again with the same
+    # event ID (module docstring)
+    return SETTLED if await _act(item, bot) else WAIT

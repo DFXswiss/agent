@@ -236,6 +236,20 @@ describe('mac.restore (ADR-325)', () => {
   });
 });
 
+describe('telegram.link without its checks (ADR-706)', () => {
+  // the checks of the request and of `done` load with `core/credentials/telegram.ts` (tests/core/credentials/
+  // telegram.test.ts); a failure is checked here, as for every kind
+  it('refuses every body until core/credentials/telegram.ts registered the kind, except a failure', () => {
+    expect(isRequestKind('telegram.link')).toBe(true);
+    expect(validRequestBody('telegram.link', { code_hash: 'q'.repeat(42) + 'A' }, false)).toBe(false);
+    expect(checkResponseBody('telegram.link', { step: 'done' })).toBeNull();
+    for (const code of ['upstream_error', 'timeout', 'busy', 'credential_missing'])
+      expect(checkResponseBody('telegram.link', { step: 'failed', code }), code).toEqual({ step: 'failed', code });
+    expect(checkResponseBody('telegram.link', { step: 'failed', code: 'bot_in_use' })).toBeNull();
+    expect(checkResponseBody('telegram.link', { step: 'failed', code: 'busy', user_id: 1 })).toBeNull();
+  });
+});
+
 describe('process.profile and terminal.attach (ADR-544)', () => {
   it('are never sent by the browser, which reads only their failure', () => {
     for (const kind of ['process.profile', 'terminal.attach'] as const) {

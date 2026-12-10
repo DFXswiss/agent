@@ -1,14 +1,16 @@
 // U-WEB-ui-workgroups and U-WEB-ui-orgs (screens): the workgroup screen (create with members and devices, rename,
 // archive, rights), the org switcher (names, switching, "Create organization" with its refusal), in jsdom against the org world of tests/core/org/world.ts.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { lazy, type ComponentType } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ChunkUnavailable } from '../../src/core/assets/integrity';
 import { withEntry } from '../../src/core/log/state';
 import { VerifiedLog } from '../../src/core/log/verify';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { setProfile } from '../../src/core/store/slices/me';
 import { setActiveOrg } from '../../src/core/store/slices/session';
-import { OrgSwitcher } from '../../src/ui/shell/header/org-switcher';
+import { type CreateOrgDialogProps, OrgSwitcher } from '../../src/ui/shell/header/org-switcher';
 import { PICKER_LIMIT } from '../../src/ui/lists/Picker';
 import { WorkgroupsScreen } from '../../src/ui/screens/workgroups/WorkgroupsScreen';
 import { idOf } from '../core/log/world';
@@ -17,6 +19,14 @@ import { mount, names } from './org-world';
 import derived from '../../../contracts/fixtures/api/workgroup-get.response/valid/derived.json';
 
 afterEach(() => vi.useRealTimers());
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
 
 async function wgWorld(options: { as?: 'ada' | 'bob'; private?: boolean } = {}) {
   const one = await idOf('wg one');
@@ -455,9 +465,11 @@ describe('org switcher', () => {
   it('lists the orgs with their names and switches', async () => {
     const w = await switcherWorld();
     const { router } = mount(w, [{ path: '*', element: <OrgSwitcher /> }], '/');
-    expect(screen.getByTestId('org-switcher.current')).toHaveTextContent('Organizations');
+    expect(screen.getByTestId('org-switcher.current')).toHaveTextContent(/^Organizations$/);
+    expect(screen.getByTestId('org-switcher.current')).toHaveAccessibleName('Organizations');
     act(() => setActiveOrg(w.store, w.org));
-    expect(screen.getByTestId('org-switcher.current')).toHaveTextContent('Organization');
+    expect(screen.getByTestId('org-switcher.current')).toHaveTextContent(/^Organization$/);
+    expect(screen.getByTestId('org-switcher.current')).toHaveAccessibleName('Organizations: Organization');
     act(() => names(w, {}, {}));
     const items = screen.getAllByTestId('org-switcher.item');
     expect(items).toHaveLength(2);
@@ -478,7 +490,7 @@ describe('org switcher', () => {
       }),
     });
     fireEvent.click(screen.getByTestId('org-switcher.create.open'));
-    expect(screen.getByTestId('org-switcher.create.display-name')).toHaveValue('Ada');
+    expect(await screen.findByTestId('org-switcher.create.display-name')).toHaveValue('Ada');
     fireEvent.change(screen.getByTestId('org-switcher.create.display-name'), { target: { value: 'Ada L.' } });
     expect(screen.getByTestId('org-switcher.create.platform-note')).toBeInTheDocument();
     expect(screen.getByTestId('org-switcher.create.confirm')).toBeDisabled();
@@ -503,8 +515,59 @@ describe('org switcher', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${installed[0]}`));
     expect(screen.queryByTestId('org-switcher.create')).toBeNull();
     fireEvent.click(screen.getByTestId('org-switcher.create.open'));
-    fireEvent.click(screen.getByTestId('org-switcher.create.cancel'));
+    fireEvent.click(await screen.findByTestId('org-switcher.create.cancel'));
     expect(screen.queryByTestId('org-switcher.create')).toBeNull();
+  });
+
+  it('announces the organization dialog chunk while it loads and then shows it', async () => {
+    const w = await switcherWorld();
+    const chunk = deferred<{ default: ComponentType<CreateOrgDialogProps> }>();
+    const LazyDialog = lazy(() => chunk.promise);
+    const Dialog = (props: CreateOrgDialogProps) => <LazyDialog {...props} />;
+    mount(w, [{ path: '*', element: <OrgSwitcher createDialog={Dialog} /> }], '/');
+    fireEvent.click(screen.getByTestId('org-switcher.create.open'));
+    expect(screen.getByTestId('org-switcher.create.loading')).toHaveTextContent('Loading…');
+    expect(screen.getByTestId('org-switcher.create.loading')).toHaveAttribute('aria-busy', 'true');
+    await act(async () =>
+      chunk.resolve({
+        default: ({ onClose }) => (
+          <button type="button" onClick={onClose} data-testid="org-switcher.create.loaded">
+            Dialog loaded
+          </button>
+        ),
+      }),
+    );
+    fireEvent.click(await screen.findByTestId('org-switcher.create.loaded'));
+    expect(screen.queryByTestId('org-switcher.create.loaded')).toBeNull();
+  });
+
+  it('closes the organization dialog while its chunk still loads', async () => {
+    const w = await switcherWorld();
+    const chunk = deferred<{ default: ComponentType<CreateOrgDialogProps> }>();
+    const LazyDialog = lazy(() => chunk.promise);
+    const Dialog = (props: CreateOrgDialogProps) => <LazyDialog {...props} />;
+    mount(w, [{ path: '*', element: <OrgSwitcher createDialog={Dialog} /> }], '/');
+    fireEvent.click(screen.getByTestId('org-switcher.create.open'));
+    expect(screen.getByTestId('org-switcher.create.loading')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('org-switcher.create.chunk.cancel'));
+    expect(screen.queryByTestId('org-switcher.create.chunk')).toBeNull();
+  });
+
+  it('keeps the shell usable and explains when the organization dialog chunk is unavailable', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined); // React reports the caught chunk error
+    const LazyDialog = lazy(() =>
+      Promise.reject(new ChunkUnavailable('integrity check failed for /assets/CreateOrgDialog.js')),
+    );
+    const Dialog = (props: CreateOrgDialogProps) => <LazyDialog {...props} />;
+    const w = await switcherWorld();
+    mount(w, [{ path: '*', element: <OrgSwitcher createDialog={Dialog} /> }], '/');
+    fireEvent.click(screen.getByTestId('org-switcher.create.open'));
+    expect(await screen.findByTestId('org-switcher.create.unavailable')).toHaveTextContent(
+      'Create organization: This page could not be loaded',
+    );
+    expect(screen.getByTestId('org-switcher.create.unavailable')).toHaveAttribute('role', 'alert');
+    fireEvent.click(screen.getByTestId('org-switcher.create.chunk.cancel'));
+    expect(screen.queryByTestId('org-switcher.create.chunk')).toBeNull();
   });
 
   it('takes the own name as display name once it is known, unless the user typed one', async () => {
@@ -514,7 +577,7 @@ describe('org switcher', () => {
     act(() => setActiveOrg(w.store, w.org));
     mount(w, [{ path: '*', element: <OrgSwitcher /> }], '/');
     fireEvent.click(screen.getByTestId('org-switcher.create.open'));
-    fireEvent.change(screen.getByTestId('org-switcher.create.name'), { target: { value: 'Acme' } });
+    fireEvent.change(await screen.findByTestId('org-switcher.create.name'), { target: { value: 'Acme' } });
     expect(screen.getByTestId('org-switcher.create.display-name')).toHaveValue('');
     expect(screen.getByTestId('org-switcher.create.confirm')).toBeDisabled();
     act(() => names(w, { [w.me.id]: 'Ada' }));
@@ -534,7 +597,7 @@ describe('org switcher', () => {
     names(w, { [w.me.id]: 'Ada' });
     mount(w, [{ path: '*', element: <OrgSwitcher /> }], '/');
     fireEvent.click(screen.getByTestId('org-switcher.create.open'));
-    fireEvent.change(screen.getByTestId('org-switcher.create.name'), { target: { value: 'Acme' } });
+    fireEvent.change(await screen.findByTestId('org-switcher.create.name'), { target: { value: 'Acme' } });
     const posted: string[] = [];
     w.client.on('POST /v1/orgs', (body) => {
       posted.push((body as { genesis: { body: { org: string } } }).genesis.body.org);

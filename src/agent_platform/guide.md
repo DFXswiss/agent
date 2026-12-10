@@ -59,8 +59,10 @@ user and marked "by agent" in the audit log.
 
 No command prints a token or key. A few print a secret code or link, name it in `secret_fields` and mean it for one
 person only: `org invite` and `platform invite` (`invite_link`, for the person invited), `register --remote`
-(`invite_link`, for your user), `device invite` (`code` and `enroll_command`, for the owner of the device) and
-`recovery new`, `register --own-account` and `recover` (`recovery_code`, for your user or, alone, for you to keep). The remote pairing is the one exception where your user
+(`invite_link`, for your user), `device invite` (`code` and `enroll_command`, for the owner of the device), `telegram
+link` (`code`, `send` and `link`, for your user, who sends it to the bot from the Telegram account to link; never on
+stderr) and `recovery new`, `register --own-account` and `recover` (`recovery_code`, for your user or, alone, for you
+to keep). The remote pairing is the one exception where your user
 handles codes: `pair --remote` prints the agent code (`code`) that you send your user with `connect_link`, and the
 page then shows your user a return code that they send back to you. Neither is in `secret_fields`: the agent code
 only works on the page of this one pairing and the return code only for this agent, within minutes.
@@ -94,6 +96,16 @@ item); a cut list is named with its full length under `limited`, and `task follo
 the last event it returned (a cut page of `audit`, `notifications list` or `task operations` has no `next_before`:
 page on without `--limit`). A mistyped command answers with its `usage` and `did_you_mean`; `search` with an error
 code (`search no_device`) also gives that error's next step.
+
+The hub allows an agent 600 requests a minute, all commands of this computer together (a `task wait` alone reads
+about 60 a minute). The tool waits out a refusal for the rate (`429 rate_limited`, up to 30 s per request) and sends
+the request again; only after that does a command fail with `hub_error` `rate_limited`. `task create`, `task capture`,
+`subscriptions add` and `subscriptions login` say so when they fail after they already did something, or may have (a
+write whose answer was lost): `task_id` (repeat with `--id <task_id>`), `topic_id` (the topic of `--new-topic`:
+first `topic create --org <org_id> --name <name> --topic <topic_id>`, then repeat with `--topic <topic_id>` instead),
+`subscription_id`, `request_id`, and `resume`, the command that goes on. Go on with that, do not run the command again
+as it was, or you create a second task, topic or subscription. After a failed `task prompt` read `task show` first: a
+repetition may post the prompt twice.
 
 The tool has a virtual environment of its own and only `agent-platform` is linked: the package also contains other
 programs (for example `agent`), and `uv tool install` or `pipx install` of it would replace an `agent` tool that is
@@ -286,7 +298,7 @@ agent-platform org create --name "Acme"                 # only when your user wa
 agent-platform org rename --org <org_id> --name "Acme Labs"   # admins; the default workgroup follows unless it was named otherwise
 agent-platform org invite --org <org_id> --name "Dora Example"   # invite_link: give it only to that person
 agent-platform org admit --org <org_id> --user <user_id|account code> --name "Bob Example"   # an existing account
-agent-platform org member-name --org <org_id> --user <user_id|account code|invite_id> --name "Bob Example"
+agent-platform org member-name --org <org_id> --user=<user_id|account code|invite_id> --name "Bob Example"   # "=": an ID may start with "-"
 agent-platform org show --org <org_id>                  # members with name and name_source; writes your own name; as admin names a "Default" workgroup like the org; as founder names a "Private" org "Privat <your name>"
 agent-platform wg create --org <org_id> --name "Research"
 agent-platform device assign --wg <wg_id>               # a DFX execution device for the workgroup
@@ -321,6 +333,8 @@ alone; `default_stale: true` then). `wg vm-switch --preview` prints the hub's `s
 agent-platform task create --wg <wg_id> --text -  < prompt.txt   # or --text "…"; returns task_id and title
 # an admin's task in a workgroup without a computer assigns one first (assigned_device); a task that failed for want
 # of model access goes on by itself once `claude connect` stored the subscription
+# a failed create names its task_id: repeat the same command with `--id <task_id>`, never without it - the task may
+# exist already (its answer was lost), and the repetition then answers it (`existing: true`) instead of a second one
 agent-platform task show --task <task_id>                        # the task and its chat, decrypted here
 agent-platform task prompt --task <task_id> --text "…"           # a further prompt to its session
 agent-platform task prompt --task <task_id> --text "…" --file report.pdf   # with files or images (at most 10)
@@ -348,11 +362,12 @@ agent-platform task create --wg <wg_id> --text - --model <model_id>  < prompt.tx
 agent-platform task model --task <task_id> --model <model_id>   # change it (the task's owner only); default clears it
 ```
 
-The main session and every subagent that names no model of its own run on the task's model; a change applies from
-the main session's next turn (a working turn finishes on its model; an orchestrator's session, or one a terminal
-window is attached to, gets it at its next start or resume). The task is never run on another model: when no
+The main session and every subagent that names no model of its own run on the task's model. Every session is bound to
+its model and provider family for its whole lifetime (ADR-791): a change applies to the task's next session, never to
+a running one (`session show` names the binding). The task is never run on another model: when no
 access of your user offers it, the start fails `model_access_unavailable`. `task show` names the task's `model_id`
-(null: the default) and the model its main session runs on (`main_session.model_id`); `task list` the task's.
+(null: the default), the model its main session runs on (`main_session.model_id`) and that session's binding
+(`main_session.binding`); `task list` the task's.
 A model the platform does not offer is refused with `model_unknown`. Only the task's owner changes its model (the
 task runs on the owner's model access): anyone else, also another writer of the workgroup, gets `hub_error: forbidden`
 with `task_owner_only`. While an execution device of the organization runs a runner too old for chosen models,
@@ -457,7 +472,7 @@ Saved views keep the dashboard's filters, columns and sort on the hub (private, 
 ```sh
 agent-platform task view save --org <org_id> --name "Security" --shared --topic <topic_id> --sort number:asc
 # --columns number,title,status,urgency,assignee,topic,github_org,github_repo,labels,workgroup,created,activity
-# or field:<field_id>; --mode list|table, --width <column>=<pixels>, the filters of task overview (--wg and --label
+# or field:<field_id>; --mode list|table|board, --width <column>=<pixels>, the filters of task overview (--wg and --label
 # repeatable, --filter-org), --field-filter "Severity=3..7" (also from..to, option;option, yes|no|empty, a text),
 # --search <text> (stored as filters.search: the view's one title filter, the web's search field and title column
 # alike; an older view's title filter is read as the search when it has none), --not-unique, --number-range 10:250, --created 2026-01-01: and --activity :2026-11-30 (either
@@ -543,7 +558,8 @@ agent-platform window open <task_id> --session <session_id>   # one session of t
 agent-platform window url 'dfx-agent://open?task=<task_id>&session=<session_id>'   # what the web's button opens
 agent-platform window log <task_id>              # the text log of a task, live and from its beginning
 agent-platform test list --session <session_id>               # its test runs (or --task <task_id>), newest first
-agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log
+agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log, memory
+agent-platform test show <job_id> --task <task_id>            # a work VM command or CI check job (j-…) and its memory
 agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65536]   # the full output, decrypted
 agent-platform test log <run_id> --session <session_id> --output run.log                  # the whole log into a file
 agent-platform browser list --session <session_id>            # its browser sessions (or --task <task_id>), newest first
@@ -622,7 +638,12 @@ session runs only targeted tests of the changed files (ADR-655). The one excepti
 pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own
 branch, spec 16 section 18.2): they run under the repository's fixed task without that hold. `test list` gives the
 runs (`run_id` `tr-…`, `state` `running|passed|failed|error|timed_out|cancelled`, `summary` counts, `duration_ms`,
-`log` with its size); `test show` adds the last 8 KiB of the output (`tail`). `test log` decrypts the complete output:
+`log` with its size); `test show` adds the last 8 KiB of the output (`tail`) and, once the run ended, its memory
+timeline (`memory`: every 5 s the job's bytes and CPU time, the VM's available bytes and memory pressure, with a
+`summary` of points, missed points, the largest job bytes, the smallest available bytes, the largest pressure, the most
+cores, the peak and whether the OOM killer ended it; null while the hub has none). `test show j-…` shows a work VM
+command (`job`, from `session workvm`) or the job of a CI check (named by its audit row `ci.job`) with its timeline the
+same way. `test log` decrypts the complete output:
 a window of `--limit` bytes from `--offset` (`next_offset` goes on; `truncated` means only the last `stored_bytes` of
 `bytes` were kept), or with `--output FILE` the whole kept log. It also reads the full output of a long work VM command
 (its `j-…` job id from `session workvm`). A log that does not match its run is refused (`hub_refused`).
@@ -798,11 +819,14 @@ agent-platform device unassign --wg <wg_id> --device <device_id> # changes the k
 ```
 
 Each device's `hub` part carries the hub's figures of its capacity, the same the web shows: `capacity_low` with
-`capacity_reasons` (`cpu`, `memory`, `promised`, `queued`, or `slots` for an older runner judged by its VM slots),
-`memory_use` (used of the RAM above the reserve, its share, `short` - the really free memory or the slots short -, and `low_below_mib`, the free RAM under which it is short), `cpu_use`
-(load and bound per core in percent and, with the cores, in cores; null while the runner does not report them) and
+`capacity_reasons` (`memory`, `promised`, `queued`, or `slots` for an older runner judged by its VM slots),
+`memory_use` (used of the RAM above the reserve, its share, `short` - the really free memory or the slots short -, and `low_below_mib`, the free RAM under which it is short), `load`
+(the device's load score: `score_pct`, the larger of `cpu_pct` and `memory_pct` - the CPU use and the RAM use of the
+whole device in percent -, `measured_at` and `fresh`; null for a device that never reported a measurement; a score
+that is not `fresh` is older than 30 seconds, and the hub places no new session on such a device) and
 `session_limit` (sessions per VM of an older runner, null without a limit). Read them; do not work them out from
-`capacity`.
+`capacity`. A new session goes to the eligible device with the lowest `score_pct`, the smallest device ID among equal
+scores.
 
 **Credentials and connections**
 
@@ -834,6 +858,9 @@ agent-platform github default set --org <org_id> --identity <identity_id>   # or
 agent-platform github enable --identity <identity_id> --wg <wg_id>      # the workgroups of a company account (admins); --none: none
 agent-platform task create --wg <wg_id> --text "…" --github-identity <identity_id>   # the task acts as that account
 agent-platform task github-identity --task <task_id> --identity <identity_id>        # or --none: automatic
+agent-platform github webhook create --owner example-org   # a webhook of a GitHub owner: URL, secret (shown once), events (operators)
+agent-platform github webhook list                        # every GitHub webhook with its deliveries, never a secret (admins)
+agent-platform github webhook retire --id <hook_id>       # end a GitHub webhook at once (operators)
 ```
 
 **GitHub with an existing token.** Instead of the device page, `github connect --from-gh` stores the GitHub CLI login
@@ -893,6 +920,24 @@ them in its context: on DFX devices and own devices the runner puts them into th
 them to `~/.claude/rules/agent-dfx-swiss.md` (or `$CLAUDE_CONFIG_DIR/rules/`), which Claude Code reads at the start of
 every session on this computer. `rules set` and `rules clear` update that file at once, `claude watch` every round.
 A running session keeps the rules it started with.
+
+**Organization skills**
+
+```sh
+agent-platform org skills show --org <org_id> [--wg <wg_id>]     # the source a session uses and the newest starts
+agent-platform org skills set --org <org_id> [--wg <wg_id>] --repo example-org/team-skills --ref main --manifest skills.json
+agent-platform org skills clear --org <org_id> [--wg <wg_id>]    # admins; --wg removes only that workgroup's override
+```
+
+Organization skills (ADR-433, rule E-68): an admin names a GitHub repository of the team's Claude Code skills, a branch
+or a full commit SHA and the path of its manifest `{"version": 1, "skills": ["<dir>", ...]}`; `--wg` sets an override
+for one workgroup. There is no default: without a setting no session gets skills. Every session of the organization -
+main session, subagent, a session started again - pins the source to a commit at its start, with the task owner's own
+GitHub connection, and gets the listed skills read-only in its skills directory; only the listed directories are read,
+each with a `SKILL.md` whose frontmatter has exactly `name` and `description` and whose text copies no line only the
+platform writes (the sender line, a session or ping notice). The session's chat and the org audit
+(`session.skills`) name the commit; a source that cannot be read fails the session `skills_unavailable` and notifies
+the admins - a session never starts without the skills. `show` lists the newest starts with their commit or error.
 
 **Mailboxes**
 
@@ -993,7 +1038,7 @@ instructed; `credentials list` shows the projects and the released workgroups.
 
 **Deploy to Cloudflare Pages** (sessions): the operation `cloudflare.pages_deploy`, never `wrangler pages deploy`
 with a token of your own and never from a local computer. Build in the work VM and copy the output to a plain
-directory below `/workspace` (`dir`; a git-ignored or linked entry is refused). Pages Functions are compiled in the
+workspace directory (`dir`, relative; a git-ignored or linked entry is refused). Pages Functions are compiled in the
 work VM, without a token: `npx wrangler@4 pages functions build functions --outfile deploy/functions/_worker.bundle
 --output-config-path deploy/functions/functions-filepath-routing-config.json --output-routes-path
 deploy/functions/_routes.json --build-output-directory deploy/build` (`functions`). The device takes the files from
@@ -1015,6 +1060,43 @@ before you request it again.
     "commit_message": "Release 1.2.3.",
     "dir": "deploy/build",
     "functions": "deploy/functions"
+  }
+}
+```
+
+**Production logs**
+
+```sh
+agent-platform wg logs --wg <wg_id>                # the release and the newest log queries of the workgroup's sessions
+agent-platform wg logs --wg <wg_id> --before <next_before>  # the next older page (--limit: rows per page, at most 200)
+agent-platform wg logs --wg <wg_id> --on           # release the workgroup (admins of its organization); --off withdraws it
+```
+
+The platform reads the production logs (Loki) with its own read login, which only the hub holds (ADR-775): no person
+stores a login for it, and no session, VM or device ever sees one. A workgroup's sessions may query only after an
+admin of its organization released the workgroup (off by default; in the web: the workgroup's settings, "Production
+logs"). Every query is recorded with task, session, person, time range and query text, never a log line; the same
+list shows `wg logs` and the settings section.
+
+**Query the production logs** (sessions): the operation `loki.query`, never a login of your own, never `logcli` or a
+work VM. `query` is LogQL (printable, up to 2048 characters); the time range is either `since_minutes` (1-1440, default
+60) or `start` and `end` (UTC times: at most 24 h apart, `end` at most 60 s ahead, `start` at most 30 days ago); `limit`
+(1-1000, default 100), `direction` (`backward`, newest first, the default, or `forward`) and `step` (seconds, for metric
+queries). The hub sends one `GET` of the store's `query_range` and answers `{result_type, entries: [{ts, labels, line}],
+series, rows_total, truncated}`: the lines of every stream merged and ordered by time (each cut to 2000 characters), or
+the series of a metric query; `truncated` when the answer would exceed 200 KiB. Only a session that runs on an Anthropic
+model reads logs, and only while every running session of its task does; once a task read logs, its sessions stay on
+Anthropic models. A LogQL error is `params_invalid` with the store's message; a workgroup that is not released is
+`rights_denied`; at most 2 queries of a task owner run at once, 20 per minute per task owner and per task, 4 on the
+whole platform (`limit_exceeded`).
+
+```json
+{
+  "type": "loki.query",
+  "params": {
+    "query": "{app=\"api\"} |= \"error\"",
+    "since_minutes": 30,
+    "limit": 50
   }
 }
 ```
@@ -1069,7 +1151,7 @@ agent-platform audit                                             # your user's s
 agent-platform audit --org <org_id> [--verify]                   # the org's audit log and its chain check
 agent-platform audit --org <org_id> --from 2026-12-01T00:00:00Z --to 2026-12-01T23:59:59.999Z   # a time window
 agent-platform passkey list
-agent-platform passkey remove --id <credential_id>
+agent-platform passkey remove --id=<credential_id>               # "=": an ID may start with "-"
 agent-platform passkey add                                       # opens the settings page: your user adds it
 agent-platform recovery new                                      # a new recovery code, printed once (secret_fields)
 agent-platform agents list                                       # your connected AI agents (--org: main agents of tasks)
@@ -1078,7 +1160,7 @@ agent-platform platform invite [--expires-hours 72]              # a platform in
 agent-platform platform settings                                 # switches, organizations using the shared pool of DFX, your roles
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
 agent-platform platform list
-agent-platform platform revoke --id <invite_id>
+agent-platform platform revoke --id=<invite_id>                  # "=": an ID may start with "-"
 agent-platform security                                          # checks the web build against its manifest
 ```
 
@@ -1187,6 +1269,59 @@ user has exactly one hosted orchestrator, always the same one (ADR-763): the hub
 (`orchestrator_unavailable`, reason `exists`), so never try to create another.
 `quotas --org` shows the subscriptions with their state, their release (`until`) and, where a quota cannot be read,
 the last time a limit was observed (`limited_at`); it gives no count (the one count is that of "My subscriptions"). Change `--fallback` only on your user's word.
+
+**Telegram channel of the hosted orchestrator (ADR-706).** Your user may connect their own Telegram bot and link
+Telegram accounts in the web (settings, "Telegram"); through you they read its state, link and unlink accounts and
+disconnect the bot (`telegram status`, `link`, `unlink`, `disconnect` below). Connecting the bot is your user's own
+step: in the web, or with `telegram connect` run in their own terminal. An agent never runs `telegram connect`
+through the connector (the `USERS_OWN` refusal, reason `users_own_command`); the only exception is an account that is
+only an agent, whose agent runs `agent-platform telegram connect` on its own command line with the token on stdin,
+never in a conversation. Such an account's linking still needs a hosted orchestrator, whose session
+only a person's browser approves (the hub refuses an agent, ADR-082 §6.4): without one, `telegram link` answers
+`no_device` with the reason `no_orchestrator`. The hosted orchestrator's
+conversation then also runs there: its text answers are mirrored to the linked chats, and a text from such a chat
+becomes a prompt of its task, marked as coming over Telegram. Telegram bot chats are not end-to-end encrypted: what is
+written to the bot passes through Telegram's servers in a form Telegram can read. Tell your user this; they pass
+`--confirm-notice` only after they agreed. The bot's token (from @BotFather) goes on stdin, never on the command line,
+and the tool never prints it. Never ask your user for the token in the chat and never take one written there: your
+user enters it in the web (settings, "Telegram") or runs the command in their own terminal, which reads it without
+echo (`read -rs TOKEN`, as below). A bot serves one account only (`bot_in_use`). A new token of the same
+bot (after `token_revoked`) keeps the linked accounts; another bot starts without them. Linking an account needs the
+hosted orchestrator running, connecting or paused: `telegram link` gives a one-time code, the line `/start <code>`
+(`send`) and, only while `telegram status` shows the state `ok`, the link to the bot (`link`, otherwise null); the
+Telegram account sends `/start <code>` to the bot within 10 minutes, and `telegram link --request <request_id> --wait
+60` tells whether it was linked (`linked`, `waiting`, `expired`); a Telegram account that sent five wrong codes is
+barred from that request, which stays open for the others. A Telegram text reaches the
+orchestrator only while it is running, connecting or paused; a paused one is resumed for it, except while the
+organization's credit is used up or a model pause holds it: then it stays paused, and the text is kept like the one of
+a starting orchestrator below. A text sent while it is `starting` or `waiting` is kept by
+the device that serves its session for about five minutes and handed over once it runs, after that the chat is told it
+was not delivered; while no device serves the session (for example before its main session is placed on one), nothing
+reads the bot and Telegram itself keeps the text (up to 24 hours) until a device serves it again. Otherwise the chat
+gets a fixed text that it is not running, and nothing restarts it: the hub itself refuses a Telegram prompt that would
+start a new main session or reopen the closed task, also when the orchestrator ended just before the text came.
+The commands (the two lines that read the token and connect the bot, `read -rs TOKEN` and `telegram connect`, are
+your user's, in their own terminal; an agent never runs them through the connector, and only the agent of an account
+that is only an agent runs them, on its own command line with the token on stdin, never in a conversation; the others
+are yours):
+
+```sh
+agent-platform telegram status
+read -rs TOKEN   # your user's own terminal (or the own command line of an account that is only an agent), never a chat
+printf '%s' "$TOKEN" | agent-platform telegram connect --username my_orchestrator_bot --confirm-notice
+agent-platform telegram link   # answers the code at once (`--wait` only with `--request`)
+agent-platform telegram link --request <request_id> --wait 60
+agent-platform telegram unlink <telegram_user_id>
+agent-platform telegram disconnect
+```
+
+The guest of the orchestrator's session turns a Telegram text into the prompt with one command of its own, which only
+the guest runs and which is not available to you or the model (neither on a command line nor through `run`); the
+hosted orchestrator itself runs none of the commands above:
+
+```sh
+agent-platform telegram-prompt --session   # the guest's own command; stdin {session_id, task_id, text, prompt_id}
+```
 
 **Key changes the tool makes by itself.** A browser keeps the account's keys in order in the background; the tool
 does the same around its commands, so you never need to ask for it:

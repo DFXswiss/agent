@@ -1,0 +1,246 @@
+# ADR-889: One CI start rule: nothing on an unlabelled draft, only light checks automatically, heavy suites only by hand, a newer commit cancels the older CI
+
+Status: Accepted (2026-12-10); supersedes [ADR-823](823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md);
+amends [ADR-854](854-only-lean-checks-run-automatically.md), [ADR-863](863-heavy-suites-only-by-manual-start.md),
+[ADR-655](655-full-suite-after-review-1.md) and [ADR-817](817-ci-never-queues-for-hours.md)
+
+- [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
+- Deviates from DESIGN.md: no
+- Summary: One start rule for the GitHub workflows of this repository and the platform CI controller of agent.dfx.swiss: a draft without the label `ci` starts no CI job and no platform check; the label `ci` or a pull request that is no draft starts only the light checks; a heavy suite starts only by hand (`workflow_dispatch`, or the platform command `/agent-ci run <head sha> [<check> ...]`); a newer commit cancels the CI of the older one at once. Every check of `.agent/ci.json` names its kind (`light` or `heavy`, default `heavy`); the merge gate requires every light check and a heavy check only when it ran for the head. `platform-web` (4 to 7 minutes) is heavy now.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+The owner, 2026-12-10, binding for the repositories of the organization, without partial implementation:
+
+1. A draft pull request without the label `ci` starts no CI job that takes a runner (build, lint, format, types, tests,
+   analysis, CodeQL, review bot, E2E, platform checks on agent.dfx.swiss such as `agent/checks`, `agent/test`,
+   `agent/format`). A run whose jobs are all skipped by a job condition is acceptable.
+2. The label `ci` (draft or not) starts only the light checks. No label ever starts a heavy suite.
+3. A pull request that is not a draft (the release pull requests of the bots included) starts only light checks
+   automatically. Ready for review never starts a heavy suite.
+4. Heavy suites never start automatically - no push, pull request event, label, ready for review, `workflow_run`,
+   schedule, A38 guard or platform CI controller. Only a manual start: `workflow_dispatch` or the documented platform
+   command, by a person or on a person's explicit order. No test or suite is deleted; each stays runnable by hand.
+5. A new commit cancels the CI of the older commit at once.
+
+Light is format, lint, types, build and unit tests without a service container, database, browser, Docker build or
+other service, normally under about five minutes on the runner; everything else is heavy, and borderline is heavy.
+
+ADR-823, ADR-854 and ADR-863 had made the heavy GitHub suites manual-only, but three things still broke the rule:
+`platform-static`, `platform-web` and the required `platform-pr-check` ran on every push of a draft (rule 1), and
+`ready_for_review` was missing from their triggers (rule 3; a first version of this ADR added it, and section 1,
+"Leaving draft starts nothing", removed it again); and the platform CI controller started every check of
+`.agent/ci.json` (`platform`, `legacy`, `static`, `web`) by itself once the head's Review 1 comment existed, and at once
+on a release rule's head (rule 4), also on drafts (rule 1), with no manual start at all.
+
+The open pull request #862 (its ADR-862, 2026-12-09) first stated that a release pull request runs no heavy suite and
+only light checks; ADR-863 made that true for every pull request on GitHub, and this ADR carries it over to the platform
+CI controller, where a release rule's head now gets its light checks only (section 2, point 3).
+
+## Decision
+
+### 1. GitHub Actions
+
+| Workflow | Kind | Starts | Measured |
+| --- | --- | --- | --- |
+| `platform-static.yml` (job `static`: ruff, mypy, migration series) | light | pull request (not draft, or label `ci`), push to develop/staging/main, by hand | median 77 s over its 25 newest green runs (for example 48535725879, 48511871022, 48511719533); 9 minutes at most |
+| `platform-pr-check.yml` (job `check`: the JSON files parse; required by `.github/pr-guard.json`) | light | as `platform-static`, every base branch | median 13 s (25 runs, for example 48535725558) |
+| `platform-web.yml` (job `web`: release checks, lint, types, Vitest with coverage, build) | heavy | only `workflow_dispatch` | median 351 s, 254 to 428 s over its 25 newest green runs (for example 48535725696, 48533648751, 48533175804; 345 s average over 40 runs such as 48530917599): above five minutes |
+| `test.yml`, `platform-runner.yml` (+ `platform-guest-linux.yml` through `workflow_call`), `platform-web-e2e.yml` | heavy | only `workflow_dispatch` (unchanged, ADR-863) | services, PostgreSQL, browsers, coverage suites |
+| `a38-pr-event.yml`, `a38-guard.yml`, `platform-release-source.yml`, `auto-release-pr.yaml` | control (no build, no test) | unchanged | medians 6 s, 28 s, 7 s, 28 s (25 runs each, for example 48536759416, 48536788415, 48533175499, 48533166196) |
+| `agent-core-dev.yaml`, `agent-core-prd.yaml` | deploy | unchanged | - |
+
+The times are the run durations GitHub's Actions pages list for the newest successful runs on 2026-12-10 (queue time
+included, so single runs that waited for a runner or an approval are far longer than the median).
+
+Every light workflow has the pull request types `opened, synchronize, reopened, labeled` - no `ready_for_review`
+(below, "Leaving draft starts nothing") -, a push
+trigger for develop, staging and main (path filters kept), `workflow_dispatch`, and on every job the condition
+
+```yaml
+if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')
+```
+
+with the concurrency group `${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}` and
+`cancel-in-progress: true`. GitHub compares the label without case, so `CI` counts as `ci`; the documents name it
+`ci`.
+
+**No label clause, no group of its own for a label event.** GitHub's required status checks count only the newest check
+suite of each workflow on a commit, and a job skipped by `if:` reports success (GitHub Docs, "Troubleshooting required
+status checks"). A condition that skipped the job for a foreign label (the pattern of ADR-863 decision 2) let any label
+on a pull request that is no draft start a newer, skipped suite that hid an earlier red run of the same head from branch
+protection; a group of its own for that run did not help. So every `labeled` event runs the light checks again on a
+pull request that is not a draft or carries `ci` - light, and allowed by rule 3 - and never skips them there: no skipped
+suite can hide a red one on a pull request that carries `ci`. A skipped run arises only on a draft without `ci`.
+`tests/platform/test_ci_start_rule.py` requires exactly this condition, group and type set.
+
+**Leaving draft starts nothing** (decision of 2026-12-10, after Review 2 of DFXswiss/backend#6802). No light workflow
+has the type `ready_for_review`; the control signal `a38-pr-event.yml` keeps it (it builds and tests nothing). The
+reason is the shared CI start rule of the organization's repositories: leaving draft must not start CI, and the light
+checks of a draft come from the label `ci`, not from the transition. In this repository the guard (`a38-guard.yml`)
+marks a pull request ready with the workflow's `GITHUB_TOKEN`, and an event caused by that token starts no workflow
+run, so here its own Ready would not start one anyway. Where a guard acts with a GitHub App token (Review 2 of
+DFXswiss/backend#6802), its Ready event did start a light run: at the guard's next pass the newest run of the required
+workflow was queued or in progress, the guard (which holds no write for Triage or fork authors,
+`src/agent_cli/pr_lifecycle.py`) returned the pull request to draft, and once the run was green it marked it ready
+again - without end. The rule is the same in every repository so that switching the guard's token cannot bring that
+back. The flow: Review 1 -> label `ci` -> light checks -> the guard marks the pull request ready, and it stays ready.
+A person who marks a draft without `ci` ready gets no run: its newest light run stays the skipped draft run, which is
+not green for the lifecycle (`pr_lifecycle.ci_state`). This narrows rule 3 of the owner for that one case: a pull
+request that leaves draft without `ci` gets its light checks with the label, or with a commit pushed while it is still
+not a draft (`synchronize` runs them on a pull request that is no draft), not with the transition itself. Once it is
+back in draft, a pushed commit gives one more skipped run, which the guard does not accept (it accepts only
+`success`), so only the label `ci` gets it out of draft.
+
+**The write hold keeps such a pull request ready.** What the guard does with it depends on who marked it ready. For an
+author without write (Triage, a fork) the guard returns it to draft while its CI is not green. But the guard holds
+Ready through red or missing CI when the author has write, or a write collaborator (a GitHub `User` with `write`,
+`maintain` or `admin`) was the latest to mark it ready (`write_ready_reason` "author has write" or "ready by write
+collaborator", `src/agent_cli/pr_lifecycle.py` and `a38_guard.py`); only merge conflicts, a missing or invalid review
+completion, a missing second review comment and blocking review defects return it to draft then. Such a pull request
+stays ready with a skipped run as the newest suite of its light workflows, and GitHub's branch protection counts a
+skipped job as passed. Therefore:
+
+- Before a pull request is merged, someone sets the label `ci` (or pushes a commit while it is not a draft; in draft a
+  push gives only another skipped run), so that its light checks have a real `success` run on the head.
+- A pull request whose newest light checks are skipped is not merged, also when it is ready and GitHub shows it
+  mergeable.
+- A release pull request gets the label `ci`, not just Ready: the guard does not act on it at all (`.github/pr-guard.json`
+  excludes `staging` and `main`), so nothing would return it to draft.
+- Set `ci` before marking a draft ready by hand.
+
+The heavy workflows have `on: workflow_dispatch` only (and `workflow_call` for the guest tests called by the manual
+platform run), with a group per ref that cancels the older manual run. Start one with
+`gh workflow run <workflow>.yml --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow.
+
+The control workflows keep their triggers: `a38-pr-event` and `platform-release-source` already cancel per pull
+request; `a38-guard` (one guard run must finish, ADR-863) and `auto-release-pr` (one release step at a time) are
+serialized on purpose (`cancel-in-progress: false`). The deploy workflows keep their own serialization; nothing of them
+changes.
+
+**No deadlock of the lifecycle.** `platform-pr-check` is the required workflow of `.github/pr-guard.json`. On a draft
+without the label its job is skipped, and the lifecycle does not mark a pull request ready on a skipped required run
+(`pr_lifecycle.ci_state`). The flow is: draft -> defect-free Review 1 comment -> the author sets the label `ci` ->
+the light checks run (the `labeled` event) -> the guard marks the pull request ready, and that transition starts
+nothing. A draft that a person marks ready without `ci` gets no run (above).
+
+**Release pull requests.** `auto-release-pr.yaml` opens them as drafts (#880 `staging` -> `main` and #881 `develop` ->
+`staging` were both drafts of `github-actions[bot]` on 2026-12-10). Their `pull_request` runs were not held as "Action
+required": on the head of #880 (`staging`, c03af7d8) the pull request runs `check`, `release source branch` and `event`
+and the push runs `static` and `web` all completed `success` (before this change the light workflows ran on drafts).
+Under this rule the light jobs of their `pull_request` runs run when the release pull request is no draft or a draft
+with `ci`, and are skipped otherwise. The push run of the head branch (`platform-static` and, newly, `platform-pr-check`
+run on every push to develop, staging and main) still checks the same commit, but while the release pull request is a
+draft its `pull_request` run that ends `skipped` comes after that push run, so for GitHub's required checks it is the
+newest suite of the workflow on that commit and is the check that counts - and a skip is no evidence that anything
+passed. The guard's lifecycle does not mark such a draft ready: `.github/pr-guard.json` excludes the bases `staging`
+and `main`, so the lifecycle does not act on release pull requests at all (`pr_lifecycle`, `scope_decision ==
+"exclude"`). A person sets the label `ci`, which starts the real run of the light checks that becomes the newest suite
+and decides the merge; marking it ready alone starts no run.
+
+**Required checks.** No heavy GitHub job is required: `.github/pr-guard.json` names only `platform-pr-check`, and
+`platform-web` left `workflow_approval`. The branch protection and rulesets of GitHub are settings outside this
+repository: if they name `web` (platform-web) or any job of a heavy suite as required, a person removes it there.
+
+### 2. The platform CI controller
+
+1. **Kinds.** Every check of `.agent/ci.json` has `kind` `light` or `heavy`; a check without `kind` is `heavy`, the safe
+   choice (`definition.Check.kind`). This repository: `static` light; `platform`, `legacy` and `web` heavy (`web` runs
+   what `platform-web.yml` runs, 4 to 7 minutes).
+2. **Drafts.** A pull request that is a draft without the label `ci` is not even attributed: no audit row, no status,
+   no archive, no VM (`controller.light_allowed`).
+3. **Light checks** of a head start while its pull request is not a draft or carries the label `ci`, also on a release
+   rule's head. Setting the label starts them on the next poll; a light check still queued when the pull request
+   becomes an unlabelled draft again waits ("waiting for the label ci or ready for review"). They run once per head: a
+   label event (any label) and leaving draft never end, restart or hide a check of the head, so a head that ran them
+   under `ci` keeps its runs when the guard marks it ready; only a new head starts them anew (the manual command of
+   point 5 starts a check that has no run on the head yet). A head that never ran them starts them once its pull
+   request is no draft. This is the controller's own run, which adds no GitHub workflow run, and it happens once per
+   head: its `pending` statuses can hold the guard's Ready once, but no later Ready starts it again, so no loop arises
+   from it.
+4. **Heavy checks never start by themselves**: no Review 1 comment, release rule, label or ready for review starts one.
+5. **The manual platform command.** A comment on the pull request with a line
+
+   ```text
+   /agent-ci run <40-hex head sha> [<check> ...]
+   ```
+
+   by a person's GitHub account (`user.type` `User`) with write access to the repository (GitHub's collaborator
+   permission `admin` or `write`, which `maintain` answers too) starts, for exactly that head of an open pull request,
+   the named checks of the base's `.agent/ci.json` - without names, every heavy check. The controller reads the newest
+   100 comments of each repository once per poll with the app's token (one request, answered from the response cache
+   while nothing changed) and the permission of each commenting account once per read. A command for another head is
+   dropped (`ci.order_dropped reason=not_the_head`), and a check that already has a run on the head is not started
+   twice (push a new commit to run it again). Every heavy check that has a run on a head gets its own status
+   `agent/<name>`, in every setting of the repository's `statuses`, also `aggregate` (`controller.posts_check`).
+   **Restart:** the controller keeps its heads in memory only. A restarted controller applies again every command
+   among the newest 100 comments that names a current head: the heavy check comes back into the head's runs and into
+   the aggregate `agent/ci` under the same key (repository, number, head, digest, name), and the runner joins it while
+   it still knows it (running, or ended and kept), so one that ran during the restart gets its final status instead of
+   staying `pending`. A command that is no longer among the newest 100 comments (on a busy repository a few hours) is
+   not read again. A heavy check that was still running comes back from the controller's restart ledger
+   (`open-heads.json` of #888, `Controller._resume`) and ends with its result. For one that had ended, the restarted
+   controller starts the light checks alone and posts an `agent/ci` of them alone
+   (`success` "1 of 1 passed") under the same digest. The heavy check's own `agent/<name>` from before the restart
+   stays on the commit, so the merge gate (point 9) still finds that it ran, and a `failure`, `error` or `pending`
+   there refuses the merge whatever `agent/ci` says (`test_start_rule.py`
+   `test_a_failed_heavy_check_keeps_blocking_after_a_restart_that_lost_its_command`, `test_merge.py`
+   `test_a_green_aggregate_does_not_hide_a_failed_heavy_check`). GitHub's branch protection, where it requires only
+   `agent/ci`, does not see that status; there the merge gate of `github.merge` is what holds. A runner that restarted
+   too forgets its checks: the heavy check then runs again for the same head. A session posts such a comment only on a person's explicit order, with its
+   `github.comment`; the comment is content of the pull request, as the comment rules of the harness ask.
+   Alternatives: a hub or runner operation would need a new operation type, its schema, rights and an executor on
+   every device; a command line of `agent-ci` would need a shell on the pool device. The comment needs neither, uses
+   the reads the controller already does, and leaves the record of who ordered what on the pull request.
+6. **Review 1 hold** (ADR-655): it stays for heavy checks only. A heavy check started by the command waits for the
+   defect-free Review 1 comment of its head, as the full suite always did ("Full suite after Review 1" of
+   `docs/a38.md`); the head of a release rule's pull request is not held. Light checks are not held: the owner's rule
+   is that the label `ci` (or a pull request that is no draft) starts them, and the harness order runs the quick
+   checks before Review 1. With the label `ci` set after the defect-free Review 1 comment, as the flow of section 1 has
+   it, both orders agree.
+7. **A newer head** ends the checks of the older head in the same poll, also the running ones (`superseded`; existed,
+   now proven by `test_start_rule.py`).
+8. **Order when room is short** (ADR-817): within a rank the head the controller accepted first goes first (before:
+   the head whose Review 1 comment came first, which light checks no longer wait for).
+9. **Merge gate** (`github/merge.py`): it requires the status of every light check of the base's definition, and of a
+   heavy check only when the app posted any status of it under the base's digest for the head (it ran or was
+   started). A heavy suite that did not run is no missing check; one that ran and failed blocks, also behind an
+   `agent/ci` `success` (the state of the head's checks counts every context's newest status). A base whose checks
+   are all heavy and none ran requires nothing from agent CI.
+
+### 3. Other repositories with `.agent/ci.json`
+
+- **DFXswiss/backend** (`format`, `checks`, `test`): with the default `heavy` all three become manual-only until its
+  file names kinds; its pull request #6802 adds them and depends on this change (a definition with `kind` is refused
+  by a controller without this change): merge and deploy this one first, then #6802.
+- **DFXswiss/tools**: its checks name no kind, so after this change every check of it is heavy - nothing starts by
+  itself, the merge gate (if switched on for it) requires nothing until a check ran, and a person starts them with the
+  command. It keeps that state until a pull request of it names `kind` for its light checks.
+
+## Consequences
+
+- A session never sets a label to start a heavy suite and never starts one by itself; it sets the label `ci` after its
+  defect-free Review 1 comment, which starts the light checks only (`images/harness/RULES.md`).
+- A heavy suite that did not run is no failure of a change; it runs when a person orders it, before a release or when a
+  change needs it.
+- `platform-web` no longer runs on a push to develop: a web change is checked by hand (or by the platform command
+  for the check `web`) when a person asks for it.
+- The guard turns a draft ready only after the label `ci` and its green light run; marking ready starts no run, so the
+  pull request stays ready. A draft a person marks ready without `ci` keeps its skipped draft run; the guard returns
+  it to draft only when no write hold applies (section 1). Before any merge, the light checks need a real `success` run
+  on the head (`ci`, or a commit pushed while it is not a draft); a pull request whose newest light checks are skipped
+  is not merged.
+- Enforcement: `tests/platform/test_ci_start_rule.py` fails for any workflow or job outside the explicit allowlists that
+  can start automatically; a light or control job with a service, container, Docker build or `docker://` image, a
+  started service (`systemctl start`, `service <x> start`, `pg_ctl`, `initdb`) or a browser; a control step that calls a
+  build or test tool or an action not pinned for it; an automatic job that starts another workflow run or a heavy
+  suite's command; a missing gate or pull request types other than exactly `opened, synchronize, reopened, labeled`
+  (also `ready_for_review` added back); a light workflow whose triggers
+  are not exactly `pull_request`, `push` to exactly develop, staging and main, `workflow_dispatch` (and optionally
+  `workflow_call`); a concurrency group other than the shared one, or a serialized or deploy workflow that would
+  cancel; a schedule, `workflow_run` or `pull_request_target` outside the control workflows; or a label other than
+  `ci` in a job condition; it also checks the kinds of `.agent/ci.json`.
+  `tests/platform/runner/ci/test_start_rule.py` and the gate cases of `tests/platform/runner/github/test_merge.py`
+  prove the controller and the merge gate.

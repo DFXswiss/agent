@@ -904,14 +904,22 @@ def test_control_ops_refuse_unknown_sessions(
     assert error.value.code == "not_found"
 
 
-def test_control_ops_report_an_unavailable_journal(guest_config: GuestConfig, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("raised", "answered"),
+    [("unavailable", "unavailable"), ("body_invalid", "request_invalid"), ("kind_invalid", "request_invalid")],
+)
+def test_control_ops_report_an_unavailable_journal(
+    guest_config: GuestConfig, monkeypatch: pytest.MonkeyPatch, raised: str, answered: str
+) -> None:
+    """A closed journal is `unavailable` (the hook fails closed and is asked again); a record the journal refuses is
+    the request's fault (`request_invalid`)."""
     monkeypatch.setattr(control_hooks, "session_profile", lambda context, session_id: None)
 
     def append(kind: str, body: dict[str, Any], session_id: str | None = None) -> int:
-        raise JournalError("unavailable")
+        raise JournalError(raised)
 
     def transaction() -> Any:
-        raise JournalError("unavailable")  # a closed journal (`Journal.transaction`)
+        raise JournalError(raised)  # e.g. a closed journal (`Journal.transaction`)
 
     session = make_session()
     journal = SimpleNamespace(append=append, transaction=transaction)
@@ -920,7 +928,13 @@ def test_control_ops_report_an_unavailable_journal(guest_config: GuestConfig, mo
         control_hooks.pre_tool_use(
             cast(ControlContext, context), {"session_id": session.id, "tool_name": "Bash", "tool_input": {}}
         )
-    assert error.value.code == "unavailable"
+    assert error.value.code == answered
+    # the record of a written file (PostToolUse) the same way
+    with pytest.raises(JournalError) as error:
+        control_hooks.post_tool_use(
+            cast(ControlContext, context), {"session_id": session.id, "body": {"name": "Write"}}
+        )
+    assert error.value.code == answered
 
 
 def test_file_hints_are_bounded_and_unique() -> None:

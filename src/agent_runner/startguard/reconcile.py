@@ -17,10 +17,10 @@ daemon restart starts the count again):
   background; `next=restart`, then `start_restarted ... from_vm= vm_id=`), and watched there from the start. When
   that is not possible, or the second start times out as well, it ends `failed` with `capacity_exhausted`: the hub
   creates the next attempt of the task at once (`agent_hub.sessions.retry`; the task never shows `failed` while an
-  attempt is possible). A new subagent is set up again the same way (it has its own empty workspace and may run on
-  another VM than its parent, ADR-364 addendum 1); when that fails too it ends `agent_start_failed`, which its parent
-  learns. The ended
-  start's guest session is stopped in the background.
+  attempt is possible). A start set up again that fails for a reason a new attempt cannot help (`FINAL_REASONS` of
+  `sessions.start`: `skills_unavailable`) ends with that reason instead. A new subagent is set up again the same way
+  (it has its own empty workspace and may run on another VM than its parent, ADR-364 addendum 1); when that fails too
+  it ends `agent_start_failed`, which its parent learns. The ended start's guest session is stopped in the background.
 
 What a start waited for on a workgroup VM on 1 December (`load_pct=40`): every session of a VM shares the one guest
 API process, which had a fixed 64 handlers, and a read tool holds its handler while it waits for the runner's answer
@@ -38,7 +38,7 @@ import asyncio
 from dataclasses import dataclass
 from typing import Any
 
-from agent_runner.prompts.resume import desired_of
+from agent_runner.prompts.resume import child_model, desired_of
 from agent_runner.reconcile.engine import Run
 from agent_runner.registry import ReconcileStep
 from agent_runner.sessions import records
@@ -46,6 +46,7 @@ from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sessions.service import ATTRIBUTE as SERVICE_ATTRIBUTE
 from agent_runner.sessions.service import SessionService
+from agent_runner.sessions.start import StartFailed
 from agent_runner.sessions.stop import stop_guest
 from agent_runner.startguard import counts
 from agent_runner.vm import records as vm_records
@@ -154,7 +155,13 @@ async def _start_again(context: Any, service: SessionService, session: LocalSess
         env.line(f"start_restart_failed session_id={current.id} code=subagent_not_requested")
         await _end(context, env, session.id, REASON, None)
         return
-    if not await service.starter.restart(current, desired_of(env, current)):
+    try:
+        # a child that asked for a model of its own keeps it as at its start (ADR-641 section 2)
+        restarted = await service.starter.restart(current, await child_model(env, desired_of(env, current)))
+    except StartFailed as final:  # a reason a new attempt cannot help (`FINAL_REASONS`)
+        await _end(context, env, session.id, final.reason, None)
+        return
+    if not restarted:
         await _end(context, env, session.id, _reason(current), None)
 
 
