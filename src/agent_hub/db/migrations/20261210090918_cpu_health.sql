@@ -1,5 +1,7 @@
--- 0108_cpu_health: CPU health of every VM and the memory and CPU timeline of every job of a work VM (CPU-HEALTH,
--- JOB-TIMELINE; agent docs/platform/spec/08-monitoring.md sections 1, 4 and 4.1, 02-data-model.md section 2.8).
+-- 20261210090918_cpu_health: CPU health of every VM and the memory and CPU timeline of every job of a work VM
+-- (CPU-HEALTH, JOB-TIMELINE; agent docs/platform/spec/08-monitoring.md sections 1, 4 and 4.1, 02-data-model.md
+-- section 2.8).
+-- requires: 0086_child_prompt_item
 --
 -- Samples of a workgroup VM or work VM carry what the runner measured inside the guest: the busy share of its vCPUs
 -- (`cpu_busy_ratio`, 0..1, NULL on the first sample of a VM), for a work VM the busy share of its job limit
