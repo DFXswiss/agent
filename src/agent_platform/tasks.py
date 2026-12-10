@@ -581,7 +581,7 @@ def _attachment_ref(event: dict[str, Any] | None, number: int) -> dict[str, Any]
     return None
 
 
-QUEUE_FIELDS =("event_id", "author_id", "via_agent", "state", "scope_seq", "received_at", "session_id", "device_id")
+QUEUE_FIELDS = ("event_id", "author_id", "via_agent", "state", "scope_seq", "received_at", "session_id", "device_id")
 WITHDRAWAL_FIELDS = ("event_id", "state", "requested_at")
 WITHDRAW_STATES = ("withdrawn", "withdrawing")
 

@@ -156,8 +156,8 @@ def test_an_oversize_or_unfetchable_file_gets_its_text_and_nothing_is_handed_ove
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, update: Any, scripted: dict[str, Any], text: str, downloads: int
 ) -> None:
     """A file over Telegram's download bound (20 MB) - by the size the message names (before anything is downloaded),
-    by `getFile`'s size, by the download's length or by Telegram's own refusal - gets the "too large" text of a file; one
-    Telegram will not give gets the "could not be fetched" text of a file. Nothing is handed over."""
+    by `getFile`'s size, by the download's length or by Telegram's own refusal - gets the "too large" text of a file;
+    one Telegram will not give gets the "could not be fetched" text of a file. Nothing is handed over."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)

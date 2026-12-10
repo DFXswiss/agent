@@ -36,8 +36,10 @@ the guest control process runs it as that account), and not through the MCP serv
    (`file_text`: a fixed first line that the file is untrusted data and how to store it with a task, then the
    caption), seals the file as an attachment of the task's workgroup (`attachments.seal_blobs`), uploads and commits it
    through the relay and sends the prompt naming it, as `task prompt --file` does; the runner's delivery then imports
-   it into the orchestrator's workspace under `attachments/<event id>/` and lists its path below the text, so its
-   agent sees the picture and can pass it on (`task create --attach`, `tasks.attached`). The file is never written to a
+   it into the orchestrator's workspace under `attachments/<event id>/` and lists its path, type and size below the
+   text, so its agent knows the file and passes it on by that path (`task create --attach`, `tasks.attached`) - it
+   does not open the picture itself (the profile `orchestrator` withholds `Read`, ADR-908 §4); the sessions of the task
+   it creates do. Stdin is read up to `STDIN_MAX`, not `commands.MAX_STDIN`. The file is never written to a
    disk. A repeat after a lost answer seals it again under the same event ID: the hub refuses the prompt
    (`prompt_taken`) and the objects of that repeat stay unnamed (E-66: nothing is deleted).
 """
@@ -102,6 +104,10 @@ ALBUM_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 """Telegram's `media_group_id` as the guest's contract admits it (`orchestrator-telegram-file.request.json`)."""
 CAPTION_MAX = 4096
 FILE_KEYS = frozenset({"data", "name", "type", "caption", "album"})
+STDIN_MAX = 29 * 1024 * 1024
+"""The most this command reads on stdin: a Telegram file of up to 20 MiB as base64url (27962027 characters) in the
+guest's JSON with its name, type, caption, album and IDs (the guest's route takes at most 28 MiB,
+`agent_guest.control_routes.orchestrator.FILE_MAX_BODY`); every other command reads at most `commands.MAX_STDIN`."""
 
 
 def file_text(caption: str, album: str | None) -> str:
@@ -167,7 +173,7 @@ def cmd_telegram_prompt(args: argparse.Namespace, context: Context) -> dict[str,
         raise PlatformError("invalid_argument")
     if relay.relay_path() is None:  # no way to the hub here: the guest answers `unavailable` (an unknown outcome)
         raise PlatformError("hub_unreachable")
-    text = context.read_stdin()
+    text = context.read_stdin(STDIN_MAX)
     keys = {"session_id", "task_id", "text", "prompt_id"}
     try:
         given = read_input(text, keys)

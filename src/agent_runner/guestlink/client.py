@@ -97,8 +97,8 @@ FILE_TOOL_TIMEOUT_S = 600.0
 FILE_TOOL_TIMEOUT_SECONDS`, which the runner cannot import; a test keeps the two equal): the tool seals the file and
 uploads it in up to 21 chunks of 1 MiB through the relay before it sends the prompt (ADR-908)."""
 FILE_TIMEOUT_S = FILE_TOOL_TIMEOUT_S + TELEGRAM_MARGIN_S
-"""Read limit of a Telegram picture or file handed to the hosted orchestrator (ADR-908): the tool's run and the margin of
-the guest's answer, as `TELEGRAM_TIMEOUT_S` for a text."""
+"""Read limit of a Telegram picture or file handed to the hosted orchestrator (ADR-908): the tool's run and the margin
+of the guest's answer, as `TELEGRAM_TIMEOUT_S` for a text."""
 PROFILE_MARGIN_S = profiler.GRACE_SECONDS + 30.0
 """Read limit of a profile beyond its duration: py-spy's grace (`profiler.GRACE_SECONDS`) and 30 s for packing and
 sending up to 64 MiB compressed."""

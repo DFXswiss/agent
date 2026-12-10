@@ -1335,6 +1335,8 @@ hosted orchestrator itself runs none of the commands above:
 
 ```sh
 agent-platform telegram-prompt --session   # the guest's own command; stdin {session_id, task_id, text, prompt_id}
+# a picture or a file (ADR-908): stdin {session_id, task_id, text: "", prompt_id, file: {data, name, type, caption,
+# album}} - the tool makes the text and attaches the file
 ```
 
 **Pictures and files over Telegram (ADR-908).** A photo, a document or an audio file your user sends the bot (at most

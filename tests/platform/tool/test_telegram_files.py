@@ -25,7 +25,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import attachments, relay, tasks, telegramprompt
+from agent_platform import attachments, commands, relay, tasks, telegramprompt
 from agent_platform.commands import Context
 from agent_platform.errors import PlatformError
 
@@ -137,7 +137,8 @@ def test_the_owners_flow_photos_with_a_text_become_one_new_task_with_every_file_
     assert code == 0, created
     (prompt,) = opened(tool, created["task_id"])
     refs = prompt["body"]["attachments"]
-    assert [(ref["name"], ref["type"]) for ref in refs] == [("photo.jpg", "image/jpeg"), ("report.pdf", "application/pdf")]
+    named = [(ref["name"], ref["type"]) for ref in refs]
+    assert named == [("photo.jpg", "image/jpeg"), ("report.pdf", "application/pdf")]
     assert [saved(tool, created["task_id"], ref, tmp_path) for ref in refs] == [PICTURE, REPORT]
     # sealed anew for the new task: other objects than the orchestrator's own
     originals = {ref["object"] for event in opened(tool, task) for ref in event["body"]["attachments"]}
@@ -215,11 +216,18 @@ def test_session_mode_refuses_file_and_keeps_attach(orch: Tool, placed: dict[str
     is refused before anything runs, `--attach` (an attachment of a prompt) is not."""
     key = tmp_path / "vm" / "key"
     prompt = ("task", "prompt", "--task", placed["task"], "--text", "x")
-    for argv in ((*prompt, "--file", str(key)), (*prompt, f"--file={key}")):
-        assert orch.run(*argv)[1]["error"] == "not_in_session", argv
-        assert relay.refused_in_session(list(argv))
+    # also abbreviated: the parser takes any unambiguous prefix of an option (`--fil` is `--file`)
+    for option in ("--file", "--fil", "--fi", "--f"):
+        for argv in ((*prompt, option, str(key)), (*prompt, f"{option}={key}")):
+            assert orch.run(*argv)[1]["error"] == "not_in_session", argv
+            assert relay.refused_in_session(list(argv))
+    for abbreviated in ("--outp", "--conf"):  # the path-writing options as well
+        assert relay.refused_in_session(["task", "show", "--task", "t", abbreviated, "/x"])
     assert not relay.refused_in_session([*prompt, "--attach", f"{PROMPT_ID}/1"])
     assert not relay.refused_in_session(["task", "create", "--wg", "w", "--text", "x", "--attach", f"{PROMPT_ID}/1"])
+    assert not relay.refused_in_session(["task", "capture", "--wg", "w", "--title", "t", "--field", "a=b", "--"])
+    assert not relay.path_option("--fields")  # longer than an option: no prefix of it
+    assert not relay.path_option("-f")
 
 
 @pytest.mark.parametrize(
@@ -233,7 +241,8 @@ def test_session_mode_refuses_file_and_keeps_attach(orch: Tool, placed: dict[str
         {"data": b64u(REPORT), "name": "r", "type": "a/b", "caption": "", "album": 7},
         {"data": "!not-b64u", "name": "r", "type": "a/b", "caption": "", "album": None},
         {"data": "", "name": "r", "type": "a/b", "caption": "", "album": None},
-        {"data": b64u(REPORT), "name": "a/b", "type": "a/b", "caption": "", "album": None},  # a name the contract refuses
+        # a name the attachment contract refuses
+        {"data": b64u(REPORT), "name": "a/b", "type": "a/b", "caption": "", "album": None},
         {"data": b64u(REPORT), "name": "r", "type": "Not A Type", "caption": "", "album": None},
     ],
 )
@@ -245,6 +254,22 @@ def test_a_malformed_file_is_invalid_argument_and_nothing_is_sent(
     code, document = orch.run("telegram-prompt", "--session", stdin=json.dumps(stdin))
     assert (code, document["error"]) == (1, "invalid_argument")
     assert writes(hub, since) == []
+
+
+def test_stdin_takes_the_largest_file_and_cuts_what_is_beyond(
+    orch: Tool, hub: HubFake, store: Store, placed: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The command reads up to `STDIN_MAX` - the guest's largest body, a file of 20 MiB as base64url with its frame -
+    where every other command reads `commands.MAX_STDIN` (1 MiB; `PICTURE` alone is more as base64url): an input beyond
+    the bound is cut and refused, and nothing is sent."""
+    largest = len(given(placed["task"], b"\0" * 20 * 1024 * 1024, caption="c" * telegramprompt.CAPTION_MAX))
+    assert commands.MAX_STDIN < len(b64u(PICTURE)) < largest < telegramprompt.STDIN_MAX
+    stdin = given(placed["task"], REPORT)
+    monkeypatch.setattr(telegramprompt, "STDIN_MAX", len(stdin) - 1)
+    since = len(hub.requests)
+    code, document = orch.run("telegram-prompt", "--session", stdin=stdin)
+    assert (code, document["error"]) == (1, "invalid_argument")
+    assert len(hub.requests) == since
 
 
 def test_a_file_with_a_text_of_its_own_is_invalid_argument(orch: Tool, hub: HubFake, placed: dict[str, str]) -> None:

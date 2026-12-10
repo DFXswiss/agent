@@ -5,6 +5,9 @@ decision of 2026-12-04, see "Change of 2026-12-04"; its chat is also mirrored to
 chats since ADR-706, see §3, pending the owner's E-57 decision). §1 ("exactly one" and the replacement of another orchestrator)
 superseded by [ADR-432](432-any-number-of-orchestrators.md) (2026-12-02); "exactly one per user" of the hosted
 orchestrator itself restored by [ADR-763](763-one-hosted-orchestrator-per-user.md) (2026-12-07, decision of the owner).
+§3 amended by [ADR-908](908-telegram-pictures-and-files-as-attachments.md) (2026-12-10, the owner's decision of D-835-2):
+the hosted orchestrator's agent may upload and commit prompt attachments, to attach the files its user sends it to the
+tasks it creates or prompts (`--attach`); `--file` stays refused in a session.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - from P4 the orchestrator's state is sealed between the guest and the central executor and the runner carries only ciphertext; a runner device of the platform no longer seals or opens it under `CK` (§2); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11)
@@ -136,6 +139,7 @@ tool, no web search). [KONZEPT.md](../KONZEPT.md) stays unchanged.
 | close a task | `task close` | `POST /v1/tasks/{task}/close` |
 | the working modes of a task (KOR-75; a field of the tasks it captures, rule [E-49](../KONZEPT.md#e-49): its person switches them in the web) | `modes list`, `task mode on\|off`, the connector tool `set_task_mode` | `GET /v1/modes`, `PUT` and `DELETE /v1/tasks/{task}/modes/{mode}` |
 | ask the user | in its own chat (no operation; mirrored to the user's linked Telegram chats, ADR-706) | – |
+| attach a file it received (a picture or file sent over Telegram, or an attachment of a prompt its user reads) to a task it creates or prompts ([ADR-908](908-telegram-pictures-and-files-as-attachments.md); never a file of its VM: `--file` is refused in a session) | `task create --attach`, `task prompt --attach`; the guest's own `telegram-prompt --session` for a Telegram file | `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}`, `POST /v1/workgroups/{wg}/attachments/{object}/commit` |
 
 Plus `guide`, `search` and `status` (its own connection, a read) of the agent tool and the agent's own routes
 (`/v1/agent/...`).

@@ -121,10 +121,18 @@ def guest_command(argv: Sequence[str]) -> bool:
     return argv[:1] == ["mcp"] and socket_form
 
 
+def path_option(arg: str) -> bool:
+    """Whether `arg` names one of `PATH_OPTIONS` - in full, with `=value`, or abbreviated: the parser takes any
+    unambiguous prefix of an option (`--fil` is `--file`), so every prefix of one is refused (`--f` too)."""
+    name = arg.split("=", 1)[0]
+    return name.startswith("--") and len(name) > 2 and any(option.startswith(name) for option in PATH_OPTIONS)
+
+
 def refused_in_session(argv: Sequence[str]) -> bool:
-    """Everything but the guest's commands and `SESSION_ALLOWED` without a path-writing option (module docstring)."""
+    """Everything but the guest's commands and `SESSION_ALLOWED` without a path-writing or path-reading option, also an
+    abbreviated one (module docstring)."""
     argv = list(argv)
-    if any(arg == option or arg.startswith(option + "=") for arg in argv for option in PATH_OPTIONS):
+    if any(path_option(arg) for arg in argv):
         return True
     if guest_command(argv):
         return False
