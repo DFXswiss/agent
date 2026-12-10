@@ -269,8 +269,15 @@ change are listed per package in
 [work-management-work-packages.md §4](../work-management-work-packages.md#4-database-changes). Every column holds an
 ID, a code of a closed list, a number or a time (principle 1; the classification of ADR-046 is added by each package);
 every name and text is sealed in the event kinds of 04-crypto.md §4.3. No row is deleted (principle 6): an object is
-archived, ended or voided by a time column, and a table whose rows are updated has its `<table>_history` trigger
-(§2.10).
+archived, ended or voided by a time column. Every table below names its place of §2.10 in the column "Storage" –
+`HISTORY` (the trigger `<table>_history` with `hub.keep_row()`, because a route overwrites values), the class `kept`
+(the hub only sets columns that were NULL, once; a further change is a new row), `cursor`, `projection`, or
+append-only [AO] – and each package adds its tables to `agent_hub.storage.history` and `agent_hub.backup.tables`
+accordingly, so the catalog test of §2.10 and the test WM-HUB-nodelete (07-testing.md §2.6) hold.
+
+The hub maintains `rank`, `status_at` and the two projections for every task whatever the state of the feature
+switch (ADR-906 §11): the switch gates routes, fields, kinds and jobs, not what the hub keeps, so switching on needs
+no data step. A migration assigns no key: a topic has keys from the moment an admin starts them.
 
 New columns of `task`:
 
@@ -278,44 +285,56 @@ New columns of `task`:
 |---|---|---|
 | `status_id` NULL → `workflow_status`, `resolution_id` NULL → `workflow_resolution`, `status_at` | the status of the task's workflow (NULL: the default status of the category `status`), its resolution while `completed`, the time of the last status change; `status` stays the category code and the invariant closed ⇔ `completed` (migration `0044_captured_tasks`) is unchanged; the trigger `task_status_sync` sets `status_id` to NULL when `status` changes without a `status_id` of the same category and refuses a `status_id` of another category | WM-02 |
 | `issue_type` (`epic`, `story`, `task` default, `bug`, `subtask`, `custom`), `type_id` NULL → `issue_type`, `parent_id` NULL → `task`, `color` NULL | the type, the parent one level above (epic → standard → subtask; checked by `agent_hub.work.types`, at most 500 children) and the colour of an epic | WM-03 |
-| `rank` (text, collation `C`, `^[0-9a-z]{1,40}$`, unique per organization) | the one order of the tasks of an organization, computed by `agent_hub.work.rank`; existing tasks are ranked by `created_at`, `id`; class `cursor` of §2.10 (a spread of ranks is no change of information; a person's move is the audit row `task.rank`) | WM-05 |
+| `rank` (text, collation `C`, `^[0-9a-z]{1,40}$`, unique per organization) | the one order of the tasks of an organization, computed by `agent_hub.work.rank`; existing tasks are ranked by `created_at`, `id`, every new one by the trigger `task_rank` after the organization's last, under the row lock of its `task_counter` row, so two tasks created at once never share a rank; a person's move is the audit row `task.rank` with the rank before and after, a spread of up to 200 ranks (no order changes) one audit row `task.rank_spread` | WM-05 |
 | `sprint_id` NULL → `sprint`, `points` `numeric(5,1)` NULL | the one sprint of the task and its story points (0–9999.5 in steps of 0.5) | WM-07 |
 | `start_date`, `due_date` (dates, NULL; start ≤ due) | the two standard dates | WM-09 |
-| `estimate_seconds`, `remaining_seconds` (integers, NULL) | the original and the remaining time estimate; the time spent is the sum of the live `work_log` rows | WM-16 |
+| `estimate_seconds`, `remaining_seconds` (integers, NULL) | the original and the remaining time estimate; the time spent is the sum of the live `work_log` rows | WM-16b |
+
+`task` is in `HISTORY` already (§2.10, update only, watched `moved_at`, `move_after_turn`). The new columns are not
+added to its watched columns: every change of them – by a route, by the hub itself or by a rule – is an audit row
+(`task.fields`, `task.rank`, `task.rank_spread`, `task.key`) that names the new value, and the value before is the row
+before it in the task's history, as for `status`, `urgency`, `assignee_id` and `topic_id` today.
+
+A task that gets another topic (`PUT /v1/tasks/{task}/fields` `{topic_id}`) keeps `status` and `rank`; `status_id`
+becomes the one the request names in the same category of the target workflow, else NULL; `resolution_id` the target
+workflow's default for a `completed` task, else NULL; `sprint_id` NULL unless the request names a sprint of the target
+topic; its key row gets `ended_at` and a new row is added when the target topic has keys; its sub-tasks move with it
+(ADR-906 §1 item 14). A topic is never removed (ADR-107 §3), so its rows stay.
 
 New tables:
 
-| Table | Columns | Notes | Package |
-|---|---|---|---|
-| `workflow` | `id` PK, `org_id`, `version`, `created_by`, `created_at`, `archived_at` NULL, `archived_by` NULL | a workflow of an organization; its name is sealed in `workflow.profile`; at most 50 live per organization | WM-02 |
-| `workflow_status` | `id` PK, `workflow_id` → `workflow`, `org_id`, `category` CHECK in (`todo`,`inProgress`,`completed`), `position`, `initial`, `category_default`, `archived_at` NULL | exactly one live `initial` status per workflow and one live `category_default` per category (partial unique indexes); at most 30 live | WM-02 |
-| `workflow_transition` | `id` PK, `workflow_id`, `from_status_id` NULL (from every status), `to_status_id`, `conditions` jsonb (codes and IDs of the closed catalog, ADR-906 §1 item 7), `position`, `archived_at` NULL | one live transition per pair; at most 200 live | WM-02 |
-| `workflow_resolution` | `id` PK, `workflow_id`, `position`, `is_default`, `archived_at` NULL | at most 20 live | WM-02 |
-| `topic_workflow` | `topic_id` PK, `org_id`, `workflow_id` NULL → `workflow`, `change_pending`, `updated_by`, `updated_at` | the workflow of a topic; no row or NULL: the built-in default workflow | WM-02 |
-| `workflow_change` | `id` PK, `org_id`, `topic_id`, `from_workflow_id` NULL, `to_workflow_id` NULL, `mapping` jsonb, `requested_by`, `requested_at`, `moved`, `done_at` NULL | every change of a topic's workflow with its status mapping; the job `work.workflow_change` works it off | WM-02 |
-| `issue_type` | `id` PK, `org_id`, `level` CHECK in (`epic`,`standard`,`subtask`), `icon` (a code of the closed icon list), `color`, `created_by`, `created_at`, `archived_at` NULL | an own type of an organization; its name is sealed in `type.profile`; at most 50 live | WM-03 |
-| `topic_type` | `id` PK, `topic_id`, `org_id`, `issue_type`, `type_id` NULL → `issue_type`, `position`, `hidden_at` NULL | the types a topic offers; no rows: the five built-in types | WM-03 |
-| `topic_key_counter` | `topic_id` PK, `org_id`, `last` bigint | the last key number of a topic (a `cursor` like `task_counter`) | WM-03 |
-| `task_key` | (`topic_id`,`number`) PK, `task_id` → `task`, `org_id`, `assigned_at`, `current`; unique (`task_id`) WHERE `current` | every key number ever given; a number is never reused, a former key keeps resolving; existing tasks with a topic are numbered by `created_at`, `id`; the prefix is sealed in `topic.work` | WM-03 |
-| `board` | `id` PK, `org_id`, `topic_id`, `mode` CHECK in (`scrum`,`kanban`), `swimlane` CHECK in (`none`,`assignee`,`epic`,`urgency`), `estimate` CHECK in (`points`,`time`,`count`), `completed_days`, `backlog_split`, `position`, `version`, `created_by`, `created_at`, `archived_at` NULL | a board of a topic; names sealed in `board.profile`; a topic without a row has the computed default board; at most 20 live per topic | WM-05 |
-| `board_column` | `id` PK, `board_id` → `board`, `position`, `wip_max` NULL, `archived_at` NULL | at most 20 live per board | WM-05 |
-| `board_column_status` | `id` PK, `board_id`, `column_id` → `board_column`, `status_id` NULL → `workflow_status`, `category` NULL, `ended_at` NULL | which status (or category of the default workflow) stands in which column; one open row per status and board | WM-05 |
-| `sprint` | `id` PK, `org_id`, `board_id` → `board`, `number`, `state` CHECK in (`future`,`active`,`closed`), `start_date` NULL, `end_date` NULL, `started_at`, `started_by`, `completed_at`, `completed_by`, `position`, `created_by`, `created_at`, `archived_at` NULL | name and goal sealed in `sprint.profile`; at most one active sprint per board (partial unique index) | WM-07 |
-| `work_status_change` [P] | (`audit_seq`,`task_id`) PK, `org_id`, `wg_id`, `topic_id` NULL, `at`, `kind` CHECK in (`created`,`moved`,`topic`), `from_status_id`, `from_category`, `to_status_id`, `to_category` | projection of the audit rows `task.create`, `task.fields`, `task.close` for the cumulative flow and created against resolved; rebuilt by `agent-hub rebuild-projections`, also for rows from before the package | WM-12 |
-| `work_sprint_change` [P] | (`audit_seq`,`task_id`,`kind`) PK, `sprint_id` → `sprint`, `org_id`, `wg_id`, `at`, `kind` CHECK in (`added`,`removed`,`completed`,`reopened`,`estimate`), `points_delta`, `seconds_delta` | projection of the audit rows for burndown, burnup, velocity and sprint health | WM-12 |
-| `automation_rule` | `id` PK, `org_id`, `topic_id` NULL, `trigger`, `trigger_params` jsonb, `conditions` jsonb, `actions` jsonb, `enabled`, `version`, `created_by`, `created_at`, `updated_by`, `updated_at`, `archived_at` NULL | a rule in codes and IDs (catalogs of ADR-906 §8); name and description sealed in `automation.profile` | WM-14 |
-| `automation_event` | `id` PK, `org_id`, `topic_id` NULL, `task_id` NULL, `sprint_id` NULL, `trigger`, `payload` jsonb, `depth`, `cause_run_id` NULL, `created_at`, `processed_at` NULL | a change that may trigger rules, written in the transaction of the change and worked off by the job `work.automation`; a processed row stays | WM-14 |
-| `automation_run` [AO] | `id` PK, `rule_id` → `automation_rule`, `rule_version`, `org_id`, `task_id` NULL, `event_id` → `automation_event`, `trigger`, `at`, `result` CHECK in (`done`,`no_match`,`failed`,`loop_stopped`,`throttled`), `error_code` NULL, `actions` jsonb, `depth`, `cause_run_id` NULL | the record of every run of a rule | WM-14 |
-| `task_offer` | `id` PK, `org_id`, `task_id` → `task`, `rule_id`, `run_id`, `offered_at`, `answered_at` NULL, `answer` CHECK in (`started`,`dismissed`) NULL, `answered_by` NULL | a rule's offer to start an agent and the person's answer; one open offer per task | WM-14 |
-| `task_watcher` | `id` PK, `org_id`, `task_id` → `task`, `user_id`, `since`, `source` CHECK in (`manual`,`creator`,`assignee`,`mention`,`rule`), `ended_at` NULL, `ended_by` NULL | who watches a task; unwatching sets `ended_at` and keeps the row; at most 200 open per task | WM-16 |
-| `task_mention` | `id` PK, `org_id`, `task_id`, `event_id`, `user_id`, `by_id`, `at`; unique (`event_id`,`user_id`) | who was mentioned in which event of a task, as the writer's client named it | WM-16 |
-| `work_log` | `id` PK, `org_id`, `wg_id`, `task_id` → `task`, `user_id`, `started_at`, `seconds` CHECK 60–604800, `created_at`, `created_by`, `voided_at` NULL, `voided_by` NULL, `replaces_id` NULL → `work_log` | logged work; never changed: an edit voids the row and adds one; the note is sealed in `task.worklog` | WM-16 |
+| Table | Columns | Notes | Storage (§2.10) | Package |
+|---|---|---|---|---|
+| `workflow` | `id` PK, `org_id`, `version`, `created_by`, `created_at`, `archived_at` NULL, `archived_by` NULL | a workflow of an organization; its name is sealed in `workflow.profile`; at most 50 live per organization | `HISTORY` (`version`, the archive mark and its taking back are overwritten) | WM-02 |
+| `workflow_status` | `id` PK, `workflow_id` → `workflow`, `org_id`, `category` CHECK in (`todo`,`inProgress`,`completed`), `position`, `initial`, `category_default`, `archived_at` NULL | exactly one live `initial` status per workflow and one live `category_default` per category (partial unique indexes); at most 30 live | `HISTORY` | WM-02 |
+| `workflow_transition` | `id` PK, `workflow_id`, `from_status_id` NULL (from every status), `to_status_id`, `conditions` jsonb (codes and IDs of the closed catalog, ADR-906 §1 item 7), `position`, `archived_at` NULL | one live transition per pair; at most 200 live | `HISTORY` | WM-02 |
+| `workflow_resolution` | `id` PK, `workflow_id`, `position`, `is_default`, `archived_at` NULL | at most 20 live | `HISTORY` | WM-02 |
+| `topic_workflow` | `topic_id` PK, `org_id`, `workflow_id` NULL → `workflow`, `change_pending`, `updated_by`, `updated_at` | the workflow of a topic; no row or NULL: the built-in default workflow | `HISTORY` | WM-02 |
+| `workflow_change` | `id` PK, `org_id`, `topic_id`, `from_workflow_id` NULL, `to_workflow_id` NULL, `mapping` jsonb, `requested_by`, `requested_at`, `done_at` NULL | every change of a topic's workflow with its status mapping; the job `work.workflow_change` works it off; how many tasks it moved is the number of its audit rows | `kept` (`done_at` set once) | WM-02 |
+| `issue_type` | `id` PK, `org_id`, `level` CHECK in (`epic`,`standard`,`subtask`), `icon` (a code of the closed icon list), `color`, `created_by`, `created_at`, `archived_at` NULL | an own type of an organization; its name is sealed in `type.profile`; at most 50 live | `HISTORY` | WM-03 |
+| `topic_type` | `id` PK, `topic_id`, `org_id`, `issue_type`, `type_id` NULL → `issue_type`, `position`, `hidden_at` NULL | the types a topic offers; no rows: the five built-in types | `HISTORY` | WM-03 |
+| `topic_key_counter` | `topic_id` PK, `org_id`, `last` bigint | exists from the start of a topic's keys (`POST …/keys/start`); the last key number of the topic | `cursor` (like `task_counter`) | WM-03 |
+| `task_key` | (`topic_id`,`number`) PK, `task_id` → `task`, `org_id`, `assigned_at`, `ended_at` NULL; unique (`task_id`) WHERE `ended_at` IS NULL | every key number ever given; a number is never reused, an ended key keeps resolving to its task; filled by the start of a topic's keys and from then on for every task that gets the topic; no migration assigns a key; the prefix is sealed in `topic.work` | `kept` (`ended_at` set once) | WM-03 |
+| `board` | `id` PK, `org_id`, `topic_id`, `mode` CHECK in (`scrum`,`kanban`), `swimlane` CHECK in (`none`,`assignee`,`epic`,`urgency`), `estimate` CHECK in (`points`,`time`,`count`), `completed_days`, `backlog_split`, `position`, `version`, `created_by`, `created_at`, `archived_at` NULL | a board of a topic; names sealed in `board.profile`; a topic without a row has the computed default board; at most 20 live per topic | `HISTORY` | WM-05 |
+| `board_column` | `id` PK, `board_id` → `board`, `position`, `wip_max` NULL, `archived_at` NULL | at most 20 live per board | `HISTORY` | WM-05 |
+| `board_column_status` | `id` PK, `board_id`, `column_id` → `board_column`, `status_id` NULL → `workflow_status`, `category` NULL, `ended_at` NULL | which status (or category of the default workflow) stands in which column; one open row per status and board; a changed map ends the row and adds one | `kept` (`ended_at` set once) | WM-05 |
+| `sprint` | `id` PK, `org_id`, `board_id` → `board`, `number`, `state` CHECK in (`future`,`active`,`closed`), `start_date` NULL, `end_date` NULL, `started_at`, `started_by`, `completed_at`, `completed_by`, `position`, `created_by`, `created_at`, `archived_at` NULL | name and goal sealed in `sprint.profile`; at most one active sprint per board (partial unique index) | `HISTORY` | WM-07 |
+| `work_status_change` [P] | (`audit_seq`,`task_id`) PK, `org_id`, `wg_id`, `topic_id` NULL, `at`, `kind` CHECK in (`created`,`moved`,`topic`), `from_status_id`, `from_category`, `to_status_id`, `to_category` | projection of the audit rows `task.create`, `task.fields`, `task.close` for the cumulative flow and created against resolved; rebuilt by `agent-hub rebuild-projections`, also for rows from before the package; written whatever the feature switch says | `projection` (from `audit`) | WM-12 |
+| `work_sprint_change` [P] | (`audit_seq`,`task_id`,`kind`) PK, `sprint_id` → `sprint`, `org_id`, `wg_id`, `at`, `kind` CHECK in (`added`,`removed`,`completed`,`reopened`,`estimate`), `points_delta`, `seconds_delta` | projection of the audit rows for burndown, burnup, velocity and sprint health | `projection` (from `audit`) | WM-12 |
+| `automation_rule` | `id` PK, `org_id`, `topic_id` NULL, `trigger`, `trigger_params` jsonb, `conditions` jsonb, `actions` jsonb, `enabled`, `version`, `created_by`, `created_at`, `updated_by`, `updated_at`, `archived_at` NULL | a rule in codes and IDs (catalogs of ADR-906 §8); name and description sealed in `automation.profile`; `updated_by` is the author whose rights the rule acts with | `HISTORY` | WM-14 |
+| `automation_event` | `id` PK, `org_id`, `topic_id` NULL, `task_id` NULL, `sprint_id` NULL, `trigger`, `payload` jsonb, `depth`, `cause_run_id` NULL, `created_at`, `processed_at` NULL | a change that may trigger rules, written in the transaction of the change and worked off by the job `work.automation`; a processed row stays | `kept` (`processed_at` set once) | WM-14 |
+| `automation_run` [AO] | `id` PK, `rule_id` → `automation_rule`, `rule_version`, `org_id`, `task_id` NULL, `event_id` → `automation_event`, `trigger`, `at`, `result` CHECK in (`done`,`no_match`,`not_permitted`,`failed`,`loop_stopped`,`throttled`), `error_code` NULL, `actions` jsonb, `depth`, `cause_run_id` NULL | the record of every run of a rule | append-only | WM-14 |
+| `task_offer` | `id` PK, `org_id`, `task_id` → `task`, `rule_id`, `run_id`, `offered_at`, `answered_at` NULL, `answer` CHECK in (`started`,`dismissed`) NULL, `answered_by` NULL | a rule's offer to start an agent and the person's answer; one open offer per task | `kept` (the three answer columns set once together) | WM-14 |
+| `task_watcher` | `id` PK, `org_id`, `task_id` → `task`, `user_id`, `since`, `source` CHECK in (`manual`,`creator`,`assignee`,`mention`,`rule`), `ended_at` NULL, `ended_by` NULL | who watches a task; unwatching sets `ended_at` and keeps the row, watching again adds a row (as `task_pin`); at most 200 open per task | `kept` (`ended_at`, `ended_by` set once together) | WM-16a |
+| `task_mention` [AO] | `id` PK, `org_id`, `task_id`, `event_id`, `user_id`, `by_id`, `at`; unique (`event_id`,`user_id`) | who was mentioned in which event of a task, as the writer's client named it | append-only | WM-16a |
+| `work_log` | `id` PK, `org_id`, `wg_id`, `task_id` → `task`, `user_id`, `started_at`, `seconds` CHECK 60–604800, `created_at`, `created_by`, `voided_at` NULL, `voided_by` NULL, `replaces_id` NULL → `work_log` | logged work; never changed: an edit voids the row and adds one; the note is sealed in `task.worklog` | `kept` (`voided_at`, `voided_by` set once together) | WM-16b |
 
-Changes of existing tables: `user_settings` gains `theme` (`system` default, `light`, `dark`; WM-04),
-`work_notifications` jsonb (WM-16) and `shortcuts` bool default true (WM-23); the `kind` check of `notification` (§2.6)
-gains `task.assigned`, `task.status`, `task.changed`, `task.mentioned`, `task.due`, `task.agent_offer`,
-`automation.notice` and `sprint.state` (WM-16); the `actor_kind` check of `audit` (§2.9) gains `automation` (WM-14: a
-rule as actor, `actor_id` = the rule). All new tables are exported with their organization.
+Changes of existing tables: `user_settings` (in `HISTORY`, so its trigger keeps the new columns too) gains `theme`
+(`system` default, `light`, `dark`; WM-04), `work_notifications` jsonb (WM-16a) and `shortcuts` bool default true
+(WM-23); the `kind` check of `notification` (§2.6, in `HISTORY`) gains `task.assigned`, `task.status`, `task.changed`,
+`task.mentioned`, `task.due`, `task.agent_offer`, `automation.notice` and `sprint.state` (WM-16a); the `actor_kind`
+check of `audit` (§2.9) gains `automation` (WM-14: a rule as actor, `actor_id` = the rule, `on_behalf_of` = its
+author). All new tables are exported with their organization.
 
 ### 2.5 Operations
 
