@@ -32,6 +32,15 @@ that fails one point is no candidate, whatever its score:
 6. **not refused since its last report** (`Candidate.refused`, KOR-14, ADR-049): a device that refused a session of the
    workgroup for lack of capacity is no candidate for the workgroup until its next heartbeat; then it is judged from
    its report like every other device. There is no last resort: when no device is eligible the session waits.
+7. **room for the session's work while another device has it** (ADR-910, the owner's decision of 2026-12-10): a device
+   that is *strained* (`Capacity.strain`) - work VMs wait in its queue (`queue`: `vms_queued` above 0, or the queued RAM
+   leaves too little, the reason `queued`), it has neither a free VM slot nor a ready pool VM (`slots`), or its really
+   free or promisable RAM is short (`memory`: the reasons `memory` and `promised`; `slots` also for an older runner's
+   reason `slots`) - is no candidate while at least one device that passed points 1-6 is not strained. Every work VM of
+   a session starts on the session's device (ADR-059 decision 11), so a session placed there would wait in that queue
+   with every test run it asks for. When every device that passed points 1-6 is strained, all of them stay eligible and
+   the score orders them as before, so nothing waits that waited not before and devices that are alike keep the order of
+   points 1-6.
 
 Nothing eligible: `device_offline` without an online device; `credit_exhausted` when an online device was skipped for
 the credit (the task waits and is placed once credit is added); `load_unknown` when the online devices with the keys
@@ -133,6 +142,14 @@ REASON_SLOTS = "slots"
 """A runner that does not report its free memory (before DEVICE-CPU): less than a tenth of its VM slots are free."""
 CAPACITY_REASONS = (REASON_MEMORY, REASON_PROMISED, REASON_QUEUED, REASON_SLOTS)
 """Every reason of the capacity warning, in the order a device's reasons are listed (`Capacity.reasons`)."""
+STRAIN_QUEUE = "queue"
+"""Work or CI VMs wait in the device's queue (`vms_queued` above 0, or the reason `queued`)."""
+STRAIN_SLOTS = "slots"
+"""The device has neither a free VM slot nor a ready pool VM (or, before DEVICE-CPU, the reason `slots`)."""
+STRAIN_MEMORY = "memory"
+"""The really free or the promisable RAM is short (the reasons `memory` and `promised`)."""
+STRAINS = (STRAIN_QUEUE, STRAIN_SLOTS, STRAIN_MEMORY)
+"""Every strain of a device, in the order `Capacity.strain` lists them (module docstring, point 7)."""
 CAPACITY_FIELDS = ("capacity", "capacity_low", "capacity_reasons", "memory_use", "load", "session_limit")
 """The fields `Capacity.fields` gives every device row of the API."""
 MAX_COUNT = 9007199254740991
@@ -276,6 +293,22 @@ class Capacity:
     def low(self) -> bool:
         """The capacity warning (module docstring): something is short (`reasons`)."""
         return bool(self.reasons)
+
+    @property
+    def strain(self) -> tuple[str, ...]:
+        """Why a new session's work would wait on this device (module docstring, point 7; `STRAINS`): `queue` while
+        VMs wait in its queue (`vms_queued` above 0, or the reason `queued`), `slots` without a free VM slot and a
+        ready pool VM (or with an older runner's reason `slots`), `memory` while the really free or the promisable RAM
+        is short (the reasons `memory`, `promised`). Empty for a device with room for the work."""
+        reasons = self.reasons
+        found: list[str] = []
+        if self.optional.get("vms_queued", 0) > 0 or REASON_QUEUED in reasons:
+            found.append(STRAIN_QUEUE)
+        if self.vm_slots_free + self.pool_ready == 0 or REASON_SLOTS in reasons:
+            found.append(STRAIN_SLOTS)
+        if REASON_MEMORY in reasons or REASON_PROMISED in reasons:
+            found.append(STRAIN_MEMORY)
+        return tuple(found)
 
     def warning(self) -> dict[str, Any]:
         """`capacity_low` and `capacity_reasons` of a device in the API's device lists (03-api.md section 4.6.2)."""
@@ -472,7 +505,8 @@ def judge(candidates: Iterable[Candidate], now: datetime) -> Judged:
     """Which candidates are eligible at `now` (module docstring): the yes or no of every point in its order, the
     first failed point named as the placement log names it - `offline`, `keys`, `unpaid`, `none` (the device never
     reported a score), `stale(<seconds>)` (its score is older than `LOAD_FRESH_SECONDS`), `full` (no room for the
-    session), `refused` (it refused the workgroup since its last report)."""
+    session), `refused` (it refused the workgroup since its last report), `strained(<strains>)` (its work would wait
+    while another device that passed the points before has room for it, point 7; the strains joined by `+`)."""
     eligible: list[tuple[int, Candidate, Fit]] = []
     others: list[tuple[Candidate, str]] = []
     for item in candidates:
@@ -491,6 +525,11 @@ def judge(candidates: Iterable[Candidate], now: datetime) -> Judged:
             others.append((item, "refused"))
         else:
             eligible.append((load.score, item, fit))
+    # point 7: a strained device only while every device that passed points 1-6 is strained (ADR-910)
+    if any(not row[1].capacity.strain for row in eligible):
+        strained = [item for _score, item, _fit in eligible if item.capacity.strain]
+        others.extend((item, f"strained({'+'.join(item.capacity.strain)})") for item in strained)
+        eligible = [row for row in eligible if not row[1].capacity.strain]
     # the whole order: the lowest stored score, then the smallest device ID (ADR-819 section 4)
     eligible.sort(key=lambda row: (row[0], row[1].device_id))
     return Judged(tuple(eligible), tuple(others))

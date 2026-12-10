@@ -1,0 +1,216 @@
+"""U-HUB-scheduler (strain, ADR-910): a device whose work would wait takes no new session while another device has room.
+
+The finding of 2026-12-10: a small device (12 CPUs, 32 GiB, 3 VM slots, none free) held 52 sessions and 26 work VMs in
+its queue (208 GiB queued) while two large devices of the same organization had 10 and 43 free slots and nothing
+queued. Work VMs start only on their session's device (ADR-059 decision 11), so test runs there waited 45 minutes and
+timed out. Point 7 of `agent_hub.scheduler.core` keeps a strained device out while another device has room; when every
+device is strained, or none is, the order of ADR-819 stays exactly as it was.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub.capacity.room import eligible
+from agent_hub.scheduler.core import (
+    RUNNING,
+    STRAIN_MEMORY,
+    STRAIN_QUEUE,
+    STRAIN_SLOTS,
+    STRAINS,
+    Candidate,
+    Capacity,
+    Load,
+    NoPlacement,
+    Placement,
+    Vm,
+    choose,
+    judge,
+)
+
+MINI = "01900000-0000-7000-8000-00000000000a"
+"""The small device: its ID is the smallest, so a tie would choose it."""
+STUDIO = "01900000-0000-7000-8000-00000000000b"
+ULTRA = "01900000-0000-7000-8000-00000000000c"
+NOW = datetime(2026, 12, 10, 16, 30, 0, tzinfo=UTC)
+
+
+def mini(**changes: Any) -> Capacity:
+    """The small device as monitoring showed it on 2026-12-10 (its counters as the runner reports them)."""
+    return Capacity.of(
+        {
+            "vm_memory_budget_mib": 28672,
+            "vm_memory_used_mib": 20000,
+            "vm_slots_total": 3,
+            "vm_slots_free": 0,
+            "pool_ready": 0,
+            "memory_free_mib": 8672,
+            "memory_measured_free_mib": 8672,
+            "memory_promised_mib": 33600,
+            "memory_promise_max_mib": 57344,
+            "memory_queued_mib": 212992,
+            "vms_queued": 26,
+            "sessions_active": 29,
+        }
+        | changes
+    )
+
+
+def studio(free: int = 10, **changes: Any) -> Capacity:
+    """A large device with free slots, free RAM and an empty queue."""
+    return Capacity.of(
+        {
+            "vm_memory_budget_mib": 229376,
+            "vm_memory_used_mib": 120000,
+            "vm_slots_total": 28,
+            "vm_slots_free": free,
+            "pool_ready": 0,
+            "memory_free_mib": 100000,
+            "memory_measured_free_mib": 100000,
+            "memory_queued_mib": 0,
+            "vms_queued": 0,
+        }
+        | changes
+    )
+
+
+def device(device_id: str, capacity: Capacity, score: int, *, vm: bool = False, **fields: Any) -> Candidate:
+    """An online, paid candidate with the keys, a fresh score and, with `vm`, a running VM of the workgroup."""
+    vms = (Vm(f"vm-{device_id[-8:]}", RUNNING, 3),) if vm else ()
+    load = Load(score=score, measured_at=NOW - timedelta(seconds=5))
+    return Candidate(device_id=device_id, online=True, capacity=capacity, vms=vms, load=load, **fields)
+
+
+def placed(*candidates: Candidate) -> Placement:
+    decision = choose(candidates, now=NOW)
+    assert isinstance(decision, Placement)
+    return decision
+
+
+# --- the strains of a device ---
+
+
+def test_the_small_device_of_the_finding_is_strained_by_its_queue_and_its_slots() -> None:
+    assert STRAINS == (STRAIN_QUEUE, STRAIN_SLOTS, STRAIN_MEMORY)
+    assert mini().strain == (STRAIN_QUEUE, STRAIN_SLOTS)
+    assert studio().strain == ()
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        ({}, ()),
+        ({"vms_queued": 1}, (STRAIN_QUEUE,)),  # one VM waits: the next one waits behind it
+        # no VM waits by count, but the queued RAM leaves less than a tenth (the warning's reason `queued`)
+        ({"memory_queued_mib": 95000}, (STRAIN_QUEUE,)),
+        ({"vm_slots_free": 0}, (STRAIN_SLOTS,)),
+        ({"vm_slots_free": 0, "pool_ready": 1}, ()),  # a ready pool VM takes no slot
+        ({"memory_measured_free_mib": 1000, "memory_free_mib": 1000}, (STRAIN_MEMORY,)),  # the RAM itself
+        ({"memory_free_mib": 1000}, (STRAIN_MEMORY,)),  # the promise is short below the measured room
+        (
+            {"vms_queued": 2, "vm_slots_free": 0, "memory_measured_free_mib": 0, "memory_free_mib": 0},
+            (STRAIN_QUEUE, STRAIN_SLOTS, STRAIN_MEMORY),
+        ),
+    ],
+)
+def test_each_strain_from_the_reported_counters(changes: dict[str, int], expected: tuple[str, ...]) -> None:
+    assert studio(**changes).strain == expected
+
+
+def test_an_older_runner_is_strained_by_its_slots_reason() -> None:
+    """A runner before DEVICE-CPU reports no free memory: its warning `slots` (under a tenth free) is the strain."""
+    older = Capacity.of({"vm_memory_budget_mib": 65536, "vm_slots_total": 20, "vm_slots_free": 1})
+    assert older.reasons == ("slots",)
+    assert older.strain == (STRAIN_SLOTS,)
+    roomy = Capacity.of({"vm_memory_budget_mib": 65536, "vm_slots_total": 20, "vm_slots_free": 10})
+    assert roomy.strain == ()
+
+
+def test_a_runner_before_capacity_state_is_strained_by_its_memory_figure() -> None:
+    """Before CAPACITY-STATE the runner reports one figure, the room less its queue: short means `memory`."""
+    before = Capacity.of(
+        {"vm_memory_budget_mib": 65536, "vm_slots_total": 8, "vm_slots_free": 4, "memory_free_mib": 10}
+    )
+    assert before.reasons == ("memory",)
+    assert before.strain == (STRAIN_MEMORY,)
+
+
+# --- the placement ---
+
+
+def test_the_overloaded_small_device_takes_no_new_session_while_the_large_ones_have_room() -> None:
+    """The finding: the small device has the lowest score and the workgroup's running VM, the large ones have room.
+    The session goes to the least loaded large device, and the log names why the small one was passed over."""
+    small = device(MINI, mini(), 20, vm=True)
+    assert small.fit().level == 1  # without point 7 it would take the session: lowest score, running VM
+    decision = placed(small, device(STUDIO, studio(free=10), 45), device(ULTRA, studio(free=43), 30))
+    assert decision.device_id == ULTRA
+    assert decision.detail == (
+        f"score=30 new_vm=yes pinned=no candidates={ULTRA}:30,{STUDIO}:45 not_eligible={MINI}:strained(queue+slots)"
+    )
+
+
+def test_a_queued_work_vm_alone_keeps_a_device_out() -> None:
+    """A device with free slots but VMs in its queue is passed over for a device with an empty queue."""
+    queued = device(MINI, studio(vms_queued=3, memory_queued_mib=12288), 10)
+    assert placed(queued, device(STUDIO, studio(), 80)).device_id == STUDIO
+
+
+def test_every_device_strained_the_score_orders_them_as_before() -> None:
+    """No device has room for the work: all stay eligible and the lowest score takes the session, so a workgroup
+    with strained devices only never waits for point 7."""
+    decision = placed(device(MINI, mini(), 20, vm=True), device(STUDIO, studio(vms_queued=2), 45))
+    assert decision.device_id == MINI
+    assert decision.detail == f"score=20 new_vm=no pinned=no candidates={MINI}:20,{STUDIO}:45 not_eligible=-"
+
+
+def test_a_single_strained_device_still_takes_the_session() -> None:
+    """An organization with one device: its strain never makes the session wait."""
+    assert placed(device(MINI, mini(), 99, vm=True)).device_id == MINI
+
+
+def test_a_chosen_strained_device_keeps_its_rule() -> None:
+    """A device a person chose is the only candidate: its strain decides nothing."""
+    decision = choose([device(MINI, mini(), 99, vm=True)], now=NOW, pinned=True)
+    assert isinstance(decision, Placement)
+    assert decision.device_id == MINI
+
+
+def test_equal_devices_keep_the_order_of_adr_819() -> None:
+    """No regression when all devices are alike: without strain, and with the same strain, the lowest score wins and
+    the smallest ID among equal scores."""
+    alike = [device(ULTRA, studio(), 40), device(STUDIO, studio(), 40), device(MINI, studio(), 40)]
+    assert placed(*alike).device_id == MINI
+    assert placed(device(ULTRA, studio(), 39), device(MINI, studio(), 40)).device_id == ULTRA
+    strained = [device(ULTRA, mini(), 40, vm=True), device(STUDIO, mini(), 40, vm=True)]
+    assert placed(*strained).device_id == STUDIO
+
+
+def test_a_strained_device_is_judged_only_after_the_points_before() -> None:
+    """Only a device that passed points 1-6 frees the others' strain: a roomy device that is offline, stale or full
+    does not keep the strained one out, and the strained one is then named with nothing."""
+    small = device(MINI, mini(), 20, vm=True)
+    offline = Candidate(device_id=STUDIO, online=False, capacity=studio(), load=Load(10, NOW))
+    stale = Candidate(device_id=ULTRA, online=True, capacity=studio(), load=Load(10, NOW - timedelta(seconds=31)))
+    judged = judge([small, offline, stale], NOW)
+    assert [item.device_id for _score, item, _fit in judged.eligible] == [MINI]
+    assert [(item.device_id, reason) for item, reason in judged.not_eligible] == [
+        (STUDIO, "offline"),
+        (ULTRA, "stale(31)"),
+    ]
+
+
+def test_a_handed_start_or_a_move_targets_only_a_device_with_room() -> None:
+    """The targets of ADR-631 (a moved task, a handed test run or CI check, a child placed elsewhere) are the
+    scheduler's eligible devices (`agent_hub.capacity.room.eligible`): no strained device while a roomy one is."""
+    found = eligible([device(MINI, mini(), 5, vm=True), device(STUDIO, studio(), 45), device(ULTRA, studio(), 30)], NOW)
+    assert [item.device_id for item, _fit in found] == [ULTRA, STUDIO]
+
+
+def test_without_any_eligible_device_the_waiting_reason_is_unchanged() -> None:
+    """Point 7 never turns a placement into a wait: with nothing eligible the reasons are those of points 1-6."""
+    refused = device(MINI, mini(), 20, vm=True, refused=True)
+    assert choose([refused], now=NOW) == NoPlacement("capacity_exhausted")

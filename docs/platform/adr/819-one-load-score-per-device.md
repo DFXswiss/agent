@@ -7,7 +7,9 @@ step 2, the removal of the two old heartbeat counters from the contract, is the 
 Replaces the order of the devices in [ADR-471](471-platform-devices-serve-every-organization.md) §4 with its addendum
 of 2026-12-07 and in [ADR-075](075-resource-choice.md) §3. Amends [ADR-631](631-a-task-moves-off-a-device-short-of-room.md)
 §1 (its terms "short" and "room" were ADR-626's) and the CPU and reason parts of the contract changes DEVICE-CPU and
-CAPACITY-STATE.
+CAPACITY-STATE. Amended by [ADR-910](910-a-strained-device-takes-no-new-session-while-another-has-room.md)
+(2026-12-10, the owner's decision): §5 gets point 7, a strained device is not eligible while another device has room
+for the session's work; the order is unchanged.
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§3](../KONZEPT.md#k-3)
 - Deviates from DESIGN.md: no

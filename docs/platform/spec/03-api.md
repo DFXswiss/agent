@@ -442,7 +442,11 @@ credit is used up; (4) **a fresh score** - its stored score was measured at most
 before the hub's clock (`LOAD_FRESH_SECONDS`); the hub never falls back to an older score, another figure or a
 default, so a device that never reported a measurement, a device of a runner release before E-71 and a device whose
 measurement fails take no new session; (5) **room for the session** (`Candidate.fit`, below): a VM of the workgroup
-on the device with room, or a new VM is possible; (6) **not refused since its last report** (below). The fit also
+on the device with room, or a new VM is possible; (6) **not refused since its last report** (below); (7) **room for
+the session's work while another device has it** (ADR-910): a *strained* device (`Capacity.strain`: `queue` - VMs wait
+in its queue, `vms_queued` above 0 or the warning's reason `queued`; `slots` - no free VM slot and no ready pool VM, or
+an older runner's reason `slots`; `memory` - the reasons `memory` or `promised`) is no candidate while a device that
+passed points 1-6 is not strained; when every such device is strained, all stay eligible. The fit also
 gives the countdown estimate and nothing else: a running VM of the workgroup with room 2500 ms, a stopped one
 6500 ms, a new VM with `pool_ready > 0` 3000 ms else 8000 ms.
 
@@ -451,7 +455,7 @@ candidates=<device>:<score>,… not_eligible=<device>:<reason>,…` (INFO on the
 hub's log configuration writes to stderr): `candidates` names every eligible device with the score the decision used,
 in the order of the decision (the first one is the chosen device); `not_eligible` every other device of the workgroup
 with the first point it failed on - `offline`, `keys`, `unpaid`, `none` (it never reported a score),
-`stale(<seconds>)`, `full`, `refused` - or `-`.
+`stale(<seconds>)`, `full`, `refused`, `strained(<strains joined by +>)` - or `-`.
 No candidate: task stays `scheduling` with reason `device_offline`, `load_unknown` (devices are online, hold the keys
 and are paid, but none of them has a fresh score; the hub also logs `scheduler.waiting session= reason=load_unknown
 not_eligible=…` once per change of the reason) or `capacity_exhausted`; the hub re-runs the
