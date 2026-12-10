@@ -194,22 +194,109 @@ def test_the_owner_sees_every_person_with_the_estimated_share(meter: Meter) -> N
     assert week["total"]["tokens"] == tokens * 5
 
 
-def test_another_person_sees_only_their_own_row(meter: Meter) -> None:
+def test_a_member_sees_the_whole_use_of_the_workspace(meter: Meter) -> None:
+    """ADR-896: another owner's subscription the caller's sessions may use through the caller's organization is one of
+    the caller's workspace: every person of the organization's use and the total, like the owner."""
     writer, reader = meter.scene.writer, meter.scene.reader
     shared = _record(meter, reader, primary=False)
     _use(meter, shared, reader, orgs=[meter.desk.org])
+    # nobody used it yet: a subscription of the workspace is listed only once somebody used it
+    assert _usage(writer, "period=week")["subscriptions"] == []
     task, session = meter.session("subscription")
     _prompts(meter, task, writer, reader)
     assert _push(meter, session, shared, triggered_by=writer.id) == ("ok", None)
     assert _push(meter, session, shared, triggered_by=reader.id) == ("ok", None)
+    tokens = sum(COUNTS.values())
     [theirs] = _usage(writer, "period=week")["subscriptions"]
-    assert (theirs["own"], theirs["owner_id"], theirs["total"]) == (False, reader.id, None)
-    assert [(p["user_id"], p["token_share"]) for p in theirs["people"]] == [(writer.id, 0.5)]
-    # the owner sees both people
+    assert (theirs["own"], theirs["workspace"], theirs["owner_id"]) == (False, True, reader.id)
+    assert theirs["total"] == {
+        "requests": 2,
+        **{name: value * 2 for name, value in COUNTS.items()},
+        "tokens": tokens * 2,
+        "sessions": 1,
+    }
+    assert sorted((p["user_id"], p["token_share"]) for p in theirs["people"]) == sorted(
+        [(writer.id, 0.5), (reader.id, 0.5)]
+    )
+    # every person's sessions as well
+    assert {p["user_id"]: [row["session_id"] for row in p["by_session"]] for p in theirs["people"]} == {
+        writer.id: [session],
+        reader.id: [session],
+    }
+    # the owner sees both people, as before
     [owned] = _usage(reader, "period=week")["subscriptions"]
-    assert (owned["own"], {p["user_id"] for p in owned["people"]}) == (True, {writer.id, reader.id})
-    # somebody who used none of it sees nothing of it
-    assert _usage(meter.scene.admin, "period=week")["subscriptions"] == []
+    assert (owned["own"], owned["workspace"], {p["user_id"] for p in owned["people"]}) == (
+        True,
+        False,
+        {writer.id, reader.id},
+    )
+    # a member who used none of it sees it all the same
+    [seen] = _usage(meter.scene.admin, "period=week")["subscriptions"]
+    assert (seen["workspace"], seen["total"], seen["people"]) == (True, theirs["total"], theirs["people"])
+
+
+def test_an_answer_above_its_bound_is_logged_never_cut(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The workspace may hold more subscriptions than the contract's bound (`MAX_ANSWER`): logged, never cut."""
+    assert usage.MAX_ANSWER == 200 + 5000 + 1000
+    writer = meter.scene.writer
+    _record(meter, writer, primary=True)
+    _record(meter, writer, primary=False)
+    monkeypatch.setattr(usage, "MAX_ANSWER", 1)
+    with caplog.at_level("WARNING", logger="agent_hub.subscriptions"):
+        assert len(_usage(writer, "period=week")["subscriptions"]) == 2
+    assert f"subscriptions_usage_over_answer user={writer.id} count=2 bound=1" in caplog.text
+    caplog.clear()
+    monkeypatch.setattr(usage, "MAX_ANSWER", 2)
+    with caplog.at_level("WARNING", logger="agent_hub.subscriptions"):
+        assert len(_usage(writer, "period=week")["subscriptions"]) == 2
+    assert "subscriptions_usage_over_answer" not in caplog.text
+
+
+def test_the_use_of_another_organization_and_outside_the_workspace_stays_hidden(meter: Meter) -> None:
+    """The use of a workspace subscription by another organization's sessions is not the member's to see (ADR-896
+    section 2); another owner's subscription outside the workspace keeps the caller's row only (ADR-103 section 3)."""
+    writer, reader, admin = meter.scene.writer, meter.scene.reader, meter.scene.admin
+    elsewhere = new_id()
+    shared = _record(meter, reader, primary=False)
+    _use(meter, shared, reader, orgs=[meter.desk.org])
+    theirs = _record(meter, reader, primary=True)  # the reader's own sessions only: no workspace subscription
+    now = meter.hub.clock()
+    for record, person, org, tokens in (
+        (shared, reader, meter.desk.org, 100),
+        (shared, reader, elsewhere, 1000),  # the reader's use in another organization
+        (shared, writer, elsewhere, 10),  # the writer's own use counts wherever it was
+        (theirs, writer, meter.desk.org, 7),
+        (theirs, reader, meter.desk.org, 9),
+    ):
+        meter.execute(
+            "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+            " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"
+            " VALUES (%s, %s, %s, %s, %s, %s, 1, %s, 0, 0, 0)",
+            record,
+            reader.id,
+            person.id,
+            org,
+            new_id(),
+            slot_of(now - timedelta(minutes=10)),
+            tokens,
+        )
+    found = {entry["subscription_id"]: entry for entry in _usage(writer, "period=week")["subscriptions"]}
+    assert set(found) == {shared, theirs}
+    entry = found[shared]
+    assert (entry["workspace"], entry["total"]["tokens"]) == (True, 110)
+    # the shares stay those of all tokens on the subscription
+    assert sorted((p["user_id"], p["tokens"], p["token_share"]) for p in entry["people"]) == sorted(
+        [(reader.id, 100, 100 / 1110), (writer.id, 10, 10 / 1110)]
+    )
+    outside = found[theirs]
+    assert (outside["workspace"], outside["total"]) == (False, None)
+    assert [(p["user_id"], p["tokens"]) for p in outside["people"]] == [(writer.id, 7)]
+    # the admin used neither: the workspace's use of the scene's organization only
+    [seen] = _usage(admin, "period=week")["subscriptions"]
+    assert (seen["subscription_id"], seen["total"]["tokens"]) == (shared, 100)
+    assert [p["user_id"] for p in seen["people"]] == [reader.id]
 
 
 def test_another_persons_window_counts_from_its_start(meter: Meter) -> None:

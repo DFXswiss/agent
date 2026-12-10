@@ -551,21 +551,29 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   **Token use per hour** (SUB-HOURS, 2026-12-07: "ein Diagramm mit dem Tokenverbrauch pro Stunde als Balken"): directly
   below the course of "net free", a bar chart (`HoursChart`): one bar per hour of the range of that chart's switch –
   from the start of the hour that holds now minus the range up to now, so 24 h has 25 bars –, its height the tokens of
-  that hour as the hub sums them (`GET /v1/me/subscriptions/usage/hours`: the tokens the overview "Who used how much"
-  counts, every use of the user's own subscriptions and the user's own use of other people's; the browser sums
-  nothing), an hour without use an empty slot. The hours are those of the viewer's clock (they begin at the minute of
+  that hour as the hub sums them (`GET /v1/me/subscriptions/usage/hours`; the browser sums nothing), an hour without
+  use an empty slot. Since 2026-12-10 ([ADR-896](../adr/896-workspace-members-see-the-use-of-the-workspace.md), the
+  owner: "alle workspace mitglieder müssen alles aus diesem workspace sehen") the bar counts the total use of the
+  subscriptions the page lists – every use of the user's own ones and every use of the workspace's (another owner's
+  the user's sessions may use through the user's organizations) by the sessions of those organizations – and is split
+  into one stacked part per line of the course: "DFX Workspace · Claude", "View only · Claude", in the course's
+  colours and order, named so in the legend, the tooltip and the data table (one column per line); the user's own use
+  of subscriptions the page does not list is a last part of its own, "Other subscriptions (your use)". The note above
+  the chart (`subscriptions.hours.note`) says so; a token file of a platform device adds nothing (no rows of use). The
+  hours are those of the viewer's clock (they begin at the minute of
   the zone's offset, read at now); a day on which the clock is set back has 25 bars, one on which it is set forward 23,
   and the hour of the change and the one after it name the zone's offset in their label. The chart of §9.1 in its bar
   form: named axes ("Hour (your time)", "Tokens per hour"), the tooltip with the hour (its start with the date, and its
-  end) and the exact value under the mouse, and on the keyboard – the chart takes the focus, the arrow keys, Page Up and
-  Page Down (a day), Home and End choose a bar, its tooltip shows and is read out (a live region) –, a sparkline of bars
-  on a phone and the data table with the hours and their exact values, newest first (at most 360 rows, §9.1: for 30 and
+  end) and the exact value of each line under the mouse, and on the keyboard – the chart takes the focus, the arrow
+  keys, Page Up and Page Down (a day), Home and End choose a bar, its tooltip shows and is read out (a live region) –, a
+  sparkline of stacked bars on a phone and the data table with the hours and the exact value of each line, newest
+  first (at most 360 rows, §9.1: for 30 and
   90 days it shows the newest 360 hours and says so; the older ones are on the chart under the mouse and the
   keyboard). Loading, failure with reload and the empty state ("No data", for a range without any use) as the course
   shows them. Read when shown, when the range changes and every minute; only the user
   reads it. A person whose page lists no subscription (none of their own, none of another owner their sessions may
   use, no token file) has no course: the chart is shown alone, with the range switch of its own, and counts that
-  person's use of other people's subscriptions.
+  person's use of other people's subscriptions (`subscriptions.hours.note.own`).
   **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
   be measured, or soon will not be, shows on the page what is to be done, with its button
   and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login
@@ -620,7 +628,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
     ten fullest subscriptions somebody used, one row each: the name (an
     own one as in the list; a further one of another owner "Shared subscription", never its owner, its ID behind the
     copy control – ADR-703 §6, ADR-754 §9, also one the list does not hold –; another person's own one "Subscription
-    of <name>", marked "your use only"), the used share of the measured window as a bar ("no measurement of this
+    of <name>"; one of another owner outside the user's workspace marked "your use only" – a subscription of the
+    workspace, `workspace` of the hub, shows everybody of its organizations, ADR-896), the used share of the measured
+    window as a bar ("no measurement of this
     window" without a reading), the time to its reset and the three people who used most of it with their share of
     the tokens, the others as "+n" (oneself "you", an agent as "Agent of …"). On the landing page the people of a row
     take at most two lines, so ten rows stay within C2 with long names as well; a longer text is cut with an ellipsis
@@ -633,8 +643,10 @@ overview with the list of its chosen tile, the composer, the subscriptions.
     fullest, most tokens and name, and the filters use (in use, unused) and owner (my subscriptions, other
     people's: the hub's `own`).
   - **One subscription** `/subscriptions/usage/:subscription` (list `subscriptions.usage.people`): the span, the
-    measured use as a bar with the time of the reading and of the reset, that another person's subscription shows the
-    user's own use only, the total of an own subscription used by several people (tokens, the measured use as its
+    measured use as a bar with the time of the reading and of the reset, that another person's subscription outside
+    the workspace shows the user's own use only and that one of the workspace shows the use of every member of the
+    user's organizations (`subusage.workspace`, ADR-896), the total of an own or a workspace subscription used by
+    several people (tokens, the measured use as its
     share of the quota), and the people who used it, the largest share of the tokens first (search by name, order by
     share or name): person, tokens in total, the share of the tokens as a bar and "share of the quota (estimated)"
     (`≈ 30 %`, a dash without a measurement). Only on request, each behind its disclosure: the tokens by kind (input,

@@ -82,10 +82,13 @@ measure only). The token is created on the device and never printed here.
   that way stays as it is.
 - `subscriptions remove --id`: `DELETE /v1/subscriptions/{id}` (`404` counts as done).
 - `subscriptions usage [--period five_hour|week|range] [--since] [--until]` (ADR-103): `GET
-  /v1/me/subscriptions/usage` - per subscription the span, the measured window, the total (own subscriptions only) and
-  per person requests, tokens (input, output, cache read, cache write), sessions, `token_share` and
-  `estimated_percent` (an estimate, `estimate` says why); `you` marks the caller. Own subscriptions carry `name` and
-  `email` as `list` shows them; another owner's subscription lists only the caller's row; a further one is named by its
+  /v1/me/subscriptions/usage` - per subscription the span, the measured window, the total (own and workspace
+  subscriptions) and per person requests, tokens (input, output, cache read, cache write), sessions, `token_share` and
+  `estimated_percent` (an estimate, `estimate` says why); `you` marks the caller, `name` names each person by the
+  verified member names of the user's organizations (`PeopleNames`, null when none names them). Own subscriptions
+  carry `name` and `email` as `list` shows them; a subscription of the workspace (`workspace`, ADR-896: another
+  owner's the user's sessions may use through the user's organizations) lists every person of those organizations'
+  use; any other subscription of another owner lists only the caller's row; a further one is named by its
   `label` as `shared` of `list` names those, without `owner_id` (ADR-703), another person's primary one by `owner_id`.
   `dfx_access` names the command with the consumption per person through DFX access (`billing`, ADR-083). Per person
   `by_session` (ADR-103 section 5): every session with its task, first and last use, requests and tokens, and the
@@ -1488,6 +1491,22 @@ def _by_session_valid(rows: object) -> bool:
     )
 
 
+class PeopleNames:
+    """The member names of the people of `usage` (ADR-896 section 3, rule E-75): a person by the first organization of
+    the user (by ID) whose verified names name them, None when none does; the names are read once, and only when a
+    person is asked for (`_org_names`: an organization whose names cannot be read names nobody)."""
+
+    def __init__(self, account: Account) -> None:
+        self.account = account
+        self.found: list[Names] | None = None
+
+    def get(self, user: str) -> str | None:
+        if self.found is None:
+            orgs = sorted(str(item["org_id"]) for item in self.account.me().get("orgs", []))
+            self.found = [names for org in orgs if (names := _org_names(self.account, org)) is not None]
+        return next((names.members[user] for names in self.found if user in names.members), None)
+
+
 def _titles(account: Account, entries: list[dict[str, Any]]) -> dict[str, str | None]:
     """The titles of the tasks of `by_session` rows the user reads (`readable` with its `wg_id`), opened and verified
     like `task list` (`sessions.metas`), one read per workgroup."""
@@ -1530,6 +1549,7 @@ def usage_overview(
     answer = account.call("GET", f"/v1/me/subscriptions/usage?{urlencode(query)}")
     entries = [_usage_entry(item) for item in rows_of(answer, "subscriptions")]
     names = OwnNames(account)
+    people_names = PeopleNames(account)
     titles = _titles(account, entries)
     found = []
     for entry in entries:
@@ -1537,6 +1557,7 @@ def usage_overview(
         people = [
             {
                 **person,
+                "name": people_names.get(person["user_id"]),
                 "you": person["user_id"] == account.user_id,
                 "by_session": [
                     {**row, "title": titles.get(row["task_id"]) if row["readable"] else None}

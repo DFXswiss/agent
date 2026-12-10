@@ -1,6 +1,6 @@
 {
   "title": "Who used how much",
-  "intro": "Tokens and sessions per person on your subscriptions – including the colleagues and agents who share the subscriptions you switched on for them. Numbers only, no content.",
+  "intro": "Tokens and sessions per person on your subscriptions and those of your workspace – including the colleagues and agents who share them. Numbers only, no content.",
   "period": "Period",
   "period.five_hour": "5-hour window",
   "period.week": "Week",
@@ -43,6 +43,7 @@
   "detail.gone": "There is no use of this subscription in this period that you may see.",
   "foreign": "Subscription of {name}",
   "foreign.note": "Another person's subscription: you see your own use only.",
+  "workspace.note": "A subscription of your workspace: you see the use of every member of your organizations who used it.",
   "span": "{since} to {until}",
   "measured.at": "Measured",
   "measured.none": "No measurement: the provider has no measurement of this window. Then the last 5 hours or 7 days count, and the share of the quota cannot be estimated.",

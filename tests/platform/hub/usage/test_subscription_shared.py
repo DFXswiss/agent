@@ -3,7 +3,8 @@
 names an organization the caller and its owner are both active members of, or the operator's pool for a granted
 organization), with its reading without the measuring device, the hub's states, the caller's own use per running
 window and the caller's tasks on it; of the owner only the ID of an organization share in the list (ADR-754), nothing
-of other people."""
+of other people in the list - their use of the caller's workspace is on "Who used how much" and in the hours
+(ADR-896)."""
 
 from __future__ import annotations
 
@@ -177,6 +178,63 @@ def test_the_answer_lists_every_one_newest_change_first(meter: Meter) -> None:
     assert ([row["id"] for row in answer["shared"]], "shared_truncated" in answer) == ([newer, older], False)
 
 
+def test_a_member_sees_the_use_of_the_pool_by_the_sessions_of_the_own_organization(meter: Meter) -> None:
+    """ADR-896: a subscription of the operator's pool granted to the caller's organization is one of the caller's
+    workspace - in "Who used how much" and the hours every use of it by the sessions of that organization counts, the
+    use by another organization's sessions the pool serves does not."""
+    writer, reader, admin = meter.scene.writer, meter.scene.reader, meter.scene.admin
+    pooled = _record(meter, admin, primary=False)
+    _use(meter, pooled, admin, pool=True)
+    _platform(meter, operator=admin)
+    slot = meter.hub.clock() - timedelta(minutes=10)
+    for person, org, tokens in ((reader, meter.desk.org, 100), (reader, new_id(), 1000), (writer, new_id(), 1)):
+        meter.execute(
+            "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+            " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"
+            " VALUES (%s, %s, %s, %s, %s, date_trunc('hour', %s::timestamptz), 1, %s, 0, 0, 0)",
+            pooled,
+            admin.id,
+            person.id,
+            org,
+            new_id(),
+            slot,
+            tokens,
+        )
+    [entry] = writer.browser.get("/v1/me/subscriptions/usage", params={"period": "week"}).json()["subscriptions"]
+    assert (entry["subscription_id"], entry["workspace"], entry["total"]["tokens"]) == (pooled, True, 101)
+    assert sorted((p["user_id"], p["tokens"]) for p in entry["people"]) == sorted([(reader.id, 100), (writer.id, 1)])
+    since = format_time(meter.hub.clock() - timedelta(hours=2))
+    hours = writer.browser.get("/v1/me/subscriptions/usage/hours", params={"since": since}).json()
+    assert [(line["category"], sum(line["tokens"])) for line in hours["lines"]] == [("workspace", 101)]
+
+
+def test_a_pool_without_the_grant_shows_the_callers_own_use_only(meter: Meter) -> None:
+    """A pool subscription not granted to the caller's organization is outside the workspace (ADR-896 section 4)."""
+    writer, reader, admin = meter.scene.writer, meter.scene.reader, meter.scene.admin
+    pooled = _record(meter, admin, primary=False)
+    _use(meter, pooled, admin, pool=True)
+    _platform(meter, operator=admin, granted=False)
+    slot = meter.hub.clock() - timedelta(minutes=10)
+    for person, tokens in ((reader, 100), (writer, 1)):
+        meter.execute(
+            "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+            " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"
+            " VALUES (%s, %s, %s, %s, %s, date_trunc('hour', %s::timestamptz), 1, %s, 0, 0, 0)",
+            pooled,
+            admin.id,
+            person.id,
+            meter.desk.org,
+            new_id(),
+            slot,
+            tokens,
+        )
+    [entry] = writer.browser.get("/v1/me/subscriptions/usage", params={"period": "week"}).json()["subscriptions"]
+    assert (entry["workspace"], entry["total"], [p["user_id"] for p in entry["people"]]) == (False, None, [writer.id])
+    since = format_time(meter.hub.clock() - timedelta(hours=2))
+    hours = writer.browser.get("/v1/me/subscriptions/usage/hours", params={"since": since}).json()
+    assert [(line["category"], sum(line["tokens"])) for line in hours["lines"]] == [("other", 1)]
+
+
 def test_a_pool_without_the_role_or_the_grant_is_not_listed(meter: Meter) -> None:
     writer, admin = meter.scene.writer, meter.scene.admin
     pooled = _record(meter, admin, primary=False)
@@ -235,7 +293,9 @@ def test_a_shared_subscription_with_its_reading_state_and_the_callers_use(meter:
     # the last use is the end of the newest slot, as `last_at` of the usage overview's `by_session` says it
     overview = writer.browser.get("/v1/me/subscriptions/usage", params={"period": "week"}).json()
     [entry] = [item for item in overview["subscriptions"] if item["subscription_id"] == shared]
-    [mine] = entry["people"]
+    # a subscription of the writer's workspace (ADR-896): the overview lists the reader's use as well
+    assert {person["user_id"] for person in entry["people"]} == {writer.id, reader.id}
+    [mine] = [person for person in entry["people"] if person["user_id"] == writer.id]
     last_at = {use["session_id"]: use["last_at"] for use in mine["by_session"]}
     assert [item["last_used_at"] for item in row["tasks"]] == [last_at[session], last_at[older]]
     assert {item["org_id"] for item in row["tasks"]} == {meter.desk.org}
