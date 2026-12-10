@@ -38,7 +38,9 @@ reason=store_busy`, not counted as an attempt) and is tried again (HOT-42).
 
 The prompt itself is delivered afterwards by `deliver.Deliverer` through `POST .../prompts`; the guest waits for the
 resumed TUI before it types (GST-06). A guest that cannot be reached (or is not healthy for the workgroup) leaves the
-session `resuming` and the resume is tried again, at most `MAX_ATTEMPTS` times; any other failure fails the session
+session `resuming` and the resume is tried again, at most `MAX_ATTEMPTS` times - so is a claim of an access outside
+Anthropic the hub did not answer (`claim_unanswered`, ADR-775 section 3; used up, the session fails
+`model_access_unavailable`); any other failure fails the session
 with the start's reason (`events.fail`) and stops its guest session. A session that was stopped while its resume
 began (`resuming` could not be set) is left alone (`ended`).
 A repeated resume of a session the guest already resumed is answered by the guest without a second start.
@@ -98,11 +100,11 @@ TELEGRAM_WAKE = records.TELEGRAM_WAKE
 follows, so the journal makes the session `idle` once its agent is ready (`records.WAKE_REASONS`)."""
 ENDED = "ended"
 MAX_ATTEMPTS = 10
+"""Resume attempts of one session that end `guest_unreachable` (unreachable, unhealthy or reassigned guest) or
+`claim_unanswered` (the hub did not answer the claim of an access outside Anthropic, ADR-775 section 3) before the
+session fails - with `guest_unreachable`, or `model_access_unavailable` for the claim."""
 RETRIED = frozenset({"guest_unreachable", access.CLAIM_UNANSWERED})
-"""Failures of a resume that a later attempt may not meet: a guest that did not answer, a claim of an access outside
-Anthropic the hub did not answer (ADR-775 section 3)."""
-"""Resume attempts of one session that end `guest_unreachable` (unreachable, unhealthy or reassigned guest) before
-the session fails with that reason."""
+"""Failures of a resume that a later attempt may not meet (`MAX_ATTEMPTS`)."""
 UNEXPECTED = "agent_start_failed"
 VM_FULL = "vm_full"
 """The session's own VM has no room and the session may not leave it (`VmManager._stays`): the resume waits."""

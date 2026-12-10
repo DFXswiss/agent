@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from psycopg_pool import PoolTimeout
 
 from agent_guest import harness as guest_harness
 from agent_guest.schema import SchemaSet
@@ -339,6 +340,38 @@ def test_a_start_whose_claim_stays_unanswered_fails_without_any_access(
         unanswered_claims(monkeypatch, start_module.CLAIM_ATTEMPTS)
         await _fails(found, "model_access_unavailable")
         assert "create_session" not in found.guest.names()  # nothing started outside Anthropic on a guess
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(
+    ("causes", "reason"),
+    [
+        pytest.param(["claim"] * 3 + ["pool"] * 3, "agent_start_failed", id="claims-then-store"),
+        pytest.param(["pool"] * 2 + ["claim"] * 4, "model_access_unavailable", id="store-then-claims"),
+        pytest.param(["pool", "claim", "pool", "claim", "claim", "claim"], "model_access_unavailable", id="mixed"),
+    ],
+)
+def test_the_two_retries_of_a_start_are_counted_apart(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, causes: list[str], reason: str
+) -> None:
+    """A busy store (`STORE_ATTEMPTS`) and an unanswered claim (`CLAIM_ATTEMPTS`) each keep their own limit, in
+    whatever order they come: the start ends after the last cause of the list, never later."""
+
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        left = list(causes)
+
+        async def steps(_self: Any, *_args: Any) -> None:
+            if left.pop(0) == "pool":
+                raise PoolTimeout("the store is busy")
+            raise start_module.StartFailed(access.CLAIM_UNANSWERED)
+
+        monkeypatch.setattr(Starter, "_steps", steps)
+        monkeypatch.setattr(start_module, "CLAIM_PAUSE_S", 0.0)
+        report = await Starter(found.session_env).start(desired())
+        assert (report.started, report.reason) == (False, reason)
+        assert left == []
 
     run(rig, body)
 

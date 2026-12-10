@@ -88,13 +88,14 @@ VM_REASONS = frozenset({"vm_start_failed", "capacity_exhausted", "vm_set_aside"}
 REFRESH_TIMEOUT_S = 0.5
 UNEXPECTED = "agent_start_failed"
 STORE_ATTEMPTS = 3
+"""Runs of steps 1-3 when the store gave no connection in time (`PoolTimeout`, a peak; HOT-42) before the start
+fails; once the guest session exists a busy store fails the start as before."""
 CLAIM_ATTEMPTS = 4
 CLAIM_PAUSE_S = 3.0
 """A start whose claim outside Anthropic the hub did not answer (`model.access.CLAIM_UNANSWERED`, ADR-775 section 3) is
 taken up `CLAIM_ATTEMPTS` times in all, after pauses growing by `CLAIM_PAUSE_S` (18 s in all, inside its turn of the
-start queue: kept short), before it fails `model_access_unavailable`."""
-"""Runs of steps 1-3 when the store gave no connection in time (`PoolTimeout`, a peak; HOT-42) before the start
-fails; once the guest session exists a busy store fails the start as before."""
+start queue: kept short), before it fails `model_access_unavailable`. Counted apart from `STORE_ATTEMPTS`: each
+limit holds whatever order the two causes come in."""
 MEASURED = ("vm", "vm_ready", "model", "sandbox", "agent_starting", "tools_ready", "prompt_delivering", "working")
 JOURNAL_MEASURED = frozenset({"tools_ready", "prompt_delivering", "working"})
 
@@ -284,19 +285,20 @@ class Starter:
         timer = StartTimer(started=env.clock())
         self.timers[sid] = timer
         guest_made = [False]
-        attempt = 0
+        attempt = claims = 0
         while True:
             attempt += 1
             try:
                 await self._steps(desired, timer, guest_made)
             except PoolTimeout as exc:
-                if guest_made[0] or attempt == STORE_ATTEMPTS:
+                if guest_made[0] or attempt - claims >= STORE_ATTEMPTS:
                     return await self._failed(sid, exc, timer, guest_made[0])
                 # the store gave no connection in time (a peak): the steps so far stand, they are taken up again
                 env.line(f"start_deferred session_id={sid} attempt={attempt} reason=store_busy")
                 continue
             except StartFailed as exc:
-                if await self._claim_again(sid, exc, attempt):
+                if await self._claim_again(sid, exc, claims + 1):
+                    claims += 1
                     continue
                 return await self._failed(sid, _final(exc), timer, guest_made[0])
             except Ended:
@@ -380,9 +382,9 @@ class Starter:
 
     async def _claim_again(self, sid: str, exc: StartFailed, attempt: int) -> bool:
         """The hub did not answer the claim of a start outside Anthropic (`access.CLAIM_UNANSWERED`, ADR-775 section
-        3) and attempts are left: nothing was created yet (the claim comes before the guest session), so the steps are
-        taken up again after a pause (`CLAIM_PAUSE_S`)."""
-        if exc.reason != access.CLAIM_UNANSWERED or attempt == CLAIM_ATTEMPTS:
+        3) on the claim's `attempt` and attempts are left: nothing was created yet (the claim comes before the guest
+        session), so the steps are taken up again after a pause (`CLAIM_PAUSE_S`)."""
+        if exc.reason != access.CLAIM_UNANSWERED or attempt >= CLAIM_ATTEMPTS:
             return False
         self.env.line(f"start_deferred session_id={sid} attempt={attempt} reason=claim_unanswered")
         await asyncio.sleep(CLAIM_PAUSE_S * attempt)
