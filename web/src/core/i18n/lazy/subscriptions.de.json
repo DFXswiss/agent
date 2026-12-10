@@ -44,7 +44,7 @@
   "hours.title": "Tokenverbrauch pro Stunde",
   "hours.note": "Jeder Balken ist eine Stunde deiner Uhr im Zeitraum oben, ein Teil je Linie des Verlaufs: die Tokens allen Verbrauchs der hier gelisteten Abos – deiner eigenen und derer deines Workspace – und deines eigenen Verbrauchs fremder Abos.",
   "hours.note.own": "Jeder Balken ist eine Stunde deiner Uhr im gewählten Zeitraum: die Tokens deines eigenen Verbrauchs fremder Abos.",
-  "hours.series.other": "Andere Abos (deine Nutzung)",
+  "hours.series.other": "Andere Abos (dein Verbrauch)",
   "hours.axis.x": "Stunde (deine Zeit)",
   "hours.axis.y": "Tokens pro Stunde",
   "preview.switch": "Vorschau",

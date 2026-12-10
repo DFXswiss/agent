@@ -789,7 +789,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Gesamtstand aller Konten, nicht das vollste Konto (2026-11-26). Dazu sieht ein Nutzer jedes Abo eines anderen
   Inhabers, das seine Sessions verwenden dürfen (Pool des Operators, Freigaben seiner Organisationen), getrennt von den
   eigenen und in seinem Gesamtstand mitgezählt: dessen gemessenen Stand, seinen eigenen Verbrauch und seine Tasks darauf,
-  nie den Inhaber und nichts vom Verbrauch anderer (2026-12-03).
+  nie den Inhaber und nichts vom Verbrauch anderer (2026-12-03; für die Abos seines Workspace geändert durch
+  [E-72](#e-72), 2026-12-10: jedes Mitglied sieht dort den ganzen Verbrauch mit Namen).
 - **Wortlaut:** „ich will das auf agent.dfx.swiss sehen können“ (zu einer Tabelle mit dem verbleibenden
   Wochenkontingent aller seiner Claude-Abos) · „nein, ich will es im agent dashboard“ · „wir haben im agent repo
   einmal ein schönes dashboard gebaut extra dafür, das will ich! und zwar zentral, und zwar für alle meine abos! ich
@@ -2247,6 +2248,27 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** offen – [ADR-820](adr/820-a-device-decides-nothing.md); Bestandsaufnahme und Arbeitspakete in
   [runner-logic-inventory.md](runner-logic-inventory.md); die Prüfung `tests/platform/test_runner_decisions.py` hält
   den Stand fest. Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
+
+<a id="e-72"></a>
+
+### E-72 – Jedes Mitglied eines Workspace sieht den ganzen Verbrauch seiner Abos, mit Namen
+
+- **Datum:** 2026-12-10
+- **Regel:** Ein Abo eines anderen Inhabers, das die Sessions eines Nutzers über eine seiner Organisationen verwenden
+  dürfen (Freigabe seiner Organisation, Pool des Operators für sie), gehört zu seinem Workspace. Jedes Mitglied sieht
+  alles vom Verbrauch der Abos seines Workspace durch die Sessions seiner Organisationen: den Gesamtverbrauch, den
+  Verbrauch je Person mit ihrem Namen und ihre Sessions. Das Diagramm „Tokenverbrauch pro Stunde“ zählt den Verbrauch
+  aller auf den Abos, die die Seite zeigt, je Kategorie. Für Abos ausserhalb seines Workspace bleibt es beim eigenen
+  Verbrauch; der Verbrauch der Sessions einer fremden Organisation auf einem Pool-Abo bleibt verborgen.
+- **Wortlaut:** „dass die Tabelle mit dem Diagramm, mit dem Verbrauch nur meinen eigenen Verbrauch anzeigt und gar
+  nicht den Gesamtverbrauch vom DFX Workspace.“ · auf die Frage, ob die Regeln dafür geändert werden: „alle workspace
+  mitglieder müssen alles aus diesem workspace sehen. alles, auch den namen“
+- **Bezug:** ändert [E-30](#e-30) („nichts vom Verbrauch anderer“, 2026-12-03) für die Abos des Workspace; ergänzt
+  [E-31](#e-31) und [E-61](#e-61) (der Verbrauch steht an einem Ort, „Wer hat wie viel genutzt“).
+- **Umsetzung:** umgesetzt – [ADR-896](adr/896-workspace-members-see-the-use-of-the-workspace.md)
+  (`agent_hub.subscriptions.usage`, `hours`; Seite „Wer hat wie viel genutzt“, Diagramm auf „Meine Abos“,
+  `agent-platform subscriptions usage` und `hours`). Die Token-Dateien des Operators haben keine Zeilen des Verbrauchs
+  und zählen nicht mit.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
