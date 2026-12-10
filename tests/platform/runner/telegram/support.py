@@ -180,7 +180,8 @@ def telegram_html(text: str) -> str | None:
 def _send_message(found: FakeBot, params: Json) -> httpx.Response:
     """`sendMessage` as Telegram answers it: an empty (or whitespace-only) text and one above 4096 UTF-16 code units are
     `400`; with `parse_mode` `HTML` the text is parsed first (`telegram_html`: markup Telegram cannot parse is `400`
-    "can't parse entities") and the bound counts its visible text; else the text is sent."""
+    "can't parse entities", markup around no visible text is an empty text) and the bound counts its visible text; else
+    the text is sent."""
     text = params.get("text")
     if not isinstance(text, str) or not text.strip():
         return refusal(400, "Bad Request: message text is empty")
@@ -189,6 +190,8 @@ def _send_message(found: FakeBot, params: Json) -> httpx.Response:
         visible = telegram_html(text)
         if visible is None:
             return refusal(400, "Bad Request: can't parse entities: Unsupported start tag at byte offset 0")
+        if not visible.strip():  # markup around nothing: Telegram sees an empty text
+            return refusal(400, "Bad Request: message text is empty")
     if units(visible or "") > TEXT_MAX_UNITS:
         return refusal(400, "Bad Request: message is too long")
     found.sent.append((params["chat_id"], text))

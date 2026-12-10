@@ -59,6 +59,7 @@ import re
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
+from html import unescape
 
 from agent_runner.telegram.client import TEXT_MAX_UNITS, cut_at, units
 
@@ -79,6 +80,7 @@ _ITALIC_RE = (
 _STRIKE_RE = re.compile(r"~~(?=\S)(.+?)(?<=\S)~~")
 _BULLET_RE = re.compile(r"^([ \t]*)[-*+][ \t]+(?=\S)", re.MULTILINE)
 _SCHEMES = ("http://", "https://", "tg://", "mailto:", "tel:")
+_TAG_RE = re.compile(r"<[^>]*>")
 _HOLD = "\x00"
 """Marks a stretch kept out of the Markdown rules (`_Held`); taken out of the text before anything else."""
 
@@ -284,6 +286,14 @@ def _window(text: str, limit: int) -> int:
     return end
 
 
+def _fence_line_end(rest: str, fence: str | None) -> int:
+    """Where the first line of `rest` ends when it is the fence line `fence` as written (its indentation included):
+    a cut up to there, or right after its line break, holds nothing of the block. -2 otherwise (no cut is that
+    small)."""
+    end = rest.find("\n")
+    return end if fence is not None and end >= 0 and rest[:end].strip() == fence else -2
+
+
 def split_markdown(text: str, limit: int = TEXT_MAX_UNITS) -> list[str]:
     """`text` in parts of at most `limit` UTF-16 code units, cut at the places of `client.split_text` and never inside a
     fenced code block (module docstring); a part of whitespace only is left out."""
@@ -298,19 +308,19 @@ def split_markdown(text: str, limit: int = TEXT_MAX_UNITS) -> list[str]:
             budget = _window(rest, limit - units(_closing(first)))
             cut = cut_at(rest[:budget])
             fence = _open_fence(rest[:cut])
-            if fence is not None and rest.startswith(fence + "\n") and cut <= len(fence) + 1:
+            if fence is not None and cut == _fence_line_end(rest, fence) + 1:
                 # a soft cut makes no progress inside the block (a code line longer than the part): cut it hard there,
                 # still closed at the end of the part and opened again
                 cut = budget
                 fence = _open_fence(rest[:cut])
-        opening = first is not None and rest.startswith(first + "\n") and cut <= len(first)  # inside the fence line
+        opening = cut <= _fence_line_end(rest, first)  # inside the fence line `rest` starts with
         if fence is None and not opening:
             parts.append(rest[:cut])
             rest = rest[cut:]
             continue
         reopen = (fence or "") + "\n"
         head = rest[:cut].removesuffix("\n") + (_closing(fence) if fence is not None else "")
-        if opening or (rest.startswith(reopen) and cut <= len(reopen)) or units(head) > limit:
+        if opening or cut <= _fence_line_end(rest, fence) + 1 or units(head) > limit:
             # the fence line alone fills the part: no progress by reopening, so it is cut at the bound
             cut = _window(rest, limit)
             parts.append(rest[:cut])
@@ -325,12 +335,16 @@ def split_markdown(text: str, limit: int = TEXT_MAX_UNITS) -> list[str]:
 
 def parts(text: str, limit: int = TEXT_MAX_UNITS) -> list[Part]:
     """The messages of one answer (module docstring): each part as Telegram HTML and as written, both at most `limit`
-    UTF-16 code units, in order."""
+    UTF-16 code units, in order. A part whose HTML would show nothing (an empty code block: Telegram refuses an empty
+    text) goes as written."""
     found: list[Part] = []
     pending = split_markdown(text, limit)
     while pending:
         written = pending.pop(0)
         rendered = html(written)
+        if not unescape(_TAG_RE.sub("", rendered)).strip():  # nothing to show (an empty block): Telegram refuses it
+            found.append(Part(None, written))
+            continue
         if units(rendered) <= limit:
             found.append(Part(rendered, written))
             continue

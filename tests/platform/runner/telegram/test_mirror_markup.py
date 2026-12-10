@@ -142,6 +142,21 @@ def test_a_part_without_html_goes_as_written(store_dsn: str, monkeypatch: pytest
     run(store_dsn, monkeypatch, body)
 
 
+def test_markup_around_no_text_is_an_empty_text_for_telegram(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The double refuses HTML whose visible text is empty as Telegram does (`400` "message text is empty", no parse
+    error): the message fails for that chat like any other `400`."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        await rig.output("x", "m1")
+        monkeypatch.setattr(markup, "parts", lambda text: [markup.Part("<pre><code> </code></pre>", text)])
+        assert await once(rig) == 2.0
+        assert rig.bot.sent == []
+        assert await out(rig) == {("m1", CHAT): (store.FAILED, 0, 0)}
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_markdown_telegram_cannot_parse_reaches_the_chat_as_written(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
