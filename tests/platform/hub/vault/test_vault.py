@@ -92,7 +92,8 @@ def _policy(
     )
 
 
-def _task(desk: Desk, wg: str, owner: Actor) -> str:
+def _task(desk: Desk, wg: str, owner: Actor, device: Actor | None = None) -> str:
+    """A task of the workgroup; with `device`, a session of it that runs on that device (the device serves it)."""
     task = uuid7()
     now = desk.hub.clock()
     with desk.hub.pool.connection() as connection, connection.transaction():
@@ -101,7 +102,20 @@ def _task(desk: Desk, wg: str, owner: Actor) -> str:
             " VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s)",
             (task, desk.scene.org, wg, owner.id, now, now, now),
         )
+    if device is not None:
+        _serve(desk, task, device)
     return task
+
+
+def _serve(desk: Desk, task: str, device: Actor, state: str = "working") -> None:
+    """A session of the task on the device in `state`."""
+    now = desk.hub.clock()
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+            " SELECT %s, id, org_id, wg_id, owner_id, %s, 0, %s, %s FROM hub.task WHERE id = %s",
+            (uuid7(), device.id, state, now, task),
+        )
 
 
 def _second_wg(desk: Desk) -> str:
@@ -301,7 +315,7 @@ def test_a_device_uses_an_item_only_within_its_policy(desk: Desk) -> None:
     scene = desk.scene
     writer, reader, device, wg = scene.writer, scene.reader, scene.device, scene.wg
     shared = _stored(writer, _record(writer, "wg", wg))
-    task = _task(desk, wg, writer)
+    task = _task(desk, wg, writer, device)
     used = _use(desk, device, shared, task)
     assert used.status_code == 200, used.text
     assert used.json() == {
@@ -321,14 +335,14 @@ def test_a_device_uses_an_item_only_within_its_policy(desk: Desk) -> None:
     assert _policy(writer, shared, [wg], [task], ["browser"]).status_code == 200
     reasons = [
         _use(desk, device, shared, task, "ssh"),
-        _use(desk, device, shared, _task(desk, wg, writer)),
+        _use(desk, device, shared, _task(desk, wg, writer, device)),
     ]
     assert [_refused(response) for response in reasons] == [
         (403, {"error": "forbidden", "detail": {"reason": "tool"}}),
         (403, {"error": "forbidden", "detail": {"reason": "task"}}),
     ]
     other_wg = _second_wg(desk)
-    assert _refused(_use(desk, device, shared, _task(desk, other_wg, writer), "browser"))[1]["detail"] == {
+    assert _refused(_use(desk, device, shared, _task(desk, other_wg, writer, device), "browser"))[1]["detail"] == {
         "reason": "workgroup"
     }
     expired = _record(writer, "wg", wg)
@@ -350,7 +364,7 @@ def test_a_device_uses_an_item_only_within_its_policy(desk: Desk) -> None:
     assert _refused(_use(desk, device, personal, task))[1]["detail"] == {"reason": "workgroup"}
     assert _policy(writer, personal, [wg]).status_code == 200
     assert _use(desk, device, personal, task).status_code == 200
-    theirs = _task(desk, wg, reader)
+    theirs = _task(desk, wg, reader, device)
     assert _refused(_use(desk, device, personal, theirs))[1]["detail"] == {"reason": "owner"}
     # an organization's item, for the organization's devices
     admin, org = scene.admin, scene.org
@@ -358,3 +372,55 @@ def test_a_device_uses_an_item_only_within_its_policy(desk: Desk) -> None:
     assert _policy(admin, company, [wg]).status_code == 200
     assert _use(desk, device, company, task).status_code == 200
     assert _use(desk, desk.stranger_device(), company, task).status_code == 404
+
+
+def test_a_device_uses_an_item_only_for_a_task_it_serves(desk: Desk) -> None:
+    scene = desk.scene
+    writer, admin, device, other = scene.writer, scene.admin, scene.device, scene.other_device
+    wg, org = scene.wg, scene.org
+    task = _task(desk, wg, writer, device)
+    shared = _stored(writer, _record(writer, "wg", wg))
+    personal = _stored(writer, _record(writer, "cred", writer.id, kind="api_key"))
+    assert _policy(writer, personal, [wg]).status_code == 200
+    company = _stored(admin, _record(admin, "org", org, epoch=_org_epoch(desk, org)))
+    assert _policy(admin, company, [wg]).status_code == 200
+    # the second device of the workgroup holds every key but serves no session of the task: it learns nothing
+    for item in (shared, personal, company):
+        assert _use(desk, device, item, task).status_code == 200
+        assert _refused(_use(desk, other, item, task)) == (404, {"error": "not_found"})
+    # a session of the task that ended does not count; one that runs does
+    _serve(desk, task, other, "stopped")
+    assert _use(desk, other, shared, task).status_code == 404
+    _serve(desk, task, other)
+    assert _use(desk, other, shared, task).status_code == 200
+    # a device of the organization not assigned to the task's workgroup is refused
+    unassigned = desk.fleet.org_device(scene.draft)
+    assert _refused(_use(desk, unassigned, company, task)) == (404, {"error": "not_found"})
+    # a personal item asked by a device of another organization is refused, even with a session of the task there
+    foreign = desk.stranger_device()
+    _serve(desk, task, foreign)
+    assert _refused(_use(desk, foreign, personal, task)) == (404, {"error": "not_found"})
+    # none of these refusals is audited as a use: only the allowed ones are
+    rows = desk.world.rows("SELECT result, device_id::text FROM hub.audit WHERE action = 'vault.use' ORDER BY seq")
+    assert rows == [("ok", device.id)] * 3 + [("ok", other.id)]
+
+
+def test_a_personal_item_stops_serving_when_its_owner_loses_the_workgroup(desk: Desk) -> None:
+    scene = desk.scene
+    writer, admin, device, wg = scene.writer, scene.admin, scene.device, scene.wg
+    other_wg = _second_wg(desk)
+    personal = _stored(writer, _record(writer, "cred", writer.id, kind="api_key"))
+    assert _policy(writer, personal, [wg, other_wg]).status_code == 200
+    task = _task(desk, other_wg, writer, device)
+    assert _use(desk, device, personal, task).status_code == 200
+    # the owner loses access to the task's workgroup after the release: the hub checks it again at each use
+    draft = scene.draft
+    draft.add("ungrant", admin, subject=writer.id, wg=other_wg)
+    draft.add("rotate", admin, scope="wg", scope_id=other_wg, epoch=2)
+    response = draft.post(admin, draft.wraps(admin, "wg", other_wg, 2, [admin]))
+    assert response.status_code == 200, response.text
+    assert _refused(_use(desk, device, personal, task)) == (403, {"error": "forbidden", "detail": {"reason": "owner"}})
+    # the release in the workgroup the owner keeps still serves the owner's tasks there
+    assert _use(desk, device, personal, _task(desk, wg, writer, device)).status_code == 200
+    denied = desk.world.rows("SELECT detail FROM hub.audit WHERE action = 'vault.use' AND result = 'denied'")
+    assert denied == [({"tool": "web_request", "reason": "owner"},)]

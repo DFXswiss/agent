@@ -29,9 +29,11 @@ named task must belong to a named workgroup (`request_invalid`).
 
 **Use** (`use`, ADR-101 decision 2): a device asks for an item for one task and one tool. It gets the sealed record
 only when it holds the collection's key (personal: `credentials.eligibility.holds`; workgroup: assigned to it;
-organization: a device of it - otherwise, like an unknown task or item, `404 not_found`) and `refusal` finds nothing:
-`revoked`, `expired`, `workgroup`, `task`, `tool` or `owner` (a personal item serves only its owner's tasks, E-72
-point 1B). Every use is audited as `vault.use` with the tool and, for a refusal, its reason - never content.
+organization: a device of it) and serves the task (a session of the task on the device that has not ended,
+`serves`) - otherwise, like an unknown task or item, `404 not_found` - and `refusal` finds nothing: `revoked`,
+`expired`, `workgroup`, `task`, `tool` or `owner` (a personal item serves only its owner's tasks, and only while the
+owner has access to the task's workgroup now, E-72 point 1B). Every use is audited as `vault.use` with the tool and,
+for a refusal, its reason - never content.
 """
 
 from __future__ import annotations
@@ -477,8 +479,9 @@ class Task:
     owner_id: UUID
 
 
-def refusal(item: Item, task: Task, tool: str, now: datetime) -> str | None:
-    """Why the item may not be used for the task and tool (`REASONS`, the first that applies), None when it may."""
+def refusal(connection: Connection, item: Item, task: Task, tool: str, now: datetime) -> str | None:
+    """Why the item may not be used for the task and tool (`REASONS`, the first that applies), None when it may. A
+    personal item is checked against its owner's access to the task's workgroup now, as at its release (`owner`)."""
     policy = item.policy
     found = (
         item.revoked_at is not None,
@@ -486,9 +489,23 @@ def refusal(item: Item, task: Task, tool: str, now: datetime) -> str | None:
         str(task.wg_id) not in policy.wgs,
         policy.tasks is not None and str(task.id) not in policy.tasks,
         policy.tools is not None and tool not in policy.tools,
-        item.collection.scope == CRED and task.owner_id != item.collection.scope_id,
+        item.collection.scope == CRED
+        and (
+            task.owner_id != item.collection.scope_id
+            or rights.wg_access(connection, task.wg_id, item.collection.scope_id) is None
+        ),
     )
     return next((reason for reason, applies in zip(REASONS, found, strict=True) if applies), None)
+
+
+def serves(connection: Connection, device: UUID, task_id: UUID) -> bool:
+    """Whether a session of the task that has not ended runs on the device."""
+    row = connection.execute(
+        "SELECT 1 FROM hub.session WHERE task_id = %s AND device_id = %s AND state NOT IN ('stopped', 'failed')"
+        " LIMIT 1",
+        (task_id, device),
+    ).fetchone()
+    return row is not None
 
 
 def holds_key(connection: Connection, device: UUID, found: Collection, root_key: bytes) -> bool:
@@ -506,10 +523,15 @@ def use(
     """The item for one use and the reason of a refusal (None: allowed), audited as `vault.use` (module docstring)."""
     row = connection.execute("SELECT org_id, wg_id, owner_id FROM hub.task WHERE id = %s", (task_id,)).fetchone()
     item = load(connection, item_id)
-    if row is None or item is None or not holds_key(connection, device, item.collection, root_key):
+    if (
+        row is None
+        or item is None
+        or not holds_key(connection, device, item.collection, root_key)
+        or not serves(connection, device, task_id)
+    ):
         raise HubError("not_found")
     task = Task(task_id, row[0], row[1], row[2])
-    reason = refusal(item, task, tool, now)
+    reason = refusal(connection, item, task, tool, now)
     detail = {"tool": tool} if reason is None else {"tool": tool, "reason": reason}
     _audit(
         connection,

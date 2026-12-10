@@ -5,8 +5,8 @@ The form of a credential record (section 4.4, `agent_hub.crypto.signed`) with th
 `CK_e`), `wg` (the collection of a workgroup, its `WK_e`) or `org` (the collection of an organization, its `OK_e`) -
 and `kind` is the kind of the item (`KINDS`). `ct = AES-GCM(k_vault, body, AAD = canonical(header))` with
 `k_vault = HKDF(scope_key_e, salt = header.salt, info = P || "vault-item")`; `sig = Ed25519_author(P || "vault-sig\\0"
-|| canonical(header) || ct_raw)`. The body (`contracts/vault/body.json`: name, purpose, tags and the kind's fields)
-is opaque here.
+|| canonical(header) || ct_raw)`. The body (`contracts/vault/<kind>.json`: name, purpose, tags and the kind's
+fields) is opaque here.
 """
 
 from __future__ import annotations

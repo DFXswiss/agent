@@ -81,8 +81,11 @@ only the owner can open. Stage S1a builds the foundation; nothing of it uses an 
   its policy names workgroups. A personal item is released only to workgroups where its owner has access, and serves
   only the owner's own tasks there - the release of a personal capability of rule E-72 point 1B (ADR-904 decision 13).
   The hub decides every use (`POST /v1/device/vault/items/{id}/use`, rule E-71): the device gets the sealed record
-  only when it holds the collection's key and nothing refuses it (`revoked`, `expired`, `workgroup`, `task`, `tool`,
-  `owner`), with the reason visible. Working modes are not part of the policy (ADR-904 decision 11 (a): no new mode).
+  only when it holds the collection's key, serves the task it names (a session of that task that has not ended runs
+  on it; otherwise the item is not found) and nothing refuses it (`revoked`, `expired`, `workgroup`, `task`, `tool`,
+  `owner`), with the reason visible. For a personal item the hub checks at each use again that its owner still has
+  access to the task's workgroup (`owner`), as for the release of a mailbox. Working modes are not part of the policy
+  (ADR-904 decision 11 (a): no new mode).
 - **Audit and revocation (decision 6).** `vault.put`, `vault.policy`, `vault.revoke` and `vault.use` (with the tool,
   the task and, for a refusal, its reason) carry no content. A revocation is a mark that takes effect at once for
   every device, which asks the hub at each use; the hub never deletes an item (rule E-66), and every change keeps the

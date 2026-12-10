@@ -267,7 +267,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/vault.py",
-      "sha256": "e79f035b8fc8a638e247666c5aaed2f9197f8499a4cfeade61cf67ee33385932",
+      "sha256": "bc1e6bdf202776578c90f8648caf868f5f6e370655e0cd28a7e8a7cd4f08fb11",
       "source": "src/agent_hub/crypto/vault.py"
     },
     {
