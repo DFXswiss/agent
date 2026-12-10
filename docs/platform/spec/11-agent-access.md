@@ -487,15 +487,14 @@ list returns these rows only to clients that ask with `?account=1` (old web clie
 audit: `GET /v1/me/audit` lists the user's account-level audit rows (agent pairing, claim, revocation, passkeys,
 recovery) with `agent_id`; the settings show it as "Security activity".
 
-A command of work management (ADR-906) reaches the routes of that feature through `agent_platform.work.call`: the
-hub's `404 not_found` there – the answer of a hub that has work management switched off (03-api.md §4.1,
-`features`), and of an older hub without the route, for every method and whatever the query parameters – ends the
-command as `hub_refused` with `reason` `work_management_off`, whose next step says that work management is switched
-off on this hub. The tool holds no switch of its own, and the hub's answer is its source rather than `features` of
-`GET /v1/config`: that route is anonymous, a tool inside a platform session has no anonymous request (`not_in_session`,
-§4), and outside a session the hub does not sign its answer to an unsigned request, so the tool could not verify the
-value, while the `404` of its signed request is signed by the pinned hub key. A command that names an object reads it
-first through a route that exists whatever the switch says.
+A command of work management (ADR-906) asks the hub for its switch once per run, before its first request to a route
+of that feature (`agent_platform.work`: `command` wraps the command's work, `require` is the question): it reads
+`features.work_management` of `GET /v1/config` (03-api.md §4.1) with its signed request – the hub signs the answer;
+inside a platform session the relay forwards it like every `GET` – exactly where the web client reads the switch.
+While the hub says off, or names no `features` (a hub from before the switch), the command ends as `hub_refused` with
+`reason` `work_management_off`, whose next step says that work management is switched off on this hub, and no request
+reaches a route of the feature. While the hub says on, every answer means what it says: a `404 not_found` is an object
+that does not exist or that the user cannot read. The tool holds no switch of its own.
 
 Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`, `hub_unreachable`, `hub_refused`,
 `pairing_timeout`, `pairing_failed`, `claude_login_missing`, `claude_login_expired`, `claude_cli_missing`,

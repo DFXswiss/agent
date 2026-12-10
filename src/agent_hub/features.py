@@ -24,9 +24,8 @@ device, no client (KONZEPT E-50, E-71) - the hub reads the file at its start and
   and its path is answered like any unknown one (`404 not_found` for every method and whatever the query, or by a
   later route that matches it). A task field declares its feature (`agent_hub.tasks.fields.TaskField`), and any other
   code asks `context.config.features.enabled(<feature>)`. `GET /v1/config` publishes the switches (`features`): the
-  web client reads them there and holds none of its own. The agent tool does not rely on that unsigned answer, which
-  it cannot read at all inside a session; it learns that a feature is off from the hub's signed `404` on the
-  feature's routes (`agent_platform.work`).
+  web client and the agent tool read them there and hold none of their own (the tool with its signed request, inside
+  a session through the relay: `agent_platform.work`).
 """
 
 from __future__ import annotations

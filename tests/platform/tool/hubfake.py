@@ -167,6 +167,10 @@ class Request:
 
 
 class HubFake:
+    features: Json | None = {"work_management": True}  # noqa: RUF012 - a test sets its own on the instance
+    """`features` of `GET /v1/config` (ADR-906 section 11: the switches of the hub's environment; a local hub has work
+    management on); None: a hub from before the switches, whose answer names none."""
+
     def __init__(self) -> None:
         self.hub_key = Ed25519PrivateKey.generate()
         self.root = Ed25519PrivateKey.generate()
@@ -631,11 +635,14 @@ class HubFake:
 
     def r_config(self, request: Request, body: Any) -> tuple[int, Any]:
         public = b64u_encode(ed25519_public_raw(self.hub_key))
-        return 200, {
+        answer: Json = {
             "origin": self.origin,
             "platform_root_key": self.root_text,
             "hub_key": {"id": HUB_KEY_ID, "public_key": public},
         }
+        if self.features is not None:
+            answer["features"] = dict(self.features)
+        return 200, answer
 
     def r_pairing_create(self, request: Request, body: Json) -> tuple[int, Any]:
         kem, sig = b64u_decode(body["pub"]["kem"], 32), b64u_decode(body["pub"]["sig"], 32)

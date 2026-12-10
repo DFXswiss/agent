@@ -154,7 +154,7 @@
     },
     "features": {
       "type": "object",
-      "description": "the feature switches of the hub's environment (ADR-906 section 11, contracts/changes/WM-01.md): the web client reads them here and holds none of its own (the agent tool does not rely on this unsigned answer, which it cannot read at all inside a session: it learns a switched-off feature from the signed 404 not_found of the feature's routes, the answer for every method and query); absent from an older hub, which has none of these features",
+      "description": "the feature switches of the hub's environment (ADR-906 section 11, contracts/changes/WM-01.md): the web client and the agent tool read them here and hold none of their own (the tool with its signed request, inside a session through the relay); absent from an older hub, which has none of these features",
       "properties": {
         "work_management": {
           "type": "boolean"

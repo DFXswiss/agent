@@ -141,7 +141,7 @@ def test_a_caller_who_does_not_read_the_task_gets_no_reader(desk: Desk) -> None:
     task = _capture(desk)
     stranger = desk.scene.stranger.browser
     assert stranger.get(f"/v1/tasks/{task}").status_code == 404
-    assert stranger.get(f"/v1/workgroups/{desk.wg}/tasks").status_code in (403, 404)
+    assert stranger.get(f"/v1/workgroups/{desk.wg}/tasks").status_code == 404
     assert stranger.get(f"/v1/tasks/{new_id()}").status_code == 404
     assert CALLS == []
 
