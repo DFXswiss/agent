@@ -1,0 +1,20 @@
+{
+  "ceiling": 8,
+  "names": {
+    "agent_cli.account_login": {
+      "DATE_SLACK_SECONDS": "GU-32",
+      "FINISH_WAIT_SECONDS": "GU-36",
+      "IMAP_TIMEOUT_SECONDS": "GU-32",
+      "MAIL_WAIT_SECONDS": "GU-36",
+      "URL_WAIT_SECONDS": "GU-36"
+    },
+    "agent_runner.login.relay": {
+      "URL_POLL": "CR-21"
+    },
+    "agent_runner.login.requests": {
+      "HTTP_TIMEOUT": "CR-18",
+      "IMAP_TIMEOUT": "CR-19"
+    }
+  },
+  "settings": {}
+}

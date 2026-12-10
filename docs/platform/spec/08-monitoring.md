@@ -138,7 +138,7 @@ than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropp
 | `agent_runner_device_outbox_backlog` | gauge | – |
 | `agent_runner_device_outbox_held` / `agent_runner_device_outbox_held_scopes` (items and scopes waiting in the scope queues of the outbox, outside the backlog; KOR-08, KOR-10) | gauge | – |
 | `agent_runner_device_vm_slots_total` / `_free` / `agent_runner_device_vm_memory_budget_bytes` / `_used_bytes` / `agent_runner_device_pool_ready` | gauge | – |
-| `agent_runner_device_capacity_low` | gauge (1 when a new VM is short of room: under 10 % of the RAM above the reserve free for it - really free or still to be promised, whichever is less - or the CPU over its bound; ADR-364; which of them the hub names, CAPACITY-STATE) | – |
+| `agent_runner_device_capacity_low` | gauge (1 when a new VM is short of room: under 10 % of the RAM above the reserve free for it - really free or still to be promised, whichever is less; the CPU is no part of it any more, ADR-819 §8; ADR-364; which of them the hub names, CAPACITY-STATE) | – |
 | `agent_runner_store_connections` (the daemon's store connections: `in_use`, `idle`; HOT-40, 05-runner.md §1.3 `STORE_CONNECTIONS`) / `agent_runner_store_connections_max` / `agent_runner_store_connection_requests_waiting` (requests waiting for a connection; above 0 for long is the bottleneck, `runner doctor` check `store_connections`) | gauge | `pool` (`agent-runner`, `agent-runner-read`: the read lane), `state` |
 | `agent_runner_store_connection_timeouts_total` (requests that got no store connection in time, `PoolTimeout`; alert `agent-runner-store-pool-timeouts`, HOT-42) | counter | `pool` |
 | `agent_runner_store_connections_retired_total` (store connections closed and replaced on their return because they carried a message above 512 KiB (a statement's parameters, a row): libpq keeps a connection's buffers at its largest message, `agent_runner.store.pool`, 2026-12-04) | counter | `pool` |
@@ -266,9 +266,8 @@ a few seconds after the job's end: the web reads a missing one again ("Reload", 
 - The display: the table "Queue" per device for platform admins (one row per kind: number waiting, enqueued from - to,
   longest wait; the entries on a click: task, size, reason, since), part of the platform overview of devices and VMs;
   the web component is `web/src/ui/vm-queue/VmQueue.tsx`.
-- The scheduler reads it too: a device whose queue (its `ts` within the stale bound of the hub's clock, behind or ahead) holds a work start that had waited longer than 60 s
-  when the device sampled it goes after every other device with room (`03-api.md` §4.6.2, ADR-471 addendum of
-  2026-12-07); a device without a queue or with a stale one is not passed over.
+- The queue is display only: the scheduler no longer reads it (ADR-819 §4, `03-api.md` §4.6.2). A device whose work
+  starts wait is not passed over; its load score is the only signal of the placement.
 - Rollout: hub first (migration `0068_device_vm_queue`, then the code): an older hub refuses a `metrics` item whose
   device sample carries `vm_queue` (`request_invalid`).
 
@@ -376,7 +375,7 @@ no alert rule watches the others, which are read in the audit log and the runner
 
 | Viewer | Device level | VM level | Session level |
 |---|---|---|---|
-| Org member | devices of the org and platform devices assigned to the org's workgroups, each once as its card on the page "Devices" (ADR-760): online, the hub's memory and CPU bars, disk, network, uptime, prepared VMs, `capacity_low` badge naming what is short (`capacity_reasons`); the monitoring page counts the warnings | VMs of workgroups with `wg:read` | sessions of workgroups with `wg:read` incl. usage/cost/context |
+| Org member | devices of the org and platform devices assigned to the org's workgroups, each once as its card on the page "Devices" (ADR-760): online, the hub's load score with its CPU and RAM bars (ADR-819), the memory bar of the VM budget, disk, network, uptime, prepared VMs, `capacity_low` badge naming what is short (`capacity_reasons`); the monitoring page counts the warnings | VMs of workgroups with `wg:read` | sessions of workgroups with `wg:read` incl. usage/cost/context |
 | Org admin | same | same | same + audit links |
 | Task reader | – | – | sessions of the task (task screen) |
 | Quota owner | – | – | own subscription quotas (`GET /v1/me/quotas`) |

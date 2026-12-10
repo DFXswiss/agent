@@ -13,7 +13,7 @@ import pytest
 
 from agent_runner import registry
 from agent_runner.operations.extensions import finished_notifier as op_notifier
-from agent_runner.pings import hints, journal, op_finished, reconcile, subagent_finished
+from agent_runner.pings import hints, journal, op_finished, reconcile, subagent_finished, wake
 from agent_runner.pings.send import pinger_for, stable_ping_id
 from agent_runner.reconcile.engine import ATTRIBUTE as ENGINE_ATTRIBUTE
 from agent_runner.reconcile.engine import Engine as RealEngine
@@ -224,6 +224,13 @@ def test_a_hint_without_an_engine_only_logs(rig: Rig) -> None:
 # -- notifiers (RUN-07, RUN-11) ---------------------------------------------------------------------------------------
 
 
+@pytest.fixture
+def no_deliverer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The kit runs no prompt delivery: the wake after the ping (`pings.wake`, its own suite) finds none."""
+    monkeypatch.setattr(wake, "deliverer_for", lambda _context: None)
+
+
+@pytest.mark.usefixtures("no_deliverer")
 def test_the_subagent_notifier_pings_the_parent(rig: Rig) -> None:
     async def body(p: PKit) -> None:
         parent = await p.session(1)
@@ -237,16 +244,17 @@ def test_the_subagent_notifier_pings_the_parent(rig: Rig) -> None:
     run(rig, body)
 
 
+@pytest.mark.usefixtures("no_deliverer")
 def test_the_operation_notifier_pings_the_session(rig: Rig) -> None:
     async def body(p: PKit) -> None:
         sid = await p.session(1)
-        operation = SimpleNamespace(id=ENTRY, session_id=sid)
+        operation = SimpleNamespace(id=ENTRY, session_id=sid, type="github.comment")
         await op_finished.notify(p.env.context, operation)  # type: ignore[arg-type]
         await op_finished.notify(p.env.context, operation)  # type: ignore[arg-type]
         expected = stable_ping_id("operation.finished", ENTRY)
         assert p.guest.pings == [(sid, {"ping_id": expected, "kind": "operation.finished", "ref": ENTRY})]
         p.guest.fail["ping"] = guest_unreachable()
-        other = SimpleNamespace(id=session_id(8), session_id=sid)
+        other = SimpleNamespace(id=session_id(8), session_id=sid, type="github.comment")
         await op_finished.notify(p.env.context, other)  # type: ignore[arg-type]
         assert len(p.guest.pings) == 1
 

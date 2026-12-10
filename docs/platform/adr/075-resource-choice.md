@@ -375,6 +375,12 @@ mechanism of ADR-060: the runner announces `log.org_assign` and `vm.choice` in t
 channel (`device.features`).
 
 ### 3. Device choice (hub, deterministic)
+
+> **Amended by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-71).** The sentence "Order: (level, most free slots, most free VM
+> memory, smallest device ID)" below and its two amendments no longer apply: the hub places a new session on the
+> eligible device with the lowest stored load score, the smallest device ID among equal scores, and nothing else
+> orders the devices. What stays of this section is the yes-or-no side, the eligibility: the candidates, the
+> room of a VM, the pending sessions and the booking of a round. The level only gives the countdown estimate.
 Candidates are the active devices assigned to the workgroup (directly or through the organization, §5) that are
 active members of the org (amended by [ADR-538](538-a-runner-is-only-hardware.md) §1, step P1: never a device a
 central certificate names, since a central executor runs no session VM). For each candidate the hub knows from `hub.vm` and `hub.session` the workgroup's live VMs

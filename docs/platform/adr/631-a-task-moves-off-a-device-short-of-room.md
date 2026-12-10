@@ -17,7 +17,8 @@ Observed on 2026-12-04 at 16:30 UTC: one platform device had a load of 48.6 on 3
 hour before, twelve work VM starts that ended with "No capacity for a work VM became free in time" after waiting in its
 queue; another platform device at the same time had a load of 16 and 52 free slots.
 
-What the code does today:
+What the code did on 2026-12-04 (since [ADR-819](819-one-load-score-per-device.md), 2026-12-08, new placements follow the device's load score and no
+longer the capacity warning or the free RAM; see the note in section 1):
 
 1. **New placements follow the room.** The scheduler (`agent_hub/scheduler/core.py`, ADR-471 rule E-50) orders the
    devices by the capacity warning `Capacity.low` (CPU load over the admission's bound, or less than 10 % of the RAM
@@ -94,6 +95,18 @@ The terms short and room are those of ADR-626 (#626). Until #626 is merged the i
 function from today's terms, which #626's terms then replace (section "Implementation").
 
 ### 1. Short and room
+
+> **Amended by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-71).** "Short" and "room" no longer use the terms of the former order
+> of the devices (the CPU over its bound, the headroom step, the free RAM of the host as a rank). The
+> definition that holds is the existing one of `03-api.md` §4.6.2, unchanged: a device is **short** while its
+> capacity warning is on and its VM start queue (VM-QUEUE, `hub.device_vm_queue`, not stale) holds a work start
+> (kind `work`) that waits longer than `SLOW_QUEUE_SECONDS` (60 s). "Short" is this decision's term for moving what
+> a task already has; it is not a key of the placement, which orders the devices by their load score alone. A
+> device **has room for a task** as `03-api.md` §4.6.2 says (one of the scheduler's candidates for the task's main
+> session, its capacity warning off, its `memory_free_mib` covering the task's work VMs plus everything booked
+> there); since ADR-819 a candidate is a device that is eligible by its section 5 (a fresh load score among the
+> points), and among several devices with room the one with the lowest load score is the target. The
+> implementation uses these terms (`agent_hub.capacity.room`: `is_short`, `eligible`, `has_room`).
 
 Both are derived from the current inputs of the hub only (no history; every hub process judges alike):
 
@@ -730,6 +743,7 @@ open, it is recorded here; the sections above stay as accepted.
       long as no person asked to stop it
       (`session.control` `stop`). After a person's stop the end creates no next session, so a prompt creates the next
       main session at once and operations are accepted, as for every ending session.
-    - The hub judges a slow work start as the scheduler does (section 1): each entry of the device's queue by the
-      scheduler's `WORK_WAIT_SECONDS` (the runner's `SLOW_QUEUE_SECONDS`, 60 s), aged at the time the device sampled
+    - The hub judges a slow work start entry by entry (section 1): each entry of the device's queue by
+      `SLOW_QUEUE_SECONDS` (60 s, the bound of the runner's alarm; `agent_hub.capacity.room.waited_long` - since
+      ADR-819 the scheduler orders by the load score alone and judges no queue), aged at the time the device sampled
       the queue; an entry it cannot read proves no wait and never fails a round, a prompt or the device's push.

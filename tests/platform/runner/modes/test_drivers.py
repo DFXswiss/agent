@@ -21,6 +21,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.modes import drivers, state
 from agent_runner.modes.drivers import Budget, Current, Step, TestDriver
 from agent_runner.pings.send import stable_ping_id
+from agent_runner.prompts import wake as prompts_wake
 from agent_runner.prompts.resume import RESUMED
 from agent_runner.sessions import records
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -165,7 +166,7 @@ def test_a_mode_whose_chooser_no_longer_writes_in_the_workgroup_is_held(
         async def vm_running(_env: Any, _session: Any) -> Any:
             return SimpleNamespace(id="vm-00000001")
 
-        monkeypatch.setattr(drivers, "vm_running", vm_running)
+        monkeypatch.setattr(prompts_wake, "vm_running", vm_running)
         monkeypatch.setattr(drivers, "deliverer_for", lambda _c: deliverer)
         monkeypatch.setattr(drivers, "runtime", lambda _c: None)
         rig = Rig(pool, Hub(), [])
@@ -417,7 +418,7 @@ def test_an_instruction_of_a_person_goes_before_the_wake(store_dsn: str, monkeyp
         async def vm_running(_env: Any, _session: Any) -> Any:
             return SimpleNamespace(id="vm-00000001")
 
-        monkeypatch.setattr(drivers, "vm_running", vm_running)
+        monkeypatch.setattr(prompts_wake, "vm_running", vm_running)
         monkeypatch.setattr(drivers, "deliverer_for", lambda _c: deliverer)
         async with pool.connection() as conn:
             await session(conn)
@@ -453,7 +454,7 @@ def test_the_wake_up(store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: 
         async def vm_running(_env: Any, _session: Any) -> Any:
             return running["row"]
 
-        monkeypatch.setattr(drivers, "vm_running", vm_running)
+        monkeypatch.setattr(prompts_wake, "vm_running", vm_running)
         monkeypatch.setattr(drivers, "deliverer_for", lambda _c: None)
         assert not await drivers.wake(None, MAIN, ref)
         monkeypatch.setattr(drivers, "deliverer_for", lambda _c: deliverer)

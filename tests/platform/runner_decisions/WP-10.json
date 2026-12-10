@@ -1,0 +1,43 @@
+{
+  "ceiling": 21,
+  "names": {
+    "agent_guest.config": {
+      "MAX_TOOLS_SECONDS": "GU-16"
+    },
+    "agent_guest.control_routes.pending": {
+      "MAX_WAIT_SECONDS": "AG-01"
+    },
+    "agent_guest.delivery": {
+      "ACCEPT_SECONDS": "GU-34",
+      "READY_SECONDS": "GU-16",
+      "RETRIES": "GU-34",
+      "TOOLS_SECONDS": "GU-16",
+      "WAIT_SECONDS": "GU-34"
+    },
+    "agent_guest.draftpr": {
+      "FLAG_MINUTES": "GU-22"
+    },
+    "agent_guest.mcp": {
+      "QUERY_WAIT_SECONDS": "AG-01",
+      "REPORT_ATTEMPTS": "AG-02"
+    },
+    "agent_guest.mcp_tools._forward.__init__": {
+      "DEFAULT_WAIT_SECONDS": "AG-01",
+      "MAX_WAIT_SECONDS": "AG-01",
+      "READ_WAIT_SECONDS": "AG-01",
+      "WORKVM_WAIT_SECONDS": "AG-01"
+    },
+    "agent_guest.mcp_tools.request_operation": {
+      "MAIL_WAIT_SECONDS": "AG-01",
+      "WAIT_SECONDS": "AG-01"
+    },
+    "agent_guest.sessions": {
+      "CLEANUP_INTERVAL_SECONDS": "GU-20",
+      "PRESSURE_SETTLE_SECONDS": "GU-20",
+      "RETENTION_SECONDS": "GU-20",
+      "SAVED_GRACE_SECONDS": "GU-20",
+      "START_WINDOW_SECONDS": "GU-15"
+    }
+  },
+  "settings": {}
+}

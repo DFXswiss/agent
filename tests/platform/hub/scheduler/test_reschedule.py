@@ -32,7 +32,19 @@ def test_candidates_come_from_assignments_presence_capacity_and_vms(desk: Desk) 
         assert [(item.device_id, item.online, [vm.state for vm in item.vms]) for item in found] == sorted(
             [(device.id, True, []), (other.id, True, ["stopped"])]
         )
+        # both report the same score: the smaller device ID decides, the stopped VM of the workgroup attracts nothing
+        first = min(device.id, other.id)
+        assert load.decide(connection, desk.wg, desk.hub.clock(), 30) == Placement(
+            first, 6500 if first == other.id else 3000
+        )
+        assert [item.load.score for item in found if item.load is not None] == [25, 25]
+    # the stored score decides: the lower one takes the session, with its own estimate
+    desk.measure(other, 10, 5)
+    with desk.hub.pool.connection() as connection:
         assert load.decide(connection, desk.wg, desk.hub.clock(), 30) == Placement(other.id, 6500)
+    desk.measure(device, 3, 9)
+    with desk.hub.pool.connection() as connection:
+        assert load.decide(connection, desk.wg, desk.hub.clock(), 30) == Placement(device.id, 3000)
     desk.online(device, seen=desk.hub.clock() - timedelta(seconds=30))
     desk.offline(other)
     with desk.hub.pool.connection() as connection:
@@ -210,24 +222,49 @@ def test_registrations_are_discovered() -> None:
 
 
 def test_placements_are_booked_on_the_candidates(desk: Desk) -> None:
-    """Three waiting sessions and two devices with one free slot each: every placement uses the booked capacity."""
-    one = {"vm_memory_budget_mib": 8, "vm_memory_used_mib": 0, "vm_slots_total": 8, "vm_slots_free": 1, "pool_ready": 0}
-    sessions = sorted(waiting(desk)[1] for _ in range(3))  # same creation time: placed in ID order
-    desk.online(desk.scene.device, one)
-    desk.online(desk.scene.other_device, one)
-    assert reschedule.reschedule(desk.hub.app.state.hub, [UUID(desk.wg)]) == 3
-    first, second = sorted([desk.scene.device.id, desk.scene.other_device.id])
-    assert [desk.session(session)["device_id"] for session in sessions] == [first, second, first]
+    """Three waiting sessions and two devices with one free slot each, one session per VM: every placement books the
+    pending session and the slot its new VM takes, so the device with the lowest score gets one session, the other
+    device the next one, and the third waits. That is room (eligibility), not order."""
+    one = {
+        "vm_memory_budget_mib": 8,
+        "vm_memory_used_mib": 0,
+        "vm_slots_total": 8,
+        "vm_slots_free": 1,
+        "pool_ready": 0,
+        "sessions_per_vm": 1,
+    }
+    found = sorted(waiting(desk) for _ in range(3))  # same creation time: placed in session ID order
+    sessions = sorted(session for _task, session in found)
+    low, high = desk.scene.other_device, desk.scene.device
+    desk.online(low, one, load=(10, 20))
+    desk.online(high, one, load=(60, 20))
+    assert reschedule.reschedule(desk.hub.app.state.hub, [UUID(desk.wg)]) == 2
+    assert [desk.session(session)["device_id"] for session in sessions] == [low.id, high.id, None]
+    waits = next(task for task, session in found if session == sessions[2])
+    assert desk.task(waits)["state_reason"] == "capacity_exhausted"
 
 
-def test_placements_of_a_round_are_booked_as_starts_in_flight(desk: Desk) -> None:
-    """ADR-626: each placement of a round counts as a start in flight on its device (75 % of one core, 19 points on 4
-    cores), so the next placement of the same round sees that CPU before the device reports it."""
+def test_every_placement_of_a_round_goes_to_the_lowest_score(desk: Desk, caplog: pytest.LogCaptureFixture) -> None:
+    """ADR-819 section 7, the rule taken literally: the stored scores do not move within a round and the hub adds
+    nothing to a score for the sessions it just placed, so every waiting session goes to the device with the lowest
+    score while it has room - here the room of one new VM for all of them."""
     sessions = sorted(waiting(desk)[1] for _ in range(3))  # same creation time: placed in ID order
-    cool, warm = desk.scene.device, desk.scene.other_device
-    desk.online(cool, {**CAPACITY, "cpus": 4, "cpu_load_pct": 50, "cpu_load_max_pct": 94})  # headroom 44
-    desk.online(warm, {**CAPACITY, "cpus": 4, "cpu_load_pct": 70, "cpu_load_max_pct": 94})  # headroom 24
+    cool, warm = desk.scene.other_device, desk.scene.device
+    desk.online(cool, {**CAPACITY, "cpus": 4}, load=(50, 30))
+    desk.online(warm, {**CAPACITY, "cpus": 4}, load=(30, 70))
+    assert desk.load(cool) is not None
+    assert desk.load(warm) is not None
+    caplog.set_level(logging.INFO, logger="agent_hub.scheduler")
     assert reschedule.reschedule(desk.hub.app.state.hub, [UUID(desk.wg)]) == 3
-    # 1st: 44 against 24, a step apart; 2nd: 25 against 24 with the first start booked, one step, the free slots
-    # decide; 3rd: 25 against 5, a step apart. Without the booking every session would go to the cool device.
-    assert [desk.session(session)["device_id"] for session in sessions] == [cool.id, warm.id, cool.id]
+    assert [desk.session(session)["device_id"] for session in sessions] == [cool.id, cool.id, cool.id]
+    placed = [record.getMessage() for record in caplog.records if "scheduler.placed" in record.getMessage()]
+    # the first needs a new VM; the next ones are pending sessions of the workgroup with room in that VM
+    assert placed == [
+        f"scheduler.placed session={session} device={cool.id} score=50 new_vm={new_vm} pinned=no"
+        f" candidates={cool.id}:50,{warm.id}:70 not_eligible=-"
+        for session, new_vm in zip(sessions, ["yes", "no", "no"], strict=True)
+    ]
+    # nothing was added to the stored score
+    stored = desk.load(cool)
+    assert stored is not None
+    assert stored[0] == 50

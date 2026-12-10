@@ -1,0 +1,17 @@
+{
+  "ceiling": 5,
+  "names": {
+    "agent_runner.mac.manager": {
+      "DEFAULT_DURATION_MINUTES": "VM-43",
+      "QUEUE_POLL": "VM-42"
+    },
+    "agent_runner.mac.mdm": {
+      "ANSWER_TIMEOUT": "VM-50",
+      "ENROLL_TIMEOUT": "VM-50"
+    },
+    "agent_runner.mac.tasks": {
+      "INTERVAL": "VM-45"
+    }
+  },
+  "settings": {}
+}

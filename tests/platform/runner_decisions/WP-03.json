@@ -1,0 +1,28 @@
+{
+  "ceiling": 16,
+  "names": {
+    "agent_runner.workvm.image": {
+      "KEEP_READY": "WV-28"
+    },
+    "agent_runner.workvm.manager": {
+      "ASK_AGAIN_S": "WV-09",
+      "BROWSE_TIMEOUT": "RV-10",
+      "CAPTURE_TIMEOUT": "WV-27",
+      "HEALTH_TIMEOUT": "WV-44",
+      "POOL_HEALTH_TIMEOUT": "WV-16",
+      "READY_TIMEOUT": "WV-26",
+      "SLOW_QUEUE_SECONDS": "WV-44",
+      "START_JOIN_SECONDS": "WV-06",
+      "UNRESPONSIVE_SECONDS": "WV-44",
+      "WorkVms._count_in_admission": "WV-07"
+    },
+    "agent_runner.workvm.testrun": {
+      "CAPTURE_TIMEOUT": "WV-27",
+      "DEFAULT_TIMEOUT": "WV-27",
+      "LOST_SECONDS": "WV-27",
+      "SPOOL_KEEP": "WV-27",
+      "TestRuns._job_of": "WV-23"
+    }
+  },
+  "settings": {}
+}

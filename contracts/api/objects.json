@@ -2683,77 +2683,6 @@
       ],
       "additionalProperties": false
     },
-    "cpu_use": {
-      "anyOf": [
-        {
-          "type": "object",
-          "description": "the CPU load of a device (agent_hub.scheduler.core.Capacity.cpu_use, contracts/changes/DEVICE-CPU.md): the reported load per core and the admission's bound in percent, whether the load is over the bound, the busy share of the cores (at most 1) and, with the reported cores, load and bound in cores",
-          "properties": {
-            "load_pct": {
-              "$ref": "../common.json#/$defs/count"
-            },
-            "bound_pct": {
-              "$ref": "../common.json#/$defs/count"
-            },
-            "short": {
-              "type": "boolean"
-            },
-            "share": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 1
-            },
-            "cores": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 1
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "load_cores": {
-              "anyOf": [
-                {
-                  "type": "number",
-                  "minimum": 0
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "bound_cores": {
-              "anyOf": [
-                {
-                  "type": "number",
-                  "minimum": 0
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": [
-            "load_pct",
-            "bound_pct",
-            "short",
-            "share",
-            "cores",
-            "load_cores",
-            "bound_cores"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "null while the runner does not report both cpu_load_pct and cpu_load_max_pct"
-    },
     "session_limit": {
       "anyOf": [
         {
@@ -2791,8 +2720,8 @@
         "memory_use": {
           "$ref": "#/$defs/memory_use"
         },
-        "cpu_use": {
-          "$ref": "#/$defs/cpu_use"
+        "load": {
+          "$ref": "../common.json#/$defs/device_load"
         },
         "session_limit": {
           "$ref": "#/$defs/session_limit"
@@ -2824,7 +2753,7 @@
         "capacity_low",
         "capacity_reasons",
         "memory_use",
-        "cpu_use",
+        "load",
         "session_limit"
       ],
       "additionalProperties": false

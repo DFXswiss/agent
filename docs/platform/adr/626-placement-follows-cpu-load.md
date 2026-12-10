@@ -1,6 +1,11 @@
 # ADR-626: Device placement follows the real CPU load
 
-Status: Accepted (2026-12-04). Amends ADR-471 §4 and ADR-075 §3 (the order of the devices).
+Status: Superseded by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-71): the order of §1, the
+placement log of §2, "no stored figure" of §3, the note and the addendum of 2026-12-07 (the runner's refusal, the last
+resort) and the simulation no longer apply - a new session goes to the eligible device with the lowest stored load
+score, the smallest device ID among equal scores. §4 (the size of a session VM on a small device) stays as
+information. The text below is kept as the record of the decision of 2026-12-04. Was: Accepted (2026-12-04), amending
+ADR-471 §4 and ADR-075 §3 (the order of the devices).
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [§3](../KONZEPT.md#k-3), [§7 b6](../KONZEPT.md#k-7-b6)
 - Deviates from DESIGN.md: no

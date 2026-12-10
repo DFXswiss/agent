@@ -382,8 +382,12 @@ describe('monitoring screen', () => {
     // contracts/fixtures/api/monitoring-overview.response/valid/figures.json: the hub tests produce it, the agent tool
     // prints it; its devices are not devices of this world, so the page "Devices" lists none of them
     const t = await setup({ body: () => figures });
-    expect(await screen.findByTestId('monitoring.capacity-warning')).toHaveTextContent('Capacity low on 1 device(s)');
-    expect(screen.getByTestId('monitoring.memory-warning')).toHaveTextContent(/^1 VM\(s\) need attention/);
+    expect(await screen.findByTestId('monitoring.memory-warning')).toHaveTextContent(/^1 VM\(s\) need attention/);
+    // the fixture's device has its CPU fully in use: that is its load score, and the hub counts no capacity warning
+    // for it (the warning shows room for a new VM, ADR-819)
+    expect(figures.devices[0]!.load.score_pct).toBe(100);
+    expect(figures.summary.capacity_low).toBe(0);
+    expect(screen.queryByTestId('monitoring.capacity-warning')).toBeNull();
     // the hub's count of the unassigned entries, and on the subpage exactly those two
     const link = await screen.findByTestId('monitoring.unassigned.link');
     expect(link).toHaveTextContent('Not assigned (2)');

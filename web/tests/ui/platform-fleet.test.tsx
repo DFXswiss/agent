@@ -489,6 +489,9 @@ describe('platform overview: one device', () => {
     expect(within(studio).getByTestId('platform-fleet.device.version')).toHaveTextContent('0.1.0');
     expect(within(studio).getByTestId('platform-fleet.device.uptime')).toHaveTextContent('1 h');
     expect(within(studio).getByTestId('platform-fleet.device.cpu')).toHaveTextContent('1.5 of 24 cores (6.3%)');
+    // a device that never reported a load measurement: a dash, never a guessed figure
+    expect(within(studio).getByTestId('platform-fleet.device.load')).toHaveTextContent(/^Load –$/);
+    expect(within(studio).getByTestId('platform-fleet.device.load')).toHaveAttribute('data-load', 'none');
     expect(within(studio).getByTestId('platform-fleet.device.memory')).toHaveTextContent('6.0 GiB of 8.0 GiB (75%)');
     expect(within(studio).getByTestId('platform-fleet.device.disk')).toHaveTextContent('10 GiB of 100 GiB (10%)');
     expect(within(studio).getByTestId('platform-fleet.device.network')).toHaveTextContent('total');
@@ -766,9 +769,16 @@ describe('platform overview: one device', () => {
       },
       capacity_low: true,
       capacity_reasons: ['queued'],
+      load: { score_pct: 59, cpu_pct: 17, memory_pct: 59, measured_at: '2026-12-04T17:58:00.000Z', fresh: true },
       group_counts: { ...NO_GROUPS, broken: 3 },
     });
-    const short = deviceJson({ device_id: OTHER_DEVICE, capacity_low: true, capacity_reasons: ['cpu', 'memory'] });
+    // a hub that still names the removed reason `cpu` is read without it (E-71)
+    const short = deviceJson({
+      device_id: OTHER_DEVICE,
+      capacity_low: true,
+      capacity_reasons: ['cpu', 'memory'],
+      load: { score_pct: 95, cpu_pct: 95, memory_pct: 94, measured_at: '2026-12-04T17:00:00.000Z', fresh: false },
+    });
     w.client.on(GET, () => ({
       devices: [queued, short],
       vms: [],
@@ -784,8 +794,10 @@ describe('platform overview: one device', () => {
     expect(badge).toHaveAttribute('data-tone', 'amber');
     expect(within(m6).getByTestId('platform-fleet.device.broken')).toHaveTextContent('3 VMs set aside');
     const red = within(other).getByTestId('platform-fleet.device.capacity-low');
-    expect(red).toHaveTextContent(/^Capacity low: CPU and memory$/);
+    expect(red).toHaveTextContent(/^Capacity low: memory$/);
     expect(red).toHaveAttribute('data-tone', 'red');
+    // the rows of the landing page do not show the load score: the page of the device does (below)
+    expect(screen.queryByTestId('platform-fleet.device.load')).toBeNull();
     expect(figure('low')).toHaveTextContent('Devices with low capacity2');
     // the three VMs set aside are on the row of their device, not in the hub's count of memory alarms
     expect(figure('attention')).toHaveTextContent('VMs that need attention0');
@@ -797,6 +809,18 @@ describe('platform overview: one device', () => {
     // the hub counts VMs set aside it did not list: the group needs attention and is open
     expect(within(group('broken')).getByTestId('platform-fleet.group.vms')).toHaveAttribute('data-open', 'true');
     expect(within(group('broken')).getByTestId('platform-fleet.group.none')).toBeVisible();
+    // the page of the device names its load score beside the warning (ADR-819 section 10): the hub's `load`, through
+    // the component of the device card; greyed with its note while the hub does not count the score as fresh
+    const load = within(device).getByTestId('platform-fleet.device.load');
+    expect(load).toHaveTextContent(/^Load 59%$/);
+    expect(load).toHaveAttribute('data-load', 'fresh');
+    void view.router.navigate(`/platform/fleet/${OTHER_DEVICE}`);
+    await waitFor(() =>
+      expect(screen.getByTestId('platform-fleet.device')).toHaveAttribute('data-device', OTHER_DEVICE),
+    );
+    const stale = screen.getByTestId('platform-fleet.device.load');
+    expect(stale).toHaveTextContent(/^Load 95% · no current measurement$/);
+    expect(stale).toHaveAttribute('data-load', 'stale');
   });
 
   it('says when the overview does not hold the device, and waits for the first read', async () => {
