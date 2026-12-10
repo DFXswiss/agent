@@ -228,7 +228,7 @@ every line and branch of the new code, both states of the feature switch.
 | WM-WEB-unit | web unit | every component and state of `ui/work/`, `core/work/`, `core/query/`, `core/shortcuts/` and the screens | each web package |
 | WM-E2E-calm | e2e, volume | every route of 06-web.md §5.7 at 1470 × 923 and 390 × 844 with the large data set passes C2, C3, C7, C8, C9 and C12 without an entry in `web/e2e/volume/calm-allow.ts` | each web package |
 | WM-E2E-a11y | e2e | axe on every new route in the light and the dark theme; the keyboard drag; shortcuts inactive in text inputs | WM-04, WM-06, WM-20, WM-23 |
-| WM-E2E-01 … WM-E2E-08 | e2e, desktop and phone | the acceptance flows of rule E-73: (01) create an epic with stories and sub-tasks; (02) plan a sprint from the backlog; (03) start it; (04) move cards on the board through a custom workflow; (05) see the burndown; (06) find tasks with a query; (07) see the epics on the timeline; (08) set up an automation rule and see it run | WM-26 |
+| WM-E2E-01 … WM-E2E-08 | e2e, desktop and phone | the acceptance flows of rule E-74: (01) create an epic with stories and sub-tasks; (02) plan a sprint from the backlog; (03) start it; (04) move cards on the board through a custom workflow; (05) see the burndown; (06) find tasks with a query; (07) see the epics on the timeline; (08) set up an automation rule and see it run | WM-26 |
 | WM-E2E-09 | e2e | tasks, a saved view and an import file from before the feature behave unchanged with the switch on and with it off | WM-26 |
 | WM-E2E-screens | e2e | screenshots of every new screen and dialog in both themes at both sizes, attached to the package's pull request as an artefact (design acceptance) | each web package |
 

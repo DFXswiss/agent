@@ -1,12 +1,12 @@
 # ADR-906: Work management – workflows, issue types, keys, rank and boards, sprints, timeline, a query language, reports, automation, watchers and time logging on top of the captured tasks
 
-Status: Accepted (2026-12-10) as the design of rule E-73. Specified, not built: the work packages WM-01 … WM-26
+Status: Accepted (2026-12-10) as the design of rule E-74. Specified, not built: the work packages WM-01 … WM-26
 ([work-management-work-packages.md](../work-management-work-packages.md)) build it behind the feature switch of
 section 11; until a package is merged the built state of the documents it names holds. Extends
 [ADR-107](107-captured-tasks.md), [ADR-108](108-task-dashboard.md) and [ADR-455](455-jira-like-tickets.md); nothing of
 them is superseded. The open decisions of the owner are listed in section 13.
 
-- [KONZEPT](../KONZEPT.md): [E-73](../KONZEPT.md#e-73), [E-41](../KONZEPT.md#e-41), [A22](../KONZEPT.md#a-22), [E-04](../KONZEPT.md#e-04), [E-26](../KONZEPT.md#e-26), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-70](../KONZEPT.md#e-70)
+- [KONZEPT](../KONZEPT.md): [E-74](../KONZEPT.md#e-74), [E-41](../KONZEPT.md#e-41), [A22](../KONZEPT.md#a-22), [E-04](../KONZEPT.md#e-04), [E-26](../KONZEPT.md#e-26), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
 - Summary: The captured tasks become a complete work management that a person who knows Jira finds their way around at once: workflows with statuses in three categories and transitions, issue types with a hierarchy and keys per topic, a rank, status boards with drag and drop, sprints and a backlog, start and due dates with a timeline, a query language, reports and dashboards, automation rules, watchers, notifications and time logging. The hub holds IDs, codes, numbers and times and computes every figure; every name and text stays sealed; nothing is deleted; old clients keep working; everything ships behind one feature switch per environment
 
@@ -16,7 +16,7 @@ commands and alternatives. Other documents cite them as "ADR-906 §n".
 
 ## Context
 
-The owner ordered ([E-73](../KONZEPT.md#e-73)) that anyone who knows Jira finds their way around agent.dfx.swiss at
+The owner ordered ([E-74](../KONZEPT.md#e-74)) that anyone who knows Jira finds their way around agent.dfx.swiss at
 once: the same concepts, the same places, the same flows, with an agent that can execute any ticket as the extra. The
 order names six parts: a status board with drag and drop; custom statuses and workflows; issue types with a hierarchy
 and keys; a backlog and sprints; a timeline; and a query language, reports, dashboards, automation, watchers, time
@@ -945,7 +945,7 @@ of the board, the backlog and the timeline (decision note of WM-06).
   [work-management-work-packages.md](../work-management-work-packages.md) (packages, database changes, tests,
   design acceptance).
 - Evidence per package: hub tests with a real PostgreSQL, contract tests, web unit tests, end-to-end tests on desktop
-  and phone, agent tool tests; the eight acceptance flows of E-73 as end-to-end tests (WM-26).
+  and phone, agent tool tests; the eight acceptance flows of E-74 as end-to-end tests (WM-26).
 
 ## Deviation from DESIGN.md
 

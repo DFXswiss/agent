@@ -1,6 +1,6 @@
 # Work management: the work packages WM-01 … WM-26
 
-Rule [E-73](KONZEPT.md#e-73), design [ADR-906](adr/906-work-management.md). This document lists the packages that
+Rule [E-74](KONZEPT.md#e-74), design [ADR-906](adr/906-work-management.md). This document lists the packages that
 build the design: what each does, the section of ADR-906 it implements, what it depends on, the areas it touches, its
 database changes, the tests it owes, and which packages run in parallel. WM-00 was the design itself (ADR-906 and the
 specification sections it names).
@@ -40,7 +40,7 @@ specification sections it names).
 9. **Design acceptance of a web package.** The pull request attaches screenshots of every new screen and dialog in
    light and dark, at 1470 × 923 and at 390 × 844, with the empty state, a filled state and an error state, taken by
    its end-to-end tests (`web/e2e/work/screens/`, stored as CI artefacts, never in the repository). The reviewers
-   check them against ADR-906 §10 and the design section of E-73: structure familiar to a Jira user, no Atlassian
+   check them against ADR-906 §10 and the design section of E-74: structure familiar to a Jira user, no Atlassian
    name, logo, icon or font, consistent spacing and type, contrast, focus, the phone layout.
 10. **Specification.** A package turns the "planned" marks of the sections it builds into the built state (the
     heading keeps `ADR-906`, the mark names the package as built) and updates the old statements its change touches
@@ -345,12 +345,12 @@ Shared files and how the parallel packages avoid each other:
 
 ### WM-26 – Acceptance
 
-- **Scope:** one Playwright test per flow of E-73, each at the desktop and the phone size, each with its screenshots
+- **Scope:** one Playwright test per flow of E-74, each at the desktop and the phone size, each with its screenshots
   in both themes: (1) create an epic with stories and sub-tasks; (2) plan a sprint from the backlog; (3) start it;
   (4) move cards on the board through a custom workflow; (5) see the burndown; (6) find tasks with a query; (7) see
   the epics on the timeline; (8) set up one automation rule and see it run. A ninth test runs an existing
   organization's data from before the feature (tasks, a saved view, an import file) through the switched-on client
-  unchanged. The package marks the specification sections as built, sets rule E-73 to built and removes its row of
+  unchanged. The package marks the specification sections as built, sets rule E-74 to built and removes its row of
   open deviations.
 - **Tests:** `web/e2e/work/acceptance-0N-<slug>.spec.ts`; the agent tool's twin of each flow as one scripted test
   against the real hub (parity).

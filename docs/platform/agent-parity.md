@@ -540,7 +540,7 @@ persons. `tests/platform/test_without_person.py` keeps the table complete and ev
 
 ## Work management (planned)
 
-Specified, not built ([ADR-906](adr/906-work-management.md), rule [E-73](KONZEPT.md#e-73)): the plan of the commands
+Specified, not built ([ADR-906](adr/906-work-management.md), rule [E-74](KONZEPT.md#e-74)): the plan of the commands
 that give the agent tool every function of the work management. The tables "Actions" and "Routes" above are checked
 against the built web client, hub and tool (`tests/platform/test_agent_parity.py`), so a row enters them with the
 package that builds its route and command ([work-management-work-packages.md](work-management-work-packages.md), rule

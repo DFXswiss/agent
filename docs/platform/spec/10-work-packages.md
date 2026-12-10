@@ -434,7 +434,7 @@ R-P.11 → branch/PR check in ACC-M3 and ACC-FINAL.
 | Shared devices overloaded by four parallel packages with VMs | VM prefixes, memory-budget check of the orchestrator, cleanup duty, golden cache |
 | Manual PRF device matrix (WP-M3-06) needs humans | DOC-01 prepares the checklist and runs all automatable variants; open rows are reported as residual risk |
 
-## 9. Work management packages **(planned, [ADR-906](../adr/906-work-management.md), rule [E-73](../KONZEPT.md#e-73))**
+## 9. Work management packages **(planned, [ADR-906](../adr/906-work-management.md), rule [E-74](../KONZEPT.md#e-74))**
 
 The packages WM-01 … WM-26 are not part of the milestone plan above; they follow the conventions of the repository
 as they are today (`CONTRIBUTING.md`: one pull request per package into `develop`, draft first, two reviews). Their
