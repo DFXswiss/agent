@@ -33,11 +33,12 @@ a `metrics` item that carries them (`request_invalid`), so the hub is rolled out
 
 The memory inside a VM or work VM that the platform overview's change (`FLEET.md`, hub migration
 `0072_sample_vm_values`) stores per sample becomes a series with the rollups' retention (90 days; hub migration
-`20261210090918_cpu_health` adds the rollup columns): `api/monitoring-series.request.json`, `api/device-workgroup-metrics.*`, the
-sessions' `get_metrics` (`mcp/objects.json`) and `agent-platform monitoring --metric` accept `guest_mem_total_bytes`,
-`guest_mem_available_bytes`, `swap_total_bytes`, `mem_psi_some_avg10`, `mem_psi_full_avg10`, `mem_psi_some_avg60`,
-`mem_psi_full_avg60` (gauges: average per bucket) and `oom_kills` (counter: newest value per bucket). The reserve, the
-light and the alarms stay in the samples (no series). An older hub refuses these metrics (`request_invalid`); the
+`20261210090918_cpu_health` adds the rollup columns): `api/monitoring-series.request.json`,
+`api/device-workgroup-metrics.*`, the sessions' `get_metrics` (`mcp/objects.json`) and
+`agent-platform monitoring --metric` accept `guest_mem_total_bytes`, `guest_mem_available_bytes`, `swap_total_bytes`,
+`mem_psi_some_avg10`, `mem_psi_full_avg10`, `mem_psi_some_avg60`, `mem_psi_full_avg60` (gauges: average per bucket)
+and `oom_kills` (counter: newest value per bucket). The reserve, the light and the alarms stay in the samples (no
+series). An older hub refuses these metrics (`request_invalid`); the
 answer's form is unchanged. Fixtures `fixtures/api/monitoring-series.request/valid/memory-inside.json`,
 `invalid/memory-state.json`, `fixtures/api/device-workgroup-metrics.request/valid/memory-pressure.json`,
 `fixtures/api/device-workgroup-metrics.response/valid/oom-kills.json`.
