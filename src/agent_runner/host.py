@@ -92,6 +92,9 @@ class Host:
     package: str = ROOT_PACKAGE
     launch_daemons_dir: Path = LAUNCH_DAEMONS_DIR
     clock: Callable[[], float] = time.monotonic
+    wall: Callable[[], float] = time.time
+    """The host's clock in Unix seconds, to compare with a time another service names (a Telegram message's `date`,
+    `telegram.inbound.gather_wait`); `clock` measures every wait of the device's own."""
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     install_signals: bool = True
     user: Callable[[], str] = getpass.getuser

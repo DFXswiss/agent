@@ -299,7 +299,10 @@ async def _settle_updates(
     of the bot (a `429` of a fixed text, or of the mirror meanwhile): the rest waits for its end, so no fixed text is
     lost to it. An update that must wait is offered again after `HOLD_S`, or after the pause when it waits for a longer
     one (a `429` of its own fixed text), or after the wait of that voice message itself (`inbound.voice_wait`: the guest
-    still transcribes it, or it is held after its hand-over). Before every update that follows a voice message of the
+    still transcribes it, or it is held after its hand-over). The messages of a group (ADR-911: a text of the user and
+    the messages forwarded with it, `inbound.group`) are handled as one update - the lead, with its members - and
+    confirmed together; a group or a text of the user that ends the batch waits `inbound.gather_wait` first, as more
+    messages of it may still come, and the batch stops there. Before every update that follows a voice message of the
     batch the hub is asked again (`serving`, with the row it took): that hand-over may have taken up to
     `guestlink.VOICE_TIMEOUT_S`, and a device that lost the owner meanwhile hands nothing more over and confirms
     nothing more - the rest stays at Telegram for the device that serves. The new offset goes to Telegram at once
@@ -309,7 +312,9 @@ async def _settle_updates(
     offset = start
     pause = bot.pause_of(context, owner, found.bot_id)
     after_voice = False
-    for update in updates:
+    index = 0
+    while index < len(updates):
+        update = updates[index]
         if pause.remaining() > 0:
             wait = pause.remaining()
             break
@@ -321,16 +326,23 @@ async def _settle_updates(
                 break
             poll = sent[0]
         after_voice = after_voice or _voice(update, found)
-        outcome = await inbound.handle(context, poll, found, client, update)
+        members = await inbound.group(context, owner, found, updates, index)
+        last = index + len(members)
+        gather = inbound.gather_wait(context, owner, found, updates, last)
+        if gather > 0:  # the group, or a text that a forwarded message may follow, may still grow (ADR-911)
+            wait = gather
+            break
+        outcome = await inbound.handle(context, poll, found, client, update, members=members)
         if outcome == inbound.WAIT:
             voice = inbound.voice_wait(context, owner, poll.bot_id, int(update["update_id"]))
             wait = max(HOLD_S, pause.remaining(), voice)
             break
-        offset = int(update["update_id"]) + 1
+        offset = int(updates[last]["update_id"]) + 1
         async with session(context.pool) as conn:
             await store.confirm(conn, owner, offset)
         if outcome == inbound.LINKED:
             break
+        index = last + 1
     if offset > start:  # the batch's own start: `poll` may be a row read again after a confirm (`serving`)
         await _acknowledge(context, owner, client, offset)
     return wait

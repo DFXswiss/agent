@@ -59,10 +59,10 @@ added what the first reading missed (the `additions-*` files):
 |---|---|---|---|---|
 | high | 138 | 10 | 4 | 152 |
 | medium | 197 | 22 | 13 | 232 |
-| low | 90 | 22 | 78 | 190 |
-| total | 425 | 54 | 95 | 574 |
+| low | 91 | 22 | 78 | 191 |
+| total | 426 | 54 | 95 | 575 |
 
-574 items in 794 modules; 330 modules decide nothing (their line in the module table names why).
+575 items in 795 modules; 331 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -115,7 +115,7 @@ are their own tasks already and only referenced here.
 | [WP-31](runner-logic-inventory/work-packages.md) | Mail, debug sign-in, Pages deployments and released credentials: one central release check | 12 | WP-00, ADR-538 P4, ADR-538 P7 (CR-34, CR-46) | planned |
 | [WP-32](runner-logic-inventory/work-packages.md) | Key, wrap and setting remnants that leave the device with the strip | 8 | WP-16, WP-02, WP-00, ADR-538 P5 (CR-52), ADR-538 P6, ADR-538 P7 (CR-50, CR-57, SE-61) | planned |
 | [WP-33](runner-logic-inventory/work-packages.md) | Organization skill sets: the source, the pin and the read are decided centrally | 3 | WP-00, WP-26, ADR-538 P4, ADR-538 P7 | planned |
-| [WP-34](runner-logic-inventory/work-packages.md) | Telegram bridge: the hub names the server of a bot, the central executor admits, links, delivers and mirrors | 16 | WP-00, WP-07, WP-13, WP-17, WP-24, ADR-538 P4, ADR-538 P6 (TG-05, TG-12), ADR-538 P7 (TG-06, TG-07, TG-08, TG-13, TG-14) | planned |
+| [WP-34](runner-logic-inventory/work-packages.md) | Telegram bridge: the hub names the server of a bot, the central executor admits, links, delivers and mirrors | 17 | WP-00, WP-07, WP-13, WP-17, WP-24, ADR-538 P4, ADR-538 P6 (TG-05, TG-12), ADR-538 P7 (TG-06, TG-07, TG-08, TG-13, TG-14) | planned |
 | [WP-LOAD](runner-logic-inventory/work-packages.md) | One load score per device | 16 | - | own task, pull request #819 |
 | [WP-SUB](runner-logic-inventory/work-packages.md) | The hub chooses the subscription of a session | 11 | - | own task, pull request #818 |
 
@@ -618,6 +618,7 @@ covers that.
 | TG-04 | low | moves | threshold, schedule, local-state | `src/agent_runner/telegram/bridge.py` `outgoing` (456), `_send_locked` (524); `src/agent_runner/telegram/forms.py` `COUNTER_WINDOW_S` (39) | that higher `refused` and `blocked` counters alone reach the hub at most once per 300 s and that the last reported values are sent in between. | WP-34 |
 | TG-09 | low | moves | choose, retry-policy, policy-check | `src/agent_runner/telegram/inbound.py` `send_fixed` (252), `_fixed` (285), `_final` (305), `_uncertain` (311), `_start` (328), `_linked` (381); `src/agent_runner/telegram/texts.py` `ALL` (52) | which of seven fixed texts answers which outcome, that an update with an unknown hand-over only ever gets "may not have arrived", that a failed fixed text is never sent again except after a rate limit, that the end-to-end notice goes once per account, and the wording. | WP-34 |
 | TG-10 | low | moves | fallback, threshold, local-state | `src/agent_runner/telegram/client.py` `Pause` (175), `TelegramClient._call` (343), `TelegramClient._retry_after` (406); `src/agent_runner/telegram/bot.py` `pause_of` (123); `src/agent_runner/telegram/bridge.py` `_settle_updates` (245) | that a `429` without a named wait pauses the bot 30 s, that no wait exceeds one hour, and that the pause covers poller, mirror and fixed texts of one bot in this daemon's memory only. | WP-34 |
+| TG-15 | low | moves | threshold, schedule, local-state | `src/agent_runner/telegram/inbound.py` `FORWARD_GAP_S` (270), `GATHER_S` (274), `GATHERS` (279), `group` (512), `_follows` (552), `gather_wait` (564), `_settle_members` (600), `_mark_handed` (878); `src/agent_runner/telegram/bridge.py` `_settle_updates` (287) | that the own texts and forwarded messages of one chat sent within 2 s of each other become one prompt (with a forwarded one among them, as long as the text fits a prompt), that a group or a text of the user at the end of a batch waits until 3 s after its `date` (at most 3 s on the monotonic clock), and that a group is frozen at its first hand-over and its members settled with its lead. | WP-34 |
 | VM-18 | low | moves | choose, schedule, threshold | `src/agent_runner/vm/lifecycle.py` `VmManager._dedicated` (615), `dedicated_pass` (1616); `src/agent_runner/vm/records.py` `dedicated_done` (331) | which VM a session of a test workgroup gets, and that the VM is deleted once no session lives on it for 300 s. | WP-01 |
 | VM-19 | low | moves | retry-policy | `src/agent_runner/vm/pool.py` `Provisioner.create` (538); `src/agent_runner/vm/lifecycle.py` `VmManager._start_assigned` (1288) | one retry under a new name for a clone, one retry for a restart, then `vm_start_failed`. | WP-01 |
 | VM-26 | low | moves | fallback, schedule, local-state | `src/agent_runner/vm/lifecycle.py` `VmManager._lost` (1503), `rebuild_pass` (1543), `_restart_failed` (1252) | that a fresh VM is made for the workgroup when its instance vanished, unless another VM exists; the list of VMs to rebuild is in memory. | WP-01 |
@@ -1481,10 +1482,11 @@ covers that.
 | `src/agent_runner/taskwipe/wipe.py` | EA-05, EA-06 |
 | `src/agent_runner/telegram/__init__.py` | none - package marker |
 | `src/agent_runner/telegram/bot.py` | TG-10 |
-| `src/agent_runner/telegram/bridge.py` | EC-03, TG-01, TG-02, TG-03, TG-04, TG-05, TG-06, TG-07, TG-10 |
+| `src/agent_runner/telegram/bridge.py` | EC-03, TG-01, TG-02, TG-03, TG-04, TG-05, TG-06, TG-07, TG-10, TG-15 |
 | `src/agent_runner/telegram/client.py` | TG-06, TG-10 |
 | `src/agent_runner/telegram/forms.py` | TG-04, TG-11 |
-| `src/agent_runner/telegram/inbound.py` | EC-03, TG-06, TG-07, TG-08, TG-09 |
+| `src/agent_runner/telegram/forwarded.py` | none - the text of a prompt with forwarded messages (format); its only bound is the agent tool's prompt length |
+| `src/agent_runner/telegram/inbound.py` | EC-03, TG-06, TG-07, TG-08, TG-09, TG-15 |
 | `src/agent_runner/telegram/linking.py` | TG-11, TG-12 |
 | `src/agent_runner/telegram/media.py` | EC-01, TG-06 |
 | `src/agent_runner/telegram/mirror.py` | TG-13, TG-14 |

@@ -3996,7 +3996,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    - Only a `message` with text from a person (`from.is_bot` false) in a private chat whose sender is in the record's
      `accounts` with that chat is a prompt. A sender who is not linked, a group, a supergroup, a channel post, a bot or
      any other update gets no answer (counted `refused`). A voice message of a linked account (`voice` with a
-     `file_id` and a `duration`, not forwarded, not edited; ADR-835) is a prompt as well, whose text the guest
+     `file_id` and a `duration`, not forwarded - a forwarded one is a forwarded message, below -, not edited;
+     ADR-835) is a prompt as well, whose text the guest
      transcribes: one over 10 minutes by its `duration` (`media.VOICE_MAX_SECONDS`) or over 20 MiB by its `file_size`
      gets the fixed "too long" or "too large" text before anything is downloaded; else, right before each hand-over
      (the session runs and its golden has the guest change `ADR-835`, else the update is kept as for an older guest),
@@ -4049,9 +4050,17 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      other answer is that of a text. A document, a photo or an audio file of a linked account gets the fixed text that
      files are not accepted yet (the sealed upload waits for the owner's decision D-835-2), once per album
      (`media_group_id`; the albums answered live in the daemon's memory, at most `inbound.ALBUMS_MAX`). A sticker,
-     an animation (which Telegram sends with a `document` field too), a video, an edited message, a forwarded message (`forward_origin`) or any other message without text of a linked
-     account gets the fixed text that only text and voice messages reach the orchestrator, once per album too (an
-     album of videos); a service message in
+     an animation (which Telegram sends with a `document` field too), a video, an edited message or any other message without text of a linked
+     account gets the fixed text that only text and voice messages (and the text of forwarded messages) reach the
+     orchestrator, once per album too (an album of videos); a forwarded message (`forward_origin`, ADR-911) is a
+     prompt: its text or caption in a block marked as written by someone else, with its origin as far as Telegram
+     reveals it (`telegram.forwarded`), and its photo, file, voice message or other part named there as not passed
+     on. The own texts and forwarded messages of one linked chat sent within `inbound.FORWARD_GAP_S` (2 s, by their
+     `date`) of each other form a group when one of them is forwarded and their text fits a prompt: one prompt, in the
+     order sent, with the first message's event ID (`inbound.group`); its other messages are marked `delivering` with
+     that ID at the first hand-over (the group is then frozen) and settled with the first one's state, and the offset
+     goes past the last one. A group, or a text of the user, that ends the batch waits until `inbound.GATHER_S` (3 s)
+     after its `date` by the host's clock, at most 3 s on the monotonic clock (`inbound.gather_wait`). A service message in
      that chat (a message pinned, a setting changed: `inbound.SERVICE_FIELDS`) is settled without an answer and not
      counted `refused`, as nobody wrote it.
    - `/start <code>` of a person in a private chat while a `telegram.link` of the owner is open (`03-api.md` §4.10),
@@ -4230,7 +4239,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
 
 The fixed texts (`telegram.texts`) are the only texts the platform itself sends to a chat, each in English, then
 German, in one message, without personal data, a host name or an address: only text and voice messages the user writes
-or speaks reach the orchestrator (forwarded and edited ones do not; `TEXT_ONLY`); the orchestrator is not running - open the page "Orchestrator" in the web client; the end-to-end notice; the message
+or speaks, and the text of messages the user forwards, reach the orchestrator (edited ones do not; `TEXT_ONLY`); the orchestrator is not running - open the page "Orchestrator" in the web client; the end-to-end notice; the message
 may not have arrived - check the conversation in the web client; the message was not delivered - send it again later;
 the gap text of item 4 - some answers could not be delivered here and are in the web client; the link failed -
 request a new code (to the sender of the right code when the record could not be written); and the five texts of

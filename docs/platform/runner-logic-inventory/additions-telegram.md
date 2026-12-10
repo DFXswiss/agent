@@ -6,10 +6,11 @@ After the inventory was read, `develop` added the Telegram channel of the hosted
 
 `src/agent_runner/telegram/__init__.py` | none - package marker
 `src/agent_runner/telegram/bot.py` | TG-10
-`src/agent_runner/telegram/bridge.py` | TG-01, TG-02, TG-03, TG-04, TG-05, TG-06, TG-07, TG-10
+`src/agent_runner/telegram/bridge.py` | TG-01, TG-02, TG-03, TG-04, TG-05, TG-06, TG-07, TG-10, TG-15
 `src/agent_runner/telegram/client.py` | TG-06, TG-10
 `src/agent_runner/telegram/forms.py` | TG-04, TG-11
-`src/agent_runner/telegram/inbound.py` | TG-06, TG-07, TG-08, TG-09
+`src/agent_runner/telegram/forwarded.py` | none - the text of a prompt with forwarded messages (ADR-911, added with TG-15)
+`src/agent_runner/telegram/inbound.py` | TG-06, TG-07, TG-08, TG-09, TG-15
 `src/agent_runner/telegram/linking.py` | TG-11, TG-12
 `src/agent_runner/telegram/mirror.py` | TG-13, TG-14
 `src/agent_runner/telegram/reconcile.py` | TG-01
@@ -201,3 +202,17 @@ After the inventory was read, `develop` added the Telegram channel of the hosted
 - why: a retry count of business work and a retention period are policy (ADR-820 section 2); they become fields of the mirror's order and the ledger is kept centrally.
 - adr538: P4, P7
 - risk: medium
+
+### TG-15  The device groups forwarded messages with the user's text and waits for the rest of a group
+Added with ADR-911 (forwarded messages reach the orchestrator); line numbers refer to the head of its pull request.
+- where: `src/agent_runner/telegram/inbound.py` `FORWARD_GAP_S` (270), `GATHER_S` (274), `GATHERS` (279), `group` (512), `_follows` (552), `gather_wait` (564), `_settle_members` (600), `_mark_handed` (878); `src/agent_runner/telegram/bridge.py` `_settle_updates` (287)
+- names: `agent_runner.telegram.inbound:FORWARD_GAP_S`, `agent_runner.telegram.inbound:GATHER_S`
+- kind: threshold, schedule, local-state
+- decides: that the own texts and forwarded messages of one linked chat sent within 2 s of each other (by Telegram's `date`) become one prompt when one of them is forwarded and their text fits a prompt; that a group, or a text of the user, at the end of a batch waits until 3 s after its `date` by the host's clock and at most 3 s on the monotonic clock; that a group is frozen at its lead's first hand-over by marking its members with the lead's event ID; and that the members are settled with the lead's state.
+- inputs: the updates of the batch, their `date`, the rows `runner.telegram_update`, the host's clocks, a map in the daemon's memory.
+- hub knows today: the one prompt of a group; nothing of the grouping or the wait.
+- two devices differ: other constants group or wait differently; a device whose clock runs ahead of Telegram's waits less and may split a group; a restart forgets the wait and waits once more.
+- verdict: moves
+- why: how long business work waits for more input and which inputs become one unit of work is a schedule and a threshold (ADR-820 section 2); the order of the bridge carries the gap and the wait with the other intervals of WP-34, and the central executor that reads the texts applies them.
+- adr538: P4, P7
+- risk: low

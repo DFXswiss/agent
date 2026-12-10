@@ -21,9 +21,14 @@ links nothing (a wrong code, which still counts as a miss of that sender, a barr
 without an answer and not counted `refused` either. A linked account gets the end-to-end notice once (`_linked`). A
 voice message of a linked account (`media.voice_of`, ADR-835) is a prompt too, whose text the guest transcribes
 (`VOICE`); a document, a photo or an audio file (`FILES`) gets the fixed text that files are not accepted yet (the
-owner's decision D-835-2 is open), once per album (`media_group_id`, `_once_per_album`). An authorized private message
-of another kind (sticker, video, an `edited_message`, any other message without text, and a forwarded
-message - one with `forward_origin`, whose text another person wrote) gets the fixed text-only answer, also once per
+owner's decision D-835-2 is open), once per album (`media_group_id`, `_once_per_album`). A forwarded message of a linked
+account (`forward_origin`: another person wrote it, ADR-911) is a prompt too, whose text is made by
+`telegram.forwarded` - its text or caption in a marked block with its origin, and what is not passed on named there -
+together with the account's own texts and other forwarded messages of the same group (`group`): the messages of one
+chat that follow each other within `FORWARD_GAP_S` by their Telegram `date` become one prompt, which the bridge hands
+over only once no message of the chat came for `GATHER_S` (`gather_wait`). An authorized private message
+of another kind (sticker, video, an `edited_message` - also of a forwarded message -, any other message without
+text) gets the fixed text-only answer, also once per
 album (an album of videos); a service
 message in that chat (`SERVICE_FIELDS`: a message pinned, a setting changed) is settled without an answer and not
 counted `refused`. Everything
@@ -102,6 +107,12 @@ offers it again):
   an ended or not relaying session, `not_orchestrator` and `request_invalid` settle it `uncertain` with "may not have
   arrived" and nothing else; an account no longer linked settles it `uncertain` with no text (the chat is no longer
   linked), never counted `refused`.
+- **group** (ADR-911): the prompt of a group is the update of its first message (the lead): its event ID, its holds,
+  its passes and its fixed texts are the lead's. The other messages (the members) are marked `delivering` with the
+  lead's event ID at its first hand-over, which freezes the group: from then on only those members belong to it
+  (`group`), so a message that came later becomes a prompt of its own and is never refused as `prompt_taken` with a
+  text that does not carry it. Once the lead is settled, every member is settled with the lead's state and event ID
+  (`_settle_members`), and the poller confirms the offset after the last member.
 - the fixed texts go at most once: the update's state is stored first, then the text is sent (`_fixed`). A text that
   fails otherwise is logged and not tried again (a `403` counts a blocked chat; a timeout or a server error may have
   delivered it), and a `401` raises `Revoked` (the poller stops until the record changes). The bot's pause after a
@@ -119,7 +130,7 @@ import hashlib
 import hmac
 import math
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
@@ -135,7 +146,7 @@ from agent_runner.prompts.resume import RETRY, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.subagents import guest_features
-from agent_runner.telegram import linking, media, store, texts
+from agent_runner.telegram import forwarded, linking, media, store, texts
 from agent_runner.telegram.bot import Bot, Revoked
 from agent_runner.telegram.client import FileTooLarge, FileUnavailable, TelegramClient, TelegramError, integer
 from agent_runner.telegram.store import Poll
@@ -256,6 +267,18 @@ VOICE_GUEST = guest_features.Change("ADR-835")
 (`contract_changes/ADR-835.json`): an older golden gets no voice message."""
 RUNNING = frozenset({"working", "idle"})
 ENDED = frozenset({*records.FINAL, "stopping"})
+FORWARD_GAP_S = 2
+"""The most seconds between two messages of one chat, by their Telegram `date` (whole seconds), that still join one
+group (`group`, ADR-911 §2): a Telegram app sends the user's comment and the messages forwarded with it, or a forwarded
+album, within a second."""
+GATHER_S = 3.0
+"""How long no further message of the chat may have come before the bridge hands over a group, or a text of the user
+that a forwarded message may still follow (`gather_wait`): above `FORWARD_GAP_S`, so a message that comes after the
+wait cannot join a group handed over already (residual risk: the device's clock ahead of Telegram's by more than the
+difference). A text waits at most this long after it reached the device."""
+GATHERS = "telegram_gathers"
+"""The attribute of the daemon's context that holds, per owner, the newest update the bridge waits behind
+(`gather_wait`) and since when, on the host's monotonic clock."""
 
 
 @dataclass(frozen=True)
@@ -270,6 +293,8 @@ class Verdict:
     album: str | None = None
     """The `media_group_id` of a `FILES` or `TEXT_ONLY` verdict's message, when it belongs to an album (photos and
     files, or videos): its fixed text goes once per album (`_once_per_album`)."""
+    forwarded: bool = False
+    """A `PROMPT` whose text carries forwarded messages (`telegram.forwarded`, ADR-911)."""
 
 
 @dataclass(frozen=True)
@@ -378,6 +403,9 @@ class _Item:
     counted: bool = False
     """Whether this pass was counted in the stored `attempts` before its work started (`_count_pass`, before a voice
     message's download and hand-over): a hold after it (`_keep`) counts no second attempt."""
+    members: tuple[int, ...] = ()
+    """The update IDs of the other messages of the update's group (`group`, ADR-911), marked with it when it is handed
+    over."""
 
     @property
     def owner(self) -> str:
@@ -422,8 +450,9 @@ def _private_person(message: Mapping[str, Any]) -> tuple[int, int] | None:
     return user_id, chat_id
 
 
-def classify(update: Mapping[str, Any], bot: Bot) -> Verdict:
-    """What the update is (module docstring)."""
+def classify(update: Mapping[str, Any], bot: Bot, members: Sequence[Mapping[str, Any]] = ()) -> Verdict:
+    """What the update is (module docstring); `members` - the other messages of its group (`group`), whose prompt is
+    this update's: its text carries all of them (`telegram.forwarded`)."""
     found = _message(update)
     ids = _private_person(found[0]) if found is not None else None
     if found is None or ids is None:  # another update kind, or no person in a private chat
@@ -435,7 +464,12 @@ def classify(update: Mapping[str, Any], bot: Bot) -> Verdict:
     account = bot.account(user_id)
     if account is None or account.chat_id != chat_id:
         return Verdict(REFUSE)
-    return _of_account(update, message, text, (user_id, chat_id))
+    verdict = _of_account(update, message, text, (user_id, chat_id))
+    if verdict.action != PROMPT or not (verdict.forwarded or members):
+        return verdict
+    messages = [message, *(_message_of(member) for member in members)]
+    key = forwarded.nonce(bot.prompt_key, bot.bot_id, int(update["update_id"]))
+    return replace(verdict, text=forwarded.compose(messages, key), forwarded=True)
 
 
 def _of_account(update: Mapping[str, Any], message: Mapping[str, Any], text: object, ids: tuple[int, int]) -> Verdict:
@@ -445,9 +479,11 @@ def _of_account(update: Mapping[str, Any], message: Mapping[str, Any], text: obj
         return Verdict(IGNORE, user_id, chat_id)
     found = message.get("media_group_id")
     album = found if isinstance(found, str) and found else None
-    # an edit never carries a prompt, and a forwarded message was written or spoken by another person
-    if not isinstance(update.get("message"), Mapping) or "forward_origin" in message:
-        return Verdict(TEXT_ONLY, user_id, chat_id, album=album)
+    edited = not isinstance(update.get("message"), Mapping)
+    if edited or forwarded.is_forward(message):
+        # an edit never carries a prompt; a forwarded message, which another person wrote, is a marked block of a
+        # prompt (`classify`, ADR-911)
+        return Verdict(TEXT_ONLY, user_id, chat_id, album=album) if edited else Verdict(PROMPT, *ids, forwarded=True)
     voice = media.voice_of(message)
     if voice is not None:
         return Verdict(VOICE, user_id, chat_id, voice=voice)
@@ -465,6 +501,111 @@ def _as_start(update: Mapping[str, Any]) -> Verdict:
     message, text = cast(tuple[Mapping[str, Any], object], _message(update))
     user_id, chat_id = cast(tuple[int, int], _private_person(message))
     return Verdict(START, user_id, chat_id, text if isinstance(text, str) else "")
+
+
+def _date_of(update: Mapping[str, Any]) -> int | None:
+    """The Telegram `date` (Unix seconds) of the update's message, None without one."""
+    found = _message(update)
+    return integer(found[0].get("date")) if found is not None else None
+
+
+async def group(
+    context: Any, owner: str, bot: Bot, updates: Sequence[Mapping[str, Any]], start: int
+) -> list[Mapping[str, Any]]:
+    """The other messages of the group whose first message is `updates[start]` (ADR-911 §2), in order; empty when the
+    update is handled alone. A group is a run of `PROMPT` messages of one linked account in its chat - its own texts and
+    forwarded messages -, each with a higher update ID than the one before and sent at most `FORWARD_GAP_S` after it,
+    whose text fits a prompt (`forwarded.fits`), with at least one forwarded message: a run of own texts alone stays one
+    prompt per text, as before. A lead handed over before (its row holds its event ID) keeps exactly the members marked
+    with that ID at its hand-over (`_mark_handed`); a lead not handed over yet takes no message another hand-over
+    marked."""
+    lead = updates[start]
+    first = classify(lead, bot)
+    if first.action != PROMPT:
+        return []
+    members: list[Mapping[str, Any]] = []
+    async with session(context.pool) as conn:
+        found = await store.update(conn, owner, int(lead["update_id"]))
+        frozen = found.event_id if found is not None else None
+        previous = lead
+        for candidate in updates[start + 1 :]:
+            if not _follows(bot, first, previous, candidate) or not forwarded.fits(
+                [_message_of(update) for update in (lead, *members, candidate)]
+            ):
+                break
+            row = await store.update(conn, owner, int(candidate["update_id"]))
+            marked = row.event_id if row is not None else None
+            if marked != frozen:  # marked by another hand-over, or not by the frozen group's
+                break
+            members.append(candidate)
+            previous = candidate
+    if first.forwarded or any(classify(member, bot).forwarded for member in members):
+        return members
+    return []
+
+
+def _message_of(update: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The message of an update `classify` judged a `PROMPT` (it has one)."""
+    return cast(tuple[Mapping[str, Any], object], _message(update))[0]
+
+
+def _follows(bot: Bot, first: Verdict, previous: Mapping[str, Any], candidate: Mapping[str, Any]) -> bool:
+    """Whether `candidate` may follow `previous` in the group of `first` (`group`): a `PROMPT` of the same account and
+    chat, a higher update ID, sent within `FORWARD_GAP_S` (both dates known)."""
+    if int(candidate["update_id"]) <= int(previous["update_id"]):
+        return False
+    verdict = classify(candidate, bot)
+    if verdict.action != PROMPT or (verdict.user_id, verdict.chat_id) != (first.user_id, first.chat_id):
+        return False
+    before, after = _date_of(previous), _date_of(candidate)
+    return before is not None and after is not None and 0 <= after - before <= FORWARD_GAP_S
+
+
+def gather_wait(context: Any, owner: str, bot: Bot, updates: Sequence[Mapping[str, Any]], last: int) -> float:
+    """The seconds the bridge waits before it handles the group (or text) that ends at `updates[last]` (ADR-911 §2):
+    while that is the newest update of the batch and a `PROMPT` - a forwarded message or a text of the user, which a
+    forwarded message may still follow - until `GATHER_S` passed since its Telegram `date` by the host's clock, and at
+    most `GATHER_S` since the bridge first waited behind it (on the monotonic clock, so a host clock behind Telegram's
+    never holds it longer); 0 for anything else. The update it waits behind is kept per owner in this daemon's memory
+    (`GATHERS`), dropped when the wait ends and by `forget`; a restart waits at most once more."""
+    if last != len(updates) - 1:  # a later update of the batch ends the group: nothing to wait for
+        return 0.0
+    gathers, tail = _gathers(context), updates[last]
+    if classify(tail, bot).action != PROMPT:
+        gathers.pop(owner, None)
+        return 0.0
+    key, now = (bot.bot_id, int(tail["update_id"])), float(context.host.clock())
+    seen = gathers.get(owner)
+    if seen is None or seen[0] != key:
+        seen = (key, now)
+        gathers[owner] = seen
+    date = _date_of(tail)
+    by_date = GATHER_S if date is None else date + GATHER_S - float(context.host.wall())
+    wait = min(seen[1] + GATHER_S - now, by_date)
+    if wait <= 0:
+        gathers.pop(owner, None)
+        return 0.0
+    return wait
+
+
+def _gathers(context: Any) -> dict[str, tuple[tuple[int, int], float]]:
+    """Per owner the update the bridge waits behind (`gather_wait`) and since when (`GATHERS`)."""
+    found = getattr(context, GATHERS, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, GATHERS, found)
+    return cast(dict[str, tuple[tuple[int, int], float]], found)
+
+
+async def _settle_members(context: Any, owner: str, update_id: int, members: Sequence[Mapping[str, Any]]) -> None:
+    """Settle the members of a group with the state and event ID of its lead, which is settled (`handle`)."""
+    async with session(context.pool) as conn:
+        lead = await store.update(conn, owner, update_id)
+        assert lead is not None  # `handle` settles the lead first
+        assert lead.state in store.SETTLED
+        for member in members:
+            await store.mark(conn, owner, int(member["update_id"]), lead.state, event_id=lead.event_id)
+    log_line(context, f"forwarded owner={owner} update_id={update_id} members={len(members)} state={lead.state}")
 
 
 def log_line(context: Any, text: str) -> None:
@@ -711,7 +852,7 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
             return fetched
         audio = fetched
     # the event ID is stored with the first hand-over and reused by every later one (`handle`)
-    await _mark(item.context, item.owner, item.update_id, store.DELIVERING, item.prompt_id)
+    await _mark_handed(item)
     session_id = item.poll.session_id
     try:
         async with await env.client(row) as guest:
@@ -732,6 +873,14 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
         return await _hold_handed(item, unknown=True)
     await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, _event_id(answer))
     return True
+
+
+async def _mark_handed(item: _Item) -> None:
+    """Store the update `delivering` with its event ID, and so the members of its group (`_Item.members`), which
+    freezes the group (`group`)."""
+    async with session(item.context.pool) as conn:
+        for update_id in (item.update_id, *item.members):
+            await store.mark(conn, item.owner, update_id, store.DELIVERING, event_id=item.prompt_id)
 
 
 async def _voice_audio(item: _Item, voice: media.Voice, waiting: _VoiceWait | None) -> tuple[_Item, bytes | bool]:
@@ -965,6 +1114,7 @@ def forget(context: Any, owner: str) -> None:
     hand-over that still runs keeps nothing afterwards (`_current`) and cannot undo this."""
     epochs = _epochs(context)
     epochs[owner] = epochs.get(owner, 0) + 1
+    _gathers(context).pop(owner, None)
     waits, albums = _voice_waits(context), _albums(context)
     for key in [key for key in waits if key[0] == owner]:
         del waits[key]
@@ -1016,22 +1166,41 @@ async def _voice_prompt(item: _Item, voice: media.Voice) -> bool:
     return await _prompt(item)
 
 
-async def handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, update: Mapping[str, Any]) -> str:
-    """Handle one update (module docstring): `SETTLED`, `LINKED` or `WAIT`. The voice waits of the owner's former bots
+async def handle(
+    context: Any,
+    poll: Poll,
+    bot: Bot,
+    client: TelegramClient,
+    update: Mapping[str, Any],
+    *,
+    members: Sequence[Mapping[str, Any]] = (),
+) -> str:
+    """Handle one update (module docstring): `SETTLED`, `LINKED` or `WAIT`; with `members` (`group`, ADR-911) the
+    update is the lead of a group, and its members are settled with it. The voice waits of the owner's former bots
     are dropped first (their updates are not polled any more), and once the update settled - whatever its verdict now,
     also an account unlinked during the bot's pause - its own wait, owed text or not, has no use any more."""
     owner, update_id = poll.owner_id, int(update["update_id"])
     waits = _voice_waits(context)
     for key in [key for key in waits if key[0] == owner and key[1] != poll.bot_id]:
         del waits[key]
-    outcome = await _handle(context, poll, bot, client, update)
+    outcome = await _handle(context, poll, bot, client, update, members=members)
     if outcome != WAIT:
         waits.pop((owner, poll.bot_id, update_id), None)
+        if members:
+            await _settle_members(context, owner, update_id, members)
     return outcome
 
 
-async def _handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, update: Mapping[str, Any]) -> str:
-    """`handle` without the voice waits."""
+async def _handle(
+    context: Any,
+    poll: Poll,
+    bot: Bot,
+    client: TelegramClient,
+    update: Mapping[str, Any],
+    *,
+    members: Sequence[Mapping[str, Any]],
+) -> str:
+    """`handle` without the voice waits and the members' settling."""
     owner, update_id = poll.owner_id, int(update["update_id"])
     epoch = _epochs(context).get(owner, 0)  # before any wait: a `forget` during the handling moves it on
     async with session(context.pool) as conn:
@@ -1042,7 +1211,7 @@ async def _handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, up
     # an update found `delivering` was handed over when the daemon stopped: its outcome is unknown
     unknown = found is not None and (found.unknown or found.state == store.DELIVERING)
     owed = found.owed if found is not None else None
-    verdict = classify(update, bot)
+    verdict = classify(update, bot, members)
     if owed is not None and verdict.action != START:
         # a `/start` kept with the text it is owed takes that path whatever it reads as now (a new username of the bot
         # makes it no `/start` of this bot any more, `linking.start_argument`): the owed text goes to its sender
@@ -1052,7 +1221,8 @@ async def _handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, up
     event_id = found.event_id if found is not None and found.event_id is not None else None
     if event_id is None:
         event_id = prompt_id(bot, update) if verdict.action in HANDED else ""  # a text or a voice message
-    item = _Item(context, poll, client, update_id, attempts, verdict, event_id, unknown, owed, epoch)
+    ids = tuple(int(member["update_id"]) for member in members)
+    item = _Item(context, poll, client, update_id, attempts, verdict, event_id, unknown, owed, epoch, members=ids)
     if item.unknown and item.verdict.action not in HANDED:
         # it may have arrived (handed over before the daemon stopped, or a hand-over with an unknown outcome while it
         # was kept), and its account is no longer linked: `uncertain`, not counted `refused`, and no text to a chat

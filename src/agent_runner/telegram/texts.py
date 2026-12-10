@@ -7,11 +7,11 @@ is named by its page, never by a URL.
 from __future__ import annotations
 
 TEXT_ONLY = (
-    "Only text and voice messages you write or speak reach your orchestrator. Videos, stickers, forwarded and edited"
-    " messages are not passed on."
+    "Only text and voice messages you write or speak, and the text of messages you forward, reach your orchestrator."
+    " Videos, stickers and edited messages are not passed on."
     "\n\n"
-    "Nur Text- und Sprachnachrichten, die du schreibst oder sprichst, erreichen deinen Orchestrator. Videos, Sticker,"
-    " weitergeleitete und bearbeitete Nachrichten werden nicht weitergegeben."
+    "Nur Text- und Sprachnachrichten, die du schreibst oder sprichst, und der Text weitergeleiteter Nachrichten"
+    " erreichen deinen Orchestrator. Videos, Sticker und bearbeitete Nachrichten werden nicht weitergegeben."
 )
 FILES_NOT_YET = (
     "Files and pictures are not accepted yet. Please describe what you need as a text or voice message."
