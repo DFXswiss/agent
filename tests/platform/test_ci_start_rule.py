@@ -49,7 +49,7 @@ CANCEL_TARGETS = LIGHT_FILES | HEAVY_SUITES
 CONTROL = frozenset({"a38-guard.yml", "a38-pr-event.yml", "platform-release-source.yml", "auto-release-pr.yaml"})
 """Control workflows: no build and no test; their triggers and jobs are pinned exactly (`CONTROL_PINS`)."""
 CONTROL_PINS = {
-    "a38-guard.yml": "a8e1aec5204c33c27ff48bad0f51fb913e0622262857c12e431e77ce5fc73e12",
+    "a38-guard.yml": "a3836c986a933b0cbca6c11a2832f72d5ca9aa917556502844810f37ac6d2f0a",
     "a38-pr-event.yml": "6d64170716f23054f4d73eef26034737eab01b4ab5875ff3a70eab00a0f9d417",
     "auto-release-pr.yaml": "13bc03d7de1ec3e827c324588ae5da6dd31eede6a76f787bd19ac3efbb95d72b",
     "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
@@ -117,13 +117,20 @@ PLATFORM_APP_CLAUSE = (
 """The platform App whose comments count (ADR-902): a pull request it opened gets its Review 1 comment from
 that App, which has none of the accepted author associations and is no collaborator. Any other bot is refused."""
 TRUSTED_POSTER = f"({TRUSTED_ASSOCIATION} || {PLATFORM_APP_CLAUSE})"
+RELEASE_RUN = (
+    "(github.event.workflow_run.event == 'pull_request' && "
+    "github.event.workflow_run.head_repository.full_name == github.repository && "
+    "(github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging'))"
+)
+"""A completed `pull_request` run counts only as a release pull request's: its head is develop or staging of this
+repository (a pull request from a fork or into another base never starts the guard through it)."""
+GUARD_RUN_EVENTS = f"({RELEASE_RUN} || github.event.workflow_run.event == 'workflow_dispatch')"
 GUARD_CONDITION = (
     "${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == "
     "'issue_comment' && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || "
     "contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && " + TRUSTED_POSTER + ") || "
     "(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled' && "
-    "github.event.workflow_run.conclusion != 'skipped' && (github.event.workflow_run.event == 'pull_request' || "
-    "github.event.workflow_run.event == 'workflow_dispatch')) }}"
+    "github.event.workflow_run.conclusion != 'skipped' && " + GUARD_RUN_EVENTS + ") }}"
 )
 """The exact condition of the guard's job: a trusted author's A38 review comment, a completed run of a release pull
 request (`pull_request`, only release pull requests have such runs) or of a light run dispatched after Review 1
@@ -137,8 +144,8 @@ SERIALIZED_GROUPS: dict[str, str | None] = {
         "(github.event_name == 'issue_comment' && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || "
         "contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && " + TRUSTED_POSTER + ") || "
         "(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled' && "
-        "github.event.workflow_run.conclusion != 'skipped' && (github.event.workflow_run.event == 'pull_request' || "
-        "github.event.workflow_run.event == 'workflow_dispatch'))) && format('a38-pr-guard-pr-{0}-{1}', "
+        "github.event.workflow_run.conclusion != 'skipped' && " + GUARD_RUN_EVENTS + ")) && "
+        "format('a38-pr-guard-pr-{0}-{1}', "
         "github.repository, github.event.issue.number || github.event.workflow_run.pull_requests[0].number || "
         "github.event.inputs.pr || (github.event.workflow_run.head_repository.full_name && format('{0}:{1}', "
         "github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch)) || "
@@ -155,6 +162,10 @@ deploy and the gate must finish, so none of them may get `cancel-in-progress: tr
 MANUAL = frozenset({"workflow_dispatch", "workflow_call"})
 LIGHT_TRIGGERS = frozenset({"pull_request", "push", "workflow_dispatch"})
 BRANCHES = frozenset({"develop", "staging", "main"})
+LIGHT_CANCEL_PUSH = {"branches-ignore": ["develop", "staging", "main"]}
+"""The push trigger of a light workflow's canceller: every branch but the long-lived ones."""
+HEAVY_CANCEL_PUSH = {"branches": ["**"]}
+"""The push trigger of a heavy suite's canceller: every branch, develop, staging and main included."""
 RELEASE_BASES = frozenset({"staging", "main"})
 """The bases of the release pull requests: the only `pull_request` branch filter a workflow may have."""
 RELEASE_TYPES = ["opened", "synchronize", "reopened"]
@@ -271,6 +282,8 @@ CANCEL_TRIGGER_SET = {
     "push": {"branches-ignore": ["develop", "staging", "main"]},
     "pull_request": {"types": ["closed"]},
 }
+HEAVY_CANCEL_TRIGGER_SET = {"push": {"branches": ["**"]}, "pull_request": {"types": ["closed"]}}
+"""A heavy suite's canceller: every branch, so a suite started by hand on develop, staging or main is cancelled too."""
 CANCEL_KEY = (
     "${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && "
     "github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && "
@@ -293,7 +306,8 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     "agent-core-prd.yaml": {"push": {"branches": ["main"]}, "workflow_dispatch": {}},
     "auto-release-pr.yaml": {"push": {"branches": ["develop", "staging"]}, "workflow_dispatch": {}},
     "ci-after-review-1.yml": {"issue_comment": {"types": ["created"]}, "workflow_dispatch": {"inputs": ["pr"]}},
-    **{f"ci-cancel-{name}": CANCEL_TRIGGER_SET for name in sorted(LIGHT_FILES | HEAVY_SUITES)},
+    **{f"ci-cancel-{name}": CANCEL_TRIGGER_SET for name in sorted(LIGHT_FILES)},
+    **{f"ci-cancel-{name}": HEAVY_CANCEL_TRIGGER_SET for name in sorted(HEAVY_SUITES)},
     "platform-guest-linux.yml": {"workflow_call": {}, "workflow_dispatch": {}},
     "platform-pr-check.yml": LIGHT_TRIGGER_SET,
     "platform-release-source.yml": {"pull_request": {"branches": ["staging", "main"], "types": SIGNAL_TYPES}},
@@ -572,18 +586,11 @@ def _canceller_breaches(name: str, data: dict[Any, Any], workflows: dict[str, di
         found.append(f"{name}: cancels {target}, which is no light workflow or heavy suite")
     on = triggers(data)
     push = on.get("push")
-    ignored = push.get("branches-ignore") if isinstance(push, dict) else None
-    if (
-        set(on) != {"push", "pull_request"}
-        or not isinstance(push, dict)
-        or not isinstance(ignored, list)
-        or set(push) != {"branches-ignore"}
-        or set(ignored) != BRANCHES
-        or on.get("pull_request") != {"types": ["closed"]}
-    ):
-        found.append(
-            f"{name}: canceller trigger is not a push of every branch but {sorted(BRANCHES)} and a closed pull request"
-        )
+    # a light canceller leaves develop, staging and main alone (their push runs are the light checks themselves); a
+    # heavy one runs on every branch, so a newer commit of develop, staging or main cancels a suite started there
+    wanted = HEAVY_CANCEL_PUSH if target in HEAVY_SUITES else LIGHT_CANCEL_PUSH
+    if set(on) != {"push", "pull_request"} or push != wanted or on.get("pull_request") != {"types": ["closed"]}:
+        found.append(f"{name}: canceller trigger is not a push {wanted!r} and a closed pull request")
     if data.get("permissions") != {}:
         found.append(f"{name}: canceller with permissions")
     concurrency = data.get("concurrency") or {}
@@ -976,6 +983,36 @@ ACTION_BREACHES = (
 )
 """`uses:` values a light job may not take; each would be inserted before and after the first step."""
 
+RELEASE_RUN_BREACHES = (
+    ("any-pull-request-run", RELEASE_RUN, "github.event.workflow_run.event == 'pull_request'"),
+    (
+        "fork-head",
+        "github.event.workflow_run.head_repository.full_name == github.repository && ",
+        "",
+    ),
+    (
+        "feature-branch-head",
+        "(github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging')",
+        "github.event.workflow_run.head_branch != 'main'",
+    ),
+    ("head-repository-not-equal", "full_name == github.repository", "full_name != ''"),
+    ("main-as-head", "head_branch == 'staging'", "head_branch == 'main'"),
+)
+"""Ways to let the guard start for a completed `pull_request` run that is no release pull request's."""
+
+
+def _guard_replace(data: dict[Any, Any], where: str, old: str, new: str) -> None:
+    """Replace `old` by `new` in the guard's job condition or its concurrency group."""
+    if where == "if":
+        job = data["jobs"]["guard"]
+        assert old in job["if"], old
+        job["if"] = job["if"].replace(old, new)
+    else:
+        group = data["concurrency"]["group"]
+        assert old in group, old
+        data["concurrency"]["group"] = group.replace(old, new)
+
+
 GATE_START_BREACHES = (
     (
         "second-workflow-run",
@@ -1231,11 +1268,20 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     (
         "R-guard-push-runs",
         "a38-guard.yml",
-        lambda d: d["jobs"]["guard"].update(
-            {"if": GUARD_CONDITION.replace("github.event.workflow_run.event == 'pull_request' ||", "true ||")}
-        ),
+        lambda d: d["jobs"]["guard"].update({"if": GUARD_CONDITION.replace(RELEASE_RUN, "true")}),
         "takes a runner on workflow_run",
     ),
+    # a completed pull_request run counts only as a release pull request's (this repository, head develop or staging)
+    *[
+        (
+            f"R-guard-pull-request-run-{label}-{where}",
+            "a38-guard.yml",
+            lambda d, old=old, new=new, where=where: _guard_replace(d, where, old, new),
+            "takes a runner on workflow_run" if where == "if" else "serialized workflow's group changed",
+        )
+        for label, old, new in RELEASE_RUN_BREACHES
+        for where in ("if", "concurrency")
+    ],
     (
         "R-guard-follows-a-heavy-suite",
         "a38-guard.yml",
@@ -1496,6 +1542,31 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: d[True].update({"pull_request": None}),
         "canceller trigger",
     ),
+    # a heavy suite's canceller runs on every branch; a light workflow's leaves develop, staging and main alone
+    *[
+        (
+            f"X-heavy-canceller-{label}-{target}",
+            f"{CANCEL_PREFIX}{target}",
+            lambda d, push=push: d[True].update({"push": push}),
+            "canceller trigger",
+        )
+        for target in sorted(HEAVY_SUITES)
+        for label, push in (
+            ("ignores-the-long-lived-branches", {"branches-ignore": ["develop", "staging", "main"]}),
+            ("ignores-develop", {"branches-ignore": ["develop"]}),
+            ("feature-branches-only", {"branches": ["feature/**"]}),
+            ("no-filter-with-tags", None),
+        )
+    ],
+    *[
+        (
+            f"X-light-canceller-on-every-branch-{target}",
+            f"{CANCEL_PREFIX}{target}",
+            lambda d: d[True].update({"push": {"branches": ["**"]}}),
+            "canceller trigger",
+        )
+        for target in sorted(LIGHT_FILES)
+    ],
     # the close of a release pull request cancels its own runs, never a long-lived branch's push runs
     (
         "X-release-close-cancels-nothing",
@@ -3408,6 +3479,39 @@ def test_the_adr_states_where_the_workflows_run_from() -> None:
 @pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
 def test_the_docs_forbid_skip_markers(relative: str) -> None:
     assert normal(SKIP_RULE) in _doc(relative)
+
+
+GUARD_RELEASE_RULE = "a completed `pull_request` run of a fork or of any other head starts no guard job"
+"""Review 1 pass 7 (1): the guard's `pull_request` branch is the release pull requests' only."""
+HEAVY_CANCEL_RULE = (
+    "A heavy suite's canceller also runs on a push to develop, staging or main, so a suite a person started by hand "
+    "there ends with the next commit of that branch; a light workflow's canceller leaves these three branches alone, "
+    "because their push runs are the light checks themselves."
+)
+"""Review 1 pass 7 (2)."""
+CONFLICT_CLOSE_RULE = (
+    "Closing a pull request that GitHub reports as conflicting cancels nothing: GitHub starts no `pull_request` run "
+    "for a pull request with a merge conflict, the close included, so no canceller runs and the runs of its last "
+    "head go on until they end or a person cancels them (`gh run cancel <run id>`)."
+)
+"""The exception of a closed pull request with a merge conflict."""
+
+
+@pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "docs/a38-guard.md"])
+def test_the_docs_state_that_only_release_pull_request_runs_start_the_guard(relative: str) -> None:
+    assert normal(GUARD_RELEASE_RULE) in _doc(relative)
+
+
+@pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
+def test_the_docs_state_the_heavy_cancellers_and_the_conflict_exception(relative: str) -> None:
+    assert normal(HEAVY_CANCEL_RULE) in _doc(relative)
+    assert normal(CONFLICT_CLOSE_RULE) in _doc(relative)
+
+
+@pytest.mark.parametrize("target", sorted(CANCEL_TARGETS))
+def test_each_canceller_s_push_matches_its_target_kind(target: str) -> None:
+    on = triggers(load(WORKFLOWS / f"{CANCEL_PREFIX}{target}"))
+    assert on["push"] == (HEAVY_CANCEL_PUSH if target in HEAVY_SUITES else LIGHT_CANCEL_PUSH)
 
 
 TOUCHED_WORKFLOWS = (

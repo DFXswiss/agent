@@ -1,16 +1,15 @@
-# No CI before Review 1 (ADR-902), "a newer commit cancels everything of the older one at once": a push to a branch
-# other than develop, staging and main, or the close of a pull request from such a branch of this repository, enters
-# the concurrency group of the heavy suite test.yml (started by hand) on that branch and cancels its running or
-# waiting run. Its only job is skipped by its condition, so it takes no runner; its name is no required check. A closed
-# release pull request, fork pull request or other pull request whose head is develop, staging or main cancels only
-# its own runs (the group of its pull_request runs, refs/pull/<n>/merge), never that branch's push runs. develop,
-# staging and main keep their own runs (their pushes run the light checks themselves, and the deploy workflows keep
-# their serialization).
+# No CI before Review 1 (ADR-902), "a newer commit cancels everything of the older one at once": a push to any branch,
+# develop, staging and main included, or the close of a pull request from a branch of this repository other than those
+# three, enters the concurrency group of the heavy suite test.yml (started by hand) on that branch and cancels its
+# running or waiting run, so a suite a person started on develop, staging or main ends with the next commit there as
+# well. Its only job is skipped by its condition, so it takes no runner; its name is no required check. A closed release
+# pull request, fork pull request or other pull request whose head is develop, staging or main cancels only its own runs
+# (the group of its pull_request runs, refs/pull/<n>/merge), never that branch's push runs.
 name: ci cancel test
 
 on:
   push:
-    branches-ignore: [develop, staging, main]
+    branches: ["**"]
   pull_request:
     types: [closed]
 

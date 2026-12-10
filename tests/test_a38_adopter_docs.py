@@ -68,7 +68,10 @@ RUN = (
     " && contains(fromJSON('[\"dfx-agent[bot]\"]'), github.event.comment.user.login))))"
     " || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled'"
     " && github.event.workflow_run.conclusion != 'skipped'"
-    " && (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'workflow_dispatch'))"
+    " && ((github.event.workflow_run.event == 'pull_request'"
+    " && github.event.workflow_run.head_repository.full_name == github.repository"
+    " && (github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging'))"
+    " || github.event.workflow_run.event == 'workflow_dispatch'))"
 )
 """The events of one pull request the guard's job runs for (ADR-902, No CI before Review 1): a manual run, an A38 review
 or local-report comment of an accepted author or platform App, a completed run of a release pull request or of a

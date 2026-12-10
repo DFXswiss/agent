@@ -87,22 +87,28 @@ and the pull request through the API, check out no code of it and build or test 
    head dispatch twice, and the light group keeps the newer run.
 3. **Cancel on a new commit without a runner.** `ci-cancel-<file>.yml`, one per light workflow and per heavy suite
    (`test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml`, which a person may start on a
-   branch), runs on every push but to develop, staging and main, and on the close of a pull request from such a branch of this
-   repository (keyed by its head branch; the close of a release, fork or other pull request whose head is develop, staging
+   branch), runs on a push - a light workflow's canceller on every branch but develop, staging and main, a heavy
+   suite's on every branch - and on the close of a pull request from a branch of this repository other than those three (keyed by its head branch; the close of a release, fork or other pull request whose head is develop, staging
    or main is keyed by its own `refs/pull/<n>/merge`), with exactly the
    target's group on that branch and `cancel-in-progress: true`; its one job is skipped by `if: false` and is named `cancel older runs (<target>)`, never a
    required check name. A workflow run enters its concurrency group when it is queued, before its jobs are decided, so
    it cancels the older commit's running or waiting run at once and takes no runner itself. A commit message with
    `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]`, or with the trailer `skip-checks: true`,
    starts no `push` workflow, so the cancellers do not fire and the runs of the older commit go on; such markers must
-   not be used on a branch of this repository.
+   not be used on a branch of this repository. A heavy suite's canceller also runs on a push to develop, staging or
+   main, so a suite a person started by hand there ends with the next commit of that branch; a light workflow's
+   canceller leaves these three branches alone, because their push runs are the light checks themselves. Closing a
+   pull request that GitHub reports as conflicting cancels nothing: GitHub starts no `pull_request` run for a pull
+   request with a merge conflict, the close included, so no canceller runs and the runs of its last head go on until
+   they end or a person cancels them (`gh run cancel <run id>`).
 4. **Control workflows.** `a38 pr event` runs only for the release pull requests (trigger into `staging` and `main`,
    job condition the release branches and this repository). `dfx pr guard` runs its job on `issue_comment` only for a
    comment with `<!-- A38-REVIEW:v1 -->` or `<!-- DFX-LOCAL-CI:v1 -->` by `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` or by the allowlisted platform App `dfx-agent[bot]` (no
    write-access check here: the guard counts reviews by user ID); on `workflow_run` of `a38 pr event`,
-   `platform-pr-check` and `platform-static` only for a completed run of event `pull_request` (only release pull
-   requests have such runs) or `workflow_dispatch` (the light runs after Review 1), never for a cancelled or skipped
-   run or a push run; its schedule and a manual run stay. Every other event gets a skipped job in a group of its own.
+   `platform-pr-check` and `platform-static` only for a completed run of event `pull_request` whose head is `develop`
+   or `staging` of this repository (a release pull request's) or of event `workflow_dispatch` (the light runs after
+   Review 1), never for a cancelled or skipped run or a push run; a completed `pull_request` run of a fork or of any
+   other head starts no guard job; its schedule and a manual run stay. Every other event gets a skipped job in a group of its own.
    The guard's pinned action needs no new revision: it resolves the open pull request of a completed run by its head
    repository, branch and SHA (`_reconcile_workflow_run`), which also finds the pull request of a dispatched run.
 5. **Fork pull requests.** A pull request from a fork gets no CI from the gate: a dispatch runs only branches of this repository, and the fork's head is never pushed to a branch of this repository and dispatched there, because that would run the fork's workflow files with this repository's secrets. A person takes the change into a branch of this repository by a new commit only after a review confirmed that no change of `.github/`, a workflow or a script is taken over unreviewed; that branch's pull request then follows the gate like every other.
@@ -112,7 +118,7 @@ and the pull request through the API, check out no code of it and build or test 
 | `platform-static.yml` | light; every pull request (no draft or `ci`), push, dispatch | light; dispatch by the gate with `head`, push to develop/staging/main, release pull request | point 1 |
 | `platform-pr-check.yml` | as `platform-static`, every base | as `platform-static` | point 1; still the required workflow of `.github/pr-guard.json` |
 | `ci-after-review-1.yml` | - | gate on a trusted first-review comment, or by hand | point 2 |
-| `ci-cancel-*.yml` (6) | - | push of a feature branch, job skipped | point 3 |
+| `ci-cancel-*.yml` (6) | - | push of a feature branch (heavy suites: of every branch) and close of a pull request, job skipped | point 3 |
 | `a38-pr-event.yml` | every pull request event | release pull requests only | point 4 |
 | `a38-guard.yml` | every comment, every signal | A38 review comments of trusted authors; release and dispatched light runs; schedule; by hand | point 4 |
 | `platform-release-source.yml` | every pull request into staging or main | unchanged | deviation 1 |
