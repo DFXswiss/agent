@@ -2159,6 +2159,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** teils – [ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md) (Schritt 1); Schritt 2
   teils – Sprachnachrichten gebaut ([ADR-835](adr/835-telegram-voice-messages-and-files.md)), Dateien offen bis zum
   Entscheid D-835-2 ([Offene Abweichungen](#d-offen)).
+- **Nachtrag 2026-12-10 (Auftraggeber, Regel zum eigenen Agenten):** „everything a user can do on the platform, the
+  user's own agent must be able to do as well; a step only a person can do is a bug.“ Der eigene Agent des Nutzers
+  verbindet den Bot daher selbst (`agent-platform telegram connect`, auch über das Werkzeug `run` des Connectors) und
+  nimmt das Token entgegen, wie es ihm sein Nutzer gibt – auch im Chat. Die Plattform selbst bringt das Token weiterhin
+  in keinen Gesprächskontext und kein Log (nur über stdin, nie als Argument, in keiner Ausgabe); ein Token, das der
+  Nutzer seinem Agenten im Chat schreibt, steht durch diese Wahl des Nutzers in dessen Gespräch und beim
+  Modellanbieter des Agenten (Restrisiko in [ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md),
+  „Security“). Ob dieser Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für diesen Fall
+  ausdrücklich ersetzt, bestätigt der Auftraggeber ([Offene Abweichungen](#d-offen)).
 
 <a id="e-70"></a>
 
@@ -2497,6 +2506,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 | Regel / Stelle | Gebauter Stand heute | Schließt |
 |---|---|---|
 | [E-11](#e-11) übrige Freigaben | Team-Organisationen brauchen für DFX-Geräte weiter die Freigabe und Plattform-Einladungen die Rolle `inviter`, bis der Auftraggeber nennt, welche Schalter umgelegt werden (gebaut, [ADR-079](adr/079-no-approval-as-precondition.md); ein Startguthaben gibt es nicht, [E-14](#e-14), entschieden 2026-11-25); welche Organisationen die Betreiber-Abos nutzen, entscheidet er (Liste im Plattform-Log); das Betreiber-GitHub-Konto bleibt beim Betreiber | Entscheid des Auftraggebers, KOR-47 |
+| [E-69](#e-69) Token im Gespräch | Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log | Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt |
 | [E-34](#e-34), [A20](#a-20) CI-Runner | Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)) |
 | [E-35](#e-35), [E-36](#e-36) Gemeinsame Kapazität ([A21](#a-21)) | Runner laufen auf eigenen Rechnern neben der Plattform; die Kapazität der Plattform zählt nur RAM | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions); [§6.6](spec/16-ci-runners.md#66-shared-capacity)) |
 | [E-34](#e-34), [E-35](#e-35) gerätegebundene Läufe | Gerätegebundene Läufe (Deploy) laufen heute auf einem Runner ausserhalb der Plattform; das widerspricht E-34 und E-35, und [A20](#a-20) erfasst sie nicht. Entschieden am 2026-11-27 (D-1 (c), [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)): signiertes Pull-Deployment – der Zielserver holt sein Update selbst, kein Runner auf ihm | Signiertes Pull-Deployment nach D-1 (c); Paket noch nicht vergeben |

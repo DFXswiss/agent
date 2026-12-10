@@ -15,7 +15,10 @@ unused goldens are removed. Design: ADR-093 addendum HOT-38.
    (`flush_vm`) - and the sessions continue on the new VM at their next prompt. It pauses only when nothing else keeps
    the VM, so no session is paused for a switch that cannot happen. Never paused: a session with an open prompt, the
    main orchestrator's session (its keys live in the VM), a child session (no checkpoint, never moved - unchanged
-   from ADR-093). A working session is never touched; nothing is ended.
+   from ADR-093). A working session is never touched; nothing is ended. Amended 2026-12-10: the hosted orchestrator's
+   main session, which the hub marks `orchestrator_kept` (a suspend keeps its orchestrator, ADR-320 section 4), is
+   paused too once the device keeps its orchestrator state; without that its VM stayed on the old golden after a
+   runner release.
 3. **Old guests: replace, do not export through a side door.** A guest below the minimum has no export route (or
    refuses it), and there is no other channel that yields the archive the restore checks (`archive.inspect`: session
    and task named, untrusted-archive rules). A runner-side copy out of the VM (`limactl shell`/`copy`) would bypass the
