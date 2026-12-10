@@ -5,6 +5,7 @@ from __future__ import annotations
 import getpass
 import os
 import plistlib
+import pwd
 import stat
 import subprocess
 import sys
@@ -296,6 +297,7 @@ def test_account_lookup_and_chown(tmp_path: Path) -> None:
     me = host_module.lookup_account(getpass.getuser())
     assert me is not None
     assert me.uid == os.getuid()
+    assert me.shell == pwd.getpwuid(os.getuid()).pw_shell  # the login shell launchd sets as `SHELL`
     assert host_module.lookup_account("agent-runner-no-such-account") is None
     target = tmp_path / "f"
     target.write_text("x", encoding="utf-8")
