@@ -3,8 +3,9 @@
 
 The subscriptions are those the page lists (`agent_hub.subscriptions.summary`), each in the line (category and
 provider) of the course "net free" it counts in: every subscription record of the caller - `workspace` when it is the
-primary record or its use names the pool or an organization (`hub.subscription_use`, the rule of `summary._records`),
-else `view` - and every subscription of the caller's workspace (`shared.usable_by`, ADR-703, ADR-896), in `workspace`.
+primary record, its use names the pool or an organization (`hub.subscription_use`) or it does not verify (the hub's
+own verdict, `verdict_rule`; the rule of `summary._records`), else `view` - and every subscription of the caller's
+workspace (`shared.usable_by`, ADR-703, ADR-896), in `workspace`.
 Per hour and line the tokens (the sum of the four token counts, the `tokens` of the usage overview) of:
 
 - every row of an own record (everybody's use, ADR-103 section 3);
@@ -43,6 +44,7 @@ from agent_hub.analysis.reads import period
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
+from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import usable_by
 from agent_hub.subscriptions.store import owner_records
 
@@ -121,9 +123,14 @@ class Listed:
 def listed(connection: Connection, caller: UUID, platform: PlatformState | None) -> Listed:
     """The subscriptions the page lists for the caller (module docstring)."""
     released = {row[0] for row in connection.execute(RELEASED, (caller,)).fetchall()}
+    stored = owner_records(connection, caller)
+    # the hub's own verdict of every record, as `summary._records` judges it (`verdict_rule`)
+    verdicts = verdict_rule.verdicts(connection, caller, stored, platform)
     own = {
-        identity.id: WORKSPACE if identity.primary or identity.id in released else VIEW
-        for identity in owner_records(connection, caller)
+        identity.id: WORKSPACE
+        if identity.primary or identity.id in released or verdicts.get(identity.id) != verdict_rule.VERIFIED
+        else VIEW
+        for identity in stored
     }
     shared = {item.id: item.workspace() for item in usable_by(connection, caller, platform)}
     return Listed(own, shared)

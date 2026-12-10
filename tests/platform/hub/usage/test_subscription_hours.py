@@ -19,6 +19,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.subscriptions import hours
+from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Shared
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import audit_rows
@@ -107,6 +108,13 @@ def _lines(actor: Actor, **query: str) -> list[tuple[str, list[int]]]:
     return [(line["category"], line["tokens"]) for line in answer["lines"]]
 
 
+def _categories(actor: Actor) -> list[str]:
+    """The categories of the summary's sections: the lines of the course "net free" the page draws."""
+    response = actor.browser.get("/v1/me/subscriptions/summary")
+    assert response.status_code == 200, response.text
+    return [section["category"] for section in response.json()["general"]["sections"]]
+
+
 def _overview(actor: Actor, since: datetime, until: datetime) -> int:
     """The tokens the usage overview shows for the span: the totals of the own and the workspace's subscriptions and
     the caller's row on the others."""
@@ -164,12 +172,14 @@ def test_every_hour_of_the_span_with_the_tokens_the_overview_counts(meter: Meter
     ]
     assert sum(item["tokens"] for item in answer["hours"]) == _overview(writer, since, until) == 1427
     assert audit_rows(meter.desk, "read.me.subscriptions.usage.hours")
-    # the writer's record is used by no session (no use mirror): "view only"; the own use of the reader's record, which
-    # the page does not list, is a line of its own
+    # the writer's record does not verify by the hub's own verdict (a header and signature of no writer): in "DFX
+    # Workspace", as the summary puts it; the own use of the reader's record, which the page does not list, is a line of
+    # its own
     assert _lines(writer, since=format_time(since), until=format_time(until)) == [
-        ("view", [0, 1300, 0, 120]),
+        ("workspace", [0, 1300, 0, 120]),
         ("other", [0, 0, 7, 0]),
     ]
+    assert _categories(writer) == ["workspace"]
 
 
 def test_the_reader_sees_the_own_subscription_and_the_own_use_of_others(meter: Meter, scene: dict[str, Any]) -> None:
@@ -185,7 +195,7 @@ def test_the_reader_sees_the_own_subscription_and_the_own_use_of_others(meter: M
     ]
     assert sum(tokens for _start, tokens in found) == _overview(reader, since, until)
     assert _lines(reader, since=format_time(since), until=format_time(until)) == [
-        ("view", [0, 0, 16, 0]),
+        ("workspace", [0, 0, 16, 0]),
         ("other", [0, 200, 0, 0]),
     ]
     # an hour in which nothing of the stranger's counts (the stranger's own use is later): 0, and no line but the
@@ -193,19 +203,21 @@ def test_the_reader_sees_the_own_subscription_and_the_own_use_of_others(meter: M
     assert _hours(scene["stranger"], since=format_time(_at(9)), until=format_time(_at(10))) == [
         (format_time(_at(9)), 0)
     ]
-    assert _lines(scene["stranger"], since=format_time(_at(9)), until=format_time(_at(10))) == [("view", [0])]
+    assert _lines(scene["stranger"], since=format_time(_at(9)), until=format_time(_at(10))) == [("workspace", [0])]
 
 
-def test_the_workspace_counts_the_use_of_its_organizations(meter: Meter) -> None:
+def test_the_workspace_counts_the_use_of_its_organizations(meter: Meter, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-896: a subscription of the caller's workspace counts with the use of every session of the caller's
-    organizations, in the line `workspace`; the use by another organization's sessions is not the caller's to see."""
+    organizations, in the line `workspace`; the use by another organization's sessions is not the caller's to see. An
+    own record that verifies and that no session may use is "view only"; one that does not verify counts in
+    `workspace`, as the summary puts it (`summary._records`)."""
     writer, reader, stranger = meter.scene.writer, meter.scene.reader, meter.scene.stranger
     desk, elsewhere = meter.desk.org, new_id()
     shared = _record(meter, reader)  # the reader's, released to the scene's organization
     _release(meter, shared, reader, [desk])
     released = _record(meter, writer)  # the writer's own, released: "DFX Workspace"
     _release(meter, released, writer, [desk])
-    measured = _record(meter, writer)  # the writer's own, used by no session: "view only"
+    measured = _record(meter, writer)  # the writer's own, used by no session ("view only" once it verifies)
     for record, owner, person, slot, tokens, org in (
         (shared, reader, reader, _at(9, 5), 100, desk),  # the reader's use in the scene's organization
         (shared, reader, writer, _at(9, 10), 10, desk),  # the writer's own use
@@ -215,7 +227,20 @@ def test_the_workspace_counts_the_use_of_its_organizations(meter: Meter) -> None
     ):
         _use(meter, record, owner=owner, person=person, slot=slot, tokens=tokens, org=org)
     since, until = format_time(_at(9)), format_time(_at(12))
+    # the test records do not verify: every own record is in "DFX Workspace", as in the summary
+    assert _lines(writer, since=since, until=until) == [("workspace", [110, 3, 5])]
+    assert _categories(writer) == ["workspace"]
+    # the writer's unreleased record verifies (the hub's verdict, here given): "view only", as in the summary
+    real = verdict_rule.verdicts
+
+    def verified(connection: Any, owner: UUID, identities: Any, platform: Any) -> dict[UUID, str]:
+        found = real(connection, owner, identities, platform)
+        return {**found, UUID(measured): verdict_rule.VERIFIED} if UUID(measured) in found else found
+
+    monkeypatch.setattr(verdict_rule, "verdicts", verified)
     assert _lines(writer, since=since, until=until) == [("workspace", [110, 3, 0]), ("view", [0, 0, 5])]
+    assert _categories(writer) == ["workspace", "view"]
+    monkeypatch.undo()
     assert _overview(writer, _at(9), _at(12)) == 118
     # the owner of the shared record sees all of its use; the writer's released record is in the reader's workspace,
     # but only another organization used it; the writer's other record is not the reader's to see but the reader used it

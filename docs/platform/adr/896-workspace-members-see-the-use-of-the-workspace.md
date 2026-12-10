@@ -61,8 +61,9 @@ subscription") and ADR-091 §5 ("nothing of other people's use"). Asked which wa
    the page lists, in one series per category and provider - the lines of the course "net free" (`FreeChart`): "DFX
    Workspace · Claude", "View only · Claude" -, stacked, in the same colours and legend, the data table with one column
    per series. The page orders the bars by the course's lines (a line of the course the hours do not hold is one
-   without use), so every line keeps its position and colour; the hub's other lines follow. An own record counts in its category (`workspace` when it is primary or its use names the pool or an
-   organization, else `view`), a workspace subscription in `workspace` with the use of §2. The caller's own use of a
+   without use), so every line keeps its position and colour; the hub's other lines follow. An own record counts in
+   its category as the summary puts it (`workspace` when it is primary, its use names the pool or an organization or it
+   does not verify by the hub's own verdict, else `view`), a workspace subscription in `workspace` with the use of §2. The caller's own use of a
    subscription the page does not list (§4) is a series of its own, "Other subscriptions (your use)", so the chart
    stays complete for the caller. The hub sums (`lines` of `GET /v1/me/subscriptions/usage/hours`); the browser sums
    nothing.
