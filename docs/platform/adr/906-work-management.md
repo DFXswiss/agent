@@ -190,7 +190,7 @@ its audit row on the task it changes – one row per task, also where one act ch
 | Change | Audit row, per task |
 |---|---|
 | a field set by the fields route, by a person or a rule | `task.fields` with the new values (the old ones are in `row_history`); a rule's row names the rule and the run. A change into a `completed` status also writes what the fields route writes for it today: `task.close` (`by: "user"`; for a rule `by: "rule"` and the run) and the `session.stopping` / `session.stopped` rows of the sessions it stops. A change out of `completed` writes `task.fields` alone, as today |
-| a status change of the hub itself; the job of a workflow change; a status archived with `move_to` | `task.fields` with `system: true`, `reason: workflow_change` or `reason: status_archived` |
+| a status change of the hub itself made by this release (the row "by its own paths" below); the job of a workflow change; a status archived with `move_to` | `task.fields` with `system: true`, `reason: workflow_change` or `reason: status_archived` |
 | a move to another topic, for the task and for each sub-task that moves with it | `task.fields` with the topic and every field the move changed; `task.key` for the ended and the new key |
 | a sprint completed or a future sprint archived: each open task moved to the backlog or to another sprint | `task.fields` with `sprint_id` and `reason: sprint_complete` or `reason: sprint_archived` |
 | a parent planned into or out of a sprint: each sub-task that follows | `task.fields` with `sprint_id` and `reason: parent_sprint` |
@@ -198,7 +198,8 @@ its audit row on the task it changes – one row per task, also where one act ch
 | a spread of ranks | no audit row per task – nobody acted and no order changes; the overwritten rank of each of the up to 200 tasks is kept in `row_history` by the watched column |
 | logged work that changes the remaining estimate; a voided log whose request sets it | `task.worklog` / `task.worklog_void` with `remaining_before` and `remaining_after` |
 | the start of a topic's keys; a key given to a new task | `task.key` with the number |
-| a status change of the hub itself by its own paths (first prompt, close, reopening; section 1 item 10) | `task.fields` with `system: true` and the status before and after, `task.close` as today; `status_id` and `resolution_id` become NULL with it |
+| a status change of the hub itself by its own paths (first prompt, close, reopening; section 1 item 10), **made by this release** | `task.fields` with `system: true` and the status before and after, `task.close` as today; `status_id` and `resolution_id` become NULL with it. The actor of the `task.fields` row is the one the base's rows have: for a first prompt and a reopening prompt the person of the prompt, who is the actor of the base's `task.fields {status: inProgress}` (`_start_progress` of `src/agent_hub/tasks/service.py`); for a close the actor of its `task.close` row. `system: true` does not replace that actor: it says that the hub's own path made the change and not a request to the fields route, so no transition was named and no condition checked |
+| the same change **made by a statement of a previous hub release** run on the new schema | as that release audits it, and nothing of this design beside it: for a first prompt and a reopening prompt `task.fields {status: inProgress}` with the person of the prompt as actor and without `system` (`service.py`, `_start_progress`); for a close `task.close` alone (`service.py`, `close`; `src/agent_hub/tasks/completion.py`). The trigger `task_status_sync` keeps `status_id`, `resolution_id` and `status_at` in step, and every overwritten value is in `row_history` by the watched column |
 | a repair by a trigger for a writer that does not know this design (section 2 item 9): a `status_id` that is not a live status of the task's workflow and category set to NULL, a resolution on a task that is not completed cleared, a sprint of another topic cleared, the topic of a sub-task set to its parent's | no audit row of its own – the statement is audited by the release that issued it, as that release audits it; every overwritten value is kept in `row_history` by the watched column. The routes of this ADR make the same changes themselves, with their audit rows, before a trigger has anything to repair |
 
 **Every change of a task column, by its cause** (the sweep this table answers: no trigger and no configuration write
@@ -207,9 +208,9 @@ changes a task column that is not in it):
 | Cause | Task columns it can change | Whose tasks | Recorded as |
 |---|---|---|---|
 | the fields route, a rule's action, a bulk edit | the fields named – the existing `status`, `urgency`, `assignee_id`, `topic_id` and the new ones –; **`last_activity_at`**, which `fields.update` raises on every change (`GREATEST(last_activity_at, now)`, `src/agent_hub/tasks/fields.py`); with a status change also `status`, `status_id`, `resolution_id` and `status_at`; with a type change away from the level epic also `color` (set to NULL). **A change into a `completed` status closes the task, as the fields route does today** (`src/agent_hub/tasks/fields.py`, `update`: `close_task`, `stop_sessions`, then the audit rows): the close state `state`, `state_reason`, `state_at`, `closed_at`, `completed_by` and `last_activity_at` (set to the time of the close by `close_task`, `src/agent_hub/sessions/taskstate.py`), a row of `task_transition`, and every live session of the task is stopped. **A change out of `completed`** reopens it without an agent: the same close-state columns (`state` idle, `closed_at` and `completed_by` NULL) and a row of `task_transition`; no session is touched | tasks the person (the rule's author) may write | `task.fields` per task, naming every changed field. On completing also `task.close` (`by: "user"` for a person, `by: "rule"` with `rule_run` for a rule, section 8 item 6) and one `session.stopping` or `session.stopped` per live session, with the same actor – all three as the base writes them. A reopening has no audit action of its own on the base and gets none: its row is the `task.fields` row with the new status |
-| the hub's own status changes (section 1 item 10): the first prompt of a captured task, a close, a reopening – by this release or by the code of a previous one | what the base writes, and the new columns with it. **A first prompt of a captured task** (`add_prompt` of `src/agent_hub/tasks/service.py`: `_start_progress`, then the new main session and `refresh_task`): `status` (`todo` → `inProgress`), `state`, `state_reason`, `state_at`, `last_activity_at` and a row of `task_transition`. **A prompt that reopens a closed task:** the same, and `closed_at` and `completed_by` become NULL (`_write_state`), `status` leaves `completed`. **A close:** the close state of the first row, with `last_activity_at`. New with each: `status_id` (NULL), `resolution_id` (NULL), `status_at` (through the trigger). (What the base's prompt path writes for a capacity move – `moved_at`, `move_after_turn` – is no part of this design and unchanged.) | the task of the prompt, close or reopening | `task.fields` with `system: true`, `task.close` (as today) |
+| the hub's own status changes (section 1 item 10): the first prompt of a captured task, a close, a reopening – by this release or by the code of a previous one | what the base writes, and the new columns with it. **A first prompt of a captured task** (`add_prompt` of `src/agent_hub/tasks/service.py`: `_start_progress`, then the new main session and `refresh_task`): `status` (`todo` → `inProgress`), `state`, `state_reason`, `state_at`, `last_activity_at` and a row of `task_transition`. **A prompt that reopens a closed task:** the same, and `closed_at` and `completed_by` become NULL (`_write_state`), `status` leaves `completed`. **A close:** the close state of the first row, with `last_activity_at`. New with each: `status_id` (NULL), `resolution_id` (NULL), `status_at` (through the trigger). (What the base's prompt path writes for a capacity move – `moved_at`, `move_after_turn` – is no part of this design and unchanged.) | the task of the prompt, close or reopening | **by this release:** `task.fields` with `system: true` (the actor as on the base: the person of the prompt, or the actor of the close) and `task.close` (as today). **By a statement of a previous release:** as that release audits it – `task.fields {status: inProgress}` without `system` for a first prompt and a reopening prompt, `task.close` alone for a close –; the trigger `task_status_sync` writes the new columns and the old values are in `row_history` (the table above) |
 | a migration of this design | `rank` and `status_at` of the tasks that exist (backfill); the defaults of the new columns | every task | the migration itself (schema change; no audit row, no person acted) |
-| a status archived with `move_to`; a topic given another workflow (the job) | `status_id` (and `status_at` with it) | every task that holds the status, in every workgroup – rule 2, exception (a) | `task.fields` with `reason` per task |
+| a status archived with `move_to`; a topic given another workflow (the job) | `status_id` (and `status_at` with it); for a task in a default status under a workflow change `status_at` alone – its `status_id` stays NULL (section 1 item 13) | a status archived: every task that holds the status; a workflow change: every task of the topic whose effective status changes – the tasks with a mapped status and the tasks in a default status (`status_id` NULL) –; both in every workgroup – rule 2, exception (a) | `task.fields` with `reason` and the effective status before and after, per task |
 | a sprint completed, a sprint archived, a board archived with its future sprints | `sprint_id` | tasks the caller may write; the others keep their value | `task.fields` with `reason` per task |
 | a parent's sprint set | `sprint_id` of its sub-tasks, by the one rule of section 4 item 2 (the parent's sprint while that is `future` or `active`, else NULL; a completed sub-task in a closed sprint is not touched) | as far as the caller may write them | `task.fields` with `reason: parent_sprint` |
 | a sub-task created, or given another parent | `sprint_id` of that sub-task, by the same rule (a completed sub-task in a closed sprint keeps it) | the sub-task of the request | the `task.create` or `task.fields` row of the request, naming `sprint_id` |
@@ -229,9 +230,11 @@ order of the task lists and of the start page (ADR-108) – and it "follows ever
 (decisions/HUB-09.md). Three writers of the base touch it, and this design keeps exactly them: **`fields.update`
 raises it on every change of a field** – the fields route, a rule's action, each task of a bulk edit, a topic
 move by the route (first row); **a close sets it** (`close_task`); and **`refresh_task` raises it on every
-session change** (`src/agent_hub/sessions/taskstate.py`) – every prompt and every session transition, among them
-the first prompt of a captured task, a prompt that reopens a closed task (`add_prompt`) and the start of an agent
-that ends an open offer. **The new paths of this design that go through none of the three do not touch it:**
+session change of a task that is not closed, and of a closed task only when the change reopens it**
+(`src/agent_hub/sessions/taskstate.py`: a closed task is left alone unless `reopen`) – every prompt and every
+session transition of an open task, among them the first prompt of a captured task and the start of an agent
+that ends an open offer, and a prompt that reopens a closed task (`add_prompt`); a session change on a closed
+task that does not reopen it leaves the column as it was. **The new paths of this design that go through none of the three do not touch it:**
 not a rank request or a spread (an order a person sets must not reorder the
 lists by activity), not a sprint start, completion or archive and not the sub-tasks that follow a parent (one
 act over many tasks is no activity on each of them), not the job `work.workflow_change` or an archived status
@@ -384,8 +387,9 @@ resolution.
    way.
 10. **The hub's own status changes always apply.** The first prompt of a captured task (`todo` → `inProgress`), a
     close (→ `completed`, resolution "Done") and a reopening follow facts that have happened; they move the task to
-    the default status of the target category without a transition or condition check and are audited as
-    `task.fields` with `system: true`. **The hub's own close paths bypass the conditions:** `POST
+    the default status of the target category without a transition or condition check and are audited by this
+    release as `task.fields` with `system: true` (the actor stays the one of the base's row; a statement of a
+    previous release is audited as that release audits it – Context, "Who changed what"). **The hub's own close paths bypass the conditions:** `POST
     /v1/tasks/{task}/close` and a task booked as done by `task.complete` (and by the pull requests it opened)
     complete a task without `resolution_required`, `assignee_required` or any other condition of its workflow
     being checked. The facts: these are the hub's existing close paths (ADR-107, ADR-387;
@@ -551,7 +555,14 @@ of item 6), `api/resolutions.*`, `api/resolution-put.*`, `api/resolution-archive
 `audit/resolution.unarchive.json`; `changes/WM-02.md`.
 
 **Bounds.** 50 live workflows per organization, 30 live statuses and 200 live transitions per workflow, 20 live
-resolutions per organization; beyond `413 quota_exceeded` (scope `workflow`). No bound counts tasks.
+resolutions per organization. **The stored objects are bounded as well** – nothing is deleted, so an archived
+status, transition or resolution stays stored: a workflow holds at most 100 statuses and at most 1 000
+transitions, live and archived together, and an organization at most 100 resolutions, live and archived
+together. Beyond each bound `413 quota_exceeded` (scope `workflow`; its description of `detail.quota` in
+`contracts/common.json` names each bound with its unit – workflows, statuses, transitions, resolutions). A
+request that would add an object beyond a total bound is refused that way; archiving and restoring add no object
+and stay possible. So the read of one workflow and the full structure of its `PUT` hold at most 100 statuses and
+1 000 transitions, and the list of the resolutions at most 100 rows. No bound counts tasks.
 
 **Routes and commands.** `GET /v1/orgs/{org}/workflows` and `GET /v1/orgs/{org}/workflows/{workflow}` (org member);
 the routes above. **Archived objects in the reads – one rule for every list of this ADR:** a list answers the live
@@ -1464,7 +1475,7 @@ a sealed profile needs no table.
    on a task whose agent runs would be a false statement the moment the switch turns on again, so ending it is
    integrity of data that exists (section 11 item 2), while no new offer is written.
 6. **Where and as whom a rule runs.** The change that triggers a rule writes an `automation_event` row in its own
-   transaction; the hub job `work.automation` (a `Job` of `src/agent_hub/jobs/runner.py` needs its `interval_seconds`: `work.automation` and `work.workflow_change` run at most 5 seconds apart, so a rule such as "pull request merged → done" acts within about that delay after its event, and `work.due` at most an hour apart, acting once per UTC day) takes the events in order per organization, outside any request, and
+   transaction; the hub job `work.automation` (a `Job` of `src/agent_hub/jobs/runner.py` needs its `interval_seconds`: `work.automation` and `work.workflow_change` run at most 5 seconds apart, so a rule such as "pull request merged → done" acts within about that delay after its event, and `work.due` at most an hour apart, acting once per UTC day – the record of "once" is the kept `notification` rows of the kind `task.due` it wrote for that task and day, which survive a restart) takes the events in order per organization, outside any request, and
    runs each matching enabled rule in one transaction per rule and task. The actions of a rule name exactly the task of
    its trigger (for `children.all_completed` the parent, for a sprint trigger each task of the sprint). What the hub
    itself does as a consequence of such a change happens as for a person's change and under the same rights: when
@@ -1925,14 +1936,24 @@ no burndown by time.
     sub-page of this design is the shared full-list shell** (`FullListPage`) **with its search and its sort**
     (C4) – a full list without a search or a sort is a defect. **One rule for the order, in the form of ADR-455
     §5:** the default order of a full list is the hub order of its route, exactly as 03-api.md §4.18 states it
-    for that route (a column and a list of the backlog by rank, the epics of the timeline by rank, the runs, the
-    work logs and the watchers newest first, a configuration list in its stored order); **no route gains an
-    `order` parameter in this design.** Every further sort, and the search over sealed names, runs in the client
+    in the row of that route ("Order, one rule for every list of this section" there): by rank – a column, a
+    list of the backlog, the epics of the timeline; by `position` – the statuses (category, then `position`) and
+    the transitions of a workflow, the resolutions, the types a topic offers, the boards of a topic, the sprints
+    of a board; newest first, which is the base's rule (02-data-model.md §1 principle 5, 06-web.md §12.4:
+    `created_at` descending, then the ID descending) – the workflows, the own issue types, the rules, the runs,
+    the work logs and, by `since`, the watchers. **The lists without a hub route take the client's order under
+    the same base rule:** the dashboards and the saved filters are sealed events and are listed newest first by
+    the hub time of the object's first event, then its ID descending; the projects of `/o/:org/p/all` come from
+    the counts route with `group_by=project` and stand in the order of its `groups` (`count` descending, then
+    `key`). **No route gains an `order` parameter in this design; the one exception is the task list of a
+    workgroup, whose existing `order` gains the values `rank` and `due`** (03-api.md §4.18). Every further sort, and the search over sealed names, runs in the client
     over the rows it has loaded, and the page offers "load all" with the count (ADR-086, ADR-455 §5), as the
     task table does today; which further sorts a page offers is its package's choice under this rule, among
-    values the loaded rows hold. The three sub-pages of a workflow's configuration – its statuses, its
-    transitions and the organization's resolutions – are bounded, unpaged lists (30, 200 and 20), so their sorts
-    of 06-web.md §5.7 run over the whole list. Where the default order is one a person sets (rank, a workflow's
+    values the loaded rows hold. The statuses and the transitions of a workflow come whole with the
+    read of that workflow, live and archived together and bounded at 100 and 1 000 stored objects (section 1,
+    Bounds); the resolutions page reads every page of the organization's list with `?archived=true` (at most 100
+    stored). So the sorts of 06-web.md §5.7 on these three sub-pages run over the whole list, and each shows its
+    archived objects behind the filter "Archived". Where the default order is one a person sets (rank, a workflow's
     or the organization's order, a project's order), reordering is offered only in that order.
 
     | Page | Opens with (C14) | Lists on the landing page (C2, C3) | Full list (C4) |
@@ -1942,8 +1963,8 @@ no burndown by time.
     | Timeline | epics open, due in the window, late dependencies | ten epics by rank; per epic a closed disclosure with its first ten children by rank and "Show all {n}" | `…/timeline/all` (epics); the children of an epic: the task overview filtered by that parent |
     | Reports | one key figure per report – five: burndown, burnup, velocity, cumulative flow, created against resolved –, each the link to its report | no list; a chart opens on the report's own sub-page, which a person opens on purpose | `…/reports/:report` (the chart with its data table behind a disclosure; a table of more than ten rows shows ten and "Show all {n}" in place, C6) |
     | Projects, Dashboards, Workflows, Issue types, Automation (rules), runs of rules | their counts | ten rows | `…/all` (the runs: `…/runs/all`) |
-    | One workflow (`/o/:org/workflows/:workflow`) | statuses, transitions, projects that use it | two lists: its first ten statuses in the order to do, in progress, completed (the three default statuses first in their category) and its first ten transitions, each with "Show all {n}" | `…/:workflow/statuses` (up to 30, grouped by category, with add, rename, order, archive and restore) and `…/:workflow/transitions` (up to 200 as a table with search and filters by from and to status, with add, conditions, archive and – behind the filter "Archived" – restore) |
-    | Resolutions (`/o/:org/workflows/resolutions`) | – (a full-list sub-page of Workflows) | – | itself: at most 20 rows and "Done" |
+    | One workflow (`/o/:org/workflows/:workflow`) | statuses, transitions, projects that use it | two lists: its first ten statuses in the hub order (category – to do, in progress, completed –, then `position`) and its first ten transitions by `position`, each with "Show all {n}" | `…/:workflow/statuses` (up to 30 live, grouped by category, with add, rename, order, archive and – behind the filter "Archived" – restore; at most 100 stored, live and archived together) and `…/:workflow/transitions` (up to 200 live as a table with search and filters by from and to status, with add, conditions, archive and – behind the filter "Archived" – restore; at most 1 000 stored, live and archived together) |
+    | Resolutions (`/o/:org/workflows/resolutions`) | – (a full-list sub-page of Workflows) | – | itself: at most 20 live rows by `position` and "Done"; the archived ones behind the filter "Archived" (at most 100 stored, live and archived together) |
     | Project settings (`…/settings`) – one version, here, in 06-web.md §5.7 and in the package | – (the page is its own summary) | no list: six lines, each a value and a link – the key (the prefix; the line opens the dialog "Key of this project", where an admin starts the keys and sets or renames the prefix – the old prefix stays among the former keys), the workflow in use (to its page; a pending change), the types offered (their number; to `…/settings/types`), the boards (their number; to `…/settings/boards`), the rules of the project (their number; to `…/settings/automation`), the fields of the topic (to the existing dialog) | – |
     | Boards of a project (`…/settings/boards`) | boards, archived boards | the live boards, at most ten by their bound, each a row to its settings, and "Create board"; the computed default board is the one row while none is stored | `…/settings/boards/all`: every board, the archived ones behind the filter "Archived" with "Restore" |
     | Types offered (`…/settings/types`) | types offered, types hidden | the first ten types in their order with "Show all {n}" | `…/settings/types/all` (up to 55: the five built-in and the organization's own, with order and hide) |

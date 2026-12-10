@@ -2647,7 +2647,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 
 ### Offene Abweichungen
 
-Stand 2026-12-09. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen, oder
+Stand 2026-12-10. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen, oder
 ist eine erfasste Ausnahme mit ihrem Grund.
 
 | Regel / Stelle | Gebauter Stand heute | Schließt |

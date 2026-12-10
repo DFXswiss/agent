@@ -100,8 +100,11 @@ specification sections it names).
    - **every full-list sub-page uses the shared full-list shell** (`FullListPage`) with its search and its sort
      (C4, 06-web.md §12.3c); a full list without a search or a sort is a defect (REVIEW.md, "Calm pages"). **The
      order, one rule** (ADR-906 §10 item 11, in the form of ADR-455 §5): the default order of a full list is the
-     hub order of its route as 03-api.md §4.18 states it, no route gains an `order` parameter, and every further
-     sort runs in the client over the loaded rows with "load all" and the count.
+     hub order of its route as 03-api.md §4.18 states it in the row of that route (a list without a hub route –
+     the dashboards, the saved filters, the projects from the counts route – takes the client's order ADR-906 §10
+     item 11 names), no route gains an `order` parameter – the one exception is the task list's existing `order`,
+     which gains the values `rank` and `due` –, and every further sort runs in the client over the loaded rows
+     with "load all" and the count.
 
    **Areas of each web package for this rule** – beside its screens, every one of them changes
    `src/agent_hub/static_routes.py` and `tests/platform/hub/core/test_static_headers.py` for its pages,
@@ -497,7 +500,9 @@ Shared files and how the parallel packages avoid each other:
   `resolution_required`; WM-07 tests it for `points_required` and WM-09 for `due_date_required`, each with its
   condition; `assignee_required`, `children_completed`, `no_agent_working` and `actor_in` stay checked), an archived status treated as invalid by
   the trigger, its query fields (`status`, `statusChanged`, `resolution`) with their vectors, `task list --status`,
-  one audit row per changed task, **the read of a topic's configuration** (`GET /v1/orgs/{org}/topics/work` and
+  one audit row per changed task, **the bounds** (ADR-906 §1, Bounds: the live objects, and the stored objects
+  of a workflow and the stored resolutions of an organization, live and archived together, each `413
+  quota_exceeded` with the scope `workflow` and its unit in the description of `detail.quota`), **the read of a topic's configuration** (`GET /v1/orgs/{org}/topics/work` and
   `…/topics/{topic}/work` with `topic_work {topic_id, workflow_id, change_pending}`, §1 item 16; WM-03 adds
   `keys`), **what holds with the switch off** (§11 item 2: the transition checks, the pending-change refusal and
   the job `work.workflow_change` for a topic that has an own workflow), `detail.reason: "feature_off"` on the `400 request_invalid` of a switched-off field (in the `TaskField` registry's
@@ -516,7 +521,11 @@ Shared files and how the parallel packages avoid each other:
   across a topic move and a workflow change, an archive without `move_to` refused whether or
   not a task holds the status, an archive whose tasks lie only in workgroups the admin cannot read answered exactly
   like one without tasks, an archive while a change is pending refused, a mapping that misses an unused status
-  refused, the bounds, the change job with a restart in the middle and with
+  refused, the bounds – of the live objects and of the stored ones, live and archived together (100 statuses and
+  1 000 transitions per workflow, 100 resolutions per organization: an object added beyond is `413`, an archive
+  and a restore at the bound are taken; the read of a workflow with archived objects answers all of them; the
+  resolutions list paged with `?archived=true`) –, the order of each list of its routes as 03-api.md §4.18 names
+  it, the change job with a restart in the middle and with
   a status change of the hub during it, an old client's requests unchanged with the default workflow and refused
   with the new codes only under an own workflow, a topic move with and without `status_id`, the topic read with
   and without rows and during a change, a status change checked and a pending change finished with the switch off,
@@ -990,9 +999,12 @@ Shared files and how the parallel packages avoid each other:
   the navigation entries "Workflows" and "Issue types", the view type `work.settings`,
   `/o/:org/workflows`, `…/all`,
   **one workflow as a calm page** – `/o/:org/workflows/:workflow` (summary; the first ten statuses and the first
-  ten transitions, each with "Show all {n}") with its two full-list sub-pages `…/:workflow/statuses` (up to 30,
-  by category, with the editing, archive with `move_to` and restore) and `…/:workflow/transitions` (up to 200 as a
-  table with search and filters, with conditions, archive and restore behind the filter "Archived"; a restore the
+  ten transitions, each with "Show all {n}", in the hub order of the read) with its two full-list sub-pages
+  `…/:workflow/statuses` (up to 30 live, by category, with the editing, archive with `move_to` and restore
+  behind the filter "Archived") and `…/:workflow/transitions` (up to 200 live as a
+  table with search and filters, with conditions, archive and restore behind the filter "Archived"; both lists
+  come whole with the read of the workflow, at most 100 statuses and 1 000 transitions stored, live and archived
+  together, and the resolutions page reads every page of its list, at most 100 stored; a restore the
   hub refuses because a live transition exists for the same pair, `transition_exists`, says so and offers that
   one) –, **the types offered as a calm page** (`…/settings/types` with ten
   rows and `…/settings/types/all`), **one board's settings within their bounds** (`…/settings/boards/:board`: at
