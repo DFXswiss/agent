@@ -8,8 +8,6 @@ before or without the project's environment.
 
 from __future__ import annotations
 
-# CI start rule live check: this comment starts platform-static and is reverted in the next commit.
-
 import sys
 import xml.etree.ElementTree as ET
 from collections.abc import Sequence
