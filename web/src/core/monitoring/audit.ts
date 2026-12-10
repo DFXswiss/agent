@@ -105,6 +105,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'log.wg_archive',
   'log.wg_create',
   'logs.release',
+  'loki.claim',
   'loki.read',
   'mail.read',
   'model.provider_outside_allowlist',

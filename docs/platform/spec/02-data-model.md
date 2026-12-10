@@ -190,6 +190,10 @@ operation row (`operation.handed_to`, `handed_object`, `handed_mib`) and a hande
 (migration `0105_handed_runs`, implementation step 5); a child placed on another device keeps its instructions in
 `child_prompt` and each run of its jobs in `child_jobs` (migration `0104_child_prompts`, §2.5, implementation step 4);
 the hub accepts the outbox item `child_prompt` from migration `0086_child_prompt_item` (the contracts).
+`session.outside_claimed_at` (timestamptz NULL, migration `0107_outside_claims`, ADR-775 section 3, LOKI-02): the
+hub's time of the newest claim of a start or resume of the session outside the permitted model access
+(`POST /v1/device/loki/claim`); the admission of a log query counts the session as outside until a
+`session_transition` other than `resuming` of it was received at or after that time.
 
 Platform recovery (HOT-51, ADR-371, migration `0059_session_recovery`): `session.recovery_of` (the failed main session
 the hub's automatic next attempt continues), `recovery_cause` (its failure reason, a session failure reason),

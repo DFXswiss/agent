@@ -56,6 +56,7 @@ AUDIT_ACTIONS = frozenset(
         "dfx.read",
         "cloudflare.pages",
         "loki.read",
+        "loki.claim",
         "logs.release",
         "task.github_identity",
         "task.fields",
