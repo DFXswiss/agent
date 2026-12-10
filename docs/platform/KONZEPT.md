@@ -1800,7 +1800,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Review-1-Kommentar startet sie oder auch nur einen Gate-Job von ihnen, und nichts wird mehr angehalten. Das Label `CI`
   startet nur die schnellen Prüfungen (`platform-static`, `platform-web`) des aktuellen Heads neu. Ein Pull Request
   wird allein mit den schnellen Prüfungen bereit; Pflicht ist dafür nur noch die kleine Prüfung `platform-pr-check`. Der
-  Guard startet nur noch auf das Pull-Request-Ereignis, nicht auf jeden fertigen CI-Lauf.
+  Guard startet nur noch auf das Pull-Request-Ereignis, nicht auf jeden fertigen CI-Lauf. Seit 2026-12-10
+  [ADR-889](adr/889-one-ci-start-rule.md) (Anordnung des Owners, verbindlich, ersetzt ADR-823): eine CI-Startregel für
+  GitHub Actions und die Plattform-Prüfungen auf agent.dfx.swiss - ein Entwurf ohne das Label `ci` startet keinen
+  CI-Job; das Label `ci` oder ein Pull Request, der kein Entwurf ist, startet nur die leichten Prüfungen
+  (`platform-static`, `platform-pr-check`; auf der Plattform `static`); aufwendige Prüfungen (auch `platform-web` und
+  die Plattform-Prüfungen `platform`, `legacy`, `web`) starten nie automatisch, nur von Hand (`workflow_dispatch` oder
+  der Kommentar `/agent-ci run <Head-SHA>` einer Person mit Schreibrecht); ein neuer Commit bricht die CI des älteren
+  sofort ab. Der Halt bis zum Review-1-Kommentar gilt auf der Plattform nur noch für die aufwendigen Prüfungen. Das
+  Verlassen des Entwurfs („Ready for review“) startet auf GitHub nichts (gemeinsame CI-Startregel): die leichten
+  Prüfungen eines Entwurfs startet das Label `ci`. Wo ein Guard Ready mit dem Token einer GitHub-App setzt, schickte ein
+  davon gestarteter Lauf Pull Requests von Triage- und Fork-Autoren ohne Ende zurück in den Entwurf; der Guard dieses
+  Repositories nutzt `GITHUB_TOKEN`, dessen Ereignisse keinen Lauf starten.
 - **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum
   Release-Pull-Request eines konfigurierten Repositories; Erweiterung von D-12,
   [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer

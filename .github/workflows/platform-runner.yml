@@ -3,10 +3,10 @@
 # workers; the Linux-only guest tests run in the reusable workflow platform-guest-linux.yml; `combine` merges their
 # coverage and holds the 100 % gate of .coveragerc-platform. Lint and types: platform-static.yml; the web client:
 # platform-web.yml. Every job stays under ten minutes (shards and guest at most 9, plan 4, combine 2).
-# ADR-863: this is a heavy suite and runs only on an explicit manual start, when a person asks for it: `gh workflow run
-# platform-runner.yml --ref <branch>`, or Actions -> platform-runner -> Run workflow. No pull request event, no label
-# (also not the label `CI`), no ready for review, no Review 1 comment and no push starts it, and none of them starts a
-# gate job either.
+# ADR-863, ADR-889: this is a heavy suite and runs only on an explicit manual start, when a person asks for it: `gh
+# workflow run platform-runner.yml --ref <branch>`, or Actions -> platform-runner -> Run workflow. No pull request
+# event, no label (also not the label `ci`), no ready for review, no Review 1 comment and no push starts it, and none of
+# them starts a gate job either.
 # No job waits for a build job: each shard builds the OPAQUE binding (native/opaque) itself from a cached wheel.
 #
 # A manual run is no pull request event, so `plan` (scripts/ci_plan.py over scripts/affected_tests.py) selects
@@ -21,7 +21,7 @@ permissions:
 
 # one group per branch: a newer manual run of the same branch cancels the older one
 concurrency:
-  group: platform-runner-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

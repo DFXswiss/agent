@@ -429,7 +429,8 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
   re-run a run of your pull request with `github.rerun` (for example after a failure that is not your change's): the
   logs and the re-run need a sign-in at GitHub, so never ask a person for them. Never re-run a run held for Review 1:
   the repository re-runs it itself once the Review 1 comment of its head exists, and only a few times. In
-  DFXswiss/agent nothing is held, and no re-run, label or comment starts a heavy suite there.
+  DFXswiss/agent nothing is held, and no re-run or label starts a heavy suite there; only a person's manual start
+  does.
 - Building, trying things out and debugging a single test in the work VM stay allowed, also for a public repository.
 
 ## No vendor or model names on GitHub
@@ -456,19 +457,23 @@ of the changed files, named by file or test ID. A new head needs a new Review 1 
 - The full suite is `agent a38 run`, `agent a38 job`, the command of a job of the A38 manifest, a CI script that runs
   them under any file name, and the CI checks of the pull request. A whole test directory is no targeted test.
 - The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`) until a
-  Review 1 comment of the head the task fetched with `github.bundle` was posted through `github.comment`. Its own CI
-  checks of a pull request head are released by that comment, or by a defect-free first-run Review 1 comment of the
-  pull request's author on exactly that head that the A38 guard counts, whichever device posted it. The A38 guard
-  refuses a local CI report whose run started before that comment. Only the release pull request of a repository's
-  release rule (for example `develop` -> `main` from the repository's own branch) has its CI checks run without that
-  hold, because each of its commits was reviewed in its own pull request.
-- DFXswiss/agent runs only fast checks on its pull requests (its ADR-863): lint, format, types, the web client's unit
-  tests and build, and the small required check `platform-pr-check`; a pull request becomes ready on them alone. Its
-  heavy suites (`test.yml`, `platform-runner.yml` with the Linux guest tests, `platform-web-e2e.yml`) run only on an
-  explicit manual start (`workflow_dispatch`), never on a pull request event, a label, ready for review, a Review 1
-  comment, a push or a schedule; that they did not run is no failure and no defect of the change. Never set the label
-  `CI` or any other label to start a heavy suite, and never start one yourself: start it by hand only when a person
-  asks you to. The label `CI` only starts the fast checks of the current head again.
+  Review 1 comment of the head the task fetched with `github.bundle` was posted through `github.comment`. Its own heavy
+  CI checks of a pull request head are released by that comment, or by a defect-free first-run Review 1 comment of the
+  pull request's author on exactly that head that the A38 guard counts, whichever device posted it; its light checks
+  wait for no Review 1 comment. The A38 guard refuses a local CI report whose run started before that comment. Only the
+  release pull request of a repository's release rule (for example `develop` -> `main` from the repository's own
+  branch) has its CI checks run without that hold, because each of its commits was reviewed in its own pull request.
+- The CI start rule (DFXswiss/agent ADR-889, for its GitHub workflows and the platform checks of agent.dfx.swiss): a
+  draft without the label `ci` starts no CI job; the label `ci` (draft or not) or a pull request that is not a draft
+  starts only the light checks (format, lint, types, build, unit tests without services); heavy suites never start
+  automatically - no push, pull request event, label, ready for review or Review 1 comment starts one - only by hand
+  (`workflow_dispatch`, or the platform command `/agent-ci run <head sha> [<check> ...]` as a pull request comment);
+  a newer commit cancels the CI of the older one. A pull request becomes ready on its light checks alone; that a
+  heavy suite did not run is no failure and no defect of the change. Set the label `ci` on your draft after its
+  defect-free Review 1 comment; it starts only the light checks. Leaving draft starts no check: a draft marked ready
+  without the label `ci` keeps its skipped run, and a write hold of the guard may keep it ready; never merge or ask
+  for the merge of a pull request whose newest light checks are skipped - set `ci` first. Never set a label to start a heavy suite, and never
+  start one yourself: start it by hand, or post the platform command, only when a person asks you to.
 - A pull request that changes only markdown files runs no suite at all.
 
 ## A task that changes a repository

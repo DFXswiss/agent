@@ -1,47 +1,26 @@
-# Platform web gate of the pull requests to develop, staging and main that touch its paths (below) and of every push
-# to these branches
-# (docs/platform/spec/07-testing.md section 8; ADR-552): the release checks, lint, types, the Vitest suite with its
-# coverage thresholds and the build on a GitHub-hosted runner; the job took 4 to 6 minutes on GitHub's runners in
-# December 2026, and its limit is 9. It is a fast check (ADR-854, like `platform-static`): it runs on every push of a
-# pull request, drafts included. The label `CI` (any case) starts it again on the current head; it is the only label
-# that does, and it starts only the fast checks (ADR-863). The Playwright suite against the real
-# hub with the merged browser coverage gate takes far longer than ten minutes in one job; it runs in
-# platform-web-e2e.yml only by hand, never on a pull request, a label, a push or a schedule.
+# Platform web suite (docs/platform/spec/07-testing.md section 8; ADR-552): the release checks, lint, types, the Vitest
+# suite with its coverage thresholds and the build on a GitHub-hosted runner. The job took 4 to 7 minutes on GitHub's
+# runners in December 2026 (ADR-889 cites the runs), above the five minutes of a light check: under the CI start rule
+# of CONTRIBUTING.md it is a heavy suite and runs only on an explicit manual start (`workflow_dispatch`), never on a
+# pull request, a label, ready for review, a push or a schedule. Start it with
+# `gh workflow run platform-web.yml --ref <branch>`, or on GitHub Actions -> platform-web -> Run workflow, when a
+# person asks for it; its limit is 9 minutes. The Playwright suite against the real hub with the merged browser
+# coverage gate is platform-web-e2e.yml, also only by hand.
 name: platform-web
 
-# A pull request runs it only when it touches what the web client's checks read: the web client, the contracts it
-# builds against, the test vectors and the agent guide its tests load (#621), or this workflow; develop always runs it.
-# staging and main are the branches of the STG and production environments (ADR-758): their release pull requests and
-# every push to them run the same gate. `labeled` is the label `CI` (the job's condition below): any other label
-# starts a run whose job is skipped.
 on:
-  pull_request:
-    branches: [develop, staging, main]
-    types: [opened, synchronize, reopened, labeled]
-    paths:
-      - "web/**"
-      - "contracts/**"
-      - "tests/vectors/**"
-      - "src/agent_platform/guide.md"
-      - ".github/workflows/platform-web.yml"
-  push:
-    branches: [develop, staging, main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# one group per workflow and pull request (a push: per branch): a newer head or the label `CI` cancels the older run;
-# the run of another label has a group of its own, so it cancels nothing
+# one run per branch: a newer manual start on the same branch cancels the older one
 concurrency:
-  group: >-
-    platform-web-${{ github.event.pull_request.number || github.ref }}${{ (github.event.action == 'labeled'
-    && github.event.label.name != 'CI') && format('-label-{0}', github.run_id) || '' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   web:
-    # GitHub compares strings without case: the label `ci` counts as `CI`
-    if: github.event.action != 'labeled' || github.event.label.name == 'CI'
     runs-on: ubuntu-latest
     timeout-minutes: 9
     defaults:
