@@ -117,11 +117,12 @@ In this order, for the head commit of the environment's branch; the running hub 
    <applied> <pending>` and the pending versions. Red is exit 1 with `failed <step>`; nothing changed. A red plan
    does not mark the commit at once: a connection that breaks gives `failed owner`, or `failed checksum` while the
    applied versions are read, so one failure may be passing. The timer tries the same commit on its next run and
-   marks it only when the plan fails again with the same `failed <step>`; a plan that stays red is an alert. The step
-   says where to look:
+   marks it only when the plan fails again with the same `failed <step>` (the step decides, not the rest of the line);
+   a plan that stays red is an alert. The step says where to look:
    - `failed checksum` (an applied migration the image does not have, or one whose name or checksum differ) and
-     `failed files` (the image's migration files are unreadable or malformed): the commit; the fix is a new commit,
-     never a change on the host.
+     `failed files: <rule>: <file> ...` (the image's migration files are unreadable or malformed; since 2026-12-10 the
+     line names the rule and every file that breaks it, both files of a duplicate number): the commit; the fix is a
+     new commit, never a change on the host.
    - `failed config`: a variable of the host is missing or wrong, or the new image's libpq is too old (the image,
      so a new commit).
    - `failed owner`: no connection as the owner, or the role is not the database's owner: the host or the database.
