@@ -473,10 +473,12 @@ export function applySamples(
 
 const tsOf = (sample: MetricSample): number => Date.parse(sample.ts);
 
-/** `item` of a new read with a live sample the previous overview knew that is newer than the read one. */
+/** `item` of a new read with a live sample the previous overview knew that is newer than the read one (both are the
+ *  hub's: the frame came after the read's snapshot). A read that names no sample is shown as it is: a sample the hub
+ *  no longer reports is never kept (owner rule 2026-12-10). */
 function carry<T extends Sampled>(old: T | undefined, item: T): T {
-  if (old === undefined || old.latest === null) return item;
-  if (item.latest === null || tsOf(item.latest) < tsOf(old.latest)) {
+  if (old === undefined || old.latest === null || item.latest === null) return item;
+  if (tsOf(item.latest) < tsOf(old.latest)) {
     // the newer live sample stays, and with it the CPU state a frame brought for that very sample
     const vm = old as Partial<MonitoredWorkvm>;
     const own = vm.judged !== undefined && vm.judged === old.latest.ts;

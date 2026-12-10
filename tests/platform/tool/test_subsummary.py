@@ -30,7 +30,7 @@ ANSWER: Json = json.loads((FIXTURES / "valid" / "fixed-readings.json").read_text
 SHOWN: Json = json.loads(
     (Path(__file__).resolve().parents[1] / "hub" / "models" / "subscriptions-summary.shown.json").read_text()
 )
-PRIMARY, POOL, NAMED, VIEW, SKIPPED, UNLOADED = (f"0193002d-0000-7000-8000-0000000000a{n}" for n in range(1, 7))
+PRIMARY, POOL, NAMED, VIEW, SKIPPED, UNOPENED = (f"0193002d-0000-7000-8000-0000000000a{n}" for n in range(1, 7))
 NOW = datetime(2026, 12, 2, 12, 7, tzinfo=UTC)
 
 
@@ -64,7 +64,7 @@ def seed(hub: HubFake, account: User) -> None:
         (POOL, "Zeta", {"pool": True, "orgs": []}),
         (NAMED, "seat-a", {"pool": False, "orgs": ["01930001-0000-7000-8000-0000000000aa"]}),
         (VIEW, "Look", {"pool": False, "orgs": []}),
-        (UNLOADED, "alpha", {"pool": True, "orgs": []}),
+        (UNOPENED, "alpha", {"pool": True, "orgs": []}),
     ):
         add(hub, account.id, sealed(hub, account, body(name=name, use=use), record_id=record))
     add(hub, account.id, sealed(hub, account, body(name="Forged"), record_id=SKIPPED, key=b"\x01" * 32))
@@ -94,7 +94,7 @@ def test_the_tool_shows_exactly_what_the_page_shows(tool: Tool, hub: HubFake, ac
     assert "never compute" in found["note"]
 
 
-def test_the_query_names_the_records_that_do_not_verify_and_the_keys_of_the_names(
+def test_the_query_names_only_the_keys_of_the_names_never_a_verdict_of_the_tool(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
     seed(hub, account)
@@ -102,7 +102,8 @@ def test_the_query_names_the_records_that_do_not_verify_and_the_keys_of_the_name
     code, found = tool.run("subscriptions", "summary")
     assert code == 0, found
     [query] = state_of(hub).summary_queries
-    assert query["skip"] == SKIPPED
+    # the hub decides itself which records verify (owner rule 2026-12-10): the tool sends no verdict
+    assert "skip" not in query
     names = dict(item.split(":") for item in query["names"].split(","))
     # the primary record by its own sealed name; never the name of one that does not verify
     assert names[PRIMARY] == subsummary.name_key("main")
@@ -118,12 +119,12 @@ def test_no_key_of_a_name_without_token_files(tool: Tool, hub: HubFake, account:
     grant_inviter(hub, account.id, "operator")  # the role, but no organization granted
     code, found = tool.run("subscriptions", "summary")
     assert code == 0, found
-    assert state_of(hub).summary_queries[-1] == {"skip": SKIPPED}
+    assert state_of(hub).summary_queries[-1] == {}
     # an organization is granted, but the user is not one of its members: the hub lists no token file either
     platform_entry(hub, type="org_operator_subscriptions", org=ORG, granted=True)
     code, found = tool.run("subscriptions", "summary")
     assert code == 0, found
-    assert state_of(hub).summary_queries[-1] == {"skip": SKIPPED}
+    assert state_of(hub).summary_queries[-1] == {}
 
 
 def _order(found: Json) -> list[str]:
@@ -158,12 +159,12 @@ def test_a_subscription_of_another_owner_is_named_by_its_label_and_counted(
     assert found["categories"][0]["subscriptions"] == len(ANSWER["general"]["sections"][0]["subscriptions"]) + 1
     # as the page lists them: the own ones in the chosen order, then apart the ones of other owners (the orders of
     # `web/tests/ui/subscriptions-parity.test.tsx`); a shared one has no name and sorts by its key among them
-    assert _order(found) == [PRIMARY, SKIPPED, UNLOADED, NAMED, "operator:seat-b", POOL, other]
+    assert _order(found) == [PRIMARY, SKIPPED, NAMED, "operator:seat-b", POOL, other]
     assert subsummary._sort_name(answer["general"]["subscriptions"][-1], {}) == other
     code, found = tool.run("subscriptions", "summary", "--sort", "least-free")
-    assert _order(found) == ["operator:seat-b", POOL, NAMED, PRIMARY, SKIPPED, UNLOADED, other]
+    assert _order(found) == ["operator:seat-b", POOL, NAMED, PRIMARY, SKIPPED, other]
     code, found = tool.run("subscriptions", "summary", "--sort", "usable-again")
-    assert _order(found) == [PRIMARY, NAMED, POOL, "operator:seat-b", SKIPPED, UNLOADED, other]
+    assert _order(found) == [PRIMARY, NAMED, POOL, "operator:seat-b", SKIPPED, other]
     # an older hub's `shared_truncated` is not passed on by `summary` and `history` either
     state_of(hub).raw_list = {"subscriptions": [], "shared": [], "shared_truncated": True}
     code, found = tool.run("subscriptions", "summary")
@@ -184,7 +185,8 @@ def test_the_lines_of_the_page(tool: Tool, hub: HubFake, account: User) -> None:
         f" {section['counted']}, net {subsummary.percent(section['headline']['free_percent'])} free, next release"
         f" {section['next_release']}, 1 not verifiable"
     )
-    assert view.startswith("View only: 1 subscription, net 33.5% free")
+    # "Look" (33.5 %) and the record the hub verifies whatever a client could open (70 %, owner rule 2026-12-10)
+    assert view.startswith("View only: 2 subscriptions, net 51.8% free")
     names = {item["key"]: item["name"] for category in found["categories"] for item in category["accounts"]}
     assert names[PRIMARY] == "own sessions"
     assert names[SKIPPED] == "not verifiable"
@@ -199,18 +201,18 @@ def test_sorted_by_name_the_own_subscription_first(tool: Tool, hub: HubFake, acc
     seed(hub, account)
     code, found = tool.run("subscriptions", "summary", "--sort", "name")
     assert code == 0, found
-    # own sessions first, then by the name in lower case, as the page: the one that does not verify (a5) and the one
-    # the hub names not loaded (a6) by their keys, seat-a, the token file seat-b by its label, Zeta
-    assert _order(found) == [PRIMARY, SKIPPED, UNLOADED, NAMED, "operator:seat-b", POOL]
+    # own sessions first, then by the name in lower case, as the page: the one that does not verify (a5) by its key,
+    # seat-a, the token file seat-b by its label, Zeta
+    assert _order(found) == [PRIMARY, SKIPPED, NAMED, "operator:seat-b", POOL]
 
 
 @pytest.mark.parametrize(
     ("sort", "order"),
     [
         # 0 % (Zeta and seat-b, one rank: by name), 40 % (seat-a), 42 % (own sessions), no figure (by key)
-        ("least-free", ["operator:seat-b", POOL, NAMED, PRIMARY, SKIPPED, UNLOADED]),
+        ("least-free", ["operator:seat-b", POOL, NAMED, PRIMARY, SKIPPED]),
         # usable now (one rank: own sessions first), usable again in 1 h (Zeta), in 2 h (seat-b), no figure
-        ("usable-again", [PRIMARY, NAMED, POOL, "operator:seat-b", SKIPPED, UNLOADED]),
+        ("usable-again", [PRIMARY, NAMED, POOL, "operator:seat-b", SKIPPED]),
     ],
 )
 def test_sorted_by_a_figure_by_the_rank_of_the_hub_and_on_a_tie_by_name(

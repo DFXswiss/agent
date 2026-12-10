@@ -1,9 +1,8 @@
 // Subscription quota windows (ADR-010, ADR-081 section 6): the windows a polling execution device last read for a
 // subscription – `five_hour`, `seven_day` and `weekly:<model>` – as bars with the reset time, as `GET
-// /v1/orgs/{org}/quotas` sends them for the own subscription (`orgQuotas.ts`); they show what is left (`freePercent`,
-// the rule of "Model access and quotas", the same as the hub's figures of the page "My subscriptions", ADR-091
-// sections 3 and 3e). Several devices may have reported a window over
-// time; the newest `fetched_at` wins. Bars are ordered 5 h, week, then per model by name. Malformed rows are left out.
+// /v1/orgs/{org}/quotas` sends them for the own subscription (`orgQuotas.ts`). The database keeps one row per window
+// (the newest read, `hub.quota_snapshot`), and the page shows the rows as the hub names them. Bars are ordered 5 h,
+// week, then per model by name. Malformed rows are left out.
 // The settings section "My own subscription" that read `GET /v1/me/quotas` into a store slice is gone (rule E-61,
 // ADR-642: the own subscription is a row of the overview "My subscriptions").
 import { isRecord } from '../registry';
@@ -50,23 +49,7 @@ export function orderedWindows<T extends { readonly window: string }>(windows: r
   );
 }
 
-/** The newest bar per window, ordered (module comment). */
+/** The bars of the hub's rows, ordered (module comment): the browser picks no row (owner rule 2026-12-10). */
 export function quotaBars(rows: readonly unknown[]): QuotaBar[] {
-  const newest = new Map<string, QuotaBar>();
-  for (const bar of rows.map(quotaBar)) {
-    if (bar === null) continue;
-    const known = newest.get(bar.window);
-    if (known === undefined || known.fetchedAt < bar.fetchedAt) newest.set(bar.window, bar);
-  }
-  return orderedWindows([...newest.values()]);
-}
-
-/**
- * What is left of a window in percent (ADR-091 section 3) of the operator's subscriptions in "Model access and
- * quotas", by the rule of the hub's figures of the page "My subscriptions" (`GET /v1/me/subscriptions/summary`, ADR-091
- * section 3e): 100 % less the used share, at least 0 %; a window whose reset has passed is free again (100 %), as the
- * hub counts it (`agent_hub.models.quotas`).
- */
-export function freePercent(usedPercent: number, resetsAt: number | null, now: number): number {
-  return resetsAt !== null && resetsAt <= now ? 100 : Math.max(0, 100 - usedPercent);
+  return orderedWindows(rows.map(quotaBar).filter((bar) => bar !== null));
 }

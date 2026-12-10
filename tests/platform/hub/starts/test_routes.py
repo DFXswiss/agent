@@ -258,6 +258,10 @@ def test_the_sessions_are_cut_at_their_limit(situation: Situation, monkeypatch: 
     assert _ids(body) == [first, later]
     assert _ids(body, "sessions") == [first_main, children[0]]
     assert body["sessions_cut"] is True
+    # the figures of the head are the database's over every session of the listed tasks, also the cut ones (owner rule
+    # 2026-12-10: the client counts nothing)
+    assert body["totals"]["sessions"] == 5
+    assert sum(item["count"] for item in body["totals"]["models"]) == 5
     monkeypatch.setattr(read, "SESSIONS_MAX", 4)
     whole = tree(situation, situation.scene.reader)
     # oldest first over both tasks
@@ -265,6 +269,20 @@ def test_the_sessions_are_cut_at_their_limit(situation: Situation, monkeypatch: 
     assert whole["sessions_cut"] is True
     monkeypatch.setattr(read, "SESSIONS_MAX", 5)
     assert tree(situation, situation.scene.reader)["sessions_cut"] is False
+
+
+def test_the_totals_name_every_model_most_used_first(situation: Situation) -> None:
+    """The head's figures by model (owner rule 2026-12-10: the hub counts them): most used first, on a tie by model, a
+    session without a known model as `null` (ordered as the empty name)."""
+    now = situation.hub.clock()
+    created = task(situation, at=now)
+    main = session(situation, created, model=FABLE, at=now - timedelta(minutes=9))
+    for minutes, model in ((8, OPUS), (7, OPUS), (6, None), (5, FABLE), (4, OPUS)):
+        session(situation, created, parent=main, model=model, at=now - timedelta(minutes=minutes))
+    assert tree(situation, situation.scene.reader)["totals"] == {
+        "sessions": 6,
+        "models": [{"model": OPUS, "count": 3}, {"model": FABLE, "count": 2}, {"model": None, "count": 1}],
+    }
 
 
 def _audit(situation: Situation, created: str) -> list[tuple[str, str]]:

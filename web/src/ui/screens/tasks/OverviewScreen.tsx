@@ -283,16 +283,19 @@ export function OverviewScreen() {
     () => [...labelFilters(labels), ...table.filters.filter((item) => !HUB_COLUMNS.has(item.column))],
     [labels, table.filters],
   );
-  // the hub counts exactly what the list shows: the chosen workgroups, or every organization of the user but the
-  // ones not listed (not verified, or not chosen by a view) – over too many of those the listed workgroups
-  // (`countsScope`); while neither fits one address the counters stay pending (`countsPending`, no request)
+  // the hub counts what the database holds (owner rule 2026-12-10): the chosen workgroups, or the organizations a view
+  // chose, or every organization of the user – whether this browser has verified its log yet changes no counter
+  // (`countsScope`; over too many organizations left out by a view the listed workgroups); while neither fits one
+  // address the counters stay pending (`countsPending`, no request)
+  const viewOrgs = chosenOrgs.filter((id) => all.includes(id));
+  const countOrgs = picked.length > 0 ? listOrgs : viewOrgs.length > 0 ? viewOrgs : all;
   const scope = countsScope(
-    listOrgs,
+    countOrgs,
     picked,
     places,
-    all.filter((id) => !listOrgs.includes(id)),
+    all.filter((id) => !countOrgs.includes(id)),
   );
-  const loaded = useTaskCounts(listOrgs, key, scope.picked, wgs, scope.excluded);
+  const loaded = useTaskCounts(countOrgs, key, scope.picked, wgs, scope.excluded);
   // the grouping of the list and the table (ADR-455 section 5a)
   // a field grouping applies only by a single-choice field of the topic filter (a stored view's other one groups nothing)
   const groupBy = groupingFor(grouping.by, fields);

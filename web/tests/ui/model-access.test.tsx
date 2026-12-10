@@ -59,21 +59,48 @@ const QUOTAS = {
     unreadable: null,
     limited: { at: AT, until: LATER, readable: true },
   },
+  // what is left and the time named are the hub's (`free_percent`, `release_at`; owner rule 2026-12-10)
   operator: {
     granted: true,
     subscriptions: [
-      subscription(),
-      subscription({ label: 'team-b', state: 'usable', used_percent: 40, limited_at: null, until: null }),
+      subscription({ free_percent: 0, release_at: LATER }),
+      subscription({
+        label: 'team-b',
+        state: 'usable',
+        used_percent: 40,
+        free_percent: 60,
+        release_at: LATER,
+        limited_at: null,
+        until: null,
+      }),
       subscription({
         label: 'team-c',
         state: 'blocked',
         readable: false,
         used_percent: null,
+        free_percent: null,
+        release_at: null,
         resets_at: null,
         until: null,
       }),
-      subscription({ label: 'team-d', state: 'later', used_percent: null, resets_at: null, limited_at: null }),
-      subscription({ label: 'team-e', state: 'exhausted', until: null, resets_at: null, limited_at: null }),
+      subscription({
+        label: 'team-d',
+        state: 'later',
+        used_percent: null,
+        free_percent: null,
+        release_at: null,
+        resets_at: null,
+        limited_at: null,
+      }),
+      subscription({
+        label: 'team-e',
+        state: 'exhausted',
+        free_percent: 0,
+        release_at: null,
+        until: null,
+        resets_at: null,
+        limited_at: null,
+      }),
     ],
   },
   platform: { available: true },
@@ -199,6 +226,19 @@ describe('model access and quotas', () => {
     };
     fireEvent.click(screen.getByTestId('model-quotas.reload'));
     expect(await screen.findByTestId('model-quotas.load-failed')).toHaveAttribute('data-code', 'not_found');
+    // a failed read shows its failure, never the quotas of an earlier read (owner rule 2026-12-10)
+    expect(screen.queryByTestId('model-quotas.operator')).toBeNull();
+  });
+
+  it('shows what is left as the hub computed it, never on the browser clock after a reset', async () => {
+    // long after the reset of team-b's window: the hub's figure stays what the page shows until the next read
+    vi.useFakeTimers({ now: Date.parse(LATER) + 3_600_000, toFake: ['Date'] });
+    const t = await taskWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => QUOTAS);
+    mount(t, [{ path: '/settings', element: <ModelQuotasSection /> }], '/settings');
+    act(() => setActiveOrg(t.store, t.org));
+    const rows = await screen.findAllByTestId('model-quotas.subscription');
+    expect(within(rows[1]!).getByTestId('model-quotas.subscription.meter')).toHaveAttribute('value', '0.6');
   });
 
   it('says it is loading until the first answer', async () => {

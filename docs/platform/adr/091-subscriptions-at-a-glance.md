@@ -59,7 +59,9 @@ subscriptions of the operator, records measured by the central executor, and end
 3. **Figures: what is left, by one rule.** Nothing is computed a second time: every share and figure of the page is
    the hub's (`free_percent` and `account_free` of `agent_hub.subscriptions.summary`, §3e, 2026-12-04; until then the
    page and its card put `freePercent` of `web/src/core/credentials/quotas.ts` together in the browser). The browser
-   keeps `freePercent` only for "Model access and quotas", by the same rule (since
+   kept `freePercent` only for "Model access and quotas", by the same rule, until 2026-12-10 (owner rule "Das Frontend
+   zeigt an, was in der Datenbank steht."): since then that section shows the hub's `free_percent` and `release_at`
+   of each token file, and `freePercent` is gone (since
    [ADR-642](642-every-view-in-one-place.md), 2026-12-04, the card and "My own subscription" are gone):
    - **What is left**: E-30 asks for the remaining quota, so
      every figure – shares, bars, the table – is what is LEFT of a window ("82% free"): 100 % less the used share, never
@@ -345,6 +347,11 @@ subscriptions of the operator, records measured by the central executor, and end
      only one who has token files; nobody else sends a key, so the hub learns no guessable name for nothing. The names
      stay sealed: the hub learns a name only by guessing it. The category comes from the plaintext mirror of the use
      the hub already keeps (ADR-090 §3).
+     *Amended 2026-12-10 (owner rule: "Das Frontend zeigt an, was in der Datenbank steht. Punkt. Nichts anderes."):*
+     `skip` and `unloaded` are gone from the query. The hub decides itself from the stored record and keys which
+     records verify (`agent_hub.subscriptions.verdict`); what a client could open or load changes no figure, and the
+     hub ignores both parameters of older clients. `names` stays until the owner decides how a token file is matched
+     to a record without the sealed name (pull request 898).
    - **Sorted by** (2026-12-04: "Wir brauchen einen Filter, also sortiert nach und dann kann man auswählen zwischen am
      wenigsten frei, wieder nutzbar … und natürlich noch eine Version alphabetisch"): the switch "least free first"
      becomes one control "Sorted by" – "alphabetical" (the default, the page's former order: the own subscription

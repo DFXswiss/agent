@@ -452,8 +452,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   ("23,5 %" in German).
   The pages show every subscription of the user, measured centrally, showing everywhere what is
   LEFT ("82% free": 100 % less the used share, at least 0 %, a window whose reset has passed free again – the hub's
-  figures of `GET /v1/me/subscriptions/summary`, ADR-091 §3e; "Model access and quotas" uses the same rule in the
-  browser, `freePercent` of `core/credentials/quotas.ts`) – in three levels
+  figures of `GET /v1/me/subscriptions/summary`, ADR-091 §3e; "Model access and quotas" shows the hub's
+  `free_percent` of each token file the same way – nothing is computed in the browser, owner rule 2026-12-10) – in
+  three levels
   (ADR-091 §3, 2026-11-30: "ganz oben total nutzbar, zum beispiel 10 Abos, netto 30% noch frei / dann klick ich drauf
   und ich sehe die info pro abo / dann klick ich drauf und ich sehe die details mit 5h und 7d aufschlüsselung"):
   1. per category (below) ONE line, and per provider inside a category with several: how many subscriptions ("10 subscriptions", "1 subscription"), "net 30% free" with a bar –
@@ -959,8 +960,10 @@ offer the organization and the workgroups of all of them. The closed "More filte
 counters of the hub's situations (HOT-53: `by_situation` and filter `situation`; a captured task that was never
 started has no agent and counts as "No agent started"), then per status and per urgency
 (`GET /v1/orgs/{org}/tasks/counts` of one organization shown, `GET /v1/me/tasks/counts` of several – counted by the
-hub over every organization of the user but the ones not listed – unverified, or not chosen by a saved view –,
-`exclude_org`, at most 100; while more are not listed, the listed workgroups by `wg` when at most 100, else the
+hub over every organization of the user but the ones a saved view did not choose (`exclude_org`, at most 100; whether
+this browser has verified an organization's log yet never changes a counter, owner rule 2026-12-10; the counters
+also follow a change of a task's attention record); while more are not listed, the listed workgroups by `wg` when at
+most 100, else the
 counters stay pending - dashes, no request, no error; of the workgroups a saved view
 chose one by its organization's route with `wg`, several by `GET /v1/me/tasks/counts` with `wg` repeated, at most
 100, more stay pending alike; HOME-TOTALS, rule E-58; under the hub filters of the list);
@@ -1392,7 +1395,8 @@ the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat fo
 
 What the task has consumed, one presentation in three levels (§12.3b), read from `GET /v1/tasks/{task}/consumption`
 when the tab opens, when the task changes its state, every minute while it works (the figures grow), after a reconnect
-and with "Reload" (a failed re-read keeps the figures shown; a first read that fails is an alert):
+and with "Reload" (a failed read is an alert, also a re-read: the figures of an earlier read are not shown as current,
+owner rule 2026-12-10):
 
 - **Summary** (`consumption.summary`): first the USD equivalent at market prices (`consumption.equivalent`, ADR-477
   section 7) - the total named "a comparison value at market prices, not money spent", the part of the AI tokens, per
@@ -1599,9 +1603,11 @@ Structure only: no prompt, answer, brief or tool call.
 The tree comes from one read (`GET /v1/orgs/{org}/session-starts`, 03-api.md §4.6; never one request per session; the
 titles come from the event reader as in the task lists). The order is the hub's: the tasks the user pinned first, then
 the latest activity. A pin (`PUT`/`DELETE /v1/tasks/{task}/pin`) is stored on the hub for the person (rule E-50) and
-holds in every browser; the top nodes follow the best placed task each holds, also below an orchestrator. Live: the
-`session` frames of the listed tasks join the tree at once (a new session, or a changed model of a shown one); a session of a task the read did not list that reached the
-browser after the read was sent (a task created since) reads the tree again at most once per window of the
+holds in every browser; the top nodes follow the best placed task each holds, also below an orchestrator. The page shows
+the read as it is, with the hub's figures of the head (`totals`, also over sessions a cut answer leaves out; owner rule
+2026-12-10: no live session is merged into the tree, nothing is counted in the browser). Live: a session the read does
+not show that reached the browser after the read was sent (a new session, also of a task created since) or a changed
+model of a shown one reads the tree again at most once per window of the
 monitoring overview after the last read (§9.1, `RELOAD_MS`, 15 seconds), also after a read that failed. The rows are a windowed list
 `starts.tree` (100 rows at first, 50 per move, at most 200), indented by depth up to four levels (deeper rows name their
 level). The tree of one task is its tab "Sessions" (§5.3, the same view at the scope of the task); a task's title links
@@ -2261,8 +2267,9 @@ as before; while one is open the actions are away. German addresses the person a
   subscription" with the own subscription's last observed limit when there is one (shown here only; its windows are
   on "My subscriptions"), then "The organization's subscriptions" (the operator's pool) when the organization may use them (label, state, what is left
   of the binding window or "quota not readable", release or "used up until", last observed limit) and whether DFX
-  access over OpenRouter is available. Shares are what is left (`freePercent`), by the same rule as the hub's figures
-  of the page "My subscriptions" (ADR-091 §3 and §3e).
+  access over OpenRouter is available. Shares and the time named are the hub's (`free_percent`, `release_at` of each
+  token file, by the rule of the figures of the page "My subscriptions", ADR-091 §3 and §3e; owner rule 2026-12-10:
+  never computed on the browser's clock). The section reads again while it is open.
 - **Anthropic API key:** paste field (password type), stored as `anthropic_api_key` credential (encrypt with `CK`,
   `PUT /v1/me/credentials/anthropic_api_key`); optional "Check key" device request `credential.check`.
 - Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62), step P2): the
