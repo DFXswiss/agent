@@ -65,6 +65,8 @@ MODES_TEST = "AGENT_HUB_MODES_TEST"
 LOKI_URL = "AGENT_HUB_LOKI_URL"
 LOKI_USER = "AGENT_HUB_LOKI_USER"
 LOKI_PASSWORD = "AGENT_HUB_LOKI_PASSWORD"
+LOKI_ACCESS_CLIENT_ID = "AGENT_HUB_LOKI_ACCESS_CLIENT_ID"
+LOKI_ACCESS_CLIENT_SECRET = "AGENT_HUB_LOKI_ACCESS_CLIENT_SECRET"
 CAPACITY_MOVE = "AGENT_HUB_CAPACITY_MOVE"
 
 TEST_PREFIX = "AGENT_HUB_TEST_"
@@ -106,6 +108,8 @@ KNOWN_VARIABLES = frozenset(
         LOKI_URL,
         LOKI_USER,
         LOKI_PASSWORD,
+        LOKI_ACCESS_CLIENT_ID,
+        LOKI_ACCESS_CLIENT_SECRET,
         CAPACITY_MOVE,
     }
 )
@@ -269,16 +273,30 @@ DEFAULT_LOKI_USER = "agent-hub"
 _LOKI_URL_RE = re.compile(r"https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/[A-Za-z0-9._~-]{1,64}){0,8}/?")
 _LOKI_USER_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _LOKI_PASSWORD_RE = re.compile(r"[ -~]{1,256}")
+_LOKI_ACCESS_RE = re.compile(r"[!-~]{1,256}")
+"""A value of the Cloudflare Access service token: printable ASCII without spaces (it travels in an HTTP header)."""
+
+
+@dataclass(frozen=True)
+class LokiAccess:
+    """The service token in front of the log store (`AGENT_HUB_LOKI_ACCESS_CLIENT_ID`, `…_SECRET`, ADR-775 section 2):
+    sent as `CF-Access-Client-Id` and `CF-Access-Client-Secret` on every request of `loki.query`; never printed."""
+
+    client_id: str = field(repr=False)
+    client_secret: str = field(repr=False)
 
 
 @dataclass(frozen=True)
 class LokiLogin:
-    """The hub's read login at the log store (`AGENT_HUB_LOKI_*`, ADR-775 section 2): the base URL (https) and the
-    login; user and password are never printed."""
+    """The hub's read login at the log store (`AGENT_HUB_LOKI_*`, ADR-775 section 2): the base URL (https), the
+    login and, when the store sits behind Cloudflare Access, the service token; user, password and token are never
+    printed."""
 
     url: str
     user: str = field(repr=False)
     password: str = field(repr=False)
+    access: LokiAccess | None = field(default=None, repr=False)
+    """None: the requests carry no Access headers."""
 
 
 @dataclass(frozen=True)
@@ -342,8 +360,9 @@ class HubConfig:
     modes_test: bool = False
     """`AGENT_HUB_MODES_TEST` (`1`): the hub offers the catalogue's test modes (KOR-75; E2E and development only)."""
     loki: LokiLogin | None = None
-    """`AGENT_HUB_LOKI_URL`, `…_USER` (default `agent-hub`), `…_PASSWORD`: the hub's read login at the log store for
-    `loki.query` (ADR-775 section 2); None = every log query is refused `upstream_error`, nothing is read."""
+    """`AGENT_HUB_LOKI_URL`, `…_USER` (default `agent-hub`), `…_PASSWORD` and the optional pair
+    `…_ACCESS_CLIENT_ID`/`…_ACCESS_CLIENT_SECRET`: the hub's read login at the log store for `loki.query` (ADR-775
+    section 2); None = every log query is refused `upstream_error`, nothing is read."""
     capacity_move: bool = False
     """`AGENT_HUB_CAPACITY_MOVE` (`1`): the gate of ADR-631 - the hub sends `capacity_move`, lists release requests to
     the devices and asks for the moves of `agent_hub.capacity`, places the child of an accepted `subagent.request`
@@ -669,11 +688,31 @@ def _switch(environ: Mapping[str, str], name: str) -> bool:
     return value == "1"
 
 
+def _loki_access(environ: Mapping[str, str]) -> LokiAccess | None:
+    """The Cloudflare Access service token: both values or neither (no Access headers). The message names the
+    variables and the rule, never a value."""
+    client_id, secret = _value(environ, LOKI_ACCESS_CLIENT_ID), _value(environ, LOKI_ACCESS_CLIENT_SECRET)
+    if client_id is None and secret is None:
+        return None
+    if client_id is None or secret is None:
+        raise ConfigError(f"{LOKI_ACCESS_CLIENT_ID} and {LOKI_ACCESS_CLIENT_SECRET} must be set together")
+    for name, value in ((LOKI_ACCESS_CLIENT_ID, client_id), (LOKI_ACCESS_CLIENT_SECRET, secret)):
+        if _LOKI_ACCESS_RE.fullmatch(value) is None:
+            raise ConfigError(f"{name} must be 1 to 256 printable ASCII characters without spaces")
+    return LokiAccess(client_id=client_id, client_secret=secret)
+
+
 def _loki(environ: Mapping[str, str]) -> LokiLogin | None:
     """The hub's login at the log store: URL and password together or neither (no log access); the user defaults to
-    `agent-hub`. The message names the variable and the rule, never the value."""
+    `agent-hub`; the Access service token (`_loki_access`) only together with them. The message names the variable
+    and the rule, never the value."""
     url, user, password = _value(environ, LOKI_URL), _value(environ, LOKI_USER), _value(environ, LOKI_PASSWORD)
+    access = _loki_access(environ)
     if url is None and password is None:
+        if access is not None:
+            raise ConfigError(
+                f"{LOKI_ACCESS_CLIENT_ID} and {LOKI_ACCESS_CLIENT_SECRET} need {LOKI_URL} and {LOKI_PASSWORD}"
+            )
         return None
     if url is None or password is None:
         raise ConfigError(f"{LOKI_URL} and {LOKI_PASSWORD} must be set together")
@@ -684,7 +723,7 @@ def _loki(environ: Mapping[str, str]) -> LokiLogin | None:
         raise ConfigError(f"{LOKI_USER} must be 1 to 64 of A-Z, a-z, 0-9, '.', '_' and '-'")
     if _LOKI_PASSWORD_RE.fullmatch(password) is None:
         raise ConfigError(f"{LOKI_PASSWORD} must be 1 to 256 printable ASCII characters")
-    return LokiLogin(url=url.rstrip("/"), user=login, password=password)
+    return LokiLogin(url=url.rstrip("/"), user=login, password=password, access=access)
 
 
 def load_config(environ: Mapping[str, str]) -> HubConfig:
