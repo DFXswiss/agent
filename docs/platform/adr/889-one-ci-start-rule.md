@@ -34,6 +34,10 @@ ADR-823, ADR-854 and ADR-863 had made the heavy GitHub suites manual-only, but t
 `.agent/ci.json` (`platform`, `legacy`, `static`, `web`) by itself once the head's Review 1 comment existed, and at once
 on a release rule's head (rule 4), also on drafts (rule 1), with no manual start at all.
 
+The open pull request #862 (its ADR-862, 2026-12-09) first stated that a release pull request runs no heavy suite and
+only light checks; ADR-863 made that true for every pull request on GitHub, and this ADR carries it over to the platform
+CI controller, where a release rule's head now gets its light checks only (section 2, point 3).
+
 ## Decision
 
 ### 1. GitHub Actions
