@@ -33,11 +33,15 @@ SERIALIZED = frozenset({"a38-guard.yml", "auto-release-pr.yaml"})
 MANUAL = frozenset({"workflow_dispatch", "workflow_call"})
 TYPES = ["opened", "synchronize", "reopened", "ready_for_review", "labeled"]
 GATE = (
-    "github.event_name != 'pull_request' || ((!github.event.pull_request.draft || "
-    "contains(github.event.pull_request.labels.*.name, 'ci')) && (github.event.action != 'labeled' || "
-    "github.event.label.name == 'ci'))"
+    "github.event_name != 'pull_request' || !github.event.pull_request.draft || "
+    "contains(github.event.pull_request.labels.*.name, 'ci')"
 )
-"""The exact job condition of a light job of a pull-request workflow (whitespace-normalised)."""
+"""The exact job condition of a light job of a pull-request workflow (whitespace-normalised). It has no clause on the
+event's label: every `labeled` event of a non-draft pull request (or of a draft with `ci`) runs the light checks again,
+so a skipped run never becomes the newest suite of a mergeable head - GitHub counts only the newest suite of a workflow
+for required checks, and a job skipped by `if:` reports success."""
+GROUP = "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+"""The exact concurrency group of a light pull-request workflow: no group of its own for a label event."""
 DOCKER = re.compile(r"\bdocker(?:-compose|\s+(?:build|compose|buildx))\b")
 LABEL_LITERAL = re.compile(r"label\.name\s*[!=]=\s*'([^']*)'|labels\.\*\.name\s*,\s*'([^']*)'")
 
@@ -87,6 +91,8 @@ def _workflow_breaches(name: str, data: dict[Any, Any]) -> list[str]:
                 found.append(f"{name}: concurrency group not keyed by github.ref")
             if not cancels:
                 found.append(f"{name}: concurrency without cancel-in-progress: true")
+            if pull and name not in CONTROL and normal(group) != GROUP:
+                found.append(f"{name}: concurrency group is not {GROUP}")
     # a heavy (manual) workflow: a newer manual start on the same ref cancels the older one
     if set(on) == {"workflow_dispatch"} and not (isinstance(group, str) and "github.ref" in group and cancels):
         found.append(f"{name}: manual workflow without a cancelling concurrency group keyed by github.ref")
@@ -175,6 +181,25 @@ def _light() -> dict[Any, Any]:
         ),
         # c) the gate missing
         ("platform-static.yml", lambda d: d["jobs"]["static"].pop("if"), "lacks the CI start rule gate"),
+        # c) the former label clause: a foreign label would skip the job and hide a red run from branch protection
+        (
+            "platform-pr-check.yml",
+            lambda d: d["jobs"]["check"].update(
+                {"if": f"({GATE}) && (github.event.action != 'labeled' || github.event.label.name == 'ci')"}
+            ),
+            "lacks the CI start rule gate",
+        ),
+        # d) the former group of its own for a label event
+        (
+            "platform-static.yml",
+            lambda d: d["concurrency"].update(
+                {
+                    "group": GROUP
+                    + "${{ github.event.action == 'labeled' && format('-label-{0}', github.run_id) || '' }}"
+                }
+            ),
+            "concurrency group is not",
+        ),
         # c) ready_for_review missing
         (
             "platform-pr-check.yml",

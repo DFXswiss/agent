@@ -58,12 +58,22 @@ Every light workflow has the pull request types `opened, synchronize, reopened, 
 trigger for develop, staging and main (path filters kept), `workflow_dispatch`, and on every job the condition
 
 ```yaml
-if: github.event_name != 'pull_request' || ((!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')) && (github.event.action != 'labeled' || github.event.label.name == 'ci'))
+if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')
 ```
 
-with the concurrency group `${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}` (plus a
-group of its own for a `labeled` event of another label, so it cancels nothing) and `cancel-in-progress: true`. GitHub
-compares the label without case, so `CI` counts as `ci`; the documents name it `ci`.
+with the concurrency group `${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}` and
+`cancel-in-progress: true`. GitHub compares the label without case, so `CI` counts as `ci`; the documents name it
+`ci`.
+
+**No label clause, no group of its own for a label event.** GitHub's required status checks count only the newest check
+suite of each workflow on a commit, and a job skipped by `if:` reports success (GitHub Docs, "Troubleshooting required
+status checks"). A condition that skipped the job for a foreign label (the pattern of ADR-863 decision 2) let any label
+on a pull request that is no draft start a newer, skipped suite that hid an earlier red run of the same head from branch
+protection; a group of its own for that run did not help. So every `labeled` event runs the light checks again on a
+pull request that is not a draft or carries `ci` - light, and allowed by rule 3 - and never skips them there: no skipped
+suite can hide a red one on a mergeable pull request. A skipped run arises only on a draft without `ci`; a draft cannot
+be merged, and leaving draft (`ready_for_review`) starts a new real run that becomes the newest suite.
+`tests/platform/test_ci_start_rule.py` requires exactly this condition and group.
 
 The heavy workflows have `on: workflow_dispatch` only (and `workflow_call` for the guest tests called by the manual
 platform run), with a group per ref that cancels the older manual run. Start one with
@@ -96,6 +106,8 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
 3. **Light checks** of a head start while its pull request is not a draft or carries the label `ci`, also on a release
    rule's head. Setting the label or marking the draft ready starts them on the next poll; a light check still queued
    when the pull request becomes an unlabelled draft again waits ("waiting for the label ci or ready for review").
+   They run once per head: a label event (any label) never ends, restarts or hides a check of the head; only a new
+   head starts them anew (the manual command of point 5 starts a check that has no run on the head yet).
 4. **Heavy checks never start by themselves**: no Review 1 comment, release rule, label or ready for review starts one.
 5. **The manual platform command.** A comment on the pull request with a line
 

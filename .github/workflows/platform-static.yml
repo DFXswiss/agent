@@ -15,8 +15,11 @@ name: platform-static
 # of the Makefile's PY_PATHS, their configuration and the series declaration; the migrations are under src/**);
 # develop always runs it. staging and main are the branches of the STG and production environments (ADR-758): every
 # push to them runs the same gate, and so their release pull requests (drafts until a person marks them ready) have a
-# run for their head. `ready_for_review` starts it when a draft becomes ready; `labeled` is the label `ci` (the job's
-# condition below): any other label starts a run whose job is skipped.
+# run for their head. `ready_for_review` starts it when a draft becomes ready. Every `labeled` event runs it again on a
+# pull request that is not a draft or carries `ci` (light, so allowed): it is never skipped there, so no skipped run can
+# become the newest suite of a mergeable head and hide a red one from branch protection (GitHub counts only the newest
+# suite of a workflow, and a skipped job reports success). A skipped run arises only on a draft without `ci`, which
+# cannot be merged; leaving draft starts a real run that becomes the newest suite.
 on:
   pull_request:
     branches: [develop, staging, main]
@@ -41,15 +44,13 @@ permissions:
 
 concurrency:
   # One group per pull request (or pushed ref): a newer commit cancels the run of the older one at once.
-  # A `labeled` event for another label gets a group of its own, so it cancels nothing.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci' && format('-label-{0}', github.run_id) || '' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   static:
-    # CI start rule (CONTRIBUTING.md): on a pull request only when it is not a draft or carries the label `ci`;
-    # a `labeled` event only for the label `ci`.
-    if: github.event_name != 'pull_request' || ((!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')) && (github.event.action != 'labeled' || github.event.label.name == 'ci'))
+    # CI start rule (CONTRIBUTING.md): on a pull request only when it is not a draft or carries the label `ci`.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')
     runs-on: ubuntu-latest
     timeout-minutes: 9
     steps:

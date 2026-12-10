@@ -99,6 +99,17 @@ def test_a_pull_request_that_is_no_draft_starts_only_the_light_checks(tmp_path: 
     assert _started(link) == [(7, SHA, "lint")]
 
 
+def test_a_label_event_never_ends_restarts_or_hides_a_check_of_the_head(tmp_path: Path) -> None:
+    """Light checks run once per head: labels coming and going on a pull request that is no draft change nothing."""
+    control, link, github, _clock, _logs, _orders = _mixed(tmp_path)
+    for labels in [(), ("bug",), ("ci",), ("ci", "bug"), ()]:
+        github.open = [Pull(7, SHA, "develop", labels=labels)]
+        _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]
+    assert link.ops("cancel") == []
+    assert [state for state, _text in _statuses(github, "agent/lint")] == ["pending", "pending"]  # queued, running
+
+
 def test_heavy_checks_never_start_by_themselves(tmp_path: Path) -> None:
     """No Review 1 comment (the runner and GitHub both report it), no release rule, no ready for review and no label
     starts a heavy check."""

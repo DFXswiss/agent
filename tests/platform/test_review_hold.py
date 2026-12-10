@@ -27,9 +27,8 @@ HEAVY = ("test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2
 FAST = ("platform-static.yml",)
 """The light check of the change that the label `ci` starts (besides the required platform-pr-check.yml)."""
 GATE = (
-    "github.event_name != 'pull_request' || ((!github.event.pull_request.draft || "
-    "contains(github.event.pull_request.labels.*.name, 'ci')) && (github.event.action != 'labeled' || "
-    "github.event.label.name == 'ci'))"
+    "github.event_name != 'pull_request' || !github.event.pull_request.draft || "
+    "contains(github.event.pull_request.labels.*.name, 'ci')"
 )
 REQUIRED = "platform-pr-check.yml"
 """The required check of every pull request (.github/pr-guard.json)."""
@@ -107,10 +106,12 @@ def test_the_label_ci_starts_only_the_light_checks(name: str) -> None:
     assert pull["types"] == ["opened", "synchronize", "reopened", "ready_for_review", "labeled"]
     [job] = workflow(name)["jobs"].values()
     assert " ".join(job["if"].split()) == GATE
-    group = workflow(name)["concurrency"]["group"]
-    # the run of another label cancels nothing: it has a group of its own
-    assert "github.event.label.name != 'ci'" in group
-    assert "github.run_id" in group
+    # every label event of a non-draft pull request runs the light check again (no skipped suite can hide a red one,
+    # ADR-889), so a label event has no group of its own
+    assert (
+        workflow(name)["concurrency"]["group"]
+        == "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+    )
 
 
 def test_the_required_check_runs_for_every_pull_request_and_push() -> None:
