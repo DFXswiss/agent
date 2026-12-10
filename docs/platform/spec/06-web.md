@@ -1843,14 +1843,17 @@ parts in `ui/work/`, state in `core/work/`. Each route is the one place of its v
 | `/o/:org/p/:topic/backlog/all` (`?sprint=`) | one of its lists in full | org:member | WM-21 |
 | `/o/:org/p/:topic/timeline` (`?zoom=`, `?from=`) | epics over time | org:member | WM-22 |
 | `/o/:org/p/:topic/timeline/all` | every epic | org:member | WM-22 |
-| `/o/:org/p/:topic/reports` | one key figure per report | org:member | WM-13 |
-| `/o/:org/p/:topic/reports/:report` (`burndown`, `burnup`, `velocity`, `flow`, `created-resolved`) | one report with its chart | org:member | WM-13 |
+| `/o/:org/p/:topic/reports` | one key figure per report, five: burndown, burnup, velocity, cumulative flow, created against resolved – each the link to its report | org:member | WM-13 |
+| `/o/:org/p/:topic/reports/:report` (`burndown`, `burnup`, `velocity`, `flow`, `created-resolved`) | one of the five reports with its chart; sprint health is no report: its one place is the summary of the board | org:member | WM-13 |
 | `/o/:org/p/:topic/settings` | key (the prefix and whether the keys were started; never a last number), workflow in use and whether a change of it is pending (the hub's `GET /v1/orgs/{org}/topics/{topic}/work`), link to the fields of the topic | org:member (edit: admin) | WM-19 |
-| `/o/:org/p/:topic/settings/types`, `…/settings/board` | which of the organization's and the built-in types the project offers (the types themselves are edited at `/o/:org/issue-types`); the board configuration | org:member (edit: admin) | WM-19 |
+| `/o/:org/p/:topic/settings/types`, `…/settings/types/all` | which of the organization's and the built-in types the project offers (the types themselves are edited at `/o/:org/issue-types`): summary (offered, hidden), the first ten in their order and "Show all {n}"; the full list of up to 55 with order and hide | org:member (edit: admin) | WM-19 |
+| `/o/:org/p/:topic/settings/board` | the board configuration: summary (mode, columns, statuses in no column, quick filters) and two lists bounded at ten – the columns (at most ten per board; a row names its statuses and its limit and opens the column's dialog) and the quick filters (at most ten) – so the page needs no sub-page | org:member (edit: admin) | WM-19 |
 | `/o/:org/p/:topic/settings/automation`, `…/automation/all` | the rules of this project: ten, every rule; a link "{n} rules of the organization also apply" to `/o/:org/automation` | org:member (edit: admin) | WM-15 |
 | `/o/:org/p/:topic/settings/automation/runs`, `…/automation/runs/all` | the runs of this project's rules: the ten newest, the full list (search, order, filters by rule and result) | org:admin | WM-15 |
 | `/o/:org/dashboards`, `/o/:org/dashboards/all`, `/o/:org/dashboards/:dashboard` | dashboards and one dashboard with its gadgets | org:member | WM-24 |
-| `/o/:org/workflows`, `/o/:org/workflows/all`, `/o/:org/workflows/:workflow` | the workflows of the organization and the editor of one (category "Organization") | org:member (edit: admin) | WM-19 |
+| `/o/:org/workflows`, `/o/:org/workflows/all` | the workflows of the organization (category "Organization") | org:member (edit: admin) | WM-19 |
+| `/o/:org/workflows/:workflow` | one workflow as a calm page: summary (statuses, transitions, projects that use it), its first ten statuses in the order to do, in progress, completed and its first ten transitions, each list with "Show all {n}"; rename, archive, "Assign to project" | org:member (edit: admin) | WM-19 |
+| `/o/:org/workflows/:workflow/statuses`, `…/:workflow/transitions` | the full lists and the editing: up to 30 statuses grouped by category (add, rename, order, archive with "move tasks to", restore; a default status only renamed); up to 200 transitions as a table with search and the filters from and to (add, name, conditions, archive) | org:member (edit: admin) | WM-19 |
 | `/o/:org/workflows/resolutions` | the resolutions of the organization, offered by every workflow: add, rename, order, archive, restore (at most 20; the built-in "Done" is shown first and cannot be changed) | org:member (edit: admin) | WM-19 |
 | `/o/:org/t/:task/watchers` | the full list of the task's watchers (the task page shows the count and the first ten), with "Add watcher" | task:read (add: task:write) | WM-17 |
 | `/o/:org/t/:task/worklogs` | the work logs of the task: who, when, how long, the note; "Log work", "Edit" and "Remove" for one's own log and for an admin | task:read (write: task:write) | WM-17 |
@@ -1884,7 +1887,7 @@ third level and the page bar of a project – from a discovered list of views (`
 empty when WM-18 is merged; Board (WM-20), Backlog (WM-21), Timeline (WM-22), Reports (WM-13) and Settings (WM-19)
 each add their entry with their page, so the tree never shows an entry whose page is not built.
 
-**Header (WM-18).** Two header items: the search (a field from `md`, an icon control below; `/` focuses it) takes a
+**Header (WM-18).** Two header items: the search (a field from `md`, an icon control below; its key `/` and the key `c` of "Create" are bound by WM-23, the one owner of every key binding) takes a
 key (`KEY-123`, `#42`: opens the task) or a title text (the title search of the task overview) from WM-18 on, and a
 query (opens the task overview with it) once WM-11 has added that to the same header item; "Create" (`c`) opens the capture form of §5.1a as a dialog, below `md` as a sheet (`ui/responsive/Sheet`),
 extended by type and parent (WM-18), sprint and points (WM-21) and the dates (WM-22) and preset from the current
@@ -1923,7 +1926,9 @@ in one workgroup:** the parent picker offers tasks of the task's own workgroup, 
 the epic and the children of a task they read; a change of
 type that the hub refuses with `hierarchy_invalid` says "This type does not fit the task's parent or sub-tasks";
 and moving a task that has a parent or children to another workgroup is refused with "Take this task out of its
-tree first: remove its parent, or move its sub-tasks out" (the existing move of §5.2b).
+tree first: remove its parent, or move its sub-tasks out" (the existing move of §5.2b; the sentence is WM-08's,
+with the parent picker). An epic's page has the colour control of its badge (WM-08); a task that stops being an
+epic loses the colour.
 **Inventory.** WM-08 converts this tab, so its pull request lists every piece of information and every control of
 §5.2b – "About this task", "Consumption", "Fields", "Model", "Custom fields and labels", "Links", "Pull requests",
 the "being unlocked" line – with its place afterwards; the plan is the table of ADR-906 §10 item 5, and nothing of
@@ -1949,7 +1954,7 @@ the counts, and a card moves through "Move to …". Empty: "No tasks in this col
 
 **Backlog (WM-21).** Summary: tasks and their estimate in the backlog and in the next sprint, sprints planned –
 the estimate in the board's unit (points, time or tasks), as the hub's backlog answer names it. Then the
-active sprint as one line (name, days left, estimate, link "Open board"); the next sprint with ten rows; further
+active sprint as one line (its name and the link "Open board" – its health stands on the board, its one place); the next sprint with ten rows; further
 sprints as disclosures; the backlog with ten rows and "Show all {n}" to `…/backlog/all`. A row: key, type, title,
 epic badge, assignee, points, status lozenge. Rows are ranked and moved between the lists by drag or "Move to …";
 "Create sprint", "Start sprint" (goal, start, end), "Complete sprint" (what is completed, what is open, where the
@@ -1962,15 +1967,21 @@ between the lists is one request of the fields route per task (`sprint_id`, `ran
 the backlog only with `backlog_split`.
 
 **Timeline (WM-22).** Summary: open epics, due in the window, late dependencies. Ten epics by rank, each a row with
-its bar from the hub's span; its children behind a disclosure; "Show all {n}" to `…/timeline/all`. Zoom week | month |
+its bar from the hub's span and its progress from `readers[].children`; behind a closed disclosure its first ten
+children by rank with "Show all {n}" into the task overview filtered by that epic; "Show all {n}" epics to
+`…/timeline/all`. Zoom week | month |
 quarter; "Earlier", "Today", "Later" page the window; the window never scrolls sideways. A `blocks` link between two
 shown rows is an arrow, in the overdue tone when the hub marks it late. A bar is moved and resized by pointer or
 keyboard and writes `start_date` and `due_date`; a row without dates offers "Set dates". Below `md` the timeline is a
 list of the rows with their dates and a bar scaled to the window.
 
-**Reports (WM-13).** `…/reports` shows one figure per report with its label (for example "Burndown: 12 of 30 points
-left, 4 days"), each a link to `…/reports/:report`, where the chart (the shared chart of `ui/charts/`), its data
-table and the choice of sprint or range stand. All series are the hub's. With several boards the page takes the
+**Reports (WM-13).** The five reports are burndown, burnup, velocity, cumulative flow and created against resolved
+– the same list as ADR-906 §7 item 2 and the agent tool. `…/reports` shows one figure per report with its label
+(for example "Burndown: 12 of 30 points left"), each the link to `…/reports/:report` and no second presentation of
+it, where the chart (the shared chart of `ui/charts/`), its data table behind a disclosure (ten rows and "Show
+all {n}" in place) and the choice of sprint or range stand. **Sprint health is no report:** its one place is the
+summary of the board (`summary.sprint`); the backlog's line of the active sprint and a dashboard gadget link
+there. All series are the hub's. With several boards the page takes the
 board of `?board=`, else the project's first board by position; the sprint figures are of that board's active
 sprint, else its last closed one, else the figure reads "No sprint yet". In the unit time the burndown is the
 remaining estimate, which logged work lowers.
@@ -1983,11 +1994,14 @@ The text stands in the fragment (`#query=`), never in the path or the query stri
 
 **Dashboards (WM-24).** One dashboard is a calm page built with the `Overview` block: it opens with its **figure
 gadgets**, at most six, as the summary (C14) – each one value the hub delivers with its label and a link to its
-place: the count of a saved filter or query that has no client rest ("Assigned to me" is a preset), the days left
-of a sprint, completed of scope, created minus resolved. Below stand its **panel gadgets**, at most ten rows (C3),
+place: the count of a saved filter or query that has no client rest ("Assigned to me" is a preset; the link leads
+to the task overview with it), the days left of a sprint and its completed of total (values of the hub's sprint
+health; the link leads to the sprint's board, the place of sprint health), created minus resolved (the link leads
+to that report). Below stand its **panel gadgets**, at most ten rows (C3),
 each one line with its title and a `Disclosure` that is closed when the page opens (C6; `?open=<gadget>` opens it):
 filter results (ten rows and "Show all {n}" into the task overview with that filter), a pie by a field with its
-legend, sprint health, created against resolved, a report's chart. With nothing opened the page is the summary and
+legend, sprint health (the overview level of the board's summary, with "Open board"), created against resolved
+and the chart of one of the five reports (each with the link to its report). With nothing opened the page is the summary and
 at most ten lines, so it meets C2 at both sizes. A gadget is a figure or a panel, never both. "Add gadget",
 "Configure", "Move", "Remove" (in the separated danger group, confirmed), "Share". **One word for one thing (C10):**
 "Dashboard" names these pages only; the link of Home that reads "Dashboard of all tasks" today (§4.0) gets the label
@@ -1998,8 +2012,9 @@ overview.
 edited at `/o/:org/issue-types`; a project's settings only choose which types it offers. The organization-wide
 rules are listed at `/o/:org/automation`, a project's rules at its settings, the runs at the `…/runs` page of each.
 A rule shows whose rights it acts with ("acts as {name}") and, where runs were `not_permitted`, the sentence that
-its author may not write those tasks. The workflow editor lists the statuses in three groups by
-category. Each group starts with its **default status**, marked "Default" – where a new task (in "To do") and
+its author may not write those tasks. The page of one workflow is a calm page (the route table above): its summary and the first ten statuses and
+transitions; the editing happens on its two full-list sub-pages. `…/:workflow/statuses` lists the statuses in
+three groups by category. Each group starts with its **default status**, marked "Default" – where a new task (in "To do") and
 every task without a more specific status stands; it comes with the workflow, can be renamed, and can neither be
 archived nor replaced by another. Further statuses are added, renamed, reordered and archived – an archive always
 asks "move tasks to", whether tasks hold the status or not, because the hub asks for it always –, and the
@@ -2009,7 +2024,7 @@ organization's list at `/o/:org/workflows/resolutions`, linked from the Workflow
 not, and shows that each default status goes to the new default of its category – the dialog needs only the two
 workflows and never learns which statuses hold tasks the admin cannot read. **Restore:** every list of things that can be archived – workflows, own
 issue types, boards, sprints, rules – has the filter "Archived" behind "More filters" and "Restore" on an archived
-row (the hub's `…/unarchive`; an archived status comes back in the workflow editor). The board settings map statuses to columns and set limits, swimlane, estimate and mode; "Archive board" is
+row (the hub's `…/unarchive`; an archived status comes back in the workflow editor). The board settings (`…/settings/board`) list the columns – at most ten, each row with its statuses and limit and a dialog that maps statuses to it; the column of a default status keeps it through every workflow change – and the quick filters, and set swimlane, estimate and mode; "Archive board" is
 refused while the board has an active sprint ("Complete the active sprint first"), archives its future sprints with
 it and leaves every task on the project's other boards or its default board. A rule is edited in
 three steps – when (trigger), if (conditions), then (actions) – with the three templates of ADR-906 §8; the runs
