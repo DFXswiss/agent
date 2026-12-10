@@ -633,7 +633,8 @@ def test_a_missing_ogg_reader_is_a_failed_call_not_a_verdict_on_the_audio(tmp_pa
     assert f"-{transcribe.ENGINE_DIR}" in bound
     env = _stubs(tmp_path, 10)
     env["OGG_READER"] = str(tmp_path / "missing.py")
-    assert (_script(env).returncode, _script(env).stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
+    done = _script(env)
+    assert (done.returncode, done.stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
     assert failed(LinuxTranscriber(run_command=Runs((226, b""))), ogg(10)) == transcribe.UNAVAILABLE
 
 
@@ -670,7 +671,8 @@ def test_a_child_killed_by_sigkill_is_a_failed_call(tmp_path: Path, child: str) 
         shim = bin_dir / "python3"
         shim.write_text(f'#!/bin/bash\n[ "$2" != "-c" ] || kill -9 $$\nexec {sys.executable} "$@"\n')
         shim.chmod(0o755)
-    assert (_script(env).returncode, _script(env).stdout) == (transcribe.EXIT_KILLED, b"")
+    done = _script(env)
+    assert (done.returncode, done.stdout) == (transcribe.EXIT_KILLED, b"")
     assert failed(LinuxTranscriber(run_command=_unit(env)), ogg(10)) == transcribe.UNAVAILABLE
 
 
@@ -731,7 +733,8 @@ def test_an_engine_that_fails_on_the_audio_is_untranscribable(tmp_path: Path, co
     checks are `VOICE_TOO_LONG` - run end to end through `LinuxTranscriber`, with the unit replaced by the script
     itself."""
     env = _stubs(tmp_path, 10, engine_exit=code)
-    assert (_script(env).returncode, _script(env).stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
+    done = _script(env)
+    assert (done.returncode, done.stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
     assert failed(LinuxTranscriber(run_command=_unit(env)), ogg(10)) == transcribe.UNTRANSCRIBABLE
 
 
@@ -751,14 +754,16 @@ def test_a_broken_image_is_a_failed_call_not_a_verdict_on_the_audio(tmp_path: Pa
     elif broken == "python":  # the Ogg reader's interpreter cannot be run
         (bin_dir / "python3").write_text("#!/bin/bash\nexit 126\n")
         (bin_dir / "python3").chmod(0o755)
-    assert (_script(env).returncode, _script(env).stdout) == (transcribe.EXIT_UNAVAILABLE, b"")
+    done = _script(env)
+    assert (done.returncode, done.stdout) == (transcribe.EXIT_UNAVAILABLE, b"")
     assert failed(LinuxTranscriber(run_command=_unit(env)), ogg(10)) == transcribe.UNAVAILABLE
 
 
 @pytest.mark.parametrize("says", ["true", "echo", 'printf " \\n\\t\\n"'], ids=["nothing", "empty_line", "blanks"])
 def test_an_engine_that_prints_nothing_is_no_transcript(tmp_path: Path, says: str) -> None:
     env = _stubs(tmp_path, 10, says=says)
-    assert (_script(env).returncode, _script(env).stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
+    done = _script(env)
+    assert (done.returncode, done.stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
     assert failed(LinuxTranscriber(run_command=_unit(env)), ogg(10)) == transcribe.UNTRANSCRIBABLE
 
 
@@ -784,7 +789,8 @@ def test_a_decoder_ended_by_the_file_size_bound_is_too_long(tmp_path: Path) -> N
     env = _stubs(tmp_path, 1)
     decoder = tmp_path / "bin" / "opusdec"
     decoder.write_text(f"#!{sys.executable} -I\n{ENDS_BY.format('SIGXFSZ')}")
-    assert (_script(env).returncode, _script(env).stdout) == (transcribe.EXIT_TOO_LONG, b"")
+    done = _script(env)
+    assert (done.returncode, done.stdout) == (transcribe.EXIT_TOO_LONG, b"")
     assert failed(LinuxTranscriber(run_command=_unit(env)), ogg(10)) == transcribe.VOICE_TOO_LONG
     decoder.write_text(f"#!{sys.executable} -I\n{ENDS_BY.format('SIGTERM')}")
     assert _script(env).returncode == transcribe.EXIT_NO_TRANSCRIPT

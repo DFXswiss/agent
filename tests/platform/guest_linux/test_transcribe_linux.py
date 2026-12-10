@@ -223,7 +223,7 @@ def test_the_script_s_tools_resolve_without_etc_alternatives() -> None:
         assert os.path.isfile(names[-1]), names
         assert not any(name.startswith("/etc/") for name in names), names
     assert all(re.search(rf"\b{tool}\b", script) for tool in TOOLS)
-    called = set(re.findall(r"(?:^|\$\(|\|\| |&& )([a-z][a-z0-9-]*)\b(?!=)", script, re.MULTILINE))
+    called = set(re.findall(r"(?:^\s*|\$\(|\|\| |&& )([a-z][a-z0-9-]*)\b(?!=)", script, re.MULTILINE))
     assert called - set(TOOLS) <= {"readonly", "failed", "engine_failed", "decoder_failed", "exit", "trap", "set"}
     assert any(name.startswith("/etc/alternatives/") for name in _links("/usr/bin/awk"))
     transcribe.empty_root(transcribe.ROOT_DIR)
@@ -335,33 +335,36 @@ def test_a_missing_ogg_reader_is_a_failed_call_not_a_verdict_on_the_audio(tmp_pa
     TEST_ROOT.chmod(0o755)
     image = TEST_ROOT / "transcribe-no-reader"
     shutil.rmtree(image, ignore_errors=True)
-    image.mkdir(mode=0o755)
-    image.chmod(0o755)
-    script = image / "transcribe.sh"
-    shutil.copy(SRC.parent / "images/files/usr/local/lib/agent-transcribe/transcribe.sh", script)
-    script.chmod(0o755)
-    missing = str(image / "ogg.py")
-    transcriber = LinuxTranscriber(script=str(script), engine_dir=str(image / "engine"), ogg_reader=missing)
-    source, audio = tmp_path / "voice.wav", tmp_path / "voice.opus"
-    with wave.open(str(source), "wb") as found:
-        found.setnchannels(1)
-        found.setsampwidth(2)
-        found.setframerate(48000)
-        found.writeframes(b"\0\0" * 48000)
-    subprocess.run(["opusenc", "--quiet", str(source), str(audio)], check=True, timeout=120)
-    with pytest.raises(TranscribeFailed) as failed:
-        transcriber.transcribe(audio.read_bytes())
-    assert failed.value.code == transcribe.UNAVAILABLE
-    transcribe.empty_root(transcribe.ROOT_DIR)
-    argv = transcriber.argv(f"{transcribe.UNIT_PREFIX}no-reader")
-    required = subprocess.run(argv, input=audio.read_bytes(), capture_output=True, timeout=60, check=False)
-    # systemd's own status of a unit whose mount namespace cannot be set up (226, `EXIT_NAMESPACE`), which systemd-run
-    # passes on: none of the script's codes
-    assert (required.returncode, required.stdout) == (NAMESPACE_FAILED, b""), required
-    optional = [word.replace(f" {missing}", f" -{missing}") for word in argv]
-    assert optional != argv
-    done = subprocess.run(optional, input=audio.read_bytes(), capture_output=True, timeout=60, check=False)
-    assert (done.returncode, done.stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
+    try:
+        image.mkdir(mode=0o755)
+        image.chmod(0o755)
+        script = image / "transcribe.sh"
+        shutil.copy(SRC.parent / "images/files/usr/local/lib/agent-transcribe/transcribe.sh", script)
+        script.chmod(0o755)
+        missing = str(image / "ogg.py")
+        transcriber = LinuxTranscriber(script=str(script), engine_dir=str(image / "engine"), ogg_reader=missing)
+        source, audio = tmp_path / "voice.wav", tmp_path / "voice.opus"
+        with wave.open(str(source), "wb") as found:
+            found.setnchannels(1)
+            found.setsampwidth(2)
+            found.setframerate(48000)
+            found.writeframes(b"\0\0" * 48000)
+        subprocess.run(["opusenc", "--quiet", str(source), str(audio)], check=True, timeout=120)
+        with pytest.raises(TranscribeFailed) as failed:
+            transcriber.transcribe(audio.read_bytes())
+        assert failed.value.code == transcribe.UNAVAILABLE
+        transcribe.empty_root(transcribe.ROOT_DIR)
+        argv = transcriber.argv(f"{transcribe.UNIT_PREFIX}no-reader")
+        required = subprocess.run(argv, input=audio.read_bytes(), capture_output=True, timeout=60, check=False)
+        # systemd's own status of a unit whose mount namespace cannot be set up (226, `EXIT_NAMESPACE`), which
+        # systemd-run passes on: none of the script's codes
+        assert (required.returncode, required.stdout) == (NAMESPACE_FAILED, b""), required
+        optional = [word.replace(f" {missing}", f" -{missing}") for word in argv]
+        assert optional != argv
+        done = subprocess.run(optional, input=audio.read_bytes(), capture_output=True, timeout=60, check=False)
+        assert (done.returncode, done.stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
+    finally:
+        shutil.rmtree(image, ignore_errors=True)
 
 
 def _family_255(family_1: bytes) -> bytes:
