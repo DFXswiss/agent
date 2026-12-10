@@ -113,7 +113,9 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
    history, and so does a range the hub still has more of after 1000 pages (logged `runner.queries refetch_cut`). The
    task's `prompt_withdrawal` rows go as well, so a SHA-256 of a fixed prefix and each withdrawn prompt's event ID is
    kept with the mark (`runner.read_refetch_withdrawn`, same migration; never the ID), and the refetched chat leaves
-   those prompts out as the kept one did. A task that was never wiped has no mark and costs no request. An ended erase record of the task's Mac keeps its box and loses its link to the Mac. Then the
+   those prompts out as the kept one did. A task that was never wiped has no mark and costs no request. An ended erase record of the task's Mac keeps its box and loses its link to the Mac. Before
+   the rows go, what the workgroup's merge gate reads of the task is kept as references with session tags
+   (`runner.merge_gate_fact`, `reviews.gate_facts.keep`, §4). Then the
    record of `task_wipe` and the outbox item `audit` `runner.task_wiped` with result `ok`.
 
 ### 2a. Operation results are sealed with a key of their task
@@ -215,7 +217,11 @@ its directory went, and the cached chunk left in place, open with no key after t
   (`contracts/audit/runner.task_wiped.json`). It names the task as its `task_id` for a task learned `closed`. For a
   task learned `gone` it carries no `task_id`: the hub refuses an audit item naming a task the device may not read
   (`agent_hub.outbox.handlers_audit._scope`: `not_found`, `forbidden`), so the item names the task only as its target
-  and the hub stores it as a row of the device. `runner.task_wipe.learned` keeps how the task was learned.
+  and the hub stores it as a row of the device. `runner.task_wipe.learned` keeps how the task was learned; the device
+  may leave the task's workgroup while the wipe waits, so a task learned `closed` that the desired state no longer
+  names is asked about once more where an attempt writes an audit (before its deleting transaction, and before a
+  failure with a new reason) and recorded `gone` on that answer. A waiting attempt asks nothing: these questions follow
+  the retry back-off, at most one per attempt, next to the sweep's `SWEEP_BATCH` per `SWEEP_S`.
 - An attempt that fails - any exception, a file that cannot be removed or is still there, a guest that refuses the
   purge (a guest that does not answer in time is `guest_left`, §2) - records `failed` with a closed code (the runner error code, the error number's name, `files_left`,
   `error`), and is retried after `30 s * 2^(attempts-1)`, at most hourly, until it succeeds. A precondition that still
@@ -268,7 +274,8 @@ its directory went, and the cached chunk left in place, open with no key after t
   succeeded `review.verdict` the repository, the number, the head, the outcome and the profile and per commit the SHA,
   each with the session as a tag (SHA-256 of a fixed prefix and the session ID) - references, no content, no ID of the
   task. A rejection by a reviewing task that has closed still blocks its head, and a session that wrote the pull
-  request is still kept apart from its verdicts.
+  request is still kept apart from its verdicts. Only `github.merge` reads them; `github.list_reviews`, whose verdicts
+  name their operations, lists only the verdicts of operations the device still holds.
 - **The remaining gap: the guest session folders and the per-task VM disks.** Inside the shared workgroup VM the guest
   keeps a session's directories (transcript, workspace) on the VM's disk; the guest removes them at the purge (§2
   step 2), but their blocks stay in the VM disk's free space. The disks of a task's work, browser and test VMs are

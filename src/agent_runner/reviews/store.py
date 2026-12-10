@@ -8,11 +8,13 @@ and results the hub cannot read:
   result stored before `written` was recorded names only its new head);
   the head-changing types of `contracts/ops/classes.json`;
 - `committers(conn, wg_id, shas)`: the sessions of the workgroup that made, pushed or rebased any of `shas`;
-- `verdicts(conn, wg_id, repo, number, task_id)`: the succeeded `review.verdict` operations for a pull request
+- `verdicts(conn, wg_id, repo, number, task_id, kept)`: the succeeded `review.verdict` operations for a pull request
   (repository compared case-insensitively), oldest first, of the workgroup or - with `task_id` - of one task.
 
-`committers` and `verdicts` of the workgroup also read what the wipe of a closed task kept of it
-(`runner.merge_gate_fact`, `gate_facts`, ADR-776 section 4): those sessions are named by their tag, not their ID.
+The merge gate (`github.merge`) also reads what the wipe of a closed task kept of it (`runner.merge_gate_fact`,
+`gate_facts`, ADR-776 section 4): `committers` always, `verdicts` of the workgroup only with `kept` - those sessions
+are named by their tag, not their ID, and such a verdict has no operation ID, so `github.list_reviews`, whose result
+names operations, reads none of them.
 """
 
 from __future__ import annotations
@@ -75,7 +77,7 @@ async def committers(conn: AsyncConnection[Any], wg_id: str, shas: set[str]) -> 
 
 
 async def verdicts(
-    conn: AsyncConnection[Any], wg_id: str, repo: str, number: int, task_id: str | None = None
+    conn: AsyncConnection[Any], wg_id: str, repo: str, number: int, task_id: str | None = None, *, kept: bool = False
 ) -> list[Verdict]:
     cursor = await conn.execute(
         "SELECT id::text, session_id::text, task_id::text, params, result, created_at FROM runner.operation"
@@ -98,9 +100,9 @@ async def verdicts(
                 created_at=created_at,
             )
         )
-    if task_id is not None:
+    if task_id is not None or not kept:
         return found
-    kept = await conn.execute(
+    facts = await conn.execute(
         "SELECT seq, session_tag, head_sha, outcome, profile, created_at FROM runner.merge_gate_fact"
         " WHERE kind = 'verdict' AND wg_id = %s AND repo = %s AND number = %s ORDER BY created_at, seq",
         (wg_id, repo.lower(), number),
@@ -115,6 +117,6 @@ async def verdicts(
             profile=profile,
             created_at=created_at,
         )
-        for seq, tag, head, outcome, profile, created_at in await kept.fetchall()
+        for seq, tag, head, outcome, profile, created_at in await facts.fetchall()
     ]
     return sorted(found, key=lambda verdict: verdict.created_at)

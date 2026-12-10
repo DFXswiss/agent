@@ -20,7 +20,7 @@ from agent_runner.github.merge import checks_state
 from agent_runner.github.op_prechecks import PRECHECKS as GITHUB_PRECHECKS
 from agent_runner.operations import records
 from agent_runner.orgs.db import session as store_session
-from agent_runner.reviews import store
+from agent_runner.reviews import gate_facts, store
 from agent_runner.reviews.criteria import SEPARATE
 from agent_runner.reviews.executors import EXECUTORS as REVIEW_EXECUTORS
 from agent_runner.reviews.op_prechecks import PRECHECKS as REVIEW_PRECHECKS
@@ -566,6 +566,37 @@ def test_a_rejection_blocks_and_github_refuses_a_conflict(
         conflict = await r.run(merger, "github.merge", merge(head), key="conflict")
         assert conflict.state == "failed"
         assert conflict.answer["error"]["code"] == "rights_denied"  # type: ignore[index]
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_verdict_kept_of_a_wiped_task_blocks_the_merge_but_is_not_listed(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: Any
+) -> None:
+    """ADR-776 section 4: what the wipe kept of a closed reviewing task (`runner.merge_gate_fact`) counts for the merge
+    gate - its rejection still blocks the head - while `github.list_reviews`, whose verdicts name operations, lists only
+    the verdicts of operations the device still holds."""
+    with_reviews(monkeypatch)
+    github = start_github()
+    head = feature(github)
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[], merge_criteria={"passed_verdicts": 1})
+        reviewer, merger = await r.session(1), await r.session(2)
+        await profiles(r, {reviewer: REVIEW})
+        passed = await r.run(reviewer, "review.verdict", verdict(head))
+        assert passed.state == "succeeded", passed.answer
+        async with store_session(r.ok.env.pool) as conn:
+            await conn.execute(
+                "INSERT INTO runner.merge_gate_fact (wg_id, kind, session_tag, repo, number, head_sha, outcome,"
+                " profile, created_at) VALUES (%s, 'verdict', %s, %s, 1, %s, 'rejected', 'review', now())",
+                (WG, gate_facts.session_tag("gone-session"), REPO.lower(), head.lower()),
+            )
+        listed = await r.run(merger, "github.list_reviews", {"repo": REPO, "number": 1})
+        assert listed.result is not None, listed.answer
+        assert [item["verdict_id"] for item in listed.result["verdicts"]] == [passed.id]
+        blocked = await r.run(merger, "github.merge", merge(head))
+        assert "rejected this head" in blocked.answer["error"]["message"]  # type: ignore[index]
 
     run10(store_dsn, github, tmp_path, body)
 

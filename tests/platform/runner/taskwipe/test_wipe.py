@@ -1878,9 +1878,11 @@ def test_what_the_merge_gate_reads_of_a_wiped_task_stays_as_references(store_dsn
         assert await rig.rows("SELECT count(*) FROM runner.operation WHERE task_id = %s", ids.task) == [(0,)]
         main_tag, child_tag = gate_facts.session_tag(ids.main), gate_facts.session_tag(ids.child)
         async with rig.pool.connection() as conn:
-            [kept] = await review_store.verdicts(conn, ids.wg, "org/repo", 7)
+            [kept] = await review_store.verdicts(conn, ids.wg, "org/repo", 7, kept=True)
             committers = await review_store.committers(conn, ids.wg, {"def2", "other"})
-            assert await review_store.verdicts(conn, ids.wg, "org/repo", 7, task_id=ids.task) == []
+            assert await review_store.verdicts(conn, ids.wg, "org/repo", 7, task_id=ids.task, kept=True) == []
+            # `github.list_reviews` names operations: a kept verdict, which has none, is not among them
+            assert await review_store.verdicts(conn, ids.wg, "org/repo", 7) == []
         assert (kept.session_id, kept.head_sha, kept.outcome, kept.profile) == (main_tag, "abc1", "rejected", "review")
         assert committers == {child_tag}
         facts = criteria.Facts(head_sha="abc1", session_id=uuid7(), verdicts=(kept,), committers=frozenset(committers))
@@ -1924,5 +1926,64 @@ def test_a_closed_task_the_desired_state_no_longer_names_is_asked_about_before_i
         assert asked == [ids.task]
         [audit] = await rig.audits()
         assert ("task_id" in audit, audit["target_id"]) == (False, ids.task)
+
+    run(store_dsn, home, body)
+
+
+def test_the_hub_is_asked_about_a_task_only_where_its_wipe_writes_an_audit(store_dsn: str, tmp_path: Path) -> None:
+    """05-runner.md section 6.8: an attempt that waits (a listed session, a guest that still holds one) asks the hub
+    nothing; a failure asks only when its reason is new (only then is it audited), and an attempt that wipes asks once
+    before its deleting transaction - so the questions follow the retry back-off, never `WAIT_S`. A failure audits the
+    task as recorded, also when this attempt's question learned it `gone`."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+    purges: list[BaseException | tuple[int, int]] = [
+        (0, 1),  # the guest still holds a session: waiting
+        GuestRefused("control", 409, "state_conflict"),
+        GuestRefused("control", 409, "state_conflict"),
+        RuntimeError("another reason"),  # `error`, not `guest_refused`
+        (1, 0),
+    ]
+    answers: list[str | None] = [None, "gone"]
+    asked: list[str] = []
+
+    async def purge(vms: Sequence[tuple[str, str]]) -> tuple[int, int]:
+        answer = purges.pop(0)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    async def ask(task_id: str) -> str | None:
+        asked.append(task_id)
+        return answers.pop(0)
+
+    async def body(rig: Rig) -> None:
+        rig.purge_answer = purge
+        await store_task(rig, ids, home)
+        await wiper(rig).note([ids.task], [])
+
+        async def attempt(listed: frozenset[str] = frozenset()) -> str:
+            [row] = await wiper(rig).due(4)
+            result = await wiper(rig).attempt(row, listed, named=frozenset(), ask=ask)
+            rig.advance(wipe.RETRY_MAX_S)
+            return result
+
+        assert await attempt(frozenset({ids.task})) == "waiting"  # listed
+        assert await attempt() == "waiting"  # held by the guest
+        assert asked == []
+        assert await attempt() == "failed"  # a new reason: asked (no answer), audited as before
+        assert len(asked) == 1
+        assert await attempt() == "failed"  # the same reason: no audit, no question
+        assert len(asked) == 1
+        assert await attempt() == "failed"  # a new reason again: asked, the hub answers `gone`
+        assert len(asked) == 2
+        assert await attempt() == "done"  # recorded `gone`: no question, audited as `gone`
+        assert len(asked) == 2
+        audits = await rig.audits()
+        assert [(item["result"], "task_id" in item) for item in audits] == [
+            ("failed", True),
+            ("failed", False),
+            ("ok", False),
+        ]
 
     run(store_dsn, home, body)

@@ -298,7 +298,7 @@ async def _decide(
         }
         async with store_session(pool) as conn:
             committers = frozenset(await store.committers(conn, session.wg_id, shas))
-            verdicts = tuple(await store.verdicts(conn, session.wg_id, repo, number))
+            verdicts = tuple(await store.verdicts(conn, session.wg_id, repo, number, kept=True))
     checks = await checks_of(github, repo, head) if wanted.checks_green or gate is not None else None
     state = None if checks is None else checks["state"]
     required: frozenset[str] = frozenset()
