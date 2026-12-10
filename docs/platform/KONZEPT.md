@@ -2421,8 +2421,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [E-67](#e-67) (nichts doppelt) und [E-70](#e-70) (ruhige Seiten): auch ein Board, ein Backlog und eine Zeitachse
   sind ruhige Seiten.
 - **Umsetzung:** offen – Entwurf [ADR-906](adr/906-work-management.md) mit den Paketen WM-01 … WM-26 in
-  [work-management-work-packages.md](work-management-work-packages.md); offene Entscheide D-906-1 … D-906-10 dort in
-  Abschnitt 13; Stand unter [Offene Abweichungen](#d-offen).
+  [work-management-work-packages.md](work-management-work-packages.md); offene Entscheide D-906-1 … D-906-10 in
+  Abschnitt 13 von ADR-906; Stand unter [Offene Abweichungen](#d-offen).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

@@ -250,7 +250,7 @@ it:
 | the five reports (burndown, burnup, velocity, cumulative flow, created against resolved): hub WM-12, pages WM-13 | as named |
 | the key bindings, `/` and `c` included, in one registry | WM-23; WM-18 builds the header items without keys |
 | the epic colour control and the parent picker | WM-08 |
-| "only a scrum board has sprints": the refusal of a sprint on a kanban board (`board_not_scrum`) and of a change of a board's mode while it has an active or future sprint (`sprints_exist`) WM-07; the web sentence of the mode change WM-19, "Create sprint" offered on a scrum board only WM-21; the agent tool prints the hub's refusal | as named |
+| "only a scrum board has sprints": the refusal of a sprint on a kanban board (`board_not_scrum`) and of a change of a board's mode while it has an active or future sprint (`sprints_exist`) WM-07; the web sentence of the mode change WM-19, "Create sprint" offered on a scrum board only WM-21; the agent tool reports the hub's refusal in its existing form, `hub_refused` with `hub_error`, and lifts `detail.reason` into `hub_reason` (agent-parity.md, "Refusals a command opens"; WM-07) | as named |
 | what `POST /v1/tasks` gains (ADR-906 §10 item 4): `issue_type`, `type_id`, `parent_id`, `color` WM-03; `sprint_id`, `points` WM-07; `start_date`, `due_date` WM-09; `estimate_seconds` WM-16b – each with its option of `task capture`; in the "Create" form: type and parent WM-18, sprint and points WM-21, the dates WM-22 | as named |
 | the marker `task: true` of a query field: the schema and `linkedTasks()` WM-10; `parent`, `epic`, `key`, `childrenOf()` WM-03; refused in rules by WM-14 | as named |
 | the options of `task list` for the plain filters and orders | the package of each column: `--status` WM-02; `--type`, `--parent` WM-03; `--order rank` WM-05; `--sprint` WM-07; `--due-before`, `--due-after`, `--order due` WM-09 |
@@ -268,7 +268,7 @@ it:
 | `where` on the board view and its column pages | WM-05 |
 | the query fields of a column, with their vectors | the hub package that adds the column |
 | the quick filters of a board: stored (`board.profile`) by WM-05, edited by WM-19, applied in the filter bar by WM-20 | as named |
-| a rule's condition: stored and evaluated by WM-14 (the agent tool writes and prints it with WM-10's module), edited in the web by WM-15 | as named |
+| a rule's condition: stored and evaluated by WM-14 (the agent tool takes it and answers it as a query text with WM-10's module), edited in the web by WM-15 | as named |
 | board columns that follow a status that goes; `unmapped_status_ids` | WM-05 (through WM-02's hook); shown by WM-20 and WM-19 |
 | rules disabled when their status goes | WM-14 (through WM-02's hook); shown by WM-15 |
 | the object `task_reader`: the object and the answers' `reader` / `readers` WM-01, `children {total, todo, inProgress, completed}` WM-03 and its point sums WM-07, `watching` WM-16a, `time_children` WM-16b | as named; re-read by the web client on a frame: WM-08 (task page) and each list page for its list |
@@ -280,9 +280,9 @@ it:
 | the status, key, type, sub-tasks and sprint of a task that moves to another topic | WM-02 (status; the resolution stays), WM-03 (key, type, sub-tasks), WM-07 (sprint) |
 | the history entries of the new fields and of `task.rank`, `task.key`, `task.worklog`, `task.worklog_void`, `task.watch`, `task.unwatch`, `task.mention`; table columns, groups, import | WM-25 |
 | the history entries of an offer (`task.offer`, `task.offer_answer`) | WM-15, with the runs |
-| a rule's changes in the history: the mark "by rule {name}" on an entry and the runs of rules in the History tab | WM-15 (web); `task history` of the agent tool names the rule with WM-14 |
+| a rule's changes in the history: the mark "by rule {name}" on an entry and the runs of rules in the History tab | WM-15 (web); the entry of `task history` of the agent tool carries the keys `rule` and `rule_run` with WM-14 |
 | the words for the rows of a rule – the actor kind `automation`, `task.close` with `by: "rule"`, `task.offer`, `task.offer_answer` – and their check: the History tab and the audit page WM-15 (the key `audit.actor.automation`, an own branch in `web/src/core/tasks/history.ts` and `web/src/ui/task-tabs/history/HistoryTab.tsx`); `task history` WM-14 (an own branch in `src/agent_platform/taskhistory.py`, `by_agent` false) | as named – not WM-25, which checks the actions and actor kinds of its own dependencies only |
-| words in the web client where the base presents words (ADR-906 §8 item 6, "What in words covers"): the actor on the audit page, every kind included; every `task.*` action and its fields in the History tab. The audit page keeps the action code (`web/src/ui/screens/audit/AuditView.tsx`, lines 379–380; no change of that page), and the configuration actions are in no task history. The agent tool prints one JSON object per command and has no words to check: `task history` answers a new field as an entry with its `field` name and raw old and new values, and a row of a rule with `actor_kind` `automation`, the rule as `actor`, `by_agent` false, `on_behalf_of` and `rule_run` | WM-26 (the acceptance, when every package is merged); before it WM-15 (web) and WM-14 (the entries of `task history`) for the rows of a rule, WM-25 for the `task.*` actions of its dependencies |
+| words in the web client where the base presents words (ADR-906 §8 item 6, "What in words covers"): the actor on the audit page, every kind included; every `task.*` action and its fields in the History tab. The audit page keeps the action code (`web/src/ui/screens/audit/AuditView.tsx`, lines 379–380; no change of that page), and the configuration actions are in no task history. The agent tool has no words to check: `task history` answers each new field as an entry by the existing rules of `src/agent_platform/taskhistory.py` – the entry `field` names and what `old` and `new` hold are the one table of ADR-906 §8 item 6 (an ID by the name the caller can open, a code as a code, a date or number as it is) –, and a row of a rule with `actor_kind` `automation`, `actor` the name of the rule's author (as an agent's row names its person), `by_agent` false and the two keys `rule` and `rule_run` | WM-26 (the acceptance, when every package is merged); before it WM-15 (web) and WM-14 (the entries of `task history`) for the rows of a rule, WM-25 for the `task.*` actions of its dependencies |
 
 Shared files and how the parallel packages avoid each other:
 
@@ -383,7 +383,13 @@ Shared files and how the parallel packages avoid each other:
   `transition_id` and `resolution_id` (no transition route), the read `GET /v1/tasks/{task}/transitions`, the
   conditions that need only existing data (`assignee_required`, `resolution_required`, `actor_in`,
   `no_agent_working`; the conditions over children, points and dates are registered by WM-03,
-  WM-07 and WM-09 with their columns; there is no condition over blocking tasks), the hub's own status changes
+  WM-07 and WM-09 with their columns; there is no condition over blocking tasks), **how the agent tool reports the new refusals** (its existing form,
+  `hub_refused` with `hub_error`; the two new codes `transition_not_allowed` and `condition_failed` added to the
+  tool's closed list `HUB_ERROR_CODES` in `src/agent_runner/sync/codes.py`, without which the tool cannot use the
+  refusal; the parts of `detail` its commands lift into fields – `conditions`, `allowed`, `hub_reason`,
+  `version`, `pointers` – by the table "Refusals a command opens" of agent-parity.md, each with its agent tool
+  test; an older tool prints `hub_refused` with `reason: "response_invalid"` for the new codes, ADR-906 §1 item
+  9), the hub's own status changes
   (also while a workflow change is pending; **`POST /v1/tasks/{task}/close` is one of them:** the existing close
   route, the first prompt of a captured task and a reopening move the task to the default status of the target
   category without a transition or a condition check, ADR-906 §1 item 10 – only a status change through the
@@ -437,7 +443,15 @@ Shared files and how the parallel packages avoid each other:
   with keys, the key, type and sub-tasks of a task that moves to another topic (§1 item 14, §2 item 6: all
   sub-tasks or none, `403 forbidden` with `subtasks_not_writable` when one cannot be written by the caller; a
   sub-task that gets a parent of another topic is moved the same way), key
-  resolution by a current or an ended key, the kinds `type.profile` and `topic.work`, the field `keys {started}`
+  resolution by a current or an ended key, the kinds `type.profile` and `topic.work`, **the quota scopes it extends, each with its unit in the
+  description of `detail.quota` of `contracts/common.json`** (the 50 live own types use the existing scope `org`:
+  "the own issue types of an organization, in types"; the 500 children of a parent the existing scope `task`: "the
+  children of a task, in tasks" – as that description names the links "in links"; WM-16a adds "the open watchers
+  of a task, in watchers" and WM-16b "the live work logs of a task, in logs" to `task` the same way), the new
+  error code `hierarchy_invalid` in the tool's closed list `HUB_ERROR_CODES` (`src/agent_runner/sync/codes.py`;
+  WM-02 adds `transition_not_allowed` and `condition_failed` there), the dry run of `topic key set` as fields of
+  its JSON object (`items`, `unread_get_new_numbers`; the errors' `unparsed`, `duplicates`), the lifted refusal
+  fields of its commands (agent-parity.md, "Refusals a command opens"), the field `keys {started}`
   of WM-02's `topic_work` (no last number; the start answers `{adopted}`), the triggers `task_key_assign` and
   `task_subtask_topic` (a key and the sub-tasks' topic for every writer of `topic_id`; `topic_id` watched by
   `task_history_types`), the start of the keys under the row lock of the organization's `task_counter` row, which
@@ -699,9 +713,12 @@ Shared files and how the parallel packages avoid each other:
   `AGENT_ACTORS`), to the `actor_kind` enums of `contracts/api/org-audit.response.json`,
   `contracts/api/me-audit.response.json` and `list_audit` in `contracts/mcp/objects.json`, to the CHECK of
   `hub.audit.actor_kind`; in the agent tool `src/agent_platform/taskhistory.py` gets a branch of its own for the
-  kind – the entry of a rule's row has `actor_kind` `automation`, `actor_id` the rule's ID, `actor` the rule's
-  name where the caller can open `automation.profile`, and the new keys `on_behalf_of` (the author) and
-  `rule_run` – **without** adding
+  kind – the entry of a rule's row keeps the shape `audit_actor` gives an agent's row for its person: `actor_id`
+  the row's `actor_id` (the rule's ID), `actor_kind` `automation`, `actor` the name of the person of
+  `on_behalf_of` (the rule's author), so ADR-455 §1's "`actor` is the name of the person" holds; and it gains two
+  keys present only on such an entry, `rule` (a string, the rule's name from `automation.profile`, or null where
+  the caller cannot open it) and `rule_run` (a string, the run's ID), which the status note of ADR-455 records;
+  the entries of `task.offer` and `task.offer_answer` (`field` `offer`, ADR-906 §8 item 6) – **without** adding
   `automation` to its tuple `AGENT_ACTORS` (line 56), because that tuple also sets `by_agent` (line 141) and a
   rule is no agent: `by_agent` stays false for a rule's row; `src/agent_platform/inbox.py` has the same tuple for
   what agents did for a person and is not changed; the web's words for the kind are WM-15's –, **the audit detail property
@@ -751,10 +768,12 @@ Shared files and how the parallel packages avoid each other:
   row check with `on_behalf_of` and `rule_run`, and read through the organization's audit route, the caller's own
   and `list_audit`; the rule a throttled run of the organization's throttle names;
   the job after a restart with open events; WM-HUB-rights, WM-HUB-nodelete); contract; agent tool (among its
-  tests: the JSON of `task history` – the tool's one form of output – for every `task.*` row a rule can cause,
-  `task.fields`, `task.close` with `by: "rule"`, `task.watch`, `task.offer`, `task.offer_answer`: each entry has
-  `actor_kind` `automation`, the rule as `actor_id` and `actor`, `by_agent` false, `on_behalf_of` the author and
-  `rule_run`, with its `field` name and raw old and new values as the existing entries have them).
+  tests: `task history` for every `task.*` row a rule can cause – `task.fields`, `task.close` with
+  `by: "rule"`, `task.watch`, `task.offer`, `task.offer_answer`: each entry has `actor_kind` `automation`,
+  `actor_id` the rule's ID, `actor` the author's name, `by_agent` false, `rule` and `rule_run`, an entry of any
+  other row has neither key, and the entries of an offer have the `field` `offer`; a refusal of the hub is
+  reported as `hub_refused` with `hub_error`, and `automation edit` lifts `detail.version` into `version`,
+  agent-parity.md "Refusals a command opens").
 
 ### WM-15 – Automation in the web client
 
@@ -935,7 +954,9 @@ Shared files and how the parallel packages avoid each other:
   the bulk bar of the table and the backlog list and
   the command `task bulk` (`--status --assignee --sprint --urgency --parent --points --label-add --label-remove
   --field NAME=VALUE --watch`) send the existing request of each change once per task, one at a time, wait out the
-  hub's rate limit and report a result per task.
+  hub's rate limit and report a result per task – in `task bulk` the field `results: [{task_id, ok, hub_error?,
+  status?, conditions?, allowed?, hub_reason?, pointers?}]` of its JSON object (agent-parity.md, "Refusals a
+  command opens").
 - **Tests:** hub (the setting); web unit; end-to-end (each shortcut, none while typing, switched off; a bulk status
   change of ten tasks of which the hub refuses one, the result per task; a bulk sprint over a story and its
   sub-task: the story is planned, the sub-task's result is the hub's refusal and it follows its parent; stopped
@@ -975,8 +996,9 @@ Shared files and how the parallel packages avoid each other:
   `task.offer_answer`, are WM-15's, as are the words and the check of every row of a rule – the actor kind
   `automation`, `task.close` with `by: "rule"` –, in the agent tool WM-14's; this package checks that the History
   tab shows the `task.*` actions listed here, which its own dependencies write, and their fields in words, and
-  that `task history` answers each as an entry with its `field` name and its old and new value, as the existing
-  fields – the tool prints JSON only); `task import` and `task list|show|overview` with the new columns; saved views that name the new columns.
+  that `task history` answers each as an entry by the existing rules of `src/agent_platform/taskhistory.py`,
+  with the `field` name and the `old` and `new` of the table of ADR-906 §8 item 6 – an ID by the name the caller
+  can open, as `topic_id` today, a code as a code, a date or number as it is); `task import` and `task list|show|overview` with the new columns; saved views that name the new columns.
 - **Tests:** web unit; end-to-end (an existing saved view and an import file from before the feature behave
   unchanged; a file with the new columns imports); agent tool (import dry run, apply, re-run).
 
@@ -990,11 +1012,10 @@ Shared files and how the parallel packages avoid each other:
   unchanged. **Words where the base presents words** (WM-E2E-words): with every package merged, a test writes one
   row of every `task.*` action of ADR-906 §11 and of every actor kind, `automation` included, and finds each
   action and its fields in words in the History tab, the actor of each row in words on the audit page, and each
-  row as an entry of `task history` with its `field` name, its old and new value and – for a rule – the fields of
-  WM-14. It does not ask the audit page for a word of an action (that page shows the action code,
+  row as an entry of `task history` with the `field` name and the `old` and `new` of the table of ADR-906 §8
+  item 6 and – for a rule – the author as `actor` and the keys `rule` and `rule_run`. It does not ask the audit page for a word of an action (that page shows the action code,
   `web/src/ui/screens/audit/AuditView.tsx`, unchanged by this project), nor the History tab or `task history`
-  for the configuration actions (they read `task.*` only), nor the agent tool for words: it prints one JSON
-  object per command. The package marks the specification sections as built, sets rule E-74 to built and removes its row of
+  for the configuration actions (they read `task.*` only), nor the agent tool for words. The package marks the specification sections as built, sets rule E-74 to built and removes its row of
   open deviations.
 - **Tests:** `web/e2e/work/acceptance-0N-<slug>.spec.ts`; the agent tool's twin of each flow as one scripted test
   against the real hub (parity).
