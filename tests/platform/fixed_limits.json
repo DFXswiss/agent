@@ -362,7 +362,8 @@
   },
   "src/agent_hub/contexts/routes.py": {
    "LIST_MAX": "page",
-   "MAX_EPOCH": "integer"
+   "MAX_EPOCH": "integer",
+   "MAX_SAFE": "integer"
   },
   "src/agent_hub/contexts/start_failures.py": {
    "FAILURES_MAX": "retry"
@@ -1881,6 +1882,9 @@
   "contracts/api/device-ci-handovers-room.request.json": {
    "/properties/memory_mib/maximum": "integer"
   },
+  "contracts/api/device-context-chunk-put.request.json": {
+   "/properties/size/maximum": "integer"
+  },
   "contracts/api/device-github-identities-list.response.json": {
    "/properties/identities/maxItems": "open"
   },
@@ -2475,6 +2479,7 @@
    "/properties/attempts/maximum": "integer"
   },
   "contracts/audit/session.context_refused.json": {
+   "/properties/declared/maximum": "integer",
    "/properties/limit/maximum": "integer",
    "/properties/requested/maximum": "integer",
    "/properties/used/maximum": "integer"
