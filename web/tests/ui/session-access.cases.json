@@ -1,0 +1,225 @@
+{
+  "note": "One decision of the hub per branch of the line 'why a session runs on its model access' (ADR-818 section 8), read by the page's test (session-access.test.tsx) and by the tool's test (tests/platform/tool/test_session_decision_text.py): both must say `text`, the sentence of the catalog key `key`, then the wait sentence `wait` (a key of consumption.en.json, its time written by each side) and, for `applied` false, `decision.unapplied`. `chosen` and `more` are laid over the common candidate and decision.",
+  "candidate": {
+    "source": "file",
+    "label": "max-01",
+    "eligible": true,
+    "reason": null,
+    "free_percent": 72.46,
+    "measured_at": "2026-12-04T09:55:00.000Z",
+    "placements": 0,
+    "rank": 72.46,
+    "until": null
+  },
+  "decision": {
+    "seq": 2,
+    "trigger": "reading",
+    "decided_at": "2026-12-04T10:00:00.000Z",
+    "applied": true,
+    "kind": "subscription",
+    "source": "file",
+    "wait": null,
+    "reason": null,
+    "chosen": null,
+    "most_free": false,
+    "in_flight": false,
+    "candidates": []
+  },
+  "cases": [
+    {
+      "name": "the freest subscription",
+      "chosen": {},
+      "more": { "most_free": true },
+      "key": "decision.chosen.most",
+      "text": "Runs on max-01 – 72.5% free, the most of the subscriptions it may use.",
+      "wait": null
+    },
+    {
+      "name": "a kept subscription",
+      "chosen": { "free_percent": 12, "rank": 12 },
+      "more": {},
+      "key": "decision.chosen.kept",
+      "text": "Runs on max-01 – 12% free. It keeps the subscription it runs on while that stays usable.",
+      "wait": null
+    },
+    {
+      "name": "a kept subscription on a device that does not carry out the choice",
+      "chosen": { "free_percent": 12, "rank": 12 },
+      "more": { "applied": false },
+      "key": "decision.chosen.kept",
+      "text": "Runs on max-01 – 12% free. It keeps the subscription it runs on while that stays usable.",
+      "wait": null
+    },
+    {
+      "name": "the starts in flight decided",
+      "chosen": { "free_percent": 75, "rank": 75 },
+      "more": { "most_free": true, "in_flight": true },
+      "key": "decision.chosen.flight",
+      "text": "Runs on max-01 – 75% free. Another subscription it may use had more free quota; the sessions started on that one since its reading were counted against it.",
+      "wait": null
+    },
+    {
+      "name": "a subscription without a reading",
+      "chosen": { "free_percent": null, "measured_at": null, "rank": null },
+      "more": { "most_free": true },
+      "key": "decision.chosen.unread",
+      "text": "Runs on max-01 – its quota has not been read yet.",
+      "wait": null
+    },
+    {
+      "name": "a subscription without a name",
+      "chosen": { "source": "shared", "label": null, "free_percent": 55, "rank": 55 },
+      "more": { "source": "shared", "most_free": true },
+      "key": "decision.chosen.most",
+      "text": "Runs on a subscription of the organization – 55% free, the most of the subscriptions it may use.",
+      "wait": null
+    },
+    {
+      "name": "a wait on a subscription that is used up",
+      "chosen": {
+        "eligible": false,
+        "reason": "used_up",
+        "free_percent": 0,
+        "rank": 0,
+        "until": "2026-12-04T14:05:00.000Z"
+      },
+      "more": { "wait": { "until": "2026-12-04T14:05:00.000Z", "dfx_choice": false } },
+      "key": "decision.chosen.waits.used_up",
+      "text": "The subscription it waits on, max-01, is used up.",
+      "wait": "decision.wait"
+    },
+    {
+      "name": "a wait on a subscription that refuses the model",
+      "chosen": { "eligible": false, "reason": "refuses_model", "until": "2026-12-04T14:05:00.000Z" },
+      "more": { "wait": { "until": "2026-12-04T14:05:00.000Z", "dfx_choice": true } },
+      "key": "decision.chosen.waits.refuses_model",
+      "text": "The subscription it waits on, max-01, does not cover its model right now.",
+      "wait": "decision.wait.dfx"
+    },
+    {
+      "name": "a wait on a subscription excluded for another reason",
+      "chosen": { "eligible": false, "reason": "blocked", "until": "2026-12-04T14:05:00.000Z" },
+      "more": { "wait": { "until": "2026-12-04T14:05:00.000Z", "dfx_choice": false }, "applied": false },
+      "key": "decision.chosen.waits.other",
+      "text": "The subscription it waits on, max-01, cannot be used right now.",
+      "wait": "decision.wait"
+    },
+    {
+      "name": "a wait on a subscription without a reading",
+      "chosen": {
+        "eligible": false,
+        "reason": null,
+        "free_percent": null,
+        "measured_at": null,
+        "rank": null,
+        "until": "2026-12-04T14:05:00.000Z"
+      },
+      "more": { "wait": { "until": "2026-12-04T14:05:00.000Z", "dfx_choice": false } },
+      "key": "decision.chosen.waits.other",
+      "text": "The subscription it waits on, max-01, cannot be used right now.",
+      "wait": "decision.wait"
+    },
+    {
+      "name": "the owner's own subscription",
+      "chosen": null,
+      "more": { "source": "own" },
+      "key": "decision.own.subscription",
+      "text": "Runs on the owner's own subscription.",
+      "wait": null
+    },
+    {
+      "name": "the owner's own API key",
+      "chosen": null,
+      "more": { "kind": "api_key", "source": "own" },
+      "key": "decision.own.api_key",
+      "text": "Runs on the owner's own API key.",
+      "wait": null
+    },
+    {
+      "name": "DFX access",
+      "chosen": null,
+      "more": { "kind": "platform", "source": null },
+      "key": "decision.platform",
+      "text": "Runs on DFX platform access.",
+      "wait": null
+    },
+    {
+      "name": "DFX access on a device that does not carry out the choice",
+      "chosen": null,
+      "more": { "kind": "platform", "source": null, "applied": false },
+      "key": "decision.platform",
+      "text": "Runs on DFX platform access.",
+      "wait": null
+    },
+    {
+      "name": "a wait on the owner's own subscription",
+      "chosen": null,
+      "more": { "source": "own", "wait": { "until": "2026-12-04T14:05:00.000Z", "dfx_choice": true } },
+      "key": "decision.waits.subscription",
+      "text": "The owner's own subscription, which it waits on, is used up or does not cover its model right now.",
+      "wait": "decision.wait.dfx"
+    },
+    {
+      "name": "a wait on the owner's own subscription that refused the model (the decision names no cause of an own access: the same sentence, never 'used up' alone)",
+      "chosen": null,
+      "more": {
+        "trigger": "observation",
+        "source": "own",
+        "wait": { "until": "2026-12-04T14:05:00.000Z", "dfx_choice": false }
+      },
+      "key": "decision.waits.subscription",
+      "text": "The owner's own subscription, which it waits on, is used up or does not cover its model right now.",
+      "wait": "decision.wait"
+    },
+    {
+      "name": "a wait on DFX access",
+      "chosen": null,
+      "more": {
+        "kind": "platform",
+        "source": null,
+        "wait": { "until": "2026-12-04T14:05:00.000Z", "dfx_choice": false }
+      },
+      "key": "decision.waits.platform",
+      "text": "DFX platform access, which it waits on, is used up.",
+      "wait": "decision.wait"
+    },
+    {
+      "name": "no access",
+      "chosen": null,
+      "more": { "kind": null, "source": null, "reason": "model_access_unavailable" },
+      "key": "errors.model_access_unavailable",
+      "text": "No usable model access is configured for this task.",
+      "wait": null
+    },
+    {
+      "name": "no access while every access is used up, with the choice of DFX access",
+      "chosen": null,
+      "more": {
+        "kind": null,
+        "source": null,
+        "reason": "model_quota_exhausted",
+        "wait": { "until": "2026-12-04T14:05:00.000Z", "dfx_choice": true },
+        "applied": false
+      },
+      "key": "errors.model_quota_exhausted",
+      "text": "Every model access this session may use is used up for now.",
+      "wait": "decision.wait.dfx"
+    },
+    {
+      "name": "no access for a reason the error catalog does not know",
+      "chosen": null,
+      "more": { "kind": null, "source": null, "reason": "something_new" },
+      "key": "decision.none",
+      "text": "No model access: no subscription was eligible.",
+      "wait": null
+    },
+    {
+      "name": "no access without a reason",
+      "chosen": null,
+      "more": { "kind": null, "source": null },
+      "key": "decision.none",
+      "text": "No model access: no subscription was eligible.",
+      "wait": null
+    }
+  ]
+}

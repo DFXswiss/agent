@@ -9,16 +9,15 @@ idle until a person wrote again, although the instruction was not done.
     `runner.turn_retry`: due `BACKOFF_S[attempts]` seconds later. A session that already got `MAX_ATTEMPTS`
     continuations since its last normal turn end is left to the person (row removed, logged `retry_exhausted`) - except
     for `rate_limit`: a subscription's five-hour or weekly limit lasts hours or days, far longer than the backoff, so
-    such a turn keeps waiting and is tried again every `limits.PROBE_S` - the existing time the runner uses for a
-    release it does not know, the same probe as after an unconfirmed streak of `429`s (`model.exhaustion`) - until
-    `LIMIT_ATTEMPTS` (about `LIMIT_WAIT_S`, the longest limit of a subscription): the task waits for capacity instead
-    of stopping for good. A confirmed used-up access is waited for by the model pause until its release
-    (`model.fallback`);
+    such a turn keeps waiting and is tried again every `limits.PROBE_S` - the time after which a release this device
+    does not know is tried again - until `LIMIT_ATTEMPTS` (about `LIMIT_WAIT_S`, the longest limit of a
+    subscription): the task waits for capacity instead of stopping for good. An access the hub counts as used up is
+    waited for by the model pause until the end its order names (`model.fallback`);
   * `idle` without `stop_error` or with another one (a normal end, an error a retry cannot help) removes the row;
   * `prompt_accepted` of any other prompt than this row's continuation removes the row: a person wrote (or a
     platform continuation of its own took the turn on), so this one does not continue it.
-  The task list shows the wait through the model pause: once the access is confirmed used up, the pause reports
-  `session_wait` with its release time (`model.pauses.report`). This row reports nothing to the hub: at the hub a
+  The task list shows the wait through the hub's own decision: once it counts the access as used up, its order waits
+  and it writes `wait_until` itself (ADR-818 section 6). This row reports nothing to the hub: at the hub a
   `wait_until` means the session holds its prompts, and this one does not - a person's prompt is delivered at once.
   A subagent's turn that ended this way stays its instruction's turn (`subagents.session_state` does not end it, and
   the continuation does not bound it, `is_continuation`), so its result is the continued turn's answer. Until that turn
@@ -41,9 +40,8 @@ idle until a person wrote again, although the instruction was not done.
   leaves it suspended, so this row continues it once the credit allows it. A guest that cannot be reached leaves the
   row due for the next run.
 - `align(conn, session_id, until)` (`model.fallback`, every run, for a subagent, which is never paused): while the
-  session's access is used up its continuation waits until the release `until`, and it follows a release that moves;
-  once the access is free again (released earlier, or the operator pool moved the session to another file) it is due
-  at its own backoff time again.
+  session's access order waits its continuation waits until the end `until` the hub names, and it follows an end
+  that moves; once the order waits no more it is due at its own backoff time again.
 """
 
 from __future__ import annotations
@@ -146,9 +144,9 @@ async def handed_over(conn: AsyncConnection[Any], session_id: str, at: datetime)
 
 
 async def align(conn: AsyncConnection[Any], session_id: str, until: float | None) -> None:
-    """The time of a waiting continuation follows the session's access (module docstring): its own backoff time, or
-    `until` (Unix time of the release of the used-up access) when that is later; with `until` None it is back at its
-    backoff time, so an access that is free again earlier continues the turn at once."""
+    """The time of a waiting continuation follows the session's access order (module docstring): its own backoff
+    time, or `until` (Unix time of the end of the wait the order names) when that is later; with `until` None it is
+    back at its backoff time, so an order that waits no more continues the turn at once."""
     cursor = await conn.execute(
         "SELECT stop_error, attempts, failed_at FROM runner.turn_retry WHERE session_id = %s AND continued_at IS NULL"
         " FOR UPDATE",

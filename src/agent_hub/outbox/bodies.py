@@ -51,6 +51,8 @@ ITEM_KINDS = (
     "session_wait",
     "session_release",
     "child_prompt",
+    "access_observation",
+    "access_refused",
     "job_memory",
 )
 """A copy of `contracts/enums/outbox-item-kinds.json` (a test compares them)."""
@@ -151,6 +153,8 @@ ItemKind = Literal[
     "session_wait",
     "session_release",
     "child_prompt",
+    "access_observation",
+    "access_refused",
     "job_memory",
 ]
 Time = Annotated[
@@ -598,6 +602,50 @@ class SessionWaitBody(Strict):
     dfx_choice: bool
     cause: Literal["model_quota", "github_quota"] = "model_quota"
     at: Time
+
+
+class AccessObservationBody(Strict):
+    """`access_observation` (ADR-818 section 6): the provider's answer to a request a session sent on the access of
+    its order `seq` - a refused credential (`401`, `403`), a limit (`429`), the limit of the per-device DFX key (`402`)
+    or a model the access does not cover (`model_not_in_plan`, then with `model`)."""
+
+    session_id: Uuid7
+    seq: Annotated[int, Field(ge=1, le=MAX_SAFE_INTEGER, strict=True)]
+    status: Literal["401", "403", "429", "402", "model_not_in_plan"]
+    model: ModelId | None = None
+    at: Time
+
+    @model_validator(mode="after")
+    def _model_of_a_refused_model(self) -> AccessObservationBody:
+        _absent_not_null(self, ("model",))
+        if (self.model is not None) != (self.status == "model_not_in_plan"):
+            raise ValueError("model names the model of a refused model, and only that")
+        return self
+
+
+class AccessRefusedBody(Strict):
+    """`access_refused` (ADR-818 section 5): the runner's own check refused the access order `seq` of a session, so
+    it provisioned nothing for it. `reason`: `not_released` (the list of the device state does not release the
+    subscription for the session's organization), `sealed_use` (the sealed use of the record does not allow it),
+    `record_invalid` (the record does not verify), `token_expired`, `unreadable` (the record does not open on the
+    device, or the token file is not the runner's own or not readable), `missing` (no such record, file or key),
+    `order_invalid` (the order names nothing the runner can provision), `model_not_served` (the ordered access does
+    not serve the session's model) or `logs_read` (an order of DFX access for a task that has read production logs,
+    or whose claim the hub refused, ADR-775 section 3)."""
+
+    session_id: Uuid7
+    seq: Annotated[int, Field(ge=1, le=MAX_SAFE_INTEGER, strict=True)]
+    reason: Literal[
+        "not_released",
+        "sealed_use",
+        "record_invalid",
+        "token_expired",
+        "unreadable",
+        "missing",
+        "order_invalid",
+        "model_not_served",
+        "logs_read",
+    ]
 
 
 class SessionReleaseBody(Strict):
@@ -1145,6 +1193,8 @@ BODIES: dict[str, type[Strict]] = {
     "session_wait": SessionWaitBody,
     "session_release": SessionReleaseBody,
     "child_prompt": ChildPromptBody,
+    "access_observation": AccessObservationBody,
+    "access_refused": AccessRefusedBody,
     "job_memory": JobMemoryBody,
 }
 

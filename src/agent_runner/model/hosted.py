@@ -1,38 +1,39 @@
-"""The model access of the user's hosted orchestrator: the subscriptions of every other session (ADR-320 section 1,
-change of 2026-12-04).
+"""The organizations a session may be served for: its own, and for the user's hosted orchestrator those of its owner
+(ADR-320 section 1, change of 2026-12-04; KONZEPT E-73, ADR-818 sections 2, 5 and 10).
 
 Owner's words of 2026-12-04, verbatim: "Du schreibst oben irgendwas von Orchestrator und dein privates Abo. Das hat
 nichts miteinander zu tun. Also der Orchestrator soll ganz normal laufen, nichts privates Abo."
 
 The hosted orchestrator's task lies in the user's private organization (ADR-320 section 1, ADR-082 section 9.6: its
-chat is sealed for that organization only). The platform's pool of subscriptions (`model.operator`) serves the
-organizations the verified platform log grants it - never a private one - so until now the walk of `model.access`
-left the orchestrator only the owner's own subscription, and it waited whenever that was used up (task 01a23640: paused
-for model quota from 2026-12-02 on). Now the walk takes, for such a session, the pool **of an organization of its
-owner** instead:
+chat is sealed for that organization only). The subscriptions of the organizations serve the organizations the
+verified platform log grants them - never a private one - so the hosted orchestrator runs on the subscriptions **of
+an organization of its owner**. **The hub chooses** that organization and the subscription (ADR-818 section 2: the
+rule moved to `agent_hub.models.access` unchanged); this device names no organization and takes none in its place.
 
-- `pool_org(env, desired)` names that organization for a **main session** (depth 0) whose effective rights profile is
-  the built-in `orchestrator` (no operation type: `profiles.state.effective`) in **the private organization of its
-  owner** in the verified log (`orgs.book.private_refusal`: private, the owner its only active user member - the test of
-  the main orchestrator's keys, ADR-082 section 9.6): the first organization (by ID) of the verified logs this device
-  acts in where the owner is an active user member (`orgs.book.user_member`) and that the pool serves
-  (`operator.Pool.serves`: the platform log's grant, or the environment list). None otherwise - every other session,
-  a device without a pool or an owner who belongs to no such organization - and the walk is the one of every session.
-- With a pool organization the walk (`model.access.walk`) leaves out the owner's own subscription and API key and the
-  `platform` step (that budget is the private organization's) and takes the pool's step for the pool organization: the
-  most room first, a wait on the earliest release when every entry is used up - the pool's own rules, the same as for
-  every session of that organization (`model.fallback`; the pause rules of task 01a2421b apply as to them).
+What stays here is the runner's own check of such an order (ADR-090 section 3): `served_for(env, desired)` answers
+the organizations for which a subscription may serve the session -
+
+- every session: its own organization;
+- besides, for a **main session** (depth 0) whose effective rights profile is the built-in `orchestrator` (no
+  operation type: `profiles.state.effective`) in **the private organization of its owner** in the verified log
+  (`orgs.book.private_refusal`: private, the owner its only active user member - the test of the main orchestrator's
+  keys, ADR-082 section 9.6): every organization of the verified logs this device acts in where the owner is an
+  active user member (`orgs.book.user_member`).
+
+`model.ordered.entry` and the renewal of `model.gateways` then check the ordered entry against these organizations:
+the hub's list must release it for one of them, and the sealed use must allow that one. They test membership; they
+never rank or pick among the organizations.
+
 - **Billing** stays the task's (KOR-31, ADR-320 section 1): usage is booked on the private organization and its credit
-  rules hold the session as before (`billing.pause.charged`: every session of a platform device); the pool
-  organization's grant decides only which subscriptions may serve the owner, as for the owner's sessions there.
+  rules hold the session as before (`billing.pause.charged`: every session of a platform device).
 
 **What the hub decides** (00-overview.md B2, stated): which session is the hosted orchestrator comes from the profile
 the hub lists - no verified record of this device marks the task. Everything else comes from this device's verified
-logs: the private organization with the owner as its only user, the owner's membership in the pool organization and
-the pool's grant. So a hub that marks another main session of that private organization as `orchestrator` moves only
-a session **of a member of the pool organization**, whose own sessions there the pool serves anyway, and that session
-then runs with the profile `orchestrator` - no operation type, no file tool, no web search (the runner and the guest
-apply that profile themselves): the most it gains is a session that can do nothing but orchestrate.
+logs: the private organization with the owner as its only user and the owner's membership in the other organization.
+So a hub that marks another main session of that private organization as `orchestrator` moves only a session **of a
+member of the organization it is served for**, whose own sessions there are served anyway, and that session then runs
+with the profile `orchestrator` - no operation type, no file tool, no web search (the runner and the guest apply that
+profile themselves): the most it gains is a session that can do nothing but orchestrate.
 """
 
 from __future__ import annotations
@@ -41,13 +42,10 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from agent_runner.model import operator
 from agent_runner.orgs.book import ATTRIBUTE as BOOK
 from agent_runner.orgs.book import OrgBook, book_for, private_refusal, user_member
 from agent_runner.orgs.db import session as store_session
 from agent_runner.profiles import state as profiles
-from agent_runner.sessions.desired import Desired
-from agent_runner.sessions.records import LocalSession
 
 ORCHESTRATOR = "orchestrator"
 """The name of the built-in profile of the hosted orchestrator's task (`agent_hub.profiles.model.ORCHESTRATOR`)."""
@@ -75,29 +73,25 @@ async def _orchestrator(context: Any, session_id: str, parent_id: str | None) ->
         return await orchestrator_profile(conn, session_id, parent_id)
 
 
-async def pool_org_of(
+async def served_for(
     context: Any, *, session_id: str, parent_id: str | None, depth: int, org_id: str, owner_id: str | None
-) -> str | None:
-    """The organization whose pool serves the hosted orchestrator's main session (module docstring), else None."""
+) -> frozenset[str]:
+    """The organizations a subscription may serve the session for (module docstring): its own, and for the hosted
+    orchestrator's main session those its owner is an active user member of."""
+    own = frozenset({org_id})
     if depth != 0 or owner_id is None or context is None:
-        return None
+        return own
     book = _book(context)
-    if book is None:
-        return None
-    pool = await operator.refreshed(context)
-    if pool is None or not await _orchestrator(context, session_id, parent_id):
-        return None
+    if book is None or not await _orchestrator(context, session_id, parent_id):
+        return own
     if private_refusal(book, org_id, owner_id) is not None:
-        return None
-    for org in book.acting_orgs():
-        if org != org_id and user_member(book, org, owner_id) and pool.serves(org):
-            return org
-    return None
+        return own
+    return own | {org for org in book.acting_orgs() if user_member(book, org, owner_id)}
 
 
-async def pool_org(env: Any, desired: Desired) -> str | None:
-    """`pool_org_of` for a session of the desired state (the walk of `model.access`)."""
-    return await pool_org_of(
+async def of_desired(env: Any, desired: Any) -> frozenset[str]:
+    """`served_for` of a session as its start or resume names it (`sessions.desired.Desired`)."""
+    return await served_for(
         env.context,
         session_id=desired.session_id,
         parent_id=desired.parent_session_id,
@@ -107,13 +101,9 @@ async def pool_org(env: Any, desired: Desired) -> str | None:
     )
 
 
-async def org_for(context: Any, session: LocalSession) -> str:
-    """The organization a local session's pool entries are judged for: the pool organization of the hosted
-    orchestrator, else the session's own (the renewal in `model.gateways` and the used-up check of `model.fallback`
-    follow the walk, so a bound orchestrator is never taken off the pool as "not served")."""
-    if context is None or _book(context) is None:
-        return session.org_id  # nothing is proven without a book of verified logs
-    found = await pool_org_of(
+async def of_session(context: Any, session: Any) -> frozenset[str]:
+    """`served_for` of a local session (`sessions.records.LocalSession`): the renewal of a bound session."""
+    return await served_for(
         context,
         session_id=session.id,
         parent_id=session.parent_id,
@@ -121,4 +111,3 @@ async def org_for(context: Any, session: LocalSession) -> str:
         org_id=session.org_id,
         owner_id=session.owner_id,
     )
-    return session.org_id if found is None else found

@@ -6,7 +6,8 @@
 // session an orchestrator" where the hub allows it (`OrchestratorAction`, ADR-082 section 6). The session row comes from
 // `GET /v1/sessions/{id}`, the task (title, sibling and child rows) from `GET /v1/tasks/{task}`; the chat events of the
 // session are read newest page first, older pages on "Load more" (`useChatPaging`). Below the facts the header names
-// the Claude subscriptions that served the session with their figures (`SessionServed`, ADR-103 section 5).
+// the Claude subscriptions that served the session with their figures (`SessionServed`, ADR-103 section 5) and why it
+// runs on its model access (`SessionAccess`, ADR-818 section 8).
 import { lazy, Suspense, useEffect, useMemo } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { CHAT_KINDS } from '../../../core/chat/actions';
@@ -27,6 +28,7 @@ import { LoadError } from '../errors/pages';
 import { SessionFacts, SessionState } from '../../task-tabs/sessions/SessionsTab';
 import { ChildrenTab } from './children/ChildrenTab';
 import { OrchestratorAction } from './OrchestratorAction';
+import { SessionAccess } from './SessionAccess';
 import { WorkvmPanel } from './WorkvmPanel';
 import { WorkvmRuntime } from './WorkvmRuntime';
 import { Timeline } from '../../task-tabs/chat/Timeline';
@@ -96,6 +98,7 @@ function SessionView({ entry }: { readonly entry: SessionEntry }) {
         </h1>
         <SessionFacts node={{ entry }} />
         <SessionServed org={org} session={session} />
+        <SessionAccess session={session} />
         <WorkvmRuntime wg={wg} task={task} session={session} />
         <OrchestratorAction entry={entry} depth={node?.depth ?? 0} />
       </header>

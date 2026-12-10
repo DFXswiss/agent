@@ -1,11 +1,12 @@
 // The newest model switch of a task (ADR-081 section 5): when the platform moves a session to another model access
 // (its access was used up, could not be used or was released again) or continues a session whose access the provider
-// refused once it was renewed (`renewed`, HOT-26), the runner writes the audit row
-// `session.model_switched` with the access kinds and models before and after, the cause and the release time of the
-// used-up access – metadata only. The task view shows the newest one as a line ("Model switched: … → …"). The hub
-// names it with the task (`model_switch` of `GET /v1/tasks/{task}`, contracts/changes/TASK-SESSION-FACTS.md; `loadTask`
-// keeps it in the store, slice `tasks`); one that does not have this form (an access or a cause outside the closed
-// lists of the contract) counts as none.
+// refused once it was renewed (`renewed`, HOT-26), the hub writes the audit row
+// `session.model_switched` with its new access order (ADR-818 section 6; a runner from before ADR-818, which chooses
+// itself, still sends the row as an audit item) with the access kinds and models before and after, the cause and the
+// release time of the used-up access – metadata only. The task view shows the newest one as a line
+// ("Model switched: … → …"). The hub names it with the task (`model_switch` of `GET /v1/tasks/{task}`,
+// contracts/changes/TASK-SESSION-FACTS.md; `loadTask` keeps it in the store, slice `tasks`); one that does not have
+// this form (an access or a cause outside the closed lists of the contract) counts as none.
 import { parseTime } from '../encoding/time';
 import { isRecord } from '../registry';
 

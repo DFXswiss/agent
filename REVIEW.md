@@ -156,9 +156,9 @@ it. No test of this repository catches these mistakes. Each of these is a defect
 
 A change that gives a runner device of the platform - by its role: the code, install profiles and runbooks that run on a device that provides VMs for the sessions and the work of the platform (the login VMs a central executor starts for its own logins do not make its host one, ADR-538) - a new way to hold, store, open, renew, measure or log in a subscription or credential, to run an operation or device request with a credential, or to need Claude Code, Chromium or another login program on its host is a defect ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)). So is a new `AGENT_RUNNER_*` setting of a runner device that names a credential file. Not a defect: code of the central executor (ADR-538 §1), also where it reuses handlers that live in `src/agent_runner` today, as long as it never runs on a device that provides VMs for the sessions and the work of the platform; changes that devices of an organization need under the recorded exception of ADR-538 §6 until D-538-1; the registry token of the CI controller's image builds and the code that holds and uses it, within the bounds of its recorded exception in ADR-538 §6, until package P4; and fixes of the functions that still exist on runner devices until the strip of ADR-538 (its open deviation in KONZEPT part D) - moving them to the central executor is the way forward.
 
-## A device decides nothing (E-73)
+## A device decides nothing (E-74)
 
-This is a general rule of the owner ([KONZEPT E-73](docs/platform/KONZEPT.md#e-73),
+This is a general rule of the owner ([KONZEPT E-74](docs/platform/KONZEPT.md#e-74),
 [ADR-820](docs/platform/adr/820-a-device-decides-nothing.md)), in the owner's words: „Die einzelnen Geräte sind
 eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu tun, was der Hub ihnen vorgibt.“ The
 device is the runner (`src/agent_runner`, also `agent-ci` and the Mac controller, with the legacy modules it imports:

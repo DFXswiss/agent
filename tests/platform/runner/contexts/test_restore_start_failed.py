@@ -27,7 +27,7 @@ from agent_runner.sessions.start import Starter, without_speaker
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig
-from ..sessions.kit import TASK, desired, session_id, wire
+from ..sessions.kit import TASK, deciding, desired, session_id, wire
 from .kit import CKit, archive, ckit, context_json
 from .test_checkpoint import due_now, objects, observe
 from .test_restore import TS, checkpointed, fallback_reasons, forge, name_context, start
@@ -170,9 +170,9 @@ def test_a_checkpoint_the_hub_refuses_is_left_out_on_another_device_at_once(rig:
         ck = await ckit(env)
         object_id = forge(ck)
         refused = {"object_id": object_id}
-        ck.pk.kit.session_env.desired = {
-            "sessions": [{**wire(desired(2)), "resume_from": session_id(1), "context_refused": refused}]
-        }
+        ck.pk.kit.session_env.desired = deciding(
+            {"sessions": [{**wire(desired(2)), "resume_from": session_id(1), "context_refused": refused}]}
+        )
         sleeps = len(env.clock.sleeps)
         request = await start(ck)
         assert "restore" not in request
@@ -195,7 +195,9 @@ def test_a_refused_checkpoint_is_not_replaced_by_an_older_one(rig: Rig) -> None:
         ck, older = await checkpointed(env)
         refused = forge(ck)
         name_context(ck, 2, refused)
-        ck.pk.kit.session_env.desired = {"sessions": [{**wire(desired(2)), "context_refused": {"object_id": refused}}]}
+        ck.pk.kit.session_env.desired = deciding(
+            {"sessions": [{**wire(desired(2)), "context_refused": {"object_id": refused}}]}
+        )
         request = await start(ck)
         assert "restore" not in request
         assert older != refused
@@ -219,7 +221,7 @@ async def sealed(env: Any, ck: CKit, sid: str) -> str:
 def refuse(ck: CKit, n: int, object_id: str) -> None:
     """The hub refuses `object_id` to main session `n`, which continues session 1."""
     entry = {"resume_from": session_id(1), "context_refused": {"object_id": object_id}}
-    ck.pk.kit.session_env.desired = {"sessions": [{**wire(desired(n)), **entry}]}
+    ck.pk.kit.session_env.desired = deciding({"sessions": [{**wire(desired(n)), **entry}]})
 
 
 def test_a_refused_checkpoint_leaves_a_pending_one_of_the_source_in_place(rig: Rig) -> None:
@@ -260,12 +262,12 @@ def test_a_checkpoint_of_a_session_served_across_families_is_never_restored(rig:
         own = await sealed(env, ck, sid)  # a pending checkpoint of the source the hub does not hold
         refused = forge(ck)
         entry = {"resume_from": sid, "context_refused": {"object_id": refused, "reason": restore_module.MODEL_FAMILY}}
-        ck.pk.kit.session_env.desired = {"sessions": [{**wire(desired(2)), **entry}]}
+        ck.pk.kit.session_env.desired = deciding({"sessions": [{**wire(desired(2)), **entry}]})
         assert (await start(ck))["restore"]["object_id"] == own  # a healthy source
         assert any(f"object_id={refused} reason=model_family" in line for line in ck.lines)
         async with env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET model_crossed = true WHERE id = %s", (sid,))
-        ck.pk.kit.session_env.desired = {"sessions": [{**wire(desired(3)), **entry}]}
+        ck.pk.kit.session_env.desired = deciding({"sessions": [{**wire(desired(3)), **entry}]})
         sleeps = len(env.clock.sleeps)
         request = await start(ck, 3)
         assert "restore" not in request
@@ -273,9 +275,9 @@ def test_a_checkpoint_of_a_session_served_across_families_is_never_restored(rig:
         assert len(env.clock.sleeps) == sleeps
         assert await fallback_reasons(ck) == [restore_module.MODEL_FAMILY_CHANGED]
         # a refusal without a cached checkpoint to fall back on
-        ck.pk.kit.session_env.desired = {
-            "sessions": [{**wire(desired(4)), "context_refused": entry["context_refused"]}]
-        }
+        ck.pk.kit.session_env.desired = deciding(
+            {"sessions": [{**wire(desired(4)), "context_refused": entry["context_refused"]}]}
+        )
         assert "restore" not in await start(ck, 4)
         assert await fallback_reasons(ck) == [restore_module.MODEL_FAMILY_CHANGED] * 2
         # another reason, or none, is a failed start's refusal
@@ -297,7 +299,7 @@ def test_a_cached_checkpoint_of_a_crossed_session_is_never_restored_without_a_re
         own = await sealed(env, ck, sid)
         async with env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET model_crossed = true WHERE id = %s", (sid,))
-        ck.pk.kit.session_env.desired = {"sessions": [{**wire(desired(2)), "resume_from": sid}]}
+        ck.pk.kit.session_env.desired = deciding({"sessions": [{**wire(desired(2)), "resume_from": sid}]})
         request = await start(ck)
         assert "restore" not in request
         assert request["harness"]["context_markdown"].endswith(restore_module.MODEL_FAMILY_LINE)
@@ -326,11 +328,11 @@ def test_a_cached_checkpoint_of_a_session_crossed_before_the_binding_is_never_re
                 (FLASH, sid),
             )
         refused = {"object_id": forge(ck), "reason": restore_module.MODEL_FAMILY}
-        ck.pk.kit.session_env.desired = {
-            "sessions": [{**wire(desired(2)), "resume_from": sid, "context_refused": refused}]
-        }
+        ck.pk.kit.session_env.desired = deciding(
+            {"sessions": [{**wire(desired(2)), "resume_from": sid, "context_refused": refused}]}
+        )
         assert "restore" not in await start(ck)
-        ck.pk.kit.session_env.desired = {"sessions": [{**wire(desired(3)), "resume_from": sid}]}
+        ck.pk.kit.session_env.desired = deciding({"sessions": [{**wire(desired(3)), "resume_from": sid}]})
         assert "restore" not in await start(ck, 3)
         assert await fallback_reasons(ck) == [restore_module.MODEL_FAMILY_CHANGED] * 2
         assert sum(f"object_id={own} reason=model_family" in line for line in ck.lines) == 2

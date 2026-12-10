@@ -3,7 +3,8 @@
 Status: Accepted (2026-11-25); amended by ADR-703 (2026-12-03): §3 - the hub's mirror of the use also decides which
 other users see a subscription their sessions may use
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §2 and §4: login, renewal and measurement run in the central executor, not on a runner device of the platform; devices of an organization keep this decision until D-538-1 (§6).
-Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-73): §4 - the hub names the measuring device; the devices no longer elect one among themselves.
+Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): §3 - the hub chooses which subscription a session uses; the runner opens the ordered records and, only to check their sealed use while a gateway holds their token, the records its live sessions are bound to - no other listed record -, and uses a record only after its check of the sealed use.
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-74): §4 - the hub names the measuring device; the devices no longer elect one among themselves.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-07](../KONZEPT.md#e-07), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -101,7 +102,11 @@ Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-73): �
   /v1/device/subscriptions/{id}`, eligible for the owner's `CK`), verifies it as every record and uses it for a
   session of organization O only when the sealed `use` allows O (and, ADR-788, the row names O). A hub can hide a
   subscription, never widen its use.
-  A device that cannot open the owner's `CK` cannot use the subscription (it is skipped).
+  A device that cannot open the owner's `CK` cannot use the subscription (it is skipped). (Amended by
+  [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §5, 2026-12-08: the runner no longer fetches and
+  opens every listed record; it opens the records the hub's access orders name and, only to check their sealed use
+  while a gateway holds their token, the records its live sessions are bound to - no other listed record -, makes
+  the same checks and reports a refusal instead of taking another record.)
 - **Selection** (05-runner §10.1): the shared subscriptions join the operator pool of ADR-052 as a second source
   beside the token files. `auto`: own subscription (primary) → own API key → **pool** (token files for approved
   organizations, shared subscriptions whose `use` allows the session's organization - amended by
@@ -111,7 +116,10 @@ Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-73): �
   rules of ADR-052 and ADR-081 apply unchanged (most room, fewest bound sessions, binding to the source not the value,
   blocks on `401`/`403` until the source changes – a new login is a new record version –, exhaustion, cost class
   `dfx`, reported as `claude_subscription`). Pool entries of records are named `sub-<record ID>` in bindings, limits
-  and logs; the `operator_quota` snapshot lists the token files only (records are measured per record, §4).
+  and logs; the `operator_quota` snapshot lists the token files only (records are measured per record, §4). (Amended
+  by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2 to §4 and §6, 2026-12-08: the hub walks this
+  order and chooses within the pool - the most free quota by the figure of "My subscriptions", less the starts in
+  flight -, and it keeps the blocks and the exhaustion.)
 - A use switched off (new version without the organization) withdraws the subscription at the next renewal: a bound
   session moves to another usable pool entry in place, or waits/fails as for an exhausted pool (ADR-081). (Amended by
   [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §4: the same for every end of a release; without
