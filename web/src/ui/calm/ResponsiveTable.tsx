@@ -1,0 +1,141 @@
+// A table that never scrolls sideways (ADR-796: no horizontal overflow). Each column has a priority: 1 is always
+// shown, 2 from `md`, 3 from `lg`. Below `md` each row is a stacked card with its cells as "label: value" lines – the
+// label is the column header, taken from `data-label` by the cell's `before:` content, as the phone cards of the task
+// list do –; from `md` it is a table whose cells break long words instead of widening it. One markup for both – the same cells, laid
+// out by the breakpoint – so nothing is rendered twice (06-web.md section 12.3b); the roles are set explicitly because
+// a table laid out as blocks would lose them. A header may order the rows (`aria-sort`, a button); a cell may hold a
+// `UsageBar`. The table is for the bounded rows of a landing page (at most `limit`, 10) and marks its body with
+// `data-calm-list`; a longer list is a sub-page (`FullListPage`).
+import '../../core/i18n/lazy/calm';
+import type { ReactNode } from 'react';
+import { useI18n } from '../i18n';
+import type { RowAttributes } from '../lists/WindowedList';
+import { OVERVIEW_LIMIT } from './Overview';
+
+export type Priority = 1 | 2 | 3;
+
+export interface Column<T> {
+  readonly id: string;
+  /** The header, also the label of the cell in a stacked card. */
+  readonly header: string;
+  readonly cell: (row: T) => ReactNode;
+  /** 1 (default): always shown, 2: from `md`, 3: from `lg`. */
+  readonly priority?: Priority;
+  /** Numbers stand at the end of their column. */
+  readonly align?: 'start' | 'end';
+  /** The header orders the rows (with `onSort`). */
+  readonly sortable?: boolean;
+}
+
+export interface TableSort {
+  readonly column: string;
+  readonly direction: 'asc' | 'desc';
+}
+
+export interface ResponsiveTableProps<T> {
+  /** The accessible name of the table. */
+  readonly label: string;
+  readonly columns: readonly Column<T>[];
+  /** The rows in their order; only the first `limit` are shown. */
+  readonly rows: readonly T[];
+  readonly getKey: (row: T) => string;
+  readonly limit?: number;
+  /** The current order and the request to order by a column (the caller orders the rows and flips the direction). */
+  readonly sort?: TableSort;
+  readonly onSort?: (column: string) => void;
+  readonly rowAttributes?: (row: T) => RowAttributes;
+  /** The test id of the table; its rows are `<testId>.row`, cells `<testId>.cell`, sort buttons `<testId>.sort`. */
+  readonly testId?: string;
+}
+
+/** A cell per priority: a "label: value" line of the card below `md` (the label left, from `data-label`, the value
+ *  right; a line of text is 32 px high, a control in it brings its own touch target), a table cell from its breakpoint. A cell without any content (its column
+ *  rendered nothing for this row: no notice, no warning) is no line of the card – a label with nothing beside it
+ *  only makes the card longer –; in the table it stays, as the empty cell of its column. */
+const CELL: Readonly<Record<Priority, string>> = {
+  1:
+    'flex min-h-8 items-center justify-end gap-2 text-right before:mr-auto before:shrink-0 before:text-left ' +
+    'before:text-xs before:font-normal before:text-gray-600 before:content-[attr(data-label)] empty:hidden ' +
+    'md:table-cell md:min-h-0 md:text-left md:before:content-none md:empty:table-cell',
+  2: 'hidden md:table-cell',
+  3: 'hidden lg:table-cell',
+};
+const HEAD: Readonly<Record<Priority, string>> = { 1: '', 2: '', 3: 'hidden lg:table-cell' };
+const ARIA_SORT = { asc: 'ascending', desc: 'descending' } as const;
+
+export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
+  const { label, columns, rows, getKey, limit = OVERVIEW_LIMIT, sort, onSort, testId = 'calm.table' } = props;
+  const { t } = useI18n();
+  return (
+    <table role="table" aria-label={label} className="block w-full min-w-0 text-sm md:table" data-testid={testId}>
+      <thead role="rowgroup" className="hidden md:table-header-group">
+        <tr role="row">
+          {columns.map((column) => {
+            const sorted = sort?.column === column.id ? sort.direction : null;
+            return (
+              <th
+                key={column.id}
+                role="columnheader"
+                scope="col"
+                {...(sorted !== null && { 'aria-sort': ARIA_SORT[sorted] })}
+                className={`border-b border-gray-200 px-3 py-2 text-xs font-medium text-gray-600 ${
+                  column.align === 'end' ? 'text-right' : 'text-left'
+                } ${HEAD[column.priority ?? 1]}`}
+                data-column={column.id}
+              >
+                {column.sortable === true && onSort !== undefined ? (
+                  <button
+                    type="button"
+                    className="-my-2 inline-flex min-h-11 min-w-11 items-center gap-1 rounded font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
+                    aria-label={t('calm.table.sort', { column: column.header })}
+                    onClick={() => onSort(column.id)}
+                    data-testid={`${testId}.sort`}
+                    data-column={column.id}
+                  >
+                    {column.header}
+                    <svg viewBox="0 0 20 20" className="h-3 w-3 shrink-0" aria-hidden="true" focusable="false">
+                      <path d="M10 3l4 5H6z" fill="currentColor" opacity={sorted === 'asc' ? 1 : 0.3} />
+                      <path d="M10 17l4-5H6z" fill="currentColor" opacity={sorted === 'desc' ? 1 : 0.3} />
+                    </svg>
+                  </button>
+                ) : (
+                  column.header
+                )}
+              </th>
+            );
+          })}
+        </tr>
+      </thead>
+      <tbody role="rowgroup" className="flex min-w-0 flex-col gap-2 md:table-row-group" data-calm-list="">
+        {rows.slice(0, limit).map((row) => {
+          const { className = '', ...data } = props.rowAttributes?.(row) ?? {};
+          return (
+            <tr
+              key={getKey(row)}
+              role="row"
+              className={`flex min-w-0 flex-col rounded-lg border border-gray-200 bg-white px-3 py-1 md:table-row md:rounded-none md:border-0 md:p-0 ${className}`}
+              data-calm-item=""
+              data-testid={`${testId}.row`}
+              {...data}
+            >
+              {columns.map((column) => (
+                <td
+                  key={column.id}
+                  role="cell"
+                  className={`min-w-0 align-middle [overflow-wrap:anywhere] md:border-b md:border-gray-100 md:px-3 md:py-2 ${
+                    column.align === 'end' ? 'md:text-right' : ''
+                  } ${CELL[column.priority ?? 1]}`}
+                  data-testid={`${testId}.cell`}
+                  data-column={column.id}
+                  data-label={column.header}
+                >
+                  {column.cell(row)}
+                </td>
+              ))}
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}

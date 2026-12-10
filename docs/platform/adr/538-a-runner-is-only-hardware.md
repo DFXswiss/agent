@@ -518,6 +518,11 @@ path is removed only after every running session moved over by itself.
 2. **P1 hub**: central certificate, routing of device requests and operations to central executors, the
    pull-request outcome reports of central executors (section 4), a flag in the
    desired state that tells runner devices which functions are central. Without a central executor nothing changes.
+   Built (`agent_hub.central`, hub migration `0106_central_executor`; 03-api.md §4.16a, 04-crypto.md §4.15a): the
+   operator command `agent-hub platform central`; a central executor takes a function once its runner announces it
+   (`central.requests`, `central.operations`, `central.pull_outcomes`), and an operation goes to it only when the
+   session's runner announces `central.handover` (P4), so no runner of today changes; the scheduler places no session
+   on a device a central certificate names. Devices of an organization stay outside (section 6, D-538-1).
 3. **P2 central executor live**: enrolled, certified, holds the platform key; takes `claude.login`, the checks,
    renewal and quota measurement. The runner devices stop electing themselves for measurement when the desired state
    says so, and hand their pending renewal rows sealed to the central executor (section 6).

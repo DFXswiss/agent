@@ -237,6 +237,8 @@ KOR51_AUDIT = "agent_profile.set agent_profile.delete task.agent_profile"
 KOR56_AUDIT = "support.people support.write support.name"
 # ADR-470 (contracts/changes/ADR-470.md): the platform key stored by the operator and wraps stored by a platform device
 ADR470_AUDIT = "platform_key.put platform_key.wraps"
+# ADR-538 step P1 (contracts/changes/ADR-538.md): the operator stored the central certificate of a platform device
+ADR538_AUDIT = "platform_central.put"
 # ADR-107 section 5 (contracts/changes/KOR-77.md): the ticket fields of a task changed
 KOR77_AUDIT = "task.fields"
 # ADR-455 section 4 (contracts/changes/TICKETS.md): a link between two tasks created or deleted, a row on each task

@@ -7,7 +7,13 @@
 - `POST /volume/invite {}`: a new admin invitation of the volume org (`{"code"}`), joined by a browser user of a
   volume project with the suite's `joinWithCode` (its own passkey and identity).
 - `POST /volume/joined {"user_id"}`: what the joined user needs to see at volume: the notifications (rows of the
-  notifications area, content-free) and the platform role `inviter` (the platform invitations screen).
+  notifications area, content-free), the platform role `inviter` (the platform invitations screen and the platform
+  overview) and, once per hub, the fleet of the platform overview (`fleet`: further devices, VMs of every group,
+  foreign organizations).
+- `POST /volume/subscriptions {"user_id"}`: what the Claude subscriptions of the joined user need at volume, after the
+  user's own client wrote the records (`web/e2e/volume/fixtures.ts`; a record is sealed under its owner's credential
+  key, which this process never holds): their readings, the usage per person and session, and the subscriptions of
+  another owner (the founder) shared with the volume org (`subscriptions`).
 - `POST /volume/live {"seconds", "rate"}`: live load for `seconds` - session events of the live sessions (in other
   tasks of the big workgroup), about `rate` per second in total, stored and announced like the outbox does.
 
@@ -24,7 +30,15 @@ The data set is built the way the clients build it - nothing bypasses the encryp
   big transactions; rows without content (tasks, sessions, operations, notifications) are inserted directly, like
   `scripts/hub_test_events.py` does for subagent sessions;
 - the pull-request links are made by the founder through the hub's `link_by_user` (the route's store step) with the
-  body sealed under the workgroup key and the tag of 04-crypto.md section 4.11a, like a browser links an address.
+  body sealed under the workgroup key and the tag of 04-crypto.md section 4.11a, like a browser links an address;
+- the fleet (after the join, never cached: presence and samples are of the running hub): the further platform devices
+  enroll and are certified like every device of the double (`create_device`); the foreign organizations are created
+  through `create_org` by founders of their own, a private one with a platform invitation bound to its founder as a
+  registration binds it; VMs and metric samples are rows without content, as the outbox stores them, and the samples
+  of the online devices are written again every few seconds, as a runner samples;
+- the subscriptions of the founder are records sealed under a credential key of its own (first epoch through the
+  hub's `rotate`, records through `put_identity`, the use mirror through `set_use`); readings go through the hub's
+  `store_reading`, usage through the statement of the hub's outbox handler (`agent_hub.subscriptions.outbox.UPSERT`).
 
 Sizes (`COUNTS`, overridable per request) and why: `docs/platform/decisions/KOR-35.md`.
 """
@@ -51,7 +65,9 @@ from agent_hub.community import crypto as community_format
 from agent_hub.community import distribution as community_keys
 from agent_hub.community import store as community_store
 from agent_hub.contexts import store as context_store
+from agent_hub.credentials import records as credential_records
 from agent_hub.crypto import context as context_format
+from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto import event as event_format
 from agent_hub.crypto import invite as invite_format
 from agent_hub.crypto import wrap as wrap_format
@@ -65,6 +81,10 @@ from agent_hub.log.entries import entry_hash, sign_log_entry
 from agent_hub.orgs.append import Appender, AppendResult, append_batch
 from agent_hub.orgs.genesis import create_org
 from agent_hub.stream.publish import Audience, publish
+from agent_hub.subscriptions import store as subscription_store
+from agent_hub.subscriptions.outbox import UPSERT as USAGE_UPSERT
+from agent_hub.subscriptions.outbox import slot_of
+from agent_hub.wraps.rules import cred_epoch
 
 Json = dict[str, Any]
 Pool = ConnectionPool[psycopg.Connection[Any]]
@@ -89,10 +109,37 @@ COUNTS: dict[str, int] = {
     "task_links": 1_000,
     "log_queries": 500,
     "shared_subscriptions": 400,
+    "subscriptions": 64,
+    "subscription_sessions": 300,
+    "subscription_people": 5,
+    "founder_subscriptions": 12,
+    "fleet_devices": 4,
+    "fleet_vms": 235,
+    "fleet_orgs": 6,
 }
 """The data set of ADR-086 section 4 (operations: one card per chat round, so `chat_per_kind` of them). Members, org
 devices and open org invitations stay below the ADR's 500/600/1 000 while the first sign-in of a browser into an org
-with about 3 300 membership-log entries does not finish within 5 minutes (decisions/KOR-35.md section 7)."""
+with about 3 300 membership-log entries does not finish within 5 minutes (decisions/KOR-35.md section 7). The
+subscriptions and the fleet are the sizes of the calm pages (ADR-796; decisions/KOR-35.md section 20)."""
+FLEET_ONLINE = 3
+"""How many of the further devices of the fleet are online (the volume device itself stays offline)."""
+FLEET_SAMPLE_SECONDS = 20.0
+"""How often the VMs of the online fleet devices are sampled again (a sample older than 60 s is stale)."""
+SUBSCRIPTION = credential_records.SUBSCRIPTION
+VM_ROW = (
+    "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib, created_at, state_at)"
+    " VALUES (%s, %s, %s, %s, 'golden-1', 4, 8192, 100, %s, %s)"
+)
+SAMPLE_ROW = (
+    "INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, cpu_ratio, mem_used_bytes,"
+    " mem_limit_bytes, disk_used_bytes, disk_limit_bytes, net_rx_bytes, net_tx_bytes, uptime_seconds, reachable, state,"
+    " cpus, mem_alarms) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true, %s, %s, %s)"
+    " ON CONFLICT DO NOTHING"
+)
+GIB = 1024**3
+Sample = tuple[str, str, str, str | None, float, int, str, int, list[str]]
+"""A sampled entity of the fleet: kind, ID, device, session (a work VM's), CPU, memory in use, state, CPUs, memory
+alarms."""
 BATCH = 2_000
 """Events per `append_events` transaction."""
 EXPIRES = timedelta(days=20)
@@ -176,7 +223,10 @@ class Org:
             "sig": signature,
         }
 
-    def seal(self, author: Actor, kind: str, body: object, *, scope: str = "wg", **header: str) -> Json:
+    def seal(
+        self, author: Actor, kind: str, body: object, *, scope: str = "wg", at: datetime | None = None, **header: str
+    ) -> Json:
+        """A sealed, signed event of `author`; `at`: its time (default: now)."""
         scope_id = self.wg if scope == "wg" else self.id
         fields = event_format.new_header(
             id=str(uuid7()),
@@ -186,7 +236,7 @@ class Org:
             epoch=1,
             author=author.id,
             kind=kind,
-            ts=format_time(now()),
+            ts=format_time(at or now()),
             lh=len(self.entries) - 1,
             **({"wg": self.wg} if scope == "wg" else {}),
             **header,
@@ -263,6 +313,9 @@ class Seeder:
         self.root_key = b""
         self.community_key: tuple[int, bytes] | None = None
         """The community epoch and key the founder holds (it serves the key requests of the lane)."""
+        self.fleet_seeded = False
+        self.fleet_samples: list[Sample] = []
+        """The device and VM samples of the online fleet devices, written again every `FLEET_SAMPLE_SECONDS`."""
 
     # --- routes ---
 
@@ -423,19 +476,32 @@ class Seeder:
             "timings": timings,
         }
 
-    def create_org(self, founder: Actor, org: Org) -> None:
+    def genesis(self, founder: Actor, org: Org, name: str, *, private_invite: str | None = None) -> None:
+        """A new org of a new founder through the orgs area (`create_org`): the founder's principal, the genesis entry,
+        the founder's wraps and the three profiles; with `private_invite` (a platform invitation, bound to the founder
+        here as its registration binds it) a private one."""
         at = now()
         with self.pool.connection() as connection, connection.transaction():
             insert_user(connection, founder, at)
+            if private_invite is not None:
+                connection.execute(
+                    "UPDATE hub.invite SET registered_user = %s, registered_at = %s WHERE id = %s",
+                    (founder.id, at, private_invite),
+                )
         genesis = org.add(
-            "genesis", founder, subject=founder.id, pub=founder.identity.public(), default_wg=org.wg, private=False
+            "genesis",
+            founder,
+            subject=founder.id,
+            pub=founder.identity.public(),
+            default_wg=org.wg,
+            private=private_invite is not None,
         )
         kem = founder.identity.kem_public()
         wraps = [org.wrap(founder, "org", org.id, founder.id, kem), org.wrap(founder, "wg", org.wg, founder.id, kem)]
         events = [
-            org.seal(founder, "org.profile", {"name": "Volume"}, scope="org"),
-            org.seal(founder, "wg.profile", {"name": "Volume work"}, scope="org", wg=org.wg),
-            org.seal(founder, "member.profile", {"display_name": "Volume founder"}, scope="org", ref=founder.id),
+            org.seal(founder, "org.profile", {"name": name}, scope="org"),
+            org.seal(founder, "wg.profile", {"name": f"{name} work"}, scope="org", wg=org.wg),
+            org.seal(founder, "member.profile", {"display_name": f"{name} founder"}, scope="org", ref=founder.id),
         ]
         with self.pool.connection() as connection, connection.transaction():
             create_org(
@@ -444,10 +510,13 @@ class Seeder:
                 genesis=genesis,
                 wraps=wraps,
                 events=events,
-                platform_invite_id=None,
+                platform_invite_id=private_invite,
                 now=now(),
                 root_key=self.root_key,
             )
+
+    def create_org(self, founder: Actor, org: Org) -> None:
+        self.genesis(founder, org, "Volume")
         # platform access (operator) and the platform device of the sessions (offline: never a candidate of others)
         self.director.append({"type": "org_platform_access", "org": org.id, "granted": True})
         device_id = self.director.create_device(False, 0, 0, exclusive=False)
@@ -747,9 +816,7 @@ class Seeder:
                     operation,
                 )
             )
-            for kind, body, on, ref in kinds:
-                header = {"task": task, "session": on, **({"ref": ref} if ref else {})}
-                device_events.append(org.seal(device, kind, body, **header))
+            device_events.extend(self.round_events(org, device, task, kinds))
             marks.append(len(device_events))
         largest = ""
         if big_items:
@@ -812,6 +879,20 @@ class Seeder:
         # a later main session (a restart of the task): its countdown item comes last in the timeline
         self.session(org, task)
         return {"session": session, "child": child, "operation": largest or operations[-1][0]}
+
+    @staticmethod
+    def round_events(org: Org, device: Actor, task: str, kinds: Sequence[tuple[str, object, str, str]]) -> list[Json]:
+        """The sealed device events `(kind, body, session, ref)` of one chat round, in order. The file changes of a run
+        carry one time: the chat orders by time, then by storage order, and the round's prompt - sealed before the
+        round, stored after it - shares its millisecond with the round's first events; with the millisecond ticking
+        between two files it sorted between them and split the file group (one seed in about ten)."""
+        found = []
+        run: datetime | None = None
+        for kind, body, on, ref in kinds:
+            header = {"task": task, "session": on, **({"ref": ref} if ref else {})}
+            run = (run or now()) if kind == "session.file" else None
+            found.append(org.seal(device, kind, body, at=run, **header))
+        return found
 
     def accepts_workvm(self, org: Org, task: str, session: str) -> bool:
         """Whether the hub stores `workvm.*` events of the session's device (it refused them while its E7 check did not
@@ -950,7 +1031,7 @@ class Seeder:
                     org_events.append(org.seal(founder, "whiteboard.entry", body, scope="org", ref=ref))
                 else:
                     extra = {"task": task} if level == "task" else {}
-                    events.append(org.seal(founder, "whiteboard.entry", body, ref=ref, **extra))
+                    events.append(org.seal(founder, "whiteboard.entry", body, at=None, ref=ref, **extra))
         history = str(uuid7())
         base = org.seal(founder, "whiteboard.entry", {"level": "workgroup", "text": self.version_text(0)}, ref=history)
         self.store(founder, org_events)
@@ -1278,7 +1359,268 @@ class Seeder:
                 rows,
             )
         self.director.append({"type": "role_grant", "subject": user_id, "role": "inviter"})
+        self.fleet(self.sizes())
         return {}
+
+    def sizes(self) -> dict[str, int]:
+        """The sizes of this hub's data set: those of its seed, and `COUNTS` for a size the seed did not name."""
+        return {**COUNTS, **self.status().get("data", {}).get("counts", {})}
+
+    # --- the fleet of the platform overview (ADR-796; decisions/KOR-35.md section 20) ---
+
+    def fleet(self, counts: Mapping[str, int]) -> None:
+        """Once per hub: `fleet_devices` further platform devices (`FLEET_ONLINE` of them online), `fleet_orgs` foreign
+        organizations and `fleet_vms` VMs over the devices in five of the six groups of the platform overview
+        (`agent_hub.platform.fleet.GROUPS`): of 20 VMs 10 run for a workgroup, 3 wait in the pool, 4 are work VMs of
+        sessions (on the online devices: the hub lists a work VM only while it is sampled), 2 are stopped and 1 is
+        broken. No runner reports a CI VM (the group `ci` is reserved), so the data set has none."""
+        org, own = self.org, self.device
+        if org is None or own is None:
+            raise RuntimeError("the volume data set is not seeded")
+        with self.lock:
+            if self.fleet_seeded:
+                return
+            self.fleet_seeded = True
+        devices = [own.id]
+        for index in range(counts["fleet_devices"]):
+            devices.append(self.director.create_device(index < FLEET_ONLINE, 2, 0, exclusive=False))
+        online = devices[1 : 1 + FLEET_ONLINE]
+        wgs = [org.wg, *self.foreign_orgs(counts["fleet_orgs"])]
+        at = now()
+        vms: list[tuple[str, str, str | None, str, datetime, datetime]] = []
+        samples: list[Sample] = [("device", device, device, None, 3.2, 96 * GIB, "ready", 16, []) for device in devices]
+        for index in range(counts["fleet_vms"]):
+            kind = index % 20
+            device = devices[(index // 20 + kind) % len(devices)]
+            used = (20 + index * 37 % 75) * 8 * GIB // 100
+            alarms = ["pressure"] if index % 23 == 0 else []
+            if 13 <= kind <= 16:  # a work VM of a live session, on an online device
+                if not online or not self.live:
+                    continue
+                device = online[index % len(online)]
+                session = self.live[index % len(self.live)][1]
+                samples.append(("workvm", "wvm-" + secrets.token_hex(4), device, session, 0.8, used, "running", 4, []))
+                continue
+            vm = "vm-" + secrets.token_hex(4)
+            pool = 10 <= kind <= 12
+            state = "pool" if pool else ("stopped" if kind == 17 else "stopping" if kind == 18 else "running")
+            vms.append((vm, device, None if pool else wgs[index % len(wgs)], state, at, at))
+            sampled = "broken" if kind == 19 else state
+            samples.append(("vm", vm, device, None, 0.1 if pool else 0.6, used, sampled, 4, alarms))
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(VM_ROW, vms)
+        # the devices that are offline were sampled last ten minutes ago (stale); the online ones are sampled on
+        self.sample([item for item in samples if item[2] not in online], at - timedelta(minutes=10))
+        self.fleet_samples = [item for item in samples if item[2] in online]
+        self.sample(self.fleet_samples, at)
+        threading.Thread(target=self.sample_forever, daemon=True).start()
+
+    def foreign_orgs(self, count: int) -> list[str]:
+        """`count` organizations the volume user is no member of, each with a founder of its own; two of three are
+        private (the platform overview names such an org by its founder): the founder's platform invitation is appended
+        like the open ones (`platform_invites`) and bound to the founder by `genesis`. Their default workgroups."""
+        wgs = []
+        for index in range(count):
+            founder = Actor(str(uuid7()), "user", Identity.generate())
+            other = Org(str(uuid7()), str(uuid7()), founder)
+            other.keys = {("org", other.id, 1): secrets.token_bytes(32), ("wg", other.wg, 1): secrets.token_bytes(32)}
+            invite = None
+            if index % 3 != 2:
+                code = invite_format.invite_secrets(invite_format.generate_code())
+                invite = code.invite_id
+                expires = format_time(now() + EXPIRES)
+                self.director.append(
+                    {"type": "user_invite", "invite_id": invite, "pk_inv": code.pk_inv, "expires": expires}
+                )
+            self.genesis(founder, other, f"Fleet org {index:02d}", private_invite=invite)
+            wgs.append(other.wg)
+        return wgs
+
+    def sample(self, samples: Sequence[Sample], at: datetime) -> None:
+        """One metric sample of each entity at `at` (rows without content, as the outbox stores them)."""
+        rows = [
+            (kind, entity, at, device, session, cpu, used, (128 if kind == "device" else 8) * GIB, 20 * GIB, 100 * GIB,
+             1_000_000, 500_000, 3600, state, cpus, alarms)
+            for kind, entity, device, session, cpu, used, state, cpus, alarms in samples
+        ]  # fmt: skip
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(SAMPLE_ROW, rows)
+
+    def sample_forever(self) -> None:
+        """Samples the online fleet devices and their VMs every `FLEET_SAMPLE_SECONDS` for the rest of the process (a
+        failure is printed once until it changes, like `serve_forever`)."""
+        last = ""
+        while True:
+            time.sleep(FLEET_SAMPLE_SECONDS)
+            try:
+                self.sample(self.fleet_samples, now())
+                last = ""
+            except Exception as error:  # printed; the next round tries again
+                if str(error) != last:
+                    print(f"volume: fleet samples failed: {error}", flush=True)
+                last = str(error)
+
+    # --- Claude subscriptions (ADR-796; decisions/KOR-35.md section 20) ---
+
+    @staticmethod
+    def reading(index: int, at: datetime) -> list[Json] | None:
+        """The windows of the reading of subscription number `index`, None for one without a reading: every third is
+        used up (the week at 100 %), every third lies between 8 and 99 %, the rest was never read."""
+        if index % 3 == 2:
+            return None
+        week = 100.0 if index % 3 == 0 else float(8 + index * 13 % 92)
+        hours = 100.0 if index % 9 == 0 else float(index * 29 % 97)
+        return [
+            {"window": "five_hour", "used_percent": hours, "resets_at": format_time(at + timedelta(hours=2)),
+             "severity": None},
+            {"window": "seven_day", "used_percent": week, "resets_at": format_time(at + timedelta(days=3)),
+             "severity": None},
+        ]  # fmt: skip
+
+    def subscriptions(self, user_id: str) -> Json:
+        """What the subscriptions of the joined user need at volume (module docstring), once per user: in the order of
+        their IDs (the order the user's client wrote them in) every third record is used up, every third partly used,
+        every sixth has no reading but usage and every sixth is unused; `subscription_sessions` sessions of the user
+        and of `subscription_people` members used them in the running five hours and week; the founder shares
+        `founder_subscriptions` of its own with the volume org, which the user's sessions used as well (beside the
+        `shared_subscriptions` of the members from `seed`, rows without content that nobody used: ADR-788)."""
+        org, device = self.org, self.device
+        if org is None or device is None:
+            raise RuntimeError("the volume data set is not seeded")
+        counts = self.sizes()
+        at = now()
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            own = [
+                row[0]
+                for row in connection.execute(
+                    "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = %s AND NOT is_primary ORDER BY id",
+                    (user_id, SUBSCRIPTION),
+                )
+            ]
+            seeded = connection.execute(
+                "SELECT 1 FROM hub.subscription_usage WHERE owner_id = %s LIMIT 1", (user_id,)
+            ).fetchone()
+            if seeded is not None:
+                return {"own": len(own), "repeated": True}
+            for index, record in enumerate(own):
+                windows = self.reading(index, at)
+                if windows is not None:
+                    subscription_store.store_reading(
+                        connection, subscription=record, owner=UUID(user_id), windows=windows, fetched_at=at,
+                        device=UUID(device.id),
+                    )  # fmt: skip
+            shared = self.founder_subscriptions(connection, counts["founder_subscriptions"], at)
+            people = [
+                user_id,
+                *(
+                    str(row[0])
+                    for row in connection.execute(
+                        "SELECT principal_id FROM hub.org_member WHERE org_id = %s AND kind = 'user'"
+                        " AND removed_seq IS NULL AND principal_id <> ALL(%s::uuid[]) ORDER BY principal_id LIMIT %s",
+                        (org.id, [user_id, org.founder.id], counts["subscription_people"]),
+                    )
+                ),
+            ]
+            tasks = [
+                row[0]
+                for row in connection.execute(
+                    "SELECT id FROM hub.task WHERE wg_id = %s ORDER BY created_at, id LIMIT %s",
+                    (org.wg, counts["subscription_sessions"]),
+                )
+            ]
+            # every record but the unused ones (every sixth), then the founder's: the user alone used those
+            used = [record for index, record in enumerate(own) if index % 6 != 5]
+            sessions = []
+            usage = []
+            for number, task in enumerate(tasks if used or shared else []):
+                mine = number % 10 == 9 and bool(shared)
+                record = shared[number % len(shared)] if mine or not used else used[number % len(used)]
+                person = user_id if mine or not used else people[(number // len(used) + number) % len(people)]
+                session = str(uuid7())
+                sessions.append((session, task, org.id, org.wg, person, at))
+                for slot in (
+                    slot_of(at - timedelta(minutes=10 + number * 7 % 160)),
+                    slot_of(at - timedelta(days=1 + number % 3, minutes=number)),
+                ):
+                    usage.append(
+                        {
+                            "person": person,
+                            "slot": slot,
+                            "session": session,
+                            "subscription": record,
+                            "requests": 3 + number % 40,
+                            "input_tokens": 1_000 + number * 911 % 90_000,
+                            "output_tokens": 200 + number * 173 % 9_000,
+                            "cache_read_tokens": number * 4_099 % 400_000,
+                            "cache_write_tokens": number * 631 % 20_000,
+                        }
+                    )
+            # ended main sessions of old tasks (rows without content, as `seed_people` of the device double)
+            cursor.executemany(
+                "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at)"
+                " VALUES (%s, %s, %s, %s, %s, 0, 'idle', %s)",
+                sessions,
+            )
+            cursor.executemany(USAGE_UPSERT, usage)
+        return {"own": len(own), "shared": len(shared), "sessions": len(sessions), "people": len(people)}
+
+    def founder_subscriptions(self, connection: Connection, count: int, at: datetime) -> list[UUID]:
+        """`count` subscriptions of the founder shared with the volume org, with their readings (once: the founder's
+        credential key lives only in this call): the founder's first `CK` epoch with its self-wrap through the hub's
+        rotation, each record sealed under it and signed by the founder (`put_identity`), the mirror of its use
+        (`set_use`) and its reading (`store_reading`). The joined user sees them as subscriptions of another owner."""
+        org, device = self.org, self.device
+        assert org is not None
+        assert device is not None
+        founder = org.founder
+        owner = UUID(founder.id)
+        if count == 0 or cred_epoch(connection, founder.id) is not None:
+            return []
+        author = credential_records.Author(owner, "user", founder.identity.sig_public())
+        key = secrets.token_bytes(32)
+        sealed = wrap_format.wrap_key(
+            founder.identity.kem_public(), scope="cred", scope_id=founder.id, epoch=1, recipient=founder.id, key=key
+        )
+        signature = wrap_format.sign_wrap(
+            founder.identity.sig, scope="cred", scope_id=founder.id, epoch=1, recipient=founder.id, wrap=sealed
+        )
+        wrap = {
+            "scope": "cred", "scope_id": founder.id, "epoch": 1, "recipient_id": founder.id, "wrap": sealed,
+            "sig": signature,
+        }  # fmt: skip
+        credential_records.rotate(
+            connection, owner=author, epoch=1, wraps=[wrap], records=[], now=at, root_key=self.root_key
+        )
+        found = []
+        for index in range(count):
+            body = {
+                "token": "volume-token-not-real",
+                "email": f"shared-seat-{index + 1}@example.com",
+                "kind": "setup_token",
+                "name": f"Shared subscription {index + 1:02d}",
+                "use": {"pool": False, "orgs": [org.id]},
+            }
+            header = credential_format.new_header(
+                id=str(uuid7()), owner=founder.id, kind=SUBSCRIPTION, version=1, epoch=1, author=founder.id,
+                ts=format_time(at),
+            )  # fmt: skip
+            record = credential_format.seal_credential(
+                key, header, json.dumps(body, separators=(",", ":")).encode(), founder.identity.sig
+            )
+            record_id = UUID(str(header["id"]))
+            credential_records.put_identity(
+                connection, owner=credential_records.Owner(owner, credential_records.USER), record_id=record_id,
+                record=record, expected_version=0, author=author, now=at, root_key=self.root_key, kind=SUBSCRIPTION,
+            )  # fmt: skip
+            subscription_store.set_use(connection, record_id, owner, pool=False, orgs=[org.id], now=at)
+            windows = self.reading(index, at)
+            if windows is not None:
+                subscription_store.store_reading(
+                    connection, subscription=record_id, owner=owner, windows=windows, fetched_at=at,
+                    device=UUID(device.id),
+                )  # fmt: skip
+            found.append(record_id)
+        return found
 
     def live_count(self) -> Json:
         """`{"written": n}`: live events stored and announced since the hub started."""

@@ -208,6 +208,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "platform_key": ("entity", "one per epoch of the platform key (ADR-470)"),
         "platform_key_wrap": ("entity", "one per epoch of the platform key and platform device"),
         "platform_cred_wrap": ("entity", "one per user credential-key epoch and platform-key epoch"),
+        "central_certificate": (
+            "entity",
+            "one per certificate the root issued to a platform device named a central executor, all kept (ADR-538)",
+        ),
         "subscription_usage": ("record", "tokens per person and five-minute slot (ADR-103)"),
         # --- records kept by decision ---
         "audit": ("record", "the audit chain (ADR-063: repeats within 300 s are one row; never shortened)"),

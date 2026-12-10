@@ -58,9 +58,13 @@ Tasks                                   (category `work`)
   └─ Whiteboards                        /o/:org/whiteboard, /o/:org/w/:wg/whiteboard
 Orchestrator                            /orchestrator
 AI subscriptions ("KI-Abos")            (category `ai`)
-  ├─ Overview                           /subscriptions
+  ├─ My subscriptions                   /subscriptions              (the entry said "Overview" until ADR-796)
+  │    └─ every subscription             /subscriptions/all          categories, three levels
   ├─ Who used how much                  /subscriptions/usage
+  │    ├─ every subscription             /subscriptions/usage/all
+  │    └─ one subscription               /subscriptions/usage/:subscription
   ├─ Manage subscriptions               /subscriptions/manage       Claude subscriptions: add, log in, use, remove
+  │    └─ every subscription             /subscriptions/manage/all
   └─ Model access                       /subscriptions/access       model access, credentials, model access and quotas
 Community                               /community
 Organization                            (category `org`)
@@ -86,7 +90,10 @@ Public                                  /, /login, /recover, /invite, /connect, 
 
 (Amended by [ADR-765](765-header-without-navigation.md), 2026-12-07: "Platform" is a category of the main navigation
 with the pages "Devices and VMs" `/platform/fleet` and "Invitations" `/platform/invites`, shown to the platform roles
-only; the category "Account" is reached from one account entry of the header on every width, no longer from "More".)
+only; the category "Account" is reached from one account entry of the header on every width, no longer from "More".
+Amended by [ADR-796](796-calm-pages.md), 2026-12-08: a full list is a sub-page of its landing page, as the tree
+shows for the subscriptions; "Devices and VMs" has `/platform/fleet/all` (every device) and
+`/platform/fleet/:device` (one device with its VMs).)
 
 (Amended by [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md): "Connections" `/settings/connections` also
 holds the section "Telegram", the one place of the user's Telegram bot of the hosted orchestrator: GitHub, mailboxes,

@@ -502,6 +502,11 @@ class Estate:
                 " created_at) VALUES (%s, 1, 1, %s, %s, %s, %s)",
                 (writer.id, secrets.token_bytes(80), device.id, secrets.token_bytes(64), now),
             ),
+            # a central certificate (ADR-538): hub-wide like the platform key
+            (
+                "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, 0, %s, %s)",
+                (device.id, secrets.token_bytes(64), now),
+            ),
             ("UPDATE hub.metric_rollup_cursor SET received_through = %s", (now,)),
             (
                 "INSERT INTO hub.usage_counter (session_id, requests, input_tokens, cost_micro_usd, cost_basis,"

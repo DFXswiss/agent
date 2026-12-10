@@ -252,6 +252,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("platform_key", ALL_ROWS),
     TableRule("platform_key_wrap", ALL_ROWS),
     TableRule("platform_cred_wrap", ALL_ROWS),
+    # The central certificates (ADR-538 section 1) are hub-wide like the platform log they are judged against; every
+    # certificate is kept and none changes (E-66), so the writer may only insert.
+    TableRule("central_certificate", ALL_ROWS, append_only=True),
     # context checkpoints and pull-request links reference their task (and the chunks their object): after `task`
     TableRule("context_object", ORG_ROWS),
     TableRule("context_chunk", CONTEXT_CHUNK_ROWS),

@@ -38,6 +38,7 @@ PORT = "AGENT_HUB_PORT"
 STATIC_DIR = "AGENT_HUB_STATIC_DIR"
 DOWNLOADS_DIR = "AGENT_HUB_DOWNLOADS_DIR"
 TEXTFILE_DIR = "AGENT_HUB_TEXTFILE_DIR"
+DATA_VOLUME_DIR = "AGENT_HUB_DATA_VOLUME_DIR"
 DEVICE_ONLINE_SECONDS = "AGENT_HUB_DEVICE_ONLINE_SECONDS"
 PLATFORM_BUDGET = "AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY"
 START_CREDIT = "AGENT_HUB_BILLING_START_CREDIT_USD"
@@ -79,6 +80,7 @@ KNOWN_VARIABLES = frozenset(
         STATIC_DIR,
         DOWNLOADS_DIR,
         TEXTFILE_DIR,
+        DATA_VOLUME_DIR,
         DEVICE_ONLINE_SECONDS,
         PLATFORM_BUDGET,
         START_CREDIT,
@@ -322,6 +324,9 @@ class HubConfig:
     textfile_dir: Path | None = None
     """`AGENT_HUB_TEXTFILE_DIR`: the host node_exporter's textfile directory for `agent_hub.prom` (HOT-37, ADR-111
     section 4); None = no file."""
+    data_volume_dir: Path | None = None
+    """`AGENT_HUB_DATA_VOLUME_DIR`: a directory on the file system of the hub database (ADR-111 addendum 2026-12-07);
+    `agent_hub.prom` then names that file system's size and free bytes. None = not measured."""
     capacity_refusals: int = DEFAULT_CAPACITY_REFUSALS
     refusal_hold_seconds: int = DEFAULT_REFUSAL_HOLD_SECONDS
     device_failover_seconds: int = DEFAULT_DEVICE_FAILOVER_SECONDS
@@ -753,6 +758,7 @@ def load_config(environ: Mapping[str, str]) -> HubConfig:
         ),
         downloads_dir=_downloads_dir(environ),
         textfile_dir=_downloads_dir(environ, TEXTFILE_DIR),
+        data_volume_dir=_downloads_dir(environ, DATA_VOLUME_DIR),
         capacity_refusals=_bounded_int(
             environ, CAPACITY_REFUSALS, DEFAULT_CAPACITY_REFUSALS, _SECONDS_RE, MAX_CAPACITY_REFUSALS
         ),

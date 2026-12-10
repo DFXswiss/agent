@@ -590,6 +590,14 @@
       "group": "read"
     },
     {
+      "action": "platform_central.put",
+      "group": "platform"
+    },
+    {
+      "action": "read.platform.central",
+      "group": "read"
+    },
+    {
       "action": "read.device.credential",
       "group": "read"
     },

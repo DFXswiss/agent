@@ -303,6 +303,8 @@ Alert rules (all `severity` + `component="agent-platform"`):
 | `agent-runner-vm-broken` (critical) | `agent_runner_device_vms_broken > 0` (log line `runner.alert vm_broken` names the VM) | 0m |
 | `agent-runner-admission-wait` (warning, Release 44: a request waits more than two minutes for the admission) | `max by (server, kind)(agent_runner_admission_wait_seconds) > 120` | 0m |
 | `agent-hub-database-per-task` (HOT-37, ADR-111 §4) | `max by (server) (agent_hub_database_bytes_per_active_task) > 50 MiB` - the hub's own textfile `agent_hub.prom` (`AGENT_HUB_TEXTFILE_DIR`, `agent_hub.storage.textfile`) | 30m |
+| `agent-hub-data-volume-warning` (ADR-111 addendum 2026-12-07) | `max by (server) (agent_hub_data_volume_used_ratio) > 0.8` - `statvfs` of `AGENT_HUB_DATA_VOLUME_DIR`, in `agent_hub.prom` | 10m |
+| `agent-hub-data-volume-critical` (critical, ADR-111 addendum 2026-12-07) | `max by (server) (agent_hub_data_volume_used_ratio) > 0.9` | 5m |
 | `agent-runner-reads-slow` (critical, HOT-46) | `sum by (server)(increase(agent_runner_device_reads_slow_total[5m])) > 0` (log line `runner.alert read_slow` names the session, the kind and the stage) | 0m |
 | `agent-runner-github-identity-foreign` (critical, ADR-628) | `sum by (server)(increase(agent_runner_github_identity_foreign_total[15m])) > 0` (log line `runner.alert github_identity_foreign` names the operation, task, session and source) | 0m |
 | `agent-runner-store-pool-timeouts` (HOT-42) | `sum by (server)(increase(agent_runner_store_connection_timeouts_total[10m])) > 0` | 0m |

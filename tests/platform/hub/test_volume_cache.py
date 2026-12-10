@@ -342,6 +342,64 @@ def test_the_device_double_hands_its_state_to_a_restored_lane(volume_module: Mod
     assert (restored.root_key, restored.community_key) == (b"r" * 32, (1, b"c" * 32))
 
 
+def test_the_file_changes_of_a_run_carry_one_time(volume_module: ModuleType) -> None:
+    """The chat orders by time, then by storage order: two file changes with one time stay next to each other whatever
+    the round's prompt carries, so the file group of the volume task forms in every seed."""
+    identity = volume_module.Identity
+    founder = volume_module.Actor(str(volume_module.uuid7()), "user", identity.generate())
+    device = volume_module.Actor(str(volume_module.uuid7()), "device", identity.generate())
+    org = volume_module.Org(str(volume_module.uuid7()), str(volume_module.uuid7()), founder)
+    org.keys = {("wg", org.wg, 1): b"k" * 32}
+    org.add("genesis", founder, subject=founder.id, pub=founder.identity.public(), default_wg=org.wg, private=False)
+    task, session = str(volume_module.uuid7()), str(volume_module.uuid7())
+    file = {"path": "a.txt", "op": "write", "sha256": "0" * 64, "size": 1, "patch": "+a"}
+    status = {"state": "failed", "reason": "oom"}
+    kinds = [
+        ("session.status", status, session, ""),
+        ("session.file", file, session, ""),
+        ("session.file", {**file, "path": "b.txt"}, session, ""),
+        ("session.file", {**file, "path": "c.txt"}, session, ""),
+        ("session.status", status, session, ""),
+        ("session.file", {**file, "path": "d.txt"}, session, ""),
+    ]
+    events = volume_module.Seeder.round_events(org, device, task, kinds)
+    assert [event["header"]["kind"] for event in events] == [kind for kind, *_ in kinds]
+    times = [event["header"]["ts"] for event in events]
+    assert times[1] == times[2] == times[3]
+    assert times == sorted(times)
+    assert {event["header"]["task"] for event in events} == {task}
+
+
+def test_the_follow_up_routes_take_the_sizes_a_cached_seed_did_not_name(volume_module: ModuleType) -> None:
+    seeder = volume_module.Seeder(Director())
+    assert seeder.sizes() == volume_module.COUNTS  # not seeded yet
+    seeder.state = {"state": "done", "data": {"counts": {"tasks": 7, "subscriptions": 3}}}
+    assert seeder.sizes() == {**volume_module.COUNTS, "tasks": 7, "subscriptions": 3}
+
+
+def test_the_subscription_readings_cover_used_up_partly_used_and_unread(volume_module: ModuleType) -> None:
+    """Of the volume user's subscriptions (decisions/KOR-35.md section 20) every third is used up, every third lies
+    between 8 and 99 % and the rest has no reading; both windows end in the future, so they are the running ones."""
+    at = volume_module.now()
+    count = volume_module.COUNTS["subscriptions"]
+    readings = [volume_module.Seeder.reading(index, at) for index in range(count)]
+    weeks = [None if windows is None else windows[1]["used_percent"] for windows in readings]
+    assert count >= 64
+    assert weeks.count(100.0) == len(range(0, count, 3))
+    assert weeks.count(None) == len(range(2, count, 3))
+    partly = [week for week in weeks if week is not None and week != 100.0]
+    assert len(partly) == len(range(1, count, 3))
+    assert min(partly) >= 8
+    assert max(partly) <= 99
+    assert len(set(partly)) > 10
+    for windows in readings:
+        if windows is None:
+            continue
+        assert [window["window"] for window in windows] == ["five_hour", "seven_day"]
+        assert all(0 <= window["used_percent"] <= 100 and window["severity"] is None for window in windows)
+        assert all(window["resets_at"] > volume_module.format_time(at) for window in windows)
+
+
 @pytest.mark.parametrize("stored", [True, False])
 def test_the_seeding_lock_goes_before_the_lane_serves(
     volume_module: ModuleType, monkeypatch: pytest.MonkeyPatch, stored: bool

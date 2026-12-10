@@ -13,6 +13,8 @@ export const nav: NavEntry[] = [
     id: 'platform-fleet',
     order: 85,
     to: '/platform/fleet',
+    // also on every device and on the page of one device (`/platform/fleet/all`, `/platform/fleet/:device`)
+    nested: true,
     labelKey: 'platform-fleetnav.link',
     category: 'platform',
     hidden: fleetHidden,

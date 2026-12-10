@@ -11,7 +11,7 @@
   "setting": "a default or the bounds of a setting (A5; ADR-075, ADR-088)",
   "compat": "the contract range of older peers, used only to answer them in their own format (ADR-088 section 1)",
   "external": "a bound of an external system or standard (GitHub, Linux, WebAuthn, Lima)",
-  "resource": "resources of one session process: memory, CPU share, processes (05-runner.md section 4.3)",
+  "resource": "resources of one session process or of the guest's sandboxed transcription unit: memory, CPU share, processes, its work directory in RAM (05-runner.md section 4.3, ADR-835 section 3)",
   "open": "a count of things people or sessions create that is still a fixed value: to become a setting (KONZEPT A14; listed in the report of KOR-45)"
  },
  "constants": {
@@ -96,7 +96,8 @@
   },
   "src/agent_guest/control_routes/orchestrator.py": {
    "IMPORT_MAX_BODY": "size",
-   "RELAY_ANSWER_MAX_BODY": "size"
+   "RELAY_ANSWER_MAX_BODY": "size",
+   "VOICE_MAX_BODY": "size"
   },
   "src/agent_guest/control_routes/pending.py": {
    "MAX_WAIT_SECONDS": "time"
@@ -178,10 +179,16 @@
    "MAX_COUNT": "integer",
    "_DIGITS_MAX": "integer"
   },
+  "src/agent_guest/ogg.py": {
+   "MAX_CRC_CANDIDATES": "rate",
+   "MAX_PAGE_BYTES": "external"
+  },
   "src/agent_guest/orchestrator.py": {
    "RELOAD_MAX_SECONDS": "time",
    "STATE_MAX_BYTES": "size",
-   "STATE_MAX_FILES": "answer"
+   "STATE_MAX_FILES": "answer",
+   "TRANSCRIPT_KEEP_MAX_S": "time",
+   "TRANSCRIPTS_MAX": "rate"
   },
   "src/agent_guest/pings.py": {
    "MAX_LIST": "page"
@@ -223,6 +230,17 @@
    "MAX_BLOCK_CHARS": "size",
    "MAX_FILE_BYTES": "size",
    "MAX_SET_BYTES": "size"
+  },
+  "src/agent_guest/transcribe.py": {
+   "CPU_MAX_PERCENT": "resource",
+   "FILE_SIZE_MAX": "size",
+   "MAX_AUDIO_BYTES": "external",
+   "MAX_OUTPUT_BYTES": "size",
+   "MAX_SECONDS": "time",
+   "MEMORY_MAX": "resource",
+   "PROMPT_MAX": "size",
+   "TASKS_MAX": "resource",
+   "TMP_SIZE_MAX": "resource"
   },
   "src/agent_guest/transcript.py": {
    "MAX_COUNT": "integer",
@@ -1458,6 +1476,9 @@
    "RETRY_MAX_S": "time"
   },
   "src/agent_runner/telegram/client.py": {
+   "DOWNLOAD_MAX_S": "time",
+   "FILE_ID_MAX_CHARS": "size",
+   "FILE_MAX_BYTES": "external",
    "MAX_BODY_BYTES": "size",
    "MAX_DESCRIPTION_CHARS": "size",
    "MAX_POLL_TIMEOUT_S": "time",
@@ -1470,11 +1491,18 @@
    "MAX_BOT_ID": "integer"
   },
   "src/agent_runner/telegram/inbound.py": {
-   "MAX_HOLDS": "retry"
+   "ALBUMS_MAX": "rate",
+   "MAX_HOLDS": "retry",
+   "MAX_UNAVAILABLE_HOLDS": "retry",
+   "MAX_VOICE_HOLDS": "retry",
+   "VOICE_HOLD_MAX_S": "time"
   },
   "src/agent_runner/telegram/linking.py": {
    "MAX_MISSES": "retry",
    "MAX_SENDERS": "rate"
+  },
+  "src/agent_runner/telegram/media.py": {
+   "VOICE_MAX_SECONDS": "time"
   },
   "src/agent_runner/telegram/mirror.py": {
    "MAX_ATTEMPTS": "retry"
@@ -1600,6 +1628,12 @@
   "src/agent_runner/crypto/platformkey.py": {
    "DELIVERY_TEXT_MAX": "size",
    "MAX_EPOCH": "integer"
+  },
+  "src/agent_hub/crypto/central.py": {
+   "MAX_SEQ": "integer"
+  },
+  "src/agent_runner/crypto/central.py": {
+   "MAX_SEQ": "integer"
   },
   "src/agent_runner/platformkey/sync.py": {
    "MAX_PAGES": "page",
@@ -1889,6 +1923,10 @@
   },
   "contracts/api/device-state.response.json": {
    "/oneOf/1/properties/assigned/maxItems": "answer",
+   "/oneOf/1/properties/central/properties/certificates/maxItems": "answer",
+   "/oneOf/1/properties/central/properties/functions/maxItems": "answer",
+   "/oneOf/1/properties/central/properties/operations/maxItems": "answer",
+   "/oneOf/1/properties/central/properties/routed/maxItems": "answer",
    "/oneOf/1/properties/subscriptions/properties/shared/items/properties/orgs/maxItems": "answer",
    "/oneOf/1/properties/ci_handovers/maxItems": "answer",
    "/oneOf/1/properties/ci_handovers_out/maxItems": "answer",
@@ -2900,6 +2938,13 @@
   "contracts/audit/platform_key.wraps.json": {
    "/properties/ignored/maximum": "integer",
    "/properties/stored/maximum": "integer"
+  },
+  "contracts/api/platform-central-get.response.json": {
+   "/properties/certificates/maxItems": "answer",
+   "/properties/valid/maxItems": "answer"
+  },
+  "contracts/audit/platform_central.put.json": {
+   "/properties/seq/maximum": "integer"
   },
   "contracts/guest/profile.request.json": {
    "/properties/rate/maximum": "rate",

@@ -1171,6 +1171,174 @@
           "type": "boolean",
           "const": true,
           "description": "ADR-631 section 8: sent while the hub runs with AGENT_HUB_CAPACITY_MOVE, this device is short for a CI check (a work or CI start waits in its VM queue) and another device has room; the CI area may then answer the controller's capacity probe with fits and hand the check over. A hint: the handover may still be refused. Absent: no room elsewhere"
+        },
+        "central": {
+          "type": "object",
+          "description": "rule E-62, ADR-538 step P1 (agent_hub.central.device_state): functions - the flag of the desired state, the functions that run centrally now (each while a valid central executor announced its feature: requests central.requests, operations central.operations, pull_outcomes central.pull_outcomes), empty for a device of an organization (D-538-1) and while no central executor announced one; executor - the device is named in a valid central certificate; certificates - the valid central certificates (empty for a device of an organization); operations - for a central executor, the accepted operations routed to it that are open; routed - this device's operations routed to a central executor, open or ended within the last hour. Always sent by a hub of this release, absent from older hubs",
+          "properties": {
+            "api": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "central interface version"
+            },
+            "functions": {
+              "type": "array",
+              "maxItems": 3,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "operations",
+                  "pull_outcomes",
+                  "requests"
+                ]
+              }
+            },
+            "executor": {
+              "type": "boolean"
+            },
+            "certificates": {
+              "type": "array",
+              "maxItems": 10000,
+              "items": {
+                "$ref": "objects.json#/$defs/central_certificate"
+              }
+            },
+            "operations": {
+              "type": "array",
+              "maxItems": 500,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "operation_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "org_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "wg_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "task_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "session_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "device_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "type": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z_]*(\\.[a-z][a-z_]*)+$",
+                    "maxLength": 64
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "accepted",
+                      "executing"
+                    ]
+                  },
+                  "params_event_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "github_identity": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "triggered_by": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "decided_at": {
+                    "$ref": "../common.json#/$defs/time"
+                  }
+                },
+                "required": [
+                  "operation_id",
+                  "org_id",
+                  "wg_id",
+                  "task_id",
+                  "session_id",
+                  "device_id",
+                  "type",
+                  "state",
+                  "params_event_id",
+                  "github_identity",
+                  "triggered_by",
+                  "decided_at"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "routed": {
+              "type": "array",
+              "maxItems": 500,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "operation_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "executor_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "state": {
+                    "$ref": "../common.json#/$defs/operation_state"
+                  },
+                  "error_code": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/operation_error_code"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "result_event_id": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "operation_id",
+                  "executor_id",
+                  "state",
+                  "error_code",
+                  "result_event_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "api",
+            "functions",
+            "executor",
+            "certificates",
+            "operations",
+            "routed"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

@@ -2065,6 +2065,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.support.releases": {"properties": {}, "required": []},
     "read.platform.key": {"properties": {}, "required": []},
     "read.device.platform_key": {"properties": {}, "required": []},
+    "read.platform.central": {"properties": {}, "required": []},
     "read.modes": {"properties": {}, "required": []},
     "read.task.charges": {"properties": {}, "required": []},
     "read.task.consumption": {"properties": {}, "required": []},
@@ -2574,6 +2575,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "ignored": [{"type": "integer", "minimum": 0, "maximum": 2000}],
         },
         "required": ["stored", "ignored"],
+    },
+    "platform_central.put": {
+        "properties": {
+            "seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "replaced": [{"type": "boolean"}],
+        },
+        "required": ["seq", "replaced"],
     },
     "support.people": {
         "properties": {"change": [{"type": "string", "enum": ["joined", "left"]}]},

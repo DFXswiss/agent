@@ -78,6 +78,12 @@
 # conversation, one small checkpoint, its audit rows - is far below that, so a
 # table without a working bound shows up here before the disk fills.
 #
+# agent-hub-data-volume-warning (warning, 10m) and agent-hub-data-volume-critical
+# (critical, 5m). The file system that holds the hub database is more than 80
+# (90) percent used: agent_hub_data_volume_used_ratio of agent_hub.prom, measured
+# by the hub with statvfs of AGENT_HUB_DATA_VOLUME_DIR (ADR-111 addendum of
+# 2026-12-07: that day the disk ran full and PostgreSQL stopped).
+#
 # agent-runner-store-pool-timeouts (warning, 0m). A request of the runner got
 # no connection of its own store within the pool's waiting time (PoolTimeout):
 # agent_runner_store_connection_timeouts_total rose within 10 minutes (HOT-42).
@@ -686,6 +692,110 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [52428800] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-data-volume-warning
+        title: Agent hub data volume above 80 percent
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 10m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The file system of the hub database is more than 80 percent used
+          description: >-
+            agent_hub_data_volume_used_ratio is above 0.8 for 10 minutes.
+            PostgreSQL stops when the disk is full. Look at agent_hub_table_bytes
+            (runbook hub-storage.md, section 6) and free or grow the volume.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_hub_data_volume_used_ratio)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0.8] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-data-volume-critical
+        title: Agent hub data volume above 90 percent
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 5m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: The file system of the hub database is more than 90 percent used
+          description: >-
+            agent_hub_data_volume_used_ratio is above 0.9 for 5 minutes. The
+            hub stops when PostgreSQL can no longer write: free space now
+            (runbook hub-storage.md, section 6).
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_hub_data_volume_used_ratio)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0.9] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }

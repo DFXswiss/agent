@@ -32,8 +32,6 @@ const ID_CUTS: Readonly<Record<string, string>> = {
     'a session has no name; the breakdown of the consumption tells the session of a work VM apart (ADR-477)',
   'task-tabs/consumption/ConsumptionTab.tsx: session: row.sessionId.slice(0, 8),':
     'a session has no name; the breakdown of the consumption tells its sessions apart (ADR-477)',
-  'subscriptions/UsageOverview.tsx: session: use.sessionId.slice(0, 8),':
-    'a session has no name; the sessions of one person on a subscription are told apart beside their task (ADR-103)',
 };
 
 const ID_CUT = /[A-Za-z_.]*(?:[iI]d|_id|ID)[!?]?\)?\.slice\(/;
