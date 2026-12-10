@@ -17,8 +17,9 @@ files of at most `FILE_SIZE_MAX`, no core dump and no swap (either would put the
 directory in RAM the audio and its WAV never reach one), `CPU_MAX_PERCENT` and `MEMORY_MAX` (a child the kernel
 ends for memory fails the script, `EXIT_KILLED`, not the unit: `OOMPolicy=continue`; in a VM short of memory the
 kernel ends the unit's processes before the guest's services and sessions, `OOM_SCORE_ADJUST`), ended after
-`TIMEOUT_SECONDS` (`RuntimeMaxSec`, killed `STOP_SECONDS` later at the latest; the call itself gives up after
-`GRACE_SECONDS` more). The audio goes in on stdin and the transcript comes back on stdout, of which at most
+`TIMEOUT_SECONDS` (`RuntimeMaxSec`, killed `STOP_SECONDS` later at the latest; the whole call, with the stop of the
+leftovers before it and the stop of its own unit after a wait that ran out, takes at most `GRACE_SECONDS` more:
+`LinuxTranscriber.transcribe`). The audio goes in on stdin and the transcript comes back on stdout, of which at most
 `MAX_OUTPUT_BYTES` are kept (`run_capped`, the rest is read and dropped); neither is written to a log.
 
 Two kinds of failure are told apart. This audio has no transcript - the script's own `EXIT_NO_TRANSCRIPT` (the Ogg
@@ -27,7 +28,8 @@ or the unit ran its whole `TIMEOUT_SECONDS` (`RuntimeMaxSec` ended it; final, as
 again) - is `TranscribeFailed(UNTRANSCRIBABLE)`, and audio longer than the bound `TranscribeFailed(VOICE_TOO_LONG)`:
 the voice message is answered and settled. The call failed - `systemd-run` could not be run (`OSError`, another
 `SubprocessError`), the call's own wait ran out - its bound of `TIMEOUT_SECONDS` + `GRACE_SECONDS` counts from before
-the stop of the leftovers (below), and the unit's call gets what is left of it (`subprocess.TimeoutExpired`:
+the stop of the leftovers (below), and the unit's call gets what is left of it less `STOP_SECONDS`, kept for the stop of
+its own unit (`subprocess.TimeoutExpired`:
 systemd-run or the bus hung, since the unit itself is ended after `TIMEOUT_SECONDS` and stopped within `STOP_SECONDS`;
 a unit that already runs is stopped by its name - `UNIT_PREFIX` and a random part, `systemctl stop`, `stop_unit` -;
 one that a hung systemd-run or bus starts only after that stop is the stated residual risk below), a child of the
@@ -42,8 +44,9 @@ out - `UNTRANSCRIBABLE` (the person is asked to send it again or write) instead 
 Before each transcription, and once when the control process starts (`agent_guest.orchestrator`), every unit of a
 former transcription that still runs is stopped (`LinuxTranscriber.stop_leftovers`, `LEFTOVERS`): one that a hung
 systemd-run or bus started only after its call's stop, or one a former control process left. That stop counts to the
-call's bound (at most `STOP_SECONDS` + `GRACE_SECONDS`, `stop_unit`): the unit's call gets only the time left, so a
-stop that hangs costs the transcription its time, never the guest's bound. The guest runs one
+call's bound and is waited for at most `LEFTOVER_STOP_SECONDS` (systemd goes on with a stop that takes longer, at most
+the leftover's own `TimeoutStopSec`, beside the new unit); the unit's call gets what is left, still more than the
+unit's own end, so a stop that hangs never costs the guest's bound or a final answer. The guest runs one
 transcription at a time and stops them under that bound, so none of them belongs to a transcription that runs. So
 such a unit runs on its own at most until the next transcription or start of the control process, and never beside a
 transcription that started after it was there. Residual risk, stated: a unit whose start the bus delivers later still,
@@ -54,8 +57,9 @@ after the next transcription's stop of the leftovers, runs beside that transcrip
 agent tool's `PROMPT_MAX` characters with the fixed note `CUT` at its end.
 
 Measured on the build's architecture (aarch64, 4 vCPU, 2 threads; synthetic German and English speech, ADR-835
-section 3): about a third of the audio's length (a minute in about 20 s, so the 10 minutes of `MAX_SECONDS` in about
-200 s; `TIMEOUT_SECONDS` leaves twice that), about 800 MB of memory while it runs.
+section 3): a third to two fifths of the audio's length (61 s of German in 20 s, 48 s of English in 19 s, so the 10
+minutes of `MAX_SECONDS` in about 200 to 240 s; `TIMEOUT_SECONDS` leaves well above that), about 800 MB of memory
+while it runs.
 """
 
 from __future__ import annotations
@@ -82,12 +86,18 @@ Telegram's `duration` against `agent_runner.telegram.media.VOICE_MAX_SECONDS`, a
 MAX_AUDIO_BYTES = 20 * 1024 * 1024
 """The largest audio the guest takes: Telegram's download bound (`agent_runner.telegram.client.FILE_MAX_BYTES`)."""
 TIMEOUT_SECONDS = 420.0
-"""The bound of one transcription: twice the measured time of a voice message of `MAX_SECONDS` (module docstring)."""
+"""The bound of one transcription: about twice the measured time of a voice message of `MAX_SECONDS` (200 to 240 s,
+module docstring)."""
 GRACE_SECONDS = 30.0
 """How much longer than `TIMEOUT_SECONDS` the call waits for systemd to end the unit and answer."""
 STOP_SECONDS = 10.0
-"""How long systemd waits for the unit to stop after `RuntimeMaxSec` before it kills it (`TimeoutStopSec`): below
-`GRACE_SECONDS`, so a unit that ran out of time has ended before the call's own wait does."""
+"""How long systemd waits for the unit to stop after `RuntimeMaxSec` before it kills it (`TimeoutStopSec`), and the
+part of the call's bound kept for the stop of the unit's own name after the call's own wait ran out
+(`LinuxTranscriber.transcribe`)."""
+LEFTOVER_STOP_SECONDS = 5.0
+"""How long the stop of the leftover units is waited for (`LinuxTranscriber.stop_leftovers`): with it and
+`STOP_SECONDS` kept for the stop of the own unit, the unit's call still outlasts the unit's own end
+(`TIMEOUT_SECONDS` + `STOP_SECONDS`) within `TIMEOUT_SECONDS` + `GRACE_SECONDS`; a test keeps the sum."""
 THREADS = 2
 """The engine's threads: half of a VM of 4 vCPU, so the orchestrator's own work goes on."""
 CPU_MAX_PERCENT = 200
@@ -149,12 +159,23 @@ LINE = "[Voice message over Telegram, transcribed automatically; the transcript 
 web chat see that the text was spoken, not typed."""
 CUT = "\n[The transcript was cut here: it is longer than a prompt may be.]"
 SYSTEM_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
-NOISE = frozenset({"blank_audio", "music", "sound", "silence", "noise"})
-"""The words of the lines whisper.cpp writes for audio without speech: a line that is one of them in brackets or
-parentheses, in any case and with a space for the underscore (`[BLANK_AUDIO]`, `[Music]`, `(music)`, `(silence)`), is
-left out (`NOISE_LINE`)."""
-NOISE_LINE = re.compile(r"[\[(]\s*([A-Za-z_ ]+?)\s*[\])]")
-"""A line of one word in brackets or parentheses (`NOISE`)."""
+NOISE = frozenset(
+    {
+        "blank", "music", "musik", "musique", "musica", "música", "sound", "sounds", "silence", "stille", "silencio",
+        "noise", "noises", "geräusch", "geräusche", "rauschen", "applause", "applaus", "inaudible", "unverständlich",
+    }
+)  # fmt: skip
+"""The words of the lines whisper.cpp writes for audio without speech, in English, German and some other languages
+the model writes: a line in brackets or parentheses with one of them among its words - in any case, also with an
+underscore or more words (`[BLANK_AUDIO]`, `[Music]`, `[MUSIC PLAYING]`, `(upbeat music)`, `[Musik]`, `(Stille)`) - and
+a line of music signs only (`MUSIC_SIGNS`) are left out (`NOISE_LINE`, `_noise`); a bracketed line without such a word
+(`(laughs)`) stays."""
+NOISE_LINE = re.compile(r"[\[(]([^\[\]()]*)[\])]")
+"""A line that is one text in brackets or parentheses (`NOISE`)."""
+NOISE_WORD = re.compile(r"[^\W\d_]+")
+"""A word of letters, Unicode letters too (`Geräusch`, `música`); an underscore or a digit ends it."""
+MUSIC_SIGNS = frozenset("♪♫♬♩")
+"""The music signs whisper.cpp writes for music: a line of only them, also in brackets, is no speech (`NOISE`)."""
 
 
 class TranscribeFailed(Exception):
@@ -186,7 +207,10 @@ def clean(raw: bytes) -> str:
 def _noise(line: str) -> bool:
     """Whether `line` is one of the engine's lines for audio without speech (`NOISE`)."""
     found = NOISE_LINE.fullmatch(line)
-    return found is not None and found.group(1).casefold().replace(" ", "_") in NOISE
+    inner = line if found is None else found.group(1)
+    if inner.strip() and all(char in MUSIC_SIGNS or char.isspace() for char in inner):
+        return True
+    return found is not None and any(word in NOISE for word in NOISE_WORD.findall(inner.casefold()))
 
 
 def prompt_text(transcript: str) -> str:
@@ -252,9 +276,10 @@ def run_capped(
     return subprocess.CompletedProcess(argv, returncode, bytes(kept), b"")
 
 
-def stop_unit(argv: list[str]) -> None:
-    """Run `argv` (`systemctl stop <unit>`) within `STOP_SECONDS` and a grace; a failure of it changes nothing (the
-    unit's own `RuntimeMaxSec` still ends it)."""
+def stop_unit(argv: list[str], timeout: float) -> None:
+    """Run `argv` (`systemctl stop <unit>`) for at most `timeout` seconds; a failure of it, or a stop that takes longer,
+    changes nothing for the caller (systemd goes on with the stop job it took, and the unit's own `RuntimeMaxSec` still
+    ends it)."""
     with contextlib.suppress(OSError, subprocess.SubprocessError):
         subprocess.run(
             argv,
@@ -262,7 +287,7 @@ def stop_unit(argv: list[str]) -> None:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             env=dict(SYSTEM_ENV),
-            timeout=STOP_SECONDS + GRACE_SECONDS,
+            timeout=timeout,
             check=False,
         )
 
@@ -274,7 +299,7 @@ class LinuxTranscriber:
 
     script: str = SCRIPT
     run_command: Callable[..., subprocess.CompletedProcess[bytes]] = run_capped
-    stop_command: Callable[[list[str]], None] = stop_unit
+    stop_command: Callable[[list[str], float], None] = stop_unit
     clock: Callable[[], float] = time.monotonic
 
     def argv(self, unit: str) -> list[str]:
@@ -341,19 +366,22 @@ class LinuxTranscriber:
         that runs. Without the image's script no unit of it can have run: nothing to stop (and no `systemctl` outside
         the image)."""
         if os.path.exists(self.script):
-            self.stop_command(["systemctl", "stop", LEFTOVERS])
+            self.stop_command(["systemctl", "stop", LEFTOVERS], LEFTOVER_STOP_SECONDS)
 
     def transcribe(self, audio: bytes) -> str:
-        """The transcript of `audio` (module docstring); `TranscribeFailed` without one. Every unit a former
-        transcription left is stopped first (`stop_leftovers`), inside the call's bound: the deadline of
-        `TIMEOUT_SECONDS` + `GRACE_SECONDS` is taken before that stop, and the unit's call gets only the time left, so
-        the whole call never takes longer than that bound (`guestlink.VOICE_TIMEOUT_S` counts on it). A stop that took
-        the whole bound leaves no time: the call failed (`UNAVAILABLE`)."""
+        """The transcript of `audio` (module docstring); `TranscribeFailed` without one. The whole call - the stop of
+        the leftovers, the unit and, when the call's own wait ran out, the stop of the unit's own name - takes at most
+        `TIMEOUT_SECONDS` + `GRACE_SECONDS` (`guestlink.VOICE_TIMEOUT_S` counts on it): the deadline is taken before the
+        stop of the leftovers (`stop_leftovers`, at most `LEFTOVER_STOP_SECONDS`), the unit's call gets the time left
+        less `STOP_SECONDS`, and the stop of its own name gets what is left then. Even after the slowest stop of the
+        leftovers the unit's call outlasts the unit's own end (`RuntimeMaxSec` and `TimeoutStopSec`), so a unit that
+        ran its whole time ends by itself and is answered as final. A stop that left no time (only a clock that jumps
+        shows it) is a failed call (`UNAVAILABLE`)."""
         if not 1 <= len(audio) <= MAX_AUDIO_BYTES:
             raise TranscribeFailed(UNTRANSCRIBABLE)
         deadline = self.clock() + TIMEOUT_SECONDS + GRACE_SECONDS
         self.stop_leftovers()
-        left = deadline - self.clock()
+        left = deadline - STOP_SECONDS - self.clock()  # `STOP_SECONDS` kept for the stop of the unit's own name
         if left <= 0:
             raise TranscribeFailed(UNAVAILABLE)
         unit = f"{UNIT_PREFIX}{uuid.uuid4().hex}"
@@ -370,7 +398,7 @@ class LinuxTranscriber:
             # the call's own wait ran out (systemd-run or the bus hung, or the unit started so late that it still
             # runs): a unit that already runs is stopped by its name; one that a hung systemd-run or bus starts only
             # after that stop is the stated residual risk (module docstring). The call failed, not the audio
-            self.stop_command(["systemctl", "stop", f"{unit}.service"])
+            self.stop_command(["systemctl", "stop", f"{unit}.service"], max(0.0, deadline - self.clock()))
             raise TranscribeFailed(UNAVAILABLE) from None
         except (OSError, subprocess.SubprocessError):
             # systemd-run could not be run: the call failed, not the audio

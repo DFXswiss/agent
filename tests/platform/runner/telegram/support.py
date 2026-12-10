@@ -524,6 +524,8 @@ class Guest:
     async def orchestrator_telegram_voice(self, session_id: str, audio: bytes, prompt_id: str) -> dict[str, Any]:
         self.env.voices.append((session_id, audio))
         self.env.prompt_ids.append(prompt_id)
+        for action in self.env.during_voice:  # what happens elsewhere while the guest transcribes
+            action()
         if self.env.failures:
             raise self.env.failures.pop(0)
         return {"event_id": self.env.event_id, "scope_seq": len(self.env.voices), "session_id": session_id}
@@ -543,6 +545,8 @@ class GuestEnv:
         """The voice messages handed to the guest's voice route (ADR-835), with their audio."""
         self.prompt_ids: list[str] = []
         self.failures: list[BaseException] = []
+        self.during_voice: list[Callable[[], None]] = []
+        """Actions run during each voice hand-over, before the guest answers (the hub moving the owner, a `forget`)."""
         self.event_id: object = EVENT
 
     @asynccontextmanager

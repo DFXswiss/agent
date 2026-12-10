@@ -105,9 +105,9 @@ against ADR-538 §4a / P7). The options before the owner:
   other process visible (`ProtectProc=invisible`), kernel tunables, modules and logs, the clock, the host name and the
   control groups protected, no namespaces (`RestrictNamespaces=yes`), no realtime scheduling, a locked personality,
   files for its own user only (`UMask=0077`), its own out-of-memory end without stopping anything else
-  (`OOMPolicy=continue`), ended before the guest's other processes when the whole VM runs short of memory (the
-  control and API services have `OOMScoreAdjust=-900`, the session units 0)
-  (`OOMScoreAdjust=500`, `transcribe.OOM_SCORE_ADJUST`), at most 64 tasks, files of at most 40 MiB (`LimitFSIZE`: the WAV of a stereo voice message of
+  (`OOMPolicy=continue`), ended before the guest's other processes when the whole VM runs short of memory
+  (`OOMScoreAdjust=500`, `transcribe.OOM_SCORE_ADJUST`; the control and API services have `OOMScoreAdjust=-900`, the
+  session units 0), at most 64 tasks, files of at most 40 MiB (`LimitFSIZE`: the WAV of a stereo voice message of
   10 minutes at 16 kHz is 38.4 MB, as `opusdec` keeps two channels), no core dump (`LimitCORE=0`: one would hold the
   audio), no swap (`MemorySwapMax=0`: with the work directory in RAM, whose pages count to the unit's memory, the
   audio and its WAV never reach a disk), 2 threads, `CPUQuota=200%` (`transcribe.CPU_MAX_PERCENT`), `MemoryMax` of 1536 MiB (`transcribe.MEMORY_MAX`, in bytes), ended after 420 s and stopped within 10 s
@@ -173,8 +173,8 @@ against ADR-538 §4a / P7). The options before the owner:
   ended abnormally. The guest reads the unit's output capped
   at 512 KiB (`transcribe.run_capped`): the rest is read and dropped.
 - Model and cost, measured on the build's architecture (aarch64, 4 vCPU, 2 threads, synthetic German and English
-  speech): `small` transcribes at about a third of real time (61 s of German in 20 s, 48 s of English in 19 s; so 10
-  minutes in about 200 s) with about 800 MB of memory; `base` was three times faster but its German was not usable.
+  speech): `small` transcribes at a third to two fifths of real time (61 s of German in 20 s, 0.33; 48 s of English
+  in 19 s, 0.40; so 10 minutes in about 200 to 240 s, within the unit's 420 s) with about 800 MB of memory; `base` was three times faster but its German was not usable.
   The image grows by 492.2 MB: the model (487.6 MB), the engine (2.8 MB), and `opus-tools` and `libgomp1` with their
   libraries (1.8 MB); measured with the step of `install.sh` in a clean `ubuntu:24.04` on aarch64, after which no
   compiler, `make` or `cmake` is left.
@@ -188,8 +188,11 @@ against ADR-538 §4a / P7). The options before the owner:
   together took 420 s is taken as ran out (`untranscribable`) instead of a failed call that is handed over again.
 - A failed call is not a verdict on the audio: `systemd-run` could not be run, the unit did not start, a child of
   the script was killed (exit 75), the unit ended with any other status, or the guest's own wait of 450 s (the 420 s and the
-  grace of 30 s, counted from before its stop of the leftovers below, so the unit's call gets only what is left of it
-  and the whole call never takes longer) ran out - which only a hung `systemd-run` or bus, or a start so late that the unit still runs, can
+  grace of 30 s, counted from before its stop of the leftovers below: that stop is waited for at most 5 s
+  (`transcribe.LEFTOVER_STOP_SECONDS`), 10 s are kept for the stop of the unit's own name after the wait ran out, and
+  the unit's call gets the rest, at least 435 s - more than the unit's own 420 s and 10 s of stop, so a unit that ran
+  its whole time ends by itself and is answered as final; the whole call, that stop included, never takes longer than
+  450 s) ran out - which only a hung `systemd-run` or bus, or a start so late that the unit still runs, can
   cause, since the unit itself ends after 420 s and its stop within 10 s more; the unit has a name of its own
   (`transcribe.UNIT_PREFIX` and a random part): a unit that already runs is stopped by its name (`systemctl stop`);
   one that a hung `systemd-run` or bus starts only after that stop is stopped before the next transcription and once
@@ -236,9 +239,9 @@ against ADR-538 §4a / P7). The options before the owner:
   transcription's bound with its grace, the tool's run - and the margin of its answer
   (`guestlink.client.VOICE_TIMEOUT_S`, 580 s; a test keeps the relation), so it never gives up on a guest still within
   its bounds (the guest's stop of the leftovers counts to its 450 s); the poller handles one update at a time, so a
-  long voice message holds the batch behind it for that time, and before each later voice message of a batch it asks
-  the hub again whether this device still serves the owner (`bridge.serving`): a device that lost the owner during a
-  long hand-over hands no further voice message over and confirms nothing more. The runner builds the request body (up to 20 MiB as b64u in JSON) in a
+  long voice message holds the batch behind it for that time, and before every update that follows a voice message of
+  a batch it asks the hub again whether this device still serves the owner (`bridge.serving`): a device that lost the
+  owner during a long hand-over hands nothing more over - no text, no voice message - and confirms nothing more. The runner builds the request body (up to 20 MiB as b64u in JSON) in a
   worker thread, never on its event loop.
 - Named deviations - an element added next to an existing one, each with its different job:
   - The route `POST /v1/sessions/{id}/orchestrator/telegram/voice` next to `POST …/orchestrator/telegram`: it carries
@@ -276,7 +279,8 @@ against ADR-538 §4a / P7). The options before the owner:
   one is cut with a fixed note).
 - **New bound: 10 minutes per voice message** (`agent_runner.telegram.media.VOICE_MAX_SECONDS`, the guest's
   `transcribe.MAX_SECONDS`; a test keeps them equal). Its job: 20 MiB of Opus are many hours of speech, and the
-  transcription costs the orchestrator VM's CPU; 10 minutes take about 200 s. The guest's transcription bound of 420 s
+  transcription costs the orchestrator VM's CPU; 10 minutes take about 200 to 240 s (German and English measured,
+  §3). The guest's transcription bound of 420 s
   (`transcribe.TIMEOUT_SECONDS`) is twice that measured time.
 
 ### 6. Security and the open deviations

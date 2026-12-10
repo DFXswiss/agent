@@ -279,10 +279,26 @@ def test_an_encoded_refusal_is_read_raw_and_classified_by_its_status() -> None:
 
 
 def test_every_request_asks_for_the_bytes_as_stored() -> None:
-    """A method call as well as a download: `Accept-Encoding: identity`, so an error body read raw stays readable."""
-    telegram = Telegram(ok({"file_id": "f1", "file_path": PATH}))
-    call(telegram, lambda client: client.get_file("f1"))
-    assert telegram.requests[0].headers["Accept-Encoding"] == "identity"
+    """Every method call as well as a download - `getFile`, `sendMessage`, `getUpdates` and the download:
+    `Accept-Encoding: identity`, so an error body read raw stays readable."""
+    telegram = Telegram(
+        ok({"file_id": "f1", "file_path": PATH}),
+        ok({"message_id": 1, "chat": {"id": 5}}),
+        ok([]),
+        httpx.Response(200, content=b"OggS-audio"),
+    )
+
+    async def every(client: TelegramClient) -> None:
+        await client.get_file("f1")
+        await client.send_message(5, "hi")
+        await client.get_updates(0, 0)
+        await client.download(PATH)
+
+    call(telegram, every)
+    assert [request.url.path.rsplit("/", 1)[-1] for request in telegram.requests] == [
+        "getFile", "sendMessage", "getUpdates", PATH.rsplit("/", 1)[-1],
+    ]  # fmt: skip
+    assert {request.headers["Accept-Encoding"] for request in telegram.requests} == {"identity"}
 
 
 @pytest.mark.parametrize(

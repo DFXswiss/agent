@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
-from typing import Any, SupportsIndex
+from typing import Any
 
 import httpx
 import pytest
@@ -929,19 +929,6 @@ def test_an_owner_who_retires_here_has_the_voice_waits_and_albums_forgotten(
     run(store_dsn, monkeypatch, body)
 
 
-class ForgetDuring(list[BaseException]):
-    """The guest double's failures: the owner is forgotten (`inbound.forget`, as at a retirement) while the hand-over
-    runs, right before the guest answers with the next failure."""
-
-    def __init__(self, context: Any, failures: list[BaseException]) -> None:
-        super().__init__(failures)
-        self.context = context
-
-    def pop(self, index: SupportsIndex = -1) -> BaseException:
-        inbound.forget(self.context, ALICE)
-        return super().pop(index)
-
-
 def test_a_hand_over_still_running_when_the_owner_is_forgotten_keeps_no_wait(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -953,7 +940,8 @@ def test_a_hand_over_still_running_when_the_owner_is_forgotten_keeps_no_wait(
         await ready(rig)
         delivery = guest(rig, monkeypatch)
         rig.bot.files["v1"] = AUDIO
-        delivery.env.failures = ForgetDuring(rig.context, [BUSY])
+        delivery.env.during_voice.append(lambda: inbound.forget(rig.context, ALICE))  # as at a retirement
+        delivery.env.failures = [BUSY]
         rig.bot.updates = [voice(1)]
         await poll(rig)
         assert len(delivery.env.voices) == 1
@@ -989,12 +977,31 @@ def test_an_album_answered_while_the_owner_is_forgotten_is_not_kept(
     run(store_dsn, monkeypatch, body)
 
 
-def test_a_later_voice_message_of_a_batch_waits_for_the_hub_to_take_the_status_again(
+OTHER_SESSION = "01a00000-0000-7000-8000-00000000beef"
+"""A main session the hub names after this device's (`Hub.serving`)."""
+
+
+class HubMoves:
+    """Run during each voice hand-over (`GuestEnv.during_voice`): notes how many statuses the hub had then (`asked`),
+    and once the guest got `after` voice messages, the hub names another session for the owner (`Hub.serving`), so the
+    next status is refused with `403`."""
+
+    def __init__(self, voices: list[Any], rig: Rig, after: int) -> None:
+        self.voices, self.rig, self.after = voices, rig, after
+        self.asked: list[int] = []
+
+    def __call__(self) -> None:
+        self.asked.append(len(self.rig.hub.sessions))
+        if len(self.voices) >= self.after:
+            self.rig.hub.serving = OTHER_SESSION
+
+
+def test_every_update_after_a_voice_message_waits_for_the_hub_to_take_the_status_again(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A hand-over can take minutes: before a voice message that follows another update of the batch, the poller asks
-    the hub again. Taken, it is handed over; refused (`403`: the hub names another session now), nothing more is handed
-    over or confirmed, and Telegram keeps the rest for the device that serves."""
+    """A hand-over can take minutes: before every update that follows a voice message of the batch, the poller asks
+    the hub again. Taken, the update is handled; refused (`403`: the hub names another session now), nothing more is
+    handed over or confirmed, and Telegram keeps the rest for the device that serves."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
@@ -1002,8 +1009,8 @@ def test_a_later_voice_message_of_a_batch_waits_for_the_hub_to_take_the_status_a
         for file_id in ("v1", "v2", "v3"):
             rig.bot.files[file_id] = AUDIO
         rig.bot.updates = [voice(1), voice(2, "v2"), voice(3, "v3")]
-        moves = HubMovesAfter(delivery.env.voices, rig, 2)
-        delivery.env.failures = moves
+        moves = HubMoves(delivery.env.voices, rig, 2)
+        delivery.env.during_voice.append(moves)
         assert await poll(rig) == bridge.IDLE_S
         assert len(delivery.env.voices) == 2  # updates 1 and 2: update 2 was handed over after a status the hub took
         found = await updates(rig)
@@ -1017,25 +1024,32 @@ def test_a_later_voice_message_of_a_batch_waits_for_the_hub_to_take_the_status_a
     run(store_dsn, monkeypatch, body)
 
 
-OTHER_SESSION = "01a00000-0000-7000-8000-00000000beef"
-"""A main session the hub names after this device's (`Hub.serving`)."""
+def test_a_text_after_a_voice_message_is_not_handled_by_a_device_that_lost_the_owner(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A voice message, then a text in the same batch; the hub moves the owner to another session while the voice
+    message is handed over: the poller asks the hub before the text, gets `403`, and neither hands the text over nor
+    confirms it - the voice message it settled while it served is confirmed and acknowledged at Telegram."""
 
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        rig.bot.updates = [voice(1), message(2, "after the voice message")]
+        moves = HubMoves(delivery.env.voices, rig, 1)
+        delivery.env.during_voice.append(moves)
+        assert await poll(rig) == bridge.IDLE_S
+        assert (len(delivery.env.voices), delivery.env.handed) == (1, [])
+        found = await updates(rig)
+        assert found[1][0] == store.ACCEPTED
+        assert 2 not in found
+        assert (await row(rig)).update_offset == 2
+        (asked,) = moves.asked
+        assert len(rig.hub.sessions) - asked == 1  # the status before the text, refused
+        assert (await row(rig)).retired
+        assert rig.bot.offsets[-1] == 2  # the device that just retired acknowledged the voice message's offset
 
-class HubMovesAfter(list[BaseException]):
-    """The guest double's failures: none; once the guest got `after` voice messages, the hub names another session
-    for the owner (`Hub.serving`), so the next status is refused with `403`. `asked` holds the number of statuses the
-    hub had at each hand-over (the double asks once per hand-over whether it has a failure)."""
-
-    def __init__(self, voices: list[Any], rig: Rig, after: int) -> None:
-        super().__init__()
-        self.voices, self.rig, self.after = voices, rig, after
-        self.asked: list[int] = []
-
-    def __len__(self) -> int:
-        self.asked.append(len(self.rig.hub.sessions))
-        if len(self.voices) >= self.after:
-            self.rig.hub.serving = OTHER_SESSION
-        return 0
+    run(store_dsn, monkeypatch, body)
 
 
 def test_an_owed_text_goes_with_its_update_when_the_account_is_unlinked_in_the_pause(
@@ -1293,12 +1307,12 @@ def test_the_bounds_of_runner_and_guest_are_equal() -> None:
     assert inbound.VOICE_IN_PROGRESS == guest_orchestrator.VOICE_IN_PROGRESS
     assert inbound.TRANSCRIBER_BUSY == guest_orchestrator.TRANSCRIBER_BUSY
     # the runner waits for the guest's worst case - the transcription with its grace, then the tool's run - and the
-    # margin of the guest's answer: it never gives up on a guest that is still within its own bounds. The guest's stop
-    # of the leftover units counts to the transcription's bound (its deadline is taken before the stop, and the unit's
-    # call gets the time left, `test_the_stop_of_the_leftovers_counts_to_the_call_s_bound`), so it adds nothing here
-    stop = transcribe.STOP_SECONDS + transcribe.GRACE_SECONDS  # the most the stop of the leftovers takes (`stop_unit`)
-    transcription = transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS  # the stop and the unit's call, together
-    assert stop < transcription
+    # margin of the guest's answer: it never gives up on a guest that is still within its own bounds. The guest's stops
+    # - of the leftover units before the unit, of the unit's own name after a wait that ran out - count to the
+    # transcription's bound (`test_the_whole_call_stays_within_the_bound_the_runner_counts_on`), so they add nothing
+    stops = transcribe.LEFTOVER_STOP_SECONDS + transcribe.STOP_SECONDS
+    transcription = transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS  # the stops and the unit's call, together
+    assert stops + transcribe.TIMEOUT_SECONDS + transcribe.STOP_SECONDS <= transcription  # and the unit's own end fits
     worst = transcription + guest_orchestrator.TOOL_TIMEOUT_SECONDS
     assert worst + guestlink.TELEGRAM_MARGIN_S == guestlink.VOICE_TIMEOUT_S
     assert guestlink.TELEGRAM_MARGIN_S > 0

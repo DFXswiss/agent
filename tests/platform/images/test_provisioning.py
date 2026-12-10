@@ -217,6 +217,8 @@ def test_the_transcription_engine_is_where_the_guest_runs_it() -> None:
         "purge -y -q $build_packages\n",
         "left=$(LC_ALL=C comm -12 <(printf '%s\\n' \"$build_packages\") <(installed_packages))\n",
         '[ -z "$left" ] || die "build packages left in the image: $left"\n',
+        'gone=$(LC_ALL=C comm -23 "$build_before" <(installed_packages))\n',
+        '[ -z "$gone" ] || die "packages of the image purged with the build tools: $gone"\n',
         'rm -f "$build_list" "$build_before"\n',
         '/opt/agent-transcribe/whisper-cli --help >/dev/null 2>&1 || die "whisper-cli does not run"\n',
     )

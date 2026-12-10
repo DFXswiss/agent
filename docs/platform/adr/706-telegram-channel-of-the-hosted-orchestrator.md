@@ -47,13 +47,14 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   session is mirrored to every linked chat. There is no second session, no second task and no separate history: the
   web chat shows the Telegram prompts (marked "via Telegram") and the answers, Telegram shows the answers to web
   prompts as well.
-- Text only in both directions (step 1; voice messages and files are handled by
-  [ADR-835](835-telegram-voice-messages-and-files.md) since step 2): a voice message, a file, a photo, a sticker, a
-  location, an edit of an earlier
-  message, a forwarded message (`forward_origin`: its text was written by another person) or any other message of a
-  linked account in its private chat gets one fixed text that only text the user writes is understood (English and
-  German) and becomes no prompt; every other sender is refused silently (§6). The orchestrator writes only text; tool
-  calls and their results are never mirrored.
+- Text and, since step 2, voice in; text out. A voice message becomes a prompt through its offline transcript, and a
+  file (a document, a photo or an audio file) gets the fixed text that files are not accepted yet
+  ([ADR-835](835-telegram-voice-messages-and-files.md)). A sticker, a location, an edit of an earlier message, a
+  forwarded message (`forward_origin`: its text was written by another person), a video, an animation or any other
+  message without text of a linked account in its private chat gets one fixed text that only text and voice messages
+  the user writes or speaks reach the orchestrator (`texts.TEXT_ONLY`, English and German) and becomes no prompt;
+  every other sender is refused silently (§6). The orchestrator writes only text; tool calls and their results are
+  never mirrored.
 - Proactive messages need nothing new: whatever the orchestrator writes in its session (an answer, a question, a
   status report after a notice woke it) is assistant text and is mirrored.
 
@@ -302,7 +303,10 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
 
 ### 6. Errors and status (metadata only)
 - Fixed texts (English, then German, in one message; the only texts the platform itself sends to a chat): only text
-  messages the user writes reach the orchestrator (for any other message of a linked account, a forwarded one too, §1);
+  and voice messages the user writes or speaks reach the orchestrator (for a sticker, a location, an edit, a forwarded
+  message, a video, an animation or any other message without text of a linked account, §1); the five texts of
+  ADR-835 for files and voice messages (files are not accepted yet, the voice message is too large, too long, could
+  not be transcribed, or could not be fetched from Telegram);
   the orchestrator is not running – open the Orchestrator page (for an ended
   orchestrator; the bridge never restarts it and never pairs it); the end-to-end notice; the message may not have
   arrived (the only text once a hand-over of the update had an unknown outcome, §4); the message was not delivered –

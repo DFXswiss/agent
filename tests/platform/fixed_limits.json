@@ -199,7 +199,7 @@
    "FILE_SIZE_MAX": "size",
    "MAX_AUDIO_BYTES": "external",
    "MAX_OUTPUT_BYTES": "size",
-   "MAX_SECONDS": "size",
+   "MAX_SECONDS": "time",
    "MEMORY_MAX": "resource",
    "PROMPT_MAX": "size",
    "TASKS_MAX": "resource",
@@ -1449,7 +1449,7 @@
    "MAX_SENDERS": "rate"
   },
   "src/agent_runner/telegram/media.py": {
-   "VOICE_MAX_SECONDS": "size"
+   "VOICE_MAX_SECONDS": "time"
   },
   "src/agent_runner/telegram/mirror.py": {
    "MAX_ATTEMPTS": "retry"

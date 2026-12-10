@@ -111,11 +111,13 @@ def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
     assert transcribe.FILE_SIZE_MAX + transcribe.MAX_AUDIO_BYTES < transcribe.TMP_SIZE_MAX
     assert kwargs == {
         "input": AUDIO,
-        "timeout": transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS,
+        # the call's bound less `STOP_SECONDS`, kept for the stop of the unit's own name
+        "timeout": transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS - transcribe.STOP_SECONDS,
         "env": transcribe.SYSTEM_ENV,
         "limit": transcribe.MAX_OUTPUT_BYTES,  # the unit's output is read capped (`run_capped`)
     }
     assert LinuxTranscriber().run_command is transcribe.run_capped
+    assert LinuxTranscriber().stop_command is transcribe.stop_unit
     # a unit that ran out of time is killed within `STOP_SECONDS`, inside the call's own grace: its own end decides
     assert transcribe.STOP_SECONDS < transcribe.GRACE_SECONDS
 
@@ -207,13 +209,32 @@ def test_the_audio_and_the_call_fail_apart(answer: tuple[int, bytes] | BaseExcep
     that already runs is stopped by its name; one that a hung systemd-run or bus starts only after that stop is the
     stated residual risk, stopped by the next transcription or start of the control process (`stop_leftovers`). The
     script here is missing, so no leftover is stopped (the next test)."""
-    runs, stops = Runs(answer), list[list[str]]()
-    transcriber = LinuxTranscriber(script="/nonexistent/transcribe.sh", run_command=runs, stop_command=stops.append)
+    runs, stops = Runs(answer), Stops()
+    transcriber = LinuxTranscriber(script="/nonexistent/transcribe.sh", run_command=runs, stop_command=stops)
     assert failed(transcriber) == code
     ((argv, _kwargs),) = runs.calls
     unit = argv[5].removeprefix("--unit=")
     expected = [["systemctl", "stop", f"{unit}.service"]] if isinstance(answer, subprocess.TimeoutExpired) else []
-    assert stops == expected
+    assert stops.argvs == expected
+
+
+class Stops:
+    """The double of `stop_unit` (`LinuxTranscriber.stop_command`): records each command line and the time it may
+    take, and moves `now` (when given) by the next of `takes` (the first stop's, the second stop's, ...; none left: all
+    of the time it may take)."""
+
+    def __init__(self, now: list[float] | None = None, *takes: float) -> None:
+        self.now, self.takes = now, list(takes)
+        self.calls: list[tuple[list[str], float]] = []
+
+    def __call__(self, argv: list[str], timeout: float) -> None:
+        self.calls.append((argv, timeout))
+        if self.now is not None:
+            self.now[0] += self.takes.pop(0) if self.takes else timeout
+
+    @property
+    def argvs(self) -> list[list[str]]:
+        return [argv for argv, _timeout in self.calls]
 
 
 LEFTOVERS_STOP = ["systemctl", "stop", "agent-transcribe-*.service"]
@@ -233,7 +254,7 @@ def test_every_leftover_unit_is_stopped_before_the_unit_starts(tmp_path: Path, t
     if timeout:
         answer = subprocess.TimeoutExpired(["systemd-run"], 450)
 
-    def stop(argv: list[str]) -> None:
+    def stop(argv: list[str], _timeout: float) -> None:
         order.append("stop")
         stops.append(argv)
 
@@ -252,59 +273,94 @@ def test_every_leftover_unit_is_stopped_before_the_unit_starts(tmp_path: Path, t
     assert all(word != LEFTOVERS_STOP for word in stops[1:])  # its own unit by its name only
 
 
-@pytest.mark.parametrize("stop_takes", [0.0, 30.0, transcribe.STOP_SECONDS + transcribe.GRACE_SECONDS])
-def test_the_stop_of_the_leftovers_counts_to_the_call_s_bound(tmp_path: Path, stop_takes: float) -> None:
-    """The deadline of `TIMEOUT_SECONDS` + `GRACE_SECONDS` is taken before the stop of the leftovers, and the unit's
-    call gets only the time left: a stop that takes time (up to its own bound in `stop_unit`) never makes the whole
-    call longer than the bound the runner's `guestlink.VOICE_TIMEOUT_S` counts on."""
+BOUND = transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS
+"""The guest's bound of the whole call (`LinuxTranscriber.transcribe`)."""
+
+
+@pytest.mark.parametrize("stop_takes", [0.0, transcribe.LEFTOVER_STOP_SECONDS], ids=["quick", "slowest"])
+@pytest.mark.parametrize("path", ["unit_ends", "wait_runs_out"])
+def test_the_whole_call_stays_within_the_bound_the_runner_counts_on(
+    tmp_path: Path, stop_takes: float, path: str
+) -> None:
+    """Both paths of a call, with a stop of the leftovers that is quick or takes all of `LEFTOVER_STOP_SECONDS`: the
+    unit's call gets the bound less that stop and less `STOP_SECONDS`, the stop of the unit's own name after a wait
+    that ran out gets what is left, and the whole call - every stop included - never takes longer than
+    `TIMEOUT_SECONDS` + `GRACE_SECONDS`, the guest's part of the runner's `guestlink.VOICE_TIMEOUT_S` (the guest link
+    test keeps that relation)."""
     script = tmp_path / "transcribe.sh"
     script.write_text("#!/bin/sh\n")
     now = [1000.0]
+    stops = Stops(now, stop_takes)
 
-    def stop(_argv: list[str]) -> None:
-        now[0] += stop_takes
+    def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        now[0] += kwargs["timeout"]  # the unit's call takes all of its time
+        if path == "wait_runs_out":
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        return subprocess.CompletedProcess(argv, 0, b"hi", b"")
 
-    runs = Runs((0, b"hi"))
-    transcriber = LinuxTranscriber(script=str(script), run_command=runs, stop_command=stop, clock=lambda: now[0])
-    assert transcriber.transcribe(AUDIO) == "hi"
-    ((_argv, kwargs),) = runs.calls
-    bound = transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS
-    assert kwargs["timeout"] == bound - stop_takes
-    assert stop_takes + kwargs["timeout"] == bound  # the stop and the unit's call together: the call's bound
+    transcriber = LinuxTranscriber(script=str(script), run_command=run, stop_command=stops, clock=lambda: now[0])
+    if path == "wait_runs_out":
+        assert failed(transcriber) == transcribe.UNAVAILABLE
+        (_leftovers, (own, own_timeout)) = stops.calls  # the stop of its own name took all of its time
+        assert own[2].startswith(transcribe.UNIT_PREFIX)
+        assert own_timeout == transcribe.STOP_SECONDS  # what is left of the bound for the stop of its own name
+    else:
+        assert transcriber.transcribe(AUDIO) == "hi"
+    assert stops.calls[0] == (LEFTOVERS_STOP, transcribe.LEFTOVER_STOP_SECONDS)
+    assert now[0] - 1000.0 <= BOUND
 
 
-def test_a_stop_that_took_the_whole_bound_leaves_no_call(tmp_path: Path) -> None:
-    """A stop of the leftovers that took the call's whole bound (only a clock that jumps can show it: `stop_unit`
-    bounds the stop far below): no time is left, so the unit is not started and the call failed (`UNAVAILABLE`)."""
+def test_a_unit_that_ran_out_of_time_after_the_slowest_stop_is_final(tmp_path: Path) -> None:
+    """The stop of the leftovers takes all of `LEFTOVER_STOP_SECONDS`, then the unit runs its whole `TIMEOUT_SECONDS`
+    and is stopped within `STOP_SECONDS` (`RuntimeMaxSec`, `TimeoutStopSec`): the unit's call still outlasts that end,
+    so the unit's own run time decides and the call is answered as final (`UNTRANSCRIBABLE`), not as a failed call."""
+    assert transcribe.LEFTOVER_STOP_SECONDS + transcribe.TIMEOUT_SECONDS + 2 * transcribe.STOP_SECONDS <= BOUND
     script = tmp_path / "transcribe.sh"
     script.write_text("#!/bin/sh\n")
     now = [0.0]
+    stops = Stops(now, transcribe.LEFTOVER_STOP_SECONDS)
 
-    def stop(_argv: list[str]) -> None:
-        now[0] += transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS
+    def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        unit_end = transcribe.TIMEOUT_SECONDS + transcribe.STOP_SECONDS
+        assert kwargs["timeout"] >= unit_end  # the unit ends before the call's own wait does
+        now[0] += unit_end
+        return subprocess.CompletedProcess(argv, 1, b"", b"")  # `RuntimeMaxSec` ended it
 
+    transcriber = LinuxTranscriber(script=str(script), run_command=run, stop_command=stops, clock=lambda: now[0])
+    assert failed(transcriber) == transcribe.UNTRANSCRIBABLE
+
+
+def test_a_stop_that_took_the_whole_bound_leaves_no_call(tmp_path: Path) -> None:
+    """A stop of the leftovers that took the call's whole bound (only a clock that jumps can show it: `stop_unit` waits
+    `LEFTOVER_STOP_SECONDS` at most): no time is left, so the unit is not started and the call failed
+    (`UNAVAILABLE`)."""
+    script = tmp_path / "transcribe.sh"
+    script.write_text("#!/bin/sh\n")
+    now = [0.0]
     runs = Runs()
-    transcriber = LinuxTranscriber(script=str(script), run_command=runs, stop_command=stop, clock=lambda: now[0])
+    stops = Stops(now, BOUND)
+    transcriber = LinuxTranscriber(script=str(script), run_command=runs, stop_command=stops, clock=lambda: now[0])
     assert failed(transcriber) == transcribe.UNAVAILABLE
     assert runs.calls == []
 
 
 def test_without_the_image_s_script_no_leftover_is_stopped(tmp_path: Path) -> None:
     """No unit of the script can have run where it is missing: `stop_leftovers` runs no `systemctl` (also not on a
-    test machine); where it is, it stops the pattern once per call."""
-    stops: list[list[str]] = []
-    LinuxTranscriber(script=str(tmp_path / "missing.sh"), stop_command=stops.append).stop_leftovers()
-    assert stops == []
+    test machine); where it is, it stops the pattern once per call, waiting at most `LEFTOVER_STOP_SECONDS`."""
+    stops = Stops()
+    LinuxTranscriber(script=str(tmp_path / "missing.sh"), stop_command=stops).stop_leftovers()
+    assert stops.calls == []
     (tmp_path / "present.sh").write_text("#!/bin/sh\n")
-    LinuxTranscriber(script=str(tmp_path / "present.sh"), stop_command=stops.append).stop_leftovers()
-    assert stops == [LEFTOVERS_STOP]
+    LinuxTranscriber(script=str(tmp_path / "present.sh"), stop_command=stops).stop_leftovers()
+    assert stops.calls == [(LEFTOVERS_STOP, transcribe.LEFTOVER_STOP_SECONDS)]
 
 
 def test_stop_unit_runs_its_command_and_never_fails() -> None:
-    """`stop_unit` runs the stop command within its time and lets no failure of it through: the unit's own
-    `RuntimeMaxSec` still ends it."""
-    transcribe.stop_unit(["true"])
-    transcribe.stop_unit(["/nonexistent/systemctl", "stop", "x.service"])  # cannot be run: `OSError`, swallowed
+    """`stop_unit` runs the stop command within its time and lets no failure of it through - one that cannot be run,
+    one that takes longer than its time: the unit's own `RuntimeMaxSec` still ends it."""
+    transcribe.stop_unit(["true"], 5.0)
+    transcribe.stop_unit(["/nonexistent/systemctl", "stop", "x.service"], 5.0)  # cannot be run: `OSError`, swallowed
+    transcribe.stop_unit(["sleep", "5"], 0.1)  # longer than its time: `TimeoutExpired`, swallowed
 
 
 @pytest.mark.parametrize(
@@ -399,14 +455,16 @@ def test_clean_keeps_a_non_breaking_space_as_a_word_boundary() -> None:
 @pytest.mark.parametrize(
     "line",
     ["[BLANK_AUDIO]", "[Music]", "[MUSIC]", "(music)", "( Music )", "[Silence]", "(silence)", "[sound]", "[Noise]",
-     "[blank audio]"],
+     "[blank audio]", "[MUSIC PLAYING]", "(upbeat music)", "[Musik]", "(Stille)", "[Geräusche]", "(música)",
+     "[Applaus]", "♪", "♪ ♪", "[♪]", "♫♪"],
 )  # fmt: skip
 def test_the_engine_s_lines_for_audio_without_speech_go_in_every_form(line: str) -> None:
-    """whisper.cpp writes such a line in brackets or parentheses and in any case: each form is left out, so audio of
-    only that is untranscribable; a spoken line that merely holds such a word stays."""
+    """whisper.cpp writes such a line in brackets or parentheses, in any case, in English, German or another language,
+    with more words, or as music signs: each form is left out, so audio of only that is untranscribable; a spoken line
+    that merely holds such a word, or a bracketed line without one, stays."""
     assert transcribe.clean(f"{line}\n".encode()) == ""
-    assert transcribe.clean(f"{line}\nGood morning [music] team\n(laughs)\n".encode()) == (
-        "Good morning [music] team\n(laughs)"
+    assert transcribe.clean(f"{line}\nGood morning [music] team\n(laughs)\n♪ la la ♪\n[]\n".encode()) == (
+        "Good morning [music] team\n(laughs)\n♪ la la ♪\n[]"
     )
 
 

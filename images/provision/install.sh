@@ -203,6 +203,9 @@ if [ -n "$build_packages" ]; then
 fi
 left=$(LC_ALL=C comm -12 <(printf '%s\n' "$build_packages") <(installed_packages))
 [ -z "$left" ] || die "build packages left in the image: $left"
+# and the purge took nothing the image had before the build tools' install
+gone=$(LC_ALL=C comm -23 "$build_before" <(installed_packages))
+[ -z "$gone" ] || die "packages of the image purged with the build tools: $gone"
 rm -f "$build_list" "$build_before"
 /opt/agent-transcribe/whisper-cli --help >/dev/null 2>&1 || die "whisper-cli does not run"
 command -v opusdec >/dev/null || die "opusdec is missing"

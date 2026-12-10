@@ -19,8 +19,8 @@ whose effective rights profile is the built-in `orchestrator` (no operation type
 owner in the verified log (`orgs.book.private_refusal`), the test of `model.hosted` (`candidates`, newest first). The
 newest one is remembered in `runner.telegram_poll` and stays there after it ended (so the fixed "not running" text can
 answer) until a newer one replaces it. The hub decides whether this device serves the owner with that session: right
-before every `getUpdates`, again before a batch of updates is handled, and before each later voice message of a batch
-(a hand-over before it can take minutes, `_settle_updates`), the poller sends its status with the session
+before every `getUpdates`, again before a batch of updates is handled, and before every update that follows a voice
+message of a batch (its hand-over can take minutes, `_settle_updates`), the poller sends its status with the session
 (`serving`; an unchanged status writes nothing at the hub) and goes on only when the hub took it, which also marks the
 row `served` (the mirror sends only then). A `403` (the hub means another session - one of another device, or another
 candidate here, such as an older main session of the orchestrator - or none, ADR-706 section 6) retires the owner and
@@ -299,24 +299,28 @@ async def _settle_updates(
     of the bot (a `429` of a fixed text, or of the mirror meanwhile): the rest waits for its end, so no fixed text is
     lost to it. An update that must wait is offered again after `HOLD_S`, or after the pause when it waits for a longer
     one (a `429` of its own fixed text), or after the wait of that voice message itself (`inbound.voice_wait`: the guest
-    still transcribes it, or it is held after its hand-over). Before each voice message after the first update of the
-    batch the hub is asked again (`serving`, with the row it took): a hand-over before it may have taken up to
+    still transcribes it, or it is held after its hand-over). Before every update that follows a voice message of the
+    batch the hub is asked again (`serving`, with the row it took): that hand-over may have taken up to
     `guestlink.VOICE_TIMEOUT_S`, and a device that lost the owner meanwhile hands nothing more over and confirms
     nothing more - the rest stays at Telegram for the device that serves. The new offset goes to Telegram at once
-    (`_acknowledge`)."""
-    wait, offset = 0.0, poll.update_offset
+    (`_acknowledge`), also by a device that has just retired at such a question: the updates it confirmed were settled
+    while it served, so the device that serves now never gets them again."""
+    wait, start = 0.0, poll.update_offset
+    offset = start
     pause = bot.pause_of(context, owner, found.bot_id)
-    for index, update in enumerate(updates):
+    after_voice = False
+    for update in updates:
         if pause.remaining() > 0:
             wait = pause.remaining()
             break
-        if index > 0 and _voice(update):
+        if after_voice:
             sent: list[store.Poll] = []
             served = await serving(context, owner, backoff, sent=sent)
             if served is not None:
                 wait = served
                 break
             poll = sent[0]
+        after_voice = after_voice or _voice(update)
         outcome = await inbound.handle(context, poll, found, client, update)
         if outcome == inbound.WAIT:
             voice = inbound.voice_wait(context, owner, poll.bot_id, int(update["update_id"]))
@@ -327,7 +331,7 @@ async def _settle_updates(
             await store.confirm(conn, owner, offset)
         if outcome == inbound.LINKED:
             break
-    if offset > poll.update_offset:
+    if offset > start:  # the batch's own start: `poll` may be a row read again after a confirm (`serving`)
         await _acknowledge(context, owner, client, offset)
     return wait
 
@@ -399,7 +403,8 @@ async def _pass(
 
 
 def _voice(update: Mapping[str, Any]) -> bool:
-    """Whether the update's message carries a voice message (`media.voice_of`), which may be handed over."""
+    """Whether the update's message carries a voice message (`media.voice_of`), whose hand-over can take minutes: the
+    hub is asked again before every update after it (`_settle_updates`)."""
     message = update.get("message")
     return isinstance(message, Mapping) and media.voice_of(message) is not None
 

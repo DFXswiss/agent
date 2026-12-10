@@ -3871,8 +3871,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      asks for the bytes as stored (`Accept-Encoding: identity`) and takes only them: a `Content-Encoding` other than
      identity is refused (`invalid`) before any of its body is read, and the body of a refusal is read as it arrives,
      never decoded, up to `client.MAX_BODY_BYTES` at most (every request of the client asks for the bytes as stored).
-     A voice message after the first update of a batch is handed over only after the hub took the poller's status again
-     (`bridge.serving`): a hand-over before it can take minutes. Every
+     Every update that follows a voice message of a batch - a text as well - is handled only after the hub took the
+     poller's status again (`bridge.serving`): that hand-over can take minutes. Every
      other answer is that of a text. A document, a photo or an audio file of a linked account gets the fixed text that
      files are not accepted yet (the sealed upload waits for the owner's decision D-835-2), once per album
      (`media_group_id`; the albums answered live in the daemon's memory, at most `inbound.ALBUMS_MAX`). A sticker,
