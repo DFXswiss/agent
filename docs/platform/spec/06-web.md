@@ -2448,10 +2448,8 @@ and loaded lazily inside its own `ChunkBoundary` (`LazyTelegramSection`):
 
 The chat marks prompts that came over Telegram (§5.2). The stored credentials (§8.2) name the bot only, with a link to
 this section instead of "Delete". Nothing else of the app shows the bot. The user's agent does the same with
-`agent-platform telegram status|link|unlink|disconnect`; `telegram connect` is the user's own command in their own
-terminal: an agent never runs `telegram connect` through the connector (the `USERS_OWN` refusal, reason
-`users_own_command`); the only exception is an account that is only an agent, whose agent runs `agent-platform
-telegram connect` on its own command line with the token on stdin, never in a conversation (11-agent-access.md §8.4).
+`agent-platform telegram status|connect|link|unlink|disconnect`, on a command line or through the connector, the token
+on stdin (11-agent-access.md §8.4).
 
 ## 9. Monitoring and audit
 

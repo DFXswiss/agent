@@ -26,6 +26,31 @@ def test_log_cache_evicts_the_least_recently_used() -> None:
     assert (cache.get("a"), cache.get("b"), cache.get("c")) == (1, None, 3)
     cache.clear()
     assert cache.get("a") is None
+    assert cache.size == 2
+
+
+def sweep(cache: logs.LogCache, keys: list[int]) -> int:
+    """One pass over `keys` in order, as `device_view` goes through a device's orgs: the hits; a miss is put."""
+    hits = 0
+    for key in keys:
+        if cache.get(key) is None:
+            cache.put(key, key)
+        else:
+            hits += 1
+    return hits
+
+
+def test_the_org_log_cache_holds_a_sweep_over_many_orgs() -> None:
+    """2026-12-10: `GET /v1/device/state` took about 10 s on the platform devices with many orgs. It verifies the log
+    of every org of the device in the order of their IDs; an LRU cache smaller than such a sweep evicts each log right
+    before the next sweep needs it - not one hit -, so every request verified every log again."""
+    small = logs.LogCache(size=256)
+    orgs = list(range(257))
+    assert (sweep(small, orgs), sweep(small, orgs), sweep(small, orgs)) == (0, 0, 0)
+    assert logs.ORG_LOGS.size == logs.ORG_CACHE_SIZE >= 4096
+    many = list(range(3000))  # the orgs of every device of an environment together
+    sized = logs.LogCache(size=logs.ORG_CACHE_SIZE)
+    assert (sweep(sized, many), sweep(sized, many)) == (0, 3000)
 
 
 def test_stored_logs_that_do_not_verify_are_never_used(world: World) -> None:

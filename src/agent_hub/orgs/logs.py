@@ -31,6 +31,14 @@ from agent_hub.log.verify import VerifiedLog, verify_log
 
 Connection = psycopg.Connection[Any]
 CACHE_SIZE = 256
+ORG_CACHE_SIZE = 4096
+"""Verified membership logs kept per process. `GET /v1/device/state` (`agent_hub.device.access.device_view`) and the
+pull of a device verify the log of every org the device is a member of, in the order of their IDs: an LRU cache
+smaller than the orgs that such sweeps go through - those of one platform device, or of all devices together, since
+they share the process's cache - evicts each log just before the next sweep needs it, so every sweep verifies every
+log again. That is the likely cause of the state request taking about 10 s on dfx500 and dfx256 and 2 s on dfx26001
+on 2026-12-10 while 256 logs were kept (read from the code; the orgs per device were not counted on production). The
+cache holds far more orgs than one environment has, so a log is verified again only after its head moved."""
 
 
 class StoredLogInvalid(RuntimeError):
@@ -63,8 +71,13 @@ class LogCache:
         with self._lock:
             self._items.clear()
 
+    @property
+    def size(self) -> int:
+        """The most entries the cache keeps."""
+        return self._size
 
-ORG_LOGS = LogCache()
+
+ORG_LOGS = LogCache(ORG_CACHE_SIZE)
 PLATFORM_LOGS = LogCache()
 
 

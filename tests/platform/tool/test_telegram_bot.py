@@ -21,7 +21,7 @@ import pytest
 from agent_platform import connector, credentials, devicereq, relay, telegrambot, upkeep
 from agent_platform.account import Account
 from agent_platform.commands import Context
-from agent_platform.errors import NEXT_FOR_REASON, PlatformError
+from agent_platform.errors import PlatformError
 from agent_runner.crypto.agent import CROCKFORD32
 from agent_runner.crypto.credential import new_header, seal_credential
 from agent_runner.crypto.encoding import body_json
@@ -252,29 +252,31 @@ def test_connect_needs_the_notice_and_a_token_and_username_of_the_form(
     no_token_anywhere(hub, captured.out, captured.err)
 
 
-def test_the_connector_never_runs_connect(tool: Tool, hub: HubFake, account: User) -> None:
-    """E-69, ADR-706 sections 2 and 8: connecting takes the token, which never enters a conversation, so the model's
-    `run` refuses `telegram connect` with the user's own way, whatever its options and stdin, and stores nothing; a
-    command that takes another secret on stdin stays the agent's (`credentials set-api-key`)."""
-    for argv in (
-        ["telegram", "connect", "--confirm-notice"],
-        ["telegram", "connect", "--username", "my_orchestrator_bot", "--confirm-notice"],
-        ["telegram", "connect", "-h"],
-    ):
-        document = connector.tool_run({"args": argv, "stdin": TOKEN}, tool.env)
-        assert (document["error"], document["reason"]) == ("invalid_argument", "users_own_command"), argv
-        assert document["next"] == NEXT_FOR_REASON[("invalid_argument", "users_own_command")]
-        assert "own terminal" in str(document["next"])
-        assert 'settings "Telegram"' in str(document["next"])
-        assert TOKEN not in json.dumps(document)
-    assert hub.credentials.get((account.id, telegrambot.KIND)) is None
-    # one place: `USERS_OWN` (its own reason), not a second time among the plain refusals of `REFUSED`
-    assert connector.USERS_OWN == (["telegram", "connect"],)
+def test_the_connector_runs_connect_with_the_token_on_stdin(
+    tool: Tool, hub: HubFake, account: User, capfd: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Owner rule of 2026-12-10: what the user can do on the platform, the user's own agent can do - also connect the
+    bot through the connector's `run`, with the token its user gave it in any way as the call's `stdin`. The notice
+    stays explicit (without `--confirm-notice` nothing is stored), and the token is in no answer, output, log or file
+    and never in a plaintext body; a token among the `args` is refused without being repeated."""
+    caplog.set_level(logging.DEBUG)
+    assert not hasattr(connector, "USERS_OWN")
     assert ["telegram", "connect"] not in connector.REFUSED
-    for words in (*connector.REFUSED, *connector.USERS_OWN):
-        assert ["credentials", "set-api-key"][: len(words)] != words
-    assert connector.tool_run({"args": ["telegram", "status"]}, tool.env)["ok"] is True
-    assert connect(tool, "--confirm-notice")[0] == 0  # the user's own terminal is unaffected
+    refused = connector.tool_run({"args": ["telegram", "connect"], "stdin": TOKEN}, tool.env)
+    assert (refused["error"], refused["reason"]) == ("invalid_argument", "notice_not_confirmed")
+    on_argv = connector.tool_run({"args": ["telegram", "connect", "--confirm-notice", TOKEN]}, tool.env)
+    assert on_argv["error"] == "invalid_argument"
+    assert hub.credentials.get((account.id, telegrambot.KIND)) is None
+    argv = ["telegram", "connect", "--username", "my_orchestrator_bot", "--confirm-notice"]
+    document = connector.tool_run({"args": argv, "stdin": TOKEN}, tool.env)
+    assert (document["ok"], document["bot_id"], document["bot_username"]) == (True, 123456789, "my_orchestrator_bot")
+    assert document["notice"] == telegrambot.NOTICE
+    assert hub.credentials.get((account.id, telegrambot.KIND)) is not None
+    status = connector.tool_run({"args": ["telegram", "status"]}, tool.env)
+    assert (status["ok"], status["bot"]["verified"], status["bot"]["bot_id"]) == (True, True, 123456789)
+    captured = capfd.readouterr()
+    no_token_anywhere(hub, refused, on_argv, document, status, captured.out, captured.err, caplog.text)
+    assert files_hold(tool.root, CANARY.encode()) == []
 
 
 def test_a_bot_of_another_account_is_in_use(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:

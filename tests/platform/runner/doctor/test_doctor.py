@@ -415,6 +415,42 @@ def test_a_clock_outside_the_signature_window(case: Case) -> None:
     assert found["clock"] == [("fail", "skew_seconds", ">120")]
 
 
+@pytest.mark.parametrize("late", [True, False], ids=["slow_answer", "device_ahead"])
+def test_a_slow_state_request_is_no_clock_skew(case: Case, monkeypatch: pytest.MonkeyPatch, late: bool) -> None:
+    """The hub stamps `hub_time` when `GET /v1/device/state` starts, and on a device with many organizations the
+    request takes about 10 s (dfx500, dfx256 on 2026-12-10): those seconds are the round trip, not a skew. A device
+    clock ahead before the request was sent still fails."""
+    case.enroll()
+    real = checks._state
+
+    async def slow(identity: Any, options: checks.DoctorOptions) -> Any:
+        answer = await real(identity, options)
+        case.wall = WALL + 10  # the answer arrives 10 s after the hub stamped it
+        return answer
+
+    if late:
+        monkeypatch.setattr(checks, "_state", slow)
+    else:
+        case.wall = WALL + 10  # the device's clock is 10 s ahead before the request leaves
+    found = check_map(case.cli("doctor")[1])
+    assert found["hub"] == [("ok", "pinned_key", "active")]
+    assert found["clock"] == ([("ok", "skew_seconds", "0")] if late else [("fail", "skew_seconds", "10")])
+
+
+@pytest.mark.parametrize(
+    ("sent", "received", "hub_time", "skew"),
+    [
+        (100.0, 110.0, 100.0, 0.0),  # stamped as the request left
+        (100.0, 110.0, 110.0, 0.0),  # stamped as the answer left
+        (100.0, 110.0, 104.5, 0.0),
+        (100.0, 110.0, 93.0, 7.0),  # the device's clock is ahead by at least 7 s
+        (100.0, 110.0, 118.0, -8.0),  # the device's clock is behind by at least 8 s
+    ],
+)
+def test_the_skew_is_bounded_by_the_round_trip(sent: float, received: float, hub_time: float, skew: float) -> None:
+    assert checks.bounded_skew(sent, received, hub_time) == skew
+
+
 @pytest.mark.parametrize(
     ("answer", "hub", "clock"),
     [

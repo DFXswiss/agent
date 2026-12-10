@@ -33,7 +33,8 @@ def test_the_runner_plist(kit: Kit) -> None:
         "KeepAlive": True,
         "ProcessType": "Interactive",
         "SoftResourceLimits": {"NumberOfFiles": files.plist_limit()},  # HOT-61: not launchd's 256
-        "EnvironmentVariables": {"PATH": "/override", "AGENT_RUNNER_HOME": "/h"},
+        # the owner's home: a command with exactly this environment (`env -i`) finds `~/.lima` as the daemon does
+        "EnvironmentVariables": {"PATH": "/override", "HOME": str(owner.home), "AGENT_RUNNER_HOME": "/h"},
         "StandardOutPath": str(log / "runner.out.log"),
         "StandardErrorPath": str(log / "runner.err.log"),
     }
@@ -46,7 +47,8 @@ def test_the_runner_plist(kit: Kit) -> None:
                 str(payload / "host/bin"),
                 "/usr/bin:/bin:/usr/sbin:/sbin",
             ]
-        )
+        ),
+        "HOME": str(layout.root / "Users/alice"),
     }
 
 

@@ -73,6 +73,10 @@ that has not announced it (`409 peer_outdated`).
 
 `ci.checks` (ADR-631 section 8): the device has a CI area that runs checks (`ci/area.json` with a spool). The hub hands
 a CI check of a device short of room only to such a device (`agent_hub.handover.target`).
+
+`telegram` (ADR-706): the runner has the Telegram bridge of the hosted orchestrator and handles `telegram.link`. The
+hub refuses a `telegram.link` to a device that has not announced it (`agent_hub.requests.store`, `409 peer_outdated`
+with the device): an older runner answers it `upstream_error` at once and never checks the bot (production 2026-12-10).
 """
 
 from __future__ import annotations
@@ -113,9 +117,12 @@ CI_CHECKS = "ci.checks"
 """The runner has a CI area that runs checks: the hub hands CI checks only to such a device (ADR-631 section 8)."""
 TASK_MODEL = "task.model"
 """The runner runs a task's model as a required model (`model_required`, ADR-641 section 2)."""
+TELEGRAM = "telegram"
+"""The runner has the Telegram bridge and handles `telegram.link` (ADR-706)."""
 MAX_FEATURES = 32
-"""Room for every token a runner announces (at most 25 since `log.agents_alongside`, `task.model` and a CI area,
-ADR-432, ADR-641 and ADR-631: the 21 of `agent_runner.sync.ws.FEATURES`, the three GitHub ways and `ci.checks`) and
+"""Room for every token a runner announces (at most 26 since `log.agents_alongside`, `task.model`, a CI area and
+`telegram`, ADR-432, ADR-641, ADR-631 and ADR-706: the 22 of `agent_runner.sync.ws.FEATURES`, the three GitHub ways and
+`ci.checks`) and
 some more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the
 runner's full announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")

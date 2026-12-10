@@ -385,11 +385,12 @@ channel `telegram`; the `channel` field alone marks nothing, so a person cannot 
 it came through Telegram. Runner and web apply the same rule: the runner names Telegram only for a prompt the hub
 reports as `via_agent`, the web only for a prompt whose verified author kind is `agent`. The agent tool has the same steps as the commands
 `agent-platform telegram status|connect|link|unlink|disconnect` (parity, `11-agent-access.md` §8.4); the user's agent (not the hosted orchestrator) runs
-`status`, `link`, `unlink` and `disconnect`, while `connect` takes the token and is the user's own command, in the web or in their own terminal (the
-guide: the agent never asks for the token in the chat). An agent never runs `telegram connect` through the connector (the
-`USERS_OWN` refusal, reason `users_own_command`); the only exception is an account that is only an agent, whose agent
-runs `agent-platform telegram connect` on its own command line with the token on stdin, never in a conversation. So a
-token pasted into the chat never reaches the tool through the model. `telegram link` answers the code at once (a wait
+all five, `connect` too (owner rule of 2026-12-10: what the user can do on the platform, the user's own agent can do;
+a step only a person can do is a bug). The agent takes the token from its user in any way, also written in the chat,
+and passes it on stdin - on a command line or as the `stdin` of the connector's `run` -, never as an argument; the
+tool never prints it, never writes it to stderr or a log line. The notice stays an explicit step: the agent passes
+`--confirm-notice` only after its user agreed. (Before 2026-12-10 the guide forbade an agent to take a token from the
+chat and the connector refused `telegram connect` with `users_own_command`; both are removed.) `telegram link` answers the code at once (a wait
 before the answer would hold back the code the user must send); `telegram link --request <id> --wait N` follows the
 request, and `--wait` without `--request` is refused before anything is sent (`wait_needs_request`).
 `telegram disconnect` and `credentials delete telegram_bot` both delete the record (`DELETE
@@ -401,12 +402,10 @@ credential kind (ADR-642 §6).
 The profile `orchestrator` (no operation type), `ORCHESTRATION_WRITES`, the runner's `relay_allowed`, the tools the
 guest withholds and `relay.SESSION_ALLOWED` are unchanged. `telegram-prompt --session` is a command line of the guest
 like `pair --session`, never a command the model can run through the MCP server. The orchestrator has no tool to send
-to Telegram: the mirror is the runner's, of text the session wrote anyway. Connecting a bot is the user's step in the
-web or in their own terminal; an agent never runs `telegram connect` through the connector (the `USERS_OWN` refusal,
-reason `users_own_command`); the only exception is an account that is only an agent, whose agent runs `agent-platform
-telegram connect` on its own command line with the token on stdin, never in a conversation (§7). Linking or removing an account and
-disconnecting the bot the user's steps in the web or with the user's own agent (§7); the orchestrator can do none of
-them.
+to Telegram: the mirror is the runner's, of text the session wrote anyway. Connecting a bot, linking or removing an
+account and disconnecting the bot are the user's steps in the web or the steps of the user's own agent (§7); the
+orchestrator can do none of them. The one step at Telegram itself is `/start <code>` from the Telegram account to link
+(§3): Telegram names the bot only the account that sent it.
 
 ### 9. Retention
 Telegram messages become ordinary task events with the task's retention; the runner tables hold IDs, offsets and
