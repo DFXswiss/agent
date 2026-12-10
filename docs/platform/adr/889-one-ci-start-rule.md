@@ -243,7 +243,9 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
 ## Consequences
 
 - A session never sets a label to start a heavy suite and never starts one by itself; it sets the label `ci` on its draft - since ADR-902 before it
-  posts its Review 1 comment, not after it -, which starts the light checks only (`images/harness/RULES.md`).
+  posts its Review 1 comment, not after it -, which since
+  [ADR-902](902-no-ci-before-review-1.md) starts nothing by itself: the light checks start once the Review 1 comment of the
+  head exists (`images/harness/RULES.md`).
 - A heavy suite that did not run is no failure of a change; it runs when a person orders it, before a release or when a
   change needs it.
 - `platform-web` no longer runs on a push to develop: a web change is checked by hand (or by the platform command

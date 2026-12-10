@@ -3624,15 +3624,60 @@ RELEASE_SOURCE_RULE = (
     "this change does not build."
 )
 OLD_BRANCH_RULE = (
-    "A branch created before this rule keeps the old workflow files until it merges `develop`: its pull request "
-    "events still start the old copies of `platform-pr-check`, `platform-static` and `a38 pr event`, which take "
-    "runners, and no canceller runs on its pushes; on a draft without `ci` the required check `check` of "
-    "`platform-pr-check` ends skipped there, which branch protection counts as passed though nothing ran. Remedy: "
-    "merge `develop` into the branch, so its next head follows this rule; before any merge of such a branch, a green "
-    "`check` must have run on its head (the gate's dispatch once the branch has taken `develop`, or `gh workflow "
-    "run platform-pr-check.yml --ref <branch>` by a person), and a pull request whose required check on its head "
-    "is only skipped is not merged."
+    "A branch created before this rule carries the old workflow files until it takes `develop`. The `pull_request` "
+    "runs of its pull request (without a merge conflict; with one, GitHub starts no `pull_request` run at all) use "
+    "the workflow files of the pull request's merge commit, which carries `develop`'s new ones, so a pull request of "
+    "such a branch into `develop` starts nothing on its events, and its required check `check` is missing - not "
+    "skipped - until the branch takes `develop` and gets a Review 1 comment for the new head; a missing required "
+    "check blocks the merge. The cancellers of its close run as well, from the merge commit. Only a push to such a "
+    "branch fires no canceller, since a push runs the workflow files of the pushed commit, which has none, and the "
+    "gate skips the branch's old light workflows, which declare no input `head`, with the notice \"take develop "
+    'once, then Review 1 for the new head". Remedy: merge `develop` into the branch, so its next head follows this '
+    "rule, and post a Review 1 comment for that head; nobody dispatches the branch's old light workflows by hand, "
+    "which run without the head check in an old group."
 )
+"""Review 1 of #902: a pull request's runs use its merge commit's workflow files, so an old branch's pull request into
+develop starts nothing and its required check is missing, not skipped; only its pushes fire no canceller."""
+GUARD_OLD_BRANCH_RULE = (
+    "A branch created before this rule carries the old workflow files until it takes the default branch. The "
+    "`pull_request` runs of its pull request (without a merge conflict; with one, GitHub starts no `pull_request` run "
+    "at all) use the workflow files of the pull request's merge commit, which carries the default branch's new ones, "
+    "so a pull request of such a branch starts nothing on its events, and its required light check is missing - not "
+    "skipped - until the branch takes the default branch and gets a Review 1 comment for the new head; a missing "
+    "required check blocks the merge. The cancellers of its close run as well, from the merge commit. Only a push to "
+    "such a branch fires no canceller, since a push runs the workflow files of the pushed commit, which has none."
+)
+OLD_BRANCH_WRONG = (
+    "its pull request events still start the old copies",
+    "ends skipped there, which branch protection counts as passed though nothing ran",
+    "a branch gets its cancellers only once it carries them",
+)
+"""The former claims of the old-branch texts, false for a pull request whose runs use its merge commit's files."""
+
+
+@pytest.mark.parametrize(
+    "relative",
+    ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md", "docs/a38.md", "docs/a38-guard.md"],
+)
+def test_no_document_keeps_the_former_old_branch_claims(relative: str) -> None:
+    text = _doc(relative)
+    assert [claim for claim in OLD_BRANCH_WRONG if claim in text] == []
+
+
+def test_the_guard_docs_state_the_old_branch_rule() -> None:
+    assert normal(GUARD_OLD_BRANCH_RULE) in _doc("docs/a38-guard.md")
+
+
+def test_adr_889_s_consequence_on_the_label_ci_refers_to_adr_902() -> None:
+    text = _doc("docs/platform/adr/889-one-ci-start-rule.md")
+    assert "which starts the light checks only" not in text
+    expected = normal(
+        "which since [ADR-902](902-no-ci-before-review-1.md) starts nothing by itself: the light checks start once "
+        "the Review 1 comment of the head exists"
+    )
+    assert expected in text
+
+
 COMMENT_RULE = (
     "The gate's job runs only for a Review 1 comment of an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`, whose "
     "write access the gate then checks, or of an allowlisted platform App, and the guard's job for A38 review and "
@@ -3882,8 +3927,9 @@ WHERE_RULE = (
     "Which files a workflow runs from decides when it acts: the gate (`issue_comment`) and the guard "
     "(`issue_comment`, `workflow_run`, `schedule`) run from the workflow files of the default branch, so they act "
     "once this change is on `develop`; the cancellers (`push`, `pull_request` `closed`) and the light workflows run "
-    "from the files of the event's commit - the pushed commit, or the pull request's merge commit - so a branch gets "
-    "its cancellers only once it carries them, that is once it has taken `develop` (Old branches)."
+    "from the files of the event's commit - the pushed commit, or the pull request's merge commit - so the close of a "
+    "pull request runs the cancellers of its merge commit, which carries `develop`'s, while a push fires a canceller "
+    "only once the branch carries it, that is once it has taken `develop` (Old branches)."
 )
 """Review 1 pass 6 (6): only the gate and the guard run from the default branch."""
 SKIP_RULE = (
