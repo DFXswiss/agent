@@ -103,6 +103,10 @@ class FakeBot:
     """The `parse_mode` of every text in `sent` (None: plain text)."""
     actions: list[tuple[int, str]] = field(default_factory=list)
     """Every `sendChatAction` Telegram took: `(chat_id, action)`."""
+    reactions: list[tuple[int, int, str | None]] = field(default_factory=list)
+    """Every `setMessageReaction` Telegram took: `(chat_id, message_id, emoji)`, None for a reaction taken off."""
+    menus: list[tuple[str | None, list[Json]]] = field(default_factory=list)
+    """Every `setMyCommands` Telegram took: `(language_code, commands)`."""
     offsets: list[int | None] = field(default_factory=list)
     limits: list[int | None] = field(default_factory=list)
     """The `limit` of every `getUpdates`."""
@@ -180,7 +184,8 @@ def telegram_html(text: str) -> str | None:
 def _send_message(found: FakeBot, params: Json) -> httpx.Response:
     """`sendMessage` as Telegram answers it: an empty (or whitespace-only) text and one above 4096 UTF-16 code units are
     `400`; with `parse_mode` `HTML` the text is parsed first (`telegram_html`: markup Telegram cannot parse is `400`
-    "can't parse entities") and the bound counts its visible text; else the text is sent."""
+    "can't parse entities", markup around no visible text is an empty text) and the bound counts its visible text; else
+    the text is sent."""
     text = params.get("text")
     if not isinstance(text, str) or not text.strip():
         return refusal(400, "Bad Request: message text is empty")
@@ -189,6 +194,8 @@ def _send_message(found: FakeBot, params: Json) -> httpx.Response:
         visible = telegram_html(text)
         if visible is None:
             return refusal(400, "Bad Request: can't parse entities: Unsupported start tag at byte offset 0")
+        if not visible.strip():  # markup around nothing: Telegram sees an empty text
+            return refusal(400, "Bad Request: message text is empty")
     if units(visible or "") > TEXT_MAX_UNITS:
         return refusal(400, "Bad Request: message is too long")
     found.sent.append((params["chat_id"], text))
@@ -261,12 +268,30 @@ def _normal(found: FakeBot, method: str, params: Json) -> httpx.Response:
     if method == "deleteWebhook":
         assert params == {"drop_pending_updates": False}  # the pending updates are kept
         return ok(True)
+    if method in ("sendChatAction", "setMessageReaction", "setMyCommands"):
+        return _chat_setting(found, method, params)
+    assert method == "sendMessage"
+    return _send_message(found, params)
+
+
+def _chat_setting(found: FakeBot, method: str, params: Json) -> httpx.Response:
+    """`sendChatAction` (`typing`), `setMessageReaction` (at most one emoji, as for a bot) and `setMyCommands` (at most
+    100 commands, descriptions of 1 to 256 characters) as Telegram answers them."""
     if method == "sendChatAction":
         assert params["action"] in ("typing",)
         found.actions.append((params["chat_id"], params["action"]))
         return ok(True)
-    assert method == "sendMessage"
-    return _send_message(found, params)
+    if method == "setMessageReaction":
+        reaction = params["reaction"]
+        if len(reaction) > 1 or any(item.get("type") != "emoji" for item in reaction):
+            return refusal(400, "Bad Request: REACTIONS_TOO_MANY")
+        found.reactions.append((params["chat_id"], params["message_id"], reaction[0]["emoji"] if reaction else None))
+        return ok(True)
+    commands = params["commands"]
+    if len(commands) > 100 or not all(1 <= len(item["description"]) <= 256 for item in commands):
+        return refusal(400, "Bad Request: BOT_COMMAND_DESCRIPTION_INVALID")
+    found.menus.append((params.get("language_code"), commands))
+    return ok(True)
 
 
 def _get_updates(found: FakeBot, params: Json) -> httpx.Response:

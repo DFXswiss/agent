@@ -1,6 +1,6 @@
 # ADR-706: Telegram as a second channel of the hosted orchestrator's conversation – the user's own bot, explicitly linked accounts, text only, read and written by the executing device, the hub sees no content
 
-Status: Accepted, except where the bridge runs (open deviation from E-62 / ADR-538) and pending the owner's E-57 decision (2026-12-07; step 1, text only); amended by [ADR-835](835-telegram-voice-messages-and-files.md) (2026-12-09): voice messages become prompts, files get a fixed text until D-835-2 (§1, §6); amended on 2026-12-10 by the owner's order: the mirror sends Telegram HTML rendered from the orchestrator's Markdown, with the part as written when Telegram cannot parse it, link previews as Telegram shows them, and "typing…" while the orchestrator works (§5, §11)
+Status: Accepted, except where the bridge runs (open deviation from E-62 / ADR-538) and pending the owner's E-57 decision (2026-12-07; step 1, text only); amended by [ADR-835](835-telegram-voice-messages-and-files.md) (2026-12-09): voice messages become prompts, files get a fixed text until D-835-2 (§1, §6); amended on 2026-12-10 by the owner's order: the mirror sends Telegram HTML rendered from the orchestrator's Markdown, with the part as written when Telegram cannot parse it, and "typing…" while the orchestrator works (§5, §11); and a command menu with `/help` and `/status`, a receipt reaction on a prompt the orchestrator took and the reply context with a prompt (§12)
 
 - [KONZEPT](../KONZEPT.md): [E-69](../KONZEPT.md#e-69), [Idee 34](../KONZEPT.md#k-idee-34), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50), [E-57](../KONZEPT.md#e-57), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: none beyond ADR-001; deviates from E-62 / ADR-538 - an open deviation until the owner decides (see "Deviation from E-62 / ADR-538 (open owner decision)"); whether the channel agrees with E-57 (the business agent's daily mail as the only written exception to content-free messages to persons outside the platform) is open for the owner (see "What this amends")
@@ -453,11 +453,13 @@ both under the MIT License, whose notices `telegram/markup.py` keeps for the cod
   answer is handled as in §6. This is no choice between alternatives of the device's own (ADR-820): the content and the
   chat are the same, only Telegram's representation of it; it is inventory item TG-14, which moves with the mirror
   (WP-34).
-- **Link previews**: Telegram shows them as for every bot (OpenClaw's and nanobot's default); the bridge no longer
-  switches them off.
+- **Link previews stay off** (open decision of the owner): OpenClaw and nanobot leave them on, but with them
+  Telegram's servers fetch every address of an answer, also a pre-signed or otherwise private one; they are not part
+  of the order of 2026-12-10.
 - **"typing…"**: while the served main session works on a turn (`prompt_delivering` or `working`: thinking, tools,
   subagents - any turn, also one the web started or the orchestrator began on its own), the mirror's pass sends
-  `sendChatAction` `typing` to every linked chat after the messages it sent, and renews it before Telegram stops
+  `sendChatAction` `typing` to every linked chat after the messages it sent (at once after a pass that delivered one,
+  since a message ends the indicator), and renews it before Telegram stops
   showing it (Telegram shows it for at most five seconds, `TYPING_SHOWN_S`, a fact of the protocol; with the mirror's
   pass every 2 s that is every 4 s, the interval of OpenClaw and nanobot). It reads the session's local state the pass
   reads anyway: no hub request is added. It stops with the turn, with the row no longer served or its record not
@@ -467,6 +469,32 @@ both under the MIT License, whose notices `telegram/markup.py` keeps for the cod
   again. A chat action carries no text; the times live in the daemon's memory.
 - No hub contract, migration or record changes, and no added working permission (§8): the client's methods grow by
   `sendChatAction` only.
+
+### 12. Commands, receipts and reply context (amendment of 2026-12-10)
+The owner, 2026-12-10: the whole Telegram user experience of OpenClaw and nanobot is taken over, feature by feature,
+where no rule of the platform stands against it; what a rule stands against is an open decision of the owner (the
+inventory of pull request #907). This section takes over the parts that need no new right and no hub change:
+
+- **Command menu** (`setMyCommands`, `texts.COMMANDS`): `/status` and `/help`, for every language and in German, set by
+  the device that serves the owner after the hub took its status (§4), once per record version and start of the
+  owner's bridge; a failure is logged by its kind and not repeated for that version, a `429` sets the bot's pause, a
+  `401` is `token_revoked`. `/start` is not listed: it carries the link code (§3).
+- **`/help` and `/status`** of a linked account, alone (`/help@<bot>` only for the record's username, as `/start`): a
+  fixed text in English and German, never a prompt; `/status` names the state of the orchestrator's session as the
+  serving device holds it - working on a turn, waiting for a message, paused (the next message wakes it), starting, or
+  not running (the fixed text of §6). With more text, or addressed to another bot, they are prompts like any text.
+  Strangers stay refused silently (§6).
+- **Receipt** (nanobot's `react_emoji`): a prompt or voice message the orchestrator took (`accepted`) gets the reaction
+  👀 on its message (`setMessageReaction`), which comes off when the mirror next settled a message for that chat. Best
+  effort: a failure is logged by its kind and not repeated, the bot's pause keeps the marks for a later pass, a `401` of
+  taking one off is `token_revoked`; the marks live in the daemon's memory, so after a restart a mark that was not taken
+  off stays on its message.
+- **Reply context** (nanobot's `_extract_reply_context`, OpenClaw's quoted context): a prompt that replies to a message
+  carries the part the person quoted, else that message's text or caption, in one line `[Reply to …: …]` before its
+  text (`[Reply to the orchestrator: …]` for the bot's own message), cut at 4096 characters. It is the person's own
+  chat with the bot, so nothing of another person reaches the orchestrator (§1 keeps forwarded messages out).
+- The client's methods grow by `setMessageReaction` and `setMyCommands`; no hub contract, migration or record
+  changes, and no added working permission (§8).
 
 ## Security
 

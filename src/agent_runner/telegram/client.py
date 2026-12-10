@@ -11,10 +11,11 @@ the chat texts it handles are session content under ADR-538 §4a / P7
 and the download) and carries the audio in memory, for the one hand-over only, to the orchestrator's guest, which
 transcribes it offline; the transcript becomes the prompt.
 
-Six methods and no other: `getMe` (`get_me`), `getUpdates` (`get_updates`, long polling), `sendMessage`
+Eight methods and no other: `getMe` (`get_me`), `getUpdates` (`get_updates`, long polling), `sendMessage`
 (`send_message`, plain text or, for the mirror, Telegram HTML: `telegram.markup`; ADR-706 section 5 as amended on
-2026-12-10), `sendChatAction` (`send_chat_action`, "typing…" while the orchestrator works), `deleteWebhook`
-(`delete_webhook`, keeping the pending
+2026-12-10), `sendChatAction` (`send_chat_action`, "typing…" while the orchestrator works), `setMessageReaction`
+(`set_message_reaction`, the receipt of a prompt) and `setMyCommands` (`set_my_commands`, the command menu; ADR-706
+section 12), `deleteWebhook` (`delete_webhook`, keeping the pending
 updates: a webhook set for the bot elsewhere makes every `getUpdates` a `409`, ADR-706 section 6) and `getFile`
 (`get_file`, ADR-835: the path of a file a linked account sent); and the download of such a path (`download`, `GET
 <API_URL>/file/bot<token>/<path>`, read with a hard cap: a larger file is `FileTooLarge` and its bytes are not kept;
@@ -73,7 +74,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -85,7 +86,18 @@ from agent_runner.telegram.forms import TOKEN_PATTERN
 
 API_HOST = "api.telegram.org"
 API_URL = f"https://{API_HOST}"
-METHODS = frozenset({"getMe", "getUpdates", "sendMessage", "sendChatAction", "deleteWebhook", "getFile"})
+METHODS = frozenset(
+    {
+        "getMe",
+        "getUpdates",
+        "sendMessage",
+        "sendChatAction",
+        "setMessageReaction",
+        "setMyCommands",
+        "deleteWebhook",
+        "getFile",
+    }
+)
 """The Bot API methods this client can call; there is no other."""
 FILE_MAX_BYTES = 20 * 1024 * 1024
 """Telegram's own bound of a file a bot may download (the Bot API's 20 MB; below `attachment.MAX_BYTES`, so the bound
@@ -415,11 +427,12 @@ class TelegramClient:
     async def send_message(self, chat_id: int, text: str, *, html: bool = False) -> int:
         """Send `text` (`sendMessage`): as plain text, or with `html` as Telegram HTML (`parse_mode` `HTML`, the
         mirror's `telegram.markup`); the message's ID. A text that is empty or longer than `TEXT_MAX_UNITS` UTF-16 code
-        units is refused before any request (`split_text` and `markup.parts` cut it). Telegram shows a link preview as
-        it does for every bot that does not switch it off (OpenClaw's and nanobot's default, ADR-706 section 11)."""
+        units is refused before any request (`split_text` and `markup.parts` cut it). No link preview: Telegram would
+        fetch every address of the text (turning it on is an open decision of the owner, ADR-706 section 11)."""
         if not text or units(text) > TEXT_MAX_UNITS:
             raise ValueError(f"a message text has 1 to {TEXT_MAX_UNITS} UTF-16 code units")
-        params: dict[str, object] = {"chat_id": chat_id, "text": text}
+        # `link_preview_options` replaces the deprecated `disable_web_page_preview` (Bot API 7.0)
+        params: dict[str, object] = {"chat_id": chat_id, "text": text, "link_preview_options": {"is_disabled": True}}
         if html:
             params["parse_mode"] = "HTML"
         result = await self._call("sendMessage", params, self._options.timeout)
@@ -432,6 +445,25 @@ class TelegramClient:
         """Show "typing…" in the chat (`sendChatAction` with the action `typing`): Telegram shows it for about five
         seconds, or until the bot's next message arrives there."""
         result = await self._call("sendChatAction", {"chat_id": chat_id, "action": "typing"}, self._options.timeout)
+        if result is not True:
+            raise TelegramError("invalid")
+
+    async def set_message_reaction(self, chat_id: int, message_id: int, emoji: str | None) -> None:
+        """Put the reaction `emoji` on a message of the chat, or take the bot's reaction off it (None;
+        `setMessageReaction`, ADR-706 section 12: the receipt of a prompt the orchestrator took)."""
+        reaction: list[dict[str, str]] = [] if emoji is None else [{"type": "emoji", "emoji": emoji}]
+        params = {"chat_id": chat_id, "message_id": message_id, "reaction": reaction}
+        result = await self._call("setMessageReaction", params, self._options.timeout)
+        if result is not True:
+            raise TelegramError("invalid")
+
+    async def set_my_commands(self, commands: Sequence[tuple[str, str]], language: str | None) -> None:
+        """The bot's command menu (`setMyCommands`, ADR-706 section 12): `(command, description)` pairs, for the
+        language code `language`, or for every language without its own menu (None)."""
+        params: dict[str, object] = {"commands": [{"command": name, "description": text} for name, text in commands]}
+        if language is not None:
+            params["language_code"] = language
+        result = await self._call("setMyCommands", params, self._options.timeout)
         if result is not True:
             raise TelegramError("invalid")
 

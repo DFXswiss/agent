@@ -72,14 +72,18 @@ The later messages of a waiting chat wait behind it, so the order holds.
 **Typing** (ADR-706 section 5 as amended on 2026-12-10): while the served session works on a turn (`WORKING`: a prompt
 is being delivered, or the agent thinks, runs tools or waits for subagents - any turn, also one the web started or the
 orchestrator began by itself), every pass that got this far shows "typing…" in every linked chat (`sendChatAction`
-`typing`, `_typing`), after the messages it sent (a message ends the indicator at Telegram), and renews it when the next
-pass would come after Telegram stopped showing it (`TYPING_SHOWN_S`; with a pass every 2 s that is every 4 s, as
-OpenClaw and nanobot renew it). It needs nothing but the session's local state, which the pass reads anyway: no hub
-request. It stops with the turn (the session leaves `WORKING`), when the row is no longer served or its record not
-confirmed, and when the bridge stops serving the owner - nothing renews it, and Telegram ends it within five seconds.
-The bot's pause after a `429` sends none, a `429` of it sets the pause like any other, a `401` is `Revoked` as for a
-message; any other failure is logged (`typing_failed`, the kind only) and the next renewal tries again. A chat action
-carries no text, and the times live in this daemon's memory only.
+`typing`, `_typing`), after the messages it sent (a message ends the indicator at Telegram, so a pass that delivered
+one renews it at once), and renews it when the next pass would come after Telegram stopped showing it
+(`TYPING_SHOWN_S`; with a pass every 2 s that is every 4 s, as OpenClaw and nanobot renew it). It needs nothing but
+the session's local state, which the pass reads anyway: no hub request. It stops with the turn (the session leaves
+`WORKING`), when the row is no longer served or its record not confirmed, and when the bridge stops serving the
+owner - nothing renews it, and Telegram ends it within five seconds. The bot's pause after a `429` sends none, a `429`
+of it sets the pause like any other, a `401` is `Revoked` as for a message; any other failure is logged
+(`typing_failed`, the kind only) and the next renewal tries again. A chat action carries no text, and the times live
+in this daemon's memory only.
+
+**Receipts** (ADR-706 section 12): after a pass settled a message for a chat, the receipt reactions of that chat's
+prompts come off (`receipts.clear`: an answer reached the chat).
 """
 
 from __future__ import annotations
@@ -96,7 +100,7 @@ from agent_runner.subagents.results import BATCH, MARGIN
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.outbox import event_drafts, position
 from agent_runner.sync.runtime import runtime
-from agent_runner.telegram import bot, inbound, markup, store, texts
+from agent_runner.telegram import bot, inbound, markup, receipts, store, texts
 from agent_runner.telegram.bot import Account, Revoked
 from agent_runner.telegram.client import TelegramClient, TelegramError, unparsable
 
@@ -376,10 +380,19 @@ async def mirror_once(context: Any, owner: str, idle: float, every: float) -> fl
         if paused > 0:  # the bot waits after a `429` (also one of the poller): nothing is read, no gap text is lost
             return paused
         try:
+            delivered: set[int] = set()
             delay = await _mirror(
-                context, owner, client, storage_key=sync.storage_key, current=current, chats=found.accounts, every=every
+                context,
+                owner,
+                client,
+                storage_key=sync.storage_key,
+                current=current,
+                chats=found.accounts,
+                every=every,
+                delivered=delivered,
             )
-            await _typing(context, owner, client, current, chats=found.accounts, every=every)
+            # a message ends the indicator at Telegram: renewed at once after one
+            await _typing(context, owner, client, current, chats=found.accounts, every=every, renew=bool(delivered))
         except Revoked:
             raise Revoked((found.version, found.record_id)) from None
         return delay
@@ -395,9 +408,17 @@ def _typed(context: Any) -> dict[tuple[str, str], float]:
 
 
 async def _typing(
-    context: Any, owner: str, client: TelegramClient, current: LocalSession, *, chats: tuple[Account, ...], every: float
+    context: Any,
+    owner: str,
+    client: TelegramClient,
+    current: LocalSession,
+    *,
+    chats: tuple[Account, ...],
+    every: float,
+    renew: bool,
 ) -> None:
-    """Show "typing…" in every linked chat while the session works on a turn (`WORKING`; module docstring)."""
+    """Show "typing…" in every linked chat while the session works on a turn (`WORKING`; module docstring); `renew`:
+    the pass delivered a message, which ended the indicator, so it goes again at once."""
     typed = _typed(context)
     key = (owner, current.id)
     if current.state not in WORKING:
@@ -405,7 +426,7 @@ async def _typing(
         return
     last = typed.get(key)
     now = context.host.clock()
-    if (last is not None and now - last + every < TYPING_SHOWN_S) or client.paused() > 0:
+    if (not renew and last is not None and now - last + every < TYPING_SHOWN_S) or client.paused() > 0:
         return
     typed[key] = now
     for account in chats:
@@ -429,9 +450,11 @@ async def _mirror(
     current: LocalSession,
     chats: tuple[Account, ...],
     every: float,
+    delivered: set[int],
 ) -> float:
-    """Send what is due to the linked chats (module docstring): `every`, or the wait of a `429`. Only a pass that
-    settles everything it read keeps a new high-water mark; every other pass leaves none."""
+    """Send what is due to the linked chats (module docstring): `every`, or the wait of a `429`; `delivered` receives
+    the chats a message was settled for in this pass. Only a pass that settles everything it read keeps a new
+    high-water mark; every other pass leaves none."""
     marks = _marks(context)
     due = await pending(context, storage_key, current, chats, marks.pop((owner, current.id), None))
     if due.former:  # rows of a former link of the chat: failed without a text (`pending`)
@@ -458,8 +481,9 @@ async def _mirror(
             outcome = await send(context, owner, client, current.id, message=message, chat_id=account.chat_id, row=row)
             if isinstance(outcome, float):
                 return outcome
-            if outcome == RETRY:
-                waiting.add(account.chat_id)
+            (waiting if outcome == RETRY else delivered).add(account.chat_id)
+    for chat_id in sorted(delivered):  # an answer reached the chat: the receipts of its prompts come off
+        await receipts.clear(context, owner, client, chat_id)
     if not waiting:  # every message read is settled for every chat it is due to
         marks[(owner, current.id)] = Mark(due.seq, due.numbering, _chats(chats))
     return every
