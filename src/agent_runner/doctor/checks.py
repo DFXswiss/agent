@@ -47,9 +47,7 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
 - `hub`: ok when a signed `GET /v1/device/state` verifies with the pinned hub key (value `active` or
   `pending_certification`); not enrolled: warn `not_enrolled` when `GET /v1/config` answers; fail with the closed code
   otherwise (`hub_unreachable`, `response_unsigned`, `key_revoked`, ...).
-- `clock`: ok for a skew against the hub's `hub_time` below 5 s, measured outside the request's round trip only
-  (`bounded_skew`: the hub stamps `hub_time` when the request starts, and the request may take seconds); warn
-  `no_hub_time`; fail `skew_seconds`.
+- `clock`: ok for a skew against the hub's `hub_time` below 5 s; warn `no_hub_time`; fail `skew_seconds`.
 - `textfile`: ok when the textfile directory is writable or the sink is off; fail `textfile_unwritable`.
 - `operator_subscriptions` (KOR-23, ADR-052): ok `off` when `OPERATOR_SUBSCRIPTION_DIR` is not set; otherwise the
   directory is scanned like the daemon does (`model.operator.Pool`): ok `usable` with the number of usable token files
@@ -598,26 +596,10 @@ def _anonymous(config: Config, options: DoctorOptions) -> Check:
     return Check("hub", WARN, "not_enrolled")
 
 
-def bounded_skew(sent: float, received: float, hub_time: float) -> float:
-    """The clock skew (this device's clock minus the hub's, in seconds) that an answer proves: the hub stamps `hub_time`
-    at some moment between the request leaving this device (`sent`) and its answer arriving (`received`), both read on
-    this device's clock. A `hub_time` inside that window proves no skew (0); one before it, a device clock ahead by at
-    least the distance to `sent`; one after it, a device clock behind by at least the distance to `received`. So a
-    slow request - `GET /v1/device/state` takes about 10 s on a device with many organizations - never counts as skew,
-    which `wall() - hub_time` after the answer did (the hub stamps `hub_time` with the time its request started)."""
-    if hub_time < sent:
-        return sent - hub_time
-    if hub_time > received:
-        return received - hub_time
-    return 0.0
-
-
 def check_hub(config: Config, identity: Identity | None, options: DoctorOptions) -> tuple[Check, Check]:
-    """The hub check and the clock check (from the same answer; the skew bounded by the request's round trip,
-    `bounded_skew`)."""
+    """The hub check and the clock check (from the same answer)."""
     if identity is None:
         return _anonymous(config, options), Check("clock", WARN, "no_hub_time")
-    sent = options.wall()
     try:
         answer = asyncio.run(_state(identity, options))
     except HubRefusal as refusal:
@@ -626,13 +608,12 @@ def check_hub(config: Config, identity: Identity | None, options: DoctorOptions)
         # an answer outside the signature window says the clocks differ by more than 120 s
         clock = Check("clock", FAIL, "skew_seconds", ">120") if error.reason == "response_time_skew" else None
         return Check("hub", FAIL, error.reason), clock or Check("clock", WARN, "no_hub_time")
-    received = options.wall()
     state = answer.get("state")
     hub = Check("hub", OK, "pinned_key", state if state in ("active", "pending_certification") else "unknown")
     hub_time = _ms_time(answer.get("hub_time"))
     if hub_time is None:
         return hub, Check("clock", WARN, "no_hub_time")
-    skew = bounded_skew(sent, received, hub_time)
+    skew = options.wall() - hub_time
     return hub, Check("clock", OK if abs(skew) < MAX_SKEW_S else FAIL, "skew_seconds", round(skew))
 
 

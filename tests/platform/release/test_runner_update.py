@@ -137,10 +137,6 @@ class FakeDevice:
         """Once the daemon of this release is stopped, no release's `status` reads the store."""
         self.probe_takes = 0.0
         """The clock time every health probe takes."""
-        self.account_home: str | None = "/var/runner-home"
-        """The home directory of the runner account in the user database (None: no such account)."""
-        self.homes: list[str] = []
-        """The `HOME` of every runner command (`runner`)."""
         self.source = ""
         """`agent_runner/__init__.py` of the installation a legacy plist starts (`adopt`)."""
         self.source_sha = OLD
@@ -189,7 +185,6 @@ class FakeDevice:
             lock=self.lock,
             probe=self.probe,
             admin=lambda: self.admin,
-            home=lambda user: self.account_home if user == "runner" else None,
         )
 
     def probe(self, argv: Sequence[str], timeout: float) -> Any:
@@ -236,7 +231,6 @@ class FakeDevice:
             return self.as_user(argv[5:])
         if argv[:2] == ["/usr/bin/env", "-i"]:  # `workvm install` as root with the daemon's settings
             assert f"AGENT_RUNNER_HOME={self.home}" in argv
-            assert sum(arg.startswith("HOME=") for arg in argv[: argv.index("agent_runner")]) == 1
             self.installs.append(argv[argv.index("agent_runner") + 1 :])
             return ru.Done(self.workvm_rc)
         assert argv[0] == "launchctl"
@@ -380,8 +374,6 @@ class FakeDevice:
 
     def runner(self, argv: list[str]) -> Any:  # noqa: PLR0911 - one answer per runner command
         assert f"AGENT_RUNNER_HOME={self.home}" in argv
-        # `env -i` drops the `HOME` of `sudo -H`: the daemon's environment brings it (limactl reads `~/.lima`)
-        self.homes.append(next(arg.removeprefix("HOME=") for arg in argv if arg.startswith("HOME=")))
         if any("agent_runner.__file__" in arg for arg in argv):  # where the legacy daemon loads the runner from
             return ru.Done(0 if self.source else 1, self.source)
         if "claude" in argv[-1] or argv[-2:] == ["claude", "--version"]:
@@ -1526,38 +1518,6 @@ def test_preflight_counts_warnings_and_stops_on_a_failed_check(device: FakeDevic
     assert main(device, "preflight", "--commit", NEW) == 1
     assert "release.preflight doctor_fail=hub" in device.lines
     assert device.lines[-1] == "release.red phase=preflight reason=doctor_failed exit=1"
-
-
-def test_the_runner_commands_get_the_runner_accounts_home(device: FakeDevice) -> None:
-    """A platform device, 2026-12-10: the plists carry no `HOME`, and `env -i` drops the one `sudo -H` set, so
-    `limactl` of the doctor found no `~/.lima` (`lima=fail lima_missing`, `vz=fail vz_unavailable`) and the
-    preflight went red. Every runner command (and `workvm install` as root) gets the runner account's home; a `HOME`
-    the plist names wins."""
-    assert main(device, "preflight", "--commit", NEW) == 0
-    assert device.homes
-    assert set(device.homes) == {"/var/runner-home"}
-    data = plistlib.loads(device.plist.read_bytes())
-    data["EnvironmentVariables"]["HOME"] = "/var/elsewhere"
-    device.plist.write_bytes(plistlib.dumps(data))
-    device.homes.clear()
-    assert main(device, "preflight", "--commit", NEW) == 0
-    assert device.homes
-    assert set(device.homes) == {"/var/elsewhere"}
-
-
-def test_a_runner_account_without_a_home_is_red(device: FakeDevice) -> None:
-    device.account_home = None
-    assert main(device, "preflight", "--commit", NEW) == 1
-    assert device.lines[-1] == "release.red phase=preflight reason=home_unknown exit=1"
-    assert device.homes == []
-
-
-def test_the_home_of_an_account_comes_from_the_user_database() -> None:
-    import pwd  # noqa: PLC0415 - only this test reads the user database
-
-    me = pwd.getpwuid(os.getuid())
-    assert ru.System().home(me.pw_name) == me.pw_dir
-    assert ru.System().home("no-such-account-" + "x" * 16) is None
 
 
 @pytest.mark.parametrize(

@@ -77,7 +77,6 @@ import fcntl
 import json
 import os
 import plistlib
-import pwd
 import re
 import shutil
 import signal
@@ -210,14 +209,6 @@ def _probe(argv: Sequence[str], timeout: float) -> Done:
     return Done(process.returncode, stdout, stderr)
 
 
-def _home(user: str) -> str | None:
-    """The account's home directory from the user database (`pw_dir`), None for an unknown account."""
-    try:
-        return pwd.getpwnam(user).pw_dir
-    except KeyError:
-        return None
-
-
 def _run(argv: Sequence[str]) -> Done:
     found = subprocess.run(list(argv), stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
     return Done(found.returncode, found.stdout, found.stderr)
@@ -269,8 +260,6 @@ class System:
     lock: Callable[[], None] = lock
     admin: Callable[[], str | None] = lambda: os.environ.get("SUDO_USER")
     """The administrator the release command signs in as (`sudo` names it): Claude Code on the host is theirs."""
-    home: Callable[[str], str | None] = _home
-    """The home directory of an account (`Device.daemon_env`), None for an unknown account."""
 
 
 @dataclass
@@ -404,23 +393,10 @@ class Device:
             raise Red(reason, code)
         return done
 
-    @property
-    def daemon_env(self) -> dict[str, str]:
-        """The daemon's environment of the plist with the runner account's `HOME` when the plist names none: `env -i`
-        drops the `HOME` that `sudo -H` sets, and without it `limactl` finds no `~/.lima` (doctor's `lima=fail
-        lima_missing` and `vz=fail vz_unavailable` on a platform device, 2026-12-10, while both were fine). launchd
-        gives the daemon itself the account's `HOME`, so this is the environment the daemon runs in."""
-        if "HOME" in self.env:
-            return dict(self.env)
-        home = self.system.home(self.user)
-        if home is None:
-            raise Red("home_unknown")
-        return {**self.env, "HOME": home}
-
     def with_env(self, argv: Sequence[str], extra: dict[str, str] | None = None) -> list[str]:
-        """`argv` as the runner account with the daemon's environment only (`daemon_env`: its `PATH` finds PostgreSQL
-        and Lima, its `HOME` the Lima instances), `extra` over it."""
-        assignments = [f"{key}={value}" for key, value in sorted({**self.daemon_env, **(extra or {})}.items())]
+        """`argv` as the runner account with the daemon's environment only (its `PATH` finds PostgreSQL and Lima),
+        `extra` over it."""
+        assignments = [f"{key}={value}" for key, value in sorted({**self.env, **(extra or {})}.items())]
         return self.as_user(["/usr/bin/env", "-i", *assignments, *argv])
 
     def runner(
@@ -1114,7 +1090,7 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
     else:
         argv = [str(device.release(running) / ".venv/bin/python"), "-m", "agent_runner", "workvm", "install"]
         argv += ["--runner-account", device.user, "--quota-gib", device.env[WORKVM_QUOTA]]
-        assignments = [f"{key}={value}" for key, value in sorted(device.daemon_env.items())]
+        assignments = [f"{key}={value}" for key, value in sorted(device.env.items())]
         device.must(["/usr/bin/env", "-i", *assignments, *argv], "workvm_install", EXIT_IMAGES)  # as root
         record(device, WORKVM_INSTALLED, running)
         workvm = "installed"
