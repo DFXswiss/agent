@@ -228,11 +228,12 @@ CANCEL_TRIGGER_SET = {
 CANCEL_KEY = (
     "${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && "
     "github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && "
-    "format('refs/heads/{0}', github.head_ref) || format('closed-{0}', github.run_id)) || github.ref }}"
+    "format('refs/heads/{0}', github.head_ref) || github.ref) || github.ref }}"
 )
 """The key of a canceller's group: the pushed ref, or for a closed pull request the ref of its head branch in this
-repository (`refs/heads/<head_ref>`, what a dispatched run's `github.ref` is). A closed pull request from a fork or from
-develop, staging or main gets a group of its own and cancels nothing."""
+repository (`refs/heads/<head_ref>`, what a dispatched run's `github.ref` is). A closed release pull request, fork pull
+request or other pull request whose head is develop, staging or main keys by its own `refs/pull/<n>/merge` (the group of
+its own `pull_request` runs), never by the long-lived branch, so it never cancels that branch's push runs."""
 MANUAL_ONLY: dict[str, dict[str, Any]] = {"workflow_dispatch": {}}
 TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     "a38-guard.yml": {
@@ -1112,6 +1113,31 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "ci-cancel-platform-web.yml",
         lambda d: d[True].update({"pull_request": None}),
         "canceller trigger",
+    ),
+    # the close of a release pull request cancels its own runs, never a long-lived branch's push runs
+    (
+        "X-release-close-cancels-nothing",
+        "ci-cancel-platform-pr-check.yml",
+        lambda d: d["concurrency"].update(
+            {
+                "group": d["concurrency"]["group"].replace(
+                    "github.head_ref) || github.ref) ||", "github.head_ref) || format('closed-{0}', github.run_id)) ||"
+                )
+            }
+        ),
+        "canceller group",
+    ),
+    (
+        "X-release-close-cancels-develop",
+        "ci-cancel-platform-static.yml",
+        lambda d: d["concurrency"].update(
+            {
+                "group": d["concurrency"]["group"].replace(
+                    "github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && ", ""
+                )
+            }
+        ),
+        "canceller group",
     ),
     # D3) the race of a moved head fails closed
     (
@@ -2248,6 +2274,116 @@ def test_the_docs_state_that_a_moved_head_fails_closed(relative: str) -> None:
 
 def test_the_adr_states_that_a_closed_pull_request_ends_its_runs() -> None:
     assert normal(CLOSE_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+    assert normal(RELEASE_CLOSE_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+
+
+RELEASE_CLOSE_RULE = (
+    "Closing a release pull request, a pull request from a fork or any other pull request whose head is "
+    "`develop`, `staging` or `main` cancels only that pull request's own runs (the group of its "
+    "`pull_request` runs, keyed by `refs/pull/<n>/merge`), never the push runs of that branch."
+)
+
+
+class _Context:
+    """`github.*` of a run as a nested attribute object for `evaluate`."""
+
+    def __init__(self, values: dict[str, Any]) -> None:
+        for key, value in values.items():
+            setattr(self, key, _Context(value) if isinstance(value, dict) else value)
+
+
+def evaluate(group: str, github: dict[str, Any]) -> str:
+    """The value GitHub gives a concurrency group of the forms in these workflows: literal text around one `${{ }}`
+    expression of `&&`, `||`, `==`, `!=`, single-quoted strings, `format()` and `github.*` (the operators return their
+    operands, as in GitHub's expressions and in Python's `and`/`or`)."""
+    match = re.fullmatch(r"(.*?)\$\{\{(.*)\}\}(.*)", normal(group))
+    assert match, group
+    expression = match.group(2).replace("&&", " and ").replace("||", " or ")
+    assert not re.search(r"(?<![=!])!(?!=)", expression), expression  # no negation in these keys
+
+    def fmt(text: str, *args: Any) -> str:
+        for index, arg in enumerate(args):
+            text = text.replace("{%d}" % index, str(arg))  # noqa: UP031 - GitHub's own placeholder syntax
+        return text
+
+    value = eval(expression.replace("format(", "fmt("), {"__builtins__": {}}, {"github": _Context(github), "fmt": fmt})
+    return f"{match.group(1)}{value}{match.group(3)}"
+
+
+REPO = "DFXswiss/agent"
+
+
+def _closed(number: int, head: str, base: str, head_repo: str = REPO) -> dict[str, Any]:
+    """`github` of a `pull_request` `closed` run: its ref is always the pull request's merge ref."""
+    return {
+        "event_name": "pull_request",
+        "ref": f"refs/pull/{number}/merge",
+        "head_ref": head,
+        "base_ref": base,
+        "repository": REPO,
+        "run_id": 99,
+        "event": {"pull_request": {"head": {"repo": {"full_name": head_repo}}}},
+    }
+
+
+def _run_on(ref: str, event: str) -> dict[str, Any]:
+    return {
+        "event_name": event,
+        "ref": ref,
+        "head_ref": "",
+        "base_ref": "",
+        "repository": REPO,
+        "run_id": 1,
+        "event": {},
+    }
+
+
+@pytest.mark.parametrize("name", sorted(LIGHT_FILES))
+@pytest.mark.parametrize(
+    ("number", "head", "base"),
+    [(5, "develop", "staging"), (6, "staging", "main")],
+    ids=["develop-staging", "staging-main"],
+)
+def test_closing_a_release_pull_request_cancels_its_own_light_runs(
+    name: str, number: int, head: str, base: str
+) -> None:
+    workflows = committed()
+    canceller = evaluate(workflows[f"{CANCEL_PREFIX}{name}"]["concurrency"]["group"], _closed(number, head, base))
+    own_run = evaluate(workflows[name]["concurrency"]["group"], _run_on(f"refs/pull/{number}/merge", "pull_request"))
+    assert canceller == own_run
+    push_run = evaluate(workflows[name]["concurrency"]["group"], _run_on(f"refs/heads/{head}", "push"))
+    assert canceller != push_run  # the branch's own push runs go on
+
+
+@pytest.mark.parametrize("target", sorted(CANCEL_TARGETS))
+@pytest.mark.parametrize(
+    ("number", "head", "base", "head_repo"),
+    [
+        (7, "develop", "main", REPO),  # any pull request from a long-lived branch
+        (8, "main", "develop", REPO),
+        (9, "develop", "develop", "someone/agent"),  # a fork's branch of the same name
+        (10, "feature", "main", "someone/agent"),
+    ],
+)
+def test_a_closed_pull_request_never_cancels_a_long_lived_branch_or_another_repository_s_branch(
+    target: str, number: int, head: str, base: str, head_repo: str
+) -> None:
+    workflows = committed()
+    canceller = evaluate(
+        workflows[f"{CANCEL_PREFIX}{target}"]["concurrency"]["group"], _closed(number, head, base, head_repo)
+    )
+    assert canceller.endswith(f"refs/pull/{number}/merge")
+    for branch in [*sorted(BRANCHES), head]:
+        assert not canceller.endswith(f"refs/heads/{branch}")
+
+
+@pytest.mark.parametrize("target", sorted(CANCEL_TARGETS))
+def test_a_closed_or_pushed_feature_branch_cancels_its_dispatched_runs(target: str) -> None:
+    workflows = committed()
+    dispatched = evaluate(_resolved_group(workflows[target]) or "", _run_on("refs/heads/feature", "workflow_dispatch"))
+    group = workflows[f"{CANCEL_PREFIX}{target}"]["concurrency"]["group"]
+    assert evaluate(group, _closed(11, "feature", "develop")) == dispatched
+    assert evaluate(group, _run_on("refs/heads/feature", "push")) == dispatched
 
 
 def test_a_spaced_review_json_does_not_start_the_gate_but_counts_for_the_guard_parser() -> None:

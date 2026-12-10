@@ -79,7 +79,8 @@ The shared pattern (deviations below, each with its reason; no required check na
 3. **Cancel on a new commit without a runner.** `ci-cancel-<file>.yml`, one per light workflow and per heavy suite
    (`test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml`, which a person may start on a
    branch), runs on every push but to develop, staging and main, and on the close of a pull request from such a branch of this
-   repository (keyed by its head branch; a fork's or a release branch's close gets a group of its own), with exactly the
+   repository (keyed by its head branch; the close of a release, fork or other pull request whose head is develop, staging
+   or main is keyed by its own `refs/pull/<n>/merge`), with exactly the
    target's group on that branch and `cancel-in-progress: true`; its one job is skipped by `if: false` and is named `cancel older runs (<target>)`, never a
    required check name. A workflow run enters its concurrency group when it is queued, before its jobs are decided, so
    it cancels the older commit's running or waiting run at once and takes no runner itself.
@@ -107,7 +108,7 @@ The shared pattern (deviations below, each with its reason; no required check na
 | `platform-guest-linux.yml` | `workflow_call` of `platform-runner`, by hand | unchanged | deviation 2 |
 | `agent-core-dev.yaml`, `agent-core-prd.yaml` | push to develop / main | unchanged | deploy, own serialization; no pull request event |
 
-**Closed pull requests.** Closing a pull request from a branch of this repository ends its light and heavy runs the same way: the cancellers also run on `pull_request` `closed`, keyed by the pull request's head branch, with their job skipped.
+**Closed pull requests.** Closing a pull request from a branch of this repository ends its light and heavy runs the same way: the cancellers also run on `pull_request` `closed`, keyed by the pull request's head branch, with their job skipped. Closing a release pull request, a pull request from a fork or any other pull request whose head is `develop`, `staging` or `main` cancels only that pull request's own runs (the group of its `pull_request` runs, keyed by `refs/pull/<n>/merge`), never the push runs of that branch.
 
 **Old branches.** A branch created before this rule keeps the old workflow files until it merges `develop`: its pull request events still start the old copies of `platform-pr-check`, `platform-static` and `a38 pr event`, which take runners, and no canceller runs on its pushes; on a draft without `ci` the required check `check` of `platform-pr-check` ends skipped there, which branch protection counts as passed though nothing ran. Remedy: merge `develop` into the branch, so its next head follows this rule; before any merge of such a branch, a green `check` must have run on its head (the gate's dispatch, or `gh workflow run platform-pr-check.yml --ref <branch>`), and a pull request whose required check on its head is only skipped is not merged.
 
