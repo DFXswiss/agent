@@ -63,14 +63,14 @@
 - risk: low
 
 ### AR-05  How long a person who left a session's pane still counts as its writer
-- where: `src/agent_runner/terminal/attached.py` `writer` (88), `GRACE_SECONDS` (50); `src/agent_runner/credentials/acting.py` `prompt_accepted`
+- where: `src/agent_runner/terminal/attached.py` `writer` (88), `GRACE_SECONDS` (50); `src/agent_runner/credentials/session_state.py` `observe` (25)
 - names: `agent_runner.terminal.attached:GRACE_SECONDS`
 - kind: threshold, local-state
 - decides: that the one person attached to write into a session's pane is still named as the writer of a typed turn for 120 s after their last write connection ended, so a turn the guest journals a moment after the keys is attributed to them (KONZEPT E-72, ADR-636 point 5).
 - inputs: the write connections to the pane that are open on this device, the device's monotonic clock.
-- hub knows today: which terminal connections it paired (`terminal.connect`), not when the guest of this device journals the typed turn, and nothing of the keys (rule E-46: nothing of the terminal is stored).
-- two devices differ: a device with another window names the writer of a turn journalled late, or names nobody; this decides the audit only (`triggered_by`), never a right, a credential or a co-author.
-- verdict: stays
-- why: the pane, its attached connections and the guest's journal of the turn exist only on this device, and the keystrokes never leave it (E-46); only the device can relate the moment a connection ended to the moment its guest journalled the turn, so the window is part of reading the device's own processes, not a decision the hub could take from what it receives.
+- hub knows today: every write connection it paired with its verified user and when it ended (`terminal.connect`, `terminal.close {reason, seconds, bytes}`); not that a typed turn began and when, which only the device's guest journals, and nothing of the keys (rule E-46).
+- two devices differ: a device with another window names the writer of a turn journalled late, or names nobody; the name decides no right, credential or co-author, but it is the `triggered_by` of the turn's operations and the person of its usage and runtime items, so the hub's per-person consumption (`hub.charge_person_daily`) differs.
+- verdict: moves
+- why: the device reports that a typed turn began and when; the hub names the writer from its own records of the paired write connections and holds the window, as the acting person of every other turn moves to the hub with CR-01 (WP-15).
 - adr538: none
 - risk: low

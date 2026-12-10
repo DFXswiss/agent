@@ -41,7 +41,8 @@ added what the first reading missed (the `additions-*` files):
   AS-03), each a small rule inside a module whose line named only its mechanics.
 - **Names the guard flags** ([additions-runner.md](runner-logic-inventory/additions-runner.md),
   [additions-guest.md](runner-logic-inventory/additions-guest.md)): every flagged name that no item named was judged
-  on its definition and every use; eight carried a decision no item covered (AR-01 to AR-04, AG-01 to AG-04).
+  on its definition and every use; nine carried a decision no item covered (AR-01 to AR-05, AG-01 to AG-04; AR-05,
+  the writer window of a typed turn of #636, was added after it, with line numbers of e5d951d).
 - **Settings** ([additions-settings.md](runner-logic-inventory/additions-settings.md)): the eight runner settings no
   item named (provider endpoints, login programs, the platform model key) are AM-01.
 
@@ -59,8 +60,8 @@ added what the first reading missed (the `additions-*` files):
 |---|---|---|---|---|
 | high | 138 | 10 | 4 | 152 |
 | medium | 197 | 22 | 13 | 232 |
-| low | 90 | 22 | 79 | 191 |
-| total | 425 | 54 | 96 | 575 |
+| low | 91 | 22 | 78 | 191 |
+| total | 426 | 54 | 95 | 575 |
 
 575 items in 794 modules; 330 modules decide nothing (their line in the module table names why).
 
@@ -544,6 +545,7 @@ covers that.
 | AR-02 | low | moves | schedule | `src/agent_runner/sync/ws.py` `WsClient._next_beat` (286), `HEARTBEAT_S` (136) | that the heartbeat frame with the capacity, the sessions and the VMs is sent every 15 s, and earlier only when a VM changed its state. | WP-17 |
 | AR-03 | low | moves | schedule | `src/agent_runner/metrics/tasks.py` `run` (51), `INTERVAL_S` (30) | that one round of measurements is taken every 15 s, whatever the hub connection does, and with it how many samples reach the outbox and the hub. | WP-16 |
 | AR-04 | low | moves | threshold, local-state | `src/agent_runner/subagents/store.py` `children` (24), `RECENT_S` (20); `src/agent_runner/subagents/turns.py` `Turns.ping_earlier` (462); `src/agent_runner/subagents/controller.py` `Subagents._prune` (506) | that a subagent is watched for 3600 s after it ended (the finished ping, the settling of its final text, the pings of earlier turns) and that after this time the device forgets it and tells the parent nothing more about it. | WP-07 |
+| AR-05 | low | moves | threshold, local-state | `src/agent_runner/terminal/attached.py` `writer` (88), `GRACE_SECONDS` (50); `src/agent_runner/credentials/session_state.py` `observe` (25) | that the one person attached to write into a session's pane is still named as the writer of a typed turn for 120 s after their last write connection ended, so a turn the guest journals a moment after the keys is attributed to them (KONZEPT E-72, ADR-636 point 5). | WP-15 |
 | AS-02 | low | moves | fallback, local-state | `src/agent_runner/sessions/stop.py` `_control_stop` (23), `stop_session` (65), `_stopped` (53) | that a session whose VM row is not `running`, or whose guest answers `not_found`, becomes `stopped` at once; that a guest which refuses or cannot be reached leaves it `stopping` until a later round tries again, with no limit of rounds. | WP-06 |
 | AS-03 | low | moves | policy-check | `src/agent_runner/session_api/journal.py` `parse_refused` (79), `platform_refused` (120), `_audit` (97) | that a refused call of a read tool is audited as `read.session.<tool>` with result `rejected` and count 0, while every other refusal (a refused `request_operation`, a protocol error, an unknown tool or method, a body over the limit) gets only a line in the device log and no audit row and no event. | WP-18 |
 | CR-10 | low | moves | local-state, measure-decide | `src/agent_runner/credentials/identities.py` `generation` (371), `GENERATION_SQL` (359) | when a held operation's refused check is repeated (whenever a hash over the device's local GitHub tables changes). | WP-26 |
@@ -653,7 +655,6 @@ covers that.
 | AG-03 | low | stays | schedule | `src/agent_guest/control_routes/journal_checkpoint.py` `tick` (26), `startup` (36) | that the journal's write-ahead log is copied into the database every 5 s, which bounds the journal records (events and operation requests of the sessions) a crash of the VM's kernel can take with it. | - |
 | AG-04 | low | stays | choose | `src/agent_guest/transcript.py` `TranscriptFollower._candidates` (495), `TranscriptFollower._choose` (508), `TranscriptFollower.step` (539) | which conversation file of the session's project directory is read and reported as the session's conversation ID: at first the one of the stored ID, otherwise the regular file of the session user with the newest change time; a newer file replaces the current one after that was read to its end. | - |
 | AR-01 | low | stays | schedule | `src/agent_runner/inbox/pull.py` `Inbox.loop` (373), `PERIOD_S` (57) | that the inbound events are pulled every 30 s, besides every pull a hint or a reconnect asks for, and that a failed pull is tried again only after that period. | - |
-| AR-05 | low | stays | threshold, local-state | `src/agent_runner/terminal/attached.py` `writer` (88), `GRACE_SECONDS` (50) | that the one person attached to write into a session's pane is still named as the writer of a typed turn for 120 s after their last write connection ended (audit only, ADR-636 point 5). | - |
 | CR-35 | low | stays | schedule, local-state | `src/agent_runner/billing/meter.py` `metering` (204), `tick` (210), `run` (235) | that a platform device meters while the hub bills, any device meters towards `billing.api >= 2`, every 5 s; when not metering it forgets where it stood. | - |
 | CR-51 | low | stays | admit, threshold | `src/agent_runner/platformjoin/reconcile.py` `items` (65), `step` (93), `join_entry` (48) | of the organizations the hub names, the device signs only for its own valid certification and where its verified copy allows its own join; at most 50 per run; a refusal is skipped until the next state. | - |
 | CR-54 | low | stays | policy-check, fallback, local-state | `src/agent_runner/enroll/org.py` `open_invitation` (260), `check_log` (207), `anchor_log` (225), `entitled_keys` (408), `store_enrollment` (426); `src/agent_runner/enroll/platform.py` `enroll_platform` (190); `src/agent_runner/enroll/cli.py` `enroll` (57) | whether the invitation and log verify (with the unsigned anchoring as a first step when the log names platform devices, fully verified after), which package keys the device keeps, refusal of a non-empty store, `platform_root_mismatch`; and the kind `org` or `platform`, fixed by the operator's flag. | - |
