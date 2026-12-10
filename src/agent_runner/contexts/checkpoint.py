@@ -88,8 +88,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
-import shutil
-import tempfile
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
@@ -97,7 +95,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from agent_runner import bulkio
+from agent_runner import bulkio, sealfile
 from agent_runner.contexts import archive, gittree, offload, store
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.contexts.store import DueSession, StoredObject
@@ -249,13 +247,14 @@ class Checkpointer:
             raise _Stop("vm_gone")
         if vm.state != "running":
             raise _Stop("vm_not_running", wait=True)
-        scratch = Path(await bulkio.run(tempfile.mkdtemp, dir=env.scratch, prefix="ctx-"))
+        # sealed with the task's key (`sealfile`, ADR-776 section 2b)
+        scratch = await bulkio.run(bulkio.make_scratch, env.scratch, session.task_id, "ctx-")
         try:
             tar = scratch / "context.tar"
             await self._export(due, vm, tar)
             limits = archive.limits_for(env.transcript_bytes, env.workspace_bytes)
             try:
-                found = await offload.inspect(tar, limits)
+                found = await offload.inspect(tar, limits, seal=sealfile.seal_for(tar))
             except archive.ArchiveInvalid as invalid:
                 why = f"archive_invalid code={invalid.code}"
                 first = await self._first(due)
@@ -278,11 +277,13 @@ class Checkpointer:
             async with env.sessions.transaction() as conn:
                 key = await current_key(conn, env.sessions.storage_key, session.wg_id)
                 bases = await gittree.bases(conn, sid)
+                if bases:  # before the reduction: the wipe of another task keeps these blobs (ADR-776 section 4)
+                    await gittree.record_blobs(conn, session.task_id, bases)
             if key is None:
                 raise _Stop("key_missing", postpone=True)
             # only what git does not hold (HOT-37), never the file history - also without a base (ADR-072 addendum)
             sealed_tar = scratch / "reduced.tar"
-            reduction = await offload.reduce(tar, sealed_tar, bases, env.blobs, limits)
+            reduction = await offload.reduce(tar, sealed_tar, bases, env.blobs, limits, seal=sealfile.seal_for(tar))
             stored = await bulkio.run(self._seal, session, key, sealed_tar)
             async with env.sessions.transaction() as conn:
                 await store.insert_object(
@@ -303,7 +304,7 @@ class Checkpointer:
                     at=env.now(),
                 )
         finally:
-            await bulkio.run(shutil.rmtree, scratch, ignore_errors=True)
+            await bulkio.run(bulkio.remove_scratch, scratch)
         env.line(
             f"checkpoint_taken session_id={sid} object_id={stored.object_id} chunks={stored.manifest['chunks']}"
             f" bytes={stored.bytes} workspace={found.workspace_state} omitted={found.workspace_omitted}"
@@ -380,12 +381,12 @@ class Checkpointer:
 
         def emit(index: int, piece: bytes) -> None:
             chunk = crypto.seal_chunk(k_ctx, object_id, index, piece)
-            env.cache.write_chunk(object_id, index, chunk)
+            env.cache.write_chunk(session.task_id, object_id, index, chunk)
             sealed.hashes.append(crypto.chunk_hash(chunk))
             sealed.size += len(chunk)
 
         try:
-            with tar.open("rb") as source:
+            with sealfile.open_read(tar) as source:
                 chunks = archive.compress_chunks(source, emit)
         except BaseException:
             env.cache.remove(object_id)
@@ -505,7 +506,7 @@ class Checkpointer:
         commit = False
         try:
             for index in range(obj.uploaded, chunks):
-                data = await bulkio.run(env.cache.read_chunk, oid, index)
+                data = await bulkio.run(env.cache.read_chunk, obj.task_id, oid, index)
                 if data is None:
                     return await self._finish(obj, "refused", "upload_refused code=chunk_missing")
                 body: dict[str, str] = {"session_id": obj.session_id, "ct": b64u_encode(data)}

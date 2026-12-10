@@ -7,15 +7,21 @@ Telegram chat texts in plaintext; ADR-538 already places the bridge, its token a
 executor (Summary, §1, §4), only their package step (a §2 row and an entry in P4) waits for the owner's decision, and
 the deviation ends at the latest with P6, whose strip removes the credential cache the bridge reads the record through;
 the chat texts it handles are session content under ADR-538 §4a / P7
-(D-538-3).
+(D-538-3). ADR-835 widens it: the same device downloads a linked account's voice messages with the token (`getFile`
+and the download) and carries the audio in memory, for the one hand-over only, to the orchestrator's guest, which
+transcribes it offline; the transcript becomes the prompt.
 
-Four methods and no other: `getMe` (`get_me`), `getUpdates` (`get_updates`, long polling), `sendMessage`
-(`send_message`, plain text: no parse mode, no link preview) and `deleteWebhook` (`delete_webhook`, keeping the pending
-updates: a webhook set for the bot elsewhere makes every `getUpdates` a `409`, ADR-706 section 6). Every request
-is a `POST` with a JSON body through one
-`httpx.AsyncClient` per bot (`verify=tls_context()`, one TLS context per process; redirects never followed; no proxy
-or certificate variables of the environment). The long poll's HTTP timeout is its poll timeout plus `POLL_MARGIN_S`;
-it asks only for the update kinds of `ALLOWED_UPDATES`, so the bridge can refuse every other kind.
+Five methods and no other: `getMe` (`get_me`), `getUpdates` (`get_updates`, long polling), `sendMessage`
+(`send_message`, plain text: no parse mode, no link preview), `deleteWebhook` (`delete_webhook`, keeping the pending
+updates: a webhook set for the bot elsewhere makes every `getUpdates` a `409`, ADR-706 section 6) and `getFile`
+(`get_file`, ADR-835: the path of a file a linked account sent); and the download of such a path (`download`, `GET
+<API_URL>/file/bot<token>/<path>`, read with a hard cap: a larger file is `FileTooLarge` and its bytes are not kept;
+`Accept-Encoding: identity`, and a bound on the whole download, `DOWNLOAD_MAX_S`). Every method call is a `POST` with a
+JSON body through one `httpx.AsyncClient` per bot (`verify=tls_context()`, one TLS context per process; redirects never
+followed; no proxy or certificate variables of the environment). The long poll's HTTP timeout is its poll timeout plus
+`POLL_MARGIN_S`; it asks only for the update kinds of `ALLOWED_UPDATES`, so the bridge can refuse every other kind.
+Every request asks for the bytes as stored (`Accept-Encoding: identity`), and the body of an answer that is no `2xx` is
+read as it arrives, never decoded.
 
 The token is checked against `TOKEN_RE` once, kept in the client until `aclose` and used only to build the request URL.
 It never reaches an exception (`str`, `repr`, `args`, `__cause__`, `__context__`: a transport error is classified
@@ -39,7 +45,8 @@ Answers are classified into `TelegramError` with a closed `kind`; the client nev
 | any other status (also a redirect), a body that is no JSON object, `ok` missing, no `result` | `invalid` |
 | a `2xx` whose `result` is not of the form the method returns | `invalid` |
 
-A `2xx` with `ok: false` takes the kind of its `error_code` (`invalid` when it names none of the table). `retry_after`
+A `2xx` with `ok: false` takes the kind of its `error_code` (`invalid` when it names none of the table), and the code
+as its `status`. A `2xx` of `getFile` without a usable `file_path` is `FileUnavailable` (kind `invalid`). `retry_after`
 is the body's `parameters.retry_after`, else the `Retry-After` header (`quota.reader.retry_after`: seconds or an HTTP
 date), else `DEFAULT_RETRY_AFTER_S`, and at most `MAX_RETRY_AFTER_S`. A body larger than `MAX_BODY_BYTES` is
 `invalid`; a `2xx` of `getUpdates` that large is `AnswerTooLarge` (kind `invalid`, with the `update_id` of its first
@@ -58,13 +65,14 @@ request, so the poller, the mirror and the fixed texts all wait, whichever of th
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 import httpx
 
@@ -74,15 +82,32 @@ from agent_runner.telegram.forms import TOKEN_PATTERN
 
 API_HOST = "api.telegram.org"
 API_URL = f"https://{API_HOST}"
-METHODS = frozenset({"getMe", "getUpdates", "sendMessage", "deleteWebhook"})
+METHODS = frozenset({"getMe", "getUpdates", "sendMessage", "deleteWebhook", "getFile"})
 """The Bot API methods this client can call; there is no other."""
+FILE_MAX_BYTES = 20 * 1024 * 1024
+"""Telegram's own bound of a file a bot may download (the Bot API's 20 MB; below `attachment.MAX_BYTES`, so the bound
+of a prompt's file is Telegram's, ADR-835 section 5): `download` reads at most this many bytes."""
+DOWNLOAD_TIMEOUT_S = 120.0
+"""Timeout of each step of a download (connect, every read): httpx's timeouts bound each read, not the whole
+download."""
+DOWNLOAD_MAX_S = 180.0
+"""The whole download from the request to its last byte (`unreachable` beyond it): a file of `FILE_MAX_BYTES` at about
+1 Mbit/s, so a server that sends a byte now and then cannot hold the bridge for `DOWNLOAD_TIMEOUT_S` per read."""
+FILE_ID_MAX_CHARS = 256
+"""The longest `file_id` this client asks for (Telegram's are under 100 characters)."""
+FILE_PATH_RE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}(/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}){0,3}")
+"""A `file_path` of `getFile` (`voice/file_7.oga`): plain segments without `..` or a leading dot, so it names a file
+below the bot's download path and nothing else."""
 ALLOWED_UPDATES = ("message", "edited_message")
-"""The update kinds the long poll asks for (step 1: text messages; an `edited_message` gets the text-only answer). No
+"""The update kinds the long poll asks for: a `message` carries a text, a voice message or a file (ADR-706 step 1,
+ADR-835 step 2), and an `edited_message` gets the text-only answer. No
 `channel_post`: a channel never reaches the orchestrator, so asking for it would only fetch what is refused; one that
 arrives anyway is refused by `inbound.classify` like every other kind."""
 USER_AGENT = "agent-runner"
 TIMEOUT_S = 30.0
-"""Timeout of `getMe` and `sendMessage`."""
+"""Timeout of a method call (`TelegramOptions.timeout`): of `getMe`, `sendMessage` and `deleteWebhook` per phase of the
+request (connect, write, each read), and of `getFile` as a whole; not of `getUpdates` (its poll timeout and
+`POLL_MARGIN_S`) or the download (`DOWNLOAD_TIMEOUT_S`, `DOWNLOAD_MAX_S`)."""
 POLL_MARGIN_S = 10.0
 """What the HTTP timeout of a long poll adds to its poll timeout."""
 MAX_POLL_TIMEOUT_S = 50
@@ -136,15 +161,21 @@ logging.getLogger("httpx").addFilter(_NoBotApiRecords())
 
 class TelegramError(Exception):
     """A refused or failed Bot API request: closed `kind`, `retry_after` seconds of `rate_limited` and Telegram's
-    `description` without anything that looks like a token. `args` holds the kind only."""
+    `description` without anything that looks like a token, and the `status` of a refusal - its HTTP status, or the
+    `error_code` of a `2xx` with `ok: false` (None for a failure without one): a `404` of `getFile` or of a download is
+    `invalid` like any other unknown status, and only its status tells it apart (`inbound._audio`). `args` holds the
+    kind only."""
 
-    def __init__(self, kind: str, retry_after: float | None = None, description: str | None = None) -> None:
+    def __init__(
+        self, kind: str, retry_after: float | None = None, description: str | None = None, status: int | None = None
+    ) -> None:
         if kind not in KINDS:
             raise ValueError(f"unknown Telegram error kind: {kind!r}")
         super().__init__(kind)
         self.kind = kind
         self.retry_after = retry_after
         self.description = description
+        self.status = status
 
 
 class AnswerTooLarge(TelegramError):
@@ -155,6 +186,31 @@ class AnswerTooLarge(TelegramError):
     def __init__(self, first_update_id: int | None) -> None:
         super().__init__("invalid", description="answer_too_large")
         self.first_update_id = first_update_id
+
+
+class FileTooLarge(TelegramError):
+    """A file larger than the bound of `download` (kind `bad_request`, as Telegram's own refusal of a file over its
+    limit): its bytes were not kept."""
+
+    def __init__(self) -> None:
+        super().__init__("bad_request", description="file_too_large")
+
+
+class FileUnavailable(TelegramError):
+    """A `2xx` of `getFile` without a usable `file_path` (none, or not of `FILE_PATH_RE`; kind `invalid` for every
+    caller that does not tell it apart): Telegram names no file this client may download, so asking again gives the
+    same answer (`inbound._audio` answers it as a file Telegram will not give)."""
+
+    def __init__(self) -> None:
+        super().__init__("invalid", description="file_unavailable")
+
+
+@dataclass(frozen=True)
+class File:
+    """The answer of `getFile`: the path to download and the size Telegram names (None when it names none)."""
+
+    path: str
+    size: int | None
 
 
 @dataclass(frozen=True)
@@ -251,6 +307,11 @@ def integer(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def integer_text(value: str | None) -> int | None:
+    """The whole number a header names (`Content-Length`: ASCII digits only), else None."""
+    return int(value) if value is not None and value.isascii() and value.isdigit() else None
+
+
 def _status_kind(code: object) -> str:
     number = integer(code)
     if number is None:
@@ -275,7 +336,8 @@ class TelegramClient:
             follow_redirects=False,
             timeout=self._options.timeout,
             trust_env=False,
-            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+            # every request asks for the bytes as stored: an error body is read raw (`_raw`) and so stays readable
+            headers={"User-Agent": USER_AGENT, "Accept": "application/json", "Accept-Encoding": "identity"},
             verify=tls_context(trust_env=False),  # one per process, not one per client (HOT-63)
         )
 
@@ -349,6 +411,84 @@ class TelegramClient:
             raise TelegramError("invalid")
         return message_id
 
+    async def get_file(self, file_id: str) -> File:
+        """The path and size of a file a message names (`getFile`); an answer without a path of `FILE_PATH_RE` is
+        `FileUnavailable` (kind `invalid`). The whole call is bounded by the options' `timeout` (not only each of its
+        reads): one not done within it is `unreachable`, so `getFile`, `DOWNLOAD_MAX_S` and the guest link's voice
+        timeout bound the time a voice message holds the poller."""
+        if not file_id or len(file_id) > FILE_ID_MAX_CHARS:
+            raise ValueError("not a Telegram file ID")
+        result: object = None
+        timed_out = False
+        try:
+            async with asyncio.timeout(self._options.timeout):
+                result = await self._call("getFile", {"file_id": file_id}, self._options.timeout)
+        except TimeoutError:
+            timed_out = True
+        if timed_out:  # raised outside the handler: no chained exception
+            logger.info("telegram getFile: unreachable")
+            raise TelegramError("unreachable")
+        path = result.get("file_path") if isinstance(result, dict) else None
+        if not isinstance(path, str) or FILE_PATH_RE.fullmatch(path) is None:
+            raise FileUnavailable
+        size = integer(cast(dict[str, Any], result).get("file_size"))
+        return File(path=path, size=size if size is not None and size >= 0 else None)
+
+    async def download(self, path: str, limit: int = FILE_MAX_BYTES) -> bytes:
+        """The bytes of a file `get_file` named, at most `limit` of them: a larger file is `FileTooLarge` (refused by
+        its `Content-Length` before any of its body is read, else its bytes are dropped as they arrive), an empty one
+        `invalid`, one not complete within `DOWNLOAD_MAX_S` `unreachable`.
+        It asks for the bytes as stored (`Accept-Encoding: identity`) and takes only them: an answer with any other
+        `Content-Encoding` is `invalid` before its body is read (`_exchange`), so nothing is decoded and the cap counts
+        what arrives.
+        An error answer is read up to `MAX_BODY_BYTES` only. The bot's pause and the error kinds are those of a method
+        call (module docstring); the URL, which holds the token, never leaves `_exchange`."""
+        if FILE_PATH_RE.fullmatch(path) is None:
+            raise ValueError("not a Telegram file path")
+        if self._token is None:
+            raise RuntimeError("the Telegram client is closed")
+        token = self._token
+        self._check_pause("download")
+        url = f"{API_URL}/file/bot{token}/{path}"
+        request = self._client.build_request(
+            "GET", url, timeout=DOWNLOAD_TIMEOUT_S, headers={"Accept-Encoding": "identity"}
+        )
+        try:
+            async with asyncio.timeout(DOWNLOAD_MAX_S):
+                answer = await self._exchange(request, limit, identity_only=True)
+        except TimeoutError:
+            answer = None
+        if answer is None:
+            logger.info("telegram download: unreachable")
+            raise TelegramError("unreachable")
+        status, headers, raw = answer
+        if 200 <= status <= 299:
+            if not _identity(headers):
+                logger.info("telegram download: encoded answer")
+                raise TelegramError("invalid")
+            if isinstance(raw, _TooLarge):
+                logger.info("telegram download: file too large")
+                raise FileTooLarge
+            if not raw:
+                raise TelegramError("invalid")
+            logger.debug("telegram download: status %s", status)
+            return raw
+        error = self._refusal(status, headers, _object(None if isinstance(raw, _TooLarge) else raw), token)
+        logger.info("telegram download: status %s, %s", status, error.kind)
+        self._pause_for(error)
+        raise error
+
+    def _check_pause(self, method: str) -> None:
+        left = self.paused()
+        if left > 0:  # the bot is paused after a `429` (module docstring): no request
+            logger.info("telegram %s: paused", method)
+            raise TelegramError("rate_limited", retry_after=left)
+
+    def _pause_for(self, error: TelegramError) -> None:
+        pause = self._options.pause
+        if pause is not None and error.retry_after is not None:  # `rate_limited`, the only kind with a `retry_after`
+            pause.hold(error.retry_after)
+
     async def _call(self, method: str, params: Mapping[str, object] | None, timeout: float) -> object:
         """One method call and its `result` (module docstring)."""
         if method not in METHODS:
@@ -356,12 +496,10 @@ class TelegramClient:
         if self._token is None:
             raise RuntimeError("the Telegram client is closed")
         token = self._token
-        pause = self._options.pause
-        left = self.paused()
-        if left > 0:  # the bot is paused after a `429` (module docstring): no request
-            logger.info("telegram %s: paused", method)
-            raise TelegramError("rate_limited", retry_after=left)
-        answer = await self._exchange(method, params, timeout)
+        self._check_pause(method)
+        content = None if params is None else dict(params)
+        request = self._client.build_request("POST", f"{API_URL}/bot{token}/{method}", json=content, timeout=timeout)
+        answer = await self._exchange(request, MAX_BODY_BYTES)
         if answer is None:
             logger.info("telegram %s: unreachable", method)
             raise TelegramError("unreachable")
@@ -376,41 +514,57 @@ class TelegramClient:
             return body["result"]
         error = self._refusal(status, headers, body, token)
         logger.info("telegram %s: status %s, %s", method, status, error.kind)
-        if pause is not None and error.retry_after is not None:  # `rate_limited`, the only kind with a `retry_after`
-            pause.hold(error.retry_after)
+        self._pause_for(error)
         raise error
 
     async def _exchange(
-        self, method: str, params: Mapping[str, object] | None, timeout: float
+        self, request: httpx.Request, cap: int, *, identity_only: bool = False
     ) -> tuple[int, httpx.Headers, bytes | _TooLarge] | None:
-        """The status, headers and body of one request (`_TooLarge` with the body's start: larger than
-        `MAX_BODY_BYTES`); None when the request failed in transport. The httpx exception, which holds the URL, ends
-        inside this function."""
-        content = None if params is None else dict(params)
-        url = f"{API_URL}/bot{self._token}/{method}"
-        request = self._client.build_request("POST", url, json=content, timeout=timeout)
+        """The status, headers and body of one request (`_TooLarge` with the body's start: larger than `cap`, or than
+        `MAX_BODY_BYTES` for an answer that is no `2xx`, whatever `cap` says); None when the request failed in
+        transport. `identity_only` (a download): a `2xx` with a `Content-Encoding` other than identity is answered with
+        an empty body and nothing of it is read, so no decoder ever runs and the cap counts the bytes as they arrive; a
+        `2xx` whose `Content-Length` names more than `cap` is `_TooLarge` before any of its body is read. An answer that
+        is no `2xx` is read raw (`_raw`): never decoded, so no decoder runs on an error body and its bound counts the
+        bytes that arrive (every request asks for the bytes as stored, so a description stays readable). The httpx
+        exception, which holds the URL, ends inside this function. The chunks are kept as they arrive and joined once at
+        the end: a download of up to `FILE_MAX_BYTES` is copied once, not grown in a buffer and copied again; of an
+        answer over its bound only the chunks that hold its prefix are joined (`_prefix`)."""
         try:
             response = await self._client.send(request, stream=True)
             try:
-                raw = bytearray()
-                async for chunk in response.aiter_bytes():
-                    raw += chunk
-                    if len(raw) > MAX_BODY_BYTES:
-                        return response.status_code, response.headers, _TooLarge(bytes(raw[:PREFIX_BYTES]))
-                return response.status_code, response.headers, bytes(raw)
+                chunks: list[bytes] = []
+                size = 0
+                success = 200 <= response.status_code <= 299
+                if identity_only and success and not _identity(response.headers):
+                    return response.status_code, response.headers, b""
+                named = integer_text(response.headers.get("content-length"))
+                if identity_only and success and named is not None and named > cap:
+                    return response.status_code, response.headers, _TooLarge(b"")
+                bound = cap if success else min(cap, MAX_BODY_BYTES)
+                async for chunk in response.aiter_bytes() if success else _raw(response):
+                    chunks.append(chunk)
+                    size += len(chunk)
+                    if size > bound:
+                        return response.status_code, response.headers, _TooLarge(_prefix(chunks))
+                return response.status_code, response.headers, b"".join(chunks)
             finally:
                 await response.aclose()
         except httpx.HTTPError:
             return None
 
     def _refusal(self, status: int, headers: httpx.Headers, body: dict[str, Any] | None, token: str) -> TelegramError:
+        """The error of an answer that is no result: a `2xx` with `ok: false` takes the kind and the status of its
+        `error_code` (`TelegramError.status`), every other answer those of its HTTP status."""
         if 200 <= status <= 299:
-            kind = _status_kind(body.get("error_code")) if body is not None and body.get("ok") is False else "invalid"
+            code = integer(body.get("error_code")) if body is not None and body.get("ok") is False else None
+            kind = _status_kind(code)
+            status = code if code is not None else status
         else:
             kind = _status_kind(status)
         description = _redacted(body.get("description"), token) if body is not None else None
         wait = self._retry_after(headers, body) if kind == "rate_limited" else None
-        return TelegramError(kind, retry_after=wait, description=description)
+        return TelegramError(kind, retry_after=wait, description=description, status=status)
 
     def _retry_after(self, headers: httpx.Headers, body: dict[str, Any] | None) -> float:
         parameters = body.get("parameters") if body is not None else None
@@ -420,6 +574,35 @@ class TelegramClient:
         else:
             seconds = header_retry_after(headers.get("retry-after"), self._options.wall()) or DEFAULT_RETRY_AFTER_S
         return min(seconds, MAX_RETRY_AFTER_S)
+
+
+def _prefix(chunks: list[bytes]) -> bytes:
+    """The first `PREFIX_BYTES` of a body that arrived in `chunks` (`_TooLarge`), joined from only the chunks that hold
+    them: an answer over a download's cap of up to `FILE_MAX_BYTES` is never copied whole for a prefix of 1 KiB."""
+    taken: list[bytes] = []
+    size = 0
+    for chunk in chunks:
+        if size >= PREFIX_BYTES:
+            break
+        taken.append(chunk)
+        size += len(chunk)
+    return b"".join(taken)[:PREFIX_BYTES]
+
+
+async def _raw(response: httpx.Response) -> AsyncIterator[bytes]:
+    """The body of `response` as it arrives, never decoded (`_exchange`). A response httpx read already when it was
+    built - its own responses made with their content, as a transport double returns them - has only its content
+    left to give."""
+    if response.is_stream_consumed:
+        yield response.content
+        return
+    async for chunk in response.aiter_raw():
+        yield chunk
+
+
+def _identity(headers: httpx.Headers) -> bool:
+    """Whether an answer's body is the bytes as stored: no `Content-Encoding`, or identity (`download`)."""
+    return headers.get("content-encoding", "").strip().lower() in ("", "identity")
 
 
 def _object(raw: bytes | None) -> dict[str, Any] | None:

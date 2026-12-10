@@ -185,3 +185,33 @@ def test_every_place_of_the_deviation_names_it_with_one_sentence() -> None:
     for place in DEVIATION_PLACES:
         text = re.sub(r"\n(?:-- ?|> ?)", "\n", (root / place).read_text())
         assert DEVIATION in " ".join(text.split()), place
+
+
+VOICE_DEVIATION = (
+    "(D-538-3). ADR-835 widens it: the same device downloads a linked account's voice messages with the token"
+    " (`getFile` and the download) and carries the audio in memory, for the one hand-over only, to the orchestrator's"
+    " guest, which transcribes it offline; the transcript becomes the prompt."
+)
+"""ADR-835 (Telegram step 2): the sentence that follows the deviation's own wherever it stands."""
+UNCHANGEABLE = frozenset({"src/agent_hub/db/migrations/0099_telegram_bot.sql"})
+"""A migration on the base branch keeps its bytes: it names the deviation as it stood then."""
+DEVIATION_PROSE_PLACES = (
+    "docs/platform/adr/320-hosted-orchestrator.md",
+    "docs/platform/spec/11-agent-access.md",
+    "docs/platform/spec/04-crypto.md",
+    "src/agent_runner/telegram/media.py",
+    "contracts/changes/ADR-835.md",
+)
+"""Places that state the deviation in their own words (ADR-320 §3, the agent access spec, the threat table of the
+crypto spec, the module of the voice messages and the contract change of ADR-835), ending with the same "(D-538-3)."
+as the sentence of `DEVIATION`: their widening is the same sentence."""
+
+
+def test_every_place_of_the_deviation_names_its_widening_by_the_voice_messages() -> None:
+    """ADR-835 widens the deviation by the voice messages the device downloads and carries to the guest: every place
+    that names the deviation names that too, right after it - but a migration, whose bytes never change."""
+    root = Path(__file__).resolve().parents[4]
+    for place in DEVIATION_PLACES + DEVIATION_PROSE_PLACES:
+        text = " ".join(re.sub(r"\n(?:-- ?|> ?)", "\n", (root / place).read_text()).split())
+        assert (VOICE_DEVIATION in text) == (place not in UNCHANGEABLE), place
+    assert set(DEVIATION_PLACES) >= UNCHANGEABLE

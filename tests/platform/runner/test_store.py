@@ -73,7 +73,15 @@ TABLES = {
     "log_entry": ["org_id", "seq", "entry_text", "entry_hash"],
     "log_head": ["org_id", "seq", "hash"],
     "platform_log_entry": ["seq", "entry_text", "entry_hash"],
-    "outbox": ["origin_seq", "item_kind", "body_ct", "sealed", "created_at", "pushed_at"],
+    "outbox": [
+        "origin_seq",
+        "item_kind",
+        "body_ct",
+        "sealed",
+        "created_at",
+        "pushed_at",
+        "task_tag",  # 0083_sealed_results (ADR-776 section 2a): the digest of the item's task
+    ],
     "sync_state": ["key", "value"],
     "inbox_cursor": ["scope_id", "scope_seq"],
     "golden": [
@@ -191,6 +199,9 @@ TABLES = {
         "held_next",
         # 0046 (ADR-110 section 6): the admission of a `dfx.debug` query
         "dfx_admitted_at",
+        # 0083_sealed_results (ADR-776 section 2a): result and answer sealed with the task's key
+        "result_ct",
+        "answer_ct",
     ],
     "guest_cursor": ["vm_id", "journal_seq"],
     "credential_cache": ["owner_id", "kind", "version", "record"],
@@ -280,6 +291,7 @@ TABLES = {
         "min_epoch",
         "created_at",
         "held_at",
+        "task_tag",  # 0083_sealed_results
     ],
     # 0011 (KOR-23, ADR-052): the operator's token file a session is bound to
     "operator_binding": ["session_id", "file_name", "bound_at"],
@@ -608,6 +620,19 @@ TABLES = {
     "task_mode": ["task_id", "mode", "version", "chosen_by", "way", "changed_at", "driver"],
     "mode_driver": ["task_id", "mode", "step", "counters", "next_at", "updated_at", "wake_ref"],
     "mode_rate": ["identity", "window_start", "used"],
+    # 0081_task_wipe (ADR-776): the closed tasks whose traces the device has not wiped yet
+    "task_wipe": ["task_id", "closed_at", "state", "reason", "attempts", "next_at", "learned"],
+    # and the tasks that used each kept GitHub archive and blob (the wipe removes the ones only its task used)
+    "github_archive_use": ["name", "task_id"],
+    "context_blob_use": ["sha", "task_id"],
+    # 0082_read_refetch (ADR-776): the scopes a wiped task's reads ask the hub for again
+    "read_refetch": ["scope_id", "task_tag", "from_seq", "upto_seq", "title_seq", "agent_name_seq"],
+    "read_refetch_withdrawn": ["event_tag"],
+    # 0084_merge_gate_facts (ADR-776 section 4): what the merge gate reads of a wiped task, references and tags only
+    "merge_gate_fact": [
+        *("seq", "wg_id", "kind", "session_tag", "repo", "number", "head_sha", "outcome", "profile", "sha"),
+        "created_at",
+    ],
     "schema_version": ["version", "name", "checksum", "applied_at"],
 }
 OUTBOX_KINDS = [

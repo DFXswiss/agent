@@ -173,7 +173,7 @@ CPU and disk.
 | `MAC_MDM_COMMAND` / `MAC_OPERATORS` | empty / empty | ADR-325 §6a/§6b: the operator's MDM connector (absolute path of a file; verbs and answers in 17-dedicated-mac.md §6), without one every MDM erase fails and a box cabled for DFU is restored instead; the user IDs (comma-separated UUIDs) that may ask this device for a DFU restore (`mac.restore`) |
 | `LOG_MAX_MIB` | 256 | KOR-43: the kept output of one test run or long work VM job, its last part (1–1000000; 13-work-vm.md §12.3) |
 | `WORKVM_IDLE_SECONDS` / `WORKVM_KEEP_STOPPED_SECONDS` | 600 / 86400 | work VMs (ADR-059 addendum 4, §3.7): an idle work VM is stopped and gives its slot back (60–604800); a stopped one keeps its disk that long (600–2592000); the other `WORKVM_*` settings: 13-work-vm.md |
-| `CONTEXT_INTERVAL_SECONDS` / `CONTEXT_CACHE_MIB` / `CONTEXT_WORKSPACE_MIB` / `CONTEXT_TRANSCRIPT_MIB` | 600 / 20480 / 4096 / 4096 | context checkpoints (§6.6, KOR-33): interval while working (30–86400), local encrypted cache cap (every object; the newest of each task is always kept), workspace above the limit is left out, transcript above the limit cannot be checkpointed |
+| `CONTEXT_INTERVAL_SECONDS` / `CONTEXT_CACHE_MIB` / `CONTEXT_WORKSPACE_MIB` / `CONTEXT_TRANSCRIPT_MIB` | 600 / 20480 / 4096 / 4096 | context checkpoints (§6.6, KOR-33): interval while working (30–86400), local encrypted cache cap (every object; the newest of each open task is always kept, a closed task's go with its wipe, §6.8, ADR-776), workspace above the limit is left out, transcript above the limit cannot be checkpointed |
 | `CONTEXT_WAIT_SECONDS` | 180 | how long a restore waits for the final checkpoint of the session it continues and retries transient hub failures (0–3600, §6.6) |
 | `OPERATOR_GITHUB_TOKEN_FILE` / `OPERATOR_GITHUB_USERS` / `OPERATOR_GITHUB_ORG` | empty / empty / empty | the operator's GitHub token (absolute path), the approved user IDs (comma-separated UUIDs) and the organization that owns the operator's account (an org UUID, KOR-47, ADR-078 §7); the file needs the users or the organization, each of them needs the file; platform devices only, refused on org devices (`config_invalid`); the file is checked at each read (§11.4, KOR-27, ADR-053) |
 | `GITHUB_CLIENT_ID` | required for the device flow | public client ID of the GitHub App; users approved for the operator's GitHub account (§11.4) connect without it |
@@ -188,6 +188,7 @@ CPU and disk.
 | `CLAUDE_OAUTH_CLIENT_ID` | `9d1c250a-e61b-44d9-88ed-5944d1962f5e` | client ID of that renewal (the pinned Claude Code's) |
 | `LOGIN_AUTOMATION` | `on` for platform devices (platform install profile), `off` for org devices | `on` enables §11.3 (needs the `login` extra; the platform install profile includes it) |
 | `GUEST_OPERATOR_ROOT` | `on` for platform devices (platform install profile), `off` for org devices and before enrollment | ADR-465 section 6 and its addendum: `on` gives the Lima default user - the runner account - root in every guest VM of the device; `off` keeps the restricted rule of §3.1. Handed to every start of a guest VM as the Lima parameter `AGENT_GUEST_OPERATOR_ROOT` (§3.2); the guest writes the root rule only for exactly `on` (anything else, or no parameter, is restricted). `service install --profile platform|org` writes `on`/`off`; an explicit value wins, which is how an organisation's device admin switches it on (`runbooks/runner-installation.md` §3a). Not `TEST_MODE`; session users get no sudo either way |
+| `APPROVAL_GATE` | `off` | `on` runs the approval gate of ADR-871 (daemon task `github_approval_gate`) on this device; set it only on the one central executor of an environment; refused (`config_invalid`) on an organization's device |
 | `LOGIN_SANDBOX` | `vm` | where §11.3 drives its browser (ADR-100 §3): `vm` – a login VM per login (the work VMs, scope `login`); `process` – a Chromium process of the device per login (devices without work VMs, the hermetic end-to-end topology) |
 | `GOLDEN_TEMPLATE` | `images/golden.yaml` of the checkout | the build also reads `images/`, `src/agent_guest/` and `contracts/` next to the template; missing → `golden_source_missing` (KOR-03) |
 | `TEST_MODE` | `0` | allows loopback HTTP and double upstreams; MUST be `0` in production (doctor warns) |
@@ -1741,7 +1742,8 @@ null only for such a session resolved before the label was stored. Deltas of dif
   `suspended`); one in `agent_starting` or `prompt_delivering` fails `device_shutdown` like an interrupted start –
   after the VM reconciliation at the start and in every reconcile. The next prompt of a suspended one, or one that
   already waits, resumes it like any suspended session (its VM is started again, `--resume`).
-- Task closed → all sessions `stopping` → `stopped`.
+- Task closed → all sessions `stopping` → `stopped`; then the device removes what the task left on it (§6.8,
+  ADR-776).
 - What of an ended session stays on the guest (ADR-539, since the full disks of 2026-12-03): the directories, harness
   file and user of a `stopped` or `failed` session are removed by control (`agent_guest.sessions.cleanup`, every
   minute) once the host holds its final state - for a main session a context export that began after its end and was
@@ -1755,7 +1757,8 @@ null only for such a session resolved before the label was stored. Deltas of dif
   oldest end first, measured again after each removal and only until 30 % are free again. A session whose final state
   the host does not hold - the runner's final checkpoint is still due, or the main orchestrator's session, which has
   none (§17.6) - is never removed for disk pressure, nor is one that runs or is `suspended` (its resume on the same VM
-  uses its directories). 7 days after its end every ended session goes, as before. An end the meta file cannot take
+  uses its directories). 7 days after its end every ended session goes, as before; the session of a closed task goes
+  at once when the runner wipes the task (control action `purge`, §6.8). An end the meta file cannot take
   (a full disk) is kept in memory, and an ended session without a known end counts as ended when the cleanup first
   sees it (written to the meta file once the disk takes it), so no ended session is left forever. Nothing else reads an ended session's directories: a later
   session of the task continues from the checkpoint (§6.6), never from the old sandbox, and a new request for an ended
@@ -2029,6 +2032,84 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   with the child's `session_transition` (03-api.md §6.1) whenever a job starts or ends in one of its work VMs.
 - **Test runs and CI checks of a short device** run on a device with room (13-work-vm.md §12.2a, 16-ci-runners.md
   §18.1 step 5).
+
+### 6.8 Wipe of a closed task (ADR-776)
+
+- The reconcile step `task_wipe` (order 90, `agent_runner.taskwipe`) records every task the desired state names closed
+  (`task_closed: true`) in `runner.task_wipe` and drops the record of a task listed open again. As the desired state
+  lists only sessions that have not ended, in workgroups the device serves, the step also asks the hub at most every
+  10 minutes about up to 20 tasks it holds rows of without a listed session (`taskwipe.wipe.HELD`: sessions,
+  checkpoints and logs, and the kept chat, task whiteboard, title and agent name - `read_event`, `profile_event` kinds
+  `task.meta`, `task.agent_name` - of a task that never ran on the device, and every task it holds a key of,
+  `taskkeys.TaskKeys.tasks`; `GET /v1/device/tasks/{task}`,
+  `taskwipe.hubstate`), in turn by task ID, so an open task is asked again only after every other candidate: `closed`
+  and `404` (the device no longer serves the task's workgroup, or the task does not exist) record the task; `open` and
+  an unreachable hub change nothing.
+- It waits (`state` `waiting`, `reason` the precondition) while the desired state lists a session of the task
+  (`listed`) and while a session of it has not ended, one of its work, browser or test VMs or a workgroup VM made for
+  it is live, a dedicated Mac of it is not released or not followed by an erase its source confirmed
+  (`mac_erase.confirmed_at`), one of its operations runs, a checkpoint of it is due or not uploaded, the hub does not
+  hold its newest checkpoint (a checkpoint or log the hub refused is the only copy and holds the wipe), usage of its
+  sessions is not in the outbox, the outbox still holds an item of the task (`outbox`: by its `task_tag`, also an
+  acknowledged one until the retention prunes it and one held for a newer key epoch), or a pull-request link or
+  involvement of it is not registered (`taskwipe.wipe.GATES`).
+  The existing paths end each of them (the step `workvm` deletes the task's VMs at once, §6.3, the Macs are released,
+  the final checkpoint is taken and uploaded, §6.6).
+- Then, in this order: the guest of each workgroup VM a session of the task ran on removes the ended session at once,
+  with its rows in the guest's journal database (control action `purge`, 03-api.md §7.1); a session on a stopped VM,
+  on an older guest, whose guest answers `503` (journal records not acknowledged yet) or whose guest does not answer
+  within the control timeout is `guest_left`, and the wipe
+  waits (`guest`) until it is purged or its VM deleted; every entry directly below `<home>/tmp/` and
+  `<home>/contexts/` whose name holds an ID of the task (its operations' scratch, its checkpoints and logs) is removed,
+  never through a link, in the bulk-file pool, and so are the kept GitHub archives (`<home>/github-archives`) and the
+  blobs of the blob store (`<contexts>/blobs`) only this task used (`runner.github_archive_use`,
+  `runner.context_blob_use`; the blobs under the store's exclusive lock, a checkpoint or restore holding it holds the
+  wipe: `blobs`); in one transaction every row of every table of the schema `runner` but
+  `outbox_held` (held items still have to reach the hub) whose owner column (`taskwipe.wipe.OWNER_COLUMNS`: its own
+  `id`, its task, session, operation, checkpoint or event) holds one of the task's IDs is deleted - a mere reference
+  such as a notice's `ref` never makes a row the task's -, after a mark of each workgroup scope the task's kept read
+  events (prompts, outputs, task whiteboard) and its `task.meta`/`task.agent_name` lay in (`runner.read_refetch`, by
+  a digest of the task ID: a later read of the task by any session asks the hub for that range again, verifies it
+  like the inbox and keeps it only in memory, `queries.refetch`; the title and agent name are asked for by the
+  position the mark keeps, one request each, also for the title of a session start's harness context, and only
+  while the device keeps no such event of the task since (`sessions.profiles.kept`); a range the hub still has more of after 1000 pages refuses the read
+  `unavailable`; only the events up to the mark are deleted, a later one stays for a later round; a digest of each prompt of the task the device withdrew,
+  `runner.read_refetch_withdrawn`, keeps it out of the refetched chat) and after what the workgroup's merge gate reads
+  of the task is kept (`runner.merge_gate_fact`, `reviews.gate_facts.keep`: per succeeded `review.verdict` the
+  repository, number, head, outcome and profile, per commit its SHA, each with the session as a tag - SHA-256 of a
+  fixed prefix and the session ID -, no content and no ID of the task; only `github.merge` reads them, ADR-094 §5), the
+  record of `task_wipe` with it, and the outbox item
+  `audit` `runner.task_wiped` with result `ok` and the counts (`rows`, `entries`, `bytes`, `guest`, `guest_left`,
+  `attempts`) is written.
+- The record keeps how the task was learned (`learned`): the audits of a `gone` task name it only as their target, the
+  hub would refuse its ID. A task learned `closed` that the desired state no longer names (the device may have left its
+  workgroup meanwhile) is asked about once more (`GET /v1/device/tasks/{task}`) where an attempt writes an audit -
+  before its deleting transaction, once every precondition and the guests let it through, and before a failure with a
+  new reason - and recorded `gone` on that answer; an attempt that waits asks nothing, so these questions follow the
+  retry back-off below, at most one per attempt.
+- A failed attempt is recorded `failed` with a closed code and retried after 30 s, doubling, at most hourly, until one
+  succeeds; a precondition still holding a day after the close is a failure `held_<precondition>`. Each failure logs
+  `runner.alert task_wipe_failed task_id=… attempts=… reason=…` and counts in
+  `agent_runner_device_task_wipe_failures_total` (rule `agent-runner-task-wipe-failed`, 08-monitoring.md §5); the
+  first failure and each new reason are also the audit `runner.task_wiped` with result `failed`.
+- What stays: the encrypted history on the hub, the outbox and held items of other tasks and of none until the
+  retention prunes them once pushed, the GitHub archives and blobs another task also used, the daemon log (IDs and codes), the rows of open tasks
+  that refer to the closed one, the merge gate's references with session tags (`runner.merge_gate_fact`: a rejection
+  by a closed reviewing task still blocks its head, a session that wrote the pull request is still kept apart from its
+  verdicts), and the deleted rows as dead row versions in PostgreSQL's data files and WAL until the
+  space is reused (normal autovacuum; ADR-776 §4).
+- Operation results never reach the store in plaintext (ADR-776 §2a): `operations.records` seals each result and
+  answer with the key of its task (`agent_runner.taskkeys`, `<home>/keys/tasks/<task>.key`, outside the store) into
+  `result_ct`/`answer_ct`, keeps in `result` only the reference keys of its type and in `answer` `{operation_id,
+  status}`; a test run's row keeps no output. The local event copies of a task are sealed with that key as well
+  (`agent_runner.taskseal`): the outbox keeps an event draft's body and the push's sealed event only under it (the
+  header stays in the clear, `task_tag` names the task by a digest), and the kept `operation.result` events
+  (`operation_result`) and chat (`read_event`) keep only their header next to the sealed event. The wipe waits until
+  no outbox item of the task is left - acknowledged by the hub and pruned by the retention, at most an hour later, or
+  held for a newer key epoch (gate `outbox`; a restored hub may ask for an acknowledged item again) - and, under the
+  task's advisory lock the inbox also takes to keep an event of the task (`taskseal.lock`), destroys the key in its deleting transaction, so
+  every copy PostgreSQL keeps - dead row versions, WAL, the clone of an update - opens no more, neither with the
+  storage key nor with a workgroup key.
 
 ## 7. Terminal recording (ADR-016)
 
@@ -3680,6 +3761,7 @@ of any other session is answered `refused` and logged (`relay_refused`).
 | `POST /v1/sessions/{id}/orchestrator/export` | `{}` → `{pairing_id, files}` (the tool's state directory, relative path → b64u, at most 64 files and 1 MiB); `state_conflict` unless the session's orchestrator is claimed, `unavailable` when the state cannot be read (ADR-320 §4) |
 | `POST /v1/sessions/{id}/orchestrator/import` | `{pairing_id, files}` → `{}`; writes the state into this VM's state directory (`agent-orch`, `0700`/`0600`), serves the tool and reloads the agent when idle; only for a running main session (unknown or ended `not_found`, else `state_conflict`), never over another running orchestrator (`state_conflict`), a path outside the directory `request_invalid`, the same orchestrator again `{}` unchanged |
 | `POST /v1/sessions/{id}/orchestrator/telegram` | `{text, prompt_id}` → `{event_id, scope_seq, session_id}`; runs `agent-platform telegram-prompt --session` (§17.4a) with `{session_id, task_id, text, prompt_id}` on stdin (the task as the guest recorded it); only for the claimed orchestrator of a running session (another session `not_found`; not claimed, not running or its task unknown `state_conflict`); the tool's refusals as in §17.8 item 3 (ADR-706) |
+| `POST /v1/sessions/{id}/orchestrator/telegram/voice` | `{audio, prompt_id}` → `{event_id, scope_seq, session_id}`: a voice message of a linked Telegram account (`audio` its OGG/Opus bytes as b64u, at most 20 MiB; body at most 28 MiB, `VOICE_MAX_BODY`); the session checked as for `.../telegram`, the audio transcribed offline in a sandboxed transient unit of its own (`agent_guest.transcribe`: whisper.cpp with the model `small`, a dynamic user, no network, a work directory in RAM, no swap; at most 10 minutes of audio and 420 s), then the fixed first line and the transcript handed to the tool exactly as a text of `.../telegram`, with its answers and refusals; audio that is no canonical base64url `request_invalid` (`/audio`; the schema checks only the alphabet - `common.json#/$defs/b64u` would cost the control process hundreds of MB for the largest audio -, the route the length and the unused bits of the last character before it decodes, `control_routes.orchestrator.canonical_b64u`); no transcript from this audio (the script's exit 65, output of silence only, or the unit ran its 420 s, which is final - measured over the whole call, from before `systemd-run` starts the unit, so a unit that failed otherwise after a start so slow that both together took 420 s is taken as ran out: a stated residual risk) `request_invalid` with the cause `untranscribable`, audio longer than 10 minutes `voice_too_long` (nothing was sent); the transcription's call failed (the unit could not be run, did not start, a child of it was killed - the script's exit 75, the out-of-memory killer, also one of the whole VM -, the image is broken - the script's exit 69: a child could not be run or the engine could not load its model -, or it ended with any other status, or the guest's own wait of 450 s - counted from before its stop of the units a former transcription left - ran out because `systemd-run` or the bus hung or the unit started late; the unit stops within `TimeoutStopSec=10` inside that wait, and the guest stops a unit that already runs by its name, `agent-transcribe-<random>`, once that wait ran out; one that a hung `systemd-run` or bus starts only after that stop is stopped with every leftover `agent-transcribe-*` unit before the next transcription and at the control process's start; residual risk, stated: a unit whose start the bus delivers later still, after the next transcription's stop of the leftovers, runs beside that transcription until its 420 s end it) `unavailable` with the cause `transcriber_unavailable` (nothing sent, nothing kept); a hand-over of the same `prompt_id` that still runs `state_conflict` with the cause `voice_in_progress`, a voice message that needs a transcription while another one runs (one at a time) `state_conflict` with the cause `transcriber_busy` (nothing transcribed in either case); audio and transcript never logged or journaled (ADR-835; `03-api.md` §7.1) |
 
 ### 17.4 The account `agent-orch` in the guest
 
@@ -3774,15 +3856,20 @@ Telegram chat texts in plaintext; ADR-538 already places the bridge, its token a
 executor (Summary, §1, §4), only their package step (a §2 row and an entry in P4) waits for the owner's decision, and
 the deviation ends at the latest with P6, whose strip removes the credential cache the bridge reads the record through;
 the chat texts it handles are session content under ADR-538 §4a / P7
-(D-538-3). The owner's options (ADR-706): A - a named, open deviation until the central executor runs the bridge, at
-the latest until P6, with its package step added to ADR-538; B - hold back polling, sending and linking until the
-central executor exists and ship only the parts without the token.
+(D-538-3). ADR-835 widens it: the same device downloads a linked account's voice messages with the token (`getFile` and
+the download) and carries the audio in memory, for the one hand-over only, to the orchestrator's guest, which
+transcribes it offline; the transcript becomes the prompt. The owner's options (ADR-706): A - a named, open deviation
+until the central executor runs the bridge, at the latest until P6, with its package step added to ADR-538; B - hold
+back polling, sending and linking until the central executor exists and ship only the parts without the token.
 
-**Client** (`agent_runner.telegram.client`): only four Bot API methods - `getMe`, `getUpdates` (long polling; never a
+**Client** (`agent_runner.telegram.client`): only five Bot API methods - `getMe`, `getUpdates` (long polling; never a
 webhook – the runner has no inbound port; it asks only for the update kinds `message` and `edited_message` - a
-`channel_post` would only be refused, and one that arrives anyway is), `sendMessage`
-(plain text, no parse mode, no link preview: `link_preview_options` `{"is_disabled": true}`) and `deleteWebhook`
-(`drop_pending_updates` false: only to remove a webhook set for the bot elsewhere, item 5; it never sets one). `split_text` cuts a longer text into parts of at most 4096 UTF-16 code
+`channel_post` would only be refused, and one that arrives anyway is), `sendMessage` (plain text, no parse mode, no link
+preview: `link_preview_options` `{"is_disabled": true}`), `deleteWebhook` (`drop_pending_updates` false: only to remove
+a webhook set for the bot elsewhere, item 5; it never sets one) and, for a voice message (ADR-835), `getFile` - and the
+download of a path `getFile` named (`GET <API>/file/bot<token>/<path>`, the path of plain segments only, read with a
+hard cap of `client.FILE_MAX_BYTES` = 20 MiB, Telegram's own download bound: a larger answer is `FileTooLarge`, its
+bytes not kept - one whose `Content-Length` names more is refused before any of its body is read). `split_text` cuts a longer text into parts of at most 4096 UTF-16 code
 units, preferably after a blank line, a line break or a space, never inside a character, and leaves out a part of only
 whitespace (Telegram refuses an empty text with `400`). Telegram's answers are a
 closed list of kinds (`unreachable`, `bad_request` 400, `unauthorized` 401, `forbidden` 403, `conflict` 409,
@@ -3856,9 +3943,63 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    it settled to the next one.
    - Only a `message` with text from a person (`from.is_bot` false) in a private chat whose sender is in the record's
      `accounts` with that chat is a prompt. A sender who is not linked, a group, a supergroup, a channel post, a bot or
-     any other update gets no answer (counted `refused`). A voice message, an audio, a photo, a file, a sticker, a
-     video, an edited message, a forwarded message (`forward_origin`) or any other message without text of a linked
-     account gets the fixed text that only text messages the user writes reach the orchestrator; a service message in
+     any other update gets no answer (counted `refused`). A voice message of a linked account (`voice` with a
+     `file_id` and a `duration`, not forwarded, not edited; ADR-835) is a prompt as well, whose text the guest
+     transcribes: one over 10 minutes by its `duration` (`media.VOICE_MAX_SECONDS`) or over 20 MiB by its `file_size`
+     gets the fixed "too long" or "too large" text before anything is downloaded; else, right before each hand-over
+     (the session runs and its golden has the guest change `ADR-835`, else the update is kept as for an older guest),
+     the runner downloads the audio (`media.fetch`: `getFile`, then the download; in memory for that hand-over only,
+     never on disk or in a log) and hands it to `POST /v1/sessions/{id}/orchestrator/telegram/voice` `{audio,
+     prompt_id}` with the event ID of the text path. A file over the bound (by `getFile`'s size, the cap, or Telegram's
+     "file is too big") gets "too large", any other `400` and a `404` of `getFile` or the download (also a `2xx` with `ok: false` and such an `error_code`, and a `getFile` answer without a usable `file_path`) the text that the voice message
+     could not be fetched from Telegram and should be sent again (`texts.NOT_FETCHED`), a `401` stops the bridge
+     (`token_revoked`), every other failure of the download keeps the update without an unknown outcome - one that did
+     not reach Telegram or ran out of time (`unreachable`) is not downloaded again before `inbound.VOICE_HOLD_S` -,
+     within `MAX_HOLDS`, after which a download that failed in the last pass gets `texts.NOT_FETCHED`. A pass while the
+     bot's pause after a `429` holds downloads nothing and counts no pass. Each pass that downloads is counted in the
+     update's stored `attempts` before the download starts (`inbound._count_pass`): a daemon that crashes during the
+     download or the hand-over (a crash loop) never reaches a hold, so it is bounded only by `inbound.MAX_VOICE_HOLDS`
+     (81 passes, 80 hand-overs). The guest's
+     `request_invalid` with the cause `untranscribable` or `voice_too_long` gets that fixed text (nothing was sent);
+     `unavailable` with the cause `transcriber_unavailable` (the transcription's call failed; nothing was sent, nothing
+     judged) keeps the update without an unknown outcome, for a later hand-over, until `inbound.MAX_UNAVAILABLE_HOLDS`
+     (5) such answers in a row (a failed download between them keeps the count) settle it with "not delivered" ("may not have arrived" after an unknown outcome) - the
+     owner's later texts wait behind it -, or `MAX_HOLDS` passes in all after a restart forgot the count; this hold, a refusal
+     that keeps the update and an outcome nobody can tell of a voice message are neither downloaded nor handed over
+     again before `inbound.VOICE_HOLD_S` (30 s; the poller waits that long for that update), still within `MAX_HOLDS`;
+     `state_conflict` with the cause `voice_in_progress` (a former hand-over of it still runs in the guest) keeps the
+     update with an unknown outcome, the cause `transcriber_busy` (the guest transcribes another voice message; one
+     at a time) without one, and neither downloads nor hands it over again for `inbound.VOICE_HOLD_S` (30 s; the
+     poller waits that long), for `inbound.VOICE_HOLD_MAX_S` from the first such refusal since its last hand-over with
+     another outcome or since a restart (the guest link's
+     `VOICE_TIMEOUT_S` and one more wait) - not ended by `MAX_HOLDS`, though these passes count in the stored
+     `attempts` -, then "may not have arrived", or "not delivered" when no hand-over of it had an unknown outcome; the
+     waits live in the daemon's memory and start anew after a restart, but the update's stored passes end the hold
+     after `inbound.MAX_VOICE_HOLDS` (81) passes in all, so a restart never makes it endless; every fixed text of a
+     voice message after its download or hand-over that is kept for the bot's pause is owed and goes after the pause
+     without a new download or hand-over, however long the pause lasts; the owed text lives in the daemon's memory too
+     (the wait of its update, dropped when the update settles, whatever it reads as then, at the owner's next update
+     after a record of another bot, and when the owner's bridge stops or the owner retires here, `inbound.forget`, after
+     which a hand-over still running keeps nothing): a restart forgets it, and the next pass downloads and hands the voice
+     message over again - the guest answers it again; the update's stored passes bound such repeats: a voice
+     message without a wait whose stored passes reached `inbound.MAX_VOICE_HOLDS` (81) is settled with "not
+     delivered" ("may not have arrived" after an unknown outcome) without a download. A download is bounded as a whole (`client.DOWNLOAD_MAX_S`, 180 s; `unreachable` beyond it),
+     asks for the bytes as stored (`Accept-Encoding: identity`) and takes only them: a `Content-Encoding` other than
+     identity is refused (`invalid`) before any of its body is read, and the body of a refusal is read as it arrives,
+     never decoded, up to `client.MAX_BODY_BYTES` at most (every request of the client asks for the bytes as stored).
+     Every update that follows a voice message of a batch - a text as well - is handled only after the hub took the
+     poller's status again (`bridge.serving`; only after a voice message of a linked account that is downloaded and
+     handed over, not one answered at once or a stranger's): a voice message holds the batch behind it for about 820 s
+     in the worst case - `getFile` (`TelegramOptions.timeout`, 30 s, bounded as a whole), the download
+     (`client.DOWNLOAD_MAX_S`, 180 s, bounded as a whole), the hand-over (`guestlink.client.VOICE_TIMEOUT_S`, 580 s,
+     bounded as a whole) and the fixed text after it (`sendMessage`, 30 s, bounded per phase of the request - connect,
+     write, each read - not as a whole); the store's writes and the hub's status come on top. Every
+     other answer is that of a text. A document, a photo or an audio file of a linked account gets the fixed text that
+     files are not accepted yet (the sealed upload waits for the owner's decision D-835-2), once per album
+     (`media_group_id`; the albums answered live in the daemon's memory, at most `inbound.ALBUMS_MAX`). A sticker,
+     an animation (which Telegram sends with a `document` field too), a video, an edited message, a forwarded message (`forward_origin`) or any other message without text of a linked
+     account gets the fixed text that only text and voice messages reach the orchestrator, once per album too (an
+     album of videos); a service message in
      that chat (a message pinned, a setting changed: `inbound.SERVICE_FIELDS`) is settled without an answer and not
      counted `refused`, as nobody wrote it.
    - `/start <code>` of a person in a private chat while a `telegram.link` of the owner is open (`03-api.md` §4.10),
@@ -4031,15 +4172,21 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    bridge stops serving an owner (`Bridge.stop`) it forgets the version `getMe` confirmed in memory, the mark of the
    report after a start, the time the hub last took higher counters (`_counted`) and the remembered refused fetch
    (`_refused_fetches`), so a later start checks the token with `getMe` again, reports once at its first pass, holds
-   no higher counters for a window of the former service and fetches once more. A mirror pass that runs through resets the
+   no higher counters for a window of the former service and fetches once more; `Bridge.stop` and a retirement of the owner
+   here also forget the owner's voice waits (also an owed text) and the albums answered (`inbound.forget`, ADR-835). A mirror pass that runs through resets the
    mirror's backoff.
 
 The fixed texts (`telegram.texts`) are the only texts the platform itself sends to a chat, each in English, then
-German, in one message, without personal data, a host name or an address: only text messages the user writes reach the
-orchestrator (forwarded ones do not); the orchestrator is not running - open the page "Orchestrator" in the web client; the end-to-end notice; the message
+German, in one message, without personal data, a host name or an address: only text and voice messages the user writes
+or speaks reach the orchestrator (forwarded and edited ones do not; `TEXT_ONLY`); the orchestrator is not running - open the page "Orchestrator" in the web client; the end-to-end notice; the message
 may not have arrived - check the conversation in the web client; the message was not delivered - send it again later;
-the gap text of item 4 - some answers could not be delivered here and are in the web client; and the link failed -
-request a new code (to the sender of the right code when the record could not be written). The runner tables hold IDs, offsets, states and counters, never a token or a text;
+the gap text of item 4 - some answers could not be delivered here and are in the web client; the link failed -
+request a new code (to the sender of the right code when the record could not be written); and the five texts of
+ADR-835: files and pictures are not accepted yet (`FILES_NOT_YET`, until the owner's decision D-835-2), the voice
+message is too large - Telegram lets the bot download at most 20 MB (`FILE_TOO_LARGE`), the voice message is too long -
+at most 10 minutes are transcribed (`VOICE_TOO_LONG`), the voice message could not be transcribed
+(`UNTRANSCRIBABLE`), and the voice message could not be fetched from Telegram - send it again (`NOT_FETCHED`). The runner tables hold IDs, offsets, states and counters, never a token, a text, audio or a
+transcript;
 Telegram texts are ordinary task events with the task's retention. The bridge adds no right: the profile
 `orchestrator`, `relay_allowed` and `relay.SESSION_ALLOWED` are unchanged (ADR-706 §8).
 

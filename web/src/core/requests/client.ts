@@ -84,8 +84,11 @@ export interface EligibleDevice {
 export type Capability =
   'github_sign_in' | 'github_oauth_app' | 'subscription_login' | 'subscription_parallel' | 'subscription_screen';
 
-/** What the hub chooses a device for (`purpose` of `GET /v1/me/devices`). */
-export type Purpose = Capability | 'request' | 'pull_status';
+/**
+ * What the hub chooses a device for (`purpose` of `GET /v1/me/devices`); `credential_check` for `credential.check` and
+ * `mailbox.check` (ADR-538 step P1: a central executor takes it in place of a platform device).
+ */
+export type Purpose = Capability | 'request' | 'pull_status' | 'credential_check';
 
 const isTexts = (value: unknown): value is readonly string[] =>
   Array.isArray(value) && value.every((item) => typeof item === 'string');

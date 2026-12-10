@@ -412,6 +412,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("release_outcome", T),
         ("release_need_mib", INT),
         ("moved_from", U),
+        ("outside_claimed_at", TS),  # ADR-775 section 3, migration 0108_outside_claims (LOKI-02)
+        ("outside_claim_position", BI),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -579,6 +581,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("handed_to", U),  # ADR-631 section 8, migration 0105_handed_runs: a test run handed to another device
         ("handed_object", U),
         ("handed_mib", INT),
+        ("executor_id", U),  # ADR-538 step P1, migration 0106_central_executor
     ],
     # ADR-631 section 8, migration 0105_handed_runs: CI checks handed to a device with room
     "ci_handover": [
@@ -1129,6 +1132,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "community_wrap": [("epoch", INT), ("user_id", U), ("wrap", B), ("sig", B), ("created_at", TS)],
     # the platform key (ADR-470, migration 0071_platform_key)
     "platform_key": [("epoch", INT), ("kem", B), ("seq", BI), ("sig", B), ("created_at", TS)],
+    # the central certificates (ADR-538 section 1, migration 0106_central_executor)
+    "central_certificate": [("device_id", U), ("seq", BI), ("sig", B), ("created_at", TS)],
     "platform_key_wrap": [
         ("epoch", INT),
         ("device_id", U),
@@ -1266,6 +1271,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "community_wrap": ("epoch", "user_id"),
     "community_reject": ("wrapper_id", "user_id"),
     "platform_key_wrap": ("epoch", "device_id"),
+    "central_certificate": ("device_id", "seq"),  # every certificate kept (E-66; 0106_central_executor)
     "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
     "browser_watch": ("session_id", "instance"),
 }
@@ -1472,6 +1478,13 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("event", "(task_id, scope_seq DESC) WHERE (kind = 'task.agent_name'::text)"),
         ("session", "(wg_id, created_at DESC, id DESC)"),  # KOR-53, migration 0039 (ADR-097)
         ("operation", "(wg_id, created_at DESC, id DESC)"),
+        # ADR-538 step P1, migration 0106_central_executor: the routed operations the desired state reads
+        ("operation", "(device_id, decided_at) WHERE (executor_id IS NOT NULL)"),
+        (
+            "operation",
+            "(executor_id, decided_at) WHERE ((executor_id IS NOT NULL)"
+            " AND (state = ANY (ARRAY['accepted'::text, 'executing'::text])))",
+        ),
         # 0105_handed_runs (ADR-631 section 8): the runs and checks booked on a device
         ("operation", "(handed_to) WHERE (handed_to IS NOT NULL)"),
         ("ci_handover", "(target_id) WHERE (state = ANY (ARRAY['booked'::text, 'running'::text]))"),
@@ -1753,6 +1766,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "task_pin":
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
+        elif table == "central_certificate":
+            # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,
+            # migration 0106_central_executor)
+            assert granted == {"SELECT", "INSERT"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
             assert granted == {"SELECT", "INSERT", "DELETE"}, table

@@ -17,6 +17,14 @@
   ``state_conflict`` not claimed or not running or the tool found no hosted orchestrator of the session's task,
   ``request_invalid`` a text the tool refuses, ``id_conflict`` a prompt with that ID was sent before, ``unavailable``
   the tool failed: an unknown outcome; the tool's code as ``detail.cause``)
+* ``POST /v1/sessions/{id}/orchestrator/telegram/voice`` (ADR-835) - as ``.../telegram`` for a voice message
+  ``{audio, prompt_id}`` (b64u, at most ``VOICE_MAX_BODY``) the guest transcribes first; audio that is no canonical
+  base64url ``request_invalid`` (``/audio``; the alphabet by the schema, the rest by ``canonical_b64u``), no
+  transcript from this audio ``request_invalid`` with the cause ``untranscribable`` or ``voice_too_long`` (nothing
+  was sent), a failed call of the transcription ``unavailable`` (503) with the cause ``transcriber_unavailable``
+  (nothing sent, nothing kept), a hand-over of the same ``prompt_id`` that still runs ``state_conflict`` with the
+  cause ``voice_in_progress``, a transcription of another voice message that still runs (one at a time)
+  ``state_conflict`` with the cause ``transcriber_busy``
 * ``POST /v1/relay/{id}/answer`` - ``{}``; answers a ``relay`` pending call only (``not_found`` for any other ID or
   kind, ``state_conflict`` for a second, different answer); bodies up to ``RELAY_ANSWER_MAX_BODY`` (the hub's answer
   of at most 8 MiB as b64u)
@@ -45,6 +53,8 @@ UUID = {"id": "common.json#/$defs/uuid"}
 RELAY_ANSWER_MAX_BODY = 12 * 1024 * 1024
 IMPORT_MAX_BODY = 2 * 1024 * 1024
 """An imported state of at most 1 MiB as b64u with its frame (``orchestrator.STATE_MAX_BYTES``)."""
+VOICE_MAX_BODY = 28 * 1024 * 1024
+"""A voice message of at most ``transcribe.MAX_AUDIO_BYTES`` (20 MiB) as b64u (27962027 characters) with its frame."""
 
 
 def keys(context: ControlContext, request: Request) -> Response:
@@ -94,6 +104,39 @@ def telegram(context: ControlContext, request: Request) -> Response:
     return json_response(result)
 
 
+LAST_OF_TWO = frozenset("AQgw")
+"""The last character of a base64url text of length 2 mod 4 (one byte) whose 4 unused bits are 0."""
+LAST_OF_THREE = frozenset("AEIMQUYcgkosw048")
+"""The last character of a base64url text of length 3 mod 4 (two bytes) whose 2 unused bits are 0."""
+
+
+def canonical_b64u(text: str) -> bool:
+    """Whether ``text``, which the schema holds to the base64url alphabet, is canonical base64url without padding: a
+    length base64url can have and no unused bits set in its last character (04-crypto.md section 1). The route checks
+    it, not the schema: ``common.json#/$defs/b64u`` repeats a group of four characters, and Python's regex engine keeps
+    state per pass of that group - about 780 MB more for the largest audio in a control process of 2 GiB."""
+    rest = len(text) % 4
+    if rest == 1:
+        return False
+    if rest == 2:
+        return text[-1] in LAST_OF_TWO
+    return rest == 0 or text[-1] in LAST_OF_THREE
+
+
+def telegram_voice(context: ControlContext, request: Request) -> Response:
+    text = request.data["audio"]
+    if not canonical_b64u(text):  # so the decoding never fails, and one audio has one text
+        raise HttpError("request_invalid", detail=["/audio"])
+    audio = orchestrator.b64u_decode(text)
+    try:
+        result = orchestrator.orchestrator(context).telegram_voice(
+            request.params["id"], audio, request.data["prompt_id"]
+        )
+    except OrchestratorError as error:
+        raise HttpError(error.code, cause=error.cause) from None
+    return json_response(result)
+
+
 def relay_answer(context: ControlContext, request: Request) -> Response:
     pending_id = request.params["id"]
     with context.journal.transaction() as db:
@@ -126,7 +169,8 @@ def ended(context: ControlContext, session_id: str) -> None:
 
 
 def startup(context: ControlContext) -> None:
-    """Serve ``orch.sock`` and end an orchestrator whose session no longer runs."""
+    """Serve ``orch.sock``, start the stop of every transcription unit a former control process left in the background
+    (``Orchestrator.stop_transcriptions``), then end an orchestrator whose session no longer runs."""
     config = context.config
     server = bind_unix(config.orch_socket, config.orch_group, lambda path: ApiSockServer(path, OPS, context))
     thread = threading.Thread(target=lambda: server.serve_forever(POLL_SECONDS), name="agent-guest-orch", daemon=True)
@@ -140,7 +184,9 @@ def startup(context: ControlContext) -> None:
             os.unlink(config.orch_socket)  # bind_unix made it a socket; nobody else writes /run/agent-guest
 
     context.on_close(close)
-    orchestrator.orchestrator(context).check()
+    found = orchestrator.orchestrator(context)
+    found.spawn(found.stop_transcriptions)  # first: the check below may take time, the leftovers should not wait for it
+    found.check()
 
 
 OPS = {"relay": relay}
@@ -187,6 +233,14 @@ ROUTES = [
         telegram,
         request_schema="guest/orchestrator-telegram.request.json",
         path_params=UUID,
+    ),
+    Route(
+        "POST",
+        "/v1/sessions/{id}/orchestrator/telegram/voice",
+        telegram_voice,
+        request_schema="guest/orchestrator-telegram-voice.request.json",
+        path_params=UUID,
+        max_body=VOICE_MAX_BODY,
     ),
     Route(
         "POST",

@@ -544,7 +544,7 @@ def test_commit_executor_without_entries_keeps_the_head_tree(store_dsn: str, sta
             attempt=1,
             env=r.ok.kit.session_env,
         )
-        snapshot.fresh(r.ok.env.context, ctx.operation.id)
+        snapshot.fresh(r.ok.env.context, ctx.operation.id, None)
         with pytest.raises(OperationFailed) as failed:
             await commit.execute(ctx)
         assert failed.value.code == "tree_mismatch"
@@ -585,7 +585,7 @@ def test_a_merge_commit_without_change_keeps_the_head_tree(store_dsn: str, start
             attempt=1,
             env=r.ok.kit.session_env,
         )
-        snapshot.fresh(r.ok.env.context, ctx.operation.id)
+        snapshot.fresh(r.ok.env.context, ctx.operation.id, None)
         result = await commit.execute(ctx)
         assert result["merge_parent"] == tip
         stored = hello.objects.commit(result["commit_sha"])

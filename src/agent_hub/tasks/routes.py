@@ -504,7 +504,9 @@ def _outcomes(context: HubContext, device: UUID, items: list[completion.Item]) -
     now, effects = context.clock(), Effects()
     with context.pool.connection() as connection, connection.transaction():
         view = device_view(connection, device, context.config.platform_root_key)
-        body = completion.report(connection, view, device, items, now=now, effects=effects)
+        body = completion.report(
+            connection, view, device, items, now=now, effects=effects, root_key=context.config.platform_root_key
+        )
     effects.flush()
     return body
 
