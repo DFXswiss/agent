@@ -16,7 +16,9 @@ rules [A2](../KONZEPT.md#a-2), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#
 5. **Device-registered links cannot be deleted.** Only links a person made by address can be removed.
 6. **Forks not supported.** A pull request whose head lives in another repository needs other rights and a push to
    that repository; `github.merge_base` refuses it (`merge_unsupported`) and the view shows the button as not
-   available. A later package can add it.
+   available. A later package can add it. Since 2026-12-09 `github.merge_base` takes a head on the task's own branch
+   of the fork its writes go to; the merge commit and the push go there. Another account's fork stays
+   `merge_unsupported`; the view's button is unchanged.
 7. **No client backfill of old links.** Reading every task's `github.create_pull_request` results to seal old links
    would scale with the history; old links are few (the registration exists since KOR-33) and keep their task.
 8. **Dedupe of a merge commit without a new field.** The dedupe field set of `github.commit` (shared with the hub,

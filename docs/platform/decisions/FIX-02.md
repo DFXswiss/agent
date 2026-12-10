@@ -151,10 +151,10 @@ Guest version 0.18.0: the bundled `ops/objects.json` gains `github.rebase` (an o
 
 ## 8. A task could not rebase its pull-request branch
 
-`github.push` only fast-forwards, and `github.merge_base` needs the pull request's head in the base repository (a fork's
-head is `merge_unsupported`), so on a fork - the usual case without write access to the base repository - a task
-could not bring its branch up to date. New type `github.rebase` (`github/rebase.py`): only a fork, only a branch whose
-head this task created (`github.commit` or an earlier rebase), replayed commit by commit onto a branch of the fork's
+`github.push` only fast-forwards, and `github.merge_base` needed the pull request's head in the base repository (a
+fork's head was `merge_unsupported` until it merged into the task's own fork branch, 2026-12-09), so on a fork - the
+usual case without write access to the base repository - a task could not bring its branch up to date. New type
+`github.rebase` (`github/rebase.py`): only a fork, only a branch whose head this task created (`github.commit` or an earlier rebase), replayed commit by commit onto a branch of the fork's
 upstream with the three-way merge of `merge3` (no `git` binary, ADR-015); any conflict stops it and moves nothing; every
 new commit keeps its author and message and is signed by the committer identity; the branch is moved with
 `force: true` only while it is still at the head the pre-check read (a lease, optionally pinned by `expected_sha`).
