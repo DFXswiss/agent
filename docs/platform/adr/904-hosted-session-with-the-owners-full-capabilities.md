@@ -117,8 +117,8 @@ that lists the row, or the question the row names); **no** – not possible, wit
 ### 3. Credentials
 
 - **Where.** The agent vault of [ADR-101](101-agent-vault.md) (Proposed) is commissioned for this purpose (question
-  2). Private items live in a collection of the owner's private organization, business items in a collection of a DFX
-  workgroup; a session uses only the items whose policy admits its workgroup, task and tool (ADR-101 decision 4). The
+  2). Private items live in a personal collection of the owner (below) or in a collection of the owner's private
+  organization, business items in a collection of a DFX workgroup; a session uses only the items whose policy admits its workgroup, task and tool (ADR-101 decision 4). The
   policy limits sessions and tools, not key holders: ADR-101 decision 1 seals an item under its collection's scope key,
   so every holder of that key - the workgroup's members and the organization's admins by inherited keys
   ([ADR-058](058-admins-read-every-workgroup.md)) - can open its value in the vault view. For items only the owner
@@ -279,7 +279,7 @@ question 11 asks for one.
 - Private content on platform devices is readable by the operator of the platform devices; the owner accepts that per
   question 1, or keeps private sessions on own hardware.
 - The owner's earlier rule ("private matters never on agent.dfx.swiss") is replaced by the rule of 2026-12-10; its
-  KONZEPT entry follows the owner's word, together with the amendments of E-32 named in the status.
+  KONZEPT entry follows the owner's word, together with the amendments of E-32, E-50, E-37 and E-08 named in the status.
 
 ## Alternatives considered
 
