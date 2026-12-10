@@ -12,6 +12,7 @@ from agent_hub.credentials import records
 from agent_hub.crypto.ids import uuid7
 from agent_hub.orgs.rights import wg_access
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
 
 KIND = "personal_rules"
@@ -81,8 +82,14 @@ def test_records_of_workgroups_are_listed_with_the_general_record(desk: Desk) ->
     assert writer.browser.get(f"/v1/me/credentials/{KIND}").json()["record"]["header"]["id"] == general
     got = writer.browser.get(f"/v1/personal-rules/{own}").json()
     assert (got["owner_id"], got["wg"], got["record"]["header"]["id"]) == (writer.id, wg, own)
+    desk.hub.clock.advance(5)
     assert _put(desk, writer, wg, version=2, record_id=own).json() == {"version": 2}
     assert _mirror(desk, own) == [(wg,)]
+    # rule E-66: the upsert of the mirror replaced its time; the replaced one is kept in row_history (by the owner)
+    kept = history(desk.hub.pool, "personal_rules_use")
+    assert [(row[0], row[1], set(row[2]), row[3], row[4]) for row in kept] == [
+        ("update", {"credential_id": own}, {"set_at"}, "user", writer.id)
+    ]
     assert desk.audit("credential.put")[-1][5] == {"kind": KIND, "version": 2, "owner_kind": "user", "wg_id": wg}
     assert desk.audit("credential.put")[0][5] == {"kind": KIND, "version": 1, "owner_kind": "user"}
 

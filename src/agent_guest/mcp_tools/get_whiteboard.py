@@ -26,7 +26,7 @@ def get_whiteboard(call: ToolCall) -> Any:
 
 TOOL = Tool(
     name="get_whiteboard",
-    description="Return the whiteboard entries of this organization, this session's workgroup (or of another "
-    "workgroup you may read: workgroup_id, only for level workgroup) or a task (task_id exactly for level task).",
+    description="Return the whiteboard entries of this organization, this session's workgroup (workgroup_id: only "
+    "this one, for level workgroup) or a task of it (task_id exactly for level task).",
     handler=get_whiteboard,
 )

@@ -20,7 +20,7 @@ from agent_guest.schema import SchemaSet
 from agent_runner import taskkeys, taskseal
 from agent_runner.crypto.ids import uuid7
 from agent_runner.inbox.dispatch import VerifiedEvent
-from agent_runner.model import gateways, retry
+from agent_runner.model import orders, retry
 from agent_runner.operations import register
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.prompts import retention as prompt_retention
@@ -62,11 +62,22 @@ def guest(found: SKit) -> TurnGuest:
 
 MOVING = {"capacity_move": {"api": 1}}
 """The section of a hub that accepts everything of ADR-631 (`remote.moving`); `state` sends it unless told not to."""
+DECIDES = {"subscriptions": {"api": 6, "shared": [], "duplicates": []}}
+"""The section of a hub that decides the model access of every session (ADR-818 section 5): the child placed here
+starts on the access order of its entry (`placed_desired`, the kit's order)."""
+CHILD_ORDER = {"seq": 1, "kind": "platform", "wait": None, "cause": {"trigger": "child", "reason": None}}
+"""The access order the hub answers for a child with the registration of its `subagent.request`."""
 
 
 def state(found: SKit, *, moving: bool = True, **fields: Any) -> None:
     """The hub's device state of this step (only what the area reads)."""
-    found.ops.kit.session_env.desired = {"sessions": [], "remote_children": [], **(MOVING if moving else {}), **fields}
+    found.ops.kit.session_env.desired = {
+        "sessions": [],
+        "remote_children": [],
+        **DECIDES,
+        **(MOVING if moving else {}),
+        **fields,
+    }
 
 
 def listed(child: str, parent: str, child_state: str = "working", accepted: list[str] | None = None) -> dict[str, Any]:
@@ -139,10 +150,21 @@ async def placed_elsewhere(found: SKit) -> tuple[str, str, str]:
     parent = await found.parent()
     child = uuid7()
     state(found, remote_children=[listed(child, parent, "agent_starting")])  # its device started it
-    op = await found.subagent(
-        parent, child=child, decision={"state": "accepted", "child_session_id": child, "child_elsewhere": True}
-    )
+    # the answer of a hub that decides the access names the child's order and model for every child (ADR-818)
+    decision = {
+        "state": "accepted",
+        "child_session_id": child,
+        "child_elsewhere": True,
+        "child_access": CHILD_ORDER,
+        "child_model": {"model_id": None, "required": False},
+    }
+    op = await found.subagent(parent, child=child, decision=decision)
     assert (op.state, op.result) == ("succeeded", {"session_id": child})
+    # the child's own device carries its order out: this device keeps neither
+    assert (orders.remembered(found.env.context, child), orders.remembered_model(found.env.context, child)) == (
+        None,
+        None,
+    )
     return parent, child, op.id
 
 
@@ -310,6 +332,36 @@ def test_an_instruction_to_a_remote_child_goes_through_the_hub_and_completes_onc
         assert guest(found).registered() == []
         assert len([item for item in await routed(found) if item["operation_id"] == op_id]) == 1
         assert request != op_id
+
+    run(rig, body)
+
+
+def test_a_typed_instruction_to_a_remote_child_carries_no_person(rig: Rig) -> None:
+    """ADR-636 point 5, ADR-631 section 7: the parent's turn was typed into its pane, so its person is the attached
+    writer, a guess - the instruction to a child on another device records nobody here, and its registration names
+    nobody at the hub, from whose `triggered_by` the child's device takes the person (`register.CHILD_TYPES`)."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent)])
+        writer = "01930005-0000-7000-8000-0000000000b0"
+        op_id = await found.ops.request(parent, "subagent.instruct", {"session_id": child, "prompt": "Check it."})
+        await sql(env, "UPDATE runner.operation SET actor_id = %s, actor_typed = true WHERE id = %s", writer, op_id)
+        task = asyncio.ensure_future(found.ops.pipeline.process(op_id))
+
+        async def routed_once() -> bool:
+            return any(item["operation_id"] == op_id for item in await routed(found))
+
+        await until(routed_once, "the routed instruction")
+        state(found, remote_children=[listed(child, parent, accepted=[op_id])])
+        await task
+        async with env.pool.connection() as conn:
+            mine = await instructions.get(conn, op_id)
+        assert mine is not None
+        assert mine.actor_id is None
+        (registered,) = [item for item in found.ops.hub.requests if item.get("operation_id") == op_id]
+        assert "triggered_by" not in registered
 
     run(rig, body)
 
@@ -1372,16 +1424,16 @@ def test_a_child_placed_here_runs_on_the_listed_model_unless_it_requested_one(
     [
         (None, PRO),  # no model of its own: the parent's binding the hub lists, over the listed preference
         (FLASH, FLASH),  # a requested model: the listed binding to another model is its parent's and dropped
-        (PRO, PRO),  # a requested model the listed binding names: dropped as well, the child binds itself to it
+        (PRO, PRO),  # a requested model the listed binding names: dropped as well, the hub binds the child to it
     ],
 )
 def test_a_child_placed_here_starts_bound_to_its_parents_binding_unless_it_requested_a_model(
     rig: Rig, requested: str | None, expected: str
 ) -> None:
-    """ADR-791 section 2 for a child whose parent runs on another device, as a local child
-    (`controller.inherited`): the hub lists the parent's binding as the child's `binding`
+    """ADR-791 section 2 for a child whose parent runs on another device, as the hub binds a local child (ADR-818
+    section 11): the hub lists the parent's binding as the child's `binding`
     (`agent_hub.sessions.device_state`); the child starts on that family and model and is bound to them. A `model_id`
-    of its request is one a person chose: the child runs on it and binds itself to it."""
+    of its request is one a person chose: the child runs on it, and the hub binds it to it."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -1398,7 +1450,9 @@ def test_a_child_placed_here_starts_bound_to_its_parents_binding_unless_it_reque
             parent_session_id=ELSEWHERE_PARENT,
             depth=1,
             model_access_pref="platform",
-            model_id_pref=FLASH,
+            # the entry names FLASH; its binding makes PRO the required model (`sessions.desired.parse`, ADR-818)
+            model_id_pref=PRO,
+            model_required=True,
             bound_family="openrouter",
             bound_model_id=PRO,
         )
@@ -1411,7 +1465,9 @@ def test_a_child_placed_here_starts_bound_to_its_parents_binding_unless_it_reque
             row = await (
                 await conn.execute("SELECT bound_family, bound_model_id FROM runner.session WHERE id = %s", (child,))
             ).fetchone()
-        assert row == ("openrouter", expected)
+        # the listed binding is kept; a child with a model of its own drops it and binds nothing itself: the hub binds
+        # it with its order for that model (ADR-818 section 11)
+        assert row == ((None, None) if requested else ("openrouter", expected))
         # a resume keeps it so (`resume.child_model`): the requested model, the parent's binding otherwise
         senv = found.ops.kit.session_env
         listed = desired_of(senv, await found.stored(child))
@@ -1427,7 +1483,7 @@ def test_a_child_placed_here_starts_bound_to_its_parents_binding_unless_it_reque
 def test_a_resumed_child_placed_here_keeps_its_requested_model(rig: Rig) -> None:
     """HOT-31, ADR-641 section 6 for a child whose parent runs on another device: this device has no operation row of
     the request, so the start keeps its `model_id` with the first instruction (`instructions.requested_model`); a
-    resume keeps it as a required model and its family's week counts, as for a local child (`test_start`)."""
+    resume keeps it as a required model, as for a local child (`test_start`)."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -1459,17 +1515,9 @@ def test_a_resumed_child_placed_here_keeps_its_requested_model(rig: Rig) -> None
         assert (kept.model_id_pref, kept.model_required) == (FLASH, True)
         unchanged = desired_of(senv, await found.stored(plain))
         assert await child_model(senv, unchanged) == unchanged
-        flash_row = await found.stored(flash)
-        plain_row = await found.stored(plain)
-        assert flash_row.model_id == FLASH
-        assert await gateways.required_week(senv, flash_row) == FLASH
-        # bound to the model it started on (ADR-791): its week counts, as for a local child (`test_start`)
-        assert plain_row.model_id is not None
-        assert await gateways.required_week(senv, plain_row) == plain_row.model_id
-        async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.session SET bound_family = NULL, bound_model_id = NULL")
-        assert await gateways.required_week(senv, flash_row) == FLASH
-        assert await gateways.required_week(senv, plain_row) is None  # unbound, the parent's model: not required
+        # the week window of the requested model's family is the hub's decision now (ADR-818 section 1)
+        assert (await found.stored(flash)).model_id == FLASH
+        assert (await found.stored(plain)).model_id is not None
 
     run(rig, body)
 

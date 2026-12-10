@@ -1,0 +1,606 @@
+# ADR-818: The hub chooses the subscription of a session – a runner device only carries the choice out
+
+Status: Accepted (2026-12-08; rule E-73 of the owner). Amends ADR-052 §4 and §6, ADR-081 §2 to §5, ADR-090 §3,
+ADR-091 §3b, ADR-092 §5, ADR-538 §3, ADR-641 §2 and §6, ADR-703 §1, ADR-775 §3 and ADR-788 §1, §3, §4 and §5;
+section 12 lists each part. Built in the six steps of section 14, all of them built.
+
+- [KONZEPT](../KONZEPT.md): [E-73](../KONZEPT.md#e-73), [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§5](../KONZEPT.md#k-5)
+- Deviates from DESIGN.md: no
+- Summary: The hub decides for every session which model access it runs on - the kind and, within the organization's subscriptions, which one - at its start and whenever the access of a live session must change, also while it is suspended, so a resume and a continuation carry out the order that is current then; a runner device contains no choice, ranking, estimate or fallback order and only carries the hub's order out. Among the subscriptions a session may use, the one with the most free quota wins: the figure "net free" of the page "My subscriptions", less 10 points for each session the hub placed on it since its reading. The order between the kinds (own subscription, own API key, the organization's subscriptions, DFX access) does not change. The hub decides on metadata only and opens no credential; the runner opens the ordered records and, only to check their sealed use while a gateway holds their token, the records its live sessions are bound to - no other listed record - and uses an ordered record only after its own check of the sealed use. Every decision is logged centrally with all candidates and shown on the session.
+
+The owner, 2026-12-08: „es kann nicht sein, dass ein Gerät selber entscheidet, welches Abo es benutzt. Das ist alles
+Hub-Arbeit, nicht Gerätearbeit. Die ganze Logik gehört in den Hub, sicher nicht auf das lokale Gerät. […] Die
+einzelnen Geräte sind eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu tun, was der
+Hub ihnen vorgibt.“ (Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+- The owner asked whether a new session always takes the subscription with the most free quota. It does not. The
+  choice is made on each runner device: `Pool.choose` in `src/agent_runner/model/operator.py` takes, among the entries
+  the device holds, the one with the lowest **estimated load** - the `used_percent` of its fullest window of the last
+  reading the device has, plus `START_SHARE` = 10 points for each session **this daemon** bound to it since that
+  reading and `LIVE_SHARE` = 2 points for each other session bound to it (ADR-081 §3). A second device knows nothing
+  of the first one's bindings, so two devices fill the same subscription at the same time; the figure a device ranks
+  by is not the figure people see; and which subscription a session got is visible only in that device's log.
+- The whole decision around it lives on the device as well: the walk over the access kinds
+  (`agent_runner.model.access.plan`, `_steps`, `walk`, `selection.order`), the crossing rules and their settings
+  (`model.policy`), the marks of used-up, blocked and deferred accesses (`model.limits`, `model.exhaustion`,
+  `Pool.observe`, table `runner.access_limit`), the moves, pauses and waits of running sessions (`model.fallback`,
+  `model.gateways.operator_target` and `_moved`), the refusals (`model.revocation`) and the pool organization of the
+  hosted orchestrator (`model.hosted.pool_org_of`).
+- The hub already holds every input of the choice as metadata: which further subscriptions are released for an
+  organization (`agent_hub.subscriptions.shared.released_in`, ADR-788), which device may open which owner's records
+  (`store.shared_for`), the newest reading of every subscription (`hub.subscription_quota`, of the token files
+  `hub.operator_quota`), the state of a subscription for a model (`agent_hub.models.quotas.subscription_state`) and
+  the one figure per subscription people see (`agent_hub.subscriptions.summary.account_free`, ADR-091 §3e). The model
+  picker (`agent_hub.models.choice`) already repeats the runner's order and crossing rules by hand (`PREFERRED`,
+  `_crossing`) to predict what the runner will do.
+- The hub application is blind by design ([ADR-003](003-zero-knowledge-hub.md), [§5](../KONZEPT.md#k-5)), and the
+  runner trusts only the sealed use of a subscription ([ADR-090](090-every-subscription-logged-in-centrally.md) §3).
+  Neither changes.
+
+## Decision
+
+### 1. Who decides
+
+The hub decides, for every session, which model access it runs on: the **kind** (the owner's own subscription, the
+owner's own API key, a subscription of the organization, DFX platform access) and, within the organization's
+subscriptions - the operator's token files and the further subscriptions released by ADR-788 -, **which one**. It
+decides
+
+- at the start of a main session, in the transaction that places it (`agent_hub.sessions.lifecycle.place`),
+- at the start of a child session, in the transaction that creates it (`agent_hub.operations.children.create_child`),
+  and
+- whenever the access of a live session must change (section 6) - of a running session and of a suspended one
+  alike: every session that is not stopped or failed.
+
+**A resume and a continuation make no decision of their own.** The runner provisions the order that is current when
+the session resumes or continues (section 14, steps 3 to 5); the hub is not asked at that moment. What keeps that
+order the hub's current decision is the third point: the occasions of section 6 and the job `models.access_review`
+(every 60 s) decide again for suspended sessions as for running ones, so the order a resume finds follows the facts
+the hub holds - at once where an occasion reports the fact, within the job's period where only time passed. Whether
+the hub should decide again at the moment of a resume is open decision (i) of section 13.
+
+The decision is one function, `decide`, of the new hub module `agent_hub/models/access.py`. A runner device contains
+no choice, no ranking, no estimate and no fallback order. It carries out the order it gets (section 5) and reports
+facts (section 6).
+
+### 2. The order between the kinds does not change
+
+The order between the kinds stays as ADR-081 §1 and §3 decided it: own subscription → own API key → the
+organization's subscriptions → DFX platform access, with
+
+- the person's preference (`user_settings.model_access`: `auto` walks all four, `subscription` the own subscription and
+  the organization's subscriptions, `api_key` and `platform` only themselves, without any fallback),
+- the crossing rules (from an own access to a DFX access only with `fallback_own_to_dfx` or the task's consent
+  `model_consent`; to platform access after used-up subscriptions of the organization only with
+  `fallback_operator_to_platform`),
+- duplicates (an own subscription that already is a subscription of one of the owner's organizations is no own access,
+  HOT-39, ADR-081 §8),
+- the required model (only kinds whose catalog allows the model, never another model, ADR-641 §2 and §6), and
+- the hosted orchestrator (only the subscriptions of an organization of its owner, never an own access and never
+  platform access, [ADR-320](320-hosted-orchestrator.md)).
+
+These rules move from the runner (`agent_runner.model.access.plan`, `_steps`, `walk`, `selection.order`,
+`model.policy`, `model.hosted`) into the hub **unchanged**. The model picker (`agent_hub.models.choice`) stops
+copying them: it calls the same implementation as `decide`, so the list of models and the decision have one source.
+
+"Unchanged" is proven by a frozen table: `tests/platform/hub/models/walk-vectors.json` holds what the runner's walk
+and `resolve` of the base commit `53d4d1b6` answered for 9346 cases - every preference, the state of each access,
+the crossing rules, the catalog of a required model, the release times, the hosted orchestrator, as a main session
+and as a subagent, with credit and without -, and `test_walk_parity.py` expects the hub's `walk`, `pooled` and
+`order_of` to answer each case the same. `walk_vectors.py` next to it generated the table from the base's sources
+and says how to do it again; the runner's walk itself is gone with step 5.
+
+### 3. Within the organization's subscriptions: the most free quota wins
+
+**Candidates** for a session of organization O on device D:
+
+- the further subscriptions `released_in` releases for O, with the key eligibility of `store.shared_for` (D may open
+  the owner's records), and
+- the token files D reports in `hub.operator_quota`, when the verified platform log grants O the operator's
+  subscriptions.
+
+**Excluded**, each with a logged reason (section 8):
+
+| Reason | When |
+|---|---|
+| `used_up` | used up for the session's model: `quotas.subscription_state` with the model's family names a release |
+| `blocked` | the provider refused its credential (`401`/`403`), until a new login or a new file content |
+| `deferred` | the provider answered `429`, for 300 s, for new placements only: a session that runs on it keeps it (section 6), and a start whose candidates are all deferred waits until the first deferral ends, as on a used-up one |
+| `refuses_model` | the provider refused the session's model on it ("not in the plan") |
+| `token` | its token is expired or refused, as the measuring device reported it (`quota.need`, `hub.subscription_need`: the record's `expires_at` is sealed, the hub knows only that report; a report from before the record's newest version is about the token that version replaced and does not count), or the device cannot read the file |
+| `not_released` | the rule of ADR-788 does not release it for O (any more) |
+| `not_eligible` | D may not open the owner's records |
+| `runner_refused` | the runner's own check refused the order for it (section 5) |
+
+**Among the rest the highest free figure wins.** The figure is `account_free(row, now).free` of
+`agent_hub.subscriptions.summary`: exactly the figure "net free" that the page "My subscriptions" and
+`agent-platform subscriptions summary` show for that subscription. For a session whose model is a Fable model
+(`quotas.model_family` answers `fable`) it is the figure of the Fable variant (the rows of `for_fable(rows, True)`,
+the switch "Fable" of the page), else the general one.
+
+Why this figure:
+
+- it is measured and computed centrally, once ([E-58](../KONZEPT.md#e-58), ADR-091 §3e);
+- people already see it, so everybody can check a decision against the page;
+- it is one formula for every subscription: the product of the shares left of its counted windows;
+- it is 0 while the hub counts the subscription as not usable.
+
+The figure is not changed by this decision. A formula of its own for the choice would be a second figure.
+
+### 4. Starts in flight, simultaneous starts, no figure, ties
+
+- **Starts in flight.** A reading is taken from time to time, starts come in bursts (ADR-081 §3 measured it: eleven
+  starts filled one window in 90 minutes). The **rank** of a candidate is therefore its free figure minus 10 points
+  for each session the hub placed on it after the `fetched_at` of the reading the figure comes from - on any device.
+  The 10 points are the measured `START_SHARE` of ADR-081 §3, now counted centrally. The figure itself stays
+  unchanged and is logged next to the count. `LIVE_SHARE` is dropped: a session placed before the reading is in the
+  figure. A session counts from the time it was placed on the subscription (`hub.session_access.placed_at`): a
+  later order for the same subscription - a wait that ended, a runner that starts to obey - keeps that time, so
+  no session counts twice as a start in flight.
+- **Simultaneous starts.** The hub takes one transaction-scoped advisory lock (`pg_advisory_xact_lock`, the pattern of
+  `agent_hub.agents.store`) around reading the candidates, choosing and recording the placement. A second start waits
+  for the first and then counts it. No network call and no file work happens under the lock. It is always taken
+  after the lock of the audit chain (`agent_hub.audit.chain.AUDIT_LOCK`): the transactions that place a session
+  write audit rows before and after the decision, so without one order two placements could wait for each other.
+- **No figure.** A candidate without a figure (no reading yet, an unreadable reading) is eligible, but ranks after
+  every candidate with a figure. Among candidates without a figure the one with the fewest live sessions the hub
+  placed on it comes first, so a burst does not go to one of them alone.
+- **Ties.** By key ascending: the record ID of a further subscription, `operator:<label>` of a token file. The result
+  follows from the inputs alone; there is no randomness and no device-local state.
+- **One subscription, several devices.** The same token-file label on several devices is one subscription for the
+  figure and the count (key `operator:<label>`; the newest reading of the label wins), as the summary treats it
+  (`summary.newest_files`).
+- `fetched_at` is the measuring device's time, the placement time is the hub's. A clock difference shifts only
+  whether a start just around a reading counts once more or once less; it never excludes a candidate.
+
+### 5. Protocol: the access order
+
+The hub tells the runner its choice the way it already tells every other per-session choice
+(`github_identity`/`task_github_identity`, `model_id_pref`/`model_required`, `vm_id_pref`): as a field of the session's
+entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`.
+
+- **`sessions[].access`** = `{seq, kind, source, subscription_id | file, wait, cause}`:
+  - `seq`: a number that grows with every new order of the session;
+  - `kind`: `subscription`, `api_key` or `platform` (the closed list of the contracts);
+  - `source`: `own` (the owner's own record of that kind), `shared` (a further subscription, named by
+    `subscription_id`) or `file` (a token file of this device, named by `file`); absent for `platform`;
+  - `wait`: null, or `{until, dfx_choice}` when nothing the session may use is free (ADR-081 §3 and §4);
+  - `cause`: why the order was made - `trigger`, `reason` - with what the session ran on before and until when that
+    is used up, `former {access, why, until}` - the fields the continuation sentences of ADR-081 §5 need (`why`:
+    `exhausted`, `removed`, `unusable`, `released`, `model`; `until` only with `exhausted`).
+- **Versions.** `subscriptions.api` is raised to 6. A runner that obeys the order announces the feature
+  `model.access_order` (`agent_runner.sync.ws.FEATURES`).
+- **A child starts before the next device state lists it.** The hub therefore adds `child_access` to the answer of
+  the registration of `subagent.request` (`agent_hub.operations.register._answer`, next to `child_profile`) - only for
+  a runner that announced the feature, because the runner's parser of that answer is strict
+  (`agent_runner.operations.register.parse_decision`). The stand-ins the runner builds today from the parent's entry
+  (`subagents.controller.child_desired`, `model.policy.kin`) end. One of them carried the task's model to a child
+  that names none, as a required model (ADR-641 §2, `model.policy.task_model`); so the answer also carries
+  `child_model {model_id, required}` next to `child_access`, under the same condition: the model the hub decided
+  the child's access for - the request's, else the task's, both required, else the owner's default - and the runner
+  starts the child on it. The answer is read after the order was recorded: an order with an access binds the child
+  (section 11), and `child_model` then names the model of that binding - required whenever it names a model, so
+  also the owner's default the ordered kind runs and the model of the binding taken over from the parent; no model
+  when the ordered kind (a subscription, an API key) does not run the decided one.
+- **The runner checks, and never chooses** (ADR-090 §3). For an order of `source` `shared` it opens **only the ordered
+  record** - today it opens every record of the list (`operator.refresh_shared`); this gets stricter: besides the
+  ordered records it opens only those its live sessions are bound to, to check their sealed use while a gateway
+  holds their token (a session without an order, a child whose order waits without an access) - and checks that
+  the row of `subscriptions.shared` names the session's organization, that the sealed use allows it, that the record
+  verifies and that its token is current. For `own` it checks that the record opens on this device, for `file` that
+  the file is its own and readable. If a check fails, it provisions nothing for that order and reports
+  `access_refused {session, seq, reason}`. The hub then decides again without that entry (`runner_refused`). A
+  start or resume on DFX access is refused as well when the task has read production logs (`logs_read`, ADR-775 §3);
+  that refusal is a fact of the task and keeps no limit: the hub only decides again, and its decision leaves DFX
+  access out for that task. The runner never takes another entry in its place.
+
+### 6. After the choice: the runner reports, the hub decides
+
+- **Facts from the runner.** The runner sends what its gateway observed as a new outbox item
+  `access_observation {session_id, seq, status, at}`, with `status` one of `401`, `403`, `429`, `402` or
+  `model_not_in_plan` (as strings; with `model_not_in_plan` also `model`, the model the access refused - the hub must
+  know which model an access does not cover). It marks nothing and moves nothing. A **success** needs no item of its
+  own: the `usage` item of an answered request (output tokens) of a session is the success that ends a streak of the
+  access the session runs on. The hub never counts the device's time later than its own.
+- **Limits in the hub.** The hub keeps the limits in a new table `hub.access_limit` and applies today's rules
+  unchanged in value: a streak of 3 `429` within 300 s without a success marks an access used up for 900 s
+  (`model.exhaustion`, `model.limits`); a `401`/`403` blocks a subscription until its record or file changes, a `429`
+  defers it for 300 s for new placements; an observation within 60 s after a provisioning counts against nothing; one
+  session acts against at most one subscription per 600 s, because the guest that reports is untrusted
+  (`Pool.observe`, ADR-052 §6); a `401` after a renewal and a refused model are handled as `model.revocation` does
+  today (ADR-081 §4 points 7 and 8). A reading that shows the access used up replaces a streak mark by the
+  provider's figures; a streak mark a reading does not confirm keeps its probe time, because the figures may lag
+  (`limits.apply` of the runner, unchanged). Three things follow from what the hub knows: the grace of 60 s is
+  measured from the time the order was made; a refused model is kept for 6 hours and, for a record, only while its
+  version is the refused one (the runner kept it in memory with the same time); and a **token file** has no identity
+  of its content at the hub (`operator_quota` names a file's state and windows only), so its block ends with a
+  reading of the file taken after the block - only a working content is read -, while a record's block ends with a
+  new version of the record. The `402` of a per-device DFX key limits it for 120 s, again at each further `402`:
+  that is the whole rule of ADR-081 §2 for the time until 00:00 UTC while the issuer's room of the day is used up
+  (the limit of the key is not raised until then, so each further `402` marks it again), and with step 4 only the
+  hub applies it - the room itself is known to the issuer alone, never to the hub. A `401`/`403` of an **own**
+  subscription blocks it until its record changes - unless the record was written within 60 s before the refusal
+  or after it (the request may still have carried the token its renewal revoked). Only the owner's sessions run on
+  it: the hub moves a session on it when another access is allowed, and otherwise the session keeps its order and
+  its runner continues it on the renewed record (ADR-081 §4 point 7); the stored record ends the block. The block
+  counts for a session that runs on the record alone (`access.walk` with `on`): a new start of the owner, a child
+  session and a session on another access are tried on the record as before this decision - the runner's walk kept
+  such a block for token files only (section 2; the state `r` of `walk-vectors.json`) -, and the model picker
+  offers it as a start gets it, while "My subscriptions" shows the block. A
+  subscription of the organization that refuses a session's model serves it again when the refusal's time has
+  passed: without another one the session keeps its model and waits until then (ADR-081 §4 point 8). Nothing is
+  deleted: a limit ends by its time, by a new version of its record or by an end a newer fact sets
+  ([E-66](../KONZEPT.md#e-66)).
+- **When the hub decides again.** On a new reading, on an observation or a refusal of the runner, when a release
+  changes (ADR-788 §4), when a setting, a consent or a credential changes, and from a periodic job (release times
+  pass without any event). When the result differs it raises `seq` and sends `reconcile`. A session that has an
+  order keeps the subscription it runs on while that stays eligible: it is moved only when its access must change,
+  never because another subscription has more free quota now. The same holds between the kinds: a running session
+  keeps the access it runs on while the owner's preference names it, the crossing rules allow it and it is free -
+  it is never moved back because an access before it in the order is free again (ADR-081 §4: no flapping); a
+  session that waits takes any free access. A deferral holds for new placements only and moves nobody: whatever
+  decides again for a session on a deferred subscription - also the periodic job, which looks at it every 60 s -
+  keeps it there, with or without another candidate. A live session whose order names no access and no wait is
+  decided again as well: its order is no placement and names no access, so no limit and no reading of an access
+  leads to it - the periodic job looks at every such session in each pass, and a stored record and a reading of an
+  access ask for those of the organizations that access may serve.
+- **What the runner does with a new order.** Same kind: it provisions the ordered entry in place (the gateway
+  renewal, the model stays). Another kind: interrupt, suspend and resume as today (ADR-081 §4 point 2). None with a
+  `wait`: it withdraws the access and pauses the session with the hub's `wait`. An order that ends an access is
+  executed at once: the gateway never keeps the token of a subscription the order no longer names (ADR-788 §4).
+- **A running child session.** Nothing interrupts, suspends and resumes a child session for its access: its turn
+  ends on the provider's refusal and the platform continues it (ADR-081 §4). So the two sides divide the work by
+  the **upstream of its gateway**: the owner's own subscription, the own API key and the organization's
+  subscriptions go to one upstream, DFX platform access to another (`agent_hub.models.access.GATEWAY`,
+  `agent_runner.model.gateways.IN_PLACE`). *Hub:* a child that runs - its runner reported the access kind of its
+  gateway, `hub.session.model_access` - is never ordered onto a kind of another upstream; a step of another
+  upstream does not serve it. With nothing free on its upstream it gets an order without an access and with a
+  `wait` until the earliest release there, and its runner aligns its continuation with that wait; it gets no access
+  at all (`model_access_unavailable`) only when nothing on its upstream has a release either. A child that has not
+  started is ordered onto any kind, as before. *Runner:* an order for another kind of the same upstream is
+  provisioned into the running gateway in place, after the runner's own check, and the model stays - as an order
+  of the same kind is; while the order waits the gateway keeps what it holds, because the continuation runs on it;
+  and the runner withdraws a child's access only for an order it cannot carry out in place - none and no wait, a
+  failed check of its own, or a kind of another upstream arriving all the same -, never keeping the former token
+  silently. Before this decision a child stayed on its access and was continued there; it still does, and it is
+  no longer ended because another kind is free.
+- **What the hub writes.** The audit `session.model_switched`, the wait of the session in the existing columns
+  `hub.session.wait_until`, `dfx_choice` and `wait_at` (so the web client and the derivation of the task's attention
+  stay as they are) and the reasons (section 8).
+- **The continuation sentence.** Prompts are sealed, so the hub cannot write them. The runner renders the fixed
+  sentence of ADR-081 §5 from the fields of the order and nothing else; it keeps the acting person of the interrupted
+  turn as today.
+- **Not part of this decision:** the continuation of a turn a rate limit ended (`model.retry`). It continues on the
+  same access and ranks nothing.
+
+### 7. Roll-out: the hub first, never more than released
+
+As ADR-788 §5: a hub and a runner of different versions never use more than is released.
+
+- **Old runner, new hub.** The runner ignores `access` and keeps choosing among rows already bounded by `orgs` - never
+  more than released. The hub records its decision as "not applied (runner without the feature)" and does not count
+  it as a placement. When that runner later announces the feature, the hub decides again for its live sessions, and
+  each keeps the access it actually runs on - the kind it reported (`session.model_access`) and the subscription
+  that served its latest request -, never the hub's own order that no runner carried out; it counts as a start in
+  flight since it started (`access.adopt`).
+- **New runner, old hub** (no `access`, `subscriptions.api` below 6). The runner has no choice logic any more, so it
+  starts no session on a model access: the session fails or waits with the visible reason `access_order_missing`.
+  Sessions that already run keep what they hold.
+- **No silent fallback anywhere.** Where the rule cannot be applied - no candidate, no source of a figure, a missing
+  order - the session fails or waits loudly, with a reason people see.
+
+### 8. Log and visibility
+
+- **One central log.** Every decision is a row of an append-only table (never deleted, [E-66](../KONZEPT.md#e-66)):
+  the session, the trigger, every candidate with its key, whether it was eligible or the reason it was not, its free
+  figure, the `measured_at` of that figure, the placements counted and its rank, and the chosen one. Each decision
+  also writes the log line `access.chosen`, like `scheduler.placed` of the placement
+  ([ADR-626](626-placement-follows-cpu-load.md) §2).
+- **On the session.** People see why a session runs on its subscription: in the existing object `subscriptions` of
+  `GET /v1/sessions/{session}` (no new endpoint), on the session's page of the web client, which already shows the
+  subscriptions that served the session, and in `agent-platform session show` - with the same figure as "My
+  subscriptions".
+- **One place** ([E-61](../KONZEPT.md#e-61), `web/tests/ui/one-place.test.tsx`). No second view of the list of
+  subscriptions is created. The session shows only the reason with the figure of the chosen subscription and at most
+  a link to "My subscriptions"; the check gets that link in the same change.
+
+### 9. Security
+
+- **The hub stays blind.** It decides on metadata only - IDs, figures, states, releases - and opens no credential
+  ([ADR-003](003-zero-knowledge-hub.md)).
+- **The runner's guard gets stricter, not weaker.** The runner opens the ordered records and, only to
+  check their sealed use while a gateway holds their token, the records its live sessions are bound to - no other
+  listed record -, and it uses a record only after its own check of the sealed use (section 5). So no order can make a runner use more than the sealed use allows: a hub that
+  orders a subscription for an organization its owner did not release is refused by the runner. A hub can hide a
+  subscription or order a worse one; it cannot widen a use (ADR-090 §3, unchanged).
+- **The central model relay** (ADR-538 §3) "picks the access" in that decision's words. Amended: the hub decides, and
+  the relay of package P3 will execute the hub's order as the runner does until then.
+- **Devices of an organization** (D-538-1). The decision moves no credential and no key, so it applies to them as
+  well. This is the simplest reading; it is open decision (e) of section 13.
+
+### 10. What is removed from `src/agent_runner`
+
+- `model/operator.py`: `Pool.choose`, `base`, `load`, `measure`, `skipped`, `observe`, the constants `START_SHARE` and
+  `LIVE_SHARE`, and `pick`, `peek`, `used_up`, `held`;
+- `model/access.py`: the walk - `plan`, `_steps`, `walk`, `Walk`, `_offered`, `refusal`, `_audit`, `hold` - and
+  `model/selection.py` `order`;
+- `model/gateways.py`: the choice inside `operator_target`, and `_moved`;
+- the deciding parts of `model/fallback.py`, `model/exhaustion.py`, `model/limits.py` and `model/revocation.py`;
+- `model/policy.py`: `kin`, `preference`, `task_model`, `settings`;
+- `model/hosted.py`: `pool_org_of` (with `pool_org` and `org_for`);
+- `subagents/controller.py`: the stand-ins of `child_desired`, and `model_refusal`.
+
+The quota polls of the runner keep measuring and reporting until package P2 of ADR-538 moves them; their side
+effects that decide (`limits.apply`, the marks) move to the hub with step 2. The read of an access at once after
+a `429` is such a measurement and stays as well (`quota/after_limit.py`): it brings the next poll of that access
+forward, with the limits the read had before (one per access per 60 s, the wait the usage endpoint demands after
+its own `429`, repeated until answered or 900 s passed), and the poll sends its `quota` or `operator_quota` item.
+The architecture test allows this module by name and holds it to measurement: it imports the access keys only,
+writes no outbox item itself and holds no SQL.
+
+An architecture test, `tests/platform/test_runner_decides_nothing.py`, in the style of
+`tests/platform/test_text_only.py` and the import-boundary tests, fails when one of these names or a ranking over
+subscriptions is added to `src/agent_runner` again. (Removed with step 5 of section 14, which lists what went with
+them and what stays as execution.)
+
+### 11. Other open work
+
+- **The binding of a session to one provider family and one model**
+  ([ADR-791](791-one-model-and-provider-family-per-session.md), pull request #791; built 2026-12-09). ADR-791 bound a
+  session at the runner's first resolution and kept it inside its family in the runner's walk. The walk is the hub's
+  now, so:
+  - *the decision respects the binding* (`agent_hub.models.access`): it reads the binding (`Facts.family` - the
+    session's own, else that of the session it continues, `failover_of`, else, for a child session nobody chose a
+    model for, its parent's; a successor is created with `failover_of` in its row,
+    `agent_hub.sessions.lifecycle.Continues`, because the decision is made in the transaction that places it and a
+    mark written afterwards would leave it unbound), walks only the steps of that family (`plan`, `Reader.serves`:
+    those of the owner's preference, else every step of the family in the order of `auto`) and decides for the bound
+    model as a required
+    model (`DECIDED_MODEL`; the family's default when the session is bound to none). The candidates are those of the
+    bound family only. A session whose family has nothing free waits for the earliest release there - a child session
+    fails `model_quota_exhausted` as every child - and is never offered the other family (`dfx_choice` false): the
+    owner's setting and the task's consent cross cost classes, never families;
+  - *the hub sets the binding with its decision* (`bind`): the first order with an access for a runner that carries
+    it out binds the session to the family of that access and to the model it runs there - the decided model when the
+    catalog allows it for the access kind, else the default of the kind -, in `hub.session.bound_family` and
+    `bound_model_id`, which never change. An order without an access and an order for a runner that chooses itself
+    bind nothing; such a runner's first transition that reports a model access binds, as ADR-791 built it. A first
+    order that waits names an access and binds as well: it offers the choice of a DFX access (`dfx_choice`) only when
+    a barred DFX access of the family it binds to would serve - the organization's subscriptions for a wait on an own
+    access -, never for DFX platform access alone, which the bound session could not take (`order_of` with `binds`,
+    `Outcome.offers`). A session
+    whose first order the runner's check refused stays in the family of that order: the hub orders the next access of
+    the family, and without one the session fails and the task's next session starts unbound;
+  - *the runner executes and checks*: it reads a bound session with the model of its binding as its required model
+    (`sessions.desired.parse`), keeps the hub's binding with the session (`model.access.remember`), refuses an
+    ordered access of another family (`model.access.serves`) and ends a session served across families with
+    `model_not_allowed` (ADR-791 §5, `model.gateways.misbound`). It binds nothing and holds no walk; the architecture
+    test of section 10 stays as it is;
+  - the rule of section 6 that a running child session is never ordered onto another upstream follows from the
+    binding as well: the two families are the two upstreams.
+- The retry after a rate limit (pull request #787) keeps its mechanics; a pause it ends is released by the hub's
+  order.
+
+### 12. What this decision amends
+
+| Decision | Part | Before | Now |
+|---|---|---|---|
+| [ADR-052](052-operator-subscriptions.md) | §4, §6 | the runner selects the pool and the file, and holds refusals against files | the hub selects and holds them (sections 2, 3, 6) |
+| [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) | §2 to §5 | exhaustion, order, estimate, moves, pauses and waits are decided on the runner | decided in the hub with the same rules and values; the estimate is replaced by the free figure less placements in flight (sections 3, 4, 6) |
+| [ADR-090](090-every-subscription-logged-in-centrally.md) | §3 | the runner opens every listed record and chooses within the pool | it opens the ordered records and, only to check their sealed use while a gateway holds their token, the records its live sessions are bound to - no other listed record; its check of the sealed use stays (section 5) |
+| [ADR-091](091-subscriptions-at-a-glance.md) | §3b | "nothing decided on the summary": the card `quota_choice` comes from the runner's own limit, and the pool chooses among its entries itself | the hub decides on the figure of the page and writes the wait and `dfx_choice` itself; no runner limit, no pool choice (sections 3, 6) |
+| [ADR-092](092-full-subscription-login-and-renewal-on-the-device.md) | §5 | the runner blocks a refused file, moves the session to another file of the pool, leaves a subscription that does not cover the model out of the pool's choice and writes the audit row `renewed` | the runner reports the refusal; the hub keeps the block and the refused model, orders the next access and writes the row; the runner renews only the ordered access (sections 3, 6) |
+| [ADR-538](538-a-runner-is-only-hardware.md) | §3 | the central relay picks the access | the hub decides, the relay executes (section 9) |
+| [ADR-641](641-choose-the-model-of-every-task.md) | §2, §6 | the runner resolves the access of a required model and checks the week of its family | the hub does, with `quotas.subscription_state` (sections 2, 3) |
+| [ADR-703](703-subscriptions-my-tasks-may-use.md) | §1 | "the user's model access setting decides the order", applied by the runner | applied by the hub (section 2) |
+| [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) | §1, §3, §4, §5 | the placement on a released subscription, and the move when a release ends, happen on the runner | the hub places and orders the move; the runner's check and "never keeps the token" stay (sections 5, 6, 7) |
+| [ADR-791](791-one-model-and-provider-family-per-session.md) | §2, §3, §4 | the runner binds a session at its first resolution, its walk keeps the session in its family, and a child takes its parent's binding on the runner | the hub sets the binding with its decision and decides inside the bound family, also for a child; the runner executes the binding and keeps its checks of §5 (section 11) |
+| [ADR-775](775-production-logs-through-the-hub.md) | §3 | after a read of production logs the runner's walk leaves the platform step out and claims a start there at the hub | the hub's decision leaves DFX access out for such a task (`walk` with `logs`, `LOGS_READ`) and gives no access with `model_quota_exhausted` when nothing else serves; the runner's check of an ordered start or resume on DFX access refuses the order (`access_refused` `logs_read`, which keeps no limit) and makes the claim (section 5) |
+
+Each of these decisions carries a dated note that points here. Specifications, contracts and docstrings change with
+the step that changes the code (section 14). All six steps are built, so the open deviation this decision had in
+[KONZEPT part D](../KONZEPT.md#d-offen) is closed.
+
+### 13. Open decisions for the owner
+
+Each is applied in its simplest reading until the owner decides otherwise.
+
+| | Question | Applied |
+|---|---|---|
+| a | Does "most free" also hold across the kinds (own subscription, API key, the organization's subscriptions, DFX access)? | Only within the organization's subscriptions. The order between the kinds is a rule of cost and consent, and an API key and DFX access have no quota percentage. |
+| b | Which figure for a Fable session? | The Fable variant of the figure. |
+| c | How are starts in flight counted? | 10 points per placement since the reading. |
+| d | A subscription without a reading? | Ranks last; it is not excluded. |
+| e | Devices of an organization (D-538-1)? | Included: the decision moves no credential. |
+| f | A new runner towards an old hub? | Starts no session on a model access and says so. |
+| g | Should the room of the subscriptions influence the choice of the device (token files exist per device)? | No. The device is chosen as before. |
+| h | Should the hub order a quota read on demand? | Not yet: the hub orders no read. The runner still reads at once after a `429`, as measurement: the device that measures the access brings the next poll of that access forward (at most once per access per 60 s, never before the wait the usage endpoint demanded after its own `429`, repeated until answered or 900 s passed) and sends the reading with the items of the polls (`quota`, `operator_quota`). It marks nothing; the hub decides on the reading it is sent and on the observations. |
+| i | Should the hub decide again at the moment a session resumes or continues? | Not built: a resume and a continuation provision the session's current order and do not ask the hub. The hub keeps that order current for every live session, suspended ones included, with the occasions of section 6 and its job every 60 s, so the order a resume finds follows the facts the hub holds. A decision at the resume itself would make every resume wait for the hub's answer. |
+
+### 14. Implementation steps
+
+1. Hub: `decide`, its tables and the log; no behaviour of a runner changes. The model picker takes the order of the
+   kinds and the crossing rules from the same implementation (`access.plan`, `access.barred`). Every order is
+   recorded as not applied, so none counts as a placement yet (section 7). The limits of step 2 reach the choice as
+   an input (`marks`) that no caller fills yet: until then a token file's block, deferral and exhaustion come from its
+   device's snapshot, and the reasons `refuses_model` and `runner_refused` are never given. The callers of the
+   placement get no configuration: `decide_placed` reads what `agent_hub.scheduler.settings` bound (the platform root
+   key and the model catalog).
+2. Observations and `hub.access_limit`; the states of the model picker on the central limits. Built: the outbox
+   item `access_observation` with its contract (`contracts/changes/ADR-818.md`; no runner sends it before step 3),
+   `hub.access_observation` (the append-only record of the facts) and `hub.access_limit`
+   (`agent_hub.models.limits`, hub migration `20261210100510_access_limits`), the rules of section 6, and one state for every
+   reader: the decision, "My subscriptions" (list, summary, the samples of the course) and the model picker read the
+   central limits through the same functions (`quotas.further_usage`, `own_release`, `operator_files`). A token file
+   also keeps the state its device reports until the runner's own marks are removed (step 5). The hub decides again
+   (`access.decide_again`; after the commit of the outbox push, in a transaction of its own that locks the task
+   rows before the lock of the audit chain, `occasions.reported`) for the live sessions whose order a runner carried out when an observation limits their access
+   and when a reading shows it used up or ends a limit, and for the sessions that wait on an access at every reading
+   of it; the new order is recorded and stays not applied until step 3. The other occasions of section 6 (a release
+   that changes, a setting, a consent, a credential, the periodic job) and `reconcile` come with steps 3 and 4. The
+   reason `runner_refused` is read from `hub.access_limit` (per device) and written from step 3 on.
+   Stored samples of the course keep the state they were stored with: the figure's formula is unchanged, no central
+   limit existed before this step, so both rules give an old sample the same state.
+3. Protocol: the access order, `child_access`, the feature, `subscriptions.api` 6; the runner obeys and checks.
+   Built. **Hub:** `sessions[].access` of `GET /v1/device/state` and `child_access` of the registration answer of
+   `subagent.request` (`access.orders`; `child_access` only for a device that announced `model.access_order`),
+   `subscriptions.api` 6; an order for a device that announced the feature is recorded as applied and counts as a
+   placement, any other as not applied (`access.applies`); when a device announces the feature for the first time
+   the hub decides again for its live sessions (`access.adopt`, trigger `runner`), so their orders count from then
+   on; a child's decision uses the model its request asked for (`child_model` of the registration,
+   `hub.session.requested_model`, a required model); the outbox item `access_refused {session_id, seq, reason}`
+   makes a limit `runner_refused` for the access on that device for 300 s - for a record only while its version is
+   the refused one; an own API key and the platform key of a platform device are kept under `apikey:<owner>` and
+   `platform:<device>`; a refusal for production logs, `logs_read`, keeps none - and an immediate re-decision for
+   that session (`limits.refuse`, then `occasions.reported`, trigger `refusal`); every
+   order the hub changes from an outbox item is announced with the hint `reconcile {}`. Hub migration
+   `20261210100511_access_orders`, runner migration `20261210100508_access_refused_item`. A further subscription the hub limits before
+   any reading of it shows that state on "My subscriptions" as well (`quotas.further_state`): page and decision read
+   one state. **Runner** (`agent_runner.model.orders`, `model.ordered`): towards a hub with `subscriptions.api >= 6`
+   a start, a resume and a continuation provision exactly the ordered access after the runner's own check
+   (`ordered.provide`), besides the ordered records only those its live sessions are bound to are opened, to check
+   their sealed use while a gateway holds their token (`operator.refresh_shared`), a failed check provisions
+   nothing and reports `access_refused` - the session then takes the hub's next order for up to 90 s (longer than
+   the period of the job `models.access_review`, which makes a decision that failed after the push), at most three
+   orders; a start passes that time in the session's own task, a resume answers `retry` and is tried again with the
+   next run, never waiting inside a reconcile step (`ordered.attempt`) -, a session without an order gets no access (new session failure reason `access_order_missing`), an
+   order with a wait starts a main session on the named access with the hub's `until` and `dfx_choice`. A running
+   session follows its order: the same kind is provisioned in place (`gateways.ordered_target`), another kind is
+   suspended and resumed (`model.fallback`, sentence `ORDERED`), an order without an access and an ordered access the
+   check refuses are withdrawn at once. The gateway's observations go to the hub as `access_observation`
+   (`orders.observed`); the pool and `model.exhaustion` mark nothing, and no session is moved to another entry by
+   this device. **Not yet, and where:** towards a hub with `subscriptions.api` below 6 the runner still resolves the
+   access itself with the former code - the rule of section 7 for an old hub lands with the removal of that code in
+   step 5, so a runner released before its hub starts sessions as before. (What step 3 still left to the runner -
+   the former access and its release time of an order, the other occasions of section 6, the audit and the wait -
+   is built with step 4.)
+4. Moves, waits and pauses decided centrally. Built. **Hub:** the occasions of section 6 beyond the runner's
+   reports (`agent_hub.models.occasions`): the owner's access settings (`PUT /v1/me/settings`: preference, model,
+   crossing rules), the task's consent and the task's model, a stored or removed credential record of a model
+   access (the routes of own records and of further subscriptions, by a browser or a device) - for a further
+   subscription that write is also the change of its release, because the use is sealed in the record -, and the
+   job `models.access_review` every 60 s for the sessions whose wait has ended and for the live sessions on a
+   subscription of the organization (a release also ends by a membership, the platform log or a device's key
+   eligibility, which no single write announces), and for the live sessions whose order names an access with a
+   limit that holds and is not older than the order (`limits.undecided`): the decision that follows a reported
+   observation or refusal is made after its push and may fail, and for a session on an own subscription, an own API
+   key or DFX access nothing else would make it. The job first looks at each session without any lock
+   (`access.changes`) and decides under the locks only for a session whose order would change, with the platform
+   log verified once per pass - most sessions keep their order, and a pass must not hold up the placements. A
+   decision made again locks the task rows first, in one order.
+   With a new order for a runner that obeys the hub writes (`agent_hub.models.moves`) the wait of a main session
+   in `hub.session.wait_until`, `dfx_choice` and `wait_at` (set at the placement as well, cleared by the next
+   order without a wait; a decision made again sends the `session` frame and derives the task), the audit
+   `session.model_switched` with the notification of the task's owner when the order names another access label -
+   cause `exhausted` with the release time, `unusable` or `released` -, and `cause.former {access, why, until}` of
+   the order. A running session keeps the access it runs on (section 6). The own subscription's `401`/`403` and
+   the wait on a refused model are decided as section 6 says; the rows `renewed` (a stored own subscription ends
+   its block for a live session that kept its order; another subscription of the organization takes a session
+   whose model the former did not cover) and `model_unavailable` (no subscription covers the model: the session
+   waits) are the hub's as well. No migration: the columns and the audit action existed. **Runner:** the
+   continuation sentence is rendered from `cause.former` (`model.orders.Order.former`, `why`, `former_until`;
+   `model.fallback`): `SWITCHED` with the hub's release time, `REMOVED` for `why` `removed`, else `ORDERED`; the
+   person of the interrupted turn is kept as before. Towards a hub with `subscriptions.api >= 6` it sends no
+   model-quota `session_wait` and no `session.model_switched`, and a main session whose access the provider refused
+   follows an order for another access instead of waiting for a renewal in place. Towards a hub with
+   `subscriptions.api` below 6 all of it is unchanged. **Not yet, and where:** the renewal in place of a refused
+   own subscription and its sentence (`model.revocation`, `RENEWED`, `MODEL_SERVED`) still run on the runner as
+   the execution of the hub's unchanged order, and are removed or moved with the deciding parts of
+   `model.revocation` in step 5; a session whose own record was removed is still withdrawn by the runner's cache
+   listener before the hub's order arrives (step 5); a resume does not ask the hub for a new decision - it
+   provisions the current order.
+5. The runner's logic removed, the architecture test, the rule for an old hub. Built. **Removed from
+   `src/agent_runner`:** everything section 10 lists, and what only served it - the module `model/exhaustion.py`
+   (the streaks and the marks; its read of the quota at once after a `429` stays as measurement in
+   `quota/after_limit.py`, which brings the poll of that access forward and marks nothing), the pool's marks and their constants (`DEFER_S`, `GRACE_S`,
+   `LIMIT_S`, `observed`, `attach`, `keep_blocks`), the limits of `model/limits.py` (`Limit`, `load`, `mark`,
+   `release`, `prune`, `apply`, the methods of `Limits` that kept a mark), `access.decide`, `resolve` and the steps
+   of the walk, `selection.AUTO_ORDER`, `gateways.required_week`, `policy.Settings`, `pauses.report` and the
+   model-quota `session_wait`, and the runner's audit `session.model_switched`. What is left of those modules
+   executes: `model.ordered` and `model.gateways` provision the ordered access after the runner's check,
+   `model.fallback` pauses, resumes and continues as the order says, `model.revocation` keeps which session's last
+   request was refused so that its prompts wait, `model.limits` names the access keys and keeps the latest reading
+   of each token file for the report, and the pool reads and checks its entries (`usable` or `ignored`, nothing
+   else). **The rule for an old hub** (section 7): towards `subscriptions.api` below 6, and for a session whose
+   entry carries no `access`, the runner starts, resumes and continues no session on a model access - it fails with
+   `access_order_missing` - and a session that already runs keeps what its gateway holds. **The renewal in place**
+   of a refused own subscription and the sentences `RENEWED` and `MODEL_SERVED` stay as the execution of the hub's
+   order: the runner renews the provisioning of the ordered access and never another one, and settles the refusal as
+   soon as the order names another access, a wait or none. **A removed own record:** the runner withdraws the token
+   of a record its owner removed from the gateway at once - a removed credential is never kept, which is a security
+   property of the device and no choice - and picks no replacement; what the session runs on next is the hub's
+   order. **Runner tables:** `runner.access_limit` is neither read nor written any more; `runner.operator_binding`
+   and `runner.model_pause` record what was carried out. No row and no table of the runner is deleted in this step:
+   that is the strip of ADR-538 section 6. **Protocol forms:** the runner no longer produces `limited` of the
+   `quota` item, the states `exhausted`, `blocked` and `deferred` and the times `limited_at` and `until` of
+   `operator_quota`, the model-quota `session_wait` and the audit `session.model_switched`. The contracts keep
+   them, because the hub still takes them from a runner before this decision (section 7, old runner and new hub);
+   no form is removed from a contract here, so no fixture of a refused old form is added. The textfile metric
+   `agent_runner_operator_subscription_files` has the states `usable` and `ignored` only. **The architecture test**
+   `tests/platform/test_runner_decides_nothing.py` fails on each removed name, on the removed module and on a
+   function anywhere in `src/agent_runner` that ranks subscriptions, entries, readings or access kinds or names
+   itself a choice; what only orders a report, and what other areas order that is no model access, is listed with
+   its reason, and a planted choice - also one in `sessions/start.py` - proves the scan. The module that measures
+   after a `429` is allowed by name with its reason and held to measurement (section 10).
+   **Not yet, and where:** a resume does not ask the hub for a new decision - it provisions the current order; the
+   explanation on the session and the remaining documents are step 6.
+6. The explanation in the web client and the agent tool; specifications, contracts and documents. Built.
+   **Hub** (`agent_hub.models.explain`): `subscriptions.decision` of `GET /v1/sessions/{session}` - no new endpoint,
+   the right stays `task:read` - is the newest row of the session in `hub.access_decision`: the ordered access, the
+   chosen subscription with the figure "net free" the decision was made with (`figure.free_percent` of
+   `GET /v1/me/subscriptions/summary`), the placements counted and its rank, the trigger and the time, the wait and
+   the reason, and every other candidate with its figure or the reason it was excluded. `most_free` is the hub's
+   statement that the session runs on the chosen one and no eligible candidate ranked before it - false for a
+   session that keeps its subscription while another became freer (section 6) and for a session that waits on a
+   used-up one -, so no client compares figures (E-58). A subscription
+   carries its name only where the pages show it to the reader: the record ID of a further subscription that is the
+   reader's own or that the list of "My subscriptions" shows the reader (ADR-703, ADR-788), the label of a token
+   file for an active member of the session's organization while the platform log grants it the operator's
+   subscriptions (ADR-081 section 6); any other one is listed without a name, with its source and figures. Never an
+   owner or a sealed name. **Web client** (`SessionAccess.tsx`): one line on the session's page below the
+   subscriptions that served it - "Runs on <name> – 72.5% free, the most of the subscriptions it may use.", the
+   sentences of a kept subscription, an own access, DFX access, a wait and no access, the count of the other
+   candidates and a link to "My subscriptions"; no second list (section 8, `one-place.test.tsx`). **Agent tool**:
+   `agent-platform session show` carries the same in `subscriptions.decision` with `text`, the same line, and the
+   figure as `subscriptions summary` writes it (`net_free`, `net_free_percent`). **Documents:** 03-api.md, 06-web.md,
+   11-agent-access.md and the contract change note describe the new field; the forms only a runner before this
+   decision sends (the model-quota `session_wait`, the runner's audit item `session.model_switched`, `limited` of
+   `quota`, the limit states of `operator_quota`) are described as accepted for compatibility, not as current
+   (section 7). The rule [E-73](../KONZEPT.md#e-73) is built; its open deviation in
+   [KONZEPT part D](../KONZEPT.md#d-offen) is closed. **What stays open, and
+   where:** the rows of `runner.access_limit` go with the strip of ADR-538 section 6 (rule E-62); a resume
+   provisions the current order without asking the hub for a new decision (section 1; open decision (i) of
+   section 13); the open decisions of section 13 are
+   applied in their simplest reading until the owner decides.
+
+The migrations these steps need (a table of decisions, a table of limits) are named by their purpose here and take
+their number when they merge.
+
+## Consequences
+
+- A session takes the subscription with the most free quota, measured by the figure people see, across all devices.
+- Two devices no longer fill the same subscription at once without knowing of each other.
+- Why a session runs where it runs is recorded centrally and shown on the session.
+- A runner device loses its largest piece of logic; what it still does for model access is to execute and to check.
+- A decision needs the hub. A runner that cannot reach the hub starts no session on a model access; it could not
+  start one before either, because the start itself comes from the hub.
+- The hub's table of decisions grows with every decision and is never pruned ([E-66](../KONZEPT.md#e-66)).
+- The state "My subscriptions" shows for a subscription and the state the decision uses must be the same state. With
+  step 2 the page's state of every subscription reads the central limits, as the own subscription's already does
+  (`hub.quota_limit`).
+
+## Alternatives considered
+
+- **Keep the choice on the runner and send it the central figure.** The logic would stay on the device, against the
+  owner's rule, and simultaneous starts on two devices would still not see each other.
+- **A new figure for the choice** (for example the fullest window only, as the runner's estimate). It would be a
+  second figure next to the one people see ([E-58](../KONZEPT.md#e-58)); nobody could check a decision against the
+  page.
+- **Let the hub open the records to check them.** The hub is blind; the check of the sealed use belongs to the party
+  that holds the key.
+- **Let the runner take the next entry when its check refuses the ordered one.** That is a choice on the device, and
+  a silent one. It reports the refusal instead, and the hub decides again.
+- **"Most free" across all kinds.** It would move sessions from a person's own subscription to paid DFX access
+  without their consent (ADR-081 §1). Left to the owner (section 13 a).

@@ -75,7 +75,7 @@ from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Decision, Placement
 from agent_hub.sessions.derive import DEVICE_FAILED, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.lifecycle import create_main_session
+from agent_hub.sessions.lifecycle import NOTHING, Continues, create_main_session
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit
 from agent_hub.usage import binding
 
@@ -644,6 +644,7 @@ def carry_over(
         )
     )
     new_id = UUID(uuid7(int(created.timestamp() * 1000)))
+    ended_id = UUID(str(session_id))
     create_main_session(
         connection,
         task,
@@ -654,32 +655,13 @@ def carry_over(
         effects=effects,
         reason=None if move is None else MOVE_REASON,
         triggered_by=first_author(connection, takes),
+        # the marks of a moved task's next session, with its row: after a cut it continues the cut session, and the
+        # decision of its model access keeps it in that session's provider family (ADR-791 section 2)
+        continues=NOTHING if move is None else Continues(ended_id if again else None, moved_from=ended_id),
     )
-    if move is not None:
-        _moved(connection, task, move, decision, now=created, ended=session_id, session_id=new_id, cut=bool(again))
+    if move is not None and isinstance(decision, Placement):
+        moved_row(connection, task, move, decision.device_id, ended=session_id, now=created, cut=bool(again))
     return new_id
-
-
-def _moved(
-    connection: Connection,
-    task: TaskRow,
-    move: Released,
-    decision: Decision,
-    *,
-    now: datetime,
-    ended: UUID | str,
-    session_id: UUID,
-    cut: bool,
-) -> None:
-    """The marks of the next session `session_id` of a moved task after the end of `ended` (`carry_over`, or the next
-    follow-up after an end without one), and `task.moved` with the job's cooldown when it left the device
-    (`moved_row`)."""
-    connection.execute(
-        "UPDATE hub.session SET moved_from = %s, failover_of = CASE WHEN %s THEN %s::uuid END WHERE id = %s",
-        (ended, cut, ended, session_id),
-    )
-    if isinstance(decision, Placement):
-        moved_row(connection, task, move, decision.device_id, ended=ended, now=now, cut=cut)
 
 
 def follow_up(
@@ -695,5 +677,8 @@ def follow_up(
     """The new main session `session_id` a follow-up created by `decision` (`moved_to`) after the end of `ended`,
     which a move released and whose end created no next session (`pending_move`): it continues the move
     (`moved_from`), and `task.moved` names the device it was placed on unless that row exists already (the end wrote it
-    with the stored target, where `moved_to` places it first)."""
-    _moved(connection, task, move, decision, now=now, ended=ended, session_id=session_id, cut=False)
+    with the stored target, where `moved_to` places it first). It continues no turn: it is a new main session after
+    the former ended, so it carries no `failover_of` and gets a binding of its own (ADR-791 section 2)."""
+    connection.execute("UPDATE hub.session SET moved_from = %s WHERE id = %s", (ended, session_id))
+    if isinstance(decision, Placement):
+        moved_row(connection, task, move, decision.device_id, ended=ended, now=now, cut=False)

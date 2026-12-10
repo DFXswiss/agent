@@ -16,7 +16,9 @@ The owner, 2026-12-10, binding for the repositories of the organization, without
 
 1. A draft pull request without the label `ci` starts no CI job that takes a runner (build, lint, format, types, tests,
    analysis, CodeQL, review bot, E2E, platform checks on agent.dfx.swiss such as `agent/checks`, `agent/test`,
-   `agent/format`). A run whose jobs are all skipped by a job condition is acceptable.
+   `agent/format`). A run whose jobs are all skipped by a job condition is acceptable. Pure control workflows (the A38
+   signal, the guard, the pull request lifecycle, the release steps) are exempt: they build and test nothing (section 1,
+   "Control workflows are exempt from rule 1").
 2. The label `ci` (draft or not) starts only the light checks. No label ever starts a heavy suite.
 3. A pull request that is not a draft (the release pull requests of the bots included) starts only light checks
    automatically. Ready for review never starts a heavy suite.
@@ -120,6 +122,18 @@ request; `a38-guard` (one guard run must finish, ADR-863) and `auto-release-pr` 
 serialized on purpose (`cancel-in-progress: false`). The deploy workflows keep their own serialization; nothing of them
 changes.
 
+**Control workflows are exempt from rule 1** (the owner's decision; named by Review 2 of #889). The pure control
+workflows - the A38 signal `a38-pr-event.yml`, through it the guard `a38-guard.yml` (`workflow_run` of the signal), the
+release source check `platform-release-source.yml` and the release step `auto-release-pr.yaml` - run also on a draft
+without the label `ci` and take a runner for a few seconds there (medians 6 s, 28 s, 7 s, 28 s above). They are not CI
+in the sense of rule 1: they build, lint and test nothing, start no service, container or browser, and start no other
+workflow; they carry the lifecycle of a pull request (its draft and ready state, its review gate, the release branches),
+which has to work on a draft too. The exemption is closed: only the workflows of the list `CONTROL` of
+`tests/platform/test_ci_start_rule.py` have it, and that test pins their triggers and their jobs (runner, steps,
+commands and actions), so a build or test step added to a control workflow, or a new trigger of the guard, fails it. A
+new control workflow needs the owner's decision and an entry there. A job that builds or tests anything is light or
+heavy and follows rules 1 to 5.
+
 **No deadlock of the lifecycle.** `platform-pr-check` is the required workflow of `.github/pr-guard.json`. On a draft
 without the label its job is skipped, and the lifecycle does not mark a pull request ready on a skipped required run
 (`pr_lifecycle.ci_state`). The flow is: draft -> defect-free Review 1 comment -> the author sets the label `ci` ->
@@ -171,25 +185,29 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    permission `admin` or `write`, which `maintain` answers too) starts, for exactly that head of an open pull request,
    the named checks of the base's `.agent/ci.json` - without names, every heavy check. The controller reads the newest
    100 comments of each repository once per poll with the app's token (one request, answered from the response cache
-   while nothing changed) and the permission of each commenting account once per read. A command for another head is
-   dropped (`ci.order_dropped reason=not_the_head`), and a check that already has a run on the head is not started
-   twice (push a new commit to run it again). Every heavy check that has a run on a head gets its own status
+   while nothing changed) and the permission of each commenting account once per read. A command for another head
+   starts nothing (`ci.order_dropped reason=not_the_head`, logged once) but is read again on every poll, so a command
+   for a head pushed after the poll's list of pull requests applies once that head is listed; a check that already
+   has a run on the head is not started twice (push a new commit to run it again). A light check the command names runs
+   also on a draft without the label `ci`; an unordered light check that runs when its pull request becomes such a
+   draft again is stopped in the runner and waits for the label or ready for review. Every heavy check that has a run on a head gets its own status
    `agent/<name>`, in every setting of the repository's `statuses`, also `aggregate` (`controller.posts_check`).
-   **Restart:** the controller keeps its heads in memory only. A restarted controller applies again every command
-   among the newest 100 comments that names a current head: the heavy check comes back into the head's runs and into
-   the aggregate `agent/ci` under the same key (repository, number, head, digest, name), and the runner joins it while
-   it still knows it (running, or ended and kept), so one that ran during the restart gets its final status instead of
-   staying `pending`. A command that is no longer among the newest 100 comments (on a busy repository a few hours) is
-   not read again. A heavy check that was still running comes back from the controller's restart ledger
-   (`open-heads.json` of #888, `Controller._resume`) and ends with its result. For one that had ended, the restarted
-   controller starts the light checks alone and posts an `agent/ci` of them alone
+   **Restart:** a replay never starts a check again; only a new comment does. The controller's restart ledger
+   (`open-heads.json` of #888) keeps every handled command that names a current head, by comment ID with its head and
+   names (`orders`, forgotten once the head is no longer the head of its pull request), and every command not applied
+   yet (`pending`). A restarted controller skips every comment the ledger names, so a heavy check that had ended is not
+   started again - also when the runner no longer joins its key (it keeps a key for `KEEP_S`, one hour, and forgets it
+   when it restarts), so a flaky failure never comes back `success`. A heavy check that was queued or running at the
+   restart comes back from the ledger's head (`Controller._resume`), also on a draft without the label `ci` (the
+   controller follows such a head again for exactly that), and ends with its result instead of staying `pending`. For
+   one that had ended, the restarted controller starts the light checks alone and posts an `agent/ci` of them alone
    (`success` "1 of 1 passed") under the same digest. The heavy check's own `agent/<name>` from before the restart
    stays on the commit, so the merge gate (point 9) still finds that it ran, and a `failure`, `error` or `pending`
    there refuses the merge whatever `agent/ci` says (`test_start_rule.py`
-   `test_a_failed_heavy_check_keeps_blocking_after_a_restart_that_lost_its_command`, `test_merge.py`
-   `test_a_green_aggregate_does_not_hide_a_failed_heavy_check`). GitHub's branch protection, where it requires only
-   `agent/ci`, does not see that status; there the merge gate of `github.merge` is what holds. A runner that restarted
-   too forgets its checks: the heavy check then runs again for the same head. A session posts such a comment only on a person's explicit order, with its
+   `test_a_restart_never_starts_a_heavy_check_that_ended_again`, `test_merge.py`
+   `test_a_green_aggregate_does_not_hide_a_failed_heavy_check`); a person who wants it run again posts a new command.
+   GitHub's branch protection, where it requires only `agent/ci`, does not see that status; there the merge gate of
+   `github.merge` is what holds. A session posts such a comment only on a person's explicit order, with its
    `github.comment`; the comment is content of the pull request, as the comment rules of the harness ask.
    Alternatives: a hub or runner operation would need a new operation type, its schema, rights and an executor on
    every device; a command line of `agent-ci` would need a shell on the pool device. The comment needs neither, uses

@@ -12,10 +12,18 @@ at least 29 bytes (`400 request_invalid` at `/ct`) and at most `CHUNK_CT_BYTES` 
 limit that applied), those of every checkpoint of the organisation within
 `AGENT_HUB_CONTEXT_ORG_BYTES` (checked under a per-organisation advisory lock, so parallel uploads cannot overshoot).
 A refusal for a quota is recorded: the route writes the audit row `session.context_refused {reason, scope, limit, used,
-requested}` (actor the device, result `denied`) in a transaction of its own, after the refused one was rolled back.
+requested, declared?}` (actor the device, result `denied`) in a transaction of its own, after the refused one was
+rolled back.
 A checkpoint above the object limit - 32 MiB by default (ADR-111 addendum 2026-12-08, rule E-67) - is refused and
 stays on its runner device: the runner never completes a refused object (it ends it `refused` and keeps its local
 copy). The refusal deletes nothing; what the upload stored before stays like any unfinished upload.
+A chunk may declare `size`, the sealed bytes of the whole object (its manifest's `size`; a runner sends it to a hub
+whose device state names the section `contexts`, `agent_hub.contexts.device_state`): an object declared above its
+limit is refused at the first chunk it sends, before anything of it is stored, with the same `413`; its audit row
+names the declared size as well (`declared`). On 2026-12-08 the refusal came only at the chunk that crossed 32 MiB:
+each refusal read in the audit had first stored 15 chunks (30 MiB) that nothing could complete, up to about 200 such
+refusals an hour (ADR-111, addendum "a refused checkpoint stores nothing"). A chunk without `size` (an older runner)
+is checked as before.
 
 **Commit** (`POST /v1/device/contexts/{object}/commit` `{manifest, sig}`, same rights; exactly ADR-072 section 3): the
 object must exist (`404`) and belong to the calling device (`403`); the manifest has the format of
@@ -29,6 +37,8 @@ one commit of the task at a time, the commit deletes the complete checkpoints of
 `AGENT_HUB_CONTEXT_KEEP` (default 1, HOT-37). Never deleted are the one just committed and a checkpoint the hub pinned
 for a successor after a device failure (`session.restore_object`, ADR-087 section 3) while that successor has no
 complete checkpoint of its own (HOT-37). The audit row `session.context_saved {chunks, size, pruned}` names the device.
+A deleted checkpoint, log or upload moves with its chunks to `hub.context_object_removed` and
+`hub.context_chunk_removed` (rule E-66, migration `20261210092541_removed_archives`), where no reader looks.
 
 **Newest first** means: ordered by the creation time of the checkpoint's session at the hub, then by the object ID
 (UUIDv7, chosen by the session's own device), both descending - never by a device clock or by the time of the commit.
@@ -236,7 +246,15 @@ class QuotaRefused(HubError):
     """`413 quota_exceeded` for a chunk, with what the audit row `session.context_refused` names."""
 
     def __init__(
-        self, session: SessionRow, object_id: UUID, *, scope: str, limit: int, used: int, requested: int
+        self,
+        session: SessionRow,
+        object_id: UUID,
+        *,
+        scope: str,
+        limit: int,
+        used: int,
+        requested: int,
+        declared: int | None = None,
     ) -> None:
         super().__init__("quota_exceeded", detail={"quota": {"scope": scope, "limit": limit, "used": used}})
         self.session = session
@@ -248,6 +266,8 @@ class QuotaRefused(HubError):
             "used": used,
             "requested": requested,
         }
+        if declared is not None:
+            self.audit_detail["declared"] = declared  # the object's size the chunk declared (`put_chunk`)
 
 
 def record_refusal(connection: Connection, device: UUID, refused: QuotaRefused, now: datetime) -> None:
@@ -285,8 +305,10 @@ def put_chunk(
     now: datetime,
     limits: Limits,
     kind: str = "context",
+    size: int | None = None,
 ) -> bool:
-    """Store one sealed chunk (module docstring); True when the identical chunk was stored before."""
+    """Store one sealed chunk (module docstring); True when the identical chunk was stored before. `size` is the sealed
+    size of the whole object the device declares (None: not declared)."""
     if len(ct) < context.MIN_CT_BYTES:
         raise _invalid("/ct")
     if len(ct) > (runlog.CHUNK_CT_BYTES if kind == LOG else context.CHUNK_CT_BYTES):
@@ -318,8 +340,17 @@ def put_chunk(
         raise HubError("id_conflict")
     # A log and a workspace copy are held to the log limit; the checkpoint limit bounds a checkpoint only.
     object_limit = limits.max_object_bytes if kind == "context" else limits.log_max_object_bytes
-    if row[3] + len(ct) > object_limit:
-        raise QuotaRefused(session, object_id, scope="object", limit=object_limit, used=int(row[3]), requested=len(ct))
+    # a declared size above the limit is refused at the first chunk sent, so nothing of the object is stored
+    if row[3] + len(ct) > object_limit or (size is not None and size > object_limit):
+        raise QuotaRefused(
+            session,
+            object_id,
+            scope="object",
+            limit=object_limit,
+            used=int(row[3]),
+            requested=len(ct),
+            declared=size,
+        )
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (CONTEXT_LOCK, str(session.org_id)))
     used = int(
         cast(
@@ -333,7 +364,9 @@ def put_chunk(
     )
     org_limit = limits.org_bytes if kind == "context" else limits.log_org_bytes
     if used + len(ct) > org_limit:
-        raise QuotaRefused(session, object_id, scope="org", limit=org_limit, used=used, requested=len(ct))
+        raise QuotaRefused(
+            session, object_id, scope="org", limit=org_limit, used=used, requested=len(ct), declared=size
+        )
     connection.execute(
         "INSERT INTO hub.context_chunk (object_id, chunk_index, ct, sha256) VALUES (%s, %s, %s, %s)",
         (object_id, index, ct, context.chunk_hash(ct)),
@@ -872,8 +905,9 @@ def unlink(
 
 
 def expire(connection: Connection, now: datetime) -> int:
-    """Delete the uploads without a chunk for `STALE_UPLOAD`; the number of objects removed. A workspace copy stays
-    (KONZEPT E-66): `handover.expire` releases a stale one (`agent_hub.handover.runs.release_orphans`)."""
+    """Delete the uploads without a chunk for `STALE_UPLOAD`; the number of objects removed. They move with their
+    chunks to the archives (rule E-66). A workspace copy stays (KONZEPT E-66): `handover.expire` releases a stale
+    one (`agent_hub.handover.runs.release_orphans`)."""
     removed = connection.execute(
         "DELETE FROM hub.context_object WHERE state = 'uploading' AND updated_at < %s AND kind <> %s RETURNING id",
         (now - STALE_UPLOAD, WORKSPACE),

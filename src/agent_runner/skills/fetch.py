@@ -1,11 +1,14 @@
 """Reading an organization skill set from GitHub, pinned to a commit and kept per commit (ADR-433 section 3).
 
-`load(context, owner_id, source)` gives the `SkillSet` of a source for one start of a session:
+`load(context, owner_id, source, scope=(org_id, wg_id))` gives the `SkillSet` of a source for one start of a session
+in that workgroup:
 
 1. a client with the task owner's own GitHub connection (`owner_client`: the owner's `github` credential record from
    the device's cache, fetched once when it is not cached, opened by the one place of personal connections,
-   `credentials.acting.opened_for_start`; `github.ops.client_of`) - no connection, a record that does not open, a
-   foreign copy of the operator's token or GitHub refusing the token (`401`) is `github_not_connected`;
+   `credentials.acting.opened_for_start`, only while the owner writes in the session's workgroup and released the
+   connection to it, KONZEPT E-72 point 1B; `github.ops.client_of`) - no connection, a record that does not open or is
+   not released there, an owner who left the workgroup, a foreign copy of the operator's token or GitHub refusing the
+   token (`401`) is `github_not_connected`;
 2. the pin: `GET /repos/{repo}/commits/{ref}` - a branch is resolved to the SHA of its head, a SHA stays (and GitHub
    confirms that this connection reads the commit). The client's response cache (HOT-52) answers a SHA without a
    request and asks a branch again with `If-None-Match`;
@@ -108,11 +111,11 @@ def failure(error: GitHubError) -> SkillError:
 
 
 @asynccontextmanager
-async def owner_client(context: Any, owner_id: str) -> AsyncIterator[GitHubClient]:
-    """A client with the owner's own GitHub connection (module docstring, step 1)."""
+async def owner_client(context: Any, owner_id: str, org_id: str, wg_id: str) -> AsyncIterator[GitHubClient]:
+    """A client with the owner's own GitHub connection released to the session's workgroup (module docstring)."""
     try:
         async with (
-            acting.opened_for_start(context, owner_id) as body,
+            acting.opened_for_start(context, owner_id, org_id, wg_id) as body,
             ops.client_of(context, body, owner_id) as client,
         ):
             yield client
@@ -246,8 +249,10 @@ def _keep(directory: Path, name: str, found: SkillSet) -> None:
     trim(directory, CACHE_BYTES)
 
 
-async def _load(context: Any, owner_id: str, source: Source, pinned: list[str], note: Note) -> SkillSet:
-    async with owner_client(context, owner_id) as github:
+async def _load(
+    context: Any, owner_id: str, source: Source, pinned: list[str], note: Note, *, scope: tuple[str, str]
+) -> SkillSet:
+    async with owner_client(context, owner_id, *scope) as github:
         sha = await pin(github, source)
         pinned.append(sha)
         directory, name = root(context), kept_name(source, sha)
@@ -267,10 +272,12 @@ def _quiet(_text: str) -> None:
     return None
 
 
-async def _attempt(context: Any, owner_id: str, source: Source, timeout: float, note: Note = _quiet) -> SkillSet:
+async def _attempt(
+    context: Any, owner_id: str, source: Source, timeout: float, note: Note = _quiet, *, scope: tuple[str, str]
+) -> SkillSet:
     pinned: list[str] = []
     try:
-        return await asyncio.wait_for(_load(context, owner_id, source, pinned, note), timeout)
+        return await asyncio.wait_for(_load(context, owner_id, source, pinned, note, scope=scope), timeout)
     except SkillError as error:
         raise Failed(error.code, pinned[0] if pinned else None) from None
     except TimeoutError:
@@ -283,6 +290,7 @@ async def load(
     source: Source,
     timeout: float = LOAD_TIMEOUT_S,
     *,
+    scope: tuple[str, str],
     delays: Sequence[float] = RETRY_DELAYS_S,
     total: float = TOTAL_TIMEOUT_S,
     note: Note = _quiet,
@@ -296,7 +304,7 @@ async def load(
     waits = iter(delays)
     while True:
         try:
-            return await _attempt(context, owner_id, source, min(timeout, deadline - now()), note)
+            return await _attempt(context, owner_id, source, min(timeout, deadline - now()), note, scope=scope)
         except Failed as failure:
             delay = next(waits, None)
             if failure.code != "source_unreachable" or delay is None or deadline - now() - delay < MIN_ATTEMPT_S:

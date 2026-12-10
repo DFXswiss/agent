@@ -14,6 +14,7 @@ from typing import Any
 
 from agent_guest.schema import SchemaSet
 from agent_runner.credentials import cache, identities
+from agent_runner.operations import checks
 from agent_runner.operations.extensions import CheckFailed, OperationContext, PrecheckRequest, PrecheckResult
 from agent_runner.operations.pipeline import (
     FULL_MESSAGES,
@@ -268,7 +269,7 @@ def test_a_request_older_than_the_hold_and_a_hold_that_ended_are_rejected_as_bef
         op = await kit_.op(ended)
         assert (op.state, op.error_code) == ("rejected", "github_not_connected")
         assert op.answer is not None
-        assert op.answer["error"]["message"] == "The task owner has not connected GitHub."
+        assert op.answer["error"]["message"] == checks.NOT_CONNECTED
 
     run(rig, body)
 

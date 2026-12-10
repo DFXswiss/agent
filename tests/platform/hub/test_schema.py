@@ -125,7 +125,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("device_sig", B),
         ("handover_sig", B),
     ],
-    "request_nonce": [("key_id", T), ("nonce", T), ("seen_at", TS)],
+    # the owner of the key, for the export (rule E-66, migration 20261210092541_removed_archives)
+    "request_nonce": [("key_id", T), ("nonce", T), ("seen_at", TS), ("owner_kind", T), ("owner_id", U)],
     "device": [
         ("id", U),
         ("kind", T),
@@ -426,6 +427,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("moved_from", U),
         ("outside_claimed_at", TS),  # ADR-775 section 3, migration 0108_outside_claims (LOKI-02)
         ("outside_claim_position", BI),
+        # ADR-818 section 5, migration 20261210100511_access_orders: the model a subagent asked for
+        ("requested_model", T),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -547,6 +550,67 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("need_mib", INT),
         ("outcome", T),
         ("closed_at", TS),
+    ],
+    # the model access the hub decided for a session (ADR-818, migration 20261210100509_access_decisions): its current
+    # order,
+    # and the append-only log of the decisions with their candidates; IDs, keys, figures and times
+    "session_access": [
+        ("session_id", U),
+        ("seq", INT),
+        ("kind", T),
+        ("source", T),
+        ("key", T),
+        ("wait", J),
+        ("cause", J),
+        ("applied", BOOL),
+        ("decided_at", TS),
+        ("placed_at", TS),
+    ],
+    "access_decision": [
+        ("id", U),
+        ("session_id", U),
+        ("seq", INT),
+        ("org_id", U),
+        ("device_id", U),
+        ("trigger", T),
+        ("kind", T),
+        ("source", T),
+        ("chosen", T),
+        ("wait", J),
+        ("reason", T),
+        ("candidates", J),
+        ("applied", BOOL),
+        ("decided_at", TS),
+    ],
+    # what the runners observed of the model accesses and the limits the hub keeps from it (ADR-818 section 6,
+    # migration 20261210100510_access_limits): IDs, access keys, status codes, model IDs and times
+    "access_observation": [
+        ("id", U),
+        ("session_id", U),
+        ("seq", INT),
+        ("org_id", U),
+        ("device_id", U),
+        ("access_key", T),
+        ("status", T),
+        ("model", T),
+        ("effect", T),
+        ("at", TS),
+        ("received_at", TS),
+    ],
+    "access_limit": [
+        ("id", U),
+        ("access_key", T),
+        ("kind", T),
+        ("model", T),
+        ("identity", T),
+        ("at", TS),
+        ("until", TS),
+        ("ended_at", TS),
+        ("org_id", U),
+        ("session_id", U),
+        ("device_id", U),
+        ("created_at", TS),
+        ("reason", T),  # migration 20261210100511_access_orders: the reason of a runner's refusal (`access_refused`)
     ],
     "vm": [
         ("id", T),
@@ -1258,7 +1322,35 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # the platform browser's watch leases and latest live frame (KOR-44, 13-work-vm.md section 13.6, migration 0029)
     "browser_watch": [("session_id", U), ("instance", T), ("until", TS), ("kbps", INT)],
     "browser_live": [("session_id", U), ("browser_id", T), ("seq", BI), ("frame", J), ("received_at", TS)],
+    # what the hub deletes or overwrites (rule E-66, migration 20261210092540_row_history)
+    "row_history": [
+        ("id", U),
+        ("table_name", T),
+        ("op", T),
+        ("row_key", J),
+        ("old_values", J),
+        ("sel_kind", T),
+        ("sel_id", U),
+        ("changed_at", TS),
+        ("xact", BI),
+    ],
 }
+ARCHIVED = (
+    "context_object",
+    "context_chunk",
+    "attachment_object",
+    "attachment_chunk",
+    "outbox_receipt",
+    "metric_sample",
+    "metric_rollup",
+    "request_nonce",
+)
+"""The bulk tables whose removed rows move to `<table>_removed` (rule E-66, migration 20261210092541_removed_archives):
+the live columns with their names and types after the order of removal and its time."""
+for _table in ARCHIVED:
+    EXPECTED[f"{_table}_removed"] = [("removed_seq", BI), ("removed_at", TS), *EXPECTED[_table]]
+KEEP_TABLES = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
+"""Append-only like the [AO] tables, but only their triggers write: the writer may read them, nothing else."""
 
 UNLOGGED = ("browser_watch", "browser_live")
 
@@ -1412,18 +1504,26 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     # the append-only guard, the numbering triggers of the main agents (KOR-52, migration 0037) and the status rule of
     # the ticket fields (KOR-77, migration 0044), and the one way terminal output leaves the event table (HOT-37,
     # migration 0051), prepared the same for the browser's pictures (HOT-37, migration 0051), and the guard of the kept
-    # presence rows, also against the previous hub code (migration 0095_device_presence_kept), and the guard of a
-    # session's model binding (ADR-791, migration 0101_session_model_binding)
-    assert functions == [
-        ("device_presence_kept",),
-        ("prune_browser",),
-        ("prune_terminal",),
-        ("refuse_change",),
-        ("session_agent_path",),
-        ("session_binding_fixed",),
-        ("task_number",),
-        ("task_status",),
-    ]
+    # presence rows, also against the previous hub code (migration 0095_device_presence_kept), the guard of a
+    # session's model binding (ADR-791, migration 0101_session_model_binding), and what keeps the rows the hub deletes
+    # or overwrites (rule E-66, migrations 20261210092540_row_history and 20261210092541_removed_archives)
+    assert functions == sorted(
+        [
+            ("device_presence_kept",),
+            ("keep_in_place",),
+            ("keep_row",),
+            ("nonce_owner",),
+            ("request_nonce_owner",),
+            ("prune_browser",),
+            ("prune_terminal",),
+            ("refuse_change",),
+            ("session_agent_path",),
+            ("session_binding_fixed",),
+            ("task_number",),
+            ("task_status",),
+            *((f"{table}_removed",) for table in ARCHIVED),
+        ]
+    )
 
 
 def test_only_the_live_state_of_the_browser_is_unlogged(owner: psycopg.Connection[Any]) -> None:
@@ -1481,6 +1581,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("task_pin", "user_id, task_id) WHERE (unpinned_at IS NULL"),  # one open pin, ADR-715, 0096_task_pins
         ("session", "moved_from) WHERE (moved_from IS NOT NULL"),  # 0103_task_move_marks: one next session (ADR-631)
         ("hosted_orchestrator_task", "user_id"),  # ADR-763, migration 0097_hosted_orchestrator_one_per_user
+        ("access_decision", "session_id, seq"),  # one decision per order, ADR-818, 20261210100509_access_decisions
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1566,10 +1667,39 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # ADR-715, migration 0096_task_pins: the open pins of a person in an organization, and the pins of a task
         ("task_pin", "(user_id, org_id, pinned_at DESC) WHERE (unpinned_at IS NULL)"),
         ("task_pin", "(task_id)"),
+        # ADR-818, migration 20261210100509_access_decisions: the placements on a subscription, and the decisions of an
+        # organization by time
+        ("session_access", "(key) WHERE ((key IS NOT NULL) AND applied)"),
+        ("access_decision", "(org_id, decided_at)"),
+        # ADR-818 section 6, migration 20261210100510_access_limits: the observations of an access (its streak), of a
+        # session
+        # (the limit of the untrusted guest) and of an organization; the limits of an access and of an organization
+        ("access_observation", "(access_key, at) WHERE (access_key IS NOT NULL)"),
+        ("access_observation", "(session_id, at)"),
+        ("access_observation", "(org_id, received_at)"),
+        ("access_limit", "(access_key, at)"),
+        ("access_limit", "(org_id, created_at)"),
         # the time window of the audit lists, migration 0084_audit_time_window (rule E-58)
         ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
         ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
         ("audit", "(agent_id, at) WHERE (agent_id IS NOT NULL)"),
+        # the keep tables by table and time and by their export selection (rule E-66, migration
+        # 20261210092540_row_history), the archives by their export key (migration 20261210092541_removed_archives)
+        ("row_history", "(table_name, changed_at)"),
+        ("row_history", "(sel_kind, sel_id)"),
+        ("context_object_removed", "(org_id)"),
+        ("context_chunk_removed", "(object_id)"),
+        ("attachment_object_removed", "(org_id)"),
+        ("attachment_chunk_removed", "(object_id)"),
+        ("outbox_receipt_removed", "(device_id)"),
+        ("metric_sample_removed", "(device_id)"),
+        ("metric_rollup_removed", "(device_id)"),
+        ("request_nonce_removed", "(owner_kind, owner_id)"),
+        # the owner of a removed credential record for the history of its cascade children (`github_app`)
+        (
+            "row_history",
+            "(((row_key ->> 'id'::text))) WHERE ((table_name = 'credential'::text) AND (op = 'delete'::text))",
+        ),
         # production logs, migration 0106_production_logs (ADR-775)
         ("logs_release", "(org_id)"),
         ("log_query", "(wg_id, started_at DESC, operation_id DESC)"),
@@ -1802,8 +1932,9 @@ def _privileges(connection: psycopg.Connection[Any], role: str, table: str) -> s
 def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> None:
     for table in EXPECTED:
         granted = _privileges(owner, migrated_db.writer_role, table)
-        if table == "schema_version":
-            assert granted == {"SELECT"}
+        if table == "schema_version" or table in KEEP_TABLES:
+            # the keep tables are written by their triggers only (rule E-66): the hub code cannot forge a row
+            assert granted == {"SELECT"}, table
         elif table in (
             "event_audit_cover",
             "task_counter",
@@ -1820,9 +1951,11 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # E-66: the hub does not delete), the record of the log queries and the releases for production logs,
             # switched off by `enabled` (ADR-775, rule E-66): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table in APPEND_ONLY or table == "market_price":
+        elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
-            # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`)
+            # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`); so is the log of
+            # the decisions of a session's model access (E-66; ADR-818 section 8, migration
+            # 20261210100509_access_decisions)
             assert granted == {"SELECT", "INSERT"}, table
         elif table == "job_memory":
             # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 20261210090918_cpu_health)
@@ -1833,8 +1966,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table in ("github_hook", "github_delivery_count"):
             # a hook is retired, never deleted; the daily counters only grow (E-66, ADR-798 A1.2)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table == "task_pin":
-            # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins)
+        elif table in ("task_pin", "session_access", "access_limit"):
+            # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
+            # session is replaced by its newest one, never deleted (ADR-818, migration 20261210100509_access_decisions)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "central_certificate":
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,
@@ -1892,6 +2026,11 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "prune_terminal",
         "prune_browser",
         "device_presence_kept",
+        "keep_row",
+        "keep_in_place",
+        "nonce_owner",
+        "request_nonce_owner",
+        *(f"{table}_removed" for table in ARCHIVED),
         "session_binding_fixed",
     )
     for function in functions:

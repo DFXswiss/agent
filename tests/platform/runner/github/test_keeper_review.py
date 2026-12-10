@@ -36,7 +36,7 @@ from agent_runner.prompts import queue
 from agent_runner.prompts.deliver import Deliverer as RealDeliverer
 from agent_runner.sessions import records
 
-from ..credentials.kit import ALICE
+from ..credentials.kit import ALICE, RELEASED_WG
 from . import test_keeper, test_merge_base
 from .conftest import REPO
 from .run10_kit import R10, PublicHost, run10
@@ -417,7 +417,7 @@ def test_a_signing_key_that_does_not_open_is_no_key(store_dsn: str, start_github
     async def body(r: R10) -> None:
         sid, deliverer = await ready(r)
         assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND
-        stand = keeper.Stand(ALICE, owner_id=ALICE)
+        stand = keeper.Stand(ALICE, RELEASED_WG)
         other = {"github_identity": "x", "identity_owner": ALICE, "identity_primary": True}
         assert await keeper.signer_of(deliverer.env, stand, other) is None  # a record that does not open
 
@@ -565,7 +565,7 @@ def test_the_workspace_is_not_the_head(store_dsn: str, start_github: Any, tmp_pa
         assert session is not None
         head = repo(github).refs["refs/heads/feature"]
         data = await identity_data(env, session)
-        async with ops.identity_client(env.context, cast(Any, keeper.Stand(ALICE, owner_id=ALICE)), data) as client:
+        async with ops.identity_client(env.context, cast(Any, keeper.Stand(ALICE, RELEASED_WG)), data) as client:
             tree = await merge_base.tree_files(client, REPO, head)
         scratch = tmp_path / "scratch"
         scratch.mkdir()

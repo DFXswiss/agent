@@ -13,15 +13,15 @@ A task this device knows (a local session of it, `runner.session`) must belong t
 `forbidden`; a task it does not know is not used.
 
 **Identity.** A requester who can write the workgroup (`OrgState.can_write_wg`) reads with the identity the ADR-078
-resolution picks for an operation of that task (`github.identity.resolve` with a stand-in operation whose acting user
-is the requester and a stand-in session of the task, without session or parameter choice): the task's choice when
-this device knows the task, the workgroup's default, the organization's default, the requester's own primary record,
-the operator's account - every candidate usable by the requester (`identity.usable`). A requester who can only read
-uses the own primary record only (`identity.primary`). Every record is opened through `credentials.acting`
-(`ops.identity_client`). Nothing usable (also a forbidden or unreadable choice, a refused token: `401`) is
-`github_not_connected`; a hub that cannot be reached while a record is needed is `upstream_unreachable`. The account
-check of the operations (`identity.check_account`) is not run: nothing is written, and GitHub's answers are read only
-into this answer.
+resolution picks for an operation of that task (`github.identity.resolve` with a stand-in operation for the requester's
+own read - `owner_id` the requester, `own_read`, ADR-636 - and a stand-in session of the task, without session or
+parameter choice): the task's choice when this device knows the task, the workgroup's default, the organization's
+default, the requester's own primary record, the operator's account - every candidate usable by the requester
+(`identity.usable`). A requester who can only read uses the own primary record only (`identity.primary`). Every record
+is opened through `credentials.acting` (`ops.identity_client`). Nothing usable (also a forbidden or unreadable choice, a
+refused token: `401`) is `github_not_connected`; a hub that cannot be reached while a record is needed is
+`upstream_unreachable`. The account check of the operations (`identity.check_account`) is not run: nothing is written,
+and GitHub's answers are read only into this answer.
 
 **Per pull request**, in the order asked: a repository outside the workgroup's repository list, when it is set
 (`operations.settings`, ADR-054), is `{repo, number, found:false, code:"repo_not_allowed"}` without a request; else
@@ -100,19 +100,19 @@ class Request:
 
 @dataclass(frozen=True)
 class Reader:
-    """The stand-in operation of the identity resolution: a read of pull requests whose acting user is the
-    requester (`credentials.acting.Acting`)."""
+    """The stand-in operation of the identity resolution: the requester's own read of pull requests on their own
+    device (`owner_id` the requester, `own_read`: no release needed; `credentials.acting.Acting`)."""
 
     actor_id: str
     type: str = READ_TYPE
     id: str = NIL
     own_read: bool = True
-    """A person's own read on their own device: a refused choice raises no alarm (`identity.foreign`)."""
+    """A person's own read on their own device: no task acts, so no release is needed (`credentials.acting`)."""
 
     @property
     def owner_id(self) -> str:
         """The person whose identities the read uses (`credentials.acting.identity_user`): the requester, who reads
-        for themselves - there is no task owner of another person here."""
+        for themselves."""
         return self.actor_id
 
 

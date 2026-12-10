@@ -308,7 +308,7 @@ def set_task_identity(
     effects = Effects()
     if identity is not None:
         identities.require_usable(connection, identity, user, org_id=task.org_id, wg_id=task.wg_id)
-        # ADR-628: a task acts only with an identity its owner may use
+        # ADR-628, ADR-636: a task acts only with an identity its owner may use, whoever of its writers chooses
         identities.require_usable(connection, identity, task.owner_id, org_id=task.org_id, wg_id=task.wg_id)
         identities.require_feature(connection, task.org_id, root_key)
     current = connection.execute("SELECT github_identity FROM hub.task WHERE id = %s", (task.id,)).fetchone()

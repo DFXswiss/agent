@@ -31,7 +31,7 @@ from agent_runner.vm.room import Room
 
 from ..operations.kit import OpGuest
 from ..reconcile.rig import Rig
-from ..sessions.kit import OWNER
+from ..sessions.kit import OWNER, deciding
 from ..settle import until
 from .kit import TASK, SKit, run
 from .kit import setup as kit_setup
@@ -149,15 +149,17 @@ async def rows(found: SKit, child: str) -> list[Instruction]:
 
 def limited(found: SKit, running: int) -> None:
     found.env.context.session_service = found.service
-    found.service.env.desired = {
-        "limits": {
-            "api": 1,
-            "subagent_max_depth": 5,
-            "subagent_max_running": running,
-            "subagent_max_total": 0,
-            "subagent_max_runtime_seconds": 0,
+    found.service.env.desired = deciding(
+        {
+            "limits": {
+                "api": 1,
+                "subagent_max_depth": 5,
+                "subagent_max_running": running,
+                "subagent_max_total": 0,
+                "subagent_max_runtime_seconds": 0,
+            }
         }
-    }
+    )
 
 
 def vm_full(found: SKit) -> None:
@@ -248,6 +250,32 @@ def test_a_follow_up_is_handed_over_with_the_childs_sender_line_and_answered_in_
         ctx = OperationContext(env.context, op, await found.stored(parent), op.params, {}, 2, found.ops.kit.session_env)
         assert await found.controller.turns.instruct(ctx) == {"session_id": child, "instruction_id": op.id}
         assert len(guest(found).registered()) == 1
+
+    run(rig, body)
+
+
+def test_an_instruction_from_a_typed_turn_hands_the_guessed_writer_to_no_child(rig: Rig) -> None:
+    """ADR-636 point 5: the parent's turn was typed into its pane, its writer (`OTHER`) only a guess for the audit. The
+    instruction's operation names the writer and is stamped typed, but the child's sender line names no person, and
+    the child's turn that accepts it - and every operation of that turn - acts for nobody (`turns.passed_on`)."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _first = await full_child(found)
+        await found.output(child, "First answer.", "msg_a")
+        await turn_ends(found, child)
+        await settle_turn(found)
+        await instructed_by(found, parent, OTHER)
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET turn_typed = true WHERE id = %s", (parent,))
+        op = await instruct(found, parent, child)
+        assert (op.state, op.actor_id, op.actor_typed) == ("succeeded", OTHER, True)
+        ((_sid, _prompt_id, _text, line),) = guest(found).registered()
+        assert line is not None
+        assert line.startswith(f"agent.dfx.swiss instruction from: your parent session (session {parent})")
+        assert OTHER not in line
+        await found.state(child, "prompt_accepted", prompt_id=op.id)
+        assert await stamp(found, child) is None
 
     run(rig, body)
 

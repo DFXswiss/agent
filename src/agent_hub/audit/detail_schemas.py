@@ -1535,6 +1535,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "session_wait",
                         "session_release",
                         "child_prompt",
+                        "access_observation",
+                        "access_refused",
                         "job_memory",
                     ],
                 }
@@ -2197,6 +2199,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "limit": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
             "used": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
             "requested": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+            "declared": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
         },
         "required": ["reason", "scope", "limit", "used", "requested"],
     },
@@ -2268,6 +2271,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "skills_unavailable",
                         "model_not_allowed",
+                        "access_order_missing",
                     ],
                 }
             ],
@@ -2391,6 +2395,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "skills_unavailable",
                         "model_not_allowed",
+                        "access_order_missing",
                     ],
                 }
             ],
@@ -2440,6 +2445,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "skills_unavailable",
                         "model_not_allowed",
+                        "access_order_missing",
                     ],
                 }
             ],

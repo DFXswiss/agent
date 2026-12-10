@@ -74,7 +74,9 @@ sudo env -i PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin 
 ```
 
 Removing an organization from the list (install again) withdraws the access of its running sessions on the pool at
-the next renewal (`model_access_unavailable`); new sessions of it fall back to the order of 05 §10.1.
+the next renewal (`model_access_unavailable`, unless the hub's order names another access); for new sessions of it
+the hub orders another access by its order of the kinds (ADR-818 §2), and the runner's check refuses an order for a
+file all the same.
 
 ## 3. Check
 
@@ -86,7 +88,7 @@ As the runner account with the runner's settings (as another account every file 
 | ok `off` | not configured | – |
 | ok `usable` *n* | *n* token files usable, none ignored | – |
 | warn `files_ignored` *n* | *n* usable, at least one file ignored | see the runner log (`operator_file_ignored … reason=`): `mode` → `chmod 600`, `owner` → write it as the runner account, `symlink`/`not_regular` → replace by a regular file, `format` → one access token per file, `unreadable` → rights of the file |
-| warn `none_usable` *n* | no usable file (*n* ignored) | as above; sessions of approved organizations fall back as without the pool |
+| warn `none_usable` *n* | no usable file (*n* ignored) | as above; the hub orders no file this device cannot read, so sessions of approved organizations get what the hub orders without the files |
 | warn `dir_unusable` *reason* | `missing`, `mode` (not 0700), `owner`, `symlink`, `not_directory`, `unreadable` | fix the directory of step 1 |
 
 The doctor never shows a token, a file name or an organization.
@@ -96,17 +98,21 @@ access `claude_subscription`; the runner log shows `runner.model operator_subscr
 
 ## 4. Operation
 
-- **Log** (`$AGENT_RUNNER_HOME/log/runner.err.log`, never a token): `operator_subscription` (binding at the start),
-  `operator_file_blocked file=… status=401|403 session_id=…` (the upstream refused the token the session holds; the file is blocked
-  until it is replaced), `operator_file_switched session_id=… from=… to=…`, `operator_file_deferred file=…
-  seconds=300 session_id=…` (`429`; new sessions avoid the file for 5 min, running sessions stay),
-  `operator_refusal_ignored` (a session reported a further refusal within 10 min of its last block), `operator_pool_exhausted`
-  (a session's file is blocked and no other is usable: it keeps its token until the file is renewed),
-  `operator_pool_empty` (a start found no usable entry; `skipped=<name>:<reason>,…` names each file and shared
-  subscription with why it was no choice: `not_allowed`, `exhausted`, `blocked`, `deferred`, `ignored`,
-  `refuses_model`), `operator_dir_unusable`, `operator_access_revoked`. `doctor operator_subscriptions` counts readable
-  token files only; it does not know what the daemon marked used up.
-- **Metrics** (textfile, 08 §3): `agent_runner_operator_subscription_files{state}`,
+- **Who chooses the file** (KONZEPT E-73, ADR-818): the hub. It decides which subscription a session runs on - among
+  the organization's subscriptions the one with the most free quota - and sends it as the session's access order; the
+  runner provisions the ordered file after its own check and chooses none. Why a session runs on its subscription is
+  in the hub's log line `access.chosen` and its table `hub.access_decision`, not in the runner log.
+  The runner keeps no block, no deferral and no exhaustion of a file: the hub does (`hub.access_limit`), from what
+  the runner's gateway observed (`401`, `403`, `429`) and from the quota readings.
+- **Log** (`$AGENT_RUNNER_HOME/log/runner.err.log`, never a token): `operator_subscription session_id=… file=…` (the
+  ordered file a session's gateway was provisioned from), `order_refused session_id=… seq=… reason=…` (the runner's
+  check refused the ordered access: nothing is provisioned, the hub is told and decides again), `operator_dir_unusable`,
+  `operator_file_ignored`, `operator_access_revoked` (the organization may no longer use the files: the access of a
+  running session is withdrawn). The lines `operator_file_blocked`, `operator_file_switched`,
+  `operator_file_deferred`, `operator_refusal_ignored`, `operator_pool_exhausted` and `operator_pool_empty` of
+  earlier releases are no longer written: they named decisions the runner made itself. `doctor
+  operator_subscriptions` counts readable token files only.
+- **Metrics** (textfile, 08 §3): `agent_runner_operator_subscription_files{state}` (`usable`, `ignored`),
   `agent_runner_operator_subscription_sessions{file}`, `agent_runner_operator_subscription_newest_change_age_seconds`.
   A growing age means the renewal tool stopped: tokens will expire and sessions get `401`.
 - **Turning it off**: install the service again without the two settings; then the directory can be deleted.

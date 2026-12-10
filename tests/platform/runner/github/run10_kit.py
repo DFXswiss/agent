@@ -227,7 +227,7 @@ def run10(
     keyed: bool = True,
 ) -> None:
     """The org of the rig is a team organization unless `private` (ADR-113: company accounts act only there).
-    `extra`: more fields of the acting user's GitHub record; `keyed`: the record holds the signing key `USER_SEED`
+    `extra`: more fields of the task owner's GitHub record; `keyed`: the record holds the signing key `USER_SEED`
     (FIX-03), False for a person connected without one."""
     extra = {**({"signing_key": user_signing_key()} if keyed else {}), **(extra or {})}
     guest = guest or FilesGuest(root=root / "guest")

@@ -25,6 +25,8 @@ from agent_runner.registry import ROOT_PACKAGE
 from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.extensions import state_observers
 from agent_runner.sessions.journal import HANDLERS as SESSION_HANDLERS
+from agent_runner.subagents import turns as subagent_turns
+from agent_runner.terminal import attached
 
 from ..credentials.kit import ALICE, BOB
 from ..reconcile.rig import Rig
@@ -175,8 +177,8 @@ def test_a_prompt_without_known_author_leaves_the_turn_without_acting_user(rig: 
 
 def test_a_platform_continuation_keeps_the_person_of_the_interrupted_turn(rig: Rig) -> None:
     """FIX-02: the continuation after a model rate limit (cause `retry`, no pause row) takes the session's
-    `turn_actor` and acts for the person whose turn it continues - once, only in its own session, and never over
-    another person's open turn."""
+    `turn_actor` and is attributed to the person whose turn it continues - once, only in its own session, and never
+    over another person's open turn."""
 
     async def body(env: Any) -> None:
         kit = await setup(env)
@@ -230,21 +232,128 @@ def test_a_platform_continuation_keeps_the_person_of_the_interrupted_turn(rig: R
     run(rig, body)
 
 
-def test_the_cause_of_a_missing_acting_user_is_named(rig: Rig) -> None:
+def test_a_typed_turn_names_the_one_writer_attached_to_its_pane(rig: Rig) -> None:
+    """KONZEPT E-72, ADR-636: a turn of text typed into the pane (a `prompt_accepted` whose ID names neither a
+    delivery nor a continuation of the session) gets as its acting user - for the audit only - the one person attached
+    to write (`terminal.attached.writer`); nobody when no writer, only a reader or several writers are attached. A
+    delivered prompt keeps its verified author, whoever is attached."""
+
     async def body(env: Any) -> None:
         kit = await setup(env)
         turns = Turns(kit, await kit.session(actor=None))
         async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.session SET turn_open = false WHERE id = %s", (turns.sid,))
-            assert await acting.unknown_cause(conn, turns.sid) == "turn_open=false last_prompt=none"
-            assert await acting.unknown_cause(conn, uuid7()) == "turn_open=unknown last_prompt=none"
-        alice = await turns.prompt(ALICE)
-        await turns.accepted(alice)
+            await conn.execute("UPDATE runner.session SET turn_open = false")
+
+        async def typed() -> tuple[str | None, bool]:
+            await turns.accepted(uuid7())
+            found = await turns.turn()
+            async with env.pool.connection() as conn:
+                assert await acting.typed_turn(conn, turns.sid)  # no verified instruction text in this turn
+            await turns.idle()
+            return found
+
+        assert await typed() == (None, True)  # nobody attached
+        with attached.held(turns.sid):  # a reader's connection: held, never a writer
+            assert await typed() == (None, True)
+        with attached.writing(turns.sid, BOB):
+            assert await typed() == (BOB, True)
+            await turns.accepted(uuid7())
+            assert await turns.request() == BOB  # the operations of the typed turn name bob
+            await turns.idle()
+            # a delivered prompt of alice keeps alice while bob is attached, and is no typed turn
+            await turns.accepted(await turns.prompt(ALICE))
+            assert await turns.turn() == (ALICE, True)
+            async with env.pool.connection() as conn:
+                assert not await acting.typed_turn(conn, turns.sid)
+            # text typed into the same open turn marks it typed until the next turn (nobody named: two authors)
+            await turns.accepted(uuid7())
+            async with env.pool.connection() as conn:
+                assert await acting.typed_turn(conn, turns.sid)
+                assert not await acting.typed_turn(conn, uuid7())  # an unknown session
+            await turns.idle()
+            await turns.accepted(await turns.prompt(ALICE))
+            async with env.pool.connection() as conn:
+                assert not await acting.typed_turn(conn, turns.sid)
+            await turns.idle()
+            with attached.writing(turns.sid, ALICE):  # two writers: nobody can be named
+                assert await typed() == (None, True)
+        assert await typed() == (None, True)  # both left a moment ago: still two who may have typed
+        clock = attached.CLOCK
+        try:
+            attached.CLOCK = lambda: clock() + attached.GRACE_SECONDS + 1
+            assert await typed() == (None, True)  # long gone: nobody
+            with attached.writing(turns.sid, BOB):
+                pass
+            assert await typed() == (BOB, True)  # bob left a moment ago: still the one who typed (GRACE_SECONDS)
+        finally:
+            attached.CLOCK = clock
+
+    run(rig, body)
+
+
+def test_the_continuation_of_a_typed_turn_keeps_its_writer_for_the_audit_and_stays_typed(rig: Rig) -> None:
+    """ADR-636 point 5 with REVIEW.md (a continuation keeps its acting user): the writer of a typed turn is a guess for
+    the audit. A continuation of that turn (`acting.TURN_ACTOR`, `TURN_TYPED`, `continue_turn`) keeps the writer and is
+    a typed turn again, so its operations name the writer and are stamped typed (never a co-author); a child's
+    instruction (`subagents.turns.passed_on`) and a child's stamp from a typed `subagent.request` carry nobody."""
+
+    async def body(env: Any) -> None:
+        kit = await setup(env)
+        turns = Turns(kit, await kit.session(actor=None))
         async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.prompt_delivery SET state = 'accepted' WHERE event_id = %s", (alice,))
-            assert await acting.unknown_cause(conn, turns.sid) == "turn_open=true last_prompt=author"
-            await conn.execute("UPDATE runner.prompt_event SET author_id = NULL WHERE event_id = %s", (alice,))
-            assert await acting.unknown_cause(conn, turns.sid) == "turn_open=true last_prompt=no_author"
+            await conn.execute("UPDATE runner.session SET turn_open = false")
+        with attached.writing(turns.sid, BOB):
+            await turns.accepted(uuid7())
+            assert await turns.request() == BOB  # the turn's own operations name bob
+        async with env.pool.connection() as conn:
+            assert await acting.turn_actor(conn, turns.sid) == BOB
+            assert await acting.typed_turn(conn, turns.sid) is True
+        await turns.idle()  # the platform interrupted the typed turn
+        prompt_id = uuid7()
+        async with env.pool.connection() as conn:
+            kept = await acting.continue_turn(
+                env.context, conn, session_id=turns.sid, prompt_id=prompt_id, cause="retry"
+            )
+        assert kept == BOB
+        rows = await env.rows("SELECT actor_id::text, actor_typed FROM runner.platform_prompt")
+        assert rows == [(BOB, True)]
+        await turns.accepted(prompt_id)
+        assert await turns.turn() == (BOB, True)
+        async with env.pool.connection() as conn:
+            assert await acting.typed_turn(conn, turns.sid) is True  # the continuation is a typed turn again
+        await turns.request()
+        typed = await env.rows("SELECT actor_id::text, actor_typed FROM runner.operation ORDER BY created_at, id")
+        assert typed[-1] == (BOB, True)
+        # a delivered prompt's turn is no typed turn: its author is passed on
+        await turns.idle()
+        await turns.accepted(await turns.prompt(ALICE))
+        async with env.pool.connection() as conn:
+            assert await acting.turn_actor(conn, turns.sid) == ALICE
+            assert await acting.typed_turn(conn, turns.sid) is False
+        assert subagent_turns.passed_on(SimpleNamespace(actor_id=BOB, actor_typed=True)) is None
+        assert subagent_turns.passed_on(SimpleNamespace(actor_id=BOB, actor_typed=False)) == BOB
+
+    run(rig, body)
+
+
+def test_a_child_never_takes_the_writer_of_a_typed_subagent_request(rig: Rig) -> None:
+    """ADR-636 point 5: before its first accepted instruction a child's operations take the person of its
+    `subagent.request` - never the guessed writer of a typed turn (`acting.stamp`)."""
+
+    async def body(env: Any) -> None:
+        kit = await setup(env)
+        parent = await kit.session(actor=BOB)
+        child = await kit.session(3, depth=1, actor=None)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET turn_open = false WHERE id = %s", (child,))
+        turns = Turns(kit, parent)
+        assert await turns.request("subagent.request") == BOB
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.operation SET child_session_id = %s, actor_typed = true WHERE type = 'subagent.request'",
+                (child,),
+            )
+        assert await turns.request(sid=child) is None
 
     run(rig, body)
 
@@ -275,9 +384,10 @@ def test_a_child_session_acts_for_the_person_who_instructed_its_parent(rig: Rig)
     run(rig, body)
 
 
-def test_a_continuation_of_the_platform_acts_for_the_person_of_the_turn_it_continues(rig: Rig) -> None:
-    """HOT-28: a continuation prompt the platform stored for a session acts for the person it was stored with - once,
-    only in that session, and like any prompt it cannot make a running turn of another person that person's."""
+def test_a_continuation_of_the_platform_is_attributed_to_the_person_of_the_turn_it_continues(rig: Rig) -> None:
+    """HOT-28: a continuation prompt the platform stored for a session is attributed to the person it was stored with
+    (for the audit, KONZEPT E-72) - once, only in that session, and like any prompt it cannot make a running turn of
+    another person that person's."""
 
     async def body(env: Any) -> None:
         kit = await setup(env)

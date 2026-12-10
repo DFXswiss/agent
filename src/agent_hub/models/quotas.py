@@ -50,6 +50,7 @@ import psycopg
 
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.log.platform import PlatformState
+from agent_hub.models import limits
 from agent_hub.usage.routes import quota_rows
 
 Connection = psycopg.Connection[Any]
@@ -172,12 +173,49 @@ def own_release(
     *,
     fable: bool = False,
     family: str | None = None,
+    blocked: bool = True,
 ) -> datetime | None:
     """The release of the caller's own subscription by the rule of `subscription_state` with its latest limit (None
-    while it is usable); `family` counts the week of that model family (ADR-641 section 6)."""
+    while it is usable); `family` counts the week of that model family (ADR-641 section 6). The limit the hub keeps
+    centrally for it (`agent_hub.models.limits`, ADR-818 section 6: a streak of `429` answers of its sessions, a
+    `401`/`403` that blocks it) counts like the one its measuring device reported: the later release of both.
+    Without `blocked` a block of the record does not count: that is the question of a new start, which is tried on a
+    record its provider refused as before ADR-818 (`agent_hub.models.access.own_step`) - "My subscriptions" shows
+    the block."""
     limit = connection.execute("SELECT until FROM hub.quota_limit WHERE owner_id = %s", (user,)).fetchone()
     until = None if limit is None else limit[0]
-    return subscription_state(windows, now, limited=limit is not None, until=until, fable=fable, family=family)
+    found = [subscription_state(windows, now, limited=limit is not None, until=until, fable=fable, family=family)]
+    key = limits.own_key(user)
+    held = limits.active(connection, [key], now).get(key, [])
+    central = limits.state([item for item in held if blocked or item.kind != limits.BLOCKED])
+    if central is not None:
+        found.append(subscription_state(windows, now, limited=True, until=central.until, fable=fable, family=family))
+    releases = [release for release in found if release is not None]
+    return max(releases) if releases else None
+
+
+def further_usage(
+    windows: list[dict[str, Any]], now: datetime, limit: limits.Limit | None, *, fable: bool = False
+) -> dict[str, Any]:
+    """`state` (with `fable` `fable_state`) of a further subscription with the limit the hub keeps centrally for it
+    (`limit`: `agent_hub.models.limits.state` of its record ID, ADR-818 section 6; None: none holds):
+    `subscription_usage`, not usable while a limit holds - until its end, for a block without a known release. "My
+    subscriptions", the course of its figure and the decision of a session's model access read this one state."""
+    until = None if limit is None else limit.until
+    release = subscription_state(windows, now, limited=limit is not None, until=until, fable=fable)
+    return _usage(windows, release, now, fable)
+
+
+def further_state(
+    windows: list[dict[str, Any]] | None, now: datetime, limit: limits.Limit | None, *, fable: bool = False
+) -> dict[str, Any] | None:
+    """`further_usage` of a further subscription whose reading may be missing (`windows` None): None while nothing is
+    known of it - no reading and no limit -, else its state. A subscription the hub limits before any reading of it
+    (a refused login, a streak of `429` answers) is not usable for the decision of a session's model access, so the
+    page shows that state as well: the page and the decision read one state (ADR-818 section 6)."""
+    if windows is None and limit is None:
+        return None
+    return further_usage(windows or [], now, limit, fable=fable)
 
 
 def _own(connection: Connection, user: UUID) -> dict[str, Any]:
@@ -232,20 +270,51 @@ OPERATOR_DEVICES = (
 """The active platform devices that are active members of an organization: whose token files it is granted."""
 
 
-def operator_files(connection: Connection, org: UUID) -> list[dict[str, Any]]:
+def operator_files(connection: Connection, org: UUID, now: datetime) -> list[dict[str, Any]]:
     """The token files of the newest snapshots of the platform devices whose files the organization is granted, as
-    the devices reported them (`name`, `state`, `windows`, `until`, ...), ordered by device and name."""
+    the devices reported them (`name`, `state`, `windows`, `until`, ...), ordered by device and name, each with the
+    limit the hub keeps centrally for its label at `now` (`limited_files`)."""
     rows = connection.execute(
         f"SELECT q.snapshot FROM hub.operator_quota q WHERE q.device_id IN ({OPERATOR_DEVICES}) ORDER BY q.device_id",
         (org,),
     ).fetchall()
-    return [entry for (snapshot,) in rows for entry in sorted(snapshot, key=lambda entry: entry["name"])]
+    found = [entry for (snapshot,) in rows for entry in sorted(snapshot, key=lambda entry: entry["name"])]
+    return limited_files(connection, found, now)
+
+
+def limited_files(connection: Connection, entries: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
+    """Token files as their devices reported them, with the limit the hub keeps centrally for each label
+    (`agent_hub.models.limits.state`, ADR-818 section 6), so every reader sees one state: a blocked label is
+    `blocked`; a used-up one `exhausted` until the later of the device's and the hub's release (a release the device
+    does not know stays unknown); a deferred one `deferred` until the end of the hub's deferral while its device
+    calls it usable (a start with nothing else waits for that end, `agent_hub.models.access.pool`). A file its device
+    cannot read stays `ignored`."""
+    held = limits.states(connection, [limits.operator_key(entry["name"]) for entry in entries], now)
+    found = []
+    for entry in entries:
+        limit = held.get(limits.operator_key(entry["name"]))
+        if limit is None or entry["state"] == "ignored":
+            found.append(entry)
+        elif limit.kind == limits.BLOCKED:
+            found.append({**entry, "state": limits.BLOCKED})
+        elif limit.kind == limits.DEFERRED:
+            deferred = {**entry, "state": limits.DEFERRED, "until": _when(limit.until)}
+            found.append(deferred if entry["state"] == "usable" else entry)
+        elif entry["state"] == limits.BLOCKED:
+            found.append(entry)
+        else:
+            unknown = entry["state"] == limits.EXHAUSTED and entry["until"] is None
+            later = entry["until"] is not None and limit.until is not None and parse_time(entry["until"]) > limit.until
+            until = entry["until"] if unknown or later else _when(limit.until)
+            limited_at = entry["limited_at"] or format_time(limit.at)
+            found.append({**entry, "state": limits.EXHAUSTED, "until": until, "limited_at": limited_at})
+    return found
 
 
 def operator_subscriptions(connection: Connection, org: UUID, now: datetime) -> list[dict[str, Any]]:
     """`operator.subscriptions` of a granted organization at `now`; also the token files of the figures of "My
     subscriptions" (`agent_hub.subscriptions.summary`)."""
-    return [operator_entry(entry, now) for entry in operator_files(connection, org)]
+    return [operator_entry(entry, now) for entry in operator_files(connection, org, now)]
 
 
 def platform_available(connection: Connection, org: UUID, now: datetime, window: int) -> bool:

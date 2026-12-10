@@ -7,8 +7,10 @@ a commit of a company record has it as author and committer, is signed with its 
 `Co-authored-by`; amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05): a company record may hold a
 GitHub App of the organization instead of a token, it acts as `<slug>[bot]` with short-lived installation tokens, and
 its commits carry no author, committer or own signature, so that GitHub signs them (sections 1, 4, 5 and the
-addendum). Amended by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): the human H of section 2 is
-the task owner, not the person who gave the instruction; another person's own record is never used.
+addendum); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05,
+[E-72](../KONZEPT.md#e-72) point 1B): the human H of section 2 is the task owner, whose own records act only while
+released to the workgroup.
+Amended before that by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): the human H of section 2 is the task owner, not the person who gave the instruction; another person's own record is never used.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §7: the operator's token file is replaced by a GitHub identity record of the operator; and the device that opens identity records, holds their signing keys and signs commits is the central executor for sessions on platform devices, never a runner device of the platform (ADR-538 §2, §4, P4; devices of an organization keep this decision until D-538-1).
 
 - [KONZEPT](../KONZEPT.md): [Idee 31](../KONZEPT.md#k-idee-31), [Idee 37](../KONZEPT.md#k-idee-37), [Idee 42](../KONZEPT.md#k-idee-42), [§16 Punkt 7](../KONZEPT.md#k-16-b7)
@@ -142,7 +144,8 @@ An explicit choice (1–3) that H may not use is rejected (`identity_forbidden`,
 does not open is `github_not_connected` and held like a missing connection (ADR-066), and so is a default whose
 record cannot be opened yet (for example before the device received the key's epoch): reconnecting the account
 restores the same record ID (§1), or a writer changes the task's choice. A default that H may not use is skipped. The
-hub deletes defaults together with their record. Without any usable identity the operation is held for the
+hub deletes defaults together with their record (since rule [E-66](../KONZEPT.md#e-66) the live rows go, and the
+record's metadata, its defaults and enablements stay in `hub.row_history`, never the sealed `ct`). Without any usable identity the operation is held for the
 connection as before (E-05) - on a device that may receive H's credential key (a `cred` reader of H in the verified
 logs, judged again after bringing the logs up to the hub's heads); on any other device H's connection can never
 arrive, and the operation is rejected at once with `identity_unavailable`, naming the causes and their repairs

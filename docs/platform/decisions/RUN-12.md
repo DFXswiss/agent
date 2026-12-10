@@ -30,10 +30,20 @@ an extension point of ADR-032) is recorded as a note in ADR-032.
    tried, so `auto` with a subscription never decrypts the API key. Unavailable for a kind: no record (`404`), a record
    this device cannot open (no `CK` of its epoch), a body without a usable secret (printable ASCII, no spaces, ≤ 4096),
    or a hub/transport failure during the on-demand fetch (logged with the error type; `auto` goes on).
+   *Changed (2026-12-09, ADR-818 §2, §5 and §10): `access.resolve` and the walk over the preference's kinds are
+   gone from the runner. The hub walks the kinds and decides (`agent_hub.models.access.walk`, `decide`); the runner
+   opens only the credential of the access its order names (`model.ordered.provide`) and takes no other kind in its
+   place: a record that is missing or does not open on this device, a body without a usable secret and a failed
+   fetch refuse the order (`access_refused`: `missing`, `unreadable`), and the hub decides again.*
 6. Session start (`sessions/start.py`) and resume (`prompts/resume.py`) call `resolve` (one-line changes outside the
    package's paths: `_model` became async). A platform start while the org's budget is spent fails with
    `budget_exceeded` (a session failure reason), not `model_access_unavailable`; the owner's own access is never
    limited by the platform budget.
+   *Changed (2026-12-09, ADR-818 §5 and §7): start and resume provision the session's access order
+   (`model.ordered.resolve` for a start, which may take the hub's next order in the session's own task;
+   `ordered.attempt` for a resume, which never waits and answers `retry`). A session without an order - a hub with
+   `subscriptions.api` below 6, or an entry without `access` - starts and resumes on no model access and fails with
+   `access_order_missing`. The budget refusal of a platform start is unchanged.*
 7. Owner credentials are provisioned with upstream `MODEL_UPSTREAM_ANTHROPIC`, `x-api-key: <key>` (API key) or
    `Authorization: Bearer <token>` (subscription; the gateway appends `oauth-2025-04-20`), the catalog allow-list of
    the kind and no provider allow-list or budget.

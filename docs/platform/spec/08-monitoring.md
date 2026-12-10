@@ -177,7 +177,7 @@ than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropp
 | `agent_runner_workvm_step_failures_total` (steps of the work VM passes - health, idle, reconcile, ... - that failed unexpectedly, log line `runner.workvm step_failed`; alert `agent-runner-workvm-steps-failing`) | counter | – |
 | `agent_runner_device_self_check_failures_total` (probes of the runner's check of itself the system refused: `threads`, `threads_in_system`, `open_files`, `open_files_in_system`, `processes`, and rounds whose process memory was above 4 GiB: `memory`; one minute of refusals of `threads`, `open_files` or `memory` ends the daemon for a restart, 05-runner.md §1.1; alert `agent-runner-self-check-failed`) / `agent_runner_device_self_restarts_total` (those restarts, over every daemon of the device: kept in `runner.sync_state` key `self_restarts`, so the next daemon reports a restart the exhausted one could no longer write) | counter | `reason` |
 | `agent_runner_device_model_spend_usd` (platform key, daily; target of ADR-538, rule E-62: measured by the central executor from step P2, not by a runner device of the platform) | gauge | `window` |
-| `agent_runner_operator_subscription_files` (token files of the operator's subscriptions by state `usable`, `exhausted`, `blocked`, `deferred`, `ignored`; only while `OPERATOR_SUBSCRIPTION_DIR` is set; ADR-052, `exhausted` ADR-081). Token files only: the further subscriptions the pool uses (`sub-<record ID>`, ADR-090 §3) are not counted here, nor by `doctor` `operator_subscriptions` or the snapshot `operator_quota`; this is a device figure, never the count of the subscriptions (that is the provider line of "My subscriptions", ADR-091 §3b). Target of ADR-538 (rule E-62): the token files end with the strip (P6), and the operator pool's figures come from the central executor; this and the next two rows describe the state built today | gauge | `state` |
+| `agent_runner_operator_subscription_files` (token files of the operator's subscriptions by state `usable`, `ignored`; only while `OPERATOR_SUBSCRIPTION_DIR` is set; ADR-052; the states `exhausted`, `blocked` and `deferred` ended with ADR-818 §10, because the hub keeps the limits of an access). Token files only: the further subscriptions the pool uses (`sub-<record ID>`, ADR-090 §3) are not counted here, nor by `doctor` `operator_subscriptions` or the snapshot `operator_quota`; this is a device figure, never the count of the subscriptions (that is the provider line of "My subscriptions", ADR-091 §3b). Target of ADR-538 (rule E-62): the token files end with the strip (P6), and the operator pool's figures come from the central executor; this and the next two rows describe the state built today | gauge | `state` |
 | `agent_runner_operator_subscription_sessions` (sessions bound to a token file) | gauge | `file` (file name without `.token`, chosen by the operator) |
 | `agent_runner_operator_subscription_newest_change_age_seconds` (since the newest change of a token file) | gauge | – |
 | `agent_runner_subscription_unmeasurable_seconds` (since a subscription this device measures could last not be measured; only while it cannot, 05-runner.md section 10.6a; target of ADR-538, rule E-62: measured and reported by the central executor from step P2, not by a runner device of the platform) | gauge | `subscription` (record ID), `cause`, `blocker` (`none` while the platform logs it in itself) |
@@ -203,9 +203,12 @@ existing node_exporter + `macos-memory-free.sh` series under the same `server` l
 
 - Outbox item `metrics` (`03-api.md` §6.1) with samples of the device, its VMs and sessions → `metric_sample`
   (raw, 7 h since HOT-37) → 5-minute `metric_rollup` (avg/max, 90 days) built by a hub background task every 5 min.
+  These spans bound what the charts load, not what is stored (rule [E-66](../KONZEPT.md#e-66),
+  [ADR-111](../adr/111-bounded-hub-storage.md) §7): older raw samples move into `metric_sample_removed`, older rollups
+  into `metric_rollup_removed` (`02-data-model.md` §2.10), which no API reads.
 - The same pass folds the rollups of sessions and work VMs that became final into `metric_total` (CPU and memory per
-  entity, kept after the rollups) and adds their network egress to `reservation_counter`; raw samples are pruned only
-  up to what was folded, none before the first fold (ADR-477 §2 and §7).
+  entity, kept after the rollups) and adds their network egress to `reservation_counter`; raw samples leave the live
+  table only up to what was folded, none before the first fold (ADR-477 §2 and §7).
 - A work VM that does not run (`stopping`, `stopped`, `deleting`) is sampled for its sizes (`13-work-vm.md` §10); its
   samples stay raw samples and never reach a rollup, so they add no runtime, CPU or memory to a task
   (`rollup.WORKVM_RAN`).
@@ -261,7 +264,7 @@ a few seconds after the job's end: the web reads a missing one again ("Reload", 
   admission judges holds it back), and whether it is a refused session's hold (the hub places its next attempt, here
   or on another device, unless the session was placed here meanwhile). No name, no title, no text.
 - The hub keeps the newest queue of each device (`device_vm_queue`, `02-data-model.md` §2.8; an older sample never
-  replaces it) and reads it with its time and `stale` like every sample (`agent_hub.monitoring.vm_queue`). A device that
+  replaces it; a replaced queue is kept in `hub.row_history`, rule E-66) and reads it with its time and `stale` like every sample (`agent_hub.monitoring.vm_queue`). A device that
   never reported one has no queue: the display says "not available", never "nobody waiting".
 - The display: the table "Queue" per device for platform admins (one row per kind: number waiting, enqueued from - to,
   longest wait; the entries on a click: task, size, reason, since), part of the platform overview of devices and VMs;
@@ -433,8 +436,10 @@ The hub accepts at most 64 views and 8 KiB per report, clamps each view's values
 `hub.ui_health_daily` per UTC day, version and view type (`reports` counts the reports). Nothing about the sender is
 stored (no user, org, device, address); only the version the hub serves (its own, the web client's `config.version`)
 is kept by name, every other version (a tab of an older build, an invented one) counts as `other`; the reports of a
-day are added under an advisory lock of that day; rows older than 90 days are deleted (job
-`telemetry.ui_health_purge`, hourly); the anonymous rate limit (30/min per source: an IPv4 address or an IPv6 /64 network) applies. With very few users a day's counter may in practice belong to one
+day are added under an advisory lock of that day; the rows are kept (rule [E-66](../KONZEPT.md#e-66): no job deletes
+them, and the trigger `ui_health_daily_kept` turns a delete of the previous hub code into nothing) and every org export
+carries them complete (hub-wide);
+the read below still covers at most 90 days; the anonymous rate limit (30/min per source: an IPv4 address or an IPv6 /64 network) applies. With very few users a day's counter may in practice belong to one
 person; it still names no person, task or content.
 
 Platform operators (`platform:inviter`) read the counters with `GET /v1/platform/ui-health?days=` (1–90, default 7;

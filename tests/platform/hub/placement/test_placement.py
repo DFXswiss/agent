@@ -14,6 +14,7 @@ from agent_hub.placement import service
 from agent_hub.scheduler import jobs, load, settings
 from agent_hub.scheduler.core import NoPlacement
 from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.tasks.support import CAPACITY, Desk, audit_rows
 
@@ -51,6 +52,12 @@ def test_a_chosen_device_holds_for_the_task(desk: Desk) -> None:
     body = response.json()
     assert body["task"]["placement"] == {"device_id": other, "vm_id": None}
     assert body["session"]["device_id"] == other
+    # rule E-66: the placement (sessions/lifecycle.place) replaced the session's unplaced state; kept in row_history
+    session = body["session"]["session_id"]
+    kept = [row for row in history(desk.hub.pool, "session") if row[1] == {"id": session}]
+    assert [(row[2].get("device_id"), row[2].get("placed_at"), row[3], row[4]) for row in kept] == [
+        (None, None, "session", session)
+    ]
 
 
 def test_a_chosen_vm_is_checked_and_named(desk: Desk) -> None:
@@ -117,6 +124,17 @@ def test_the_workgroup_default_applies_to_new_tasks(desk: Desk) -> None:
     desk.execute("UPDATE hub.wg_device SET unassigned_seq = NULL WHERE device_id = %s", other)
     assert put_default(desk, None, None).json() == {**AUTOMATIC, "vm_per_task": False}
     assert "placement" not in create(desk, None).json()["task"]
+    # rule E-66: the removed default is kept in row_history (by the workgroup); the reads serve automatic
+    [(op, key, old, kind, sel)] = history(desk.hub.pool, "wg_placement", "delete")
+    assert (op, key, old["device_id"], old["vm_id"], kind, sel) == (
+        "delete",
+        {"wg_id": desk.wg},
+        other,
+        vm,
+        "wg",
+        desk.wg,
+    )
+    assert served(desk)[0]["placement"] is None
 
 
 def test_automatic_over_a_default_is_one_request(desk: Desk) -> None:
@@ -185,6 +203,11 @@ def test_a_test_workgroup_runs_every_task_in_a_vm_of_its_own(desk: Desk) -> None
     assert off.json()["vm_per_task"] is False
     details = [row[3]["vm_per_task"] for row in audit_rows(desk, "wg.placement")]
     assert details == [True, True, False]
+    # rule E-66: every replaced policy is kept in row_history (by the workgroup); the reads serve the newest
+    kept = [row[2].get("vm_per_task") for row in history(desk.hub.pool, "wg_vm_policy")]
+    assert kept[-1] is True
+    assert {(row[3], row[4]) for row in history(desk.hub.pool, "wg_vm_policy")} == {("wg", desk.wg)}
+    assert desk.scene.reader.browser.get(target).json()["vm_per_task"] is False
     refused = desk.scene.reader.browser.put(target, json={"device_id": None, "vm_id": None, "vm_per_task": True})
     assert refused.status_code == 403
     wrong = desk.scene.writer.browser.put(

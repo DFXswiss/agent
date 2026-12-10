@@ -205,7 +205,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | task-workvm-items | screens/task (work VM runs and states in the chat) | `task show`, `task follow` | done |
 | test-runs | screens/session, screens/task (test runs: list, show, log; ADR-080, KOR-43) | `test list --session\|--task`, `test show --session\|--task`, `test log --session\|--task --offset --limit --output` | done |
 | platform-browser | screens/session (tab Browser: action record with pictures, live picture, bandwidth), screens/task (chat card of the browser session; ADR-085, KOR-44) | `browser list --session\|--task`, `browser show --session --browser`, `browser frames --session --browser --output`, `browser frames --session --output --follow --kbps --seconds` | done |
-| task-waiting | screens/task (held operations: the waiting card that asks the task owner to connect GitHub, ADR-066, ADR-628, or to take the one step that gives the connection access to the repository, ADR-077) | `task show`, `task follow`, `github connect` | done |
+| task-waiting | screens/task (held operations: the waiting card that asks the task owner to connect GitHub, ADR-066 as amended by ADR-636, or to take the one step that gives the connection access to the repository, ADR-077) | `task show`, `task follow`, `github connect` | done |
 | task-guest-errors | screens/task (errors the guest reported, `session.error`, ADR-064) | `task show`, `task follow` | done |
 | task-runtime | screens/task (runtime of the task and its sessions, reachability of the session's device, KOR-40) | `task show`, `session show --session` | done |
 | session-terminal | screens/session (terminal) | (E-46: text only, the terminal is never recorded; a session's work is read as text with `task follow`) | n/a |
@@ -526,6 +526,10 @@ persons. `tests/platform/test_without_person.py` keeps the table complete and ev
 | next:claude_login_expired | `claude sync`, `credentials set-api-key` | outside |
 | next:waiting.CONNECT | `github connect --from-gh`, `github connect --token` (an existing token; the device page needs a person at GitHub) | outside |
 | next:github_not_connected | `github connect --from-gh` (the GitHub CLI login of this computer), `github connect --token` (any existing token) | built |
+| next:github_missing | `github connect --from-gh` (the GitHub CLI login of this computer), `github connect --token` (any existing token), then `credentials release-github --wg` (ADR-636) | built |
+| next:github_changed | `credentials release-github --wg` again (it reads the new version; ADR-636) | built |
+| next:github_release_not_given_back | `credentials release-github --wg` with the workgroups the answer names (`github primary` was refused and the release could not be given back; ADR-636) | built |
+| next:github_release_not_moved | `credentials release-github --wg` with the workgroups the answer names (`github primary` moved the mark but not the release; ADR-636) | built |
 | next:github_login_missing | `github connect --token` (any existing token; the GitHub CLI's own login at GitHub happens on this computer) | outside |
 | next:claude_missing | `claude connect`, `credentials set-api-key` | outside |
 | next:claude_expired | `claude sync`, `credentials set-api-key` | outside |

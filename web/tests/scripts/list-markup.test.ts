@@ -131,10 +131,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'workgroups of one release (at most 50, ADR-099 section 3)',
   },
-  'src/ui/settings/sections/mailboxes/Release.tsx': {
-    count: 1,
-    reason: "workgroups of the user's organizations with explicit access and the released ones (at most 50)",
-  },
   'src/ui/settings/sections/credentials/DevicePicker.tsx': {
     count: 1,
     reason: 'native <option>s of the devices of the account (one element each, no layout per row)',
@@ -143,9 +139,16 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'native <option>s of the devices of the account (one element each, no layout per row)',
   },
-  'src/ui/settings/sections/github/Accounts.tsx': {
+  'src/ui/settings/ReleaseChoice.tsx': {
     count: 1,
-    reason: 'GitHub accounts of one account, each connected by an explicit sign-in at GitHub (administrative set)',
+    reason:
+      "workgroups of the user's organizations with explicit access and the released ones (at most 50; mailbox and GitHub release, ADR-099, ADR-636)",
+  },
+  'src/ui/settings/sections/github/Accounts.tsx': {
+    count: 2,
+    reason:
+      'GitHub accounts of one account, each connected by an explicit sign-in at GitHub (administrative set), and the' +
+      ' workgroups of a release that could not follow the primary mark (at most 50, `MAX_GITHUB_WGS`, ADR-636)',
   },
   'src/ui/composer/IdentityChoice.tsx': {
     count: 1,

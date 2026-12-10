@@ -2,7 +2,10 @@
 
 Status: Accepted (2026-12-02); amends [ADR-352](352-base-into-task-branches-in-seconds.md) sections 3 and 5; amended by
 [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (2026-12-04): a conflict notice also reaches a
-session in a turn, a session on another device and a failed task, once per conflict state
+session in a turn, a session on another device and a failed task, once per conflict state; amended by
+[ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-72](../KONZEPT.md#e-72)): the GitHub read of the
+moved-target check uses the task owner's identities while the owner writes in the workgroup, and the person of the
+last turn is the answer's attribution in the audit only.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the keeper's GitHub reads with the person's identity, its merge commit and the moved-target check run in the central executor, never on a runner device of the platform (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
@@ -130,9 +133,10 @@ A case is:
 Each case is counted once per turn end (metric `agent_runner_device_target_moved_idle_total`) and reported as audit
 `runner.alert` `{alert: target_moved_idle, value: <answers in a row>}` with the task and the session, which the people
 of the workgroup read in its audit. The session gets the platform's answer with the rule and the instruction to
-continue (sender line `speaker.PLATFORM_RULE`, acting for the person of its last turn while the device's verified log
-still gives that person `wg:write` on the session's workgroup, else for nobody - `credentials.acting.still_acting`,
-which also decides whether the GitHub read of item 4 may use that person's identity; cause `branch`; a suspended
+continue (sender line `speaker.PLATFORM_RULE`, attributed to the person of its last turn while the device's verified log
+still gives that person `wg:write` on the session's workgroup, else to nobody - `credentials.acting.continue_turn`,
+the audit only; the GitHub read of item 4 uses the task owner's identities while the owner writes there,
+`credentials.acting.writing_owner`, ADR-636; cause `branch`; a suspended
 session is resumed for it), only while no prompt of a person waits and no credit or model pause holds it. At most two
 answers in a row per session; after that the case is still counted and reported, so a session that ignores the rule is
 shown to people instead of being woken forever.

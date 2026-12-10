@@ -1,14 +1,13 @@
-// E2E-68 (KOR-45, ADR-089, ADR-088; 03-api.md sections 8, 8.1, 9; 07-testing.md section 2.1): sessions read like
-// their human, and subagents are full sessions within limits that are settings.
+// E2E-68 (KOR-45, ADR-089 as amended by ADR-636, ADR-088; 03-api.md sections 8, 8.1, 9; 07-testing.md section 2.1):
+// a session reads only its own workgroup and the organization level, whoever instructs it (KONZEPT E-72 point 2C), and
+// subagents are full sessions within limits that are settings.
 // - Reads across workgroups: Ada (owner, explicit write access to the workgroups A and B) has a task and a whiteboard
 //   entry in B; the platform device serves both workgroups (assigned to each when the first task there is sent). Her
-//   session in A, on her instruction, lists B as readable (`my_access` read), lists B's tasks, reads B's whiteboard,
-//   task and messages. Every read is audited as `read.session.<tool>` naming the workgroup read (`read_wg_id` B) and
-//   the instructing human (`triggered_by` Ada).
-// - The attack: Bob (member, write in A, no access to B) instructs the same session to read B. B is listed but not
-//   readable (`my_access` null), its tasks and its task are `not_found`, audited as refused with `triggered_by` Bob.
-//   The case of another owner without a right on B is the same rule (the readers are owner and instructing human,
-//   both must read B), so one person without the right suffices.
+//   session in A, on her instruction, lists B by name only (`my_access` null); B's tasks and whiteboard are
+//   `forbidden`, B's task and messages `not_found`, although Ada may read B. Every read is audited as
+//   `read.session.<tool>` naming the workgroup read (`read_wg_id` B) and the person of the turn (`triggered_by` Ada).
+// - Bob (member, write in A, no access to B) instructs the same session to read B: the same answers - the person of
+//   the turn decides nothing, it is named in the audit only (`triggered_by` Bob).
 // - Full subagents: the session requests a child and gives it three follow-ups with `subagent.instruct`; the child
 //   answers each in a turn of its own (its requests carry its earlier turns), stays `idle` between them, the parent
 //   reads each answer with `get_subagent_result` (the `instruction_id` of the instruction it answers) and gets one
@@ -81,7 +80,7 @@ const CANARIES = [
 ];
 /** The turns of the child: the request (instruction 0) and three follow-ups. */
 const TURNS = 4;
-/** The tools whose reads of workgroup B Ada's instruction allows (ADR-089 section 3). */
+/** The reads of workgroup B on Ada's instruction, all refused (KONZEPT E-72 point 2C). */
 const B_READS = ['list_tasks', 'get_whiteboard', 'get_task', 'get_task_messages'];
 
 interface JournalRecord {
@@ -154,7 +153,7 @@ const setLimits = (orchestrator: Orchestrator, limits: Record<string, number>) =
 
 test.describe.configure({ mode: 'serial' });
 
-test('@E2E-68 @R-8.7 @R-8.8 @R-8.9 @R-13.4 @R-13.8 @needs-vm a session reads what its owner and its instructing human may both read, and its subagents take follow-ups until stopped within limits that are settings', async ({
+test('@E2E-68 @R-8.7 @R-8.8 @R-8.9 @R-13.4 @R-13.8 @needs-vm a session reads only its own workgroup whoever instructs it, and its subagents take follow-ups until stopped within limits that are settings', async ({
   page,
   browser,
   e2e,
@@ -195,9 +194,9 @@ test('@E2E-68 @R-8.7 @R-8.8 @R-8.9 @R-13.4 @R-13.8 @needs-vm a session reads wha
     });
     await ada.request('POST', '/v1/events', { events: [{ event }] });
 
-    // 1. Ada's session in A reads B on Ada's instruction.
+    // 1. Ada's session in A tries to read B on Ada's instruction.
     const taskA = await promptIn(page, wgA, READ);
-    await expectAnswerInChat(page, 'Workgroup B read for Ada kz67-answer-read-h4j6.');
+    await expectAnswerInChat(page, 'Workgroup B is not readable for this session kz67-answer-read-h4j6.');
     log = await ada.log(org);
     expect([log.state.assigned(device, wgA), log.state.assigned(device, wgB)]).toEqual([true, true]);
     const [main] = await mainSessions(orchestrator, taskA);
@@ -265,36 +264,32 @@ test('@E2E-68 @R-8.7 @R-8.8 @R-8.9 @R-13.4 @R-13.8 @needs-vm a session reads wha
     expect(byAda.map((answer) => answer.name)).toEqual(['list_workgroups', ...B_READS]);
     expect(byBob.map((answer) => answer.name)).toEqual(['list_workgroups', 'list_tasks', 'get_task']);
 
-    // 1. What Ada may read: B readable, its task with its title, its whiteboard entry, its task and prompt.
-    expect(byAda.filter((answer) => answer.error)).toEqual([]);
+    // 1. and 2. Nothing of B for Ada's session, on Ada's instruction as on Bob's: B listed by name only, its tasks and
+    // whiteboard forbidden, its task and messages not found.
     const listed = (index: number, wg: string) =>
       (byAda.concat(byBob)[index]!.value.workgroups as Workgroup[]).find((item) => item.id === wg);
-    expect(listed(0, wgB)?.my_access).toBe('read');
-    expect(listed(0, wgA)?.my_access).toBe('write');
-    expect(byAda[1]!.input).toEqual({ workgroup_id: wgB });
-    expect((byAda[1]!.value.tasks as { id: string; title: string }[]).map((task) => [task.id, task.title])).toEqual([
-      [taskB, B_PROMPT],
-    ]);
-    expect(byAda[2]!.input).toEqual({ level: 'workgroup', workgroup_id: wgB });
-    expect(
-      (byAda[2]!.value.entries as { text: string; author_id: string }[]).map((e) => [e.text, e.author_id]),
-    ).toEqual([[B_NOTE, ada.userId]]);
-    expect(byAda[3]!.value).toMatchObject({ id: taskB });
-    expect((byAda[4]!.value.messages as { kind: string; text: string }[])[0]).toMatchObject({
-      kind: 'prompt',
-      text: B_PROMPT,
-    });
-
-    // 2. What Bob may not read through Ada's session: B listed by name only, its tasks and its task not found.
-    expect(listed(5, wgB)?.my_access).toBeNull();
-    for (const answer of byBob.slice(1)) {
-      expect(answer.error).toBe(true);
-      expect(answer.value).toMatchObject({ error: 'not_found' });
+    const forbidden = {
+      error: 'forbidden',
+      message:
+        "A session reads only its own workgroup and the organization level (workgroup names, members, the organization's" +
+        " whiteboard); another workgroup's content is read by a task in that workgroup.",
+    };
+    const absent = { error: 'not_found', message: 'There is no such task you can read.' };
+    for (const index of [0, 5]) {
+      expect(listed(index, wgB)?.my_access).toBeNull();
+      expect(listed(index, wgA)?.my_access).toBe('write');
     }
+    expect(byAda[1]!.input).toEqual({ workgroup_id: wgB });
+    expect(byAda[2]!.input).toEqual({ level: 'workgroup', workgroup_id: wgB });
+    expect(byAda[3]!.input).toEqual({ task_id: taskB });
     expect(byBob[1]!.input).toEqual({ workgroup_id: wgB });
     expect(byBob[2]!.input).toEqual({ task_id: taskB });
+    for (const answer of [byAda[1]!, byAda[2]!, byBob[1]!])
+      expect([answer.error, answer.value]).toEqual([true, forbidden]);
+    for (const answer of [byAda[3]!, byAda[4]!, byBob[2]!])
+      expect([answer.error, answer.value]).toEqual([true, absent]);
 
-    // The read log: the workgroup read and the instructing human of every read (ADR-089 section 4).
+    // The read log: the workgroup read and the person of the turn of every read (ADR-089 section 4).
     const reads = (await auditRows(orchestrator, taskA)).filter(
       (row) => row.action.startsWith('read.session.') && row.session_id === main!.id,
     );
@@ -303,7 +298,7 @@ test('@E2E-68 @R-8.7 @R-8.8 @R-8.9 @R-13.4 @R-13.8 @needs-vm a session reads wha
     for (const tool of B_READS) {
       const row = adaReads.find((item) => item.action === `read.session.${tool}`);
       expect(row, `audit of ${tool} on Ada's instruction`).toBeDefined();
-      expect([row!.result, detail(row!).read_wg_id]).toEqual(['ok', wgB]);
+      expect([row!.result, detail(row!).read_wg_id]).toEqual(['denied', wgB]);
     }
     const bobReads = reads.filter((row) => detail(row).triggered_by === bobId);
     expect(bobReads.map((row) => row.action).sort()).toEqual(

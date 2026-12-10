@@ -2,7 +2,8 @@
 // decrypted `github` credential (login, how it was made, its scopes – never the token), "Connect GitHub" and "Use an
 // existing token" (device request `github.connect`, `Connect.tsx`/`ConnectFlow.tsx`) and
 // "Disconnect" (confirmation, `DELETE /v1/me/credentials/github`, then a link to the GitHub settings page where the
-// user revokes the app authorization). Below it the list of all own accounts (`Accounts.tsx`, KOR-47): further
+// user revokes the app authorization). A connected account shows its release to workgroups (`Release.tsx`, ADR-636).
+// Below it the list of all own accounts (`Accounts.tsx`, KOR-47): further
 // accounts, the primary badge, reconnect, make primary, disconnect a further account and "Add another account".
 import { useCallback, useEffect, useState } from 'react';
 import { disconnectGithub, GITHUB_SETTINGS_URL, loadGithub } from '../../../../core/github/connection';
@@ -17,6 +18,7 @@ import { useAppEnv } from '../../../shell/context';
 import { loadIdentities } from '../../../../core/github/identities';
 import { GithubAccounts } from './Accounts';
 import { GithubConnect } from './Connect';
+import { GithubRelease } from './Release';
 import { useReason } from './reason';
 
 const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
@@ -122,6 +124,7 @@ export function GithubSection() {
           )}
         </div>
       )}
+      {connection.status === 'connected' && <GithubRelease wgs={connection.wgs} />}
       {connection.status === 'disconnected' && <p data-testid="github.disconnected">{t('github.disconnected')}</p>}
       {connection.status === 'unverifiable' && (
         <p role="alert" data-testid="github.unverifiable">

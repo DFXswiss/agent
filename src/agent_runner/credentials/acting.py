@@ -1,11 +1,35 @@
-"""Whose personal connection an operation uses (KONZEPT A15 and E-19, ADR-070; 05-runner.md section 12 step 3).
+"""Whose personal connection an operation uses, and who a turn is attributed to (KONZEPT E-72, ADR-636; A15 and E-19,
+ADR-070 as amended; 05-runner.md section 12 step 3).
 
-A personal connection must never be used for another person's task. Several people may write in one task (shared
-sessions); an operation needs a verified person whose instruction started the session's current turn - the **acting
-user** -, but a GitHub operation opens only the GitHub records of the task owner (or a company record the owner may
-use, `identity_user` below, ADR-628), never the acting user's own when that person is not the owner. This module is
-the only place that decides it and the only place that opens a personal credential for an operation (a structural
-test keeps it so).
+A session's agent acts as the agent of its task (KONZEPT E-72): which operations it may use and with which
+connections follows from the task, its workgroup and organization - never from the person whose prompt or typed text
+started the turn. A typed turn, a prompt of any writer of the task and a continuation of the platform get the same
+access. A personal connection is still one person's own: an operation opens only the **task owner's** records, and the
+owner's own GitHub connection only while the owner released it to the session's workgroup (**Release**, below). This
+module is the only place that decides it and the only place that opens a personal credential for an operation (a
+structural test keeps it so).
+
+The **acting user** of a turn (the person whose prompt or typed text started it) decides nothing any more: it is kept
+only for the audit (`triggered_by` of the registration, `stamp`), so every operation names the person it came from.
+
+- **Whose GitHub records** (`identity_user`, `task_owner`): the task owner (`operation.owner_id`, the session's
+  `credential_owner`), with or without an acting user. Company records are no personal connection; whether the task
+  may use one is decided by `github.identity.usable` with the owner as the human of ADR-078 section 2.
+- **Release** (`released`, `opened`, `opened_identity`; KONZEPT E-72 point 1B): the owner's own `github` record opens
+  for an operation only while its sealed body names the operation's workgroup in `use.wgs` (the owner sets it with
+  `agent-platform credentials release-github`, like the release of a mailbox or a debug sign-in), else
+  `CredentialUnavailable("not_released")` (`NOT_RELEASED` names the remedy). The release lives on the owner's primary
+  record only and covers every other own record of the owner (`opened_identity`, `github connect --identity`); a
+  `use` in a further record counts for nothing, so what `release-github` and the web's checkboxes show and take back
+  is the whole release. The token never leaves this device; the
+  release decides whether the task's agent may act with it at all. A person's own read on their own device
+  (`own_read`, `github.pull_status`) needs no release: no task acts there; neither does a copy of the operator's
+  account stored as the owner's record (`source:"operator"`, ADR-053), which is no personal connection of the owner.
+- **Typed turn** (`prompt_accepted` with `typed_by`; KONZEPT E-72, ADR-636): text typed into a main session's pane is
+  attributed to the one person attached to write (`terminal.attached.writer`: the verified requester of a terminal
+  connection the hub paired with `write`, `terminal.connect`); nobody when no or several writers are attached. The
+  turn is marked typed (`runner.session.turn_typed`, `typed_turn`): it has no verified instruction text, so the switch
+  of a working mode, which needs a quote of that text, refuses it (`modes.quote`).
 
 - `PERSONAL_KINDS`: the credential kinds that are one person's own connection and that operations of a session use:
   `github` (every `github.*` type, `needs`). The other kinds are no connection a session uses on behalf of someone:
@@ -30,44 +54,39 @@ test keeps it so).
   (`billing.pause` after a credit, `model.fallback` after a move to another model access or the end of a model
   wait; both survive a restart of the daemon in their pause rows) is no new instruction of a person, but it continues
   the turn of one. The pause records the acting user of the interrupted turn (`TURN_ACTOR`: the session's
-  `turn_actor` when the pause is recorded, NULL when that turn had none); before the prompt is handed to the guest,
-  `continuation` stores that person with the prompt (`runner.platform_prompt`). Its `prompt_accepted` then makes
-  that person the acting user, exactly like the prompt of the turn it continues - once (`accepted_at`), only for the
-  session it was written for; the sender line stays the platform's (`prompts.speaker`). `continued(...)` is its
-  audit row `session.continued`, naming the person taken over (`triggered_by`). The continuation after a model rate
-  limit (`model.retry`, FIX-02, cause `retry`) and the renewal sentence after a refused model access
-  (`model.fallback`, HOT-26, cause `model`; HOT-51 point 7) have no pause row: they take the session's `turn_actor`
-  when they are handed over (`turn_actor`; it stays after `idle`). Without this the continued turn had no acting user,
-  and a GitHub operation the person had asked for was refused with `NO_ACTOR`. Every prompt the runner writes itself
-  goes through `continuation` (a structural test keeps it so).
-- **Still acting** (ADR-070, ADR-089): the person a continuation or background GitHub work of the platform acts for
+  `turn_actor` when the pause is recorded, NULL when that turn had none) and whether that turn was typed
+  (`TURN_TYPED`, runner migration `20261210131328_continuation_actor_typed`); before the prompt is handed to the guest,
+  `continuation` stores both with the prompt (`runner.platform_prompt`). Its `prompt_accepted` then makes that person
+  the acting user, exactly like the prompt of the turn it continues - once (`accepted_at`), only for the session it
+  was written for - and the continuation of a typed turn a typed turn again, so the audit keeps its writer while a
+  commit never names that guess and a child never gets it (ADR-636 point 5); the sender line stays the platform's
+  (`prompts.speaker`). `continued(...)` is its audit row `session.continued`, naming the person taken over
+  (`triggered_by`). The continuation after a model rate limit (`model.retry`, FIX-02, cause `retry`), the renewal
+  sentence after a refused model access (`model.fallback`, HOT-26, cause `model`; HOT-51 point 7) and the notices of
+  the branch keeper and the moved-target check have no pause row: they take the session's `turn_actor` and its typed
+  flag when they are handed over (`continue_turn`; both stay after `idle`), so the audit names the person of the
+  continued turn.
+  Every prompt the runner writes itself goes through `continuation` (a structural test keeps it so).
+- **Still acting** (ADR-070, ADR-089, for the audit since ADR-636): the person a continuation of the platform names
   (the session's `turn_actor`, a pause's recorded person, the chooser of a working mode) is remembered from an earlier
   turn, so it is checked again when it is used: `still_acting` keeps that person only while the verified log of the
   session's organization gives them `wg:write` on the session's workgroup, or they are a support person while the
-  workgroup is released to support with `write` (ADR-096); otherwise the platform acts for nobody - the continuation
-  is stored without a person and the branch keeper and the moved-target check use no personal connection. A repeated
-  hand-over of a continuation the guest has not accepted yet stores the person of its own check (`continuation`). Every
-  caller of `continuation` passes its person through `still_acting` first (a structural test keeps it so), in the
-  transaction that stores it, and names the checked person in `session.continued`: rights, credentials and audit name
-  the same person.
+  workgroup is released to support with `write` (ADR-096); otherwise the continuation is stored without a person. A
+  repeated hand-over of a continuation the guest has not accepted yet stores the person of its own check
+  (`continuation`). Every caller of `continuation` passes its person through `still_acting` first (a structural test
+  keeps it so), in the transaction that stores it, and names the checked person in `session.continued`. The branch
+  keeper, the moved-target check and the pull-request outcomes act with the task owner's records and ask no person of
+  a turn - only while the owner still writes in the workgroup (`writing_owner`, the same check).
 - `stamp(conn, session)`: the acting user at the receipt of an operation request (journal handler) and of a forwarded
-  read (ADR-089): the turn's acting user of a main session; of a child session (`depth` > 0) the acting user of its
-  turn once it accepted an instruction, before that (and for a child older than the instructions) the acting user of
-  the `subagent.request` that started it - children inherit the person who instructed their parent's turn. The stamp
-  is stored with the operation and never changes: a held operation keeps it, whoever writes later.
-- **Whose GitHub records** (`identity_user`, ADR-078 section 2 as amended by ADR-628): a GitHub operation acts only
-  with an identity of its task or of the **task owner** (`operation.owner_id`, the session's `credential_owner`),
-  never with another person's own account. The acting user still has to be known (a turn of nobody, or of several
-  people, acts with no identity at all, `NO_ACTOR`), and stays the person named as `triggered_by`; the identity
-  person is the owner.
-- `cached_version(conn, operation, kind)`: the version of the identity person's cached credential (None without an
-  acting user, an owner or a record); `opened(context, operation, kind)`: its decrypted body for one use -
-  `CredentialUnavailable("no_actor")` without an acting user or a known owner, so nothing is ever opened for an
-  operation whose acting user is unknown, `CredentialUnavailable("shared")` for a copy of the operator's GitHub
-  token held by anybody but the operator's user (`github.operator.foreign_copy`; stored while several users could be
-  approved), and `CredentialUnavailable("app_form")` for a `github` body in the App form (ADR-681 section 1: a
-  person's own record never holds a GitHub App, such a record does not open for an operation). A body without `token`
-  (the App form of a company record) is never a foreign copy.
+  read (ADR-089), for the audit: the turn's acting user of a main session; of a child session (`depth` > 0) the acting
+  user of its turn once it accepted an instruction, before that (and for a child older than the instructions) the
+  acting user of the `subagent.request` that started it. The stamp is stored with the operation and never changes.
+- `cached_version(conn, operation, kind)`: the version of the task owner's cached credential (None without an owner
+  or record); `opened(context, operation, kind)`: its decrypted body for one use - `CredentialUnavailable` with
+  `no_owner` while the session's owner is unknown, `not_released` without the release, `shared` for a copy of the
+  operator's GitHub token held by anybody but the operator's user (`github.operator.foreign_copy`), and `app_form` for
+  a `github` body in the App form (ADR-681 section 1: a person's own record never holds a GitHub App, such a record
+  does not open for an operation). A body without `token` (the App form of a company record) is never a foreign copy.
 
 GitHub identities (KOR-47, ADR-078): the task owner may hold several own `github` records beside the primary one,
 and a task may act with a company record of its organization (`github.identity` decides which one, with the task
@@ -75,11 +94,11 @@ owner as the human of ADR-078 section 2). Every opening of a GitHub identity rec
 as well:
 
 - `opened_identity(context, operation, record)`: the body of an identity record (`credentials.identities`) for one
-  use. A personal record (`owner_kind` `user`) opens only when its owner is the task owner (and is no foreign copy of
-  the operator's token); a company record (`org`) is no personal connection - whether the task owner may use it is
-  decided by `github.identity.usable` from the verified membership log - and opens for any operation with an acting
-  user. `CredentialUnavailable` (`no_actor`, `not_actor`, `shared`, `app_form` for a personal record in the App form,
-  or the opening's own reason) otherwise.
+  use. A personal record (`owner_kind` `user`) opens only when its owner is the task owner, it is released to the
+  operation's workgroup and it is no foreign copy of the operator's token; a company record (`org`) is no personal
+  connection - whether the task may use it is decided by `github.identity.usable` from the verified membership log.
+  `CredentialUnavailable` (`no_owner`, `not_owner`, `not_released`, `shared`, `app_form` for a personal record in the
+  App form, or the opening's own reason) otherwise.
 - `primary_record_id(conn, operation)`: the record ID of the task owner's cached primary record (None without one).
 - `attribution(context, user)`: `(GitHub account ID, login)` of a person's own primary `github` record, for naming
   that person as a co-author of a commit (`Co-authored-by`). This is **attribution, not use of the connection**: only
@@ -94,16 +113,20 @@ as well:
 
 Start of a session (ADR-433 section 2): the organization's skill set is read when a session starts or resumes, before
 an instruction of the turn is accepted, so there is no acting user and no operation. `opened_for_start(context,
-owner_id)` opens the session owner's own `github` body for that read: the session is the owner's, the read is a GET of
-exactly the source the organization's admins named for every session of the organization, and its result is that
-skill set, the same for every person who writes in the task. No operation, `github.*` type or instruction of another
-person ever reaches this function; a foreign copy of the operator's token does not open (`shared`).
+owner_id, org_id, wg_id)` opens the session owner's own `github` body for that read: the session is the owner's, the
+read is a GET of exactly the source the organization's admins named for every session of the organization, and its
+result is that skill set, the same for every person who writes in the task. As every use of the owner's own
+connection for a task (KONZEPT E-72 point 1B, ADR-636), it opens only while the owner still writes in the session's
+workgroup (`owner_left`; `not_acting` without a verified log of the organization) and only where the owner released
+it to that workgroup (`not_released`); a copy of the operator's account needs neither (`_exempt`). No operation,
+`github.*` type or instruction of another person ever reaches this function; a foreign copy of the operator's token
+does not open (`shared`).
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from typing import Any, Protocol
 
@@ -113,6 +136,7 @@ from agent_runner.credentials import cache, identities
 from agent_runner.credentials.identities import Identity
 from agent_runner.github import app, operator
 from agent_runner.orgs.book import book_for
+from agent_runner.orgs.db import session as store_session
 from agent_runner.sync.http import HubRefusal
 
 PERSONAL_KINDS = frozenset({"github"})
@@ -120,12 +144,36 @@ _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 _LOGIN_RE = re.compile(r"^[A-Za-z0-9-]{1,39}$")
 MAX_ACCOUNT_ID = 9_007_199_254_740_991
 DELIVERED = ("typed", "accepted")
-NO_ACTOR = (
-    "This instruction cannot be attributed to exactly one person, so no personal GitHub connection is used. Ask the"
-    " person who wants the GitHub action to write the request again."
+NOT_RELEASED_REASON = "not_released"
+"""`CredentialUnavailable.reason` of the task owner's personal record that is not released to the workgroup."""
+RELEASE_COMMAND = "agent-platform credentials release-github --wg <workgroup id>"
+NOT_RELEASED = (
+    "The task owner's own GitHub connection is not released to this workgroup, so the task's agent may not act with"
+    " it. The task owner releases it in the web (Settings, GitHub: the workgroups where the agents of your tasks act)"
+    f" or with {RELEASE_COMMAND}; until then only a company account enabled for this workgroup or the operator's"
+    " account acts (`github.list_identities`)."
+)
+OWNER_LEFT_REASON = "owner_left"
+"""`CredentialUnavailable.reason` of the task owner's own record while the owner no longer writes in the operation's
+workgroup (removed from the organization or without write access there, `still_acting`)."""
+OWNER_LEFT = (
+    "The task owner no longer writes in this workgroup (removed from the organization or without write access), so"
+    " the owner's own GitHub account no longer acts for the task. A writer of the workgroup continues the work in a"
+    " task of their own. Nothing was sent."
+)
+NOT_ACTING_REASON = "not_acting"
+"""`CredentialUnavailable.reason` while this device holds no verified log of the operation's organization (its copy
+not verified yet, the organization stopped, the device decertified): a state of the device, never `owner_left` - the
+call fails as for a record the hub refuses (`_owner_writes`)."""
+OWNER_UNKNOWN = (
+    "The owner of this task is not known on this device, so none of the owner's records may be used (a GitHub"
+    " connection, the DFX debug sign-in). Nothing was sent."
 )
 TURN_ACTOR = "(SELECT s.turn_actor FROM runner.session s WHERE s.id = %s)"
 """SQL of the acting user of a session's turn (parameter: the session ID), recorded with a pause."""
+TURN_TYPED = "COALESCE((SELECT s.turn_typed FROM runner.session s WHERE s.id = %s), false)"
+"""SQL of whether that turn was typed into the pane (parameter: the session ID), recorded with a pause next to the
+acting user, so its continuation keeps the person for the audit and stays a typed turn (`continuation`)."""
 CONTINUED = "session.continued"
 CAUSES = frozenset({"credit", "model", "retry", "branch", "mode", "wait"})
 """The causes of a prompt the runner writes itself: a credit or model pause, a model retry, the branch keeper's notice
@@ -134,24 +182,27 @@ of a main session for a subagent or an operation it waits for (`pings.wake`, mig
 
 
 class Acting(Protocol):
-    """What the decision needs of an operation (`operations.records.Operation`)."""
+    """What the decision needs of an operation (`operations.records.Operation`): its type and its task's owner; the
+    workgroup (`wg_id`) and `own_read` are read where present."""
 
     @property
     def type(self) -> str: ...
 
     @property
-    def actor_id(self) -> str | None: ...
+    def owner_id(self) -> str | None: ...
 
+
+class Owned(Protocol):
     @property
     def owner_id(self) -> str | None: ...
 
 
-def identity_user(operation: Acting) -> str | None:
-    """The person whose GitHub records the operation may open (module docstring): the task owner, only while a
-    person's instruction started the turn (an acting user); None otherwise."""
-    if operation.actor_id is None:
-        return None
-    return operation.owner_id
+class OwnedSession(Owned, Protocol):
+    @property
+    def id(self) -> str: ...
+
+    @property
+    def owner_id(self) -> str | None: ...
 
 
 class Session(Protocol):
@@ -167,21 +218,46 @@ def needs(op_type: str) -> str | None:
     return "github" if op_type.startswith("github.") else None
 
 
-async def prompt_accepted(conn: AsyncConnection[Any], session_id: str, prompt_id: str) -> None:
-    """A prompt of the session was accepted: its verified author acts in the turn (module docstring, "Turn"). A prompt
-    ID that names no stored prompt being delivered to this session (its delivery row `registered` or `typed`; this
-    observer runs before the delivery's, which marks it `accepted`) has no known author - a replayed or forged
+async def prompt_accepted(
+    conn: AsyncConnection[Any], session_id: str, prompt_id: str, *, typed_by: str | None = None
+) -> None:
+    """A prompt of the session was accepted: the turn is attributed to its verified author (module docstring, "Turn").
+    A prompt ID that names no stored prompt being delivered to this session (its delivery row `registered` or `typed`;
+    this observer runs before the delivery's, which marks it `accepted`) has no known author - a replayed or forged
     acceptance of an earlier prompt never brings back its author. A continuation the platform wrote for this session
-    (`continuation`, not accepted before) acts for the person of the turn it continues (module docstring)."""
+    (`continuation`, not accepted before) is attributed to the person of the turn it continues (module docstring), and
+    the continuation of a typed turn is a typed turn again (`platform_prompt.actor_typed`). A turn of text typed into
+    the pane - a prompt ID that names neither a delivery nor a continuation of this session, the `typed_prompt` of
+    `sessions.journal.turn_reason` - is attributed to `typed_by`, the one person attached to write
+    (`terminal.attached.writer`; module docstring, "Typed turn"), and marks the turn typed (`turn_typed`, migration
+    `20261210131326_session_turn_typed`) until the next turn: such a turn has no verified text of an instruction."""
     known = prompt_id if _UUID_RE.fullmatch(prompt_id) else None
     await conn.execute(
         "UPDATE runner.session s SET turn_actor = CASE WHEN s.turn_open AND s.turn_actor IS DISTINCT FROM a.author"
-        " THEN NULL ELSE a.author END, turn_open = true FROM (SELECT COALESCE((SELECT e.author_id"
+        " THEN NULL ELSE a.author END, turn_typed = (s.turn_open AND s.turn_typed) OR a.typed, turn_open = true"
+        " FROM (SELECT t.typed OR COALESCE(t.continued_typed, false) AS typed, COALESCE((SELECT e.author_id"
         " FROM runner.prompt_event e JOIN runner.prompt_delivery d ON d.event_id = e.event_id WHERE e.event_id = %s"
         " AND d.session_id = %s AND d.state IN ('registered', 'typed')), (SELECT p.actor_id"
-        " FROM runner.platform_prompt p WHERE p.prompt_id = %s AND p.session_id = %s AND p.accepted_at IS NULL))"
-        " AS author) a WHERE s.id = %s",
-        (known, session_id, known, session_id, session_id),
+        " FROM runner.platform_prompt p WHERE p.prompt_id = %s AND p.session_id = %s AND p.accepted_at IS NULL),"
+        " CASE WHEN t.typed THEN %s::uuid END)"
+        " AS author FROM (SELECT NOT EXISTS (SELECT 1 FROM runner.prompt_delivery d WHERE d.event_id = %s"
+        " AND d.session_id = %s) AND NOT EXISTS (SELECT 1 FROM runner.platform_prompt p WHERE p.prompt_id = %s"
+        " AND p.session_id = %s) AS typed, (SELECT p.actor_typed FROM runner.platform_prompt p WHERE p.prompt_id = %s"
+        " AND p.session_id = %s AND p.accepted_at IS NULL) AS continued_typed) t) a WHERE s.id = %s",
+        (
+            known,
+            session_id,
+            known,
+            session_id,
+            typed_by,
+            known,
+            session_id,
+            known,
+            session_id,
+            known,
+            session_id,
+            session_id,
+        ),
     )
     await conn.execute(
         "UPDATE runner.platform_prompt SET accepted_at = now() WHERE prompt_id = %s AND session_id = %s"
@@ -191,21 +267,42 @@ async def prompt_accepted(conn: AsyncConnection[Any], session_id: str, prompt_id
 
 
 async def continuation(
-    conn: AsyncConnection[Any], *, session_id: str, prompt_id: str, actor_id: str | None, cause: str
+    conn: AsyncConnection[Any],
+    *,
+    session_id: str,
+    prompt_id: str,
+    actor_id: str | None,
+    cause: str,
+    actor_typed: bool = False,
 ) -> None:
     """Store a continuation prompt the platform writes for the session's interrupted turn with that turn's acting user
     (module docstring); a repeated hand-over of the same prompt keeps the first row, but a row of the same session the
     guest has not accepted yet takes the person `still_acting` checked for this hand-over: nobody when that person was
     dropped meanwhile, the person again once they write again. The row so never names a person the latest check did
-    not keep, and it names the person `session.continued` names."""
+    not keep, and it names the person `session.continued` names. `actor_typed`: the continued turn was typed into the
+    pane (`TURN_TYPED`), so its person is the attached writer, kept for the audit, and the continuation is a typed
+    turn again (`prompt_accepted`): never named as a co-author, never passed on (ADR-636 point 5)."""
     if cause not in CAUSES:
         raise ValueError("unknown continuation cause")
     await conn.execute(
-        "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause) VALUES (%s, %s, %s, %s)"
-        " ON CONFLICT (prompt_id) DO UPDATE SET actor_id = EXCLUDED.actor_id"
+        "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause, actor_typed)"
+        " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (prompt_id) DO UPDATE SET actor_id = EXCLUDED.actor_id,"
+        " actor_typed = EXCLUDED.actor_typed"
         " WHERE runner.platform_prompt.session_id = EXCLUDED.session_id AND runner.platform_prompt.accepted_at IS NULL",
-        (prompt_id, session_id, actor_id, cause),
+        (prompt_id, session_id, actor_id, cause, actor_typed and actor_id is not None),
     )
+
+
+async def continue_turn(
+    context: Any, conn: AsyncConnection[Any], *, session_id: str, prompt_id: str, cause: str
+) -> str | None:
+    """Store a continuation of the session's current turn (`continuation`): its acting user while that person still
+    acts in the workgroup (`still_acting`) and whether the turn was typed (`typed_turn`); the person stored, for
+    `continued`."""
+    actor = await still_acting(context, conn, session_id, await turn_actor(conn, session_id))
+    typed = await typed_turn(conn, session_id)
+    await continuation(conn, session_id=session_id, prompt_id=prompt_id, actor_id=actor, cause=cause, actor_typed=typed)
+    return actor
 
 
 def continued(*, task_id: str, session_id: str, prompt_id: str, actor_id: str | None, cause: str) -> dict[str, Any]:
@@ -224,27 +321,17 @@ def continued(*, task_id: str, session_id: str, prompt_id: str, actor_id: str | 
     }
 
 
-async def unknown_cause(conn: AsyncConnection[Any], session_id: str) -> str:
-    """Why a session's operation had no acting user, for the log (FIX-02): `turn_open=<bool> last_prompt=<author|
-    no_author|none>` - whether the turn was still running and whether the session's latest accepted prompt of a person
-    had a verified author. A turn that is running while that prompt had an author was started by something else than
-    that prompt (a second prompt in the same turn, or a turn without a prompt of a person)."""
-    cursor = await conn.execute(
-        "SELECT s.turn_open, (SELECT e.author_id IS NOT NULL FROM runner.prompt_delivery d JOIN runner.prompt_event e"
-        " ON e.event_id = d.event_id WHERE d.session_id = s.id AND d.state = 'accepted'"
-        " ORDER BY d.updated_at DESC, d.scope_seq DESC LIMIT 1) FROM runner.session s WHERE s.id = %s",
-        (session_id,),
-    )
+async def typed_turn(conn: AsyncConnection[Any], session_id: str) -> bool:
+    """Whether the session's current turn holds text typed into its pane (module docstring, "Typed turn")."""
+    cursor = await conn.execute("SELECT turn_typed FROM runner.session WHERE id = %s", (session_id,))
     found = await cursor.fetchone()
-    if found is None:
-        return "turn_open=unknown last_prompt=none"
-    last = "none" if found[1] is None else "author" if found[1] else "no_author"
-    return f"turn_open={'true' if found[0] else 'false'} last_prompt={last}"
+    return found is not None and bool(found[0])
 
 
 async def turn_actor(conn: AsyncConnection[Any], session_id: str) -> str | None:
     """The acting user of the session's turn now (`TURN_ACTOR`; it stays after `idle`), None without one - the person
-    a continuation after a model rate limit (`model.retry`, FIX-02) acts for."""
+    the audit names for a continuation after a model rate limit (`model.retry`, FIX-02); for a typed turn its attached
+    writer, whose continuation is stored with `actor_typed` (`typed_turn`)."""
     cursor = await conn.execute(f"SELECT {TURN_ACTOR}::text", (session_id,))
     found = await cursor.fetchone()
     return None if found is None else found[0]
@@ -261,15 +348,47 @@ async def still_acting(context: Any, conn: AsyncConnection[Any], session_id: str
     if found is None:
         return None
     org_id, wg_id = found
+    return person if await _writes(context, conn, org_id, wg_id, person) else None
+
+
+async def _writes(context: Any, conn: AsyncConnection[Any], org_id: str, wg_id: str, person: str) -> bool:
+    """The person may write in the workgroup by the verified logs (`still_acting`)."""
     book = book_for(context)
     await book.ensure_loaded(conn)  # a check before the daemon's first load reads the stored copies, never none
     log = book.log(org_id)
     if log is None:
-        return None
+        return False
     state = log.state
-    if state.can_write_wg(person, wg_id) or state.support_writes(book.support_roster(), person, wg_id):
-        return person
-    return None
+    return bool(state.can_write_wg(person, wg_id) or state.support_writes(book.support_roster(), person, wg_id))
+
+
+async def _owner_writes(context: Any, operation: Acting) -> bool:
+    """The task owner still writes in the operation's workgroup (`still_acting`): an own record of an owner who was
+    removed or lost write access never acts for the task (ADR-636). Without a verified log of the organization on this
+    device nothing tells whether the owner left: `NOT_ACTING_REASON`, never False. A stand-in without its organization
+    - the branch keeper's, which opens the owner only after `writing_owner` - is checked by its caller."""
+    org_id, wg_id, owner = getattr(operation, "org_id", None), getattr(operation, "wg_id", None), operation.owner_id
+    if not isinstance(org_id, str) or not isinstance(wg_id, str) or owner is None:
+        return True
+    return await _owner_writes_in(context, org_id, wg_id, owner)
+
+
+async def _owner_writes_in(context: Any, org_id: str, wg_id: str, owner: str) -> bool:
+    """The owner writes in the workgroup by the verified logs (`_owner_writes`, `opened_for_start`);
+    `NOT_ACTING_REASON` without a verified log of the organization on this device."""
+    async with store_session(context.pool) as conn:
+        book = book_for(context)
+        await book.ensure_loaded(conn)
+        if book.log(org_id) is None:
+            raise cache.CredentialUnavailable(NOT_ACTING_REASON)
+        return await _writes(context, conn, org_id, wg_id, owner)
+
+
+async def writing_owner(context: Any, conn: AsyncConnection[Any], session: OwnedSession) -> str | None:
+    """The task owner while the owner still writes in the session's workgroup (`still_acting`), else None: the person
+    whose records the background GitHub work of a task (branch keeper, moved-target check, pull-request outcomes) may
+    open - a removed owner's token never acts for the task any more (ADR-636)."""
+    return await still_acting(context, conn, session.id, task_owner(session))
 
 
 async def instruction_accepted(conn: AsyncConnection[Any], session_id: str, prompt_id: str) -> None:
@@ -300,7 +419,8 @@ async def stamp(conn: AsyncConnection[Any], session: Session) -> str | None:
             "SELECT CASE WHEN s.turn_open OR EXISTS (SELECT 1 FROM runner.subagent_instruction i"
             " WHERE i.child_session_id = s.id AND i.accepted_at IS NOT NULL) THEN s.turn_actor::text"
             " ELSE (SELECT o.actor_id::text FROM runner.operation o WHERE o.child_session_id = s.id"
-            " AND o.type = 'subagent.request' AND o.actor_id IS NOT NULL ORDER BY o.created_at, o.id LIMIT 1) END"
+            " AND o.type = 'subagent.request' AND o.actor_id IS NOT NULL AND NOT o.actor_typed"
+            " ORDER BY o.created_at, o.id LIMIT 1) END"
             " FROM runner.session s WHERE s.id = %s",
             (session.id,),
         )
@@ -310,8 +430,64 @@ async def stamp(conn: AsyncConnection[Any], session: Session) -> str | None:
     return None if row is None else row[0]
 
 
+def task_owner(session: Owned) -> str | None:
+    """The owner of the session's task (`runner.session.credential_owner`), the person whose released GitHub records a
+    stand-in operation of that task may open (module docstring, "Whose GitHub records"); None while unknown."""
+    return session.owner_id
+
+
+def identity_user(operation: Acting) -> str | None:
+    """The person whose GitHub records the operation may open: the task owner (module docstring); None while unknown.
+    The acting user of the turn plays no part (KONZEPT E-72)."""
+    return operation.owner_id
+
+
+def released(body: Mapping[str, Any], wg_id: object) -> bool:
+    """The record body's sealed release `use.wgs` names the workgroup (module docstring, "Release")."""
+    use = body.get("use")
+    wgs = use.get("wgs") if isinstance(use, dict) else None
+    return isinstance(wg_id, str) and isinstance(wgs, list) and wg_id in wgs
+
+
+def _own_read(operation: Acting) -> bool:
+    """A person's own read on their own device (`github.pull_status.Reader`): no task acts, no release is needed."""
+    return getattr(operation, "own_read", False) is True
+
+
+def _exempt(operation: Acting, body: Mapping[str, Any]) -> bool:
+    """A person's own read or a copy of the operator's account (`source:"operator"`, ADR-053: no personal connection of
+    the owner) needs neither the owner's release nor the owner's write access."""
+    return _own_read(operation) or body.get("source") == "operator"
+
+
+async def _check_release(context: Any, operation: Acting, body: Mapping[str, Any]) -> None:
+    """`owner_left` while the owner no longer writes in the operation's workgroup (`_owner_writes`), `not_released`
+    unless the body is released to it - neither for an exempt body (`_exempt`)."""
+    if _exempt(operation, body):
+        return
+    if not await _owner_writes(context, operation):
+        raise cache.CredentialUnavailable(OWNER_LEFT_REASON)
+    if not released(body, getattr(operation, "wg_id", None)):
+        raise cache.CredentialUnavailable(NOT_RELEASED_REASON)
+
+
+async def _primary_released(context: Any, operation: Acting, owner: str) -> bool:
+    """The owner's primary `github` record is released to the operation's workgroup: the owner's release covers every
+    own record of the owner (module docstring, "Release"); False without a primary record (`missing`: no release was
+    ever given). Every other reason it does not open - the hub refuses or cannot be reached, this device holds no key
+    for it, it does not verify - is no missing release and fails the call as it does for the primary record itself
+    (`opened`), so the remedy "release it" is never given for a state of the hub or the device."""
+    try:
+        async with cache.opened(context, owner, "github") as primary:
+            return released(primary, getattr(operation, "wg_id", None))
+    except cache.CredentialUnavailable as unavailable:
+        if unavailable.reason == "missing":
+            return False
+        raise
+
+
 async def cached_version(conn: AsyncConnection[Any], operation: Acting, kind: str) -> int | None:
-    """The version of the identity person's cached credential of `kind` (None without one or without a record)."""
+    """The version of the task owner's cached credential of `kind` (None without an owner or record)."""
     user = identity_user(operation)
     if user is None:
         return None
@@ -321,17 +497,19 @@ async def cached_version(conn: AsyncConnection[Any], operation: Acting, kind: st
 
 @asynccontextmanager
 async def opened(context: Any, operation: Acting, kind: str) -> AsyncIterator[dict[str, Any]]:
-    """The task owner's credential body of `kind` for one use (`cache.opened`); never anybody else's."""
+    """The task owner's credential body of `kind` for one use (`cache.opened`), only while it is released to the
+    operation's workgroup; never anybody else's."""
     if kind not in PERSONAL_KINDS or needs(operation.type) != kind:
         raise ValueError("not a personal connection of this operation")
     user = identity_user(operation)
     if user is None:
-        raise cache.CredentialUnavailable("no_actor")
+        raise cache.CredentialUnavailable("no_owner")
     async with cache.opened(context, user, kind) as body:
         if kind == "github" and app.is_app(body):
             raise cache.CredentialUnavailable("app_form")  # a person's own record never holds the App form (ADR-681)
         if operator.foreign_copy(context, user, body.get("token")):
             raise cache.CredentialUnavailable("shared")
+        await _check_release(context, operation, body)
         yield body
 
 
@@ -342,23 +520,35 @@ async def opened_identity(context: Any, operation: Acting, record: Identity) -> 
         raise ValueError("not a personal connection of this operation")
     user = identity_user(operation)
     if user is None:
-        raise cache.CredentialUnavailable("no_actor")
+        raise cache.CredentialUnavailable("no_owner")
     if record.owner_kind == identities.USER and record.owner != user:
-        raise cache.CredentialUnavailable("not_actor")
+        raise cache.CredentialUnavailable("not_owner")
     async with identities.opened(context, record) as body:
-        if record.owner_kind == identities.USER and app.is_app(body):
-            raise cache.CredentialUnavailable("app_form")  # a person's own record never holds the App form (ADR-681)
-        if record.owner_kind == identities.USER and operator.foreign_copy(context, record.owner, body.get("token")):
-            raise cache.CredentialUnavailable("shared")
+        if record.owner_kind == identities.USER:
+            if app.is_app(body):  # a person's own record never holds the App form (ADR-681)
+                raise cache.CredentialUnavailable("app_form")
+            if operator.foreign_copy(context, record.owner, body.get("token")):
+                raise cache.CredentialUnavailable("shared")
+            if not _exempt(operation, body):
+                if not await _owner_writes(context, operation):
+                    raise cache.CredentialUnavailable(OWNER_LEFT_REASON)
+                if not await _primary_released(context, operation, record.owner):
+                    raise cache.CredentialUnavailable(NOT_RELEASED_REASON)
         yield body
 
 
 @asynccontextmanager
-async def opened_for_start(context: Any, owner_id: str) -> AsyncIterator[dict[str, Any]]:
-    """The session owner's own `github` body for the start's read of the organization's skills (module docstring)."""
+async def opened_for_start(context: Any, owner_id: str, org_id: str, wg_id: str) -> AsyncIterator[dict[str, Any]]:
+    """The session owner's own `github` body for the start's read of the organization's skills in the session's
+    workgroup, only while the owner writes there and released it to it (module docstring)."""
     async with cache.opened(context, owner_id, "github") as body:
         if operator.foreign_copy(context, owner_id, body.get("token")):
             raise cache.CredentialUnavailable("shared")
+        if body.get("source") != "operator":
+            if not await _owner_writes_in(context, org_id, wg_id, owner_id):
+                raise cache.CredentialUnavailable(OWNER_LEFT_REASON)
+            if not released(body, wg_id):
+                raise cache.CredentialUnavailable(NOT_RELEASED_REASON)
         yield body
 
 

@@ -25,9 +25,9 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    repository passes, KOR-30);
 4. protected branches (`branch_protected`): the branch of `create_branch`, `commit`, `push` and the head of a pull
    request;
-5. a GitHub identity may be available for the task owner (`github_not_connected`, every `github.*` type but
-   `github.list_identities`; `credentials.acting`; which identity, and whether the task owner may use it, the
-   pre-check decides, KOR-47);
+5. a GitHub identity may be available for the task (`github_not_connected`, every `github.*` type but
+   `github.list_identities`; `credentials.acting`: the task owner's records, ADR-636; which identity, and whether the
+   task may use it, the pre-check decides, KOR-47);
 6. `github.push`: the commit was created by an earlier `github.commit` of this task (`not_found`); `github.rebase`:
    an `expected_sha` was created by this task (`not_found`; its pre-check proves the branch head is such a commit);
 7. `subagent.request`: `model_id` is allowed by the model catalog for at least one access kind
@@ -62,7 +62,7 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.workvm import sync
 
 MAX_POINTERS = 32
-NOT_CONNECTED = "The task owner has not connected GitHub."
+NOT_CONNECTED = "The task owner has not connected GitHub, and no company account acts for this workgroup."
 NOT_ALLOWED = "The repository is not allowed for this workgroup."
 REPO_FIELDS = ("repo", "upstream")
 """The parameters that name a repository; each one must be on the workgroup's list when it is set (step 3)."""
@@ -601,7 +601,7 @@ class CheckRequest:
     settings: WorkgroupSettings
     catalog: Catalog
     connected: bool
-    """A GitHub identity may be available for the task owner on this device (`github.identity.available`); the
+    """A GitHub identity may be available for the task on this device (`github.identity.available`); the
     pre-check's resolution decides which one (KOR-47)."""
     task_commits: frozenset[str]
     """Commit SHAs the task created: its succeeded `github.commit` operations and the heads its `github.rebase`

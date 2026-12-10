@@ -7,7 +7,8 @@ Status: Accepted (2026-11-25); §3 corrected 2026-11-26 (what is left, all windo
 accordingly; "Sorted by"); amended by ADR-703 (2026-12-03): §1, §3b, §3c and §5 - the page also lists and counts
 the subscriptions of other owners the user's sessions may use, from the hub's new `shared` of the list, counted by
 the hub's summary (§3e); §3d changed 2026-12-07 (the switch is called "Preview"); amended by ADR-754 (2026-12-07):
-§5 - one shared with an organization names its owner to the organization's members; amended by ADR-796
+§5 - one shared with an organization names its owner to the organization's members; amended by ADR-818
+(2026-12-08, rule E-73): §3b - the hub decides on the figure of this page, no runner limit and no pool choice; amended by ADR-796
 (2026-12-08): §3 - the presentation of the page: `/subscriptions` opens with the hub's figures and the ten least free
 subscriptions, the three levels with every (i) are its full list `/subscriptions/all` (with a search over the names;
 "Sorted by" is its control "Sort by"), the charts stand behind a disclosure; every figure stays the hub's
@@ -212,6 +213,11 @@ subscriptions of the operator, records measured by the central executor, and end
    access?") comes from the runner's own limit of the task owner's subscription (`model.fallback`, `wait_until`,
    `dfx_choice`), and the pool chooses among its entries – files and shared subscriptions – itself; only the colour
    of the removed counter (red at 0 usable) followed the summary.
+   (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §3 and §6, 2026-12-08, rule E-73:
+   this no longer holds. The hub decides on the figure of this page - among the organization's subscriptions the one
+   with the most "net free" wins (`summary.account_free`) -, keeps the limits itself (`hub.access_limit`) and writes
+   the wait and `dfx_choice` of a session with its access order; no runner has a limit of its own, and no pool
+   chooses.)
    - Open (owner's decision): the token files of the platform devices (ADR-052, ADR-079/081 §6) and the shared
      subscriptions of the pool (ADR-090 §3) may name the same Claude account; the hub cannot tell, because a token
      file reports no `account_ref` (HOT-39) – only a name equal to a record's joins them. When every token file has
@@ -230,7 +236,9 @@ subscriptions of the operator, records measured by the central executor, and end
    `agent_hub.subscriptions.history`; the devices measure every 15
    minutes, so every round is a sample; the bucket bounds the rows when a device reports more often) and kept 90 days,
    like the rollups of the monitoring (job `subscriptions.prune_history`; the newest sample of a subscription the page
-   lists stays whatever its age, as the page counts its newest reading). The hub reads, of each own record, of each record of
+   lists stays whatever its age, as the page counts its newest reading; since rule [E-66](../KONZEPT.md#e-66) the
+   90 days bound what the hub reads, and the older samples are kept in `hub.row_history`, `02-data-model.md` §2.10).
+   The hub reads, of each own record, of each record of
    `shared` ([ADR-703](703-subscriptions-my-tasks-may-use.md) §3) and, for the
    organizations the platform log grants them, of each token file the devices list now (the files the page lists), the
    newest sample before a span and the newest sample of each of its steps, and computes every point with the rule of

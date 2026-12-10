@@ -26,12 +26,12 @@ registration runs in one transaction:
    - H1 the session has not ended (`stopped`/`failed`) and its task is not closed - else `denied` (`rights_denied`);
    - `local_check: "rejected"` - `rejected` with the runner's error code, without H2-H6;
    - H2 the task owner (the actor) has `wg:write` on the workgroup now - else `denied` (`rights_denied`);
-   - H2a the GitHub identity (ADR-078 sections 2, 3 and 6; else `denied` with `rights_denied`): `triggered_by` names
-     an active member of the task's org; `github_identity` names an existing `github` record that the task owner
-     (ADR-628) may use in the hub's lenient form (`agent_hub.github.identities`: own, or -
-     never in a private organization, ADR-113 - a company record of an org in which the human is an active member, so
-     an older runner cannot act with a company account in a private organization either); a `github.*` type without
-     `github_identity`
+   - H2a the GitHub identity (ADR-078 sections 2, 3 and 6 as amended by ADR-636; else `denied` with `rights_denied`):
+     `github_identity` names an existing `github` record that the task owner may use in the hub's lenient form
+     (`agent_hub.github.identities`: own, or - never in a private organization, ADR-113 - a company record of an org in
+     which the owner is an active member, so an older runner cannot act with a company account in a private
+     organization either). The person of the turn (`triggered_by`) decides nothing (KONZEPT E-72): a `triggered_by`
+     that names no active member only leaves the audit without a person; a `github.*` type without `github_identity`
      (an older runner; `github.request_connection` and `github.list_identities` act with no identity) is denied while
      the session or the task names an identity or a default of the task's workgroup or org exists, so an old runner
      never acts with another account than the chosen one;
@@ -60,12 +60,19 @@ registration runs in one transaction:
    (`agent_hub.tasks.requests`, ADR-351; refused `params_invalid` before by H4a when its `person_request` is missing or
    names nobody it may reach) and answers its ID (`request_task_id`). An accepted `subagent.request` creates the child
    session (`agent_hub.operations.children`; its `github_identity` is the registration's, else the parent session's,
-   its `triggered_by` the registration's, ADR-083 section 2, its `agent_profile` the snapshot of `child_profile`,
-   ADR-094 section 1, named `analysis` on an analysis task, ADR-097 section 2) and answers its ID, and when the
-   registration named a `child_profile` the child's effective profile (`child_profile`); `child_elsewhere: true` when
-   the hub placed the child on another device than the requesting one (ADR-631 section 7, only behind
-   `AGENT_HUB_CAPACITY_MOVE`). A `subagent.request` naming a `github_identity` passes the feature gate of the org first
-   (`409 peer_outdated`, nothing stored).
+   its `triggered_by` the registration's while it names an active member of the org, else nobody -
+   `steps.on_behalf_of`, ADR-083 section 2, ADR-636 -, its `agent_profile` the snapshot of `child_profile`, ADR-094
+   section 1, named `analysis` on an analysis task, ADR-097 section 2) and answers its ID, and when the registration
+   named a `child_profile` the child's effective profile (`child_profile`); `child_elsewhere: true` when the hub placed
+   the child on another device than the requesting one (ADR-631 section 7, only behind `AGENT_HUB_CAPACITY_MOVE`). The
+   hub decides the model access of the child in the same transaction, for the model the registration names
+   (`child_model`, ADR-818 section 5), and answers the order as `child_access` - only to a device whose runner
+   announced `model.access_order`, because the parser of an older runner refuses unknown fields of this answer (null
+   while the hub made no decision) -, and with it `child_model` `{model_id, required}`: the model the hub decided that
+   access for - the registration's, else the task's, both required, else the owner's default -, so the child's runner
+   starts it on that model and as a required one where the hub says so, also when the request named none (ADR-641
+   section 2). A `subagent.request` naming a `github_identity` passes the feature gate of the org first (`409
+   peer_outdated`, nothing stored).
 
 5a. A `test.run` registered with `workspace_copy` (ADR-631 section 8, `agent_hub.handover.runs`): the copy is checked
    with the session (`400 request_invalid` at `/workspace_copy`) only for a new operation - a repeated registration
@@ -93,17 +100,19 @@ from agent_hub.attention import store as attention
 from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.audit.recorder import unchanged
-from agent_hub.auth.fields import B64u32, Strict, Uuid7
+from agent_hub.auth.fields import B64u32, ModelId, Strict, Uuid7
 from agent_hub.capacity import marks
 from agent_hub.central import store as central
 from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIMITS, SubagentLimits
+from agent_hub.device.features import MODEL_ACCESS_ORDER, announced
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.github import identities
 from agent_hub.handover import runs
+from agent_hub.models import access
 from agent_hub.operations import children, dedupe, limits, remote
 from agent_hub.operations.children import Parent
-from agent_hub.operations.steps import OperationRef, add_transition, audit_step
+from agent_hub.operations.steps import OperationRef, add_transition, audit_step, on_behalf_of
 from agent_hub.operations.types import MAIN_ONLY, OPERATION_TYPES, PERSON_REQUEST, SUBAGENT_REQUEST, window
 from agent_hub.orgs import rights
 from agent_hub.outbox.base import moment
@@ -159,6 +168,9 @@ class RegistrationRequest(Strict):
     github_identity: Uuid7 | None = None
     triggered_by: Uuid7 | None = None
     child_profile: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,39}$")] | None = None
+    child_model: ModelId | None = None
+    """For `subagent.request`: the model the request asked for (ADR-818 section 5); the hub decides the child's access
+    for it as a required model."""
     person_request: requests.PersonRequest | None = None
     workspace_copy: WorkspaceCopy | None = None
 
@@ -241,9 +253,12 @@ def _answer(
     child: UUID | None,
     *,
     with_profile: bool = False,
+    with_access: bool = False,
 ) -> dict[str, Any]:
     """The response body of a decision; `child_profile` (the child's effective profile) only for a registration that
-    named one (an older runner never does and would not know the field)."""
+    named one (an older runner never does and would not know the field), `child_access` (the child's access order,
+    null without a decision) and `child_model` (the model that order was decided for and whether it is required,
+    `access.model_of`) only with `with_access`: for a device whose runner obeys the orders."""
     body: dict[str, Any] = {"state": state}
     if state in ("denied", "rejected"):
         body["error_code"] = error_code
@@ -265,6 +280,10 @@ def _answer(
         if with_profile:
             found = profiles.effective(connection, child)
             body["child_profile"] = None if found is None else found.as_json()
+        if with_access:
+            body["child_access"] = access.orders(connection, [child]).get(str(child))
+            # the model that order was decided for: the child starts on it, required where the hub says so
+            body["child_model"] = access.model_of(connection, child)
     return body
 
 
@@ -290,7 +309,7 @@ def _replay(connection: Connection, request: RegistrationRequest, params_event_i
     row = _one(
         connection,
         "SELECT session_id, task_id, wg_id, type, created_at, dedupe_epoch, dedupe_tag, params_event_id, duplicate_of,"
-        " github_identity, triggered_by FROM hub.operation WHERE id = %s",
+        " github_identity, triggered_by, device_id FROM hub.operation WHERE id = %s",
         (operation,),
     )
     decision = _one(
@@ -334,7 +353,15 @@ def _replay(connection: Connection, request: RegistrationRequest, params_event_i
     if stored != given or not local_error_matches:
         raise HubError("id_conflict")
     child = children.child_of(connection, operation)
-    body = _answer(connection, decision[0], decision[1], row[8], child, with_profile=request.child_profile is not None)
+    body = _answer(
+        connection,
+        decision[0],
+        decision[1],
+        row[8],
+        child,
+        with_profile=request.child_profile is not None,
+        with_access=announced(connection, row[11], MODEL_ACCESS_ORDER),
+    )
     captured = requests.request_task(connection, operation)
     if captured is not None:
         body["request_task_id"] = str(captured)
@@ -374,10 +401,7 @@ def _limits(
 
 def _identity_allowed(connection: Connection, request: RegistrationRequest, task: TaskRow) -> bool:
     """H2a (module docstring)."""
-    if request.triggered_by is not None and not identities.is_member(connection, task.org_id, request.triggered_by):
-        return False
     if request.github_identity is not None:
-        # ADR-628: an identity the task owner may use
         return identities.usable_by(connection, request.github_identity, task.owner_id, org_id=task.org_id)
     if not request.type.startswith(GITHUB_PREFIX) or request.type in IDENTITY_FREE:
         return True
@@ -403,14 +427,6 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
         return False
     child = profiles.resolve(connection, task.org_id, task.wg_id, request.child_profile)
     return child is not None and profile_model.within(child, profile)
-
-
-def _person(connection: Connection, task: TaskRow, triggered_by: UUID | None) -> UUID | None:
-    """`on_behalf_of` of the registration's audit row: its `triggered_by` while that names an active member of the
-    task's org (H2a); a refused stranger is no person the agent acted for (ADR-095 section 4)."""
-    if triggered_by is None or not identities.is_member(connection, task.org_id, triggered_by):
-        return None
-    return triggered_by
 
 
 def _refusal(
@@ -442,14 +458,14 @@ def _person_refusal(connection: Connection, request: RegistrationRequest, task: 
     """H4a: a `person.request` without its request or for nobody it may reach is `rejected` (ADR-351)."""
     if request.type != PERSON_REQUEST:
         return None
-    refused = requests.refusal(connection, request.person_request, task, _asker(connection, task, request))
+    refused = requests.refusal(connection, request.person_request, task, _asker(task))
     return None if refused is None else ("rejected", refused)
 
 
-def _asker(connection: Connection, task: TaskRow, request: RegistrationRequest) -> UUID:
-    """The person a session acts for: the registration's `triggered_by` while an active member, else the owner."""
-    triggered_by = None if request.triggered_by is None else UUID(request.triggered_by)
-    return _person(connection, task, triggered_by) or task.owner_id
+def _asker(task: TaskRow) -> UUID:
+    """The person a session asks as: the task owner - the agent acts as the agent of its task (KONZEPT E-72, ADR-636);
+    the person of the turn (`triggered_by`, for a typed turn a guess) is named in the audit only and owns nothing."""
+    return task.owner_id
 
 
 def _decide(
@@ -643,6 +659,8 @@ def register(
         github_identity=None if request.github_identity is None else UUID(request.github_identity),
         triggered_by=None if request.triggered_by is None else UUID(request.triggered_by),
     )
+    # the person the audit names and a child is started for: an active member of the org, else nobody (ADR-636)
+    person = on_behalf_of(connection, task.org_id, ref.triggered_by)
     audit_step(
         connection,
         ref,
@@ -653,12 +671,11 @@ def register(
         error_code=error_code,
         duplicate_of=duplicate_of,
         local_check=request.local_check,
-        on_behalf_of=_person(connection, task, ref.triggered_by),
+        on_behalf_of=person,
     )
     outcome = Outcome({})
-    child = None
-    if state == "accepted" and request.type == SUBAGENT_REQUEST:
-        child = children.create_child(
+    child = (
+        children.create_child(
             connection,
             task,
             parent,
@@ -666,7 +683,7 @@ def register(
             now,
             effects=outcome.effects,
             github_identity=request.github_identity,
-            triggered_by=None if request.triggered_by is None else UUID(request.triggered_by),
+            triggered_by=person,
             agent_profile=None
             if request.child_profile is None
             else profiles.for_task(  # H2b resolved the name before it accepted
@@ -676,10 +693,20 @@ def register(
                     profile_model.Profile, profiles.resolve(connection, task.org_id, task.wg_id, request.child_profile)
                 ),
             ),
+            requested_model=request.child_model,
             capacity_move=capacity_move,
         )
+        if state == "accepted" and request.type == SUBAGENT_REQUEST
+        else None
+    )
     outcome.body = _answer(
-        connection, state, error_code, duplicate_of, child, with_profile=request.child_profile is not None
+        connection,
+        state,
+        error_code,
+        duplicate_of,
+        child,
+        with_profile=request.child_profile is not None,
+        with_access=announced(connection, device, MODEL_ACCESS_ORDER),
     )
     _announce_executor(outcome, executor)
     if copy is not None:
@@ -696,7 +723,7 @@ def register(
             operation=operation,
             session=parent.id,
             device=device,
-            owner=_asker(connection, task, request),
+            owner=_asker(task),
             now=now,
             effects=outcome.effects,
         )

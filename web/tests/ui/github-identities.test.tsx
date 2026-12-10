@@ -161,6 +161,59 @@ describe('own accounts in the settings', () => {
     await waitFor(() => expect(screen.getAllByTestId('github.accounts.item')).toHaveLength(1));
   });
 
+  it('names the release that could not follow the primary mark (ADR-636)', async () => {
+    const { t, hub } = await setup();
+    const primary = await sealed(t, { body: { ...BODY, use: { wgs: [t.wg] } } });
+    own(hub, OWN, primary, { primary: true });
+    own(hub, SECOND, await sealed(t, { id: SECOND, body: { ...BODY, login: 'octo-two' } }));
+    let stored: unknown = primary;
+    const puts: unknown[] = [];
+    t.client.on('GET /v1/me/credentials/github', () => ({ record: stored }));
+    t.client.on('PUT /v1/me/credentials/github', (body) => {
+      puts.push(body);
+      if (puts.length > 1) throw new HubError('forbidden', 403); // the release given to the new primary record
+      stored = (body as { record: unknown }).record;
+      return { version: 2 };
+    });
+    t.client.on(`PUT /v1/github-identities/${SECOND}/primary`, () => ({}));
+    settings(t);
+    const items = await screen.findAllByTestId('github.accounts.item');
+    fireEvent.click(within(items[1]!).getByTestId('github.accounts.make-primary'));
+    expect(await screen.findByTestId('github.accounts.release-not-moved')).toHaveTextContent(
+      'the connection acts in no',
+    );
+    // each workgroup to release it to again, by its name
+    expect(screen.getByTestId(`github.accounts.release-not-moved.${t.wg}`).textContent).not.toBe('');
+    expect(t.client.of(`PUT /v1/github-identities/${SECOND}/primary`)).toHaveLength(1);
+    expect(screen.queryByTestId('github.accounts.failed')).toBeNull();
+  });
+
+  it('names the release that could not be given back after a refused promotion (ADR-636)', async () => {
+    const { t, hub } = await setup();
+    const primary = await sealed(t, { body: { ...BODY, use: { wgs: [t.wg] } } });
+    own(hub, OWN, primary, { primary: true });
+    own(hub, SECOND, await sealed(t, { id: SECOND, body: { ...BODY, login: 'octo-two' } }));
+    let stored: unknown = primary;
+    const puts: unknown[] = [];
+    t.client.on('GET /v1/me/credentials/github', () => ({ record: stored }));
+    t.client.on('PUT /v1/me/credentials/github', (body) => {
+      puts.push(body);
+      if (puts.length > 1) throw new HubError('forbidden', 403); // the give-back
+      stored = (body as { record: unknown }).record;
+      return { version: 2 };
+    });
+    t.client.on(`PUT /v1/github-identities/${SECOND}/primary`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    settings(t);
+    const items = await screen.findAllByTestId('github.accounts.item');
+    fireEvent.click(within(items[1]!).getByTestId('github.accounts.make-primary'));
+    const alert = await screen.findByTestId('github.accounts.release-not-moved');
+    expect(alert).toHaveAttribute('data-promoted', 'false');
+    expect(alert).toHaveTextContent('did not become primary');
+    expect(screen.getByTestId(`github.accounts.release-not-moved.${t.wg}`).textContent).not.toBe('');
+  });
+
   it("lists only the user's own accounts, never a company account of the organization", async () => {
     const { t, hub } = await setup();
     own(hub, OWN, await sealed(t), { primary: true });
@@ -576,7 +629,7 @@ describe('which account writes (ADR-113)', () => {
     const select = await screen.findByTestId('composer.identity');
     expect(within(select).getAllByRole('option')).toHaveLength(2); // Automatic and the own account
     expect(screen.getByTestId('composer.identity.private')).toHaveTextContent(
-      'always use the own GitHub account of the task owner',
+      "always use the task owner's own GitHub account, where the owner released it",
     );
   });
 
@@ -828,7 +881,9 @@ describe('the identity of a task', () => {
 
   it('says in a private organization that the own account always acts', async () => {
     await taskPage({ github_identity: null }, { private: true });
-    expect(await screen.findByTestId('task.identity.private')).toHaveTextContent('always use the own GitHub account');
+    expect(await screen.findByTestId('task.identity.private')).toHaveTextContent(
+      "always use the task owner's own GitHub account",
+    );
     expect(screen.getByTestId('task.identity.own')).toBeVisible();
   });
 

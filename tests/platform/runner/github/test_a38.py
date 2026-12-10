@@ -25,7 +25,7 @@ from agent_runner.github.client import GitHubError, GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 
-from ..credentials.kit import ALICE, Env, github_body, kit_env, make_record
+from ..credentials.kit import ALICE, RELEASED_WG, Env, github_body, kit_env, make_record
 from ..sync.fakehub import CONTRACTS
 from .comment_texts import FIRST_RUN, SECOND_RUN, example
 
@@ -106,6 +106,7 @@ def context_for(env: Env, params: dict[str, Any]) -> OperationContext:
         type="github.comment",
         actor_id=ALICE,
         owner_id=ALICE,
+        wg_id=RELEASED_WG,
         created_at=datetime.now(UTC) - timedelta(milliseconds=250),
     )
     return OperationContext(

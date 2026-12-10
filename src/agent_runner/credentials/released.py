@@ -1,14 +1,14 @@
-"""A person's sealed credential that its owner released to workgroups, opened on the device for one operation of the
-owner's own instruction - the one check of `dfx.debug` (ADR-110 section 3) and of the Cloudflare Pages operations
+"""A person's sealed credential that its owner released to workgroups, opened on the device for one operation of a
+task of the owner - the one check of `dfx.debug` (ADR-110 section 3) and of the Cloudflare Pages operations
 (ADR-524 section 3), and the one way their executors pass a message of the outside service on.
 
 `open_released(context, operation, session, kind, texts)` returns `(record_id, owner_id, body)` of the task owner's
 record of `kind`, or raises `CheckFailed` with the remedy of `texts` (E-05):
 
-- the operation belongs to a task of the owner (`session.owner_id`) and the person whose instruction started the turn
-  is that owner (`operation.actor_id`; a shared session's other writers and a turn of unknown origin use nobody's
-  credential; a continuation the platform writes for the owner's own interrupted turn acts for the owner, HOT-28) -
-  `rights_denied` `not_owner`;
+- the operation belongs to a task of the owner (`session.owner_id`) - `rights_denied` `owner_unknown` for a session
+  whose owner is not known. Who started the turn plays no part (KONZEPT E-72, point 3A for the debug sign-in, ADR-636):
+  the agent acts as the agent of its task, so a prompt of any writer of the task, a typed turn and a continuation of
+  the platform use the owner's released record alike; the owner's release to the workgroup (below) is the consent;
 - the record verifies and opens under the owner's `CK` on this device (`credentials.cache`) - `not_found` with
   `missing` (no record), `key_missing` (the record exists, another device holds its `CK`) or `unusable` (it does not
   verify or open); a hub that cannot be reached is `hub_unreachable` `unreachable`;
@@ -27,7 +27,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from agent_runner.credentials import cache
+from agent_runner.credentials import acting, cache
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.orgs.book import book_for
@@ -39,7 +39,7 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 class Texts:
     """The refusals of one credential kind, each naming its remedy."""
 
-    not_owner: str
+    owner_unknown: str
     missing: str
     key_missing: str
     unusable: str
@@ -47,20 +47,13 @@ class Texts:
     unreachable: str
 
 
-def released_to(body: dict[str, Any], wg_id: str) -> bool:
-    """The body's sealed release `use.wgs` names `wg_id`."""
-    use = body.get("use")
-    wgs = use.get("wgs") if isinstance(use, dict) else None
-    return isinstance(wgs, list) and wg_id in wgs
-
-
 async def open_released(
     context: Any, operation: Any, session: Any, kind: str, texts: Texts
 ) -> tuple[str, str, dict[str, Any]]:
     """The owner's released record of `kind` for this operation (module docstring); `CheckFailed` otherwise."""
     owner = session.owner_id
-    if owner is None or operation.actor_id != owner:
-        raise CheckFailed("rights_denied", message=texts.not_owner)
+    if owner is None:
+        raise CheckFailed("rights_denied", message=texts.owner_unknown)
     try:
         async with store_session(context.pool) as conn:
             cached = await cache.cached(conn, owner, kind)
@@ -76,7 +69,8 @@ async def open_released(
     except (HubRefusal, HubTransportError):
         raise CheckFailed("hub_unreachable", message=texts.unreachable) from None
     log = book_for(context).log(session.org_id)
-    if not released_to(body, session.wg_id) or log is None or log.state.explicit_access(owner, session.wg_id) is None:
+    access = None if log is None else log.state.explicit_access(owner, session.wg_id)
+    if not acting.released(body, session.wg_id) or access is None:
         body.clear()
         raise CheckFailed("rights_denied", message=texts.not_released)
     return str(record["header"]["id"]), owner, body

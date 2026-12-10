@@ -29,9 +29,7 @@ def test_a_default_run_keeps_the_pictures(store: Store) -> None:
     session = store.session()
     pictures = [store.event(session, BROWSER, size=500) for _ in range(3)]
     screen = store.event(session)
-    done = cleanup.cleanup(
-        cleanup.Run(store.hub.pool, store.now(), cleanup.Settings(keep=1, closed_days=30), io.StringIO())
-    )
+    done = cleanup.cleanup(cleanup.Run(store.hub.pool, store.now(), cleanup.Settings(), io.StringIO()))
     assert "browser" not in done
     assert done["terminal"] == Pruned(1, 100)
     assert store.seqs(session, BROWSER) == pictures
@@ -45,7 +43,7 @@ def test_the_browser_phase_removes_them_into_the_same_account(store: Store) -> N
     orphan = store.event(None, BROWSER, size=500)
     output = store.event(session, "session.output")
     out = io.StringIO()
-    run = cleanup.Run(store.hub.pool, store.now(), cleanup.Settings(keep=1, closed_days=30, batch=2, pause_ms=0), out)
+    run = cleanup.Run(store.hub.pool, store.now(), cleanup.Settings(batch=2, pause_ms=0), out)
     assert cleanup.cleanup(run, ("browser",)) == {"browser": Pruned(4, 2000)}
     assert store.seqs(session, BROWSER) == []
     assert store.seqs(session) == [screen]  # the phase removes nothing but pictures

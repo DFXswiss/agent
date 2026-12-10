@@ -63,7 +63,7 @@
   "waiting.repo": "Repository",
   "waiting.other.connection": "Waiting for {owner} to connect GitHub.",
   "waiting.owner.unknown": "the task owner",
-  "waiting.person.unknown": "another person",
+  "waiting.person.unknown": "the task owner",
   "waiting.done.connection": "GitHub is connected – the task goes on.",
   "waiting.expired.connection": "Expired: GitHub was not connected in time.",
   "waiting.count": "{count} operations wait.",
@@ -89,5 +89,13 @@
   "waiting.access.link.new_token": "Create a token for {owner}",
   "waiting.access.link.check_access": "Open the repository at GitHub",
   "source.operator": "Account of DFX",
-  "scopes.none.operator": "Permissions: those of the DFX account."
+  "scopes.none.operator": "Permissions: those of the DFX account.",
+  "release.label": "Workgroups where the agents of your tasks act with your own GitHub accounts",
+  "release.intro": "The agent of a task acts as the agent of its task, whoever instructs it. It uses your own GitHub accounts - this one and every further account of yours - only in the workgroups checked here; elsewhere only company accounts of the workgroup or the DFX account act.",
+  "release.none": "You have explicit access to no workgroup.",
+  "release.save": "Save the release",
+  "release.saved": "Saved.",
+  "release.failed": "Saving failed: {reason}",
+  "release.workgroup": "{workgroup} ({org})",
+  "connect.release-note": "Connecting here also releases your own GitHub accounts to this task's workgroup: the agents of your tasks there act with them. Settings, GitHub shows and changes the release."
 }
