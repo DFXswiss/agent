@@ -14,7 +14,9 @@ root, never `agent-orch`, whose state directory holds the agent's keys), no netw
 private work directory in RAM of `TMP_SIZE_MAX` (`TMP_DIR`, `TemporaryFileSystem`), no devices and no shared IPC, an
 empty root of its own (`ROOT_DIR`) in which it sees, read-only, only the system's programs and libraries
 (`SYSTEM_PATHS`), the script, the engine and the Ogg reader (`LinuxTranscriber.visible`) - no other file of the guest,
-also none that every account may read -, a read-only system, the system call set of a service for the native
+also none that every account may read -, a read-only system in which the unit writes only its work directory, its
+own `/run` (`PRIVATE_RUN`) and its own `/tmp` and `/var/tmp` (`PrivateTmp`), all of them private to the unit and gone
+with it, the system call set of a service for the native
 architecture only, no capabilities, no other processes visible, no kernel tunables, modules, logs, clock, host name
 or control groups to change, no namespaces, no realtime scheduling, a locked personality, files only for its own
 user (`UMask=0077`), at most `TASKS_MAX` tasks and files of at most `FILE_SIZE_MAX`, no core dump and no swap
@@ -126,13 +128,23 @@ ROOT_DIR = "/run/agent-transcribe/root"
 what `BindReadOnlyPaths` names (`LinuxTranscriber.visible`), so a crafted audio that takes over the decoder or the
 engine reads no file of the guest that every account may read - not `/etc`, `/opt/agent-guest`, `/var` or `/home`
 (ADR-835 section 3). Not `TemporaryFileSystem=/`, which systemd 255 ignores without a word (measured: the unit saw
-the whole root); systemd leaves the empty mount points of the bound paths in this directory."""
+the whole root); systemd leaves the empty mount points of the bound paths in this directory. `MountAPIVFS` also gives
+the unit a `/run` of its own (`PRIVATE_RUN`)."""
+PRIVATE_RUN = "/run"
+"""The unit's own `/run`: `MountAPIVFS` with `RootDirectory` mounts a fresh file system in RAM there (tmpfs, mode 1777,
+no size of its own), which the unit can write. It is private - the guest's `/run`, this module's `ROOT_DIR` among it,
+is not in it, and nothing written there reaches the guest -, its pages count to the unit's `MEMORY_MAX` (with no swap
+they never reach a disk), every file in it is bound by `LimitFSIZE` (`FILE_SIZE_MAX`), and it is gone with the unit.
+The script writes nothing there (its work directory is `TMP_DIR`). Measured on systemd 255; a Linux test checks it from
+inside the real unit, and that writes to the root, `/etc`, `/var` and the bound system fail."""
 SYSTEM_PATHS = ("/usr/bin", "/usr/lib", "-/usr/lib64", "/bin", "/lib", "-/lib64")
 """The system's programs and libraries the script runs - `bash`, `python3` with its standard library, `opusdec`, the
 coreutils, `grep` and the shared libraries of these and of the engine, with the dynamic linker; `/bin`, `/lib` and
 `/lib64` are links into `/usr` on Ubuntu 24.04 and are bound as the directories they point to; `/usr/lib64` and `/lib64`
 are optional (`-`), the native aarch64 system has neither. Not `/usr/local`, `/usr/share`, `/usr/sbin` or `/etc` (the
-dynamic linker finds the libraries in its built-in directories without `/etc/ld.so.cache`)."""
+dynamic linker finds the libraries in its built-in directories without `/etc/ld.so.cache`). So a program of `/usr/bin`
+that is a link through `/etc/alternatives` (`awk`, `editor`) does not run in the unit; the script uses none (a Linux
+test checks its tools and that `awk` does not run)."""
 TASKS_MAX = 64
 """The unit's processes and threads: the script, the decoder and the engine's `THREADS` with its helpers."""
 FILE_SIZE_MAX = 40 * 1024 * 1024
@@ -145,8 +157,9 @@ data claims a shorter length than it holds cannot fill the unit's `TMP_DIR`: the
 large."""
 TMP_DIR = "/dev/shm"
 """The script's work directory (`TMPDIR`): a file system in RAM of the unit's own (`TemporaryFileSystem` over the
-private `/dev` of `PrivateDevices`). Not `/tmp`: `DynamicUser` always gives the unit a private `/tmp` on the disk,
-which hides a `TemporaryFileSystem` there (measured on systemd 255)."""
+private `/dev` of `PrivateDevices`). Not `/tmp`: `DynamicUser` always gives the unit a private `/tmp` (and `/var/tmp`)
+on the disk, which hides a `TemporaryFileSystem` there (measured on systemd 255); both are the unit's own, writable and
+gone with it, and the script writes neither. Not `PRIVATE_RUN` either: it has no size of its own."""
 TMP_SIZE_MAX = FILE_SIZE_MAX + MAX_AUDIO_BYTES + 4 * 1024 * 1024
 """The size of `TMP_DIR`: the WAV of `FILE_SIZE_MAX`, the audio of `MAX_AUDIO_BYTES` and 4 MiB for the transcript. Its
 pages count to the unit's `MEMORY_MAX` and, with no swap, never reach a disk."""
@@ -362,10 +375,14 @@ class LinuxTranscriber:
 
     def visible(self) -> tuple[str, ...]:
         """What the unit sees of the guest's files (`BindReadOnlyPaths`, read-only, in its empty root `root_dir`; beside
-        them only its own API file systems, `/tmp` and work directory): `SYSTEM_PATHS`, the script, the engine and the
-        Ogg reader. The engine and the reader are optional (`-`): without them the script fails as for a broken image or
-        audio, not the unit's start."""
-        return (*SYSTEM_PATHS, self.script, f"-{self.engine_dir}", f"-{self.ogg_reader}")
+        them only its own API file systems with its own `/run` (`PRIVATE_RUN`), its own `/tmp` and `/var/tmp` and its
+        work directory): `SYSTEM_PATHS`, the script, the engine and the Ogg reader. The script and the Ogg reader are
+        required: without the reader the unit does not start, a failed call (`UNAVAILABLE`, the voice message is handed
+        over again) - bound as optional, the script would run without it and answer its missing reader as audio without
+        a transcript (`EXIT_NO_TRANSCRIPT`), a final verdict on the audio. The engine's directory is optional (`-`): a
+        missing engine is a child that cannot be run, which the script answers as a broken image
+        (`EXIT_UNAVAILABLE`)."""
+        return (*SYSTEM_PATHS, self.script, f"-{self.engine_dir}", self.ogg_reader)
 
     def argv(self, unit: str) -> list[str]:
         """The command line of the unit named `unit` (`UNIT_PREFIX` and a random part)."""

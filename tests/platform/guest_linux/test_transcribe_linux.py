@@ -9,12 +9,15 @@ none of the guest's files that every account may read.
 
 from __future__ import annotations
 
+import os
+import re
 import resource
 import shlex
 import shutil
 import signal
 import subprocess
 import textwrap
+import uuid
 import wave
 from pathlib import Path
 from typing import Any
@@ -55,6 +58,24 @@ file size bound of its shell (`ulimit -f`, in blocks of 512 bytes in `/bin/sh`),
 (`SOCKETS`)."""
 
 
+def _reader() -> str:
+    """A copy of the Ogg reader outside `/root` and `/home` (which `ProtectHome` hides), readable by every account: the
+    unit binds the reader as required (`LinuxTranscriber.visible`), so a unit of these tests needs one that exists."""
+    directory = TEST_ROOT / "transcribe-reader"
+    directory.mkdir(mode=0o755, parents=True, exist_ok=True)
+    for path in (TEST_ROOT, directory):
+        path.chmod(0o755)
+    reader = directory / "ogg.py"
+    shutil.copy(ogg_module.__file__, reader)
+    reader.chmod(0o644)
+    return str(reader)
+
+
+def _shell() -> LinuxTranscriber:
+    """The transcriber whose unit runs `/bin/sh` in place of the script, with every pinned setting."""
+    return LinuxTranscriber(script="/bin/sh", ogg_reader=_reader())
+
+
 def test_the_real_unit_starts_with_every_setting() -> None:
     """The work directory is a file system in RAM of `TMP_SIZE_MAX`, the umask 0077, the user a dynamic one (not
     root), the out-of-memory killer's score raised by `OOM_SCORE_ADJUST` (ended before the guest's processes), the
@@ -63,7 +84,7 @@ def test_the_real_unit_starts_with_every_setting() -> None:
     (`PrivateNetwork=yes`), and no socket at all can be opened (`RestrictAddressFamilies=` with the empty list): not
     even `AF_UNIX`."""
     transcribe.empty_root(transcribe.ROOT_DIR)
-    argv = LinuxTranscriber(script="/bin/sh").argv(f"{transcribe.UNIT_PREFIX}probe")
+    argv = _shell().argv(f"{transcribe.UNIT_PREFIX}probe")
     done = subprocess.run([*argv, "-c", PROBE], capture_output=True, timeout=60, check=False)
     assert done.returncode == 0, done.stderr
     lines = done.stdout.decode().splitlines()
@@ -83,34 +104,50 @@ def test_the_real_unit_starts_with_every_setting() -> None:
 
 GUEST_FILES = ("/etc/passwd", "/etc/hostname", "/var/lib/dpkg/status", "/usr/share/common-licenses/GPL-3")
 """Files of every Ubuntu 24.04 system that every account may read, outside the unit's bound paths."""
+READ_ONLY = ("/", "/etc", "/var", "/usr/bin", "/usr/lib")
+"""The directories of the unit that it cannot write: its root, `/etc`, `/var` and the bound system."""
 VIEW = (
     'echo "root $(ls -A / | tr "\\n" " ")"; echo "usr $(ls -A /usr | tr "\\n" " ")";'
     f' for path in {" ".join(GUEST_FILES)} "$SECRET"; do'
     '   if cat "$path" >/dev/null 2>&1; then echo "$path readable"; else echo "$path hidden"; fi; done;'
-    ' touch /usr/bin/written 2>/dev/null && echo "usr writable" || echo "usr read-only";'
-    ' touch /written 2>/dev/null && echo "root writable" || echo "root read-only"'
+    f" for path in {' '.join(READ_ONLY)}; do"
+    '   (echo x >"${path%/}/written") 2>/dev/null && echo "$path writable" || echo "$path read-only"; done;'
+    f' echo "run $(findmnt -no FSTYPE -T {transcribe.PRIVATE_RUN}) $(stat -c %a {transcribe.PRIVATE_RUN})";'
+    f' (echo x >"{transcribe.PRIVATE_RUN}/$MARK") 2>/dev/null && echo "run writable" || echo "run read-only";'
+    f' [ -e {Path(transcribe.ROOT_DIR).parent} ] && echo "run the guest\'s" || echo "run its own";'
+    " for path in /tmp /var/tmp; do"
+    '   (echo x >"$path/written") 2>/dev/null && echo "$path writable" || echo "$path read-only";'
+    '   grep -q " $path/systemd-private-[^ ]*/tmp $path " /proc/self/mountinfo && echo "$path its own"'
+    ' || echo "$path the guest\'s"; done'
 )
 """Reports from inside the unit what it sees of the file system: the entries of its root and of `/usr`, whether it can
-read the guest's files that every account may read (`GUEST_FILES` and `SECRET`, a world-readable file of the test) and
-whether it can write the bound system or its root."""
+read the guest's files that every account may read (`GUEST_FILES` and `SECRET`, a world-readable file of the test),
+whether it can write its root, `/etc`, `/var` and the bound system (`READ_ONLY`), the file system and mode of its
+`/run` (`PRIVATE_RUN`), whether it can write a file `MARK` there and whether that `/run` holds the guest's
+(`ROOT_DIR`'s parent is in the guest's `/run`), and whether its `/tmp` and `/var/tmp` are writable and its own
+(`PrivateTmp`: a `systemd-private-*` directory of the guest's own `/tmp` or `/var/tmp`)."""
 
 
 def test_the_real_unit_sees_none_of_the_guest_s_files() -> None:
     """The unit's root is empty but for its API file systems, `/tmp` and the bound paths (`RootDirectory`,
     `BindReadOnlyPaths`; systemd leaves the empty mount points of the bound paths in it, names without content): a
     file of the guest that every account may read - `/etc/passwd`, the package list under `/var`, a file of
-    `/usr/share`, a world-readable file of the test - cannot be read, and nothing can be written; the same files outside
-    the unit can be read."""
+    `/usr/share`, a world-readable file of the test - cannot be read; the same files outside the unit can be read. The
+    unit writes nothing in its root, `/etc`, `/var` or the bound system; what it can write is its own: the `/run` of
+    `MountAPIVFS` (`PRIVATE_RUN`), a file system in RAM of mode 1777 without the guest's `/run` in it, whose file does
+    not reach the guest's `/run`, and the `/tmp` and `/var/tmp` of `PrivateTmp`."""
     TEST_ROOT.mkdir(mode=0o755, parents=True, exist_ok=True)
     TEST_ROOT.chmod(0o755)
     secret = TEST_ROOT / "world-readable.txt"
     secret.write_text("not for the transcription\n")
     secret.chmod(0o644)
+    mark = f"agent-transcribe-test-{uuid.uuid4().hex}"
     transcribe.empty_root(transcribe.ROOT_DIR)
-    argv = LinuxTranscriber(script="/bin/sh").argv(f"{transcribe.UNIT_PREFIX}view")
+    argv = _shell().argv(f"{transcribe.UNIT_PREFIX}view")
     done = subprocess.run(
-        [*argv[:6], f"--setenv=SECRET={secret}", *argv[6:], "-c", VIEW], capture_output=True, timeout=60, check=False
-    )
+        [*argv[:6], f"--setenv=SECRET={secret}", f"--setenv=MARK={mark}", *argv[6:], "-c", VIEW],
+        capture_output=True, timeout=60, check=False,
+    )  # fmt: skip
     assert done.returncode == 0, done.stderr
     lines = done.stdout.decode().splitlines()
     assert set(lines[0].split()[1:]) <= {"root", "bin", "lib", "lib64", "usr", "dev", "proc", "sys", "run", "tmp",
@@ -119,11 +156,52 @@ def test_the_real_unit_sees_none_of_the_guest_s_files() -> None:
     assert lines[2:] == [
         *(f"{path} hidden" for path in GUEST_FILES),
         f"{secret} hidden",
-        "usr read-only",
-        "root read-only",
+        *(f"{path} read-only" for path in READ_ONLY),
+        "run tmpfs 1777",
+        "run writable",
+        "run its own",
+        "/tmp writable",
+        "/tmp its own",
+        "/var/tmp writable",
+        "/var/tmp its own",
     ]
+    assert Path(transcribe.ROOT_DIR).parent.is_dir()  # the guest's `/run` holds it, the unit's does not
+    assert not (Path(transcribe.PRIVATE_RUN) / mark).exists()
     outside = subprocess.run(["cat", *GUEST_FILES, str(secret)], capture_output=True, timeout=60, check=False)
     assert outside.returncode == 0, outside.stderr
+
+
+TOOLS = ("bash", "mktemp", "rm", "cat", "python3", "opusdec", "grep")
+"""Every program the image's script runs: its interpreter and each command of it (a test keeps the list whole)."""
+
+
+def _links(path: str) -> list[str]:
+    """Every name `path` passes through up to the file it names, `path` itself first."""
+    found = [path]
+    while os.path.islink(found[-1]):
+        target = os.readlink(found[-1])
+        found.append(os.path.normpath(os.path.join(os.path.dirname(found[-1]), target)))
+    return found
+
+
+def test_the_script_s_tools_resolve_without_etc_alternatives() -> None:
+    """The unit sees no `/etc`, so a program of `/usr/bin` that is a link through `/etc/alternatives` does not run in
+    it (`transcribe.SYSTEM_PATHS`): each of the script's programs resolves without one, and every command of the script
+    is one of them. `awk`, such a link on Ubuntu 24.04, is not found in the real unit."""
+    script = (SRC.parent / "images/files/usr/local/lib/agent-transcribe/transcribe.sh").read_text(encoding="utf-8")
+    assert script.startswith("#!/bin/bash\n")
+    for tool in TOOLS:
+        names = _links(f"/usr/bin/{tool}")
+        assert os.path.isfile(names[-1]), names
+        assert not any(name.startswith("/etc/") for name in names), names
+    assert all(re.search(rf"\b{tool}\b", script) for tool in TOOLS)
+    called = set(re.findall(r"(?:^|\$\(|\|\| |&& )([a-z][a-z0-9-]*)\b(?!=)", script, re.MULTILINE))
+    assert called - set(TOOLS) <= {"readonly", "failed", "engine_failed", "decoder_failed", "exit", "trap", "set"}
+    assert any(name.startswith("/etc/alternatives/") for name in _links("/usr/bin/awk"))
+    transcribe.empty_root(transcribe.ROOT_DIR)
+    argv = _shell().argv(f"{transcribe.UNIT_PREFIX}alternatives")
+    done = subprocess.run([*argv, "-c", "awk 'BEGIN { exit 0 }'"], capture_output=True, timeout=60, check=False)
+    assert done.returncode == 127, done.stderr
 
 
 ENGINE = (
@@ -215,6 +293,49 @@ def test_the_image_s_script_transcribes_in_the_real_unit_with_the_real_decoder(t
     assert transcriber.transcribe(audio.read_bytes()) == "spoken 2 16000"
 
 
+NAMESPACE_FAILED = 226
+"""What `systemd-run --wait` exits for a unit that did not start because a required bound path is missing (systemd's
+`EXIT_NAMESPACE`; the guest's unit tests answer it as a failed call)."""
+
+
+def test_a_missing_ogg_reader_is_a_failed_call_not_a_verdict_on_the_audio(tmp_path: Path) -> None:
+    """The Ogg reader is bound as required (`LinuxTranscriber.visible`): without it the real unit does not start, and
+    the call fails (`UNAVAILABLE`, the voice message is handed over again). Bound as optional (`-`), as before, the same
+    unit runs the image's script without its reader, which answers `EXIT_NO_TRANSCRIPT` - a final verdict on audio
+    that was never read."""
+    TEST_ROOT.mkdir(mode=0o755, parents=True, exist_ok=True)
+    TEST_ROOT.chmod(0o755)
+    image = TEST_ROOT / "transcribe-no-reader"
+    shutil.rmtree(image, ignore_errors=True)
+    image.mkdir(mode=0o755)
+    image.chmod(0o755)
+    script = image / "transcribe.sh"
+    shutil.copy(SRC.parent / "images/files/usr/local/lib/agent-transcribe/transcribe.sh", script)
+    script.chmod(0o755)
+    missing = str(image / "ogg.py")
+    transcriber = LinuxTranscriber(script=str(script), engine_dir=str(image / "engine"), ogg_reader=missing)
+    source, audio = tmp_path / "voice.wav", tmp_path / "voice.opus"
+    with wave.open(str(source), "wb") as found:
+        found.setnchannels(1)
+        found.setsampwidth(2)
+        found.setframerate(48000)
+        found.writeframes(b"\0\0" * 48000)
+    subprocess.run(["opusenc", "--quiet", str(source), str(audio)], check=True, timeout=120)
+    with pytest.raises(TranscribeFailed) as failed:
+        transcriber.transcribe(audio.read_bytes())
+    assert failed.value.code == transcribe.UNAVAILABLE
+    transcribe.empty_root(transcribe.ROOT_DIR)
+    argv = transcriber.argv(f"{transcribe.UNIT_PREFIX}no-reader")
+    required = subprocess.run(argv, input=audio.read_bytes(), capture_output=True, timeout=60, check=False)
+    # systemd's own status of a unit whose mount namespace cannot be set up (226, `EXIT_NAMESPACE`), which systemd-run
+    # passes on: none of the script's codes
+    assert (required.returncode, required.stdout) == (NAMESPACE_FAILED, b""), required
+    optional = [word.replace(f" {missing}", f" -{missing}") for word in argv]
+    assert optional != argv
+    done = subprocess.run(optional, input=audio.read_bytes(), capture_output=True, timeout=60, check=False)
+    assert (done.returncode, done.stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
+
+
 def _family_255(family_1: bytes) -> bytes:
     """The stream `family_1` with its channel mapping family set to 255 (discrete channels; the mapping table has the
     same layout) and the first page's CRC computed again: the encoder of the image's package writes no such stream."""
@@ -281,7 +402,7 @@ def test_a_leftover_unit_is_stopped_before_the_next_transcription() -> None:
             )
             assert started.returncode == 0
             assert _state(unit) == "active"
-        assert LinuxTranscriber(script=str(speaker)).transcribe(b"OggS") == "spoken words"
+        assert LinuxTranscriber(script=str(speaker), ogg_reader=_reader()).transcribe(b"OggS") == "spoken words"
         assert _state(leftover) in ("inactive", "failed", "unknown")
         assert _state(other) == "active"
     finally:
@@ -303,7 +424,7 @@ def test_a_call_whose_wait_runs_out_stops_its_unit() -> None:
         return transcribe.run_capped(argv, **{**kwargs, "timeout": 2.0})
 
     with pytest.raises(TranscribeFailed) as failed:
-        LinuxTranscriber(script=str(sleeper), run_command=short).transcribe(b"OggS")
+        LinuxTranscriber(script=str(sleeper), run_command=short, ogg_reader=_reader()).transcribe(b"OggS")
     assert failed.value.code == transcribe.UNAVAILABLE
     (unit,) = units
     state = subprocess.run(["systemctl", "is-active", f"{unit}.service"], capture_output=True, text=True, check=False)

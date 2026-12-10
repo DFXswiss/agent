@@ -69,7 +69,7 @@ def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
         "--property=RootDirectory=/run/agent-transcribe/root",
         "--property=MountAPIVFS=yes",
         "--property=BindReadOnlyPaths=/usr/bin /usr/lib -/usr/lib64 /bin /lib -/lib64"
-        f" {transcribe.SCRIPT} -{transcribe.ENGINE_DIR} -{transcribe.OGG_READER}",
+        f" {transcribe.SCRIPT} -{transcribe.ENGINE_DIR} {transcribe.OGG_READER}",
         # the work directory in RAM (`TMPDIR`): the WAV of 40 MiB, the audio of 20 MiB and 4 MiB more; not `/tmp`,
         # which `DynamicUser` keeps on the disk
         "--property=TemporaryFileSystem=/dev/shm:size=67108864,mode=1777",
@@ -137,7 +137,7 @@ PINNED_PROPERTIES = (
     "RootDirectory=/run/agent-transcribe/root",
     "MountAPIVFS=yes",
     "BindReadOnlyPaths=/usr/bin /usr/lib -/usr/lib64 /bin /lib -/lib64 /usr/local/lib/agent-transcribe/transcribe.sh"
-    " -/opt/agent-transcribe -/opt/agent-guest/agent_guest/ogg.py",
+    " -/opt/agent-transcribe /opt/agent-guest/agent_guest/ogg.py",
     "TemporaryFileSystem=/dev/shm:size=67108864,mode=1777",
     "PrivateDevices=yes",
     "PrivateIPC=yes",
@@ -199,7 +199,7 @@ def test_the_unit_sees_only_what_it_runs() -> None:
         script="/srv/t/transcribe.sh", engine_dir="/srv/t/engine", ogg_reader="/srv/t/ogg.py", root_dir="/srv/t/root"
     )
     assert transcriber.visible() == (
-        *transcribe.SYSTEM_PATHS, "/srv/t/transcribe.sh", "-/srv/t/engine", "-/srv/t/ogg.py"
+        *transcribe.SYSTEM_PATHS, "/srv/t/transcribe.sh", "-/srv/t/engine", "/srv/t/ogg.py"
     )  # fmt: skip
     argv = transcriber.argv("agent-transcribe-x")
     assert "--property=RootDirectory=/srv/t/root" in argv
@@ -616,6 +616,22 @@ def _unit(env: dict[str, str]) -> Callable[..., subprocess.CompletedProcess[byte
         )
 
     return unit
+
+
+def test_a_missing_ogg_reader_is_a_failed_call_not_a_verdict_on_the_audio(tmp_path: Path) -> None:
+    """The Ogg reader is bound as required, the engine's directory as optional (`LinuxTranscriber.visible`): without the
+    reader the unit does not start - systemd-run exits the unit's status 226 (`EXIT_NAMESPACE`, measured on systemd
+    255: `tests/platform/guest_linux/test_transcribe_linux.py`) - and the call fails (`UNAVAILABLE`), so the runner
+    hands the voice message over again. The script itself, run without its reader, answers `EXIT_NO_TRANSCRIPT`: a
+    final verdict on audio that was never read, which the required binding keeps from the guest."""
+    bound = LinuxTranscriber(ogg_reader="/srv/t/ogg.py").visible()
+    assert "/srv/t/ogg.py" in bound
+    assert "-/srv/t/ogg.py" not in bound
+    assert f"-{transcribe.ENGINE_DIR}" in bound
+    env = _stubs(tmp_path, 10)
+    env["OGG_READER"] = str(tmp_path / "missing.py")
+    assert (_script(env).returncode, _script(env).stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
+    assert failed(LinuxTranscriber(run_command=Runs((226, b""))), ogg(10)) == transcribe.UNAVAILABLE
 
 
 def test_the_script_names_the_exit_codes_of_the_guest() -> None:

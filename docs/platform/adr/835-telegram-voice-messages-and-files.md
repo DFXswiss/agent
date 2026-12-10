@@ -104,15 +104,26 @@ against ADR-538 §4a / P7). The options before the owner:
   `transcribe.ROOT_DIR`, root's and 0755, made by the guest before each unit, with `MountAPIVFS=yes`) in which it sees,
   read-only (`BindReadOnlyPaths`, `LinuxTranscriber.visible`), only `/usr/bin`, `/usr/lib`, `/bin` and `/lib` (and
   `/usr/lib64` and `/lib64` where they exist; `transcribe.SYSTEM_PATHS`: the shell, `python3` with its standard library,
-  the decoder, the coreutils, `grep`, their libraries and the engine's, with the dynamic linker), the script, the
-  engine's directory and the Ogg reader - so a crafted audio that takes over the decoder or the engine reads no other
+  the decoder, the coreutils, `grep`, their libraries and the engine's, with the dynamic linker; a program of `/usr/bin`
+  that is a link through `/etc/alternatives`, such as `awk`, does not run there, and the script uses none), the script,
+  the engine's directory and the Ogg reader (the script and the reader bound as required: without the reader the unit
+  does not start - `systemd-run` exits 226, systemd's `EXIT_NAMESPACE` - and the call fails, `transcriber_unavailable`,
+  where a reader bound as optional let the script run and answer `untranscribable`, a final verdict on audio it never
+  read; the engine's directory optional, as a missing engine is a child that cannot be run, the script's exit 69) - so
+  a crafted audio that takes over the decoder or the engine reads no other
   file of the guest, also none that every account may read (`/etc`, `/opt/agent-guest`, `/var`, `/home`,
   `/usr/local`, `/usr/share`; systemd leaves the empty mount points of the bound paths in that directory, names without
   content); `TemporaryFileSystem=/` was tried first and is ignored by systemd 255 without a word (the unit saw the whole
   root), so the root is a directory; measured on systemd 255 (Ubuntu 24.04, aarch64, 2026-12-10) with the engine and
   model of `install.sh`: the real engine transcribes in that unit, and a Linux test shows from inside the real unit that
   `/etc/passwd`, `/var/lib/dpkg/status`, a file of `/usr/share` and a world-readable test file cannot be read (the unit
-  of before read all of them) -, a read-only system, the system call set `@system-service` for the
+  of before read all of them) -, a read-only system in which the unit writes only what is its own and gone with it:
+  the work directory, the `/tmp` and `/var/tmp` of `PrivateTmp` on the disk, and the fresh `/run` that `MountAPIVFS`
+  mounts in its root (`transcribe.PRIVATE_RUN`: a file system in RAM of mode 1777 without a size of its own, private -
+  the guest's `/run` is not in it and nothing written there reaches it -, its pages counted to `MemoryMax`, every file
+  bound by `LimitFSIZE`; the script writes nothing there); a Linux test checks from inside the real unit that this
+  `/run`, `/tmp` and `/var/tmp` are the unit's own and that writes to its root, `/etc`, `/var` and the bound system
+  fail -, the system call set `@system-service` for the
   native architecture only (`SystemCallArchitectures=native`), no capabilities (an empty `CapabilityBoundingSet=`), no
   other process visible (`ProtectProc=invisible`), kernel tunables, modules and logs, the clock, the host name and the
   control groups protected, no namespaces (`RestrictNamespaces=yes`), no realtime scheduling, a locked personality,
