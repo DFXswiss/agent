@@ -426,40 +426,22 @@ tests of every test file on one shard, the files dealt out by their measured sec
 `shard-times.json`), a shard and the other test jobs have at most 9 minutes (the legacy shards and `timing` of `test`
 at most 7)
 and the job after them at most 2, and a newer run of the same pull request (a newer head) or of the
-same branch cancels the older run in the same workflow, because only the newest state counts. The guard keeps at most one waiting run per pr group, and a pull request has up to two such groups (docs/a38-guard.md).
+same branch cancels the older run in the same workflow, because only the newest state counts. The guard keeps at most one waiting run per pr group: one group per pull request, keyed by its number, and a fallback group keyed by head repository and branch for a completed run that names no pull request (docs/a38-guard.md).
 
-No CI before Review 1 ([ADR-902](../adr/902-no-ci-before-review-1.md), superseding the start parts below): no light check
+No CI before Review 1 ([ADR-902](../adr/902-no-ci-before-review-1.md)): no light check
 starts on an ordinary pull request before a Review 1 comment names its current head; the gate `ci after review 1`
 (`ci-after-review-1.yml`) then dispatches `platform-pr-check` and, when the change touches the platform paths its script lists, `platform-static` for that head (a draft
 only with the label `ci`, set before the comment), and a dispatched job whose head moved fails in its first step. Only
-the release pull requests and the pushes of `develop`, `staging` and `main` run them without it. The rest of this paragraph
-is the earlier rule. The CI start rule ([ADR-889](../adr/889-one-ci-start-rule.md), superseding
-[ADR-823](../adr/823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md) and amending
-[ADR-854](../adr/854-only-lean-checks-run-automatically.md) and
-[ADR-863](../adr/863-heavy-suites-only-by-manual-start.md)): a pull request runs only light checks, and only while it
-is not a draft or carries the label `ci` - `platform-static` (lint, format, types) when it changes its paths, and the
-required check `platform-pr-check`; every push of `develop`, `staging` and `main` runs both. Their pull request types
-are exactly `opened, synchronize, reopened, labeled` - leaving draft starts nothing, the shared CI start rule: the light
-checks of a draft come from the label `ci` (where a guard marks Ready with a GitHub App token, a run started by its
-Ready would return Triage and fork pull requests to draft without end; this repository's guard uses `GITHUB_TOKEN`,
-whose events start no run; ADR-889); every job has the condition of ADR-889 (on a pull
-request only when it is not a draft or carries the label `ci`; GitHub compares without case), so a draft without the
-label gets a run whose job is skipped, and every `labeled` event of any other pull request runs the light checks again
-in the pull request's one concurrency group: GitHub counts only the newest suite of a workflow for required checks and a
-skipped job reports success, so a skipped run must never become the newest suite of a mergeable head. A pull request becomes ready on the light checks alone. The heavy
+the release pull requests and the pushes of `develop`, `staging` and `main` run them without it: a release pull request
+`develop` -> `staging` or `staging` -> `main` ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md)) of
+this repository runs both on every commit, also while it is a draft, since the light jobs check no draft and no label.
+A pull request becomes ready on the light checks alone. The heavy
 suites (`test`, `platform-runner` with `platform-guest-linux`, `platform-web`, `platform-web-e2e`) run only on an
 explicit manual start: `gh workflow run <workflow>.yml --ref <branch>` (Actions -> the workflow -> Run workflow). They
 have no `pull_request` trigger: no pull request event, no label, no ready for review, no Review 1 comment, no push and
-no schedule starts them or a gate job of them (amending
-[ADR-823](../adr/823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md),
-[ADR-692](../adr/692-pull-request-ci-of-this-repository-after-review-1.md) and
-[ADR-817](../adr/817-ci-never-queues-for-hours.md)). Nothing is held, so nothing is released: the release workflow
-`platform-review-hold.yml` and its signal are gone, and `scripts/review_hold.py` only answers `released=false` to a
-workflow file from before ADR-863 that still runs its gate. The release pull requests `develop` -> `staging` and
-`staging` -> `main` ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md)) follow the same rule: while
-one is a draft of `auto-release-pr.yaml`, its `pull_request` run ends `skipped` and, newer than the push run of the
-same commit, is the check GitHub counts (no evidence); the guard does not act on these bases, so a person sets `ci`,
-which starts the real run that decides the merge (ADR-889); marking it ready alone starts no run.
+no schedule starts them or a gate job of them ([ADR-863](../adr/863-heavy-suites-only-by-manual-start.md)). Nothing is
+held, so nothing is released: `scripts/review_hold.py` only answers `released=false` to a workflow file from before
+ADR-863 that still runs its gate.
 
 The pull-request lifecycle (`.github/pr-guard.json`) requires `platform-pr-check` alone: it reports a required
 workflow without a run for the head as missing, and the gate dispatches `platform-static` for an ordinary pull request only when the change touches the platform paths its script lists, while a release pull request runs it on every commit, so it cannot be the
@@ -486,8 +468,8 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
 
 | Workflow | Trigger | Jobs |
 |---|---|---|
-| `platform-pr-check.yml` | dispatch by the gate `ci after review 1` after the Review 1 comment of the head (inputs `pr`, `head`; a moved head fails the first step, ADR-902); the release PRs into `staging` or `main` (opened, new head, reopened); push to `develop`, `staging` or `main`; manual | `check`: the required check of the pull-request lifecycle (ADR-863), 2 minutes at most, seconds in practice: checks out the head without credentials and checks that the JSON files under `.github/` and `.agent/` parse |
-| `platform-static.yml` | PR to `develop`, `staging` or `main` that changes `src/`, `scripts/`, `deploy/monitoring/`, `tests/platform/`, `native/` (mypy reads the stub of the OPAQUE binding), `pyproject.toml`, `Makefile`, `.agent/migrations.json` or the workflow: dispatched by the gate `ci after review 1` after the Review 1 comment of the head (inputs `pr`, `head`; a moved head fails the first step, ADR-902), and the release PRs into `staging` or `main` (opened, new head, reopened); push to `develop`, `staging` or `main`; manual | `static`: ubuntu-latest, a light check, Python 3.12, `pip install -q -e ".[platform,platform-test,login]"`, `make PYTHON=python3 platform-lint platform-types` (ruff, the migration series check `scripts/check_migrations.py`, mypy); the required A38 job `platform-static` of `.github/a38.json` runs the same commands |
+| `platform-pr-check.yml` | dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop` (inputs `pr`, `head`; a moved head fails the first step, ADR-902); the release PRs into `staging` or `main` (opened, new head, reopened); push to `develop`, `staging` or `main`; manual | `check`: the required check of the pull-request lifecycle (ADR-863), 2 minutes at most, seconds in practice: checks out the head without credentials and checks that the JSON files under `.github/` and `.agent/` parse |
+| `platform-static.yml` | dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop` that changes `src/`, `scripts/`, `deploy/monitoring/`, `tests/platform/`, `native/` (mypy reads the stub of the OPAQUE binding), `pyproject.toml`, `Makefile`, `.agent/migrations.json` or the workflow (inputs `pr`, `head`; a moved head fails the first step, ADR-902); every commit of the release PRs into `staging` or `main` (opened, new head, reopened; no paths filter); push to `develop`, `staging` or `main`; manual | `static`: ubuntu-latest, a light check, Python 3.12, `pip install -q -e ".[platform,platform-test,login]"`, `make PYTHON=python3 platform-lint platform-types` (ruff, the migration series check `scripts/check_migrations.py`, mypy); the required A38 job `platform-static` of `.github/a38.json` runs the same commands |
 | `platform-runner.yml` | manual on any branch only (ADR-863) | `plan` (4 minutes): what the run tests (`scripts/ci_plan.py platform`: everything); `runner`: twenty-eight shards of `tests/platform` (9 minutes each), on ubuntu-24.04 like `guest-linux` (on Ubuntu 26.04, which `ubuntu-latest` gave the shards on 8 December, the Chromium packages took a shard's whole 9 minutes), four xdist workers each, service `postgres:16` (port 55432, `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, the OPAQUE binding `native/opaque` built in each shard (wheel cached under the hash of `native/opaque`, so no job waits for a build job), Chromium for the mailbox suites, `.coveragerc-platform`, uploads `.coverage.*`; `guest-linux` (the reusable `platform-guest-linux.yml`); `combine`: runs unless cancelled and fails when a job it needs did not pass, otherwise downloads all coverage artefacts, combines with path mapping, checks that every module of the gate is in the data (`scripts/ci_plan.py measured`) and enforces 100 % over everything. macOS is not needed: the macOS code paths run on Linux with injected tools |
 | `platform-guest-linux.yml` | `workflow_call` from the manual run of `platform-runner.yml`, manual | `guest-linux`: ubuntu-24.04, root via sudo, Landlock/systemd/nftables tests (marker `linux`), uploads `.coverage.linux.*` |
 | `platform-release-source.yml` | every PR to `staging` or `main` (opened, reopened, new head, edited, ready) | `source`: fails unless the pull request is a release pull request of ADR-758 - into `staging` from `develop` of this repository, into `main` from `staging` of this repository, opened by the release automation (`github-actions[bot]`, `auto-release-pr.yaml`); only then it checks out that head without credentials and runs `scripts/release-ancestry.sh`, which fails when head and base have more than one merge base (GitHub would judge the pull request against one of them and may report a false conflict, DFXswiss/app#1854) or, into `main`, when `main` has a commit outside the `staging` head that is no release merge of `staging`; GitHub starts no `pull_request` run while it reports the pull request as conflicting, so in that state the check has no run (a missing required check blocks; it does not pass), and the signal is `auto-release-pr.yaml`, which runs the same script on every push to `develop` or `staging` before it opens or keeps a release pull request and fails its run when it fails |

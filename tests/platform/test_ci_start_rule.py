@@ -65,10 +65,10 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-web.yml": "0d267634f970a358150248f0f81b58bc8b17ca6001a923997ebc820de2522c15",
     f"{WF}ci-cancel-platform-web-e2e.yml": "4a64e63c8a6064f3299dc0cb8f81e5e68f6d545bc354faf9c5358f02bac2f750",
     f"{WF}ci-cancel-test.yml": "bc8221495431f61385d17e8fdd95dece4cd8881a77a5a382937a469f1feb0935",
-    f"{WF}a38-guard.yml": "38b9acc382577fb988b75826489b0c83262419ea0072456a5df1afced59a14b4",
+    f"{WF}a38-guard.yml": "2d818c4c0c59ead607dc34da5f250a532d5c98f6548e93f388ebf286cb41012f",
     f"{WF}a38-pr-event.yml": "93082c67ca73ba5a6a167d873556ade5692cefda814177c1f81bc65ba0a87e36",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
-    "examples/a38-guard.yml": "4ee3f4515d9f069b771d09e3efb5a96891d9dfba268a5be75b0fc80b03bf6448",
+    "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
 """Extends `CONTROL_PINS`: the stable control workflow files of this rule, each pinned whole by the SHA-256 of its
@@ -577,11 +577,39 @@ def test_the_docs_state_when_a_release_pull_request_s_newer_commit_cancels_the_o
     assert [wrong for wrong in RELEASE_WRONG if wrong in text] == []
 
 
+def test_the_a38_manifest_classifies_the_gate_and_the_cancellers_under_adr_902() -> None:
+    """Review 2: the gate and the six cancellers are exclusions of `.github/a38.json` with their reasons, and the
+    reason of `platform-pr-check` states ADR-902, not the label rule of ADR-889
+    (`tests/test_a38_policy_manifest.py` proves the inventory complete)."""
+    manifest = json.loads((ROOT / ".github" / "a38.json").read_text(encoding="utf-8"))
+    reasons = {(entry["workflow"], entry["job"]): entry["reason"] for entry in manifest["exclusions"]}
+    assert "part of the review process" in reasons[(f"{WF}{GATE_FILE}", GATE_JOB)]
+    for target in sorted(CANCEL_TARGETS):
+        assert "skipped by if: false" in reasons[(f"{WF}{CANCEL_PREFIX}{target}", "cancel")]
+    check = reasons[(f"{WF}platform-pr-check.yml", "check")]
+    assert "ADR-902" in check
+    assert "draft or carries the label ci" not in check
+    assert all(len(reason) <= 500 for reason in reasons.values())
+
+
 TESTING_SPEC = "docs/platform/spec/07-testing.md"
 TESTING_SENTENCES = (
     "a newer run of the same pull request (a newer head) or of the same branch cancels the older run in the same "
-    "workflow, because only the newest state counts. The guard keeps at most one waiting run per pr group, and a pull "
-    "request has up to two such groups (docs/a38-guard.md).",
+    "workflow, because only the newest state counts. The guard keeps at most one waiting run per pr group: one group "
+    "per pull request, keyed by its number, and a fallback group keyed by head repository and branch for a completed "
+    "run that names no pull request (docs/a38-guard.md).",
+    # Review 2: the superseded rule is gone from the spec, the heavy suites stay as present text
+    "Only the release pull requests and the pushes of `develop`, `staging` and `main` run them without it: a release "
+    "pull request `develop` -> `staging` or `staging` -> `main` "
+    "([ADR-758](../adr/758-three-environments-each-follows-its-branch.md)) of this repository runs both on every "
+    "commit, also while it is a draft, since the light jobs check no draft and no label.",
+    "The heavy suites (`test`, `platform-runner` with `platform-guest-linux`, `platform-web`, `platform-web-e2e`) run "
+    "only on an explicit manual start",
+    "dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this "
+    "repository into `develop` (inputs",
+    "dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this "
+    "repository into `develop` that changes `src/`",
+    "every commit of the release PRs into `staging` or `main` (opened, new head, reopened; no paths filter)",
     "then dispatches `platform-pr-check` and, when the change touches the platform paths its script lists, "
     "`platform-static` for that head",
     "the gate dispatches `platform-static` for an ordinary pull request only when the change touches the platform "
@@ -602,6 +630,17 @@ TESTING_WRONG = (
     "`platform-static` only for changes of its paths",
     "skipped until the label `ci` is set",
     "a run skipped for a label other than `ci`",
+    # Review 2: the superseded ADR-889 sentences
+    "The rest of this paragraph is the earlier rule",
+    "superseding the start parts below",
+    "`opened, synchronize, reopened, labeled`",
+    "every job has the condition of ADR-889",
+    "every `labeled` event of any other pull request runs the light checks again",
+    "so a person sets `ci`, which starts the real run that decides the merge",
+    "its `pull_request` run ends `skipped`",
+    "PR to `develop`, `staging` or `main` that changes",
+    "`platform-review-hold.yml` and its signal are gone",
+    "a pull request has up to two such groups",
 )
 
 
@@ -4112,14 +4151,19 @@ GUARD_SENTENCES: dict[str, tuple[str, ...]] = {
         "Without the signal on ordinary pull requests the guard learns of their pushes, edits and Ready from the "
         "review comments, the completed light runs the gate dispatched after Review 1 and its schedule (twice an "
         "hour).",
-        "(`pr` groups per pull request - one by its number, one by its head branch for its dispatched light runs - "
-        "each with at most one waiting run, versus one `sweep` group)",
-        # the concurrency paragraph
-        "before any job exists: up to two `pr` groups per pull request, one keyed by its number "
-        "(its comments, a manual run for it and a release pull request's run of the event signal or a light "
-        "workflow) and one keyed by its head repository and branch (its light runs the gate dispatched after "
-        "Review 1, ADR-902, which name no pull request number; repository and branch stay the same across its "
-        "heads), and one repository-wide `sweep` group,",
+        "(one `pr` group per pull request, keyed by its number, and for a completed run that names no pull request a "
+        "fallback group keyed by its head repository and branch, each with at most one waiting run, versus one "
+        "`sweep` group)",
+        "the guard resolves the open pull request of a completed run by its head repository, branch and SHA, not by "
+        "`workflow_run.pull_requests`, so a dispatched light run reaches it as well.",
+        # the concurrency paragraph: GitHub names the open pull requests of the head branch in workflow_run, whatever
+        # the event (Review 2: run 48645640604 of a push lists #902, run 44190949278 of a dispatch lists #894)
+        "before any job exists: one `pr` group per pull request, keyed by its number - its comments, a manual run for "
+        "it and every completed run whose `workflow_run.pull_requests` names it (GitHub names there the open pull "
+        "requests whose head branch is the run's, whatever the event, so a light run the gate dispatched after "
+        "Review 1 joins this group as well, ADR-902) - and, only for a completed run that names no pull request, a "
+        "fallback group keyed by its head repository and branch, which stay the same across its heads; and one "
+        "repository-wide `sweep` group,",
         "In each `pr` group one run works and at most one waits: GitHub replaces the waiting run by the newest, which "
         "reads the pull request's state when it starts, so a burst of CI completions and comments costs at most two "
         "runs per group instead of one each.",
@@ -4159,17 +4203,47 @@ GUARD_SENTENCE_COMMENTS: dict[str, tuple[str, ...]] = {
     f"{WF}a38-guard.yml": (
         "the job runs only for a release pull request's successful run and for a completed light run dispatched after "
         "Review 1",
-        "up to two groups per pull request, one keyed by its number (a comment, a manual run for it, a release pull "
-        "request's run of the event signal or a light workflow) and one keyed by its head repository and branch (its "
-        "light runs dispatched after Review 1, which name no pull request number; repository and branch stay the same "
-        "across its heads). In each group one run works and at most one waits,",
+        "one group per pull request, keyed by its number (a comment, a manual run for it, and every completed run "
+        "whose workflow_run.pull_requests names it: GitHub names there the open pull requests whose head branch is the "
+        "run's, whatever the event, so a dispatched light run joins it as well); only a completed run that names no "
+        "pull request falls back to a group keyed by its head repository and branch, which stay the same across its "
+        "heads. In each group one run works and at most one waits,",
     ),
     "examples/a38-guard.yml": (
-        "up to two groups per pull request, one keyed by its number (a comment, a manual run for it, a release pull "
-        "request's run) and one keyed by its head repository and branch (its light runs dispatched after Review 1, "
-        "which name no pull request number). In each group one run works and at most one waits,",
+        "one group per pull request, keyed by its number (a comment, a manual run for it, and every completed run "
+        "whose workflow_run.pull_requests names it, a dispatched light run included); only a completed run that names "
+        "no pull request falls back to a group keyed by its head repository and branch. In each group one run works "
+        "and at most one waits,",
     ),
 }
+DISPATCH_NUMBER_WRONG = (
+    "which name no pull request number",
+    "which names no pull request number",
+    "up to two groups per pull request",
+    "up to two `pr` groups per pull request",
+    "a pull request has up to two such groups",
+    "one by its head branch for its dispatched light runs",
+    "(which names no pull request)",
+)
+"""Review 2: a dispatched light run names its open pull request in `workflow_run.pull_requests`, so it shares the
+number group; the branch group is only the fallback for a completed run that names none."""
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "docs/a38-guard.md",
+        "docs/platform/spec/07-testing.md",
+        "docs/platform/adr/902-no-ci-before-review-1.md",
+        f"{WF}a38-guard.yml",
+        "examples/a38-guard.yml",
+    ],
+)
+def test_no_text_says_that_a_dispatched_light_run_names_no_pull_request(relative: str) -> None:
+    text = _comments(relative) if relative.endswith(".yml") else _doc(relative)
+    assert [wrong for wrong in DISPATCH_NUMBER_WRONG if normal(wrong) in text] == []
+
+
 GUARD_SENTENCES_WRONG: dict[str, tuple[str, ...]] = {
     "docs/a38-guard.md": (
         "only for the bot-opened release pull request",
@@ -4447,6 +4521,7 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "checks through the permission API, or by an allowlisted platform App,",
     ),
     "docs/a38.md": (
+        "The label `ci` does not lift the gate; a new commit voids it.",
         "A Review 1 comment for the head is an issue comment by an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` "
         "who is no bot (`user.type` is not `Bot`) and whose write access the gate checks through the permission API, "
         "or by an allowlisted platform App,",
