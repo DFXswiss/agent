@@ -1,25 +1,38 @@
 # The required check of every pull request (.github/pr-guard.json, ADR-863): the pull-request lifecycle marks a pull
 # request ready only when each of its required workflows has a green run for the head, and a workflow with a `paths`
 # filter has no run for a pull request outside its paths - so the required workflow is this one, which runs for every
-# pull request into every branch, drafts included, in seconds. It checks out the head without credentials and checks
-# that the repository's JSON configuration files parse; the fast checks of the change itself are platform-static.yml
-# and platform-web.yml (their paths), which the lifecycle waits for as well when they run. The heavy suites (test.yml,
-# platform-runner.yml, platform-web-e2e.yml) run only on an explicit manual start.
+# pull request into every branch in seconds. It checks out the head without credentials and checks that the
+# repository's JSON configuration files parse; the light check of the change itself is platform-static.yml (its
+# paths), which the lifecycle waits for as well when it runs. The heavy suites (test.yml, platform-runner.yml,
+# platform-web.yml, platform-web-e2e.yml) run only on an explicit manual start.
+#
+# CI start rule (CONTRIBUTING.md, ADR-889): a light check, so on a pull request it runs only while the pull request is
+# not a draft or carries the label `ci`. A draft gets its green run once its author sets the label `ci` (after the
+# defect-free Review 1 comment); the guard then marks it ready. Every push to develop, staging and main runs it too, so
+# a release pull request (a draft of the release workflow) has a green run for its head from that push.
 name: platform-pr-check
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+  push:
+    branches: [develop, staging, main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# one group per pull request: a newer head cancels the run of the older one
 concurrency:
-  group: platform-pr-check-${{ github.event.pull_request.number }}
+  # One group per pull request (or pushed ref): a newer commit cancels the run of the older one at once.
+  # A `labeled` event for another label gets a group of its own, so it cancels nothing.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci' && format('-label-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   check:
+    # CI start rule (CONTRIBUTING.md): on a pull request only when it is not a draft or carries the label `ci`;
+    # a `labeled` event only for the label `ci`.
+    if: github.event_name != 'pull_request' || ((!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')) && (github.event.action != 'labeled' || github.event.label.name == 'ci'))
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

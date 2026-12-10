@@ -7,8 +7,10 @@ files from GitHub's archive (no `.git`), with the head it checks as `AGENT_CI_RE
 `AGENT_CI_HEAD_SHA` and `AGENT_CI_BASE_REF` (`agent_runner.ci.area.head_env`). The VM holds no credential, and this
 script needs none: the repository is public. It runs each suite with the steps, options and gates of its GitHub
 workflow, on the merge of the head into its base, as GitHub tests a pull request. The heavy GitHub workflows
-(`test.yml`, `platform-runner.yml`) run only by hand there (ADR-863); this script keeps the pull request selection they
-had: `platform` runs what `scripts/ci_plan.py` selects for the change.
+(`test.yml`, `platform-runner.yml`, `platform-web.yml`) run only by hand there (ADR-863, ADR-889); this script keeps
+the pull request selection they had: `platform` runs what `scripts/ci_plan.py` selects for the change. Which check
+starts when is the kind in `.agent/ci.json` (ADR-889): `static` is light, `platform`, `legacy` and `web` are heavy and
+start only on a person's manual command.
 
 1. **History** (`history`): many tests compare with the target branch (`test_legacy_untouched`, `test_hygiene`,
    `scripts/ci_plan.py`). The script makes `/workspace` a git checkout of the head without touching a file: `git
@@ -17,10 +19,10 @@ had: `platform` runs what `scripts/ci_plan.py` selects for the change.
    merges the base into the head (`git merge --no-ff`), as GitHub checks out `refs/pull/<n>/merge` for a pull
    request's run; a change that does not merge fails the check there.
 2. **Scope** (`scope`): the files the pull request changes since its merge base. A suite whose GitHub workflow would
-   not run for them passes at once, naming why: `static` and `web` by the `paths` of `platform-static.yml` and
-   `platform-web.yml` (`STATIC_PATHS`, `WEB_PATHS`), `legacy` by the rule `legacy_needed` (the one the job `scope` of
-   `test.yml` applied until that suite became manual-only, ADR-863). `platform` runs what `scripts/ci_plan.py
-   platform` selects, as the job `plan` does.
+   not run for them passes at once, naming why: `static` and `web` by the `paths` of `platform-static.yml` and the
+   former `paths` of `platform-web.yml` (`STATIC_PATHS`, `WEB_PATHS`), `legacy` by the rule `legacy_needed` (the one
+   the job `scope` of `test.yml` applied until that suite became manual-only, ADR-863). `platform` runs what
+   `scripts/ci_plan.py platform` selects, as the job `plan` does.
 3. **Tools** (`tools`): what GitHub's runner image has and the CI image does not - PostgreSQL 16, Node.js of
    `web/.nvmrc`, Rust (`rustup`, the OPAQUE binding needs 1.85), a virtual environment with the package - and an
    account `ci`: PostgreSQL's `initdb` refuses root, and GitHub runs its jobs as such an account too. Only the guest
@@ -76,7 +78,8 @@ WEB_PATHS = (
     "src/agent_platform/guide.md",
     ".github/workflows/platform-web.yml",
 )
-"""The `paths` of `platform-web.yml` (a test keeps both equal)."""
+"""The `paths` `platform-web.yml` had while it ran on pull requests (ADR-854); since ADR-889 it is a heavy suite that
+runs only by hand, and these paths keep the scope of the platform check `web`."""
 LEGACY_ALWAYS = (
     "scripts/pytest_shard.py",
     "tests/platform/conftest.py",

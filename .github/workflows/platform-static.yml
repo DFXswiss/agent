@@ -5,21 +5,22 @@
 # (docs/platform/spec/07-testing.md section 8). It is the required A38 job
 # `platform-static` of .github/a38.json, so every local CI report (`agent a38 run`) of a private adopter runs it on the
 # head it reports; here, a public repository, it runs on a GitHub-hosted runner (ADR-552). The platform tests run in
-# platform-runner.yml, the web client in platform-web.yml. The execution of every run stays under ten minutes. It is a
-# fast check (lint, format, types, no database) and runs on every push of a pull request, drafts included. The label
-# `CI` (any case) starts it again on the current head; it is the only label that does, and it starts only the fast
-# checks. The heavy suites run only on an explicit manual start (ADR-863).
+# platform-runner.yml, the web client in platform-web.yml. The execution of every run stays under ten minutes.
+# It is a light check (lint, format, types, no service, no database) under the CI start rule of CONTRIBUTING.md
+# (ADR-889): on a pull request it runs only while the pull request is not a draft or carries the label `ci`; the label
+# `ci` starts it on the current head. No label starts a heavy suite; those run only on an explicit manual start.
 name: platform-static
 
 # A pull request runs it only when it touches what ruff, mypy and the migration series check read (the platform paths
 # of the Makefile's PY_PATHS, their configuration and the series declaration; the migrations are under src/**);
-# develop always runs it. staging and main are the branches of the STG and production environments (ADR-758): their
-# release pull requests and every push to them run the same gate. `labeled` is the label `CI` (the job's condition
-# below): any other label starts a run whose job is skipped.
+# develop always runs it. staging and main are the branches of the STG and production environments (ADR-758): every
+# push to them runs the same gate, and so their release pull requests (drafts until a person marks them ready) have a
+# run for their head. `ready_for_review` starts it when a draft becomes ready; `labeled` is the label `ci` (the job's
+# condition below): any other label starts a run whose job is skipped.
 on:
   pull_request:
     branches: [develop, staging, main]
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths:
       - "src/**"
       - "scripts/**"
@@ -33,22 +34,22 @@ on:
       - ".github/workflows/platform-static.yml"
   push:
     branches: [develop, staging, main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# one group per workflow and pull request (a push: per branch): a newer head or the label `CI` cancels the older run;
-# the run of another label has a group of its own, so it cancels nothing
 concurrency:
-  group: >-
-    platform-static-${{ github.event.pull_request.number || github.ref }}${{ (github.event.action == 'labeled'
-    && github.event.label.name != 'CI') && format('-label-{0}', github.run_id) || '' }}
+  # One group per pull request (or pushed ref): a newer commit cancels the run of the older one at once.
+  # A `labeled` event for another label gets a group of its own, so it cancels nothing.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci' && format('-label-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   static:
-    # GitHub compares strings without case: the label `ci` counts as `CI`
-    if: github.event.action != 'labeled' || github.event.label.name == 'CI'
+    # CI start rule (CONTRIBUTING.md): on a pull request only when it is not a draft or carries the label `ci`;
+    # a `labeled` event only for the label `ci`.
+    if: github.event_name != 'pull_request' || ((!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')) && (github.event.action != 'labeled' || github.event.label.name == 'ci'))
     runs-on: ubuntu-latest
     timeout-minutes: 9
     steps:

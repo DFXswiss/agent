@@ -1432,7 +1432,22 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    redirect to codeload without the token) into its spool (`spool` of the configuration, group-readable by the
    runner's account, mode 0640) and deletes it when every check of the head has ended; archives left by a restart go
    after 6 h.
-5. **Run** (`area.py`, op `check`). A check starts only once the defect-free Review 1 comment of its head exists
+4a. **CI start rule** ([ADR-889](../adr/889-one-ci-start-rule.md), owner decision of 2026-12-10). Every check of
+   `.agent/ci.json` has `kind` `light` or `heavy` (default `heavy`). A pull request that is a draft without the label
+   `ci` (compared without case) is not attributed and gets no archive, status or VM. A head's light checks are queued
+   while its pull request is not a draft or carries the label `ci` (also a release rule's head); setting the label or
+   marking the draft ready queues them on the next poll, and a queued light check of a pull request that became an
+   unlabelled draft again waits ("waiting for the label ci or ready for review"). A heavy check is never queued by the
+   controller itself - not by a Review 1 comment, a release rule, a label or ready for review - only by the **manual
+   platform command**: a comment `/agent-ci run <40-hex head sha> [<check> ...]` on the pull request by a person's
+   account (`user.type` `User`) with write access (GitHub's collaborator permission `admin` or `write`), given by a
+   person or on a person's explicit order. The controller reads the newest 100 comments of the repository once per poll
+   (`AppGitHub.orders`, Metadata read for the permission); the command queues the named checks (without names: every
+   heavy check) for exactly that head of an open pull request; a command for another head, or posted before the
+   controller started, starts nothing; a check already run on the head is not started twice. A newer head of the pull
+   request ends every check of the older head in the same poll (`superseded`, step 6).
+5. **Run** (`area.py`, op `check`). A heavy check starts only once the defect-free Review 1 comment of its head exists
+   (a light check needs none, ADR-889)
    ([E-59](../KONZEPT.md#e-59), [ADR-655](../adr/655-full-suite-after-review-1.md); target of
    [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a, rule [E-62](../KONZEPT.md#e-62), last steps of P7: the
    central executor, which runs `github.comment` from P4, gives the controller the `review`
@@ -1503,7 +1518,8 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    sealed `spec.json`, and the target gives the command the same variables; a payload of an older source without a
    head runs without them, an invalid head ends `error` `request_invalid`); and when room is short the controller
    starts the checks of release pull requests first, then those of a repair of the target branch (title "Unblocks
-   develop" or label `unblocks-develop`), then the rest, each rank in the order the Review 1 comments were found;
+   develop" or label `unblocks-develop`), then the rest, each rank in the order the controller accepted the heads
+   (ADR-889; before, the order the Review 1 comments were found);
    once a check finds no room, no check of a later head starts in that tick (no smaller check overtakes a larger one).
    A second `check` with the same key (repository, pull request, head, digest of the definition, name) joins the
    first: a restarted controller does not start a check twice, and a changed definition never joins an earlier check.
@@ -1538,8 +1554,11 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    `github.merge` needs the checks of `head_sha` `success` - leaving out every context whose newest status the app's
    account created under the digest of an earlier definition (`merge.earlier_of`), so a check the base no longer
    defines or an `agent/ci` error of a file the base has fixed blocks no merge, also not through the workgroup's
-   criterion `checks_green`, which then reads the same state - and, for every check that `.agent/ci.json` on the base
-   branch of the pull request defines (read at the merge, `merge.required_checks`), the newest status on
+   criterion `checks_green`, which then reads the same state - and, for every light check that `.agent/ci.json` on the
+   base branch of the pull request defines and every heavy one the app posted any status of for the head under that
+   file's digest (read at the merge, `merge.required_checks`, `merge.ran_of`; ADR-889: a heavy check that did not run
+   is no missing check, one that ran and failed blocks, and a base whose checks are all heavy and none ran requires
+   no status of agent CI), the newest status on
    `agent/<name>` that the app's account `<slug>[bot]` created `success` under the digest of that file (step 6;
    `merge.green_of`, from `GET /repos/{repo}/commits/{sha}/statuses`, which names each status's creator). A status
    another account posts never counts, also when it is newer, and

@@ -157,7 +157,24 @@ def test_without_criteria_github_decides(store_dsn: str, start_github: Any, tmp_
     run10(store_dsn, github, tmp_path, body)
 
 
-BASE_CHECKS = json.dumps({"checks": [{"name": "unit", "command": "pytest"}, {"name": "lint", "command": "ruff"}]})
+BASE_CHECKS = json.dumps(
+    {
+        "checks": [
+            {"name": "unit", "kind": "light", "command": "pytest"},
+            {"name": "lint", "kind": "light", "command": "ruff"},
+        ]
+    }
+)
+"""Two light checks: the gate requires both on every head (ADR-889)."""
+MIXED_CHECKS = json.dumps(
+    {
+        "checks": [
+            {"name": "lint", "kind": "light", "command": "ruff"},
+            {"name": "suite", "kind": "heavy", "command": "pytest"},
+        ]
+    }
+)
+"""A light and a heavy check: the gate requires the heavy one only when it ran for the head (ADR-889)."""
 
 
 def with_base_checks(definition: str | None) -> dict[str, Any]:
@@ -378,6 +395,60 @@ def test_the_merge_gate_refuses_while_the_controller_named_no_app(
         stopped = await r.run(sid, "github.merge", merge(head), key="stopped")
         assert "has not named the app" in message(stopped)
         assert repo(github).pulls[1].state == "open"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (None, True, ""),  # the heavy suite did not run: no missing check
+        ("failure", False, "they are failure"),  # it ran and failed: it counts
+        ("pending", False, "they are pending"),  # it runs: wait for it
+        ("success", True, ""),
+    ],
+    ids=["not-run", "failed", "running", "passed"],
+)
+def test_the_merge_gate_requires_a_heavy_check_only_when_it_ran(
+    store_dsn: str, start_github: Any, tmp_path: Path, case: tuple[str | None, bool, str]
+) -> None:
+    """ADR-889: the gate requires every light check of the base's definition; a heavy check that did not run for the
+    head (no status of the app under the base's digest) is no missing check, one that ran counts - also when it
+    failed."""
+    heavy, merged, said = case
+    github = start_github(world=with_base_checks(MIXED_CHECKS))
+    head = feature(github)
+    version = version_of(MIXED_CHECKS.encode())
+    statuses = repo(github).statuses
+    statuses.append(CommitStatus(900, head, "agent/lint", "success", BOT, stamped(version, "x")))
+    if heavy is not None:
+        statuses.append(CommitStatus(901, head, "agent/suite", heavy, BOT, stamped(version, "x")))
+
+    async def body(r: R10) -> None:
+        sid = await gated_on(r, tmp_path)
+        op = await r.run(sid, "github.merge", merge(head))
+        if merged:
+            assert op.state == "succeeded", op.answer
+        else:
+            assert refused(op) == "rights_denied"
+            assert said in message(op)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_the_merge_gate_without_a_light_check_and_without_a_run_merges(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """ADR-889: a base whose checks are all heavy (a definition without `kind`) requires nothing while none ran - the
+    head carries no check at all; one that ran is required."""
+    definition = json.dumps({"checks": [{"name": "suite", "command": "pytest"}]})
+    github = start_github(world=with_base_checks(definition))
+    head = feature(github)
+
+    async def body(r: R10) -> None:
+        sid = await gated_on(r, tmp_path)
+        op = await r.run(sid, "github.merge", merge(head))
+        assert op.state == "succeeded", op.answer
 
     run10(store_dsn, github, tmp_path, body)
 

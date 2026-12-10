@@ -309,14 +309,19 @@ no live log. Who may read the task reads the page; nobody else.
   interval and `agent_ci_github_errors_total` does not grow.
 - For a pull request a platform session opened on another pool device, the first polls may show
   `ci.head_unattributed number=<n> wait_s=1800` until that device registered the pull request at the hub.
-- For a pull request a platform session opened (on any pool device), `/var/agent-ci/log/agent-ci.log` shows, in this
-  order: `ci.head_accepted number=<n> checks=<k> task_id=<task of the pull request>` and the line of its audit row
-  (`ci.audit number=<n> target=<target> stage=accepted`, or `ci.audit_failed` when the call failed), then - while
-  Review 1 is missing - nothing more for it (the statuses read "waiting for the defect-free Review 1 comment of this
-  head"; a release rule's pull request, `rule=release_rule`, is not held and goes straight on), then
-  `ci.review_found number=<n> source=runner` (posted on this device) or `source=github` (posted on another device),
-  `ci.check_started number=<n> check=<name> check_id=<id>` and `ci.check_ended number=<n> check=<name> state=passed`
-  with the line of its audit row (`ci.audit number=<n> target=<target> stage=ended`).
+- A draft without the label `ci` shows nothing in the log and gets no status (§11). For a pull request a platform
+  session opened (on any pool device) that is no draft or carries the label `ci`, `/var/agent-ci/log/agent-ci.log`
+  shows, in this order: `ci.head_accepted number=<n> checks=<k> task_id=<task of the pull request>` (`k` its light
+  checks) and the line of its audit row (`ci.audit number=<n> target=<target> stage=accepted`, or `ci.audit_failed`
+  when the call failed), `ci.check_started number=<n> check=<name> check_id=<id>` and
+  `ci.check_ended number=<n> check=<name> state=passed` with the line of its audit row
+  (`ci.audit number=<n> target=<target> stage=ended`). A head whose checks are all heavy shows
+  `ci.head_without_started_checks number=<n> heavy=<k> light=1` instead. After a manual command (§11):
+  `ci.order number=<n> checks=<k|heavy>`, `ci.checks_added number=<n> checks=<k> heavy=<k>`, then - while Review 1 is
+  missing - nothing more for the heavy checks (their statuses read "waiting for the defect-free Review 1 comment of
+  this head"; a release rule's pull request, `rule=release_rule`, is not held), then
+  `ci.review_found number=<n> source=runner` (posted on this device) or `source=github` (posted on another device) and
+  the start and end lines of the heavy checks.
 - The runner's log shows `runner.ci pull_found source=hub task_id=<task> session_id=<session>` for a pull request of
   another device, `runner.ci check_started`, `runner.ci vm_ready` and `runner.ci check_ended`.
 - The audit of the workgroup on agent.dfx.swiss shows `ci.job` rows under the pull request's task with the opaque
@@ -415,8 +420,46 @@ section 6). After that decision:
 1. Install the app on the repository (section 5) and give the repository an entry with `statuses=aggregate` (or
    `checks`) and the release rules of the repository:
    `--repository repo=DFXswiss/agent,org=…,wg=…,task=…,session=…,size=xlarge,statuses=aggregate,release=develop>staging,release=staging>main`.
-2. Verify on one pull request a session opened: `agent/ci` appears within a poll (`pending`, "waiting for the
-   defect-free Review 1 comment of this head"), and after its Review 1 comment the four checks run and the page of the
-   head shows their logs. A commit status that is not `success` keeps the pull request from becoming ready.
+2. Verify on one pull request a session opened and labelled `ci`: `agent/ci` appears within a poll and the light check
+   `static` runs; the heavy checks `platform`, `legacy` and `web` start only on the command of §11, after the head's
+   Review 1 comment, and the page of the head shows their logs. A commit status that is not `success` keeps the pull
+   request from becoming ready.
 
 To switch off, remove the repository's entry (no new `agent/ci`; a head that already shows `pending` needs a new push).
+
+## 11. The CI start rule and the manual start of heavy checks (ADR-889)
+
+The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.md "CI start rule"):
+
+- Every check of a repository's `.agent/ci.json` names its kind: `"kind": "light"` (format, lint, types, build, unit
+  tests without a service, database, browser or Docker build, normally under about five minutes) or `"kind": "heavy"`
+  (everything else; a check without `kind` is heavy). A controller older than this rule refuses `kind` (the status
+  `agent/ci` reads "invalid at /checks/0"): deploy the controller before a repository's file names kinds.
+- A draft without the label `ci` starts nothing: no attribution, no audit row, no status, no VM.
+- The label `ci` (any case) or a pull request that is no draft starts the light checks of the current head, on the next
+  poll; a release rule's pull request too.
+- No heavy check starts by itself - not after a Review 1 comment, not on a release rule's head, not on a label or ready
+  for review.
+- A newer head ends every check of the older head in the same poll (`superseded`).
+
+**Start a heavy check by hand.** A person with write access to the repository - or a session on that person's
+explicit order - comments on the pull request, on a line of its own:
+
+```text
+/agent-ci run <40-hex head sha>
+/agent-ci run <40-hex head sha> platform legacy
+```
+
+The first form starts every heavy check of the base's `.agent/ci.json` on that head, the second the named checks
+(light ones too). The SHA must be the pull request's current head (`gh pr view <n> --json headRefOid`); a command for
+an older head is dropped (`ci.order_dropped number=<n> reason=not_the_head`). The account must be a person's
+(`user.type` `User`, never a bot or an app) with the collaborator permission `admin` or `write` (`maintain` answers
+`write`); other comments are ignored. The controller reads the newest 100 comments of each repository once per poll,
+so the checks start within `poll_seconds`; a heavy check then waits for the defect-free Review 1 comment of the head
+(ADR-655) unless the pull request is a release rule's. A check that already ran on the head is not started again
+(push a new commit to run it again). A command posted while the controller was stopped is not run after its start:
+post it again. GitHub Actions' heavy suites start separately with `gh workflow run <workflow>.yml --ref <branch>`
+(CONTRIBUTING.md, "Heavy test suites").
+
+**The merge gate** (spec 16 §18.1 step 7) requires every light check, and a heavy check only when it ran for the head;
+a heavy check that ran and failed blocks the merge.

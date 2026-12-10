@@ -1,0 +1,149 @@
+# ADR-889: One CI start rule: nothing on an unlabelled draft, only light checks automatically, heavy suites only by hand, a newer commit cancels the older CI
+
+Status: Accepted (2026-12-10); supersedes [ADR-823](823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md);
+amends [ADR-854](854-only-lean-checks-run-automatically.md), [ADR-863](863-heavy-suites-only-by-manual-start.md),
+[ADR-655](655-full-suite-after-review-1.md) and [ADR-817](817-ci-never-queues-for-hours.md)
+
+- [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
+- Deviates from DESIGN.md: no
+- Summary: One start rule for the GitHub workflows of this repository and the platform CI controller of agent.dfx.swiss: a draft without the label `ci` starts no CI job and no platform check; the label `ci` or a pull request that is no draft starts only the light checks; a heavy suite starts only by hand (`workflow_dispatch`, or the platform command `/agent-ci run <head sha> [<check> ...]`); a newer commit cancels the CI of the older one at once. Every check of `.agent/ci.json` names its kind (`light` or `heavy`, default `heavy`); the merge gate requires every light check and a heavy check only when it ran for the head. `platform-web` (4 to 7 minutes) is heavy now.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+The owner, 2026-12-10, binding for the repositories of the organization, without partial implementation:
+
+1. A draft pull request without the label `ci` starts no CI job that takes a runner (build, lint, format, types, tests,
+   analysis, CodeQL, review bot, E2E, platform checks on agent.dfx.swiss such as `agent/checks`, `agent/test`,
+   `agent/format`). A run whose jobs are all skipped by a job condition is acceptable.
+2. The label `ci` (draft or not) starts only the light checks. No label ever starts a heavy suite.
+3. A pull request that is not a draft (the release pull requests of the bots included) starts only light checks
+   automatically. Ready for review never starts a heavy suite.
+4. Heavy suites never start automatically - no push, pull request event, label, ready for review, `workflow_run`,
+   schedule, A38 guard or platform CI controller. Only a manual start: `workflow_dispatch` or the documented platform
+   command, by a person or on a person's explicit order. No test or suite is deleted; each stays runnable by hand.
+5. A new commit cancels the CI of the older commit at once.
+
+Light is format, lint, types, build and unit tests without a service container, database, browser, Docker build or
+other service, normally under about five minutes on the runner; everything else is heavy, and borderline is heavy.
+
+ADR-823, ADR-854 and ADR-863 had made the heavy GitHub suites manual-only, but three things still broke the rule:
+`platform-static`, `platform-web` and the required `platform-pr-check` ran on every push of a draft (rule 1), and
+`ready_for_review` was missing from their triggers (rule 3); and the platform CI controller started every check of
+`.agent/ci.json` (`platform`, `legacy`, `static`, `web`) by itself once the head's Review 1 comment existed, and at once
+on a release rule's head (rule 4), also on drafts (rule 1), with no manual start at all.
+
+## Decision
+
+### 1. GitHub Actions
+
+| Workflow | Kind | Starts | Measured |
+| --- | --- | --- | --- |
+| `platform-static.yml` (job `static`: ruff, mypy, migration series) | light | pull request (not draft, or label `ci`), push to develop/staging/main, by hand | under 9 minutes by its limit; ADR-854 |
+| `platform-pr-check.yml` (job `check`: the JSON files parse; required by `.github/pr-guard.json`) | light | as `platform-static`, every base branch | seconds |
+| `platform-web.yml` (job `web`: release checks, lint, types, Vitest with coverage, build) | heavy | only `workflow_dispatch` | 345 s average, 428 s maximum over its 40 newest green runs (for example runs 48530917599, 48529042069, 48527119288): above five minutes |
+| `test.yml`, `platform-runner.yml` (+ `platform-guest-linux.yml` through `workflow_call`), `platform-web-e2e.yml` | heavy | only `workflow_dispatch` (unchanged, ADR-863) | services, PostgreSQL, browsers, coverage suites |
+| `a38-pr-event.yml`, `a38-guard.yml`, `platform-release-source.yml`, `auto-release-pr.yaml` | control (no build, no test) | unchanged | seconds |
+| `agent-core-dev.yaml`, `agent-core-prd.yaml` | deploy | unchanged | - |
+
+Every light workflow has the pull request types `opened, synchronize, reopened, ready_for_review, labeled`, a push
+trigger for develop, staging and main (path filters kept), `workflow_dispatch`, and on every job the condition
+
+```yaml
+if: github.event_name != 'pull_request' || ((!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')) && (github.event.action != 'labeled' || github.event.label.name == 'ci'))
+```
+
+with the concurrency group `${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}` (plus a
+group of its own for a `labeled` event of another label, so it cancels nothing) and `cancel-in-progress: true`. GitHub
+compares the label without case, so `CI` counts as `ci`; the documents name it `ci`.
+
+The heavy workflows have `on: workflow_dispatch` only (and `workflow_call` for the guest tests called by the manual
+platform run), with a group per ref that cancels the older manual run. Start one with
+`gh workflow run <workflow>.yml --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow.
+
+The control workflows keep their triggers: `a38-pr-event` and `platform-release-source` already cancel per pull
+request; `a38-guard` (one guard run must finish, ADR-863) and `auto-release-pr` (one release step at a time) are
+serialized on purpose (`cancel-in-progress: false`). The deploy workflows keep their own serialization; nothing of them
+changes.
+
+**No deadlock of the lifecycle.** `platform-pr-check` is the required workflow of `.github/pr-guard.json`. On a draft
+without the label its job is skipped, and the lifecycle does not mark a pull request ready on a skipped required run
+(`pr_lifecycle.ci_state`). The flow is: draft -> defect-free Review 1 comment -> the author sets the label `ci` ->
+the light checks run (the `labeled` event) -> the guard marks the pull request ready. A person may mark a draft ready
+instead; the `ready_for_review` event then runs the light checks. A release pull request (a draft of
+`auto-release-pr.yaml`) gets its green run of `platform-pr-check` and `platform-static` from the push run of its head
+branch: the head SHA is the same, and the lifecycle counts every run of the head.
+
+**Required checks.** No heavy GitHub job is required: `.github/pr-guard.json` names only `platform-pr-check`, and
+`platform-web` left `workflow_approval`. The branch protection and rulesets of GitHub are settings outside this
+repository: if they name `web` (platform-web) or any job of a heavy suite as required, a person removes it there.
+
+### 2. The platform CI controller
+
+1. **Kinds.** Every check of `.agent/ci.json` has `kind` `light` or `heavy`; a check without `kind` is `heavy`, the safe
+   choice (`definition.Check.kind`). This repository: `static` light; `platform`, `legacy` and `web` heavy (`web` runs
+   what `platform-web.yml` runs, 4 to 7 minutes).
+2. **Drafts.** A pull request that is a draft without the label `ci` is not even attributed: no audit row, no status,
+   no archive, no VM (`controller.light_allowed`).
+3. **Light checks** of a head start while its pull request is not a draft or carries the label `ci`, also on a release
+   rule's head. Setting the label or marking the draft ready starts them on the next poll; a light check still queued
+   when the pull request becomes an unlabelled draft again waits ("waiting for the label ci or ready for review").
+4. **Heavy checks never start by themselves**: no Review 1 comment, release rule, label or ready for review starts one.
+5. **The manual platform command.** A comment on the pull request with a line
+
+   ```text
+   /agent-ci run <40-hex head sha> [<check> ...]
+   ```
+
+   by a person's GitHub account (`user.type` `User`) with write access to the repository (GitHub's collaborator
+   permission `admin` or `write`, which `maintain` answers too) starts, for exactly that head of an open pull request,
+   the named checks of the base's `.agent/ci.json` - without names, every heavy check. The controller reads the newest
+   100 comments of each repository once per poll with the app's token (one request, answered from the response cache
+   while nothing changed) and the permission of each commenting account once per read. A command for another head is
+   dropped (`ci.order_dropped reason=not_the_head`), a command posted before the controller started is not run again,
+   and a check that already has a run on the head is not started twice (push a new commit, or ask the operator to
+   restart, to run it again). A session posts such a comment only on a person's explicit order, with its
+   `github.comment`; the comment is content of the pull request, as the comment rules of the harness ask.
+   Alternatives: a hub or runner operation would need a new operation type, its schema, rights and an executor on
+   every device; a command line of `agent-ci` would need a shell on the pool device. The comment needs neither, uses
+   the reads the controller already does, and leaves the record of who ordered what on the pull request.
+6. **Review 1 hold** (ADR-655): it stays for heavy checks only. A heavy check started by the command waits for the
+   defect-free Review 1 comment of its head, as the full suite always did ("Full suite after Review 1" of
+   `docs/a38.md`); the head of a release rule's pull request is not held. Light checks are not held: the owner's rule
+   is that the label `ci` (or a pull request that is no draft) starts them, and the harness order runs the quick
+   checks before Review 1. With the label `ci` set after the defect-free Review 1 comment, as the flow of section 1 has
+   it, both orders agree.
+7. **A newer head** ends the checks of the older head in the same poll, also the running ones (`superseded`; existed,
+   now proven by `test_start_rule.py`).
+8. **Order when room is short** (ADR-817): within a rank the head the controller accepted first goes first (before:
+   the head whose Review 1 comment came first, which light checks no longer wait for).
+9. **Merge gate** (`github/merge.py`): it requires the status of every light check of the base's definition, and of a
+   heavy check only when the app posted any status of it under the base's digest for the head (it ran or was
+   started). A heavy suite that did not run is no missing check; one that ran and failed blocks. A base whose checks
+   are all heavy and none ran requires nothing from agent CI.
+
+### 3. Other repositories with `.agent/ci.json`
+
+- **DFXswiss/backend** (`format`, `checks`, `test`): with the default `heavy` all three become manual-only until its
+  file names kinds; its pull request #6802 adds them and depends on this change (a definition with `kind` is refused
+  by a controller without this change): merge and deploy this one first, then #6802.
+- **DFXswiss/tools**: its checks name no kind, so after this change every check of it is heavy - nothing starts by
+  itself, the merge gate (if switched on for it) requires nothing until a check ran, and a person starts them with the
+  command. It keeps that state until a pull request of it names `kind` for its light checks.
+
+## Consequences
+
+- A session never sets a label to start a heavy suite and never starts one by itself; it sets the label `ci` after its
+  defect-free Review 1 comment, which starts the light checks only (`images/harness/RULES.md`).
+- A heavy suite that did not run is no failure of a change; it runs when a person orders it, before a release or when a
+  change needs it.
+- `platform-web` no longer runs on a push to develop: a web change is checked by hand (or by the platform command
+  for the check `web`) when a person asks for it.
+- The guard turns a draft ready only after the label `ci` (or a person marks it ready).
+- Enforcement: `tests/platform/test_ci_start_rule.py` fails for any workflow or job outside the explicit allowlists that
+  can start automatically, a light job with a service, container or Docker build, a missing gate or wrong pull request
+  types, a missing cancelling concurrency group, a schedule or `workflow_run` outside the control workflows, or a label
+  other than `ci` in a job condition; it also checks the kinds of `.agent/ci.json`.
+  `tests/platform/runner/ci/test_start_rule.py` and the gate cases of `tests/platform/runner/github/test_merge.py`
+  prove the controller and the merge gate.
