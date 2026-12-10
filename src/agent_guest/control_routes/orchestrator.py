@@ -149,8 +149,8 @@ def ended(context: ControlContext, session_id: str) -> None:
 
 
 def startup(context: ControlContext) -> None:
-    """Serve ``orch.sock``, end an orchestrator whose session no longer runs, and stop in the background every
-    transcription unit a former control process left (``Orchestrator.stop_transcriptions``)."""
+    """Serve ``orch.sock``, start the stop of every transcription unit a former control process left in the background
+    (``Orchestrator.stop_transcriptions``), then end an orchestrator whose session no longer runs."""
     config = context.config
     server = bind_unix(config.orch_socket, config.orch_group, lambda path: ApiSockServer(path, OPS, context))
     thread = threading.Thread(target=lambda: server.serve_forever(POLL_SECONDS), name="agent-guest-orch", daemon=True)
@@ -165,8 +165,8 @@ def startup(context: ControlContext) -> None:
 
     context.on_close(close)
     found = orchestrator.orchestrator(context)
+    found.spawn(found.stop_transcriptions)  # first: the check below may take time, the leftovers should not wait for it
     found.check()
-    found.spawn(found.stop_transcriptions)
 
 
 OPS = {"relay": relay}

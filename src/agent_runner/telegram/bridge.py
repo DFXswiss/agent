@@ -19,7 +19,8 @@ whose effective rights profile is the built-in `orchestrator` (no operation type
 owner in the verified log (`orgs.book.private_refusal`), the test of `model.hosted` (`candidates`, newest first). The
 newest one is remembered in `runner.telegram_poll` and stays there after it ended (so the fixed "not running" text can
 answer) until a newer one replaces it. The hub decides whether this device serves the owner with that session: right
-before every `getUpdates`, and again before a batch of updates is handled, the poller sends its status with the session
+before every `getUpdates`, again before a batch of updates is handled, and before each later voice message of a batch
+(a hand-over before it can take minutes, `_settle_updates`), the poller sends its status with the session
 (`serving`; an unchanged status writes nothing at the hub) and goes on only when the hub took it, which also marks the
 row `served` (the mirror sends only then). A `403` (the hub means another session - one of another device, or another
 candidate here, such as an older main session of the orchestrator - or none, ADR-706 section 6) retires the owner and
@@ -98,7 +99,7 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
-from agent_runner.telegram import bot, inbound, mirror, store
+from agent_runner.telegram import bot, inbound, media, mirror, store
 from agent_runner.telegram.bot import Bot, Revoked
 from agent_runner.telegram.client import UPDATE_LIMIT, AnswerTooLarge, TelegramClient, TelegramError
 from agent_runner.telegram.forms import COUNTER_WINDOW_S
@@ -284,21 +285,38 @@ async def _checked_bot(
 
 
 async def _settle_updates(
-    context: Any, owner: str, poll: store.Poll, found: Bot, client: TelegramClient, *, updates: list[dict[str, Any]]
+    context: Any,
+    owner: str,
+    poll: store.Poll,
+    found: Bot,
+    client: TelegramClient,
+    *,
+    updates: list[dict[str, Any]],
+    backoff: Backoff,
 ) -> float:
     """Handle the updates in order and confirm each settled one; an update that must wait stops the batch, and so does a
     link: the rest of the batch is judged at the next pass with the record that names the new account. So does a pause
     of the bot (a `429` of a fixed text, or of the mirror meanwhile): the rest waits for its end, so no fixed text is
     lost to it. An update that must wait is offered again after `HOLD_S`, or after the pause when it waits for a longer
     one (a `429` of its own fixed text), or after the wait of that voice message itself (`inbound.voice_wait`: the guest
-    still transcribes it, or it is held after its hand-over). The new offset goes to Telegram at once
+    still transcribes it, or it is held after its hand-over). Before each voice message after the first update of the
+    batch the hub is asked again (`serving`, with the row it took): a hand-over before it may have taken up to
+    `guestlink.VOICE_TIMEOUT_S`, and a device that lost the owner meanwhile hands nothing more over and confirms
+    nothing more - the rest stays at Telegram for the device that serves. The new offset goes to Telegram at once
     (`_acknowledge`)."""
     wait, offset = 0.0, poll.update_offset
     pause = bot.pause_of(context, owner, found.bot_id)
-    for update in updates:
+    for index, update in enumerate(updates):
         if pause.remaining() > 0:
             wait = pause.remaining()
             break
+        if index > 0 and _voice(update):
+            sent: list[store.Poll] = []
+            served = await serving(context, owner, backoff, sent=sent)
+            if served is not None:
+                wait = served
+                break
+            poll = sent[0]
         outcome = await inbound.handle(context, poll, found, client, update)
         if outcome == inbound.WAIT:
             voice = inbound.voice_wait(context, owner, poll.bot_id, int(update["update_id"]))
@@ -377,7 +395,13 @@ async def _pass(
         # handled with the row the hub just took the status of (its session: `store.serve` may have put a newer one
         # into the row since it was read above), never with the one read before it
         current = sent[0]
-    return await _settle_updates(context, owner, current, found, client, updates=updates)
+    return await _settle_updates(context, owner, current, found, client, updates=updates, backoff=backoff)
+
+
+def _voice(update: Mapping[str, Any]) -> bool:
+    """Whether the update's message carries a voice message (`media.voice_of`), which may be handed over."""
+    message = update.get("message")
+    return isinstance(message, Mapping) and media.voice_of(message) is not None
 
 
 async def _long_poll(

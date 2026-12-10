@@ -153,17 +153,34 @@ def test_the_default_engine_is_the_sandboxed_unit(
     assert [engine.leftover_stops for engine in made] == [0, 1]
 
 
-def test_a_started_control_process_stops_the_leftover_transcriptions(guest_config: GuestConfig, tool: FakeTool) -> None:
+def test_a_started_control_process_stops_the_leftover_transcriptions(
+    guest_config: GuestConfig, tool: FakeTool, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The start of the control process stops every transcription unit a former one left (`stop_transcriptions`): in
-    the background (`spawn`), not in the start itself, and under the bound of one transcription at a time - while a
-    transcription runs, the stop waits for it, so it never stops a transcription of this process."""
+    the background (`spawn`), not in the start itself, started before the check of a stale orchestrator (which may take
+    time), and under the bound of one transcription at a time - while a transcription runs, the stop waits for it, so
+    it never stops a transcription of this process."""
     service = ControlService(guest_config, startup=[])
     context = service.start()
     try:
         jobs: list[Callable[[], None]] = []
+        order: list[str] = []
+
+        def spawn(job: Callable[[], None]) -> None:
+            order.append("spawn")
+            jobs.append(job)
+
         engine = FakeTranscriber()
-        created = orchestrator.install(context, Orchestrator(context, tool, spawn=jobs.append, transcriber=engine))
+        created = orchestrator.install(context, Orchestrator(context, tool, spawn=spawn, transcriber=engine))
+        check = created.check
+
+        def checked() -> None:
+            order.append("check")
+            check()
+
+        monkeypatch.setattr(created, "check", checked)
         routes.startup(context)
+        assert order == ["spawn", "check"]
         assert engine.leftover_stops == 0
         (job,) = jobs
         assert created._transcribing.acquire(blocking=False)  # a transcription runs

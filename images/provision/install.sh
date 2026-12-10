@@ -164,17 +164,22 @@ whisper_version=$(version whisper_cpp)
 log "whisper.cpp $whisper_version"
 apt-get -o DPkg::Lock::Timeout=300 install -y -q --no-install-recommends opus-tools libgomp1
 apt-mark manual opus-tools libgomp1 >/dev/null
-# The installed packages by name (`dpkg-query -W -f='${Package}\n'`, only those installed, not those that left only
-# their configuration), before and after the build tools' install: their difference is exactly what that install added.
-# It is kept in the cache until the purge, so a run cut short before the purge leaves it to the next run, whose own
-# difference is then empty.
+# The installed packages by name (`dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n'`, only the lines of status
+# `ii`: not a package that left only its configuration), before and after the build tools' install: their difference is
+# exactly what that install added. The list before it is written once, before the first try of that install, and kept
+# in the cache until the purge, so a run cut short anywhere before the purge - also inside the install - leaves it to
+# the next run, which diffs against it again; the differences found are kept as well (`build_list`).
 installed_packages() {
   dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' | awk '$1 == "ii" { print $2 }' | LC_ALL=C sort -u
 }
+build_before=$CACHE/whisper-packages-before
 build_list=$CACHE/whisper-build-packages
-packages_before=$(installed_packages)
+if [ ! -f "$build_before" ]; then
+  installed_packages >"$build_before.part"
+  mv -f "$build_before.part" "$build_before"
+fi
 apt-get -o DPkg::Lock::Timeout=300 install -y -q --no-install-recommends build-essential cmake
-LC_ALL=C comm -13 <(printf '%s\n' "$packages_before") <(installed_packages) >>"$build_list"
+LC_ALL=C comm -13 "$build_before" <(installed_packages) >>"$build_list"
 build_packages=$(LC_ALL=C sort -u "$build_list")
 source_tarball=$(fetch "$(version whisper_cpp_tarball_url)" "$(version whisper_cpp_tarball_sha256)" "whisper.cpp.tar.gz")
 model=$(fetch "$(version whisper_model_url)" "$(version whisper_model_sha256)" "ggml-small.bin")
@@ -198,7 +203,7 @@ if [ -n "$build_packages" ]; then
 fi
 left=$(LC_ALL=C comm -12 <(printf '%s\n' "$build_packages") <(installed_packages))
 [ -z "$left" ] || die "build packages left in the image: $left"
-rm -f "$build_list"
+rm -f "$build_list" "$build_before"
 /opt/agent-transcribe/whisper-cli --help >/dev/null 2>&1 || die "whisper-cli does not run"
 command -v opusdec >/dev/null || die "opusdec is missing"
 

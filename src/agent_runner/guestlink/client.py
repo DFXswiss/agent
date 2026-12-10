@@ -87,9 +87,9 @@ TRANSCRIBE_GRACE_S = 30.0
 (`agent_guest.transcribe.GRACE_SECONDS`; a test keeps the two equal)."""
 VOICE_TIMEOUT_S = TRANSCRIBE_TIMEOUT_S + TRANSCRIBE_GRACE_S + TELEGRAM_TIMEOUT_S
 """Read limit of a Telegram voice message handed to the hosted orchestrator (ADR-835): the guest's worst case - the
-transcription with its grace (`TRANSCRIBE_TIMEOUT_S` and `TRANSCRIBE_GRACE_S`), then the agent tool's run as for a
-text - and the margin of its answer (both in `TELEGRAM_TIMEOUT_S`), so the runner never gives up on a guest that is
-still within its own bounds."""
+transcription with its grace (`TRANSCRIBE_TIMEOUT_S` and `TRANSCRIBE_GRACE_S`; the guest's stop of the units a former
+transcription left counts to that bound), then the agent tool's run as for a text - and the margin of its answer (both
+in `TELEGRAM_TIMEOUT_S`), so the runner never gives up on a guest that is still within its own bounds."""
 PROFILE_MARGIN_S = profiler.GRACE_SECONDS + 30.0
 """Read limit of a profile beyond its duration: py-spy's grace (`profiler.GRACE_SECONDS`) and 30 s for packing and
 sending up to 64 MiB compressed."""

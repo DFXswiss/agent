@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, SupportsIndex
 
 import httpx
 import pytest
@@ -251,11 +251,14 @@ def test_exactly_the_bounds_are_transcribed(store_dsn: str, monkeypatch: pytest.
         ({"download": [refusal(400, "Bad Request")]}, texts.NOT_FETCHED),
         ({"download": [refusal(404, "Not Found")]}, texts.NOT_FETCHED),  # a file path Telegram no longer serves
         ({"getFile": [refusal(404, "Not Found")]}, texts.NOT_FETCHED),
+        # a `200` with `ok: false` and the `error_code` 404, and an answer that names no usable `file_path`
+        ({"getFile": [httpx.Response(200, json={"ok": False, "error_code": 404})]}, texts.NOT_FETCHED),
+        ({"getFile": [ok({"file_id": "v1", "file_path": "../v1.oga"})]}, texts.NOT_FETCHED),
         ({"download": [httpx.Response(200, stream=httpx.ByteStream(AUDIO), headers=ENCODED)]}, None),
     ],
     ids=[
         "get_file_size", "download_length", "download_cap", "too_big", "wrong_file", "download_refused",
-        "download_gone", "file_gone", "encoded",
+        "download_gone", "file_gone", "ok_false_404", "no_file_path", "encoded",
     ],
 )  # fmt: skip
 def test_a_voice_message_telegram_will_not_give_gets_its_text(
@@ -263,7 +266,8 @@ def test_a_voice_message_telegram_will_not_give_gets_its_text(
 ) -> None:
     """Larger than Telegram's bound by `getFile`'s size, by the download's `Content-Length` (refused before its body),
     by the cap that counts a body without a length as it arrives, or by Telegram's own refusal: "too large"; any other
-    `400` and a `404` of `getFile` or the download: "could not be fetched" (`texts.NOT_FETCHED`: Telegram will not
+    `400` and a `404` of `getFile` or the download (also a `200` with `ok: false` and the `error_code` 404), and a
+    `getFile` answer without a usable `file_path`: "could not be fetched" (`texts.NOT_FETCHED`: Telegram will not
     give the file, so it can only be sent again - not "not delivered", which says the orchestrator
     did not get it). Nothing was handed over. A download with a `Content-Encoding` other than identity is refused, not
     decoded (`invalid`): kept for a later pass, without a text."""
@@ -925,6 +929,115 @@ def test_an_owner_who_retires_here_has_the_voice_waits_and_albums_forgotten(
     run(store_dsn, monkeypatch, body)
 
 
+class ForgetDuring(list[BaseException]):
+    """The guest double's failures: the owner is forgotten (`inbound.forget`, as at a retirement) while the hand-over
+    runs, right before the guest answers with the next failure."""
+
+    def __init__(self, context: Any, failures: list[BaseException]) -> None:
+        super().__init__(failures)
+        self.context = context
+
+    def pop(self, index: SupportsIndex = -1) -> BaseException:
+        inbound.forget(self.context, ALICE)
+        return super().pop(index)
+
+
+def test_a_hand_over_still_running_when_the_owner_is_forgotten_keeps_no_wait(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner retires here (or the bridge stops) while a voice message's hand-over runs: `forget` drops the owner's
+    waits and moves the owner's epoch on, so the hand-over's own answer (`voice_in_progress`, which keeps a wait) keeps
+    nothing afterwards - the forget is not undone. The update itself stays held in the store."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        delivery.env.failures = ForgetDuring(rig.context, [BUSY])
+        rig.bot.updates = [voice(1)]
+        await poll(rig)
+        assert len(delivery.env.voices) == 1
+        assert inbound._voice_waits(rig.context) == {}
+        assert inbound._epochs(rig.context) == {ALICE: 1}
+        assert (await updates(rig))[1][:2] == (store.HELD, 1)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_an_album_answered_while_the_owner_is_forgotten_is_not_kept(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file of an album whose fixed text goes while the owner is forgotten (`forget` during the send): the album is
+    not kept as answered afterwards, so nothing of the owner stays in memory; a later file of it gets the text again."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        answer = inbound._answer
+
+        async def forgetting(item: Any, text: str) -> bool:
+            settled = await answer(item, text)
+            inbound.forget(rig.context, ALICE)
+            return settled
+
+        monkeypatch.setattr(inbound, "_answer", forgetting)
+        rig.bot.updates = [photo(1, "g1")]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.FILES_NOT_YET)]
+        assert inbound._albums(rig.context) == {}
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_later_voice_message_of_a_batch_waits_for_the_hub_to_take_the_status_again(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hand-over can take minutes: before a voice message that follows another update of the batch, the poller asks
+    the hub again. Taken, it is handed over; refused (`403`: the hub names another session now), nothing more is handed
+    over or confirmed, and Telegram keeps the rest for the device that serves."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        for file_id in ("v1", "v2", "v3"):
+            rig.bot.files[file_id] = AUDIO
+        rig.bot.updates = [voice(1), voice(2, "v2"), voice(3, "v3")]
+        moves = HubMovesAfter(delivery.env.voices, rig, 2)
+        delivery.env.failures = moves
+        assert await poll(rig) == bridge.IDLE_S
+        assert len(delivery.env.voices) == 2  # updates 1 and 2: update 2 was handed over after a status the hub took
+        found = await updates(rig)
+        assert (found[1][0], found[2][0]) == (store.ACCEPTED, store.ACCEPTED)
+        assert 3 not in found  # neither handed over nor confirmed: Telegram keeps it
+        assert (await row(rig)).update_offset == 3
+        # one status between the hand-overs of updates 1 and 2, and one after update 2 (the `403` before update 3)
+        first, second = moves.asked
+        assert (second - first, len(rig.hub.sessions) - second) == (1, 1)
+
+    run(store_dsn, monkeypatch, body)
+
+
+OTHER_SESSION = "01a00000-0000-7000-8000-00000000beef"
+"""A main session the hub names after this device's (`Hub.serving`)."""
+
+
+class HubMovesAfter(list[BaseException]):
+    """The guest double's failures: none; once the guest got `after` voice messages, the hub names another session
+    for the owner (`Hub.serving`), so the next status is refused with `403`. `asked` holds the number of statuses the
+    hub had at each hand-over (the double asks once per hand-over whether it has a failure)."""
+
+    def __init__(self, voices: list[Any], rig: Rig, after: int) -> None:
+        super().__init__()
+        self.voices, self.rig, self.after = voices, rig, after
+        self.asked: list[int] = []
+
+    def __len__(self) -> int:
+        self.asked.append(len(self.rig.hub.sessions))
+        if len(self.voices) >= self.after:
+            self.rig.hub.serving = OTHER_SESSION
+        return 0
+
+
 def test_an_owed_text_goes_with_its_update_when_the_account_is_unlinked_in_the_pause(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1180,7 +1293,12 @@ def test_the_bounds_of_runner_and_guest_are_equal() -> None:
     assert inbound.VOICE_IN_PROGRESS == guest_orchestrator.VOICE_IN_PROGRESS
     assert inbound.TRANSCRIBER_BUSY == guest_orchestrator.TRANSCRIBER_BUSY
     # the runner waits for the guest's worst case - the transcription with its grace, then the tool's run - and the
-    # margin of the guest's answer: it never gives up on a guest that is still within its own bounds
-    worst = transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS + guest_orchestrator.TOOL_TIMEOUT_SECONDS
+    # margin of the guest's answer: it never gives up on a guest that is still within its own bounds. The guest's stop
+    # of the leftover units counts to the transcription's bound (its deadline is taken before the stop, and the unit's
+    # call gets the time left, `test_the_stop_of_the_leftovers_counts_to_the_call_s_bound`), so it adds nothing here
+    stop = transcribe.STOP_SECONDS + transcribe.GRACE_SECONDS  # the most the stop of the leftovers takes (`stop_unit`)
+    transcription = transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS  # the stop and the unit's call, together
+    assert stop < transcription
+    worst = transcription + guest_orchestrator.TOOL_TIMEOUT_SECONDS
     assert worst + guestlink.TELEGRAM_MARGIN_S == guestlink.VOICE_TIMEOUT_S
     assert guestlink.TELEGRAM_MARGIN_S > 0

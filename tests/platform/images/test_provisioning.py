@@ -200,26 +200,32 @@ def test_the_transcription_engine_is_where_the_guest_runs_it() -> None:
     assert 'cp -R "$BUNDLE/src/agent_guest" /opt/agent-guest/agent_guest' in text
     assert "find /opt/agent-guest/agent_guest -type f -exec chmod 0644 {} +" in text
     # the build tools are removed in the same step that installed them, by name (no `--autoremove`): the installed
-    # packages before and after their install, and the purge of exactly that difference after the build
+    # packages before their install - written once into the cache, before the first try, so a run cut short inside the
+    # install diffs against it again - and after it, and the purge of exactly that difference after the build
     start = text.index("# The transcription of Telegram voice messages")
     step = text[start : text.index("command -v opusdec >/dev/null")]
     order = (
         "install -y -q --no-install-recommends opus-tools libgomp1\n",
-        "packages_before=$(installed_packages)\n",
+        "build_before=$CACHE/whisper-packages-before\n",
+        'if [ ! -f "$build_before" ]; then\n',
+        '  installed_packages >"$build_before.part"\n',
+        '  mv -f "$build_before.part" "$build_before"\n',
         "install -y -q --no-install-recommends build-essential cmake\n",
-        'LC_ALL=C comm -13 <(printf \'%s\\n\' "$packages_before") <(installed_packages) >>"$build_list"\n',
+        'LC_ALL=C comm -13 "$build_before" <(installed_packages) >>"$build_list"\n',
         'build_packages=$(LC_ALL=C sort -u "$build_list")\n',
         '--build "$CACHE/whisper.cpp/build"',
         "purge -y -q $build_packages\n",
         "left=$(LC_ALL=C comm -12 <(printf '%s\\n' \"$build_packages\") <(installed_packages))\n",
         '[ -z "$left" ] || die "build packages left in the image: $left"\n',
-        'rm -f "$build_list"\n',
+        'rm -f "$build_list" "$build_before"\n',
         '/opt/agent-transcribe/whisper-cli --help >/dev/null 2>&1 || die "whisper-cli does not run"\n',
     )
     found = [step.index(fragment) for fragment in order]
     assert found == sorted(found)
     # only installed packages count (`ii`), not those that left only their configuration
     assert "dpkg-query -W -f='${db:Status-Abbrev} ${Package}\\n' | awk '$1 == \"ii\" { print $2 }'" in step
+    # the comment names the command that runs
+    assert "(`dpkg-query -W -f='${db:Status-Abbrev} ${Package}\\n'`, only the lines of status\n# `ii`" in step
     assert "build-essential cmake\n" not in step[step.index("purge -y -q") :]  # no purge by the two names alone
     assert "--autoremove" not in text.replace("`--autoremove`", "")
 

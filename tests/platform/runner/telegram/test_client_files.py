@@ -20,6 +20,7 @@ from agent_runner.telegram.client import (
     FILE_MAX_BYTES,
     File,
     FileTooLarge,
+    FileUnavailable,
     Pause,
     TelegramClient,
     TelegramError,
@@ -64,7 +65,18 @@ def test_get_file_without_a_usable_size_names_none(size: object) -> None:
     ],
 )
 def test_get_file_with_a_result_of_the_wrong_form_is_invalid(result: object) -> None:
-    assert failure(Telegram(ok(result)), lambda client: client.get_file("f1")).kind == "invalid"
+    """No usable `file_path`: `FileUnavailable`, of the kind `invalid` for every caller that does not tell it apart."""
+    error = failure(Telegram(ok(result)), lambda client: client.get_file("f1"))
+    assert isinstance(error, FileUnavailable)
+    assert (error.kind, error.description) == ("invalid", "file_unavailable")
+
+
+def ok_false(code: int | None, description: str) -> httpx.Response:
+    """A `200` whose body says `ok: false`, with the `error_code` `code` (none when None)."""
+    body: dict[str, object] = {"ok": False, "description": description}
+    if code is not None:
+        body["error_code"] = code
+    return httpx.Response(200, json=body)
 
 
 @pytest.mark.parametrize("file_id", ["", "x" * (FILE_ID_MAX_CHARS + 1)])
@@ -252,13 +264,41 @@ def test_an_identity_download_is_the_file(encoding: str) -> None:
     assert call(Telegram(answer), lambda client: client.download(PATH)) == b"OggS-audio"
 
 
-def test_an_encoded_refusal_is_still_classified() -> None:
-    """Only a file must be the bytes as stored: a refusal with a `Content-Encoding` is read (up to `MAX_BODY_BYTES`)
-    and takes the kind of its status."""
+def test_an_encoded_refusal_is_read_raw_and_classified_by_its_status() -> None:
+    """A refusal's body is read as it arrives and never decoded (no decoder runs on what a server sends besides a
+    file): one with a `Content-Encoding` is no JSON then, so it takes the kind and the status of its HTTP status,
+    without a description. Every request asks for the bytes as stored, so Telegram's own refusals stay readable."""
     body = httpx.ByteStream(gzip.compress(b'{"ok": false, "description": "Bad Gateway"}'))
     answer = httpx.Response(502, stream=body, headers={"Content-Encoding": "gzip"})
-    error = failure(Telegram(answer), lambda client: client.download(PATH))
-    assert (error.kind, error.description) == ("server", "Bad Gateway")
+    telegram = Telegram(answer)
+    error = failure(telegram, lambda client: client.download(PATH))
+    assert (error.kind, error.status, error.description) == ("server", 502, None)
+    plain = httpx.Response(400, stream=httpx.ByteStream(b'{"ok": false, "description": "Bad Request: no"}'))
+    error = failure(Telegram(plain), lambda client: client.get_file("f1"))
+    assert (error.kind, error.description) == ("bad_request", "Bad Request: no")
+
+
+def test_every_request_asks_for_the_bytes_as_stored() -> None:
+    """A method call as well as a download: `Accept-Encoding: identity`, so an error body read raw stays readable."""
+    telegram = Telegram(ok({"file_id": "f1", "file_path": PATH}))
+    call(telegram, lambda client: client.get_file("f1"))
+    assert telegram.requests[0].headers["Accept-Encoding"] == "identity"
+
+
+@pytest.mark.parametrize(
+    ("answer", "kind", "status"),
+    [
+        (ok_false(404, "Not Found"), "invalid", 404),
+        (ok_false(400, "Bad Request: wrong file_id"), "bad_request", 400),
+        (ok_false(None, "Unknown"), "invalid", 200),
+    ],
+    ids=["404", "400", "no_code"],
+)
+def test_an_ok_false_answer_takes_the_status_of_its_error_code(answer: httpx.Response, kind: str, status: int) -> None:
+    """A `2xx` with `ok: false` takes the kind and the status of its `error_code` (its HTTP status when it names
+    none): a `404` of `getFile` so answered is told apart by its status as one with the HTTP status `404`."""
+    error = failure(Telegram(answer), lambda client: client.get_file("f1"))
+    assert (error.kind, error.status) == (kind, status)
 
 
 def test_a_download_that_fails_in_transport_is_unreachable_without_the_url() -> None:

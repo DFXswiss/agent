@@ -53,7 +53,7 @@ def failed(transcriber: LinuxTranscriber, audio: bytes = AUDIO) -> str:
 
 def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
     runs = Runs((0, b" Hello orchestrator.\n"))
-    assert LinuxTranscriber(run_command=runs).transcribe(AUDIO) == "Hello orchestrator."
+    assert LinuxTranscriber(run_command=runs, clock=lambda: 100.0).transcribe(AUDIO) == "Hello orchestrator."
     ((argv, kwargs),) = runs.calls
     assert argv[:5] == ["systemd-run", "--quiet", "--collect", "--pipe", "--wait"]
     assert argv[5].startswith(f"--unit={transcribe.UNIT_PREFIX}")  # a name of its own, to stop it by (`stop_unit`)
@@ -252,6 +252,43 @@ def test_every_leftover_unit_is_stopped_before_the_unit_starts(tmp_path: Path, t
     assert all(word != LEFTOVERS_STOP for word in stops[1:])  # its own unit by its name only
 
 
+@pytest.mark.parametrize("stop_takes", [0.0, 30.0, transcribe.STOP_SECONDS + transcribe.GRACE_SECONDS])
+def test_the_stop_of_the_leftovers_counts_to_the_call_s_bound(tmp_path: Path, stop_takes: float) -> None:
+    """The deadline of `TIMEOUT_SECONDS` + `GRACE_SECONDS` is taken before the stop of the leftovers, and the unit's
+    call gets only the time left: a stop that takes time (up to its own bound in `stop_unit`) never makes the whole
+    call longer than the bound the runner's `guestlink.VOICE_TIMEOUT_S` counts on."""
+    script = tmp_path / "transcribe.sh"
+    script.write_text("#!/bin/sh\n")
+    now = [1000.0]
+
+    def stop(_argv: list[str]) -> None:
+        now[0] += stop_takes
+
+    runs = Runs((0, b"hi"))
+    transcriber = LinuxTranscriber(script=str(script), run_command=runs, stop_command=stop, clock=lambda: now[0])
+    assert transcriber.transcribe(AUDIO) == "hi"
+    ((_argv, kwargs),) = runs.calls
+    bound = transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS
+    assert kwargs["timeout"] == bound - stop_takes
+    assert stop_takes + kwargs["timeout"] == bound  # the stop and the unit's call together: the call's bound
+
+
+def test_a_stop_that_took_the_whole_bound_leaves_no_call(tmp_path: Path) -> None:
+    """A stop of the leftovers that took the call's whole bound (only a clock that jumps can show it: `stop_unit`
+    bounds the stop far below): no time is left, so the unit is not started and the call failed (`UNAVAILABLE`)."""
+    script = tmp_path / "transcribe.sh"
+    script.write_text("#!/bin/sh\n")
+    now = [0.0]
+
+    def stop(_argv: list[str]) -> None:
+        now[0] += transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS
+
+    runs = Runs()
+    transcriber = LinuxTranscriber(script=str(script), run_command=runs, stop_command=stop, clock=lambda: now[0])
+    assert failed(transcriber) == transcribe.UNAVAILABLE
+    assert runs.calls == []
+
+
 def test_without_the_image_s_script_no_leftover_is_stopped(tmp_path: Path) -> None:
     """No unit of the script can have run where it is missing: `stop_leftovers` runs no `systemctl` (also not on a
     test machine); where it is, it stops the pattern once per call."""
@@ -351,6 +388,26 @@ def test_audio_out_of_bounds_is_refused_without_a_run(audio: bytes) -> None:
 def test_clean_keeps_the_spoken_lines_only() -> None:
     raw = b" Hello\x07 there. \n[BLANK_AUDIO]\n\n Zweite Zeile\t \n (silence)\n\xff end"
     assert transcribe.clean(raw) == "Hello there.\nZweite Zeile\n� end"
+
+
+def test_clean_keeps_a_non_breaking_space_as_a_word_boundary() -> None:
+    """Whitespace that is not printable (a non-breaking space, a narrow one, a tab) becomes a space, so two words never
+    run together; control characters still go."""
+    assert transcribe.clean("zehn\u00a0Uhr,\u202fbitte\tjetzt\x07!".encode()) == "zehn Uhr, bitte jetzt!"
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["[BLANK_AUDIO]", "[Music]", "[MUSIC]", "(music)", "( Music )", "[Silence]", "(silence)", "[sound]", "[Noise]",
+     "[blank audio]"],
+)  # fmt: skip
+def test_the_engine_s_lines_for_audio_without_speech_go_in_every_form(line: str) -> None:
+    """whisper.cpp writes such a line in brackets or parentheses and in any case: each form is left out, so audio of
+    only that is untranscribable; a spoken line that merely holds such a word stays."""
+    assert transcribe.clean(f"{line}\n".encode()) == ""
+    assert transcribe.clean(f"{line}\nGood morning [music] team\n(laughs)\n".encode()) == (
+        "Good morning [music] team\n(laughs)"
+    )
 
 
 def test_clean_reads_at_most_the_bound() -> None:
@@ -552,6 +609,24 @@ def test_a_script_that_fails_by_itself_is_a_failed_call(tmp_path: Path) -> None:
 def test_the_script_s_transcript_reaches_the_guest_through_the_capped_read(tmp_path: Path) -> None:
     env = _stubs(tmp_path, 10)
     assert LinuxTranscriber(run_command=_unit(env)).transcribe(ogg(10)).startswith("spoken words\nargs: -m ")
+
+
+def test_a_decoder_ended_by_the_file_size_bound_is_too_long(tmp_path: Path) -> None:
+    """The decoder's WAV grows past `LimitFSIZE` (`FILE_SIZE_MAX`) and the kernel ends it with `SIGXFSZ` (status
+    153): only audio longer than `MAX_SECONDS` decodes that large, whatever its Ogg data claimed, so the script answers
+    `EXIT_TOO_LONG` - end to end through `LinuxTranscriber` `VOICE_TOO_LONG`. Another signal stays no transcript."""
+    env = _stubs(tmp_path, 1)
+    decoder = tmp_path / "bin" / "opusdec"
+    decoder.write_text(f"#!{sys.executable} -I\n{ENDS_BY.format('SIGXFSZ')}")
+    assert (_script(env).returncode, _script(env).stdout) == (transcribe.EXIT_TOO_LONG, b"")
+    assert failed(LinuxTranscriber(run_command=_unit(env)), ogg(10)) == transcribe.VOICE_TOO_LONG
+    decoder.write_text(f"#!{sys.executable} -I\n{ENDS_BY.format('SIGTERM')}")
+    assert _script(env).returncode == transcribe.EXIT_NO_TRANSCRIPT
+
+
+ENDS_BY = "import os, signal\nsignal.signal(signal.{0}, signal.SIG_DFL)\nos.kill(os.getpid(), signal.{0})\n"
+"""A Python program the kernel ends by a signal with its default action (as a decoder that writes past `LimitFSIZE`
+is ended by `SIGXFSZ`); formatted with the signal's name."""
 
 
 def test_a_decoder_that_exits_3_is_no_length_refusal(tmp_path: Path) -> None:

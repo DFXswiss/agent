@@ -49,9 +49,12 @@ def test_the_audio_goes_as_base64url_in_the_body_and_the_answer_names_the_prompt
     assert body["prompt_id"] == PROMPT_ID
     assert "=" not in body["audio"]
     assert base64.urlsafe_b64decode(body["audio"] + "=" * (-len(body["audio"]) % 4)) == AUDIO
-    # the guest transcribes for up to its own bound, then runs the tool: the runner waits for both
+    # the guest transcribes for up to its own bound - its stop of the leftover units included, as the unit's call gets
+    # only the time left of it (`agent_guest.transcribe.LinuxTranscriber.transcribe`) -, then runs the tool: the runner
+    # waits for both
     assert request.extensions["timeout"]["read"] == client_module.VOICE_TIMEOUT_S
-    worst = transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS + orchestrator.TOOL_TIMEOUT_SECONDS
+    transcription = transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS  # the stop and the unit's call, together
+    worst = transcription + orchestrator.TOOL_TIMEOUT_SECONDS
     assert worst < client_module.VOICE_TIMEOUT_S
 
 

@@ -105,7 +105,8 @@ against ADR-538 §4a / P7). The options before the owner:
   other process visible (`ProtectProc=invisible`), kernel tunables, modules and logs, the clock, the host name and the
   control groups protected, no namespaces (`RestrictNamespaces=yes`), no realtime scheduling, a locked personality,
   files for its own user only (`UMask=0077`), its own out-of-memory end without stopping anything else
-  (`OOMPolicy=continue`), ended before the guest's own processes when the whole VM runs short of memory
+  (`OOMPolicy=continue`), ended before the guest's other processes when the whole VM runs short of memory (the
+  control and API services have `OOMScoreAdjust=-900`, the session units 0)
   (`OOMScoreAdjust=500`, `transcribe.OOM_SCORE_ADJUST`), at most 64 tasks, files of at most 40 MiB (`LimitFSIZE`: the WAV of a stereo voice message of
   10 minutes at 16 kHz is 38.4 MB, as `opusdec` keeps two channels), no core dump (`LimitCORE=0`: one would hold the
   audio), no swap (`MemorySwapMax=0`: with the work directory in RAM, whose pages count to the unit's memory, the
@@ -116,7 +117,8 @@ against ADR-538 §4a / P7). The options before the owner:
   valid page that ends the data - searched from the end within the largest page size, its header fields, its length
   from the segment table and its CRC checked, so an `OggS` inside the audio is passed over) and refuses a voice
   message over 10 minutes, or one without such a page, before anything is decoded; it checks the decoded length again, since the granule position is the sender's word, and `LimitFSIZE`
-  bounds the WAV meanwhile. The audio goes in on stdin, the transcript comes back on stdout; neither reaches a log, the
+  bounds the WAV meanwhile (a decoder ended by it, `SIGXFSZ`, is "longer than 10 minutes": only such audio decodes
+  that large). The audio goes in on stdin, the transcript comes back on stdout; neither reaches a log, the
   journal or a command line. The guest checks the session before and again after the transcription, then hands the
   text to the tool exactly as a text of step 1.
 - A repeat is not transcribed again: the runner hands a voice message over again with the same event ID after an
@@ -157,7 +159,8 @@ against ADR-538 §4a / P7). The options before the owner:
   voice message without a wait in memory whose stored passes reached 81 (`inbound.MAX_VOICE_HOLDS`) is settled with
   "not delivered" ("may not have arrived" after an unknown outcome) without a download (`inbound._voice_prompt`). A
   stop of the owner's bridge, and a retirement of the owner here (the hub names another session), drop the owner's
-  waits and owed texts too (`inbound.forget`). The transcript is not kept
+  waits and owed texts too (`inbound.forget`), and a hand-over still running then leaves none behind afterwards (the
+  owner's epoch, `inbound._epochs`). The transcript is not kept
   in the runner
   store: the runner tables hold IDs, offsets, states and counters only, never a text (ADR-706 §5, §9), and keeping
   transcripts at rest on the runner device would widen the E-62 deviation.
@@ -175,7 +178,8 @@ against ADR-538 §4a / P7). The options before the owner:
   The image grows by 492.2 MB: the model (487.6 MB), the engine (2.8 MB), and `opus-tools` and `libgomp1` with their
   libraries (1.8 MB); measured with the step of `install.sh` in a clean `ubuntu:24.04` on aarch64, after which no
   compiler, `make` or `cmake` is left.
-- No transcript from this audio (the script's exit 65, or output that names only silence) is the guest's `400
+- No transcript from this audio (the script's exit 65, or output whose lines only name silence, music or noise in
+  brackets or parentheses, in any case: `transcribe.NOISE`) is the guest's `400
   request_invalid` with the cause `untranscribable`, and the chat gets the fixed text that the voice message could not
   be transcribed; audio longer than 10 minutes is the cause `voice_too_long` with its fixed text. Nothing was sent in
   either case. Running out of time is final as well (`untranscribable`): the unit ran its 420 s (`RuntimeMaxSec`) -
@@ -184,7 +188,8 @@ against ADR-538 §4a / P7). The options before the owner:
   together took 420 s is taken as ran out (`untranscribable`) instead of a failed call that is handed over again.
 - A failed call is not a verdict on the audio: `systemd-run` could not be run, the unit did not start, a child of
   the script was killed (exit 75), the unit ended with any other status, or the guest's own wait of 450 s (the 420 s and the
-  grace of 30 s) ran out - which only a hung `systemd-run` or bus, or a start so late that the unit still runs, can
+  grace of 30 s, counted from before its stop of the leftovers below, so the unit's call gets only what is left of it
+  and the whole call never takes longer) ran out - which only a hung `systemd-run` or bus, or a start so late that the unit still runs, can
   cause, since the unit itself ends after 420 s and its stop within 10 s more; the unit has a name of its own
   (`transcribe.UNIT_PREFIX` and a random part): a unit that already runs is stopped by its name (`systemctl stop`);
   one that a hung `systemd-run` or bus starts only after that stop is stopped before the next transcription and once
@@ -209,14 +214,16 @@ against ADR-538 §4a / P7). The options before the owner:
   (`FILE_MAX_BYTES`): a larger answer is `FileTooLarge` and its bytes are not kept - one whose `Content-Length` names
   more is refused before any of its body is read. Only the bytes as stored are
   taken: a `Content-Encoding` other than identity is refused (`invalid`) before any of its body is read, so no decoder
-  runs and the cap counts the bytes that arrive; the body of a refusal is read up to the API bound of 4 MiB at most
-  (`MAX_BODY_BYTES`), whatever the file's cap.
+  runs and the cap counts the bytes that arrive; the body of a refusal is read as it arrives, never decoded, up to the
+  API bound of 4 MiB at most (`MAX_BODY_BYTES`), whatever the file's cap, and every request asks for the bytes as
+  stored (`Accept-Encoding: identity`), so Telegram's description stays readable.
 - The audio is downloaded only for an update that is handed over now (the session runs, the guest has the change
   `ADR-835`), held in memory for that hand-over only and never written to the runner's disk or log. Before any
   download, a voice message whose `duration` is over 10 minutes or whose `file_size` is over 20 MiB gets its fixed text.
   `FileTooLarge` (by `getFile`'s size or by the cap) and Telegram's own refusal of a file that is too big get the
   "too large" text; any other `400` and a `404` of `getFile` or the download (an unknown or expired `file_id`, a path Telegram no
-  longer serves) the text that the voice message could not be fetched from Telegram and should be sent again
+  longer serves; also a `2xx` with `ok: false` and such an `error_code`, and a `getFile` answer without a usable
+  `file_path`, `client.FileUnavailable`) the text that the voice message could not be fetched from Telegram and should be sent again
   (`texts.NOT_FETCHED`; the client names the status of a refusal, `TelegramError.status`); a `401` stops
   the bridge (`token_revoked`); every other failure keeps the update without an unknown outcome (nothing was handed
   over) - one that did not reach Telegram or ran out of time (`unreachable`, after up to `DOWNLOAD_MAX_S`) is not
@@ -228,8 +235,10 @@ against ADR-538 §4a / P7). The options before the owner:
   it and keeps it, as a text for an older guest, on an older golden. The runner waits for the guest's worst case - the
   transcription's bound with its grace, the tool's run - and the margin of its answer
   (`guestlink.client.VOICE_TIMEOUT_S`, 580 s; a test keeps the relation), so it never gives up on a guest still within
-  its bounds; the poller handles one update at a time, so a long voice message
-  holds the batch behind it for that time. The runner builds the request body (up to 20 MiB as b64u in JSON) in a
+  its bounds (the guest's stop of the leftovers counts to its 450 s); the poller handles one update at a time, so a
+  long voice message holds the batch behind it for that time, and before each later voice message of a batch it asks
+  the hub again whether this device still serves the owner (`bridge.serving`): a device that lost the owner during a
+  long hand-over hands no further voice message over and confirms nothing more. The runner builds the request body (up to 20 MiB as b64u in JSON) in a
   worker thread, never on its event loop.
 - Named deviations - an element added next to an existing one, each with its different job:
   - The route `POST /v1/sessions/{id}/orchestrator/telegram/voice` next to `POST …/orchestrator/telegram`: it carries

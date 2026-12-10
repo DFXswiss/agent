@@ -62,9 +62,10 @@ offers it again):
   long", "too large"). Only a guest with the change `ADR-835` (`VOICE_GUEST`, the route
   `.../orchestrator/telegram/voice`) takes it; an older golden keeps it like any prompt. Right before each hand-over the
   audio is downloaded (`media.fetch`, held in memory for that hand-over only): `FileTooLarge` and Telegram's own refusal
-  of a file that is too big get the "too large" text, any other `400` and a `404` of either (`NOT_FOUND`) the text
-  that the voice message could not be fetched from Telegram (`texts.NOT_FETCHED`: Telegram will not give this file -
-  an unknown or expired `file_id`, a path it no longer serves -, and the person can only send it again), a `401`
+  of a file that is too big get the "too large" text, any other `400` and a `404` of either (`NOT_FOUND`; also a `2xx`
+  with `ok: false` and such an `error_code`) and a `getFile` answer without a usable `file_path` (`FileUnavailable`)
+  the text that the voice message could not be fetched from Telegram (`texts.NOT_FETCHED`: Telegram will not give this
+  file - an unknown or expired `file_id`, a path it no longer serves -, and the person can only send it again), a `401`
   raises `Revoked`, every other failure keeps the update (nothing was handed over) - one that did not reach Telegram
   or ran out of time (`UNREACHABLE`) is not downloaded again before `VOICE_HOLD_S`, still bounded by `MAX_HOLDS`. The
   guest
@@ -84,11 +85,11 @@ offers it again):
   `_VoiceWait.owed`): a later pass sends only that text, without a new download or hand-over, however long the pause
   lasts; its wait goes when the update settles, whatever it reads as then, at the owner's next update after a record of
   another bot (`handle`), and when the owner's bridge stops or the owner retires here (`forget`: the owner's updates
-  are not polled any more). The waits live in the daemon's memory and start anew after a restart, which also
-  forgets an owed text: the next pass downloads and hands the voice message over again. The update's stored passes
-  bound such repeats across restarts: a voice message without a wait whose stored passes reached `MAX_VOICE_HOLDS` is
-  settled with "not delivered" ("may not have arrived" after an unknown outcome) without a download
-  (`_voice_prompt`). An update found `delivering` (the daemon
+  are not polled any more; a hand-over still running then keeps nothing afterwards, `_Item.epoch`). The waits live in
+  the daemon's memory and start anew after a restart, which also forgets an owed text: the next pass downloads and
+  hands the voice message over again. The update's stored passes bound such repeats across restarts: a voice message
+  without a wait whose stored passes reached `MAX_VOICE_HOLDS` is settled with "not delivered" ("may not have
+  arrived" after an unknown outcome) without a download (`_voice_prompt`). An update found `delivering` (the daemon
   stopped after the hand-over) is handed over again the same way. A kept update gets `MAX_HOLDS` passes, then the
   fixed "not delivered" text, or "may not have arrived" (`uncertain`) once any hand-over had an unknown outcome.
   Such an update (`unknown` on its row, also one found `delivering`) is never told "not running" or "not delivered":
@@ -130,7 +131,7 @@ from agent_runner.sessions.env import SessionEnv
 from agent_runner.subagents import guest_features
 from agent_runner.telegram import linking, media, store, texts
 from agent_runner.telegram.bot import Bot, Revoked
-from agent_runner.telegram.client import FileTooLarge, TelegramClient, TelegramError, integer
+from agent_runner.telegram.client import FileTooLarge, FileUnavailable, TelegramClient, TelegramError, integer
 from agent_runner.telegram.store import Poll
 from agent_runner.vm import records as vm_records
 
@@ -219,6 +220,9 @@ VOICE_WAITS = "telegram_voice_waits"
 ALBUMS = "telegram_file_albums"
 """The attribute of the daemon's context that holds the albums (`media_group_id`) of files or videos answered already
 (`_once_per_album`), each with its text."""
+EPOCHS = "telegram_owner_epochs"
+"""The attribute of the daemon's context that holds each owner's epoch (`_epochs`): how often `forget` dropped what this
+daemon kept for the owner."""
 ALBUMS_MAX = 256
 """The most albums kept in memory (`ALBUMS`), the oldest dropped first: a Telegram album arrives within seconds."""
 KEEP = frozenset({"state_conflict", "not_found"})
@@ -293,6 +297,28 @@ def _voice_key(item: _Item) -> VoiceKey:
     return (item.owner, item.poll.bot_id, item.update_id)
 
 
+def _epochs(context: Any) -> dict[str, int]:
+    """Each owner's epoch in this daemon's memory (`EPOCHS`; 0 until the first `forget` of the owner)."""
+    found = getattr(context, EPOCHS, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, EPOCHS, found)
+    return cast(dict[str, int], found)
+
+
+def _current(item: _Item) -> bool:
+    """Whether nothing was forgotten for the update's owner since its handling began (`_Item.epoch`): a hand-over that
+    still ran when the owner retired here or the owner's bridge stopped (`forget`) keeps nothing in memory afterwards,
+    so the forget is never undone."""
+    return _epochs(item.context).get(item.owner, 0) == item.epoch
+
+
+def _keep_wait(item: _Item, wait: _VoiceWait) -> None:
+    """Keep `wait` for the update's voice message - unless the owner was forgotten meanwhile (`_current`)."""
+    if _current(item):
+        _voice_waits(item.context)[_voice_key(item)] = wait
+
+
 def voice_wait(context: Any, owner: str, bot_id: int | None, update_id: int) -> float:
     """The seconds until the kept update `update_id` of the owner's bot `bot_id` - the one that stopped the poller's
     batch, not yet settled - may be handed over again (0 when it has no wait): the poller offers it after them, not
@@ -328,6 +354,9 @@ class _Item:
     arrived"."""
     owed: str | None = None
     """The text a `/start` kept for the bot's pause is owed (`store.Update.owed`), stored when it was kept."""
+    epoch: int = 0
+    """The owner's epoch when the update's handling began (`_epochs`): what it keeps in memory afterwards (a voice
+    wait, an album answered) is kept only while the owner's epoch is still this one (`_current`)."""
 
     @property
     def owner(self) -> str:
@@ -707,6 +736,9 @@ async def _audio(item: _Item, voice: media.Voice) -> bytes | bool:
         return await media.fetch(item.client, voice)
     except FileTooLarge:
         return await _voice_text(item, texts.FILE_TOO_LARGE)
+    except FileUnavailable:  # Telegram names no file to download: asking again gives the same answer
+        log_line(item.context, f"voice_download_failed owner={item.owner} kind=file_unavailable")
+        return await _voice_text(item, texts.NOT_FETCHED)
     except TelegramError as error:
         if error.kind == "unauthorized":
             raise Revoked from None
@@ -732,7 +764,7 @@ async def _voice_busy(item: _Item, former: _VoiceWait | None, *, unknown: bool) 
     unknown = unknown or item.unknown
     if now >= until or item.attempts + 1 >= MAX_VOICE_HOLDS:
         return await _voice_text(item, texts.NOT_DELIVERED, unknown=unknown)
-    _voice_waits(item.context)[_voice_key(item)] = _VoiceWait(until=until, next_at=now + VOICE_HOLD_S, unknown=unknown)
+    _keep_wait(item, _VoiceWait(until=until, next_at=now + VOICE_HOLD_S, unknown=unknown))
     return await _keep(item, unknown=unknown)
 
 
@@ -743,18 +775,17 @@ async def _voice_text(item: _Item, text: str, *, unknown: bool = False) -> bool:
     (`_act`) - no new download or hand-over, however long the pause lasts; so is one Telegram refused for the token
     (`401`, `Revoked`: kept for the bot's next token). Settled, the update's wait is dropped."""
     unknown = unknown or item.unknown
-    waits, key = _voice_waits(item.context), _voice_key(item)
     now = item.context.host.clock()
     owed = _VoiceWait(until=now, next_at=now, unknown=unknown, budget=False, owed=text)
     try:
         settled = await (_uncertain(item) if unknown else _answer(item, text))
     except Revoked:
-        waits[key] = owed
+        _keep_wait(item, owed)
         raise
     if settled:
-        waits.pop(key, None)
+        _voice_waits(item.context).pop(_voice_key(item), None)
     else:
-        waits[key] = owed
+        _keep_wait(item, owed)
     return settled
 
 
@@ -768,12 +799,15 @@ async def _hold_voice(item: _Item, *, unknown: bool = False, spaced: bool = Fals
     if item.attempts + 1 >= MAX_HOLDS:
         return await _voice_text(item, texts.NOT_DELIVERED, unknown=unknown)
     if spaced:
-        now, waits, key = item.context.host.clock(), _voice_waits(item.context), _voice_key(item)
-        existing = waits.get(key)
+        now = item.context.host.clock()
+        existing = _voice_waits(item.context).get(_voice_key(item))
         if existing is not None and existing.budget:
-            waits[key] = replace(existing, next_at=now + VOICE_HOLD_S)
+            _keep_wait(item, replace(existing, next_at=now + VOICE_HOLD_S))
         else:
-            waits[key] = _VoiceWait(until=now + VOICE_HOLD_S, next_at=now + VOICE_HOLD_S, unknown=unknown, budget=False)
+            spaced_wait = _VoiceWait(
+                until=now + VOICE_HOLD_S, next_at=now + VOICE_HOLD_S, unknown=unknown, budget=False
+            )
+            _keep_wait(item, spaced_wait)
     return await _keep(item, unknown=unknown)
 
 
@@ -848,7 +882,7 @@ async def _once_per_album(item: _Item, text: str) -> bool:
     if key in albums:
         return await _settle(item.context, item.owner, item.update_id, store.ANSWERED)
     settled = await _answer(item, text)
-    if settled:
+    if settled and _current(item):  # an owner forgotten meanwhile (`forget`) keeps no album
         albums[key] = None
         while len(albums) > ALBUMS_MAX:
             del albums[next(iter(albums))]
@@ -858,7 +892,10 @@ async def _once_per_album(item: _Item, text: str) -> bool:
 def forget(context: Any, owner: str) -> None:
     """Drop what this daemon keeps in memory for the owner: the voice waits (also an owed text) and the albums answered
     - when the owner's bridge stops (`bridge.Bridge.stop`) or the owner retires here (the hub names another session,
-    `bridge._send_status`): the owner's updates are not polled any more."""
+    `bridge._retire`): the owner's updates are not polled any more. The owner's epoch moves on (`_epochs`), so a
+    hand-over that still runs keeps nothing afterwards (`_current`) and cannot undo this."""
+    epochs = _epochs(context)
+    epochs[owner] = epochs.get(owner, 0) + 1
     waits, albums = _voice_waits(context), _albums(context)
     for key in [key for key in waits if key[0] == owner]:
         del waits[key]
@@ -926,6 +963,7 @@ async def handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, upd
 async def _handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, update: Mapping[str, Any]) -> str:
     """`handle` without the voice waits."""
     owner, update_id = poll.owner_id, int(update["update_id"])
+    epoch = _epochs(context).get(owner, 0)  # before any wait: a `forget` during the handling moves it on
     async with session(context.pool) as conn:
         found = await store.update(conn, owner, update_id)
     if found is not None and found.state in store.SETTLED:
@@ -944,7 +982,7 @@ async def _handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, up
     event_id = found.event_id if found is not None and found.event_id is not None else None
     if event_id is None:
         event_id = prompt_id(bot, update) if verdict.action in HANDED else ""  # a text or a voice message
-    item = _Item(context, poll, client, update_id, attempts, verdict, event_id, unknown, owed)
+    item = _Item(context, poll, client, update_id, attempts, verdict, event_id, unknown, owed, epoch)
     if item.unknown and item.verdict.action not in HANDED:
         # it may have arrived (handed over before the daemon stopped, or a hand-over with an unknown outcome while it
         # was kept), and its account is no longer linked: `uncertain`, not counted `refused`, and no text to a chat

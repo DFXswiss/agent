@@ -3,7 +3,8 @@
 # Runs in a transient systemd unit with a dynamic user, no network, a private work directory in RAM (TMPDIR, where
 # mktemp puts its files) and a bound on the size of every file it writes (LimitFSIZE). stdin: the Ogg audio of the
 # voice message; stdout: the transcript. Nothing is logged.
-# Exit TOO_LONG (3): longer than MAX_SECONDS. Exit NO_TRANSCRIPT (65, EX_DATAERR): this audio has no transcript - the
+# Exit TOO_LONG (3): longer than MAX_SECONDS, by the Ogg data, by the decoded length, or because the decoder's WAV grew
+# past LimitFSIZE (SIGXFSZ). Exit NO_TRANSCRIPT (65, EX_DATAERR): this audio has no transcript - the
 # Ogg reader, the decoder, the WAV reader or the engine failed (whisper-cli 1.9.6 exits 3 itself when it cannot find
 # its model, so no child's code passes through), a length is no whole number, or the engine printed nothing. Exit
 # KILLED (75, EX_TEMPFAIL): a child - the Ogg reader, the decoder, the WAV reader or the engine - was killed (SIGKILL:
@@ -15,11 +16,19 @@ set -euo pipefail
 
 readonly TOO_LONG=3 NO_TRANSCRIPT=65 KILLED=75
 readonly SIGKILL_STATUS=137 # 128 + 9: the status of a child killed by SIGKILL
+readonly SIGXFSZ_STATUS=153 # 128 + 25: the status of a child that wrote past LimitFSIZE
 
 # The end of the script for a child that failed with status $1: KILLED for SIGKILL, else NO_TRANSCRIPT.
 failed() {
   [ "$1" -ne "$SIGKILL_STATUS" ] || exit "$KILLED"
   exit "$NO_TRANSCRIPT"
+}
+
+# The end of the script for a decoder that failed with status $1: TOO_LONG when its WAV grew past LimitFSIZE (SIGXFSZ:
+# only audio longer than MAX_SECONDS decodes that large, whatever length its Ogg data claimed), else as failed.
+decoder_failed() {
+  [ "$1" -ne "$SIGXFSZ_STATUS" ] || exit "$TOO_LONG"
+  failed "$1"
 }
 
 : "${MAX_SECONDS:?}" "${THREADS:?}" "${ENGINE_DIR:?}" "${OGG_READER:?}"
@@ -31,7 +40,7 @@ cat >"$work/voice.oga"
 seconds=$(python3 -I "$OGG_READER" "$work/voice.oga" 2>/dev/null) || failed $?
 [[ $seconds =~ ^[0-9]+$ ]] || exit "$NO_TRANSCRIPT"
 [ "$seconds" -le "$MAX_SECONDS" ] || exit "$TOO_LONG"
-opusdec --quiet --rate 16000 "$work/voice.oga" "$work/voice.wav" 2>/dev/null || failed $?
+opusdec --quiet --rate 16000 "$work/voice.oga" "$work/voice.wav" 2>/dev/null || decoder_failed $?
 # The decoded length again: the granule position is the sender's word; LimitFSIZE bounds the WAV meanwhile.
 seconds=$(python3 -I -c 'import sys, wave; w = wave.open(sys.argv[1]); print(w.getnframes() // w.getframerate())' \
   "$work/voice.wav" 2>/dev/null) || failed $?
