@@ -1127,7 +1127,7 @@ gains the switch
 "Filters | Query" with saved filters (WM-11), the address parameters `?topic=` (WM-18) and `?parent=` (WM-08),
 bulk edit in the table (WM-23; the one list of §5.7: status, assignee, sprint,
 urgency, parent, points, labels, a custom field, watch), and columns, filters and groups for the new fields
-(WM-25; a saved view may name a new column or group, and a client from before reads it without them and never writes it over, ADR-906 §6 item 6); the label of Home's link to this page
+(WM-25; a saved view may name a new column or group; a web client from before WM-25 applies such a view without them and refuses to write it, `view_locked` – what the older agent tool does is ADR-906 §6 item 6; a table filter over a new field is not part of a view, and the save dialog says so and offers to keep it as a saved filter); the label of Home's link to this page
 becomes "All tasks" (WM-24).
 
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)

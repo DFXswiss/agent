@@ -153,8 +153,9 @@ in every section:
 
 **Per-reader figures are never part of the shared task row.** The hub sends one `task_row` per task as a live frame
 to every browser that reads the task (`src/agent_hub/tasks/fields.py`, `src/agent_hub/sessions/effects.py`), so a
-`task_row` holds only what is the same for every reader: the task's own columns and `watchers` (the number of open
-watchers, a count of people, not of tasks). What depends on the reader stands in a second object, **`task_reader`**
+`task_row` holds only what is the same for every reader: the task's own columns, `watchers` (the number of open
+watchers, a count of people, not of tasks) and `epic_id` (the task's epic, derived from its parents when the row
+is answered and the same for every reader, because a tree lives in one workgroup; section 2 item 5). What depends on the reader stands in a second object, **`task_reader`**
 `{task_id, watching, children {total, todo, inProgress, completed, points_total, points_completed}, time_children
 {original, remaining, spent}}`: whether this caller watches, and the figures the hub computes over the task's
 children when it answers. (The children are in the task's workgroup and so the same for every reader of the task;
@@ -605,7 +606,22 @@ key such as `SEC-012` exists only as a unique text field of a topic, checked by 
    inProgress, completed}` with this section, and `points_total`, `points_completed` added by the package of the
    points (section 4). The full list of the children is the task overview with the filter `parent` – its one place
    (section 10 item 12).
-5. **Epic colour.** `task.color` (one of the eight colour names of the labels, ADR-455 §3; only on a task of level
+5. **The epic of a task – one source.** `task_row` carries `epic_id`: the task's parent when that is of level
+   epic, for a sub-task its parent's parent, null otherwise (an epic has none). It is the same for every reader
+   of the task – the tree is in the task's workgroup – and so belongs in the row, not in `task_reader`. It is
+   **derived when the row is answered**, from `parent_id` and the parent's `parent_id`; there is no column, so
+   nothing can fall out of step in storage and it needs no row of the cause table and no history of its own
+   (the history of `parent_id` is its history). **Kept in step in the clients:** the value of a row changes only
+   when the task's own `parent_id` changes – its frame carries the new value – or, for a sub-task, when its
+   story's `parent_id` changes; in that transaction the hub also sends the task frame of each sub-task of the
+   story (at most 500, the bound of the children), so no client holds a row with a stale epic. A type change of
+   the epic away from the level epic is refused while it has children (item 3), so it cannot change a child's
+   epic. **Everything that shows or groups by a task's epic reads this one value:** the epic badge of a row or
+   card, the lanes of the swimlane `epic` of the board view (section 3 item 6: the key of a lane is the
+   `epic_id` of its cards), the rows of the timeline under their epic (section 5 item 2) and the group `epic` of
+   the table (section 6 item 6). It comes with the hierarchy (WM-03).
+
+   **Epic colour.** `task.color` (one of the eight colour names of the labels, ADR-455 §3; only on a task of level
    epic) colours the epic badge on its children's cards. A `color` for a task of another level is `400`; when a
    task's type changes away from the level epic, the hub sets `color` to NULL in the same request and names it in
    the audit row (the old value stays in `row_history`). The colour control stands on an epic's task page and is
@@ -705,7 +721,7 @@ key such as `SEC-012` exists only as a unique text field of a topic, checked by 
 **Contracts.** `api/task-fields-put.request.json` and `api/tasks-create.request.json` (optional `issue_type`,
 `type_id`, `parent_id`, `color`; the one list of what `POST /v1/tasks` gains is section 10 item 4); `api/workgroup-tasks.request.json` (the filter `parent`), `api/issue-types.*`, `api/issue-type-put.*`,
 `api/topic-types-put.*`, `api/topic-key.*`, `api/topic-keys-start.*`; `api/objects.json` (`task_row` gains
-`issue_type`, `type_id`, `parent_id`, `color`, `key`; `task_reader` gains `children`; `topic_work` gains `keys`);
+`issue_type`, `type_id`, `parent_id`, `color`, `epic_id`, `key`; `task_reader` gains `children`; `topic_work` gains `keys`);
 `common.json` (`issue_type`, `issue_level`, `work_icon`); `events/type.profile.json`, `events/topic.work.json`; `enums/error-codes.json` (`hierarchy_invalid`);
 `audit/task.fields.json` and `audit/task.create.json` (the new fields), `audit/task.key.json`,
 `audit/issue_type.put.json`, `audit/issue_type.archive.json`, `audit/issue_type.unarchive.json`,
@@ -830,8 +846,9 @@ columns and no order a person sets.
    14) in kanban mode and the sprint's tasks in scrum mode.
 6. **Swimlanes** group the cards of every column by assignee, by epic (the parent of level epic, or the parent's
    parent), by urgency or not at all; `lanes` names each lane with its count (IDs and codes; the client shows names).
-   Cards without a value form the lane "No assignee" / "No epic", shown last. The epic of a card is found through
-   the card's own parents, which are in the card's workgroup (section 2 item 3): every lane a reader sees is an
+   Cards without a value form the lane "No assignee" / "No epic", shown last. The epic of a card is its row's `epic_id`
+   (section 2 item 5, the one source of a task's epic), found through the card's own parents, which are in the
+   card's workgroup (section 2 item 3); the key of a lane is that ID: every lane a reader sees is an
    epic that reader reads, and there is no lane of an unreadable epic.
 7. **WIP limits warn, they do not refuse.** A column over its `wip_max` is marked (`over_limit`), as on a Jira board;
    the transition still applies. Refusing belongs to a workflow condition, not to one board of several.
@@ -1021,7 +1038,8 @@ board and the reports unambiguous.
    calculations by the package that builds it (WM-22, rule E-58) – no count, order or filter depends on it (the
    hub's filters `due_before` and `due_after` take dates the client names).
 2. **The timeline is computed by the hub.** `GET /v1/orgs/{org}/topics/{topic}/timeline` `?from=&to=&parent=<task>
-   &cursor=` (org member) answers the epics of the topic by rank – with `parent` the children of one epic – each with
+   &cursor=` (org member) answers the epics of the topic by rank – with `parent` the children of one epic, whose rows carry that epic as
+   their `epic_id` (section 2 item 5, the one source of a task's epic) – each with
    its dates, its `span {start, due}` (its own dates, else the earliest start and the latest due date of its
    children), with `readers` beside the rows – the progress of an epic's children is `readers[].children`, the one
    source of it, not a second field of the row –, `links`: the `blocks` links between the answered rows with `late` true
@@ -1155,15 +1173,39 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
    (the status name), `view_group_by` gains `type`, `sprint`, `epic` and `workflow_status`, and `view_group_key`
    gains the five built-in type codes (the keys of a group by type; the other new groups have UUID keys or
    `none`, which the pattern takes today); `view_filters` and every other part of `body_view_profile` stay as
-   they are – a filter over a new field is a saved filter, never a view. **What a client from before does with a
-   view that names a new value** (the base, `parseView` of `web/src/core/tasks/views.ts` and the agent tool's
-   `viewcheck.py` / `taskviews.py`): it reads the view and applies it without the parts it does not know – a
-   column it does not know is left out, a `group_by` it does not know groups nothing, as an unknown mode is read
-   as `list` – so it shows the same rows in a plainer layout; and it never writes such a view over: a change is
-   refused with `view_locked`, because the stored body does not fit its contract whole (`viewBodyProblem`,
-   `body_problem`) and a new version would drop what it holds. A view that names no new value stays readable and
-   writable by every client. That is why columns and groups may go into the view and a filter may not: a
-   left-out column changes no row, a left-out filter would. Quick filters of a board, gadgets (section 7) and rule conditions (section 8) use the same language.
+   they are – a filter over a new field is a saved filter, never a view. **What a client from before WM-25 does with a
+   view that names a new value** – per client, as its code on the base behaves:
+   - *The older web client* (`parseView` and `parseSort` of `web/src/core/tasks/views.ts`, `isColumn` of
+     `table.ts`): it lists the view and applies it without the parts it does not know – a column it does not
+     know is left out, a sort by such a column falls back to the default sort, a `group_by` it does not know
+     groups nothing – so it shows the same rows in a plainer layout. It refuses to write the view
+     (`view_locked` in `writeOwnView`: the stored body does not fit its contract whole, `viewBodyProblem`).
+   - *The older agent tool* (`stored_view`, `checked_column` and `newest_views` of
+     `src/agent_platform/taskviews.py`): a version of a view that names a new column, or sorts by one, does not
+     fit (`checked_column` refuses the key, `stored_view` answers None) and is skipped. The tool then lists the
+     owner's previous version that fits, marked `locked`, and a view that was first saved with a new column is
+     not listed at all. A version whose only new value is its `group_by` is listed without grouping (`GROUP_RE`)
+     and marked `locked` (`body_problem`). A locked view is refused for every change (`view_locked`).
+   - In no case is a view written over, and nothing a newer client saved is lost.
+
+   **Whom this concerns:** only a view saved with a new column, a new group or a sort by a new column after
+   WM-25, read by a client older than WM-25. Every existing view, and every view that names no new value, is
+   read and written by every client as today (E-74: existing saved views keep working). **No mitigation exists
+   on the base, and none is added:** the tool's `hub_outdated` (`src/agent_platform/errors.py`,
+   `customfields.outdated()`) tells of a hub that is older than the tool, not of a tool older than a stored
+   body, and an older tool cannot be taught anything by this design; so the older tool's stale or missing
+   listing of such a view is a known consequence (Consequences), ended by updating the tool. That is also why
+   columns and groups may go into the view and a filter may not: a left-out column changes no row, a left-out
+   filter would. **A table filter over a new field is not part of a view:** saving a view while such a filter
+   is active saves the view without it, and the client says so and offers to keep the filter as a saved filter
+   (the web's save dialog; `task view save` answers the filters it left out and names `task filter save`) –
+   WM-25. **Group keys:** a group by `workflow_status` has the status's ID as its key for an own status and the
+   category code for a default status and under the built-in workflow, where the effective `status_id` is null
+   (the pattern of `view_group_key` takes both today); a group by `epic` uses the epic the hub answers for a
+   task – its parent of level epic, for a sub-task its parent's parent –, the same value as the board's epic
+   lane (section 3 item 6, E-58). The hub answers it as `epic_id` of the `task_row` (section 2 item 5: the same
+   for every reader, derived when the row is answered, the one source for the board lane, the timeline and this
+   group), added by the package of the hierarchy (WM-03); WM-25 groups the table by it and computes nothing. Quick filters of a board, gadgets (section 7) and rule conditions (section 8) use the same language.
    Agent tool (agent-parity.md, "Routes and commands"): `task search`, `task filter
    save|list|show|rename|share|delete`. **A task ID inside `where`** (`parent = <id>`, `childrenOf(<id>)`,
    `linkedTasks(<id>)`) that names a task the caller cannot read is treated exactly like an unknown ID: the
@@ -1221,9 +1263,10 @@ that rejection for the task lists only; it says nothing against a route over the
 and this design adds such routes where the hub must compute something a list cannot give – the board view, the
 backlog, the timeline, section 12. A plain filtered list is not such a case.) *Everything evaluated in the client:*
 no exact counts and a scan for every query. *Extending
-`view.profile` with a query or a new filter:* an older client reads a view without the parts it does not know
-(item 6), so it would apply the view without its query and show wrong rows without notice. (A new column or
-group is different: left out, it changes no row.)
+`view.profile` with a query or a new filter:* the older web client applies a view without the parts it does not
+know (item 6), and the older agent tool applies one without a filter it does not know (`filters_fit` of
+`src/agent_platform/viewcheck.py` leaves such a key to `ignored_filters`), so both would apply the view without
+its query and show wrong rows. (A new column or group is different: where it is left out, it changes no row.)
 
 ### 7. Reports and dashboards
 
@@ -2001,6 +2044,11 @@ sub-directories, which that guard does not read: `contracts/vectors/environment/
   the app is built without it (`served_routes`, called in `create_app`, leaves out the routes of a switched-off
   feature), so the hub answers its path `404 not_found` like any path no route serves – there is no handler to
   reach.
+- **An event kind of the feature** has no gate among these points: WM-01 gates routes and fields. The first
+  package that adds a kind (WM-10, `filter.profile`) adds the gate in the hub's kind table
+  (`src/agent_hub/log/events.py`) – a kind of a switched-off feature is refused with `kind_not_allowed`, item 2 –
+  and every later package declares its kinds through it; each new kind is entered in
+  `contracts/enums/event-kinds.json` and in the three kind tables (hub, runner, web client), package rule 15.
 - **A field of a task** is an entry of the `TaskField` registry (discovered files `<area>/task_fields.py`). An
   entry names its check, its audit value, `notifies` and `topic_move`. `notifies` – whether a change of the field
   notifies the watchers – is declared from WM-01 on and read from WM-16a on; until then it has no effect.
@@ -2152,7 +2200,7 @@ is named with its function or route, which is what a later reader looks for:
 | the work-log routes | – | no existing element records time |
 | the report routes | `GET /v1/orgs/{org}/audit` | the audit lists rows a member reads; a report is a series the hub computes from the projections |
 | the notification kinds of section 9 | `task.reply`, `task.attention` and the other kinds of `hub.notification` | those tell of an agent's state or a reply; the new ones of a person's change of a ticket |
-| the saved filter `filter.profile` | the saved view `view.profile` (ADR-455 §6) | a view holds the simple filters, columns, groups and mode in a closed schema; it gains only the values of the new columns and groups (section 6 item 6: a client from before reads such a view without them and never writes it over), and a filter holds a query text, which a view must not (section 6, Alternatives) |
+| the saved filter `filter.profile` | the saved view `view.profile` (ADR-455 §6) | a view holds the simple filters, columns, groups and mode in a closed schema; it gains only the values of the new columns and groups (section 6 item 6 says what each client from before does with such a view: none writes it over; the older web client applies it without them, the older agent tool does not list a version with a new column), and a filter holds a query text, which a view must not (section 6, Alternatives) |
 | "Create" in the header and the status lozenge | `CaptureForm` and `StateLabel` | none: both are the existing elements, extended |
 
 **Added** (nothing existing does the job) – the complete list by kind:
@@ -2224,6 +2272,12 @@ of the board, the backlog and the timeline (decision note of WM-06).
   task has, who watches it, and the rules in codes – and no name or text. 04-crypto.md §7 gains these rows.
 - Existing tasks, views, imports and clients keep working: a task without a topic or in a topic without an own
   workflow behaves exactly as today.
+- A known limit for clients older than WM-25 (section 6 item 6): a saved view that was given a new column, a new
+  group or a sort by a new column afterwards is never written over by such a client; the older web client shows it
+  without those parts, and the older agent tool does not list that version of it (the previous fitting version,
+  marked locked, or nothing for a view first saved so). Views saved before, and views without a new value, are
+  untouched; updating the tool ends it. The base has no way to tell an older tool that a stored body is newer than
+  it, and this design adds none.
 - The audit rows carry the reports; the projections are rebuilt from them, also for the past.
 - Order of the rollout: the hub with the switch off, then the clients; DEV runs everything switched on; STG and
   production follow by the switch.

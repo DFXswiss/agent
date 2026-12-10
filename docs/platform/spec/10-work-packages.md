@@ -451,5 +451,5 @@ scope, dependencies, database changes, tests, design acceptance and parallel gro
 | WM-11 | 06-web.md §5.7 "Query" and the planned note of §5.1a (the switch "Filters \| Query", saved filters, the query in the header search) |
 | WM-23 | 06-web.md §5.7 "Keyboard and bulk"; `user_settings.shortcuts` of 02-data-model.md §2.4.6; `shortcuts` of `PUT /v1/me/settings` in 03-api.md §4.18; `task bulk` and `settings set --shortcuts` in `agent-parity.md` |
 | WM-24 | 06-web.md §5.7 "Dashboards" and its routes of §2.4; the kind `dashboard.profile` in 04-crypto.md §4.3 and §7; the `dashboard` commands of `agent-parity.md` |
-| WM-25 | 06-web.md §5.1a (the table's new columns, groups and filters) and §5.2d (the history entries); the values `view_column` and `view_group_by` gain (04-crypto.md §4.3, `view.profile`); `task import`, `task list\|overview\|show` and `task history` in `agent-parity.md` |
+| WM-25 | 06-web.md §5.1a (the table's new columns, groups and filters) and §5.2d (the history entries); the values `view_column`, `view_group_by` and `view_group_key` gain (04-crypto.md §4.3, `view.profile`); `task import`, `task list\|overview\|show` and `task history` in `agent-parity.md` |
 | WM-26 | 07-testing.md §2.6 WM-E2E-01 … WM-E2E-09 and WM-E2E-complete; the marks "planned" of all sections above become the built state |

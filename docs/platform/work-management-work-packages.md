@@ -151,7 +151,19 @@ specification sections it names).
     03-api.md §4.18) – the entry in `contracts/enums/audit-actions.json`, the contract
     `contracts/audit/read.<resource>.json` in the base's form (the empty detail) and the regenerated
     `src/agent_hub/audit/detail_schemas.py`; without them the route's declaration fails at import
-    (`make_spec` of `src/agent_hub/http/routing.py`).
+    (`make_spec` of `src/agent_hub/http/routing.py`). **Every route has its index entry:** a package enters each
+    route it adds in `contracts/api/INDEX.json` (its name, its `read_resource` for a `GET`, its owner and its
+    section of 03-api.md) and in the specification table `tests/platform/contracts/spec/endpoints-<package>.json`
+    (`tests/platform/contracts/test_index.py` compares the two and fails for a route in one and not the other).
+    **Every event kind has its three tables:** a package enters each event kind it adds in
+    `contracts/enums/event-kinds.json` and in the kind tables of the hub, the runner and the web client –
+    `src/agent_hub/log/events.py`, `src/agent_runner/crypto/log/events.py`, `web/src/core/log/events.ts` –, as
+    the base's org-scope kinds `label.profile` and `view.profile` stand in all three; the runner's table is the
+    twin of the hub's and holds a kind also when no device ever receives it (`device_pull: false`, ADR-455).
+    **The switch and the kinds:** WM-01 built the gates of routes and of fields; no extension point of it gates
+    an event kind. The first package that adds a kind – WM-10, with `filter.profile` – adds that gate in the
+    hub's kind table (a kind rule names its feature, and while the feature is off the hub refuses the kind with
+    `kind_not_allowed`, as rule 2 says) and tests it; every later package declares its kinds through it.
 16. **What this design fixes and what a package settles.** **Fixed here** (a change is a change of this design):
     the data model, the routes with their request and answer fields, the rights, the audit *actions*, the event
     kinds, the error codes and the values of `detail.reason`, the bounds, the pages and their routes, the
@@ -473,7 +485,7 @@ Shared files and how the parallel packages avoid each other:
   `parent_id` of another workgroup refused like an unknown one; a task's workgroup never changes, so there is no
   move to handle; the trigger `task_tree_workgroup` on INSERT and UPDATE OF `parent_id`, `wg_id` as the guard of
   "parent and child share the workgroup" for every writer), **the children without a route of their own** (the filter `parent` of the task list, in that list's
-  orders – `order=rank` comes with WM-05 –, and `children {total, todo, inProgress, completed}` in `task_reader`;
+  orders – `order=rank` comes with WM-05 –, and `children {total, todo, inProgress, completed}` in `task_reader`, and **`epic_id` in `task_row`** (ADR-906 §2 item 5: the task's epic – its parent of level epic, for a sub-task its parent's parent –, the same for every reader, derived when the row is answered, no column; when a story's `parent_id` changes the hub sends the frames of its sub-tasks as well; the one source of a task's epic for the board's epic lanes, WM-05, the timeline, WM-09, and the table's group, WM-25);
   WM-07 adds the point sums), the epic colour (only on an epic; cleared by the hub when the type changes away
   from that level), the full list of `PUT …/topics/{topic}/types` (an omitted stored row is `400`; hide and show
   with `hidden`), `task list --type --parent`, the start of a topic's keys (`POST …/keys/start`, with adoption of an
@@ -569,7 +581,7 @@ Shared files and how the parallel packages avoid each other:
   in no column, the columns of the default statuses through a workflow change and from the built-in workflow to an
   own one (every task with `status_id` NULL stays on the board), an eleventh column refused, a column archived with
   and without a new place for its statuses, the completed window, lanes (the
-  lane of a sub-task is its story's epic; no lane of a task the caller cannot read), a board archived and taken back, the last board archived, readable
+  lane of a sub-task is its story's epic – the key of a lane is the `epic_id` of the card's row, WM-03's one source of a task's epic, not a second computation –; no lane of a task the caller cannot read), a board archived and taken back, the last board archived, readable
   workgroups only; WM-HUB-rank-board, WM-HUB-rights,
   WM-HUB-nodelete); contract; agent tool.
 
@@ -665,7 +677,7 @@ Shared files and how the parallel packages avoid each other:
 
 - **Scope:** ADR-906 §5 at the hub: the two columns, filters and `order=due` (`task list --due-before --due-after
   --order due`), the timeline route with epics and
-  children by rank, spans and late links (the progress of an epic's children is `readers[].children`, not a field
+  children by rank (each row with its `epic_id`, WM-03's one source of a task's epic), spans and late links (the progress of an epic's children is `readers[].children`, not a field
   of the row), the condition `due_date_required` (not checked while the switch is off, with its test: `due_date`
   is refused then, ADR-906 §11 item 2), the notification `task.due` with the
   daily job `work.due` through WM-16a's function (the day before and the due day as UTC days, the job once after
@@ -687,7 +699,10 @@ Shared files and how the parallel packages avoid each other:
   `group_by` and `groups` for the groups of today's columns (`statusCategory`, `priority`, `assignee`, `project`;
   a group is registered with its field, so `status`, `type`, `parent` and `sprint` come with WM-02, WM-03 and
   WM-07), with the compiler of the tree and its discovered fields (`src/agent_hub/work/where/`);
-  the request-line limit of 8 KiB in the hub's start code and the runbook; the kind `filter.profile`; the commands
+  the request-line limit of 8 KiB in the hub's start code and the runbook; the kind `filter.profile` – and with
+  it, as the first kind of the feature, **the gate of event kinds by the switch** in the hub's kind table
+  (`src/agent_hub/log/events.py`: a kind of a switched-off feature is refused with `kind_not_allowed`; rule 15),
+  tested with the switch on and off; the commands
   `task search`, `task list|overview --query` and `task filter …`, which list several workgroups as the tool does
   today. **Not in it:** the device route and the session tool `list_tasks` get no `where` and no `query` (§6 item
   6a). Every later hub package adds the fields of its columns: its file in `fields/`, its vectors, its entry of the
@@ -1043,14 +1058,20 @@ Shared files and how the parallel packages avoid each other:
   rule's change, the runs and the entries of an offer are WM-15's (web) and WM-14's (tool); **a rule's row of a
   kind this package adds** – a rule's `task.watch` – is decided per reader: in `task history` this package
   builds and tests it when WM-14 is merged before it, else WM-14 does; in the History tab this package builds
-  and tests it when WM-15 is merged before it, else WM-15 does (rule 16)); `task import` and `task list|show|overview` with the new columns; **saved views that name the new columns and groups** – this package extends the contract `contracts/events/objects.json` (`view_column`, `view_group_by` and `view_group_key` gain exactly the values of ADR-906 §6 item 6; `view_filters` and the rest of `body_view_profile` unchanged) with both clients' copies of it (`web/src/core/tasks/viewcheck.ts`, `src/agent_platform/viewcheck.py`); a filter over a new field is a saved filter (WM-11), never a view.
+  and tests it when WM-15 is merged before it, else WM-15 does (rule 16)); `task import` and `task list|show|overview` with the new columns; **saved views that name the new columns and groups** – this package extends the contract `contracts/events/objects.json` (`view_column`, `view_group_by` and `view_group_key` gain exactly the values of ADR-906 §6 item 6; `view_filters` and the rest of `body_view_profile` unchanged) with both clients' copies of it (`web/src/core/tasks/viewcheck.ts`, `src/agent_platform/viewcheck.py`, and the tool's `COLUMNS` and `GROUP_RE` of `src/agent_platform/taskviews.py`) and the tool's options for every new value (`--columns`, `--sort`, `--group-by` of `task view save` and of `task list|overview`, agent-parity.md); the group by `epic` reads `task_row.epic_id` (WM-03; the same value as the board's epic lane and the timeline), the group by `workflow_status` has the status ID or, for a default status, the category code as its key; a filter over a new field is a saved filter (WM-11), never a view: saving a view while such a table filter is active saves the view without it, the web's save dialog says so and offers to keep it as a saved filter, and `task view save` answers the filters it left out and names `task filter save`. **Known consequence** (ADR-906 §6 item 6): a client older than this package does not write such a view over, the older web client applies it without the new values, and the older agent tool does not list a version that names a new column or sorts by one.
 - **Tests:** web unit; end-to-end (an existing saved view and an import file from before the feature behave
   unchanged; a file with the new columns imports; the History tab with a row of each action listed in the scope;
   a view with a new column and a new group saved and read back); contract (`view.profile` bodies with each new
-  value, and old bodies unchanged); **a client from before** – the reader and the write check of the previous
-  release run against a view with a new column and a new group: the view is listed and applied without them, and
-  a change of it is refused with `view_locked`, in the web client and in the agent tool; a view without a new
-  value is read and written as before;
+  value, and old bodies unchanged); **a client from before**, each asserted as its code behaves – the
+  previous release's web reader (`parseView`, `parseSort`) against a view with a new column, a sort by it and a
+  new group: the view is listed and applied without them (the default sort, no groups), and a change of it is
+  refused with `view_locked`; the previous release's tool reader (`stored_view`, `newest_views`) against the
+  same view: a version with a new column or a sort by one is not listed, the owner's previous fitting version is
+  listed marked `locked`, a view first saved with a new column is not listed at all, a version whose only new
+  value is its `group_by` is listed without grouping and `locked`, and every change is refused with
+  `view_locked`; in both, a view without a new value is read and written as before, and no stored version is
+  lost; saving a view with an active table filter over a new field (the view without it, the notice, the offer
+  of a saved filter);
   agent tool (import dry run, apply, re-run; `task history` with a row of each action listed in the scope).
 
 ### WM-26 – Acceptance

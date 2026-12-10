@@ -5,8 +5,10 @@ per topic with a hub counter beside the unique text field of §2, which a topic 
 `blocks` link of §4 becomes the dependency of the timeline; the board of §5 keeps its mode `board` and gets the label
 "Situations"; saved filters with a query stand beside the saved views of §6, whose kind `view.profile` keeps its body and gains
 only values: `view_column`, `view_group_by` and `view_group_key` of `contracts/events/objects.json` take the new
-columns and groups (ADR-906 §6 item 6) – a client from before reads such a view without the parts it does not know
-and refuses to write it over (`view_locked`), as this ADR's clients do for a body that does not fit whole;
+columns and groups (ADR-906 §6 item 6) – no client from before writes such a view over (`view_locked`); the older web
+client applies it without the columns, sort and group it does not know, and the older agent tool does not list a
+version that names a new column or sorts by one (it lists the owner's previous fitting version as locked, or nothing
+for a view first saved so) – existing views are untouched;
 `task import` of §7 gains columns; the history of §1 gains entries for the new fields and actions, each by the rules of that
 section; the entry of `task history` – `{at, actor_id, actor_kind, actor, by_agent, field, field_id, old, new,
 source}` – is unchanged for every existing row, and for a row a rule wrote (`actor_kind` `automation`) `actor`
