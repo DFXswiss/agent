@@ -13,8 +13,9 @@ moves a session of that task to the platform access (OpenRouter), whatever the o
 - **unaffected**: a query of another task, or one that ended `failed`, changes nothing;
 - **bound sessions** (ADR-791): a session bound to its family never leaves it, read or not; the mark decides where a
   session's first resolution may go (a new subagent, the new main session of a reopened or moved task);
-- **closed, wiped or moved**: once the task's local row is gone (the wipe of a closed task) or on a device that never
-  ran the query, the hub's mark `logs_read` of the desired state keeps every start outside Anthropic refused.
+- **closed, wiped or moved**: once the task's local row is gone (the wipe of a closed task, ADR-776: its own deletion
+  of every row of the task) or on a device that never ran the query, the hub's mark `logs_read` of the desired state
+  keeps every start outside Anthropic refused.
 
 Real session starts and resumes against the fake guest over the credential hub and a real store."""
 
@@ -28,6 +29,7 @@ import pytest
 
 from agent_runner.model import access, fallback, limits, pauses, policy
 from agent_runner.model.access import AccessRefused
+from agent_runner.taskwipe import wipe
 
 from ..sessions.kit import TASK, WG, desired, session_id
 from .fallback_kit import AT, HOUR, FKit, entry, state
@@ -248,6 +250,36 @@ def test_the_hubs_mark_keeps_a_closed_or_moved_task_off_the_platform(store_dsn: 
             # without the hub's mark (the gap this closes) the platform access would serve it
             senv.desired = state(entry(3, model_access_pref="platform"), api=True)
             assert (await access.resolve(senv, main_session(6))).label == "platform"
+
+    asyncio.run(main())
+
+
+def test_the_wipe_of_a_closed_task_that_read_logs_leaves_the_hubs_mark_in_charge(store_dsn: str) -> None:
+    """ADR-775 section 3 with ADR-776: read logs -> the task is closed and the wipe deletes every row of it in its
+    transaction (`taskwipe.wipe.collect`, `delete_rows`: the `loki.query` row among them) -> the task is prompted again
+    here or continues on another device: only the hub's `logs_read` is left, and it refuses every start outside
+    Anthropic, of a main session and of a subagent."""
+
+    async def main() -> None:
+        async with model_env(store_dsn) as env:
+            store_record(env, "claude_subscription", subscription_body())
+            found = await model_kit(env)
+            senv = found.session_env
+            main_session = desired(3, model_access_pref="platform")
+            child = desired(4, depth=1, parent_session_id=session_id(3), model_access_pref="platform")
+            await queried(env.pool)  # the task read production logs on this device
+            senv.desired = state(entry(1), api=True)
+            assert await access.logs_read(senv, main_session)
+            async with env.pool.connection() as conn, conn.transaction():
+                ids = await wipe.collect(conn, TASK)
+                assert await wipe.delete_rows(conn, ids.all, TASK) > 0
+            assert not await access.logs_read(senv, main_session)  # the device's own mark went with the wipe
+            senv.desired = state(marked(3, model_access_pref="platform"), api=True)
+            for wanted in (main_session, child):
+                with pytest.raises(AccessRefused) as refused:
+                    await access.resolve(senv, wanted)
+                assert refused.value.reason == "model_quota_exhausted"
+            assert (await access.resolve(senv, desired(5))).label == "subscription"  # Anthropic still serves it
 
     asyncio.run(main())
 

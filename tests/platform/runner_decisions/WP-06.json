@@ -1,0 +1,29 @@
+{
+  "ceiling": 11,
+  "names": {
+    "agent_runner.rules.session_request": {
+      "FETCH_TIMEOUT_S": "MI-30"
+    },
+    "agent_runner.sessions.desired": {
+      "vm_choice": "SE-08"
+    },
+    "agent_runner.sessions.readwatch": {
+      "ALARM_S": "SE-23",
+      "REPEAT_S": "SE-23"
+    },
+    "agent_runner.sessions.start": {
+      "CLAIM_ATTEMPTS": "EB-07",
+      "CLAIM_PAUSE_S": "EB-07",
+      "HEALTH_TIMEOUT_S": "SE-13",
+      "REFRESH_TIMEOUT_S": "SE-11"
+    },
+    "agent_runner.startguard.liveness": {
+      "TICK_S": "SE-17"
+    },
+    "agent_runner.startguard.reconcile": {
+      "AGENT_START_MAX_S": "SE-09",
+      "AGENT_START_TIMEOUT_S": "SE-09"
+    }
+  },
+  "settings": {}
+}

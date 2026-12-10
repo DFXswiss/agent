@@ -36,6 +36,7 @@ from agent_runner.store.pool import open_pool
 from agent_runner.sync import outbox as sync_outbox
 from agent_runner.sync.runtime import ATTRIBUTE as SYNC_RUNTIME
 from agent_runner.sync.runtime import SyncRuntime
+from agent_runner.taskwipe.wipe import stats as taskwipe_stats
 from agent_runner.vm import tasks as vm_tasks
 from agent_runner.vm.capacity import Capacity
 from agent_runner.workvm import service as workvm_service
@@ -92,6 +93,7 @@ def snapshot(**overrides: Any) -> Snapshot:
                   "agent_runner_operator_github_connect_failures_total": 0,
                   "agent_runner_device_reads_slow_total": 0,
                   "agent_runner_device_loop_stalls_total": 0,
+                  "agent_runner_device_task_wipe_failures_total": 0,
                   "agent_runner_device_target_moved_idle_total": 0,
                   "agent_runner_github_identity_foreign_total": 0,
                   "agent_runner_workvm_starts_total": 3, "agent_runner_workvm_cold_starts_total": 1,
@@ -215,6 +217,7 @@ def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
         "agent_runner_workvm_start_queue_seconds_total", "agent_runner_workvm_start_clone_seconds_total",
         "agent_runner_workvm_start_boot_seconds_total", "agent_runner_workvm_start_ready_seconds_total",
         "agent_runner_workvm_step_failures_total", "agent_runner_device_loop_stalls_total",
+        "agent_runner_device_task_wipe_failures_total",
         "agent_runner_device_self_check_failures_total",
         "agent_runner_device_self_restarts_total",
         "agent_runner_device_model_spend_usd", "agent_runner_vm_probe_ok", "agent_runner_vm_state",
@@ -420,6 +423,7 @@ def test_vm_samples_carry_vcpus_and_the_broken_state() -> None:
         "free_vm_slots": None,
         "free_mem_bytes": None,
         "cpus": 4,
+        **outbox.NO_CPU,  # a stopped work VM is not probed: its CPU health fields are null (CPU-HEALTH)
     }
     assert 'agent_runner_vm_state{vm="vm-0000dead",wg="' in textfile.render(textfile.metrics_of(found))
 
@@ -598,6 +602,7 @@ def test_device_counters_read_their_sources() -> None:
         "agent_runner_github_identity_foreign_total": 0,
         **NO_STARTS,
         "agent_runner_device_loop_stalls_total": 0,
+        "agent_runner_device_task_wipe_failures_total": 0,
         **self_check_values({}, None),
     }
     audit.counters(context)[audit.VERIFY_FAILURES] += 3
@@ -625,6 +630,7 @@ def test_device_counters_read_their_sources() -> None:
     # HOT-44: the items the hub rejected, as the pusher of the sync runtime counts them
     vars(context)[SYNC_RUNTIME] = SimpleNamespace(pusher=SimpleNamespace(rejected=17))
     vars(context)[loopwatch.ATTRIBUTE] = 6  # the `loop_stalled` alerts of `loop-watch` (2026-12-04)
+    taskwipe_stats(context).failures += 2  # ADR-776: failed wipes of closed tasks
     assert counters.device_values(context, 0) == {
         "agent_runner_device_verify_failures_total": 3,
         "agent_runner_device_metrics_dropped_total": 0,
@@ -646,6 +652,7 @@ def test_device_counters_read_their_sources() -> None:
         "agent_runner_workvm_start_ready_seconds_total": 4.0,
         "agent_runner_workvm_step_failures_total": 7,
         "agent_runner_device_loop_stalls_total": 6,
+        "agent_runner_device_task_wipe_failures_total": 2,
         **self_check_values({"threads": 4, "processes": 1}, {"threads": 2}),
     }
     assert {counter.name for counter in counters.SESSION_COUNTERS} >= {"agent_runner_session_model_tokens_total"}

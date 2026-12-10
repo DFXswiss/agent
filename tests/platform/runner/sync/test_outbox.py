@@ -375,6 +375,7 @@ def test_item_kinds_match_the_table_check() -> None:
         "session_wait",
         "session_release",
         "child_prompt",
+        "job_memory",
     }
     for kind in ITEM_KINDS:
         assert f"'{kind}'" in widened

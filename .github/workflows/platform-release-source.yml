@@ -5,7 +5,19 @@
 # develop -> staging -> main and only through the automation's pull requests. The check refuses; it blocks a merge only
 # where the branch protection of staging and main requires it (ADR-758, Consequences).
 #
-# It reads the facts of the event only: no checkout, no code of the pull request and no permission.
+# The first step reads the facts of the event only. Only after it passed - the head is develop or staging of this
+# repository, opened by the automation - the job checks out that head without credentials and runs the release ancestry
+# check of scripts/release-ancestry.sh from it: GitHub judges a pull request against one merge base, and with two (a
+# criss-cross, for example after staging was recreated from main while releases still went develop -> main) it may
+# pick an old one and report a conflict for content that merges cleanly (DFXswiss/app#1854). Rule 1, both bases:
+# `git merge-base --all <base> <head>` is exactly one commit. Rule 2, into main only: every commit of `main ^head` is a
+# merge commit on main's first-parent chain whose second parent is an ancestor of the head (a release merge of
+# staging). Rule 2 alone lets app#1854 pass, rule 1 alone a commit made directly on main. On failure the script prints
+# the offending commits and the repair: a merge commit built locally, because a pull request between the two branches
+# on GitHub shows the same false conflict. GitHub starts no pull_request run while it reports the pull request as
+# conflicting, which two merge bases often cause: then this check has no run (a missing required check blocks the
+# merge; it does not pass), and the failing run of auto-release-pr.yaml, which runs the same script on every push to
+# develop or staging, is the signal.
 name: platform-release-source
 
 on:
@@ -13,17 +25,19 @@ on:
     branches: [staging, main]
     types: [opened, reopened, synchronize, edited, ready_for_review]
 
-permissions: {}
+permissions:
+  contents: read
 
 concurrency:
-  group: platform-release-source-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   source:
     name: release source branch
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    # the checkout of the history takes longer than the event check alone
+    timeout-minutes: 5
     steps:
       - name: The head is the branch before the base on the release path
         env:
@@ -49,3 +63,20 @@ jobs:
             exit 1
           fi
           echo "release source: $want -> $BASE_REF of $REPO, opened by $AUTOMATION"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          # the check reads commits only: the history without the blobs of old commits
+          filter: blob:none
+          persist-credentials: false
+
+      - name: The head has one merge base with the base branch
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --quiet origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          bash scripts/release-ancestry.sh "$BASE_REF" "origin/${BASE_REF}" "$HEAD_SHA"

@@ -234,6 +234,23 @@ prevented there. The read is the same kind of operational value the host already
 no activity of the session: no process list, no command, no file of the workspace, no destination. It runs as a
 plain `cat` without a resident process, and its result leaves the device only as the numbers of §1.1.
 
+### Addendum 8 (2026-12-02): the CPU of every work VM and the timeline of every job (CPU-HEALTH, JOB-TIMELINE)
+**Finding in operation (2026-12-01).** The runner reported per work VM only the host's view of its CPU (the VZ
+process' `%cpu`): whether the VM itself ran at its limit - every vCPU busy, tasks queueing for a CPU - did not show,
+and after a job had ended nothing said how much memory and CPU it had needed or whether the kernel's OOM killer had hit
+it.
+
+**Decision of the client (2026-12-01, verbatim):** "das muss zwingend gemessen und protokolliert werden".
+
+**Consequence.** Addendum 1 stays: the session's activities in its VM are not watched - no destination logging, no
+scans, no agent. What is measured are resource figures of the VM and of the platform's own job helper, read from the
+kernel: every 15 s one `tail -n +1` of `/proc/stat`, `/proc/pressure/cpu` and `/proc/loadavg` over the VM's control
+channel (`agent_runner/metrics/cpu.py`: the busy share of its vCPUs and of its job limit, the CPU pressure, the load),
+and for every job the memory and CPU time of its cgroup, the VM's `MemAvailable` and memory pressure sampled by the
+helper's supervisor every 5 s (`workvm-job`, "Memory timeline"), read once after the job ended - also for a CI VM,
+which is a work VM of scope `ci`: its CPU each round and the job of its check (16-ci-runners.md §6.4). No command, output, file or address
+is read for this. Specification: 08-monitoring.md §1, §4.1 and §6, 13-work-vm.md §5 and §10, 16-ci-runners.md §6.4.
+
 ### Addendum 2 (complete concept, 2026-11-23 19:30)
 The complete [KONZEPT](../KONZEPT.md#k-titel) (47 ideas) describes temporary test VMs (idea 27: "Lint, Prettier, Unit- und
 Integrationstests werden ausschliesslich über die Plattform beantragt … Claude Code führt keine Tests selbst aus")

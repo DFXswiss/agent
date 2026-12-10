@@ -53,7 +53,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.workvm import sync
 from agent_runner.workvm.jobs import WorkVmError
-from agent_runner.workvm.manager import NOT_ENABLED, SYNC_LIMIT, WorkVms
+from agent_runner.workvm.manager import NOT_ENABLED, SYNC_LIMIT, VOLUME_FAILED, WorkVms
 from agent_runner.workvm.service import workvms_for
 
 MAX_MESSAGE = 600
@@ -249,6 +249,8 @@ async def _pack(ctx: OperationContext, workvms: WorkVms, scratch: Path, name: st
     except WorkVmError as error:
         if error.code == "workvm_not_running":
             raise OperationFailed("workvm_unavailable", message=NO_VM) from None
+        if error.code == "workvm_volume_failed":  # the task volume did not open (ADR-776 section 4): nothing packed
+            raise OperationFailed("workvm_unavailable", message=VOLUME_FAILED) from None
         bounds = {"path": path, "mib": SYNC_LIMIT // (1024 * 1024), "entries": sync.MAX_ENTRIES}
         if error.code == sync.TOO_LARGE:
             raise OperationFailed("params_invalid", message=TOO_LARGE.format(**bounds)) from None
@@ -348,7 +350,7 @@ async def deploy(ctx: OperationContext) -> dict[str, Any]:
     sent: str | None = None  # `deploy` once the create request left the device: a lost answer may hide a deployment
     try:
         workvms = _workvms(ctx)
-        async with bulkio.scratch_dir(Path(workvms.deps.scratch)) as scratch:
+        async with bulkio.scratch_dir(Path(workvms.deps.scratch), ctx.session.task_id) as scratch:
             plan = await _plan(ctx, workvms, scratch)
             detail["digest"] = plan.digest
             named = _named_probe(plan, params.get("smoke_path"))

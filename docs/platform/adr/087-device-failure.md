@@ -69,7 +69,7 @@ ADR-083 (ordered prompt queue) and ADR-049 (the hub's next attempt after a refus
 For every task whose newest main session is live on a failed device (interrupted, or idle/suspended), at each sweep:
 
 1. **Candidates** are the scheduler's for a new session of the task (ADR-075: devices assigned to the workgroup,
-   online - a device a platform operator closed for new sessions counts as offline, ADR-075 addendum 11 -, keys, the
+   never a device a central certificate names (ADR-538 step P1), online - a device a platform operator closed for new sessions counts as offline, ADR-075 addendum 11 -, keys, the
    owner's credential key, credit, the task's chosen device and VM - the pin is applied first)
    **without the failed device**. When the failed device belongs to an organization (`device.kind = 'org'`), only
    other devices of **that organization** qualify: a session on own hardware moves only to the organization's further
@@ -178,8 +178,8 @@ For every task whose newest main session is live on a failed device (interrupted
 - **Interruption time** (measured value: from the device's last heartbeat to the successor's first `working`) =
   online window (30 s) + expiry (≤ 5 s) + deadline (300 s) + sweep (≤ 15 s) + start and restore on the new device.
 - Work since the last checkpoint (at most 10 min of a working session while its checkpoints are within
-  `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`; more on another device after a larger one, previous point) is lost; the
-  interrupted instruction is repeated; the session is told.
+  `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`; more on another device after a larger one, see "With a second device" above) is
+  lost; the interrupted instruction is repeated; the session is told.
 - **Known limits:** liveness is the device WebSocket (03-api.md §6.2) - a device whose socket stays broken for the
   deadline while its HTTPS works is moved (its runner then stops the session). VMs of a failed device still count in
   `AGENT_HUB_VMS_PER_WG` until it is back. Runtime and tokens a cut-off device consumed are billed (they were used).
@@ -208,7 +208,7 @@ every later session, subagent, work VM and test run of its tasks. ADR-631 (a tas
 room while another device has room) adds a second reason to move, with the same means where they fit:
 
 - **A task now also moves off a device that is short of room** while another device has room (ADR-631 §1: the device
-  is over its bound and a work start of its VM queue waits longer than 60 s; the other device is a candidate of §3.1
+  is short - its capacity warning is on and a work start of its VM queue waits longer than 60 s, `03-api.md` §4.6.2; the other device is a candidate of §3.1
   with room for the task's work VMs). Unlike §3 the device works and decides itself: the hub asks it to release the
   task's main session (`release`, ADR-631 §3), and the device ends the session `stopped` with the reason `device_short`
   - not `device_failed` - and uploads its final checkpoint, so nothing running is lost when that checkpoint is within

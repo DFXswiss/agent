@@ -375,7 +375,8 @@ class Turns:
         """Like the end by the parent's end (`parent_ended`), only for a child that rests (`_rests`) and whose parent
         is `suspended`, or ending or ended (its end ends the child anyway; a grandchild whose parent this release ended
         just before). The parent gets a `subagent.finished` ping of its own for this end (`released_ping_id`): its
-        last turn's ping, which the end's ping repeats, told it of that turn, not of the end."""
+        last turn's ping, which the end's ping repeats, told it of that turn, not of the end. This ping never wakes the
+        suspended parent (`FinishedPing.wake`): the child's turn had ended before."""
         async with store_session(self.env.db) as conn:
             found = await self._rests(conn, vm_id, child_id, kept)
         if found is None:
@@ -388,7 +389,7 @@ class Turns:
                     f" stopped={int(stopped)}")  # fmt: skip
         if stopped:
             ref = child_id if newest is None else newest.operation_id
-            await self.c.notify_parent(child, released_ping_id(child_id, ref))
+            await self.c.notify_parent(child, released_ping_id(child_id, ref), wake=False)
         return stopped
 
     async def final_ping_id(self, child: LocalSession) -> str | None:

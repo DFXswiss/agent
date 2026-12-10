@@ -13,7 +13,9 @@ pool has `WORKERS` processes, is started at its first use and anew after a worke
 walk fails and its caller retries it as any failed checkpoint or restore). The worker gets paths, limits and plain
 values and opens the files itself. The blob store (`gitpart.Blobs`) is opened in the worker with the root, key and
 limit of the daemon's store; its shared file lock (`in_use`) holds across processes, so the daemon's `evict` still
-removes nothing while a worker reads or writes blobs.
+removes nothing while a worker reads or writes blobs. The archives are scratch files sealed with the task's key
+(`sealfile`, ADR-776 section 2b); the worker gets the `Seal` of their directory with its arguments and binds it for the
+walk.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from typing import Any
 
+from agent_runner import sealfile
 from agent_runner.contexts import archive, gitpart
 from agent_runner.contexts.gittree import Base
 
@@ -35,24 +38,51 @@ WORKERS = 2
 _pool: ProcessPoolExecutor | None = None
 
 
-def check_file(path: Path, limits: Any) -> archive.Context:
+def _bind(path: Path, seal: sealfile.Seal | None) -> None:
+    """Bind the scratch directory of `path` in this worker process to the seal the daemon bound it to (`sealfile`:
+    the binding lives in a process's memory, so the worker gets it with its arguments, ADR-776 section 2b)."""
+    if seal is not None:
+        sealfile.bind(path.parent, seal)
+
+
+def check_file(path: Path, limits: Any, seal: sealfile.Seal | None = None) -> archive.Context:
     """`archive.inspect` of a file (runs in the worker process)."""
-    with path.open("rb") as source:
-        return archive.inspect(source, limits)
+    _bind(path, seal)
+    try:
+        with sealfile.open_read(path) as source:
+            return archive.inspect(source, limits)
+    finally:
+        sealfile.unbind(path.parent)
 
 
 def reduce_file(
-    source: Path, target: Path, *, bases: Sequence[Base], root: Path, key: bytes, limit: int, limits: Any
+    source: Path,
+    target: Path,
+    *,
+    bases: Sequence[Base],
+    root: Path,
+    key: bytes,
+    limit: int,
+    limits: Any,
+    seal: sealfile.Seal | None = None,
 ) -> gitpart.Reduction:
     """`gitpart.reduce` with the daemon's blob store (runs in the worker process)."""
-    return gitpart.reduce(source, target, bases, gitpart.Blobs(root, key, limit), limits)
+    _bind(source, seal)
+    try:
+        return gitpart.reduce(source, target, bases, gitpart.Blobs(root, key, limit), limits)
+    finally:
+        sealfile.unbind(source.parent)
 
 
 def expand_file(
-    source: Path, target: Path, *, root: Path, key: bytes, limit: int, limits: Any
+    source: Path, target: Path, *, root: Path, key: bytes, limit: int, limits: Any, seal: sealfile.Seal | None = None
 ) -> gitpart.Expanded | None:
     """`gitpart.expand` with the daemon's blob store (runs in the worker process)."""
-    return gitpart.expand(source, target, gitpart.Blobs(root, key, limit), limits)
+    _bind(source, seal)
+    try:
+        return gitpart.expand(source, target, gitpart.Blobs(root, key, limit), limits)
+    finally:
+        sealfile.unbind(source.parent)
 
 
 def pool() -> ProcessPoolExecutor:
@@ -79,19 +109,29 @@ async def _run[T](work: Callable[..., T], *args: Any, **keywords: Any) -> T:
         raise
 
 
-async def inspect(path: Path, limits: Any) -> archive.Context:
-    """The checked context of the archive at `path` (module docstring)."""
-    return await _run(check_file, path, limits)
+async def inspect(path: Path, limits: Any, *, seal: sealfile.Seal | None = None) -> archive.Context:
+    """The checked context of the archive at `path` (module docstring); `seal` the seal of its directory."""
+    return await _run(check_file, path, limits, seal)
 
 
 async def reduce(
-    source: Path, target: Path, bases: Sequence[Base], blobs: gitpart.Blobs, limits: Any
+    source: Path,
+    target: Path,
+    bases: Sequence[Base],
+    blobs: gitpart.Blobs,
+    limits: Any,
+    *,
+    seal: sealfile.Seal | None = None,
 ) -> gitpart.Reduction:
-    """`gitpart.reduce` in a worker process (module docstring)."""
+    """`gitpart.reduce` in a worker process (module docstring); `seal` the seal of the directory of both files."""
     store = {"root": blobs.root, "key": blobs.key, "limit": blobs.limit}
-    return await _run(reduce_file, source, target, bases=list(bases), limits=limits, **store)
+    return await _run(reduce_file, source, target, bases=list(bases), limits=limits, seal=seal, **store)
 
 
-async def expand(source: Path, target: Path, blobs: gitpart.Blobs, limits: Any) -> gitpart.Expanded | None:
-    """`gitpart.expand` in a worker process (module docstring)."""
-    return await _run(expand_file, source, target, root=blobs.root, key=blobs.key, limit=blobs.limit, limits=limits)
+async def expand(
+    source: Path, target: Path, blobs: gitpart.Blobs, limits: Any, *, seal: sealfile.Seal | None = None
+) -> gitpart.Expanded | None:
+    """`gitpart.expand` in a worker process (module docstring); `seal` the seal of the directory of both files."""
+    return await _run(
+        expand_file, source, target, root=blobs.root, key=blobs.key, limit=blobs.limit, limits=limits, seal=seal
+    )

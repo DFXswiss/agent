@@ -8,8 +8,9 @@ hub with the operation, the session, the attempt and the parameters. **Admission
 2. the operation is `accepted` or `executing`, its session has not ended and its task is not closed;
 3. the workgroup is released for production logs (`hub.logs_release`, `release`);
 4. **Anthropic only**: every session of the task that has not ended (`stopped`, `failed`) runs on an Anthropic model
-   access (`subscription`, `api_key`; the hub's `session.model_access`); a session without a known access or one that
-   is `resuming` counts as outside;
+   access (`subscription`, `api_key`; the hub's `session.model_access`); a session without a known access, one that
+   is `resuming` and one whose claim of a start outside that access no report has answered yet (`CLAIM_OPEN`,
+   `claims`) counts as outside;
 5. the hub holds a login at the log store (`config.LokiLogin`);
 6. the parameters pass the rules of `params`;
 7. this attempt of the operation has not run yet;
@@ -136,9 +137,13 @@ OPERATION = (
     " FROM hub.operation o JOIN hub.task t ON t.id = o.task_id JOIN hub.session s ON s.id = o.session_id"
     " WHERE o.id = %(id)s AND o.session_id = %(session)s AND o.type = %(type)s AND o.device_id = %(device)s"
 )
+CLAIM_OPEN = "s.outside_claim_position IS NOT NULL"
+"""A session's claim of a start or resume outside the permitted access (`claims`) that no report of the session has
+answered yet: no transition that changed its state, other than `resuming`, the device wrote after the claim was applied
+(`claims.answered`)."""
 OUTSIDE = (
-    "SELECT 1 FROM hub.session WHERE task_id = %s AND state <> ALL(%s)"
-    " AND (state = %s OR model_access IS NULL OR model_access <> ALL(%s)) LIMIT 1"
+    "SELECT 1 FROM hub.session s WHERE s.task_id = %s AND s.state <> ALL(%s)"
+    f" AND (s.state = %s OR s.model_access IS NULL OR s.model_access <> ALL(%s) OR {CLAIM_OPEN}) LIMIT 1"
 )
 COUNTS = (
     "SELECT count(*) FILTER (WHERE finished_at IS NULL AND started_at > %(stale)s),"
@@ -181,7 +186,8 @@ def released(connection: Connection, wg_id: UUID) -> bool:
 
 
 def outside_anthropic(connection: Connection, task_id: UUID) -> bool:
-    """A session of the task that has not ended runs outside Anthropic, on no known access, or is resuming."""
+    """A session of the task that has not ended runs outside Anthropic, on no known access, is resuming or holds an
+    open claim of a start outside (`CLAIM_OPEN`)."""
     found = connection.execute(OUTSIDE, (task_id, list(ENDED), RESUMING, list(ANTHROPIC))).fetchone()
     return found is not None
 

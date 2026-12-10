@@ -1,6 +1,8 @@
 // Chat item `workvm.run` (13-work-vm.md sections 8 and 10): a job of the session's work VM – kind, command, a state
 // badge, exit code and duration, the size the job got and why (`resources`, ADR-390); the output tail in a collapsed monospace block ("show all" opens it) and, when the
-// output was longer than the event keeps, "Open full log" (the encrypted log object, `ui/logs`). The timeline keeps
+// output was longer than the event keeps, "Open full log" (the encrypted log object, `ui/logs`); an ended job offers its
+// memory timeline (JOB-TIMELINE, `OpenJobMemory`; on the chat card only, not in the work VM panel's list of the same
+// jobs, and not for a job of a dedicated Mac, which records none). The timeline keeps
 // only the latest event of a job, so a running item is replaced by its final one (`core/chat/workvm.ts`). A body
 // that does not follow the contract is a neutral row with a code, never content.
 import type { ReactNode } from 'react';
@@ -13,6 +15,8 @@ import { useSeconds } from '../countdown/parts';
 import { useI18n } from '../i18n';
 import { EventTime } from '../task-tabs/chat/EventTime';
 import { EventLog } from '../logs/LogView';
+import { OpenJobMemory } from '../screens/monitoring/JobMemory';
+import '../../core/i18n/lazy/workvm';
 
 const BADGE: Record<RunState, string> = {
   running: 'bg-blue-100 text-blue-900',
@@ -73,8 +77,21 @@ export function ResourcesLine({ resources }: { readonly resources: WorkvmResourc
   );
 }
 
-/** A job with its state and output; `log` is the button of its full log (or null). */
-export function RunView({ run, at, log }: { readonly run: WorkvmRun; readonly at: number; readonly log: ReactNode }) {
+/**
+ * A job with its state and output; `log` is the button of its full log (or null), `memory` the button of its memory
+ * timeline (null for a dedicated Mac's job, which records none).
+ */
+export function RunView({
+  run,
+  at,
+  log,
+  memory,
+}: {
+  readonly run: WorkvmRun;
+  readonly at: number;
+  readonly log: ReactNode;
+  readonly memory: ReactNode;
+}) {
   const { t, locale } = useI18n();
   const seconds = useSeconds();
   const failed = run.state !== 'running' && (run.state !== 'exited' || run.exit_code !== 0);
@@ -133,6 +150,7 @@ export function RunView({ run, at, log }: { readonly run: WorkvmRun; readonly at
         </details>
       )}
       {log}
+      {run.state !== 'running' && memory}
     </div>
   );
 }
@@ -145,7 +163,9 @@ function Run({ item }: ChatItemProps) {
   const ref = run.log ?? null;
   const log =
     ref === null ? null : <EventLog seq={seq} body={body} runId={run.job_id} log={ref} label={t('workvm.run.log')} />;
-  return <RunView run={run} at={at} log={log} />;
+  // a job of a dedicated Mac (`workvm_id` is its `mac-…` ID) has no timeline: only the work VM's helper samples one
+  const memory = run.workvm_id.startsWith('wvm-') ? <OpenJobMemory id={run.job_id} /> : null;
+  return <RunView run={run} at={at} log={log} memory={memory} />;
 }
 
 export const chatItem: ChatItem = { kind: 'workvm.run', Component: Run };

@@ -1,0 +1,42 @@
+{
+  "ceiling": 22,
+  "names": {
+    "agent_runner.ci.area": {
+      "DEFER_S": "EA-03",
+      "KEEP_S": "MQ-09",
+      "LOST_S": "MQ-09"
+    },
+    "agent_runner.ci.bounds": {
+      "LINK_WAIT_S": "MQ-05"
+    },
+    "agent_runner.ci.controller": {
+      "ENDING_KEEP_S": "MQ-12",
+      "LEFTOVER_KEEP_S": "MQ-12",
+      "PRIORITY_OTHER": "DW-01",
+      "PRIORITY_RELEASE": "DW-01",
+      "PRIORITY_UNBLOCKS": "DW-01",
+      "TICK_S": "MQ-01",
+      "priority_of": "DW-01"
+    },
+    "agent_runner.ci.definition": {
+      "TIMEOUT_DEFAULT": "MQ-06",
+      "TIMEOUT_MAX": "MQ-06",
+      "TIMEOUT_MIN": "MQ-06"
+    },
+    "agent_runner.ci.repos": {
+      "POLL_DEFAULT": "MQ-01",
+      "POLL_MAX": "MQ-01",
+      "POLL_MIN": "MQ-01"
+    },
+    "agent_runner.ci.setup": {
+      "PERSON_WAIT_S": "MQ-17",
+      "POLL_S": "MQ-17",
+      "STATE_MAX_S": "MQ-17"
+    },
+    "agent_runner.handover.ci": {
+      "KEPT_S": "EA-04",
+      "UNASKED_S": "EA-04"
+    }
+  },
+  "settings": {}
+}

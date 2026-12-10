@@ -1,10 +1,11 @@
-"""Routes of the monitoring area (03-api.md section 4.11): `GET /v1/monitoring/overview?org=` (`org:member`) and
+"""Routes of the monitoring area (03-api.md section 4.11): `GET /v1/monitoring/overview?org=` (`org:member`),
 `GET /v1/monitoring/series` (the rights of the overview for the entity; `range=` or `from`/`to`/`step`, the derived
-rate metrics, and the window of the answer). Semantics in `agent_hub.monitoring.read`.
+rate metrics, and the window of the answer) and `GET /v1/monitoring/job?id=` (the memory timeline of a job or test run,
+the rights of its session's workgroup; JOB-TIMELINE). Semantics in `agent_hub.monitoring.read`.
 
-Reads never reveal foreign objects: an unknown, malformed or invisible org or entity is `404 not_found`; a malformed
-query parameter of the series is `400 request_invalid` with its pointer. The read log (`read.monitoring.overview`,
-`read.monitoring.series`) is written by the pipeline.
+Reads never reveal foreign objects: an unknown, malformed or invisible org, entity or job is `404 not_found`; a
+malformed query parameter of the series or the job is `400 request_invalid` with its pointer. The read log
+(`read.monitoring.overview`, `read.monitoring.series`, `read.monitoring.job`) is written by the pipeline.
 """
 
 from __future__ import annotations
@@ -27,6 +28,12 @@ router = HubRouter()
 def _overview(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
     with context.pool.connection() as connection:
         return read.overview(connection, org, user, context.clock(), context.config.device_online_seconds)
+
+
+def _job(context: HubContext, user: UUID, params: dict[str, str | None]) -> dict[str, Any]:
+    ident = read.parse_job(params)
+    with context.pool.connection() as connection:
+        return read.job_memory(connection, user, ident)
 
 
 def _series(context: HubContext, user: UUID, params: dict[str, str | None]) -> dict[str, Any]:
@@ -75,3 +82,14 @@ async def get_series(
     }
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_series, context, user, params)
+
+
+@router.get(
+    "/v1/monitoring/job",
+    auth="browser",
+    right=("org:member", "wg:read"),
+    read_resource="monitoring.job",
+)
+async def get_job(context: Context, principal: CurrentPrincipal, id: str | None = None) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_job, context, user, {"id": id})

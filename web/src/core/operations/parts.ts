@@ -1,9 +1,9 @@
 // The parameters and the result of an operation (03-api.md sections 9 and 10, ADR-014): the hub's row joined with the
 // decrypted `operation.params` and `operation.result` events of the workgroup scope whose `ref` is the operation.
 // Events count only when the reader verified them, their body names the same operation (`operation_id`) and the
-// device of the row is their author; an event that fails is reported with its code, never as content. The full card
-// view (`view.ts`: subject, facts, lists) builds on these; the start of the app (the attention records) needs only
-// these parts.
+// device of the row is their author (for the result: the row's `executor_id` while it is set); an event that fails is
+// reported with its code, never as content. The full card view (`view.ts`: subject, facts, lists) builds on these;
+// the start of the app (the attention records) needs only these parts.
 import { isRecord } from '../registry';
 import type { EventEntry } from '../store/slices/events';
 import type { OperationRow } from '../store/slices/operations';
@@ -52,15 +52,15 @@ function find(entries: Iterable<EventEntry>, operation: string, kind: string): E
 function part<T>(
   entry: EventEntry | null,
   operation: string,
-  device: string | null,
+  author: string | null,
   read: (body: Record<string, unknown>) => T | null,
 ): Part<T> {
   if (entry === null) return { status: 'missing' };
   if (entry.status !== 'verified') return { status: 'unverifiable', code: entry.code ?? 'header_invalid' };
   const header = entry.header!;
   const body = entry.body;
-  // the body must name the operation of its header, and the device of the row must be its author
-  if (!isRecord(body) || body.operation_id !== operation || (device !== null && header.author !== device))
+  // the body must name the operation of its header, and the expected author of the row must be its author
+  if (!isRecord(body) || body.operation_id !== operation || (author !== null && header.author !== author))
     return { status: 'unverifiable', code: 'header_invalid' };
   const value = read(body);
   return value === null
@@ -100,10 +100,13 @@ export function operationParts(
 ): OperationParts {
   const list = [...entries];
   const device = row?.device_id ?? null;
+  // an operation the hub routed to a central executor (ADR-538 section 4, step P1) has its result written by that
+  // executor; the parameters stay the session device's
+  const executor = row?.executor_id ?? device;
   return {
     row,
     params: part(find(list, operation, OPERATION_KINDS[0]), operation, device, readParams),
-    result: part(find(list, operation, OPERATION_KINDS[1]), operation, device, readResult),
+    result: part(find(list, operation, OPERATION_KINDS[1]), operation, executor, readResult),
   };
 }
 

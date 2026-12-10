@@ -1,6 +1,7 @@
 // U-WEB-ui-monitoring-units: the axis ticks of the monitoring charts (06-web.md section 9.1) in the active locale and
 // the browser's time zone – hours and minutes on the 24-hour clock, the date beyond a day – and their formats made once
-// per locale, time zone and span.
+// per locale, time zone and span; and the units of the CPU health charts (CPU-HEALTH: busy share, pressure in percent,
+// load).
 import { renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -52,5 +53,14 @@ describe('axis ticks of the monitoring charts', () => {
     en.tick(AT, 30 * DAY);
     en.tick(AT, HOUR);
     expect(made.mock.calls.length).toBe(before);
+  });
+});
+
+describe('units of the CPU health charts', () => {
+  it('formats the busy share, the pressure and the load', () => {
+    const en = units('en');
+    expect(en.of('ratio')(0.5)).toBe(en.percent(0.5));
+    expect(en.of('psi')(25)).toBe(en.psi(25));
+    expect(en.of('load')(1.25)).toBe('1.25');
   });
 });

@@ -1,5 +1,6 @@
-"""scripts/review_hold.py and the triggers of the CI workflows (ADR-863): the heavy suites run only on an explicit
-manual start, the label `CI` restarts only the fast checks, and every old gate copy stays held."""
+"""scripts/review_hold.py and the triggers of the CI workflows (ADR-863, ADR-889): the heavy suites run only on an
+explicit manual start, the label `ci` starts only the light checks, and every old gate copy stays held. The whole CI
+start rule is enforced by test_ci_start_rule.py."""
 
 from __future__ import annotations
 
@@ -21,10 +22,14 @@ hold = importlib.util.module_from_spec(SPEC)
 sys.modules["review_hold"] = hold
 SPEC.loader.exec_module(hold)
 
-HEAVY = ("test.yml", "platform-runner.yml", "platform-web-e2e.yml")
+HEAVY = ("test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml")
 """The heavy suites: only `workflow_dispatch` starts them."""
-FAST = ("platform-static.yml", "platform-web.yml")
-"""The fast checks the label `CI` starts again."""
+FAST = ("platform-static.yml",)
+"""The light check of the change that the label `ci` starts (besides the required platform-pr-check.yml)."""
+GATE = (
+    "github.event_name != 'pull_request' || !github.event.pull_request.draft || "
+    "contains(github.event.pull_request.labels.*.name, 'ci')"
+)
 REQUIRED = "platform-pr-check.yml"
 """The required check of every pull request (.github/pr-guard.json)."""
 
@@ -95,20 +100,25 @@ def test_no_other_workflow_starts_a_heavy_suite() -> None:
             assert not any(heavy in uses for heavy in (*HEAVY, "platform-guest-linux.yml")), (path.name, job_name)
 
 
-@pytest.mark.parametrize("name", FAST)
-def test_the_label_ci_restarts_only_the_fast_checks(name: str) -> None:
+@pytest.mark.parametrize("name", [*FAST, REQUIRED])
+def test_the_label_ci_starts_only_the_light_checks(name: str) -> None:
     pull = triggers(name)["pull_request"]
+    # leaving draft starts nothing: the shared CI start rule, the light run of a draft comes from `ci` (ADR-889)
     assert pull["types"] == ["opened", "synchronize", "reopened", "labeled"]
     [job] = workflow(name)["jobs"].values()
-    assert job["if"] == "github.event.action != 'labeled' || github.event.label.name == 'CI'"
-    group = workflow(name)["concurrency"]["group"]
-    # the run of another label cancels nothing: it has a group of its own
-    assert "github.event.label.name != 'CI'" in group
-    assert "github.run_id" in group
+    assert " ".join(job["if"].split()) == GATE
+    # every label event of a non-draft pull request runs the light check again (no skipped suite can hide a red one,
+    # ADR-889), so a label event has no group of its own
+    assert (
+        workflow(name)["concurrency"]["group"]
+        == "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+    )
 
 
-def test_the_required_check_runs_for_every_pull_request() -> None:
-    assert triggers(REQUIRED) == {"pull_request": None}
+def test_the_required_check_runs_for_every_pull_request_and_push() -> None:
+    assert set(triggers(REQUIRED)) == {"pull_request", "push", "workflow_dispatch"}
+    assert "branches" not in triggers(REQUIRED)["pull_request"]  # every base branch
+    assert triggers(REQUIRED)["push"] == {"branches": ["develop", "staging", "main"]}
     assert list(workflow(REQUIRED)["jobs"]) == ["check"]
     config = json.loads((ROOT / ".github" / "pr-guard.json").read_text(encoding="utf-8"))
     lifecycle = config["lifecycle"]
@@ -127,4 +137,4 @@ def test_no_label_signal_or_release_workflow_is_left() -> None:
         on = triggers(path.name)
         pull = on.get("pull_request") or {}
         if "labeled" in (pull.get("types") or []):
-            assert path.name in FAST, path.name
+            assert path.name in (*FAST, REQUIRED), path.name

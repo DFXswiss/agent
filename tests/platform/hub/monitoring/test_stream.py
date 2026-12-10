@@ -68,6 +68,22 @@ def test_frames_carry_fresh_samples_to_the_orgs_that_see_them(watch: Watch, publ
     assert own["sample"]["cpu_ratio"] == 2.5
 
 
+def test_a_vm_s_frame_carries_the_cpu_state_of_its_sample(watch: Watch, published: MemoryPublisher) -> None:
+    """CPU-HEALTH: a live VM or work VM sample comes with the CPU state of that very sample, as the overview computes
+    it, so the page never shows a new value beside an older badge; a device has none."""
+    cpu: dict[str, Any] = {"cpu_busy_ratio": 0.6, "cpu_psi_some_avg10": 0.0, "cpu_probe": "ok"}
+    vm = watch.vm(watch.own, watch.mine.default_wg)
+    _, session = watch.session(watch.own, watch.mine.default_wg)
+    watch.sample("vm", vm, watch.own, **cpu)
+    watch.sample("workvm", "wvm-0a1b2c3d", watch.own, session=session, **cpu, cpu_job_busy_ratio=0.8)
+    watch.sample("device", watch.own.id, watch.own)
+    publish_metrics(watch.hub.app.state.hub)
+    found = {sample["entity_id"]: sample for item in metrics(published) for sample in item.data["samples"]}
+    assert found[vm]["cpu_state"] == "ok"
+    assert found["wvm-0a1b2c3d"]["cpu_state"] == "tight"
+    assert "cpu_state" not in found[watch.own.id]
+
+
 def test_frames_carry_the_rates_since_the_sample_before(watch: Watch, published: MemoryPublisher) -> None:
     """M6: a live sample carries the network rates the hub computes on read (`read.net_rates`), checked against the
     frame contract: bytes per second since the entity's sample before."""

@@ -1,0 +1,248 @@
+"""Central executors at the hub (rule E-62, ADR-538 sections 1 and 4, step P1; 03-api.md section 4.16a).
+
+A **central executor** is a platform device the platform log certifies like every other and that a root-signed
+**central certificate** names (`agent_hub.crypto.central`, 04-crypto.md section 4.15a). The hub stores the certificate
+and never a key; it routes credential work only to devices named in a **valid** certificate:
+
+- the certificate verifies under the configured root key, and
+- its device is an active platform device with a valid certification in the verified platform log
+  (`agent_hub.platformjoin.store.certified_seq`) made at or before the certificate's `seq` - so a decertified device
+  loses the role at once, and a recertified device needs a new certificate.
+
+Root (`POST /v1/platform/central`, `put_certificate`): a certificate whose signature verifies, whose device is such a
+platform device certified at or before its `seq` and whose `seq` is not beyond the stored platform-log head
+(`params_invalid` otherwise). Every certificate is kept, one row per device and `seq`, and only the newest of a device
+(its highest `seq`) counts: the same bytes again change nothing, a certificate with a higher `seq` is stored next to
+the older ones and takes their place (a recertified device), anything else for a stored device - also a second insert
+of the same device and `seq` that a concurrent request made first - is `params_invalid`. Nothing is ever changed or
+deleted (E-66; the writer may only insert); a device that is no longer valid keeps its rows and is simply passed over.
+
+**Functions.** A valid central executor takes a function once its runner announces the feature of it
+(`agent_hub.device.features`, header `Agent-Features`):
+
+- `requests` (`central.requests`): `GET /v1/me/devices?purpose=` prefers it for the purposes that need a credential
+  (`agent_hub.requests.purposes`);
+- `operations` (`central.operations`): the credential operations of sessions on platform devices are routed to it
+  (`route_operation`);
+- `pull_outcomes` (`central.pull_outcomes`): named in the flag only; `POST /v1/device/pr-outcomes` accepts the reports
+  of every valid central executor for sessions on platform devices anyway (`agent_hub.tasks.completion`).
+
+The flag of the desired state (`agent_hub.central.device_state`) names the functions that run centrally now. Devices of
+an organization are the recorded exception of ADR-538 section 6 until open decision D-538-1: for them no function is
+central and nothing is routed. Without a valid central executor that announced a feature nothing changes for anybody.
+
+**Routing of an operation** (`route_operation`, called by the registration for an accepted operation): a type that
+needs a credential (`github.*`, `mail.find`, `dfx.debug`, ADR-538 section 4) of a session on a platform device whose
+runner announced `central.handover` (it hands such operations over instead of executing them) goes to the online valid
+central executor with the smallest ID that announced `central.operations` and serves the session's workgroup (an active
+member of the organization assigned to the workgroup - it reads the parameters with the workgroup key, which it holds
+as every platform device that joined the organization, ADR-471). Without one the session's device executes it as before;
+an older runner never announces `central.handover`, so its operations stay with it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import datetime, timedelta
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.audit import recorder
+from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.crypto import central as crypto
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode
+from agent_hub.crypto.errors import CryptoError
+from agent_hub.errors import HubError
+from agent_hub.platform import log as platform_log
+from agent_hub.platformjoin.sql import self_joined
+from agent_hub.platformjoin.store import certified_seq
+
+Connection = psycopg.Connection[Any]
+REQUESTS, OPERATIONS, PULL_OUTCOMES = "requests", "operations", "pull_outcomes"
+FEATURES = {
+    REQUESTS: "central.requests",
+    OPERATIONS: "central.operations",
+    PULL_OUTCOMES: "central.pull_outcomes",
+}
+"""The functions a central executor takes and the feature its runner announces for each (module docstring)."""
+HANDOVER = "central.handover"
+"""Announced by a runner that hands the credential operations of its sessions to the central executor the
+registration names (`executor_id`) instead of executing them (ADR-538 step P4)."""
+CREDENTIAL_TYPES = frozenset({"mail.find", "dfx.debug"})
+GITHUB_PREFIX = "github."
+
+
+def needs_credential(operation_type: str) -> bool:
+    """The operation's execution needs a credential (ADR-538 section 4): `github.*`, `mail.find`, `dfx.debug`."""
+    return operation_type.startswith(GITHUB_PREFIX) or operation_type in CREDENTIAL_TYPES
+
+
+def _stored(connection: Connection) -> list[tuple[UUID, int, bytes]]:
+    """The newest stored certificate of every device (its highest `seq`), by device."""
+    rows = connection.execute(
+        "SELECT DISTINCT ON (device_id) device_id, seq, sig FROM hub.central_certificate ORDER BY device_id, seq DESC"
+    ).fetchall()
+    return [(cast(UUID, row[0]), int(row[1]), bytes(row[2])) for row in rows]
+
+
+def _certificate(device: UUID, seq: int, sig: bytes) -> dict[str, object]:
+    return {"cert": {"device": str(device), "seq": seq, "v": crypto.VERSION}, "sig": b64u_encode(sig)}
+
+
+def _valid(connection: Connection, device: UUID, seq: int, root_key: bytes) -> bool:
+    """The device is an active platform device whose valid certification lies at or before `seq`."""
+    since = certified_seq(connection, device, root_key)
+    return since is not None and since <= seq
+
+
+def executors(connection: Connection, root_key: bytes) -> list[UUID]:
+    """The devices named in a valid central certificate, by ID (module docstring)."""
+    return [device for device, seq, _sig in _stored(connection) if _valid(connection, device, seq, root_key)]
+
+
+def is_executor(connection: Connection, device: UUID, root_key: bytes) -> bool:
+    """The device's newest central certificate is valid."""
+    row = connection.execute(
+        "SELECT seq FROM hub.central_certificate WHERE device_id = %s ORDER BY seq DESC LIMIT 1", (device,)
+    ).fetchone()
+    return row is not None and _valid(connection, device, int(row[0]), root_key)
+
+
+def _announced(connection: Connection, devices: Iterable[UUID], feature: str) -> list[UUID]:
+    wanted = sorted(set(devices))
+    if not wanted:
+        return []
+    rows = connection.execute(
+        "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND %s = ANY(features) ORDER BY id", (wanted, feature)
+    ).fetchall()
+    return [cast(UUID, row[0]) for row in rows]
+
+
+def serving(connection: Connection, root_key: bytes, function: str) -> list[UUID]:
+    """The valid central executors that take `function` (their runner announced its feature), by ID."""
+    return _announced(connection, executors(connection, root_key), FEATURES[function])
+
+
+def is_platform_device(connection: Connection, device: UUID) -> bool:
+    """The device is a platform device (not a device of an organization, ADR-538 section 6)."""
+    row = connection.execute("SELECT kind FROM hub.device WHERE id = %s", (device,)).fetchone()
+    return row is not None and row[0] == "platform"
+
+
+def functions(connection: Connection, device: UUID, root_key: bytes) -> list[str]:
+    """The functions that run centrally for `device` (sorted): none for a device of an organization (D-538-1)."""
+    if not is_platform_device(connection, device):
+        return []
+    valid = executors(connection, root_key)
+    return sorted(name for name, feature in FEATURES.items() if _announced(connection, valid, feature))
+
+
+# -- the certificate ------------------------------------------------------------------------------------------------
+
+
+def put_certificate(
+    connection: Connection, *, root: bytes, certificate: dict[str, Any], now: datetime
+) -> dict[str, bool]:
+    """`POST /v1/platform/central` (module docstring)."""
+    try:
+        body = crypto.verify_certificate(root, certificate)
+    except CryptoError as error:
+        raise HubError(error.code) from None
+    device, seq = UUID(cast(str, body["device"])), cast(int, body["seq"])
+    sig = b64u_decode(certificate["sig"], 64)
+    head = platform_log.stored_head(connection)
+    if head is None or seq > head.seq or not _valid(connection, device, seq, root):
+        raise HubError("params_invalid")
+    found = connection.execute(
+        "SELECT seq, sig FROM hub.central_certificate WHERE device_id = %s ORDER BY seq DESC LIMIT 1", (device,)
+    ).fetchone()
+    if found is not None and (int(found[0]), bytes(found[1])) == (seq, sig):
+        recorder.unchanged()
+        return {"stored": False}
+    if found is not None and int(found[0]) >= seq:
+        raise HubError("params_invalid")
+    inserted = connection.execute(
+        "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, %s, %s, %s)"
+        " ON CONFLICT (device_id, seq) DO NOTHING RETURNING seq",
+        (device, seq, sig, now),
+    ).fetchone()
+    if inserted is None:
+        # a concurrent request stored this device and `seq` first: the same bytes are a repeat, others are refused
+        again = connection.execute(
+            "SELECT sig FROM hub.central_certificate WHERE device_id = %s AND seq = %s", (device, seq)
+        ).fetchone()
+        if again is not None and bytes(again[0]) == sig:
+            recorder.unchanged()
+            return {"stored": False}
+        raise HubError("params_invalid")
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="operator",
+            action="platform_central.put",
+            result="ok",
+            device_id=device,
+            detail={"seq": seq, "replaced": found is not None},
+        ),
+    )
+    return {"stored": True}
+
+
+def root_view(connection: Connection, root_key: bytes) -> dict[str, Any]:
+    """`GET /v1/platform/central`: the newest stored certificate of every device (by device) and the devices whose
+    newest certificate is valid."""
+    stored = _stored(connection)
+    return {
+        "certificates": [_certificate(device, seq, sig) for device, seq, sig in stored],
+        "valid": [str(device) for device in executors(connection, root_key)],
+    }
+
+
+def valid_certificates(connection: Connection, root_key: bytes) -> list[dict[str, object]]:
+    """The newest central certificate of every device whose certificate is valid (by device), for every verifier to
+    check them itself."""
+    return [
+        _certificate(device, seq, sig)
+        for device, seq, sig in _stored(connection)
+        if _valid(connection, device, seq, root_key)
+    ]
+
+
+# -- routing of operations ------------------------------------------------------------------------------------------
+
+
+def route_operation(
+    connection: Connection,
+    *,
+    device: UUID,
+    wg_id: UUID,
+    operation_type: str,
+    root_key: bytes,
+    now: datetime,
+    online_seconds: int,
+) -> UUID | None:
+    """The central executor an accepted operation of a session on `device` goes to, None when the session's device
+    executes it (module docstring)."""
+    if not needs_credential(operation_type) or not is_platform_device(connection, device):
+        return None
+    if not _announced(connection, [device], HANDOVER):
+        return None
+    candidates = [found for found in serving(connection, root_key, OPERATIONS) if found != device]
+    if not candidates:
+        return None
+    row = connection.execute(
+        "SELECT d.id FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
+        " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
+        " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
+        " JOIN hub.device_presence p ON p.device_id = d.id"
+        " WHERE a.wg_id = %s AND a.unassigned_seq IS NULL AND d.id = ANY(%s::uuid[])"
+        " AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %s"
+        " AND NOT (NOT (SELECT g.platform_access FROM hub.org g WHERE g.id = w.org_id)"
+        f" AND {self_joined('w.org_id', 'd.id')})"
+        " ORDER BY d.id LIMIT 1",
+        (wg_id, [str(found) for found in candidates], now - timedelta(seconds=online_seconds)),
+    ).fetchone()
+    return None if row is None else cast(UUID, row[0])

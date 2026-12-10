@@ -117,6 +117,13 @@ for availability; whether they stay is that task's decision.
 
 ### 4. Placement: the device with the most free room
 
+> **Superseded by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-71).** The order of the devices of this section, with both of its
+> amendments, and the addendum of 2026-12-07 at the end of this document (a device whose work starts wait) no
+> longer apply. A new session goes to the eligible device with the lowest stored load score, the smallest device
+> ID among equal scores; the free room, the level, a waiting work VM queue and an inbox that is catching up order
+> nothing. What stays of this decision: a platform device joins by itself and is a candidate without an
+> assignment (§1-§3, §5-§7). The text below is the record of the former rule.
+
 The order of the candidates (ADR-075 §3, `agent_hub.scheduler.core.ranked`) keeps its first keys - a device that
 would take the session only as a last resort (level 4) after all others, a device whose work starts wait after one
 whose do not (`work_waits`, addendum of 2026-12-07), and a device whose inbox is still working through the
@@ -215,6 +222,9 @@ updated or removed.
 None beyond ADR-001.
 
 ## Addendum (2026-12-07): a device whose work starts wait goes after the others
+
+> **Superseded by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-71).** A device whose work starts wait is no longer passed over:
+> its load score is the only signal. The text below is the record of the former rule.
 
 Observed on 2026-12-07: a newly added platform device got new tasks while four work VM requests of one of them in a
 row waited 15 minutes each at place 1 or 2 of its queue and ended with "No capacity for a work VM became free in

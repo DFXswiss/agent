@@ -12,7 +12,9 @@ queued for a device that is not connected.
 
 **From the device**: `heartbeat {capacity, sessions, vms}` every 15 s (any other frame, a binary frame or a frame
 over `MAX_FRAME_BYTES` closes the socket with 1008/1003/1009). Each heartbeat refreshes `device_presence` and
-`device.capacity`; the session and VM lists are checked but not stored (session and VM states reach the hub through
+`device.capacity`, and one that carries a load measurement adds a row to `device_load` and sets the device's load
+score (ADR-819, `agent_hub.stream.presence.heartbeat`); the session and VM lists are checked but not stored (session
+and VM states reach the hub through
 the outbox). A socket without a heartbeat for `AGENT_HUB_DEVICE_ONLINE_SECONDS` is closed (1008): the device is
 offline. A newer socket of the same device replaces an older one (closed with 1008 in this process; in another
 process its next heartbeat finds the presence row taken over and closes it).
@@ -35,6 +37,8 @@ from typing import Any
 from uuid import UUID
 
 from starlette.websockets import WebSocket, WebSocketDisconnect
+
+from agent_hub.scheduler.core import LOAD_FULL_PCT, LOAD_KEYS
 
 LOG = logging.getLogger("agent_hub.stream")
 HINT_BUFFER = 256
@@ -68,12 +72,17 @@ OPTIONAL_CAPACITY_KEYS = frozenset(
         "memory_promise_max_mib",
         "memory_queued_mib",
         "vms_queued",
-        "cpu_load_pct",
-        "cpu_load_max_pct",
+        *LOAD_KEYS,
     }
 )
 """Counters and settings a runner may add to its capacity (ADR-075 section 2; the dedicated Macs of ADR-325; the
-inputs of the capacity warning, contracts/changes/DEVICE-CPU.md and CAPACITY-STATE.md)."""
+inputs of the capacity warning, contracts/changes/CAPACITY-STATE.md; the load measurement of ADR-819,
+contracts/changes/E-71.md)."""
+DROPPED_CAPACITY_KEYS = frozenset({"cpu_load_pct", "cpu_load_max_pct"})
+"""The two counters of DEVICE-CPU that a runner of the release before ADR-819 still sends (the load average per core
+and the admission's bound). For the one roll-out step of ADR-819 section 9 the hub accepts them, so such a device stays
+connected, and drops them: they are checked as counters, then neither stored nor served nor read. They leave this set
+and the contract once every device reports a load measurement."""
 
 SESSION_STATES = frozenset(
     {
@@ -121,7 +130,9 @@ def _items(value: object, keys: tuple[str, str], pattern: re.Pattern[str], state
 
 def parse_heartbeat(text: str) -> dict[str, Any]:
     """The capacity of a heartbeat frame (`FrameInvalid` for anything else): the five counters, optionally the further
-    counters and settings of ADR-075 section 2."""
+    counters and settings of ADR-075 section 2 and the load measurement of ADR-819 - `cpu_use_pct` and
+    `memory_use_pct`, whole percentages from 0 to `LOAD_FULL_PCT`, both or neither. The two counters of
+    `DROPPED_CAPACITY_KEYS` are accepted and left out of the result."""
     try:
         data = json.loads(text)
     except ValueError as error:
@@ -131,9 +142,14 @@ def parse_heartbeat(text: str) -> dict[str, Any]:
     if set(data) != {"type", "capacity", "sessions", "vms"}:
         raise FrameInvalid("fields")
     capacity = data["capacity"]
-    if not isinstance(capacity, dict) or not CAPACITY_KEYS <= set(capacity) <= CAPACITY_KEYS | OPTIONAL_CAPACITY_KEYS:
+    known = CAPACITY_KEYS | OPTIONAL_CAPACITY_KEYS | DROPPED_CAPACITY_KEYS
+    if not isinstance(capacity, dict) or not CAPACITY_KEYS <= set(capacity) <= known:
         raise FrameInvalid("capacity")
-    counts: dict[str, Any] = {key: _count(value) for key, value in capacity.items()}
+    checked: dict[str, Any] = {key: _count(value) for key, value in capacity.items()}
+    counts = {key: value for key, value in checked.items() if key not in DROPPED_CAPACITY_KEYS}
+    figures = [counts[key] for key in LOAD_KEYS if key in counts]
+    if len(figures) == 1 or any(value > LOAD_FULL_PCT for value in figures):
+        raise FrameInvalid("load")
     _items(data["sessions"], ("session_id", "state"), _UUID_RE, SESSION_STATES)
     _items(data["vms"], ("vm_id", "state"), _VM_ID_RE, VM_STATES)
     return counts

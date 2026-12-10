@@ -6,8 +6,10 @@ the audit row `session.requested`, then `place` applies the scheduler's
 decision: with a device it sets `device_id`, `estimate_ms` and `placed_at` (the hub time of the placement, from which
 the watchdog measures a placed `requested` session, `agent_hub.failover.watchdog`), records the hint
 `session.start {session_id}` for that device and writes the placement log line `scheduler.placed session= device=`
-with the scheduler's reasons (`Placement.detail`, ADR-626); without one the session waits (`device_id` NULL) and
-the task stays `scheduling` with the scheduler's reason. Both end with the `session` frame and the task derivation.
+with the scores of all candidates (`Placement.detail`, ADR-819 section 11); without one the session waits (`device_id`
+NULL) and the task stays `scheduling` with the scheduler's reason - when that reason becomes `load_unknown` the line
+`scheduler.waiting session= reason=load_unknown not_eligible=` names the devices without a measurement, once per
+change of the reason. Both end with the `session` frame and the task derivation.
 The frame of a newly created main session also carries the task's `task_usage`
 (`agent_hub.consumption.totals.usage_totals`): the context share is the newest main session's, unknown until its
 first usage item, so the chat's usage strip drops the former main session's share at once. Callers hold the task row
@@ -24,7 +26,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.consumption.totals import usage_totals
-from agent_hub.scheduler.core import Decision, Placement
+from agent_hub.scheduler.core import LOAD_UNKNOWN, Decision, Placement
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit, refresh_task
@@ -60,6 +62,9 @@ def place(
         LOG.info("scheduler.placed session=%s device=%s %s", session_id, decision.device_id, decision.detail)
     else:
         reason = decision.reason
+        if reason == LOAD_UNKNOWN and task.state_reason != reason:
+            # once per change of the reason: the devices without a load measurement are named (ADR-819 section 11)
+            LOG.info("scheduler.waiting session=%s reason=%s %s", session_id, reason, decision.detail)
     frame = rows.session_frame(connection, session_id)
     if created:
         # a new main session: its context share is not known yet, so the strip must not keep the former one's

@@ -394,20 +394,34 @@ def journaled_keys(journal: Journal, session_id: str) -> set[str]:
         ).fetchall()
     keys = set()
     for kind, body in rows:
-        value = json.loads(body)
-        keys.add(f"{kind}:{value['message_id'] if kind == 'session.output' else value['tool_use_id']}")
+        value = journal.body(session_id, kind, body)  # a sealed body opened (ADR-776 section 4)
+        key = value.get("message_id" if kind == "session.output" else "tool_use_id")
+        if isinstance(key, str):  # one that does not open names nothing
+            keys.add(f"{kind}:{key}")
     return keys
 
 
 def hook_wrote(journal: Journal, session_id: str, tool_use_id: str) -> bool:
-    """Whether the PostToolUse hook already journaled ``session.tool`` for ``tool_use_id``."""
+    """Whether the PostToolUse hook already journaled ``session.tool`` for ``tool_use_id``; a sealed body (ADR-776
+    section 4) is opened to compare, as SQL cannot look into it."""
     with journal.transaction() as db:
         row = db.execute(
             "SELECT 1 FROM journal WHERE session_id = ? AND kind = 'session.tool'"
             " AND json_extract(body, '$.tool_use_id') = ? LIMIT 1",
             (session_id, tool_use_id),
         ).fetchone()
-    return row is not None
+        sealed = (
+            []
+            if row is not None
+            else db.execute(
+                "SELECT body FROM journal WHERE session_id = ? AND kind = 'session.tool'"
+                " AND json_extract(body, '$.sealed') IS NOT NULL",
+                (session_id,),
+            ).fetchall()
+        )
+    return row is not None or any(
+        journal.body(session_id, "session.tool", body).get("tool_use_id") == tool_use_id for (body,) in sealed
+    )
 
 
 def baseline_keys(paths: list[str]) -> set[str]:

@@ -81,7 +81,9 @@ APP_URL = "https://agent.dfx.swiss"
 WEB = "https://github.com"
 POLL_S = 10.0
 PERSON_WAIT_S = 1800.0
-PERMISSIONS = {"pull_requests": "write", "contents": "read", "statuses": "write"}
+PERMISSIONS = {"pull_requests": "write", "contents": "read", "statuses": "write", "checks": "write"}
+"""What a new app asks; ADR-871 section 10 names what the existing app `dfx-agent-ci` is raised to as the platform's one
+GitHub App (also `actions` write, `issues` read, the events)."""
 PERSON_PATHS = ("/login", "/session", "/sessions/", "/sudo", "/password_reset")
 PERSON_TITLES = ("sign in to github", "two-factor", "passkey", "device verification")
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,98}")

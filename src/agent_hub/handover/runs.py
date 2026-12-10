@@ -40,7 +40,6 @@ from agent_hub.config import HubConfig
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.handover import target
-from agent_hub.scheduler import load
 from agent_hub.sessions.taskstate import TaskRow
 
 Connection = psycopg.Connection[Any]
@@ -104,7 +103,7 @@ def plan(
     *,
     memory_mib: int,
     now: datetime,
-    kinds: frozenset[str] = load.WORK_KINDS,
+    kinds: frozenset[str] = target.WORK_KINDS,
     feature: str | None = None,
 ) -> target.Plan | None:
     """Step 2 of the module docstring: before the audit lock; None while the gate is off or the device not short
@@ -275,6 +274,18 @@ def handed_session(connection: Connection, session_id: object, device: object, *
         )
         params += (session_id, device)
     return connection.execute(query + " LIMIT 1", params).fetchone() is not None
+
+
+def handled_for(connection: Connection, session_id: object, device: object) -> bool:
+    """The device was handed a `test.run` or a CI check of the session, open or ended: it reports what that job left
+    behind for the session once the job ended, such as its memory and CPU timeline (JOB-TIMELINE, `handlers_job_memory`;
+    the timeline is read after the run's end, so `handed_session`'s open runs do not cover it)."""
+    row = connection.execute(
+        "SELECT 1 FROM hub.operation WHERE session_id = %s AND handed_to = %s"
+        " UNION ALL SELECT 1 FROM hub.ci_handover WHERE session_id = %s AND target_id = %s LIMIT 1",
+        (session_id, device, session_id, device),
+    ).fetchone()
+    return row is not None
 
 
 def readable(connection: Connection, object_id: UUID, device: UUID) -> bool:

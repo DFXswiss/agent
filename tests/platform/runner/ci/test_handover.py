@@ -1103,10 +1103,10 @@ class AreaLink:
 
 
 def test_a_held_check_never_reaches_the_handover(world: World, tmp_path: Path) -> None:
-    """ADR-655: a check whose head has no defect-free Review 1 comment yet stays queued - no `capacity`, no `check`,
-    no room request and no upload on the handover path - and is handed only once the comment exists."""
+    """ADR-655: a heavy check whose head has no defect-free Review 1 comment yet stays queued - no `capacity`, no
+    `check`, no room request and no upload on the handover path - and is handed only once the comment exists."""
     from .test_area import _pull_operation  # noqa: PLC0415
-    from .test_controller import TASK_URL, FakeGitHub, _statuses  # noqa: PLC0415
+    from .test_controller import TASK_URL, FakeGitHub, _by_hand, _statuses  # noqa: PLC0415
 
     spool = tmp_path / "controller-spool"
     spool.mkdir()
@@ -1128,6 +1128,7 @@ def test_a_held_check_never_reaches_the_handover(world: World, tmp_path: Path) -
         link = AreaLink(area)
         settings = config(spool=str(spool), task_url=TASK_URL)
         control = Controller(settings, link, github, world.logs.append, clock=lambda: clock[0], wall=lambda: 1e6)
+        _by_hand(control, github)  # since ADR-889 only heavy checks are held for Review 1
         await control.poll()
         for tick in range(3):
             clock[0] = 103.0 + tick * 1000

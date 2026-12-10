@@ -2,7 +2,7 @@
 // jump to end, truncated note, download, failures, close), "Open full log" of a `workvm.run` with a log, the operation
 // card of `test.run` ("Tests: 3 failed – open log") and the stopped / implicitly starting VM of the session's work VM
 // panel (its runs and test runs are the chat items of the session only, ADR-642).
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CHUNK_BYTES } from '../../src/core/crypto/runlog';
 import { createI18n } from '../../src/core/i18n';
@@ -19,7 +19,15 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { saveBlob } from '../../src/ui/logs/LogView';
 import { WorkvmPanel } from '../../src/ui/screens/session/WorkvmPanel';
 import { ascii, buildLog, logPath, logWorld, OBJECT, REF, type LogWorld } from '../core/logs/world';
+import { jobBody, jobSummary } from '../core/monitoring/fixtures';
 import { MAIN, mount, TASK, verified } from './chat-world';
+
+// the uPlot chart of the memory timeline is covered in the browser; here its title and labels stand for it
+vi.mock('../../src/ui/charts/UPlotChart', () => ({
+  default: (props: { title: string; labels: readonly string[] }) => (
+    <p data-testid="uplot">{`${props.title}: ${props.labels.join(', ')}`}</p>
+  ),
+}));
 
 afterEach(() => vi.useRealTimers());
 
@@ -435,6 +443,190 @@ describe('operation card of a test run', () => {
     expect(passed).toHaveAttribute('data-failed', 'false');
     expect(passed).toHaveTextContent('Passed');
     expect(within(passed).queryByTestId('log.open')).toBeNull();
+  });
+});
+
+describe('memory timeline of a test run', () => {
+  const timeline = (extra: Record<string, unknown> = {}) => jobBody({ job_id: REF, run_id: REF, ...extra });
+
+  it('is offered for an ended run only and read when it is opened', async () => {
+    const w = await logWorld();
+    w.t.client.on('GET /v1/monitoring/job', () => timeline());
+    mountItem(w, testItem, 'test.run', testRun());
+    // the button is a lazy chunk (06-web.md section 12.2)
+    const open = await screen.findByTestId('job.memory.open');
+    cleanup();
+    // with the chunk loaded: a running run offers none
+    mountItem(w, testItem, 'test.run', testRun({ state: 'running', exit_code: null }));
+    expect(screen.queryByTestId('job.memory.open')).toBeNull();
+    cleanup();
+    mountItem(w, testItem, 'test.run', testRun());
+    expect(screen.getByTestId('job.memory.open')).toHaveTextContent('Memory timeline');
+    expect(open).not.toBeInTheDocument();
+    await openTimeline(w);
+  });
+
+  async function openTimeline(w: LogWorld) {
+    const open = screen.getByTestId('job.memory.open');
+    expect(open).toHaveTextContent('Memory timeline');
+    expect(open).toHaveAttribute('aria-expanded', 'false');
+    expect(w.t.client.of('GET /v1/monitoring/job')).toHaveLength(0);
+    fireEvent.click(open);
+    expect(open).toHaveAttribute('aria-expanded', 'true');
+    expect(open).toHaveAttribute('aria-controls', screen.getByTestId('job.memory').id);
+    expect(screen.getByTestId('job.memory')).toHaveTextContent('Loading chart…');
+    await waitFor(() => expect(screen.getByTestId('job.memory')).toHaveAttribute('data-status', 'ready'));
+    expect(w.t.client.of('GET /v1/monitoring/job')[0]!.target).toBe(`/v1/monitoring/job?id=${REF}`);
+    // the peak in the consumption tab's words (`consumption.memory.short`)
+    expect(screen.getByTestId('job.memory.peak')).toHaveTextContent('peak 3.0 GiB');
+    expect(screen.queryByTestId('job.memory.oom')).toBeNull();
+    const memoryChart = document.querySelector<HTMLElement>('[data-chart="job-memory"]')!;
+    expect(await within(memoryChart).findByTestId('uplot')).toHaveTextContent(
+      'Memory of the run: Run, Available in the VM',
+    );
+    // the VM's memory pressure: its highest value and the chart of PSI some and full
+    expect(screen.getByTestId('job.pressure.peak')).toHaveTextContent('Highest pressure 5 %');
+    const pressure = document.querySelector<HTMLElement>('[data-chart="job-pressure"]')!;
+    expect(await within(pressure).findByTestId('uplot')).toHaveTextContent(
+      'Memory pressure in the VM: Some stalled, Fully stalled',
+    );
+    // its table names the time of each point like the memory chart's, newest first
+    const times = (chart: HTMLElement) =>
+      within(chart)
+        .getAllByRole('rowheader')
+        .map((cell) => cell.textContent);
+    fireEvent.click(within(pressure).getByTestId('monitoring.chart.table-toggle'));
+    const pressureRows = within(pressure).getAllByTestId('monitoring.chart.table.row');
+    expect(pressureRows).toHaveLength(3);
+    expect(pressureRows[0]).toHaveTextContent('5 %1 %');
+    expect(times(pressure).every((text) => text !== null && text !== '')).toBe(true);
+    // the CPU between the points: none around the missed point (a gap, never 0), so no chart and no peak
+    expect(screen.getByTestId('job.cpu.peak')).toHaveTextContent('peak –');
+    const cpu = document.querySelector<HTMLElement>('[data-chart="job-cpu"]')!;
+    expect(within(cpu).getByTestId('monitoring.chart.empty')).toBeInTheDocument();
+    // the missed point is a gap, never 0
+    const memory = document.querySelector<HTMLElement>('[data-chart="job-memory"]')!;
+    fireEvent.click(within(memory).getByTestId('monitoring.chart.table-toggle'));
+    const rows = within(memory).getAllByTestId('monitoring.chart.table.row');
+    expect(rows).toHaveLength(3);
+    expect(times(memory)).toEqual(times(pressure));
+    expect(rows[0]).toHaveTextContent('3.0 GiB4.0 GiB');
+    expect(
+      within(rows[1]!)
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent),
+    ).toEqual(['–', '–']);
+    // closed and opened again: not read again
+    fireEvent.click(open);
+    expect(screen.queryByTestId('job.memory')).toBeNull();
+    fireEvent.click(open);
+    expect(screen.getByTestId('job.memory')).toHaveAttribute('data-status', 'ready');
+    expect(w.t.client.of('GET /v1/monitoring/job')).toHaveLength(1);
+  }
+
+  it("marks a run killed by the OOM killer and shows the hub's peak", async () => {
+    const w = await logWorld();
+    // no cgroup peak: the hub's summary takes the largest measured bytes (E-58)
+    w.t.client.on('GET /v1/monitoring/job', () =>
+      timeline({ oom_killed: true, oom_kills: 1, peak_bytes: null, summary: jobSummary({ oom_killed: true }) }),
+    );
+    mountItem(w, testItem, 'test.run', testRun(), true, 'de');
+    fireEvent.click(await screen.findByTestId('job.memory.open'));
+    // #385's words for the same kernel event (`vm-memory.alarm.oom`)
+    expect(await screen.findByTestId('job.memory.oom')).toHaveTextContent('Prozess wegen Speichermangel beendet');
+    expect(screen.getByTestId('job.memory.peak')).toHaveTextContent('Spitze 3,0 GiB');
+  });
+
+  it('shows a peak without measured points as none', async () => {
+    const w = await logWorld();
+    // the VM could not tell about the OOM killer either: no marker
+    w.t.client.on('GET /v1/monitoring/job', () =>
+      timeline({
+        peak_bytes: null,
+        oom_kills: null,
+        oom_killed: null,
+        samples: [],
+        cores: [],
+        summary: jobSummary({
+          points: 0,
+          missing: 0,
+          max_job_bytes: null,
+          min_available_bytes: null,
+          max_psi_some_avg10: null,
+          peak_bytes: null,
+          oom_killed: null,
+        }),
+      }),
+    );
+    mountItem(w, testItem, 'test.run', testRun());
+    fireEvent.click(await screen.findByTestId('job.memory.open'));
+    expect(await screen.findByTestId('job.memory.peak')).toHaveTextContent('peak –');
+    expect(screen.queryByTestId('job.memory.oom')).toBeNull();
+    expect(screen.getAllByTestId('monitoring.chart.empty')).toHaveLength(3);
+    expect(screen.getByTestId('job.pressure.peak')).toHaveTextContent('Highest pressure –');
+  });
+
+  it('shows the cores the run used between neighbouring points, a gap next to a missed point', async () => {
+    const w = await logWorld();
+    const GIB = 1024 ** 3;
+    w.t.client.on('GET /v1/monitoring/job', () =>
+      timeline({
+        samples: [
+          [0, GIB, null, null, null, 0],
+          [5000, GIB, null, null, null, 7_500_000],
+          [10_000, null, null, null, null, null],
+          [15_000, GIB, null, null, null, 20_000_000],
+          [20_000, GIB, null, null, null, 25_000_000],
+        ],
+        cores: [null, 1.5, null, null, 1],
+        summary: jobSummary({ points: 5, max_job_cores: 1.5 }),
+      }),
+    );
+    mountItem(w, testItem, 'test.run', testRun());
+    fireEvent.click(await screen.findByTestId('job.memory.open'));
+    expect(await screen.findByTestId('job.cpu.peak')).toHaveTextContent('peak 1.50 cores');
+    const cpu = document.querySelector<HTMLElement>('[data-chart="job-cpu"]')!;
+    expect(await within(cpu).findByTestId('uplot')).toHaveTextContent('CPU of the run: Cores used');
+    fireEvent.click(within(cpu).getByTestId('monitoring.chart.table-toggle'));
+    // newest first: 1.00 cores, then the gap on both sides of the missed point, then 1.50 cores and the first point
+    const cells = within(cpu)
+      .getAllByTestId('monitoring.chart.table.row')
+      .map((row) => within(row).getAllByRole('cell')[0]!.textContent);
+    expect(cells).toEqual(['1.00 cores', '–', '–', '1.50 cores', '–']);
+  });
+
+  it('says when there is no timeline and when it could not be read', async () => {
+    const w = await logWorld();
+    w.t.client.on('GET /v1/monitoring/job', () => {
+      throw new HubError('not_found', 404);
+    });
+    mountItem(w, testItem, 'test.run', testRun({ state: 'passed', exit_code: 0 }));
+    fireEvent.click(await screen.findByTestId('job.memory.open'));
+    expect(await screen.findByTestId('job.memory.none')).toHaveTextContent('No memory timeline for this run (yet');
+    // the timeline reaches the hub a few seconds after the end: "look again" and reopening read it again
+    let answers = 0;
+    w.t.client.on('GET /v1/monitoring/job', () => {
+      answers += 1;
+      if (answers === 1) throw new HubError('not_found', 404);
+      return timeline();
+    });
+    fireEvent.click(screen.getByTestId('job.memory.retry'));
+    await waitFor(() => expect(screen.getByTestId('job.memory')).toHaveAttribute('data-status', 'missing'));
+    expect(answers).toBe(1);
+    fireEvent.click(await screen.findByTestId('job.memory.open'));
+    fireEvent.click(await screen.findByTestId('job.memory.open'));
+    await waitFor(() => expect(screen.getByTestId('job.memory')).toHaveAttribute('data-status', 'ready'));
+    expect(answers).toBe(2);
+    cleanup();
+    w.t.client.on('GET /v1/monitoring/job', () => {
+      throw new HubError('unavailable', 503);
+    });
+    mountItem(w, testItem, 'test.run', testRun({ run_id: 'tr-00000000000f' }));
+    fireEvent.click(await screen.findByTestId('job.memory.open'));
+    const failed = await screen.findByTestId('job.memory.failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    // the monitoring charts' text with the timeline's title and the code
+    expect(failed).toHaveTextContent('Memory of the run: the series could not be loaded (unavailable).');
   });
 });
 

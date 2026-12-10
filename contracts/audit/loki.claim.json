@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/loki.claim.json",
+  "title": "audit detail loki.claim",
+  "description": "detail of audit rows with action loki.claim: the hub decided a device's claim of a start or resume of a session outside the permitted model access (ADR-775 section 3, LOKI-02, POST /v1/device/loki/claim); the session is target_id (target_kind session) and the actor. granted true (result ok): the claim is recorded and the hub runs no log query of the task until a report of the session answers it; granted false (result denied): a log query of the task answered or is open, the session stays on the permitted access. Metadata only.",
+  "type": "object",
+  "properties": {
+    "granted": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "granted"
+  ],
+  "additionalProperties": false
+}

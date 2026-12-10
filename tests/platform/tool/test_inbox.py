@@ -208,6 +208,10 @@ def test_monitoring(tool: Tool, hub: HubFake, account: User) -> None:
     work = ("--entity-kind", "workvm", "--entity-id", "wvm-0a1b2c3d", "--metric", "mem_used_bytes")
     assert tool.run("monitoring", "--org", org, *work)[1]["entity_kind"] == "workvm"
     assert views(hub).series_queries[-1]["entity_id"] == "wvm-0a1b2c3d"
+    # the memory inside a work VM is a series like the others (08-monitoring.md section 1.1)
+    inside = ("--entity-kind", "workvm", "--entity-id", "wvm-0a1b2c3d", "--metric", "guest_mem_available_bytes")
+    assert tool.run("monitoring", "--org", org, *inside)[1]["entity_kind"] == "workvm"
+    assert views(hub).series_queries[-1]["metric"] == "guest_mem_available_bytes"
     for argv in (
         ("--entity-kind", "vm", "--entity-id", "vm-x", "--metric", "cpu_ratio"),
         ("--entity-kind", "workvm", "--entity-id", "vm-0a1b2c3d", "--metric", "cpu_ratio"),
@@ -233,15 +237,24 @@ def answering(answer: dict[str, Any]) -> Any:
 def test_monitoring_prints_the_figures_of_the_shared_fixtures(tool: Tool, hub: HubFake, account: User) -> None:
     """M6 (`contracts/fixtures/api/monitoring-overview.response/valid/figures.json` and
     `monitoring-series.response/valid/range.json`, which the hub tests produce and the web client renders): the tool
-    prints the hub's figures as they came - capacity reasons and use, network rates, the VM of each session, the
-    summary, the window of a range and the rates of a counter - and computes none of them."""
+    prints the hub's figures as they came - capacity reasons and use, the load score of each device (ADR-819), network
+    rates, the VM of each session, the summary, the window of a range and the rates of a counter - and computes none
+    of them. The device at a CPU use of 100 % carries no capacity warning: the CPU is no reason of it any more."""
     org = private_org(hub, account)
     fixture = json.loads(OVERVIEW.read_text())
     views(hub).overview[org] = fixture
     shown = tool.run("monitoring", "--org", org)[1]
-    assert shown["summary"] == fixture["summary"] == {"capacity_low": 1, "memory_alarms": 1, "unassigned": 2}
+    assert shown["summary"] == fixture["summary"] == {"capacity_low": 0, "memory_alarms": 1, "unassigned": 2}
     assert shown["devices"] == fixture["devices"]
-    assert shown["devices"][0]["capacity_reasons"] == ["cpu"]
+    assert (shown["devices"][0]["capacity_low"], shown["devices"][0]["capacity_reasons"]) == (False, [])
+    assert shown["devices"][0]["load"] == {
+        "score_pct": 100,
+        "cpu_pct": 100,
+        "memory_pct": 47,
+        "measured_at": "2026-12-08T12:00:00.000Z",
+        "fresh": True,
+    }
+    assert all("cpu_use" not in device for device in shown["devices"])
     assert (shown["devices"][0]["latest"]["net_rx_rate"], shown["devices"][0]["latest"]["net_tx_rate"]) == (1000, 2000)
     assert [item["vm_id"] for item in shown["sessions"]] == ["vm-0a000071", None]
     # the hub's shares, its moment of staleness and the share of the context window, printed as they came

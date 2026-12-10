@@ -80,6 +80,8 @@ BOUNDS: dict[str, str] = {
     # at most 500 with `next_after`
     "/v1/platform/key": KEYS,
     "/v1/device/platform-key": "capped:500",
+    # ADR-538: the central certificates - one per central executor, complete by design like the certificates above
+    "/v1/platform/central": KEYS,
     "/v1/github-identities/{id}": ONE,
     "/v1/subscriptions/{id}": ONE,
     "/v1/mailboxes/{id}": ONE,
@@ -141,6 +143,7 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/quotas": "structural: own and operator subscriptions (contract caps)",
     "/v1/orgs/{org}/support": "structural: one release per workgroup at most, the support roster (administrative)",
     "/v1/monitoring/series": "capped:20000",
+    "/v1/monitoring/job": "capped:4320",  # JOB-TIMELINE: the points of one job's timeline (folded by the helper)
     "/v1/notifications": "paged",
     "/v1/operations/{id}": "capped:100",
     "/v1/orgs/{org}": "structural: the membership and the workgroups, complete by design (ADR-086 section 2)",

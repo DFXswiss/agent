@@ -15,9 +15,17 @@ rules (`agent_hub.wraps.rules`) check them, as they do for `POST /v1/events` and
 from __future__ import annotations
 
 import re
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from agent_hub.auth.fields import ModelId, Strict, Uuid7
 from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, is_b64u
@@ -43,6 +51,7 @@ ITEM_KINDS = (
     "session_wait",
     "session_release",
     "child_prompt",
+    "job_memory",
 )
 """A copy of `contracts/enums/outbox-item-kinds.json` (a test compares them)."""
 OUTBOX_AUDIT_ACTIONS = (
@@ -79,6 +88,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "session.continued",
     "ci.job",
     "session.pr_missing",
+    "runner.task_wiped",
     "cloudflare.pages",
     "session.skills",
 )
@@ -141,6 +151,7 @@ ItemKind = Literal[
     "session_wait",
     "session_release",
     "child_prompt",
+    "job_memory",
 ]
 Time = Annotated[
     str,
@@ -154,11 +165,12 @@ VmId = Annotated[str, StringConstraints(pattern=r"^vm-[0-9a-f]{8}$")]
 LabelText = Annotated[str, StringConstraints(pattern=r"^[ -~]{1,64}$")]
 StateText = Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,32}$")]
 Count = Annotated[int, Field(ge=0, le=MAX_SAFE_INTEGER)]
-Psi = Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
-"""Memory pressure (PSI) in percent of wall time."""
 Positive = Annotated[int, Field(ge=1, le=MAX_SAFE_INTEGER)]
 Int4Positive = Annotated[int, Field(ge=1, le=MAX_INT4)]
 Int4Count = Annotated[int, Field(ge=0, le=MAX_INT4)]
+Ratio = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+Psi = Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
+"""Pressure (PSI) in percent of wall time, as the kernel reports it: the memory's and the CPU's (CPU-HEALTH)."""
 ModelAccess = Literal["subscription", "api_key", "platform"]
 OperationErrorCode = Literal[
     "unknown_type",
@@ -654,6 +666,21 @@ class VmQueue(Strict):
     entries: list[VmQueueEntry] = Field(max_length=100)
 
 
+REAL_DECIMALS = 6
+REAL_SAMPLE_FIELDS = (
+    "cpu_ratio",
+    "mem_psi_some_avg10",
+    "mem_psi_some_avg60",
+    "mem_psi_full_avg10",
+    "mem_psi_full_avg60",
+    "cpu_busy_ratio",
+    "cpu_job_busy_ratio",
+    "cpu_psi_some_avg10",
+    "load1",
+)
+"""The float fields of `MetricSample` stored in `real` columns of `hub.metric_sample` (`MetricSample._real`)."""
+
+
 class MetricSample(Strict):
     """One raw metric sample (02-data-model.md section 2.8)."""
 
@@ -693,8 +720,23 @@ class MetricSample(Strict):
     oom_kills: Count | None = None
     mem_state: Literal["ok", "tight", "full"] | None = None
     mem_alarms: list[Literal["reserve", "pressure", "oom"]] | None = Field(default=None, max_length=3)
+    # CPU-HEALTH: optional (an older runner sends none of them), measured inside the guest of a VM or work VM
+    cpu_busy_ratio: Ratio | None = None
+    cpu_job_busy_ratio: Ratio | None = None
+    cpu_psi_some_avg10: Psi | None = None
+    cpu_psi_some_total_usec: Count | None = None
+    load1: Annotated[float, Field(ge=0, le=1_000_000, allow_inf_nan=False)] | None = None
+    cpu_probe: Literal["ok", "unavailable"] | None = None
     vm_queue: VmQueue | None = None
     """Device samples only (VM-QUEUE): the device's VM start queue."""
+
+    @field_validator(*REAL_SAMPLE_FIELDS)
+    @classmethod
+    def _real(cls, value: float | None) -> float | None:
+        """Round to `REAL_DECIMALS`: a guest (root in a work VM can forge `/proc`) may send a tiny float such as 1e-50,
+        which a `real` column refuses (the whole `metrics` item would be refused) or keeps as a subnormal whose
+        average underflows in the rollup; rounded it is 0.0."""
+        return None if value is None else round(value, REAL_DECIMALS)
 
     @model_validator(mode="after")
     def _id_of_the_kind(self) -> MetricSample:
@@ -738,6 +780,49 @@ class MetricsBody(Strict):
     """`metrics`: 1 to 1000 samples."""
 
     samples: list[MetricSample] = Field(min_length=1, max_length=1000)
+
+
+JOB_MEMORY_POINTS = 4320
+JobMemoryPoint = Annotated[list[int | float | None], Field(min_length=6, max_length=6)]
+"""`[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]`; every value but the offset
+null: a missed point. The model checks each position (`_point_ok`): a count, two counts or null, two memory pressure
+shares in percent 0..100 or null, a count or null (the job's CPU time so far)."""
+
+
+def _point_ok(point: list[int | float | None]) -> bool:
+    offset, job, available, some, full, cpu = point
+    counts_ok = all(
+        value is None or (type(value) is int and 0 <= value <= MAX_SAFE_INTEGER) for value in (job, available, cpu)
+    )
+    percents_ok = all(value is None or (type(value) is not bool and 0 <= value <= 100) for value in (some, full))
+    return type(offset) is int and 0 <= offset <= MAX_SAFE_INTEGER and counts_ok and percents_ok
+
+
+class JobMemoryBody(Strict):
+    """`job_memory` (JOB-TIMELINE): the memory and CPU timeline of one ended job of a work VM, offsets rising."""
+
+    job_id: Annotated[str, StringConstraints(pattern=r"^j-[0-9a-f]{12}$")]
+    run_id: Annotated[str, StringConstraints(pattern=r"^tr-[0-9a-f]{12}$")] | None
+    workvm_id: Annotated[str, StringConstraints(pattern=r"^wvm-[0-9a-f]{8}$")]
+    session_id: Uuid7
+    started_at: Time
+    ended_at: Time
+    interval_ms: Annotated[int, Field(ge=1, le=3_600_000)]
+    step_ms: Int4Positive
+    peak_bytes: Count | None
+    oom_kills: Count | None
+    samples: list[JobMemoryPoint] = Field(max_length=JOB_MEMORY_POINTS)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> JobMemoryBody:
+        if self.step_ms < self.interval_ms or self.ended_at < self.started_at:
+            raise ValueError("the step is shorter than the interval or the job ends before it starts")
+        if not all(_point_ok(point) for point in self.samples):
+            raise ValueError("a point breaks its format")
+        offsets = [cast(int, point[0]) for point in self.samples]  # every offset is an int (`_point_ok`)
+        if offsets != sorted(offsets):
+            raise ValueError("the offsets of the points do not rise")
+        return self
 
 
 class WrapBody(Strict):
@@ -902,6 +987,8 @@ class CiJob(Strict):
     size: Literal["standard", "large", "xlarge"] | None
     duration_ms: Count | None
     workvm_id: Annotated[str, StringConstraints(pattern=r"^wvm-[0-9a-f]{8}$")] | None
+    job_id: Annotated[str, StringConstraints(pattern=r"^j-[0-9a-f]{12}$")] | None = None
+    """The check's job in its work VM (JOB-TIMELINE: its timeline); absent from older runners."""
 
 
 class PrMissing(Strict):
@@ -909,6 +996,19 @@ class PrMissing(Strict):
     without a pull request its guest knew; `since` is that change - never a repository, branch or path."""
 
     since: Time
+
+
+class TaskWiped(Strict):
+    """`runner.task_wiped` (ADR-776): the device removed what a closed task left on it (`ok`) or an attempt failed
+    (`failed`, retried); counts and a closed code only - never a path, a name or content."""
+
+    rows: Count
+    entries: Count
+    bytes: Count
+    guest: Count
+    guest_left: Count
+    attempts: Annotated[int, Field(ge=1, le=1_000_000)]
+    reason: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")] | None
 
 
 SkillErrorCode = Literal[
@@ -960,6 +1060,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "session.continued": Continued,
     "ci.job": CiJob,
     "session.pr_missing": PrMissing,
+    "runner.task_wiped": TaskWiped,
     "session.skills": SessionSkills,
 }
 
@@ -1006,6 +1107,7 @@ class AuditBody(Strict):
         "session.continued",
         "ci.job",
         "session.pr_missing",
+        "runner.task_wiped",
         "cloudflare.pages",
         "session.skills",
     ]
@@ -1043,6 +1145,7 @@ BODIES: dict[str, type[Strict]] = {
     "session_wait": SessionWaitBody,
     "session_release": SessionReleaseBody,
     "child_prompt": ChildPromptBody,
+    "job_memory": JobMemoryBody,
 }
 
 

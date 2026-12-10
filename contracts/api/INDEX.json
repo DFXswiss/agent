@@ -1395,6 +1395,24 @@
     },
     {
       "method": "GET",
+      "path": "/v1/monitoring/job",
+      "name": "monitoring-job",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "org:member",
+        "wg:read"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/monitoring-job.request.json",
+      "response": "api/monitoring-job.response.json",
+      "read_resource": "monitoring.job",
+      "streaming": false,
+      "owner": "JOB-TIMELINE"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/audit",
       "name": "org-audit",
       "section": "4.11",
@@ -1983,6 +2001,23 @@
       "read_resource": null,
       "streaming": false,
       "owner": "LOKI-01"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/loki/claim",
+      "name": "device-loki-claim",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-loki-claim.request.json",
+      "response": "api/device-loki-claim.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "LOKI-02"
     },
     {
       "method": "GET",
@@ -4296,6 +4331,40 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-470"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/central",
+      "name": "platform-central-get",
+      "section": "4.16a",
+      "auth": "root",
+      "rights": [
+        "root"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-central-get.request.json",
+      "response": "api/platform-central-get.response.json",
+      "read_resource": "platform.central",
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/central",
+      "name": "platform-central-post",
+      "section": "4.16a",
+      "auth": "root",
+      "rights": [
+        "root"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/platform-central-post.request.json",
+      "response": "api/platform-central-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
     },
     {
       "method": "GET",

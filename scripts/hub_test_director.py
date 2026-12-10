@@ -3,10 +3,13 @@
 The runner (and its outbox, HUB-10) is not part of the web suite, so this process plays the device side next to the
 test hub (`scripts/hub_test_server.py` starts it on `--port` with the hub's writer database and origin):
 
-- `POST /devices {"online": bool, "pool_ready": int, "free": int, "cpu_load_pct"?: int, "cores"?: bool, "queued"?:
-  int, "promised_full"?: bool}`: a new platform device with real keys (with `cpu_load_pct` it reports its CPU load,
-  free, measured, promised and queued memory as a current runner does, DEVICE-CPU and CAPACITY-STATE; `cores` false
-  leaves its cores out, `queued` VMs wait in its queue, `promised_full` has every VM place promised) -
+- `POST /devices {"online": bool, "pool_ready": int, "free": int, "cpu_use_pct"?: int, "cores"?: bool, "queued"?:
+  int, "promised_full"?: bool}`: a new platform device with real keys (with `cpu_use_pct` it reports that CPU use,
+  its free, measured, promised and queued memory as a current runner does, CAPACITY-STATE and E-71; `cores` false
+  leaves its cores out, `queued` VMs wait in its queue, `promised_full` has every VM place promised). Every online
+  device reports a load measurement with each heartbeat (ADR-819: without a fresh load score the hub places no
+  session on a device), stored through the hub's own `agent_hub.stream.presence.record_load`: the given CPU use, else
+  `CPU_USE_PCT`, and the used share of its VM memory as its RAM use -
   `device_invite` in the platform log (root-signed requests with the public test root key, decision WEB-01 12), the
   enrollment signed by the device (`POST /v1/device/enroll`), `device_certify` (with retries on `seq_conflict`) - so
   that the browser verifies its certification against the compiled root key. Every device created before is set
@@ -31,7 +34,7 @@ test hub (`scripts/hub_test_server.py` starts it on `--port` with the hub's writ
   (`scripts/hub_test_requests.py`, WEB-09).
 - `POST /devices/<id>/{vms,metrics,usage,rollups}`: VMs, metric samples, usage and rollups of the monitoring screen
   (`scripts/hub_test_metrics.py`, WEB-12).
-- `POST|GET /volume/seed`, `POST /volume/{invite,joined,live}`: the data set of the volume gate
+- `POST|GET /volume/seed`, `POST /volume/{invite,joined,subscriptions,live}`: the data set of the volume gate
   (`scripts/hub_test_volume.py`, KOR-35), cached in a lane of the volume gate (`scripts/hub_test_volume_cache.py`,
   HOT-21).
 - `POST /sessions/<id>/orchestrator {"pairing_id", "pub", "pop", "fp", "forged"?}`: the keys of a main orchestrator
@@ -70,6 +73,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any, cast
+from uuid import UUID
 
 import httpx
 import psycopg
@@ -86,9 +90,11 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity, ed25519_private, ed25519_sign
 from agent_hub.device.keys import key_id_of
 from agent_hub.log.entries import entry_hash, sign_platform_entry
+from agent_hub.scheduler.core import LOAD_KEYS
 from agent_hub.scheduler.reschedule import reschedule
 from agent_hub.sessions.transitions import apply
 from agent_hub.stream.bus import STREAM_CHANNEL, encode
+from agent_hub.stream.presence import record_load
 from agent_hub.stream.publish import Published, set_publisher
 
 
@@ -115,8 +121,9 @@ ONLINE_SECONDS = int(os.environ.get("AGENT_HUB_DEVICE_ONLINE_SECONDS") or 30)
 SLOTS = 8
 VM_MIB = 8192
 CPUS = 8
-CPU_LOAD_MAX_PCT = 88
-"""The admission's bound of a runner with 8 cores: 7 of them (`agent_runner.vm.capacity.host_cpu_ratio`)."""
+CPU_USE_PCT = 10
+"""The CPU use a device of the double reports unless a spec names one (its load score is then the larger of it and
+its RAM use; devices with the same score are ordered by their ID, ADR-819)."""
 Json = dict[str, Any]
 THROWAWAY_PREFIX = "t_web_"
 """Name prefix of the databases `scripts/hub_test_server.py` creates (and drops) for the suite."""
@@ -124,6 +131,12 @@ THROWAWAY_PREFIX = "t_web_"
 
 def now() -> datetime:
     return datetime.now(UTC)
+
+
+def memory_use_pct(free: int) -> int:
+    """The RAM use a device of the double with `free` VMs of room reports: the used share of its VM memory in whole
+    percent."""
+    return round(100 * (SLOTS - free) / SLOTS)
 
 
 def signed_headers(key_id: str, sign: Callable[[bytes], bytes], method: str, url: str, body: bytes) -> dict[str, str]:
@@ -225,6 +238,8 @@ class Director:
         self.devices: list[str] = []
         self.identities: dict[str, Identity] = {}
         self.certified: dict[str, int] = {}
+        self.loads: dict[str, tuple[int, int]] = {}
+        """Device ID -> the load measurement it reports with every heartbeat: CPU use and RAM use in percent."""
         self.http = httpx.Client(timeout=30)
         self.context = SimpleNamespace(
             pool=pool, clock=now, config=SimpleNamespace(device_online_seconds=ONLINE_SECONDS)
@@ -268,18 +283,19 @@ class Director:
         self,
         free: int,
         pool_ready: int,
-        cpu_load_pct: int | None = None,
+        cpu_use_pct: int | None = None,
         cores: bool = True,
         *,
         queued: int = 0,
         promised_full: bool = False,
     ) -> Json:
-        """The capacity of a device with `free` VMs of room; with `cpu_load_pct` as a current runner reports it
-        (contracts/changes/DEVICE-CPU.md, CAPACITY-STATE.md): its cores (not with `cores` False, a runner that cannot
-        read them), the memory free for a new VM, the measured free memory, the promise with its bound (twice the RAM
-        above the reserve), `queued` VMs of the default size waiting in its queue, and the load with the bound of 7 of
-        8 cores - a load over the bound leaves no VM slot free. `promised_full`: every VM place is promised while the
-        RAM stays free (no room for a new VM, no free slot)."""
+        """The capacity of a device with `free` VMs of room; with `cpu_use_pct` as a current runner reports it
+        (contracts/changes/CAPACITY-STATE.md, E-71.md): its cores (not with `cores` False, a runner that cannot read
+        them), the memory free for a new VM, the measured free memory, the promise with its bound (twice the RAM
+        above the reserve), `queued` VMs of the default size waiting in its queue, and its load measurement - the CPU
+        use and the RAM use of the whole device (`memory_use_pct`). The CPU takes no VM slot: the free slots say only
+        what the RAM holds (ADR-819 section 8). `promised_full`: every VM place is promised while the RAM stays free
+        (no room for a new VM, no free slot)."""
         found = {
             "vm_memory_budget_mib": SLOTS * VM_MIB,
             "vm_memory_used_mib": (SLOTS - free) * VM_MIB,
@@ -287,13 +303,12 @@ class Director:
             "vm_slots_free": free,
             "pool_ready": pool_ready,
         }
-        if cpu_load_pct is None:
+        if cpu_use_pct is None:
             return found
-        short = cpu_load_pct > CPU_LOAD_MAX_PCT
         promise_max = 2 * SLOTS * VM_MIB
         room = 0 if promised_full else free * VM_MIB
         return found | {
-            "vm_slots_free": 0 if short or promised_full else free,
+            "vm_slots_free": 0 if promised_full else free,
             **({"cpus": CPUS} if cores else {}),
             "memory_free_mib": room,
             "memory_measured_free_mib": free * VM_MIB,
@@ -301,8 +316,8 @@ class Director:
             "memory_promise_max_mib": promise_max,
             "memory_queued_mib": queued * VM_MIB,
             "vms_queued": queued,
-            "cpu_load_pct": cpu_load_pct,
-            "cpu_load_max_pct": CPU_LOAD_MAX_PCT,
+            "cpu_use_pct": cpu_use_pct,
+            "memory_use_pct": memory_use_pct(free),
         }
 
     def create_device(
@@ -312,7 +327,7 @@ class Director:
         free: int = SLOTS,
         exclusive: bool = True,
         *,
-        cpu_load_pct: int | None = None,
+        cpu_use_pct: int | None = None,
         cores: bool = True,
         queued: int = 0,
         promised_full: bool = False,
@@ -348,10 +363,12 @@ class Director:
             self.devices.append(device_id)
             self.identities[device_id] = identity
             self.certified[device_id] = seq
+            # the load measurement the device reports with every heartbeat while it is online (`heartbeat`)
+            self.loads[device_id] = (CPU_USE_PCT if cpu_use_pct is None else cpu_use_pct, memory_use_pct(free))
         for other in earlier:
             self.set_online(other, False)
             self.set_capacity(other, self.capacity(0, 0))
-        reported = self.capacity(free, pool_ready, cpu_load_pct, cores, queued=queued, promised_full=promised_full)
+        reported = self.capacity(free, pool_ready, cpu_use_pct, cores, queued=queued, promised_full=promised_full)
         self.set_capacity(device_id, reported)
         # what a current runner announces on its live channel (`agent_runner.sync.ws.FEATURES`): the hub holds back
         # platform-log entries an older runner could not verify (ADR-060, ADR-079, ADR-096)
@@ -369,11 +386,20 @@ class Director:
         return dict(self.http.get(self.hub + "/v1/config").json()["hub_key"])
 
     def set_capacity(self, device_id: str, capacity: Json) -> None:
+        """Store the capacity a heartbeat reported as the hub's device socket stores it
+        (`agent_hub.stream.presence.heartbeat`): without the load measurement (`LOAD_KEYS`), which the history and the
+        device's two load columns hold (`heartbeat` here, through `record_load`)."""
+        kept = {key: value for key, value in capacity.items() if key not in LOAD_KEYS}
         with self.pool.connection() as connection, connection.transaction():
-            connection.execute("UPDATE hub.device SET capacity = %s WHERE id = %s", (Jsonb(capacity), device_id))
+            connection.execute("UPDATE hub.device SET capacity = %s WHERE id = %s", (Jsonb(kept), device_id))
 
     def heartbeat(self, device_id: str) -> None:
+        """A heartbeat of the device as the hub's device socket stores it: the presence and, in the same transaction,
+        the load measurement it carries (`agent_hub.stream.presence.record_load`: one row of the history and the
+        device's current score, ADR-819 section 3)."""
         moment = now()
+        with self.lock:
+            cpu, memory = self.loads[device_id]
         with self.pool.connection() as connection, connection.transaction():
             connection.execute(
                 "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
@@ -381,6 +407,7 @@ class Director:
                 " last_heartbeat_at = EXCLUDED.last_heartbeat_at, disconnected_at = NULL",
                 (device_id, moment, moment),
             )
+            record_load(connection, UUID(device_id), moment, cpu, memory)
 
     def set_online(self, device_id: str, online: bool) -> None:
         with self.lock:
@@ -622,6 +649,8 @@ def handler(director: Director) -> type[BaseHTTPRequestHandler]:
                 return dict(volume.admin_invite())
             if self.path == "/volume/joined":
                 return dict(volume.joined(str(body["user_id"])))
+            if self.path == "/volume/subscriptions":
+                return dict(volume.subscriptions(str(body["user_id"])))
             if self.path == "/volume/live":
                 return dict(volume.live_load(float(body.get("seconds", 10)), int(body.get("rate", 200))))
             return None
@@ -630,12 +659,12 @@ def handler(director: Director) -> type[BaseHTTPRequestHandler]:
             try:
                 body = self._body()
                 if self.path == "/devices":
-                    load = body.get("cpu_load_pct")
+                    load = body.get("cpu_use_pct")
                     device = director.create_device(
                         bool(body.get("online", True)),
                         int(body.get("pool_ready", 0)),
                         int(body.get("free", SLOTS)),
-                        cpu_load_pct=None if load is None else int(load),
+                        cpu_use_pct=None if load is None else int(load),
                         cores=bool(body.get("cores", True)),
                         queued=int(body.get("queued", 0)),
                         promised_full=bool(body.get("promised_full", False)),

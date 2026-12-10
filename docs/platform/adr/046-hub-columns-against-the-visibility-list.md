@@ -24,9 +24,14 @@ Status: Accepted (2026-11-22)
   - `device.os`, `device.arch`, `device.agent_version`, `device.capacity`, `vm.cpus`, `vm.memory_mib`, `vm.disk_gib`
     → **metrics**: capacity and platform facts of an execution device, the scheduler's input (`03-api.md`
     section 4.6.2) and shown on the device page; no user content.
-  - `device_presence.inbox_drained` → **metrics**: the IDs of the scopes the device's last pull drained, the
-    scheduler's input for inbox catch-up (`03-api.md` section 4.6.2); content type `uuids` (`uuid[]`, no text to
+  - `device_presence.inbox_drained` → **metrics**: the IDs of the scopes the device's last pull drained (the
+    scheduler's input for inbox catch-up until ADR-819; still written and kept, no longer read by the placement,
+    `03-api.md` section 4.6.2); content type `uuids` (`uuid[]`, no text to
     check).
+  - `device.load_score`, `device.load_measured_at` and the table `device_load` (`device_id`, `measured_at`,
+    `cpu_use_pct`, `memory_use_pct`, `score`; ADR-819) → **metrics**: the load measurements of an execution device
+    and its current load score, the scheduler's input (`03-api.md` section 4.6.2) and shown on the device page;
+    numbers and times, no user content.
   - `session.agent_kind`, `session.agent_version`, `session.estimate_ms`, `vm.golden_version` → **tasks** (session
     state: which agent software runs, the countdown estimate).
   - `org.private`, `org.platform_access`, `org.rotation_pending`, `wg.is_default` → **logs** (projections of the signed

@@ -15,9 +15,13 @@ explicit assignment batch delivered its keys) needs the wraps of the workgroup's
 (`key_wrap`) and, for a task, of its owner's current credential key (`with_owner`), else it counts with `keys`
 False. No fixed number bounds the workgroup's VMs (ADR-075 addendum 2): the devices' free resources decide. A platform
 device that joined the org by itself (ADR-471, `agent_hub.platformjoin.sql.self_joined`) is no candidate while the
-org has no platform access: every verifier excludes it then (`PlatformState.excluded`).
+org has no platform access: every verifier excludes it then (`PlatformState.excluded`). A device a central certificate
+names (`hub.central_certificate`, rule E-62, ADR-538 section 1) is never a candidate: a central executor runs no session
+VM.
 
-Refusals for lack of capacity (KOR-14, ADR-049; a session the device ended `failed` with `capacity_exhausted`):
+Refusals for lack of capacity (KOR-14, ADR-049, ADR-819 section 5 point 7; a session the device ended `failed` with
+`capacity_exhausted`). Both rules hold until the device's next heartbeat after the refusal; then the device is judged
+from its report like every other device:
 
 - a device that refused any session at or after its last heartbeat counts with `vm_slots_free = 0` (and no ready pool
   VM) until it reports
@@ -26,53 +30,25 @@ Refusals for lack of capacity (KOR-14, ADR-049; a session the device ended `fail
   within the online window before the connect counts. A heartbeat measured before the refusal but received after it
   still clears the rule (the refusal limit bounds that race); a heartbeat with unchanged capacity emits no capacity
   signal, so a waiting attempt is then placed by the 15 s sweep;
-- `Candidate.refused`: the newest session of the workgroup on the device was refused (no later session of the
-  workgroup was placed there), so a stopped VM of the workgroup does not exempt it from needing a free slot.
+- `Candidate.refused`: such a refused session was one of the workgroup, so the device is no candidate for the
+  workgroup at all - its VMs of the workgroup were measured full. There is no last resort: when no other device is
+  eligible the session waits for the device's next report.
+
+Load (ADR-819): the device's newest stored load measurement (`hub.device.load_score`, `load_measured_at`, written by
+`agent_hub.stream.presence.heartbeat` with every heartbeat that carries one) counts as `Candidate.load`; the placement
+reads no history. A device list serves it as `load` (`load_json`, with the two figures of the newest history row,
+`LOAD_COLUMNS`): `fresh` is judged here, by the hub's clock, so no client judges the age a second time.
 
 A chosen device (`Pin`, ADR-075 section 6) restricts the candidates to it while it is one; a chosen VM that is no
 longer a live VM there counts as not chosen. Without any candidate the decision is `no_device`, or
 `platform_access_required` when the org has no access to the operator's devices and no device of its own.
 
-Inbox (05-runner.md section 2.3): a device whose last pull in the runner's form did not drain the workgroup's scope
-(`device_presence.inbox_drained`, written by `agent_hub.device.pull.record_drained`; NULL after a connect until the
-next pull, and void while the connection has ended) counts with `Candidate.catching_up`. The choice uses what the
-device already sends: the cursors of its pull, with the hub's answer telling whether events were left behind. A
-comparison of the cursor with the scope head would not do, because the pull leaves out watched kinds and the epochs
-the device never held.
-
-Starts in flight (ADR-626): the sessions of every workgroup placed on a device in a state of `STARTING` count as
-`Candidate.starting`, whose CPU the device's reported load does not hold yet - except a main session that started
-without a first prompt and waits in its terminal for the person (`agent_hub.failover.watchdog.at_terminal`): its start
-is done, however long the person takes to type (`starting`).
-
 Credit (KOR-31, ADR-062): while the org of the workgroup is exhausted (`agent_hub.billing.credit.exhausted`), its
 platform devices are `Candidate.unpaid`.
-
-Work VM queue (until ADR-631): a device whose newest VM start queue (VM-QUEUE, the table `hub.device_vm_queue` every
-hub process reads alike) is fresh and holds a work start that had waited longer than `WORK_WAIT_SECONDS` when the
-device sampled it counts with `Candidate.work_waits`. Fresh means that the sample's `ts` lies within the monitoring's
-stale bound (`agent_hub.monitoring.read.STALE_SECONDS`, the bound of `is_stale`) of the hub's clock, behind or ahead;
-the database compares the stored `ts` (`fresh_queues`), so no device-supplied time is formatted, parsed or shifted on
-the placement path and the read of one device's row never raises or affects another device's row. The age takes both
-times from the device (the sample's `ts` and the entry's `since`), so no clock difference decides the age. Nothing on
-this path raises for stored data. The rule fails open - the device is then not passed over - wherever the hub cannot
-see a wait:
-
-- a device that never reported a queue, or whose queue is not fresh: a device clock more than the bound behind or
-  ahead of the hub's, or samples that arrive later than the bound, switch the rule off for that device. A sample with
-  a `ts` far in the future (the outbox accepts any `ts` up to the year 9999) is never fresh, but the store replaces a
-  row only with a newer `ts`, so that row stays and the rule stays off for the device until the hub's clock reaches
-  that `ts` or the row is deleted - it never passes the device over for ever;
-- between two requests of the same task: after a time-out the runner keeps the request's place without an admission
-  ticket (`agent_runner.workvm.manager` `Place.kept_until`), so the queue reports no work entry until the next request
-  waits, and a placement in that gap goes to the device;
-- an entry whose shape or `since` cannot be read (the outbox checks only the pattern of `since`, so a day such as
-  02-31 is stored): that entry proves no wait, and the other entries are still judged.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -81,8 +57,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.billing import credit
-from agent_hub.crypto.encoding import parse_time
-from agent_hub.crypto.errors import CryptoError
+from agent_hub.crypto.encoding import format_time
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler.core import (
     NO_DEVICE,
@@ -90,10 +65,10 @@ from agent_hub.scheduler.core import (
     PLATFORM_ACCESS_REQUIRED,
     RUNNING,
     STOPPED,
-    WORK_WAIT_SECONDS,
     Candidate,
     Capacity,
     Decision,
+    Load,
     NoPlacement,
     Vm,
     choose,
@@ -113,47 +88,41 @@ OCCUPYING = (
     "stopping",
 )
 """Session states that take a place on a VM (the runner's `ACTIVE_SESSION_STATES`; not `suspended`)."""
-STARTING = (
-    "requested",
-    "vm_assigning",
-    "vm_ready",
-    "sandbox_ready",
-    "agent_starting",
-    "prompt_delivering",
-    "resuming",
+LOAD_COLUMNS = (
+    "d.load_score, d.load_measured_at,"
+    " (SELECT l.cpu_use_pct FROM hub.device_load l WHERE l.device_id = d.id AND l.measured_at = d.load_measured_at),"
+    " (SELECT l.memory_use_pct FROM hub.device_load l WHERE l.device_id = d.id AND l.measured_at = d.load_measured_at)"
 )
-"""Session states of a start in flight (ADR-626): placed on the device, not working yet, so the CPU load the device
-reports does not hold the session yet (`Candidate.starting`; a main session waiting at its terminal is left out,
-`starting`)."""
-WORK = "work"
-"""The VM-QUEUE kind of a work VM start."""
-WORK_KINDS = frozenset({WORK})
-"""The starts that make a device's work starts wait (`work_waits`): work starts only."""
+"""Four columns of a device list's query over `hub.device d`: the current score and its time (the copy on the device)
+and the two figures of the same measurement, read from its history row by the primary key (`stored_load`)."""
 
 
-def starting(connection: Connection, device_ids: list[str]) -> dict[str, int]:
-    """The starts in flight per device (module docstring): its sessions of every workgroup in a state of `STARTING`,
-    less the main sessions that wait in their terminal for the person - `prompt_delivering` without a routed prompt to
-    deliver, the watchdog's `at_terminal`."""
-    # the watchdog and the prompt routing import this module
-    from agent_hub.failover.watchdog import at_terminal  # noqa: PLC0415
-    from agent_hub.sessions import prompts  # noqa: PLC0415
+def stored_load(score_pct: Any, measured_at: Any, cpu: Any = None, memory: Any = None) -> Load | None:
+    """The stored load of a device from its columns (`LOAD_COLUMNS`, or the first two alone); None for a device that
+    never reported a measurement."""
+    if score_pct is None or measured_at is None:
+        return None
+    return Load(
+        score=int(score_pct),
+        measured_at=measured_at,
+        cpu_use_pct=None if cpu is None else int(cpu),
+        memory_use_pct=None if memory is None else int(memory),
+    )
 
-    found = connection.execute(
-        "SELECT s.id, s.task_id, s.device_id, s.state, s.depth FROM hub.session s"
-        " WHERE s.device_id = ANY(%s::uuid[]) AND s.state = ANY(%s)",
-        (device_ids, list(STARTING)),
-    ).fetchall()
-    # only a main session in `prompt_delivering` can wait at its terminal: route the prompts of those tasks
-    tasks = sorted({str(row[1]) for row in found if at_terminal(row[3], row[4], None)})
-    routed = prompts.routing(connection, tasks) if tasks else {}
-    counts: dict[str, int] = {}
-    for session_id, _task_id, device_id, state, depth in found:
-        item = routed.get(str(session_id))
-        waited = item.pending[0].received_at if item is not None and item.pending else None
-        if not at_terminal(state, depth, waited):
-            counts[str(device_id)] = counts.get(str(device_id), 0) + 1
-    return counts
+
+def load_json(found: Load | None, now: datetime) -> dict[str, Any] | None:
+    """`load` of a device row of the API (03-api.md section 4.5, ADR-819 section 9): the score, the two figures it was
+    computed from, the hub's time of the measurement and whether it is fresh at `now`; None (null) for a device that
+    never reported a measurement."""
+    if found is None:
+        return None
+    return {
+        "score_pct": found.score,
+        "cpu_pct": found.cpu_use_pct,
+        "memory_pct": found.memory_use_pct,
+        "measured_at": format_time(found.measured_at),
+        "fresh": found.fresh(now),
+    }
 
 
 @dataclass(frozen=True)
@@ -205,12 +174,13 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         # addendum 11)
         "SELECT d.id, d.capacity, p.disconnected_at IS NULL AND p.last_heartbeat_at > %s"
         " AND d.placement_paused_at IS NULL,"
+        # a refusal for lack of capacity since the device's last report: of any workgroup, and of this one
         " EXISTS (SELECT 1 FROM hub.session r WHERE r.device_id = d.id AND r.state = 'failed'"
         " AND r.state_reason = 'capacity_exhausted' AND r.ended_at >= CASE WHEN p.last_heartbeat_at > p.connected_at"
         " THEN p.last_heartbeat_at ELSE p.connected_at - make_interval(secs => %s) END),"
-        " COALESCE((SELECT r.state = 'failed' AND r.state_reason IS NOT DISTINCT FROM 'capacity_exhausted'"
-        " FROM hub.session r WHERE r.device_id = d.id AND r.wg_id = a.wg_id"
-        " ORDER BY r.created_at DESC, r.id DESC LIMIT 1), false),"
+        " EXISTS (SELECT 1 FROM hub.session r WHERE r.device_id = d.id AND r.wg_id = a.wg_id AND r.state = 'failed'"
+        " AND r.state_reason = 'capacity_exhausted' AND r.ended_at >= CASE WHEN p.last_heartbeat_at > p.connected_at"
+        " THEN p.last_heartbeat_at ELSE p.connected_at - make_interval(secs => %s) END),"
         " (SELECT count(*) FROM hub.session s WHERE s.device_id = d.id AND s.wg_id = a.wg_id AND s.vm_id IS NULL"
         " AND s.state = ANY(%s)),"
         " EXISTS (SELECT 1 FROM hub.org_device o WHERE o.org_id = w.org_id AND o.device_id = d.id"
@@ -220,8 +190,7 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         " AND e.scope_id = a.wg_id))"
         " AND EXISTS (SELECT 1 FROM hub.key_wrap k WHERE k.scope = 'org' AND k.scope_id = w.org_id"
         " AND k.recipient_id = d.id AND k.epoch = (SELECT max(e.epoch) FROM hub.scope_epoch e WHERE e.scope = 'org'"
-        " AND e.scope_id = w.org_id)), d.kind, w.org_id,"
-        " COALESCE(p.disconnected_at IS NULL AND a.wg_id = ANY(p.inbox_drained), false)"
+        " AND e.scope_id = w.org_id)), d.kind, w.org_id, d.load_score, d.load_measured_at"
         " FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
@@ -231,64 +200,19 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         # verifier excludes it then, `PlatformState.excluded`)
         " AND NOT (NOT (SELECT g.platform_access FROM hub.org g WHERE g.id = w.org_id)"
         f" AND {self_joined('w.org_id', 'd.id')})"
+        # ADR-538 section 1: a device a central certificate names runs no session VM, so no session is placed on it
+        " AND NOT EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = d.id)"
         " ORDER BY d.id",
-        (online_after(now, online_seconds), online_seconds, list(OCCUPYING), wg_id),
+        (online_after(now, online_seconds), online_seconds, online_seconds, list(OCCUPYING), wg_id),
     ).fetchall()
-
-
-def _readable_time(text: object) -> datetime | None:
-    """A stored contract time, or None when it cannot be read (an impossible date, another type)."""
-    try:
-        return parse_time(text)
-    except CryptoError:
-        return None
-
-
-def waited_long(sampled: datetime, entry: object, kinds: frozenset[str] = WORK_KINDS) -> bool:
-    """Whether one entry of a queue is a start of one of `kinds` (default a work start, `WORK_KINDS`) that had waited
-    longer than `WORK_WAIT_SECONDS` at `sampled`; an entry of another kind, of an unexpected shape or with an unreadable
-    `since` proves no wait. Never raises: also the short device of ADR-631 judges each entry with it
-    (`agent_hub.capacity.room.slow_work`)."""
-    if not isinstance(entry, Mapping) or entry.get("kind") not in kinds:
-        return False
-    since = _readable_time(entry.get("since"))
-    return since is not None and (sampled - since).total_seconds() > WORK_WAIT_SECONDS
-
-
-def work_waits(sampled: datetime, entries: object, *, kinds: frozenset[str] = WORK_KINDS) -> bool:
-    """Whether a fresh VM start queue sampled at `sampled` (`fresh_queues`) holds a start of one of `kinds` (default a
-    work start, `WORK_KINDS`) that had waited longer than `WORK_WAIT_SECONDS` then (module docstring). Never raises for
-    stored entries: an entry list of another type proves no wait, an unreadable entry is passed over and the others are
-    still judged."""
-    if not isinstance(entries, list):
-        return False
-    return any(waited_long(sampled, entry, kinds) for entry in entries)
-
-
-def fresh_queues(connection: Connection, device_ids: list[Any], now: datetime) -> dict[Any, tuple[datetime, object]]:
-    """The sample time and the entries of the newest VM start queue of each of `device_ids` whose `ts` lies within the
-    monitoring's stale bound of the hub's clock, behind or ahead (module docstring). The database judges the stored
-    `ts`, so no device-supplied time is formatted, parsed or shifted here: a row out of range is simply not returned
-    and never affects the row of another device."""
-    # the monitoring reads import this module (`agent_hub.workgroups.read`): imported here, not at the top
-    from agent_hub.monitoring.read import STALE_SECONDS  # noqa: PLC0415
-
-    bound = timedelta(seconds=STALE_SECONDS)
-    rows = connection.execute(
-        "SELECT device_id, ts, entries FROM hub.device_vm_queue WHERE device_id = ANY(%s) AND ts BETWEEN %s AND %s",
-        (device_ids, now - bound, now + bound),
-    ).fetchall()
-    return {row[0]: (row[1], row[2]) for row in rows}
 
 
 def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_seconds: int) -> list[Candidate]:
-    """The active devices assigned to the workgroup with presence, capacity, VMs, pending sessions and whether their
-    work starts wait (`work_waits`)."""
+    """The active devices assigned to the workgroup with presence, capacity, VMs, pending sessions and their stored
+    load (module docstring)."""
     vms = _vms(connection, wg_id)
     found = _rows(connection, wg_id, now, online_seconds)
     unpaid = bool(found) and credit.exhausted(connection, found[0][9], now)
-    waiting = fresh_queues(connection, [row[0] for row in found], now)
-    starts = starting(connection, [str(row[0]) for row in found])
     return [
         Candidate(
             device_id=str(row[0]),
@@ -300,9 +224,7 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
             keys=not row[6] or bool(row[7]),
             org_only=bool(row[6]),
             unpaid=unpaid and row[8] == "platform",
-            catching_up=not row[10],
-            work_waits=row[0] in waiting and work_waits(*waiting[row[0]]),
-            starting=starts.get(str(row[0]), 0),
+            load=stored_load(row[10], row[11]),
         )
         for row in found
     ]
@@ -430,4 +352,4 @@ def decide(
     found = inputs(connection, wg_id, now, online_seconds, pin=pin, owner=owner)
     if not found.candidates:
         return without_device(connection, wg_id)
-    return choose(found.candidates, pinned=found.pinned)
+    return choose(found.candidates, now=now, pinned=found.pinned)

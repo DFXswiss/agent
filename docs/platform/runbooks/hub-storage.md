@@ -16,6 +16,9 @@ Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like 
 | Raw metric samples | 7 hours (rollups 90 days) | the rollup pass (5 min) |
 | Every other table | its named bound | `agent_hub.storage.bounds`, checked by `test_bounds.py` |
 
+A context checkpoint holds no bundle of `github.bundle`: the runner leaves them out (ADR-111 addendum of 2026-12-08,
+point C).
+
 ## 2. Rollout
 
 1. Migrate the hub (`agent-hub migrate`: migration `0051_storage_bounds`, no lock on the event table) and start the
@@ -25,7 +28,8 @@ Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like 
    names both (neither NULL).
 2. Update the runners (the caps of tool, file and run outputs; runner migration `0043_git_tree` came with part 1).
 3. Run the cleanup (section 3) and give the space back (section 4).
-4. Set `AGENT_HUB_TEXTFILE_DIR` to the textfile directory of the hub host's node_exporter (section 5).
+4. Set `AGENT_HUB_TEXTFILE_DIR` to the textfile directory of the hub host's node_exporter (section 5) and
+   `AGENT_HUB_DATA_VOLUME_DIR` to a directory on the database's file system (section 6).
 
 ## 3. One-time cleanup of the backlog
 
@@ -90,3 +94,24 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   needs write access to that directory.
 - Alert `agent-hub-database-per-task` (warning, 30 min): above 50 MiB per active task. Look at `agent_hub_table_bytes`:
   the table that grew has lost its bound (`agent_hub.storage.bounds`). Run the cleanup for its phase.
+
+## 6. The data volume
+
+- `AGENT_HUB_DATA_VOLUME_DIR=<a directory on the file system of the database>`: the job `storage.textfile` adds
+  `agent_hub_data_volume_size_bytes`, `…_free_bytes` and `…_used_ratio` to `agent_hub.prom`. The hub runs beside
+  PostgreSQL, not in it: mount any directory of the database's file system read-only into the hub's container (for
+  example the parent of the data directory) and name that mount. Without the setting the three lines are left out.
+- Alert `agent-hub-data-volume-warning` (warning, 10 min): above 80 % used. Look at `agent_hub_table_bytes`; the usual
+  cause is `context_chunk`. The job `storage.context_retention` removes the checkpoints of tasks closed 30 days ago, as
+  before; a shorter window deletes more and is the owner's decision (rule E-66), so it is no answer to this alert.
+  Grow the volume or free space outside the database.
+- Alert `agent-hub-data-volume-critical` (critical, 5 min): above 90 % used. PostgreSQL stops at 100 %. Free space now:
+  docker build caches of the host, or grow the volume. Deleted rows are reused by the tables, the
+  files do not shrink: `storage-reclaim --plain` (section 4) needs no extra room; `VACUUM FULL` needs room for the copy.
+- The checkpoint table is vacuumed after fixed dead-row thresholds (section 1, ADR-111 addendum of 2026-12-08). Whether
+  autovacuum keeps up:
+  `SELECT relname, n_dead_tup, last_autovacuum FROM pg_stat_all_tables WHERE relid IN ('hub.context_chunk'::regclass,
+  (SELECT reltoastrelid FROM pg_class WHERE oid = 'hub.context_chunk'::regclass));`
+- `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (32 MiB) bounds one checkpoint. A runner keeps the limit a refusal named for that
+  session and does not send its larger checkpoints again (log line `upload_skipped`) until it restarts: after raising
+  the limit at the hub, restart the runners, or those sessions' larger checkpoints stay local.

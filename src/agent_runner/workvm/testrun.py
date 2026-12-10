@@ -48,6 +48,10 @@ read while a fresh look does not find the volume in place or a look found it awa
 `summary` counts tests from the last summary line of the output tail the runner recognises (`summarize`: pytest,
 vitest/jest, go test, cargo test, mocha, ESLint/ruff problems); the tail is at most `TAIL_CHARS` characters and every
 pattern is linear, so untrusted output cannot slow the runner.
+
+Memory (JOB-TIMELINE): before the VM goes, the memory timeline of the run's job - sampled inside the VM by the job
+helper every 5 s from start to end, with its peak and OOM kills - goes to the hub under the run ID
+(`jobmemory.remember`); a run whose VM gives no timeline ends as before.
 """
 
 from __future__ import annotations
@@ -56,6 +60,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import os
 import re
 import secrets
 import time
@@ -63,12 +68,12 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequenc
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any
 
-from agent_runner import bulkio
+from agent_runner import bulkio, sealfile
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.sessions.records import LocalSession
-from agent_runner.workvm import jobs, records, resources, sync
+from agent_runner.workvm import jobmemory, jobs, records, resources, sync
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import (
     RUN_COMMAND_LIMIT,
@@ -97,6 +102,9 @@ MIRROR_BYTES = 1024 * 1024
 SPOOL_KEEP = 256 * 1024 * 1024
 CAPTURE_TIMEOUT = 300.0
 FINAL_STATES = frozenset({"passed", "failed", "error", "timed_out", "cancelled"})
+RESULT_OUTPUT = frozenset({"tail"})
+"""The key of a run's result that carries its output (the last lines it printed): never stored in `runner.test_run`
+(`TestRuns._end`); `summary` holds counts only and `log` the reference of the sealed log object."""
 
 Capture = Callable[[WorkVm, Identity, str, int, str], Awaitable[dict[str, Any] | None]]
 """Stores the output of a job as a log (`vm, identity, job_id, output_bytes, ref`); returns its `log_ref`."""
@@ -179,56 +187,92 @@ def summarize(tail: str) -> dict[str, int | None] | None:  # noqa: PLR0911 - one
 # -- the host mirror of the output ------------------------------------------------------------------------------------
 
 
+SPOOL_PIECE = 4 * 1024 * 1024
+"""Output bytes the host mirror holds in memory before it writes them as one sealed piece file."""
+
+
 @dataclass
 class Spool:
-    """The run's output mirrored on the host while it runs (HOT-45): the bytes from output offset `start` to `end` in
-    the file `path`, at most about `keep` of the last ones (the front goes once twice as much is there). Bytes that do
-    not continue at `end` are not taken (the answers come from the VM, which the session controls)."""
+    """The run's output mirrored on the host while it runs (HOT-45): the bytes from output offset `start` to `end`, at
+    most about `keep` of the last ones (the front goes once twice as much is there). Bytes that do not continue at
+    `end` are not taken (the answers come from the VM, which the session controls).
+
+    The output is a result of the task, so it never reaches the disk in plaintext (ADR-776 section 2b): the newest bytes
+    (at most `SPOOL_PIECE`) stay in memory, the older ones are piece files `<path>.<offset>` sealed with the task's key
+    (`sealfile`, below the run's scratch directory). A sealed file cannot be appended to, so the mirror is a list of
+    such pieces; the front goes a whole piece at a time."""
 
     path: Path
     keep: int
     start: int = 0
     end: int = 0
+    stored: list[tuple[int, Path]] = field(default_factory=list)
+    """The piece files in output order: the offset of each piece's first byte and its file."""
+    tail: bytearray = field(default_factory=bytearray)
+    """The bytes after the last piece file (from `end - len(tail)` to `end`)."""
 
     def add(self, start: int, body: bytes) -> None:
         if start != self.end or not body:
             return
-        with open(self.path, "ab") as sink:
-            sink.write(body)
+        self.tail += body
         self.end += len(body)
+        if len(self.tail) >= SPOOL_PIECE:
+            first = self.end - len(self.tail)
+            piece = self.path.with_name(f"{self.path.name}.{first}")
+            sealfile.write_bytes(piece, bytes(self.tail))
+            self.stored.append((first, piece))
+            self.tail = bytearray()
         if self.end - self.start > 2 * self.keep:
-            with open(self.path, "rb") as source:
-                source.seek(-self.keep, 2)
-                kept = source.read()
-            self.path.write_bytes(kept)
-            self.start = self.end - len(kept)
+            # whole pieces go while the rest still holds `keep` bytes; `start` never lies before `end - keep`
+            while self.stored and self.end - (self.stored[0][0] + self._length(0)) >= self.keep:
+                os.unlink(self.stored.pop(0)[1])
+            self.start = self.end - self.keep
+
+    def _length(self, index: int) -> int:
+        following = self.stored[index + 1][0] if index + 1 < len(self.stored) else self.end - len(self.tail)
+        return following - self.stored[index][0]
+
+    def _plan(self, begin: int) -> list[tuple[Path, int]]:
+        """The piece files that hold the mirror's bytes from output offset `begin` (at least `start`) on, each with the
+        offset of the first of those bytes in it."""
+        begin = max(begin, self.start)
+        return [
+            (piece, max(0, begin - first))
+            for index, (first, piece) in enumerate(self.stored)
+            if first + self._length(index) > begin
+        ]
+
+    def _tail(self, begin: int) -> bytes:
+        """The bytes held in memory from output offset `begin` (at least `start`) on."""
+        return bytes(self.tail[max(0, max(begin, self.start) - (self.end - len(self.tail))) :])
 
     def last(self, size: int) -> bytes:
         """The last `size` bytes of the mirror (fewer when it holds fewer)."""
         if self.end == self.start:
             return b""
-        with open(self.path, "rb") as source:
-            source.seek(-min(size, self.end - self.start), 2)
-            return source.read()
+        begin = self.end - size
+        return b"".join([*(_read_piece(piece, offset) for piece, offset in self._plan(begin)), self._tail(begin)])
 
     async def pieces(self) -> AsyncIterator[bytes]:
         """The kept bytes in pieces of at most `PIECE_BYTES` (the last `keep` of them); each file step runs in the
         threads of `bulkio`, never on the event loop."""
         if self.end == self.start:
             return
-        source = await bulkio.run(_open_tail, self.path, min(self.keep, self.end - self.start))
-        try:
-            while piece := await bulkio.run(source.read, PIECE_BYTES):
-                yield piece
-        finally:
-            await bulkio.run(source.close)
+        begin = self.end - self.keep
+        for piece, offset in self._plan(begin):
+            data = await bulkio.run(_read_piece, piece, offset)
+            for at in range(0, len(data), PIECE_BYTES):
+                yield data[at : at + PIECE_BYTES]
+        tail = self._tail(begin)
+        for at in range(0, len(tail), PIECE_BYTES):
+            yield tail[at : at + PIECE_BYTES]
 
 
-def _open_tail(path: Path, size: int) -> BinaryIO:
-    """`path` opened for reading at its last `size` bytes."""
-    source = path.open("rb")
-    source.seek(-size, 2)
-    return source
+def _read_piece(piece: Path, offset: int) -> bytes:
+    """The bytes of a sealed piece file of the output mirror from `offset` on (at most `SPOOL_PIECE`)."""
+    with sealfile.open_read(piece) as source:
+        source.seek(offset)
+        return source.read()
 
 
 # -- runs ------------------------------------------------------------------------------------------------------------
@@ -285,7 +329,8 @@ class TestRuns:
                 "not_found",
                 message="The session, its task or the run's operation ended before the handed run started.",
             )
-        async with bulkio.scratch_dir(self.workvms.deps.scratch) as scratch:
+        # sealed with the task's key (`sealfile`, ADR-776 section 2b)
+        async with bulkio.scratch_dir(self.workvms.deps.scratch, ctx.session.task_id) as scratch:
             exported = scratch / "export.tar"
             if isinstance(handed, Mapping):
                 # ADR-631 section 8: another device handed the run over with the copy it exported
@@ -442,7 +487,7 @@ class TestRuns:
         if started.returncode != 0:
             outcome.end("error", reason="start_failed")
             return
-        outcome.job_id = job_id
+        outcome.job_id, outcome.job_started_at = job_id, self.store.now()
         await self._follow(vm, shell, job_id, run=run, active=active, outcome=outcome)
 
     async def _follow(
@@ -503,6 +548,9 @@ class TestRuns:
         stop = self._stop_reason(active)  # a closed task may have taken the VM before this poll saw it
         if stop is not None or error.code == "workvm_job_unknown":
             outcome.end("error" if stop is None else "cancelled", reason=stop or "vm_lost")
+            # HOT-45: a VM that did not answer the last poll is not asked for the timeline (one that answered that it
+            # no longer knows the job did answer)
+            outcome.unanswered = error.code != "workvm_job_unknown"
             return True
         await self.workvms.unheard(vm)
         if silent >= LOST_SECONDS:
@@ -511,6 +559,7 @@ class TestRuns:
             return True
         if late:
             outcome.end("timed_out")
+            outcome.unanswered = True  # HOT-45: the run ends after a poll the VM did not answer
             return True
         return False
 
@@ -519,8 +568,10 @@ class TestRuns:
         stop = self._stop_reason(active)
         if stop is None and not late:
             return False
-        with contextlib.suppress(WorkVmError):
+        try:
             await shell(jobs.kill_argv(job_id, "KILL"), stdin=None, timeout=10.0, limit=4096)
+        except WorkVmError:
+            outcome.unanswered = True  # HOT-45: the VM did not answer the kill; its timeline is not asked for
         if stop is None:
             outcome.end("timed_out")
         else:
@@ -547,7 +598,7 @@ class TestRuns:
         spool = outcome.spool
         tail = ""
         if spool is None or spool.end < outcome.output_bytes or outcome.silent:
-            with contextlib.suppress(WorkVmError):
+            try:
                 piece = jobs.parse_piece(
                     await self.workvms.deps.shell_for(vm)(
                         jobs.wait_argv(job_id, None, TAIL_CHARS * 4, 0),
@@ -557,6 +608,10 @@ class TestRuns:
                     ),
                     limit=TAIL_CHARS * 4,
                 )
+            except WorkVmError:
+                outcome.unanswered = True  # HOT-45: its timeline is not asked for then (`_remember`)
+            else:
+                outcome.unanswered = False  # the VM answered the last call for the job after all
                 tail = jobs.text(piece.body)[-TAIL_CHARS:]
                 outcome.output_bytes = max(outcome.output_bytes, piece.output_bytes)
                 outcome.duration_ms = max(outcome.duration_ms, piece.duration_ms)
@@ -571,6 +626,30 @@ class TestRuns:
         if log is None and mirror is not None:
             log = await self._capture(run, self._from_spool(run, mirror))  # the VM could not deliver: what came over
         return tail, log
+
+    async def _remember(
+        self, vm: WorkVm, run: Run, job_id: str, started: datetime | None, ended: datetime, *, silent: bool
+    ) -> None:
+        """The memory timeline of the run's job to the hub before its VM goes (JOB-TIMELINE, `jobmemory`). The
+        runner's window is the job's own start (when the helper started it; else the run's request, after a restart)
+        and `ended`, taken before the log capture, which may take minutes - neither the VM's start nor the capture
+        moves the timeline. A VM whose alarm is raised, or that did not answer the last call for the job (`silent`,
+        `Outcome.unanswered`: a poll, the kill or `_keep`'s read of the job's end), is not asked (HOT-45, like
+        `WorkVms._remember`): the run has no timeline, and the log line says why."""
+        if silent or vm.id in self.workvms.alerted:
+            self.store.log(f"runner.workvm job_memory_missing job_id={job_id} reason=unresponsive")
+            return
+        await jobmemory.remember(
+            self.workvms.deps.shell_for(vm),
+            self.workvms.deps.report_memory,
+            self.store.log,
+            job_id=job_id,
+            run_id=run.run_id,
+            workvm_id=vm.id,
+            session_id=run.identity.session_id,
+            started_at=min(started or run.started_at, ended),
+            ended_at=ended,
+        )
 
     def _from_spool(self, run: Run, spool: Spool) -> Callable[[], Awaitable[dict[str, Any] | None]]:
         capture = self.capture_spool
@@ -596,9 +675,11 @@ class TestRuns:
         tail = ""
         log: dict[str, Any] | None = None
         reason = outcome.reason if outcome.reason in ("credit_exhausted", "task_closed", "session_ended") else None
+        ended = self.store.now()  # the job's end, before the log capture takes its time
         try:
             if outcome.job_id is not None:
                 tail, log = await self._keep(vm, run, outcome, outcome.job_id)
+                await self._remember(vm, run, outcome.job_id, outcome.job_started_at, ended, silent=outcome.unanswered)
         finally:
             await self.workvms.delete(vm, reason=reason or "run_ended")
         state = str(outcome.state)
@@ -746,7 +827,10 @@ class TestRuns:
                 await self.workvms.deps.shell_for(vm)(
                     jobs.kill_argv(job_id, "KILL"), stdin=None, timeout=10.0, limit=4096
                 )
-            return await self._keep(vm, run, outcome, job_id)
+            ended = self.store.now()  # killed just now; the capture below may take minutes
+            kept = await self._keep(vm, run, outcome, job_id)
+            await self._remember(vm, run, job_id, None, ended, silent=outcome.unanswered)
+            return kept
         finally:
             await self.workvms.delete(vm, reason="restart")
 
@@ -805,10 +889,14 @@ class TestRuns:
             )
 
     async def _end(self, run: Run, state: str) -> None:
+        # the row keeps the run's outcome without its output (`tail`): the output is the operation's
+        # result, sealed with the task's key (`operations.records`, ADR-776 section 2a), and reaches the hub as the run
+        # event; a plaintext copy here would outlive the task's wipe as dead row versions
+        kept = {key: value for key, value in (run.result or {}).items() if key not in RESULT_OUTPUT}
         async with self.store.db.connection() as conn:
             await conn.execute(
                 "UPDATE runner.test_run SET state = %s, ended_at = %s, result = %s::jsonb WHERE run_id = %s",
-                (state, self.store.now(), json.dumps(run.result), run.run_id),
+                (state, self.store.now(), json.dumps(kept), run.run_id),
             )
         await self._event(run, state)
 
@@ -864,11 +952,16 @@ class Outcome:
     reason: str | None = None
     exit_code: int | None = None
     job_id: str | None = None
+    job_started_at: datetime | None = None
+    """When the helper started the job (the runner's clock), the start of its timeline's window (JOB-TIMELINE)."""
     output_bytes: int = 0
     duration_ms: int = 0
     spool: Spool | None = None
     silent: bool = False
     """The run ended because its VM gave no answer for `LOST_SECONDS` (reason `vm_lost`)."""
+    unanswered: bool = False
+    """The VM gave no answer to the last call for the job before the run ended (a poll, the kill, or `_keep`'s read of
+    the job's end): its timeline is not asked for then (HOT-45)."""
 
     def end(self, state: str, *, reason: str | None = None, exit_code: int | None = None, silent: bool = False) -> None:
         self.state, self.reason, self.exit_code, self.silent = state, reason, exit_code, silent

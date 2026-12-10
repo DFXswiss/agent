@@ -8,6 +8,7 @@ import { createTopic, type Topic, type Urgency, URGENCIES } from '../../../core/
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useGithubSuggestions, usePeople, useTopics } from './tickets';
+import '../../../core/i18n/lazy/tickets';
 
 /** What the form edits. */
 export interface TicketValues {

@@ -156,6 +156,60 @@ install -d -m 0700 -o root -g root /opt/agent-guest/bin
 install -m 0700 -o root -g root "$CACHE/py-spy/py_spy-$py_spy_version.data/scripts/py-spy" /opt/agent-guest/bin/py-spy
 [ "$(/opt/agent-guest/bin/py-spy --version)" = "py-spy $py_spy_version" ] || die "py-spy version mismatch"
 
+# The transcription of Telegram voice messages (ADR-835 section 3, agent_guest/transcribe.py): whisper.cpp (MIT) built
+# from its pinned source, the multilingual model `small` (MIT) and opusdec (opus-tools) for the OGG/Opus audio; readable
+# by every account (the guest runs it with a dynamic user). Every package the build tools' install adds is purged by
+# name again after the build.
+whisper_version=$(version whisper_cpp)
+log "whisper.cpp $whisper_version"
+apt-get -o DPkg::Lock::Timeout=300 install -y -q --no-install-recommends opus-tools libgomp1
+apt-mark manual opus-tools libgomp1 >/dev/null
+# The installed packages by name (`dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n'`, only the lines of status
+# `ii`: not a package that left only its configuration), before and after the build tools' install: their difference is
+# exactly what that install added. The list before it is written once, before the first try of that install, and kept
+# in the cache until the purge, so a run cut short anywhere before the purge - also inside the install - leaves it to
+# the next run, which diffs against it again; the differences found are kept as well (`build_list`).
+installed_packages() {
+  dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' | awk '$1 == "ii" { print $2 }' | LC_ALL=C sort -u
+}
+build_before=$CACHE/whisper-packages-before
+build_list=$CACHE/whisper-build-packages
+if [ ! -f "$build_before" ]; then
+  installed_packages >"$build_before.part"
+  mv -f "$build_before.part" "$build_before"
+fi
+apt-get -o DPkg::Lock::Timeout=300 install -y -q --no-install-recommends build-essential cmake
+LC_ALL=C comm -13 "$build_before" <(installed_packages) >>"$build_list"
+build_packages=$(LC_ALL=C sort -u "$build_list")
+source_tarball=$(fetch "$(version whisper_cpp_tarball_url)" "$(version whisper_cpp_tarball_sha256)" "whisper.cpp.tar.gz")
+model=$(fetch "$(version whisper_model_url)" "$(version whisper_model_sha256)" "ggml-small.bin")
+rm -rf "$CACHE/whisper.cpp"
+install -d -m 0755 "$CACHE/whisper.cpp"
+tar -xzf "$source_tarball" -C "$CACHE/whisper.cpp" --strip-components=1 --no-same-owner
+# GGML_NATIVE=OFF: built for the architecture, not for the build VM's CPU, so the golden runs on every device's CPU
+cmake -S "$CACHE/whisper.cpp" -B "$CACHE/whisper.cpp/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+  -DGGML_NATIVE=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_SDL2=OFF -DWHISPER_CURL=OFF >/dev/null
+cmake --build "$CACHE/whisper.cpp/build" -j "$(nproc)" --target whisper-cli >/dev/null
+install -d -m 0755 -o root -g root /opt/agent-transcribe
+install -m 0755 -o root -g root "$CACHE/whisper.cpp/build/bin/whisper-cli" /opt/agent-transcribe/whisper-cli
+install -m 0644 -o root -g root "$model" /opt/agent-transcribe/ggml-small.bin
+rm -rf "$CACHE/whisper.cpp"
+# the purge of exactly the packages the build tools' install added, by name: the compiler, `make`, `cmake` and their
+# dependencies leave the image, and no package another step installed is taken (no `--autoremove`, which would also take
+# a package another step installed as a dependency and no one marked manual)
+if [ -n "$build_packages" ]; then
+  # shellcheck disable=SC2086 # one word per package name
+  apt-get -o DPkg::Lock::Timeout=300 purge -y -q $build_packages
+fi
+left=$(LC_ALL=C comm -12 <(printf '%s\n' "$build_packages") <(installed_packages))
+[ -z "$left" ] || die "build packages left in the image: $left"
+# and the purge took nothing the image had before the build tools' install
+gone=$(LC_ALL=C comm -23 "$build_before" <(installed_packages))
+[ -z "$gone" ] || die "packages of the image purged with the build tools: $gone"
+rm -f "$build_list" "$build_before"
+/opt/agent-transcribe/whisper-cli --help >/dev/null 2>&1 || die "whisper-cli does not run"
+command -v opusdec >/dev/null || die "opusdec is missing"
+
 # The agent tool of the main orchestrator (05-runner.md section 17.4, key-model.md KM-37): its sources from the bundle
 # and its pinned wheels, unpacked (no pip in the image); readable and executable only by root and agent-orch.
 log "agent tool"
@@ -220,6 +274,17 @@ mountpoint -q /srv/sessions || mount /srv/sessions
 for option in noexec nosuid nodev; do
   findmnt -n -o OPTIONS /srv/sessions | tr ',' '\n' | grep -qx "$option" || die "/srv/sessions lacks $option"
 done
+
+log "session folder encryption"
+# ADR-776 section 4: the guest encrypts each session directory with an fscrypt v2 policy under a key of the session
+# (agent_guest/fscrypt.py), so the root file system the session mount lies on needs ext4's `encrypt` feature. It is set
+# on the mounted file system and kept by every clone of the golden.
+root_dev=$(findmnt -n -o SOURCE /)
+[ "$(findmnt -n -o FSTYPE /)" = ext4 ] || die "the root file system is not ext4"
+if ! tune2fs -l "$root_dev" | grep -q '^Filesystem features:.*\bencrypt\b'; then
+  tune2fs -O encrypt "$root_dev" >/dev/null
+fi
+tune2fs -l "$root_dev" | grep -q '^Filesystem features:.*\bencrypt\b' || die "$root_dev lacks the encrypt feature"
 
 log "services"
 # The image's kernel settings (no executable memfd, ADR-045) apply now, for the self-test of this build, and at boot.

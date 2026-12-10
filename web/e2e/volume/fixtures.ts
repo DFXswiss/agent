@@ -1,11 +1,16 @@
 // Fixtures of the volume specs: the data set of the project's lane (seeded by the first worker of the lane,
 // decisions/HOT-21.md), one browser user per volume project (worker), onboarded with its own passkey and
 // joined as admin to the volume org, kept for every view of the worker (the projects run one worker each). It signs
-// in once after the join (the slow first verification of the org's logs); each view is then opened with a page load
-// and the (then fast) passkey unlock. The phone
+// in once after the join (the slow first verification of the org's logs) and writes its own Claude subscriptions
+// (`ownSubscriptions`); each view is then opened with a page load and the (then fast) passkey unlock. The phone
 // project runs with 4× CPU throttling (ADR-086 §4). No browser coverage here: the precise V8 counters would distort
 // the measurements (the gate measures the build as it is served); the CSP listener of the suite stays.
 import { type BrowserContext, type Page, test as base } from '@playwright/test';
+import { newHeader, sealCredential } from '../../src/core/crypto/credential';
+import { unwrapKey } from '../../src/core/crypto/wrap';
+import { uuid7 } from '../../src/core/encoding/ids';
+import { bodyJson } from '../../src/core/encoding/json';
+import { formatTime } from '../../src/core/encoding/time';
 import { CSP_BINDING, type CspViolation, enterLane, stayOff } from '../fixtures/test.ts';
 import { addAuthenticator } from '../helpers/authenticator.ts';
 import { joinWithCode } from '../helpers/members.ts';
@@ -33,6 +38,69 @@ const listener = `document.addEventListener('securitypolicyviolation', (e) => {
 export function contextOptions(use: Record<string, unknown>) {
   const keys = ['viewport', 'screen', 'userAgent', 'deviceScaleFactor', 'isMobile', 'hasTouch', 'baseURL', 'locale'];
   return Object.fromEntries(keys.filter((key) => use[key] !== undefined).map((key) => [key, use[key]]));
+}
+
+const SUBSCRIPTION = 'claude_subscription';
+
+/** The body of the volume user's subscription number `index` (`contracts/credentials/claude_subscription.json`): a
+ *  name, an address of example.com, a token that is none (every twelfth is not logged in) and its use - shared with the
+ *  volume org, or measured only for every sixth, which the seed leaves without reading and usage
+ *  (`scripts/hub_test_volume.py` `subscriptions`: the same order, by record ID). */
+export function subscriptionBody(index: number, org: string): Record<string, unknown> {
+  const loggedIn = index % 12 !== 11;
+  return {
+    ...(loggedIn ? { token: 'volume-token-not-real' } : {}),
+    email: `seat-${index + 1}@example.com`,
+    kind: loggedIn ? 'setup_token' : 'oauth_login',
+    name: `Volume subscription ${String(index + 1).padStart(2, '0')}`,
+    ...(index % 8 === 0 ? { note: 'A further subscription of the volume data set' } : {}),
+    use: { pool: false, orgs: index % 6 === 5 ? [] : [org] },
+  };
+}
+
+/**
+ * The volume user's own Claude subscriptions (`counts.subscriptions` of the seed, decisions/KOR-35.md section 20),
+ * written once per worker while the user is signed in. A subscription record is sealed under its owner's credential
+ * key, which only the user's browser holds, so the test's own side writes them as the web client does: sealed under
+ * the user's newest own `CK`, signed by the user, `PUT /v1/subscriptions/{id}` with the mirror of the use. That is the
+ * job of `createSubscription` (`core/credentials/subscriptions.ts`), which is not used here because it needs the app's
+ * store and request client (`RequestsContext`), and the test's Node side has neither: it acts through `PageUser`, like
+ * the suite's other writes through the API. The device double then adds what has no content - readings, usage per
+ * person and session, the subscriptions of another owner (`POST /volume/subscriptions`). Records the user has already
+ * are kept (a repeat adds only the missing ones).
+ */
+async function ownSubscriptions(user: PageUser, data: VolumeData): Promise<void> {
+  const wanted = data.counts.subscriptions;
+  if (wanted === undefined) throw new Error('the volume seed names no `subscriptions` count');
+  const listed = (await user.request('GET', '/v1/me/subscriptions')) as { subscriptions: { primary: boolean }[] };
+  const have = listed.subscriptions.filter((item) => !item.primary).length;
+  const wraps = (await user.request('GET', `/v1/wraps?scope=cred&scope_id=${user.userId}`)) as {
+    wraps: { scope: string; scope_id: string; epoch: number; recipient_id: string; wrap: string }[];
+  };
+  const own = wraps.wraps
+    .filter((wrap) => wrap.scope === 'cred' && wrap.scope_id === user.userId && wrap.recipient_id === user.userId)
+    .sort((a, b) => b.epoch - a.epoch)[0];
+  if (own === undefined) throw new Error('the volume user has no credential key');
+  const slot = { scope: 'cred', scope_id: user.userId, epoch: own.epoch, recipient: user.userId };
+  const key = await unwrapKey(user.identity.kem, slot, own.wrap);
+  // IDs in the order of the numbers (one millisecond apart), so the seed finds the same order by ID
+  const first = Date.now() - wanted;
+  for (let index = have; index < wanted; index += 1) {
+    const id = uuid7(first + index);
+    const body = subscriptionBody(index, data.org);
+    const header = newHeader({
+      id,
+      owner: user.userId,
+      kind: SUBSCRIPTION,
+      version: 1,
+      epoch: own.epoch,
+      author: user.userId,
+      ts: formatTime(Date.now()),
+    });
+    const record = await sealCredential(key, header, bodyJson(body), user.identity.sig.privateKey);
+    await user.request('PUT', `/v1/subscriptions/${id}`, { record, expected_version: 0, use: body.use });
+  }
+  await director('POST', '/volume/subscriptions', { user_id: user.userId });
 }
 
 export const test = base.extend<{ volume: VolumeUser }, { lane: string; volumeUser: VolumeUser }>({
@@ -71,6 +139,8 @@ export const test = base.extend<{ volume: VolumeUser }, { lane: string; volumeUs
       await page.getByTestId('login.submit').click({ timeout: 60_000 });
       await page.getByTestId('settings.page').waitFor({ timeout: 300_000 });
       console.log(`KOR-35 ${info.project.name} first sign-in after the join: ${Date.now() - started} ms`);
+      // the user's own subscriptions, while it is signed in and before any view is measured
+      await ownSubscriptions(user, data);
       const throttle = async () => {
         // measurements only: the set-up above runs at full speed
         const rate = appliedThrottle(info);

@@ -231,6 +231,22 @@ def test_certify_pending_selects_devices(run: Callable[..., tuple[int, str, str]
     )
 
 
+def test_central_names_a_certified_device(run: Callable[..., tuple[int, str, str]], plat: Platform) -> None:
+    """ADR-538 section 1: `central` signs the central certificate of a device the log verified here certifies now, at
+    its head; the hub stores it once and judges it valid."""
+    assert run("central", "--device", uuid_v7()) == (1, "", "agent-hub platform: refused: log_empty\n")
+    device = plat.enroll()
+    assert run("central", "--device", device.device_id) == (1, "", "agent-hub platform: refused: not_certified\n")
+    run("certify-pending", "--device", device.device_id)
+    stored = f"central certificate of {device.device_id} at seq 2 stored\n"
+    assert run("central", "--device", device.device_id) == (0, stored, "")
+    again = f"central certificate of {device.device_id} at seq 2 already stored\n"
+    assert run("central", "--device", device.device_id) == (0, again, "")
+    view = plat.hub.root.get("/v1/platform/central").json()
+    assert view["valid"] == [device.device_id]
+    assert view["certificates"][0]["cert"] == {"device": device.device_id, "seq": 2, "v": 1}
+
+
 def test_the_platform_key_needs_a_log_and_a_valid_certificate(
     run: Callable[..., tuple[int, str, str]], plat: Platform
 ) -> None:
