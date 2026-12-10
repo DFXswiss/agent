@@ -32,6 +32,8 @@ const PAGES: readonly {
   readonly route: string;
   readonly path: (data: VolumeData) => string;
   readonly primary: (page: Page) => Locator;
+  /** What shows that the page's data is shown (a page whose list is read after its controls). */
+  readonly ready?: (page: Page) => Locator;
   readonly sections: readonly string[];
 }[] = [
   {
@@ -56,6 +58,8 @@ const PAGES: readonly {
     route: '/subscriptions/manage',
     path: () => '/subscriptions/manage',
     primary: (page) => page.getByTestId('submanage.add'),
+    // the calm page is measured with its overview shown: the figures and the first ten subscriptions (ADR-796)
+    ready: (page) => page.getByTestId('submanage.list'),
     sections: ['subscription-logins'],
   },
   {
@@ -107,7 +111,12 @@ export const COVERS = [
 
 for (const view of PAGES) {
   test(`route:${view.route}`, async ({ volume }, info) => {
-    await openView(volume, info, { id: `route:${view.route}`, path: view.path(volume.data), primary: view.primary });
+    await openView(volume, info, {
+      id: `route:${view.route}`,
+      path: view.path(volume.data),
+      primary: view.primary,
+      ...(view.ready && { ready: view.ready }),
+    });
     // the sections are measured on the desktop only (`PHONE_EXEMPT`, ADR-086 §4)
     if (info.project.name.endsWith('-mobile')) return;
     const page = volume.page;

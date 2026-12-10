@@ -220,6 +220,8 @@ async def route(
     """Route the events of one answer of the feed (its `events` and `hooks` are lists, `pull`) and mark its owners
     live while this device can route what comes (module docstring, "Liveness"); the number of events applied (those
     that name a repository)."""
+    from agent_runner.github import approval_gate  # noqa: PLC0415 - approval_gate reads checks through merge -> events
+
     events: list[Any] = answer["events"]
     hooks: list[Any] = answer["hooks"]
     routable = await opens(context, storage_key, feed, answer.get("epoch"))
@@ -233,6 +235,7 @@ async def route(
         _, keeper = apply(settings.cache, feed.waiters, found)
         if keeper:
             feed.keeper.set()
+        approval_gate.wake(context, found)
         if isinstance(found.get("repo"), str):
             applied += 1
     if routable:

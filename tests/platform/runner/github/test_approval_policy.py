@@ -1,0 +1,226 @@
+"""ADR-871 section 3: the approval policy as code - the shipped file, every form error failing closed, a repository's
+override that may only narrow, the release rule (a listed head only from the repository itself) and the feature switch
+per environment (ADR-758)."""
+
+from __future__ import annotations
+
+import copy
+import json
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_runner.github import approval_policy as policy
+
+DELETE = object()
+
+
+def shipped() -> dict[str, Any]:
+    data: dict[str, Any] = json.loads(policy.PATH.read_text(encoding="utf-8"))
+    return data
+
+
+def test_the_shipped_policy_is_on_in_dev_only_and_serves_dfx() -> None:
+    found = policy.load()
+    assert found.check_name == "agent/approval"
+    assert [found.enabled(name) for name in ("dev", "stg", "prd")] == [True, False, False]
+    assert found.enabled(None) is False
+    assert found.serves("DFXswiss/agent")
+    assert found.serves("dfxswiss/APP")
+    assert not found.serves("someone/agent")
+    rule = found.rule
+    assert rule.head_allowed("develop", "feature-x", same_repo=False)  # a fork's feature branch into develop
+    assert not rule.head_allowed("develop", "staging", same_repo=True)  # a base branch never flows back
+    assert rule.head_allowed("staging", "develop", same_repo=True)
+    assert not rule.head_allowed("staging", "develop", same_repo=False)  # a fork's branch named develop
+    assert not rule.head_allowed("staging", "feature-x", same_repo=True)
+    assert rule.head_allowed("main", "staging", same_repo=True)
+    assert not rule.head_allowed("main", "develop", same_repo=True)
+    assert not rule.head_allowed("other", "develop", same_repo=True)
+    main, develop = rule.base("main"), rule.base("develop")
+    assert main is not None
+    assert main.merge == "human"
+    assert develop is not None
+    assert develop.reviews == "a38"
+    assert rule.checks_for("staging") == ("A38 / report (staging)",)
+    assert rule.release_held_runs is False  # off until the guards stop approving (ADR-871 section 8)
+    assert rule.never_release == frozenset()
+    assert (rule.waiver_prefix, rule.waiver_accounts) == ("ohne review 2:", frozenset())
+
+
+def test_load_fails_closed_for_a_missing_or_broken_file(tmp_path: Path) -> None:
+    with pytest.raises(policy.PolicyInvalid, match="unreadable"):
+        policy.load(tmp_path / "missing.json")
+    broken = tmp_path / "broken.json"
+    broken.write_text("{", encoding="utf-8")
+    with pytest.raises(policy.PolicyInvalid, match="no JSON"):
+        policy.load(broken)
+    good = tmp_path / "good.json"
+    good.write_text(json.dumps(shipped()), encoding="utf-8")
+    assert policy.load(good).check_name == "agent/approval"
+
+
+def change(path: list[Any], value: Any) -> dict[str, Any]:
+    data = copy.deepcopy(shipped())
+    target = data
+    for key in path[:-1]:
+        target = target[key]
+    if value is DELETE:
+        del target[path[-1]]
+    else:
+        target[path[-1]] = value
+    return data
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "message"),
+    [
+        (["schema"], "approval-policy/v2", "schema must be"),
+        (["extra"], 1, "unknown keys"),
+        (["check_name"], DELETE, "misses keys"),
+        (["check_name"], "bad\nname", "check_name"),
+        (["check_name"], "gate ({base})", "check_name"),
+        (["environments", "dev"], "yes", "environments.dev"),
+        (["environments", "qa"], True, "unknown keys"),
+        (["repositories"], "DFXswiss/*", "repositories"),
+        (["repositories"], ["DFXswiss/*", "DFXswiss/*"], "twice"),
+        (["repositories"], ["not a repo"], "out of form"),
+        (["required_checks"], ["bad\ncheck"], "out of form"),
+        (["a38"], DELETE, "misses keys"),
+        (["a38", "inline"], "DFXswiss/*", "a38.inline"),
+        (["a38", "guard_removed"], ["DFXswiss/app"], "left unjudged"),
+        (["a38", "accounts"], [], "a38.accounts"),
+        (["a38", "accounts"], ["not a login!"], "out of form"),
+        (["bases"], {}, "non-empty"),
+        (["bases"], {"bad branch": {"heads": "feature", "reviews": "a38", "merge": "agent"}}, "no branch name"),
+        (["bases", "develop", "heads"], [], "bases.develop.heads"),
+        (["bases", "develop", "heads"], "anything", "bases.develop.heads"),
+        (["bases", "develop", "reviews"], "one", "reviews must be"),
+        (["bases", "develop", "merge"], "bot", "merge must be"),
+        (["bases", "develop"], [], "must be an object"),
+        (["release_held_runs", "enabled"], 1, "release_held_runs.enabled"),
+        (["release_held_runs", "never"], ["scripts/run.sh"], "out of form"),
+        (["review2_waiver", "prefix"], " x", "trimmed"),
+        (["review2_waiver", "prefix"], 3, "trimmed"),
+        (["review2_waiver", "accounts"], "1", "at most"),
+        (["review2_waiver", "accounts"], [0], "positive"),
+        (["review2_waiver", "accounts"], [True], "positive"),
+        (["review2_waiver", "accounts"], [5, 5], "positive"),
+    ],
+)
+def test_every_form_error_fails_closed(path: list[Any], value: Any, message: str) -> None:
+    with pytest.raises(policy.PolicyInvalid, match=message):
+        policy.parse(change(path, value))
+
+
+def test_the_a38_switch_over_goes_repository_by_repository_and_never_leaves_one_unjudged() -> None:
+    assert policy.load().a38_for("DFXswiss/app") == (False, False)  # shipped: the guards still judge everywhere
+    accounts = ["github-actions[bot]"]
+    data = change(
+        ["a38"], {"inline": ["DFXswiss/app", "DFXswiss/agent"], "guard_removed": ["DFXswiss/app"], "accounts": accounts}
+    )
+    found = policy.parse(data)
+    assert found.a38_for("dfxswiss/APP") == (True, True)
+    assert found.a38_for("DFXswiss/agent") == (True, False)
+    assert found.a38_for("DFXswiss/front-api") == (False, False)
+    assert found.a38_accounts == frozenset(accounts)
+    assert policy.load().a38_accounts == frozenset({"github-actions[bot]", "dfxswiss-pr-guard[bot]"})
+
+
+def test_the_policy_must_be_an_object() -> None:
+    with pytest.raises(policy.PolicyInvalid, match="policy must be an object"):
+        policy.parse([])
+
+
+CENTRAL = replace(
+    policy.load().rule,
+    release_held_runs=True,
+    never_release=frozenset({".github/workflows/test.yml"}),
+    waiver_accounts=frozenset({42, 43}),
+)
+
+
+def test_an_override_narrows_and_keeps_the_rest() -> None:
+    assert policy.override(CENTRAL, {"schema": policy.SCHEMA}) == CENTRAL
+    narrowed = policy.override(
+        CENTRAL,
+        {
+            "schema": policy.SCHEMA,
+            "bases": {
+                "develop": {"heads": ["feature-a"], "reviews": "a38", "merge": "human"},
+                "staging": {"heads": ["develop"], "reviews": "a38", "merge": "agent"},
+            },
+            "required_checks": ["A38 / report ({base})", "build"],
+            "release_held_runs": {
+                "enabled": False,
+                "never": [".github/workflows/test.yml", ".github/workflows/e2e.yml"],
+            },
+            "review2_waiver": {"prefix": "Ohne Review 2:", "accounts": [42]},
+        },
+    )
+    assert set(narrowed.bases) == {"develop", "staging"}
+    assert narrowed.head_allowed("develop", "feature-a", same_repo=True)
+    assert not narrowed.head_allowed("develop", "feature-b", same_repo=True)
+    assert narrowed.checks_for("develop") == ("A38 / report (develop)", "build")
+    assert narrowed.release_held_runs is False
+    assert narrowed.never_release == frozenset({".github/workflows/test.yml", ".github/workflows/e2e.yml"})
+    assert (narrowed.waiver_prefix, narrowed.waiver_accounts) == ("ohne review 2:", frozenset({42}))
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        ({}, "misses keys: schema"),
+        ({"schema": "approval-policy/v0"}, "override schema"),
+        ({"environments": {}}, "unknown keys"),
+        ({"bases": []}, "non-empty"),
+        ({"bases": {"hotfix": {"heads": "feature", "reviews": "a38", "merge": "agent"}}}, "adds the base hotfix"),
+        ({"bases": {"staging": {"heads": "feature", "reviews": "none", "merge": "agent"}}}, "widens the heads"),
+        ({"bases": {"staging": {"heads": ["develop", "x"], "reviews": "none", "merge": "agent"}}}, "widens the heads"),
+        ({"bases": {"develop": {"heads": "feature", "reviews": "none", "merge": "agent"}}}, "drops the reviews"),
+        ({"bases": {"develop": {"heads": ["staging"], "reviews": "a38", "merge": "agent"}}}, "lets a base branch"),
+        ({"bases": {"main": {"heads": ["staging"], "reviews": "none", "merge": "agent"}}}, "gives the merge"),
+        ({"required_checks": []}, "drops a required check"),
+        ({"release_held_runs": {"enabled": True, "never": []}}, "widens the release"),
+        ({"review2_waiver": {"prefix": "skip:", "accounts": []}}, "widens the Review 2 waiver"),
+        ({"review2_waiver": {"prefix": "ohne review 2:", "accounts": [44]}}, "widens the Review 2 waiver"),
+    ],
+)
+def test_an_override_out_of_form_or_wider_fails_closed(data: dict[str, Any], message: str) -> None:
+    body = data if "schema" in data or not data else {"schema": policy.SCHEMA, **data}
+    with pytest.raises(policy.PolicyInvalid, match=message):
+        policy.override(CENTRAL, body)
+
+
+def test_an_override_that_leaves_out_bases_keeps_them_no_feature_heads() -> None:
+    feature = {"heads": "feature", "reviews": "a38", "merge": "agent"}
+    only = policy.override(CENTRAL, {"schema": policy.SCHEMA, "bases": {"develop": feature}})
+    assert set(only.bases) == {"develop"}
+    assert not only.head_allowed("develop", "main", same_repo=True)
+    assert not only.head_allowed("develop", "staging", same_repo=True)
+    assert only.head_allowed("develop", "feature-a", same_repo=True)
+
+
+def test_an_override_never_switches_on_a_release_the_center_keeps_off() -> None:
+    off = replace(CENTRAL, release_held_runs=False, never_release=frozenset())
+    with pytest.raises(policy.PolicyInvalid, match="widens the release"):
+        policy.override(off, {"schema": policy.SCHEMA, "release_held_runs": {"enabled": True, "never": []}})
+
+
+@pytest.mark.parametrize(
+    ("url", "environment"),
+    [
+        ("https://dev-agent.dfx.swiss", "dev"),
+        ("https://stg-agent.dfx.swiss/v1", "stg"),
+        ("https://agent.dfx.swiss", "prd"),
+        ("https://DEV-hub.example.org", "dev"),
+        ("http://127.0.0.1:8080", None),
+        ("http://localhost:8080", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_the_environment_comes_from_the_hub_host(url: str | None, environment: str | None) -> None:
+    assert policy.environment_of(url) == environment

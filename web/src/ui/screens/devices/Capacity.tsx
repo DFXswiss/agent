@@ -1,4 +1,4 @@
-// The capacity of a device card (06-web.md section 7.3, contracts/changes/E-70.md, CAPACITY-STATE.md): first the
+// The capacity of a device card (06-web.md section 7.3, contracts/changes/E-71.md, CAPACITY-STATE.md): first the
 // device's load – its one score in percent (`LoadFigure`: "Load 63 %", the number the hub places new sessions by) with
 // its two inputs as bars of one style, the CPU use and the RAM use of the whole device (`load`) – then the memory the
 // host really uses of the RAM above its reserve (`memory_use`: the room for VMs, not load), with the memory promised to
@@ -151,7 +151,7 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
  * open, also when a poll ends the warning meanwhile: the badge is gone and the sheet says that the warning has ended
  * (with the current figures of a runner that reports them; the sentence on an older runner's slots only while the
  * warning lasts); closed, it goes with the badge. The warning is about room for a new VM; the device's load is the
- * figure above the bars, not a reason of the warning (E-70).
+ * figure above the bars, not a reason of the warning (E-71).
  */
 export function CapacityLow({ hub }: { readonly hub: HubDevice }) {
   const [open, setOpen] = useState(false);

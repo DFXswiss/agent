@@ -52,7 +52,7 @@ web client and the agent tool refuse an answer without them (the old form, see t
 
 Roll-out: hub first, then the web client and the agent tool (they need the new fields). Runners are not touched.
 
-**Amended by [E-70.md](E-70.md) (ADR-819, 2026-12-08).** Of the figures of a device row `cpu_use` is removed; every
+**Amended by [E-71.md](E-71.md) (ADR-819, 2026-12-08).** Of the figures of a device row `cpu_use` is removed; every
 device row carries `load` instead (the device's load score with the CPU use and the RAM use it was computed from, the
 hub's time of the measurement and whether it is fresh; null for a device that never reported a measurement). A row
 that still carries `cpu_use` is refused (`org-devices.response/invalid/cpu-use-removed.json`).

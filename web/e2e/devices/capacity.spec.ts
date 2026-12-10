@@ -1,4 +1,4 @@
-// The capacity of a device card (06-web.md section 7.3, contracts/changes/E-70.md, CAPACITY-STATE.md) against the
+// The capacity of a device card (06-web.md section 7.3, contracts/changes/E-71.md, CAPACITY-STATE.md) against the
 // real hub and the device double, on the desktop and both phones: a device whose CPU is fully in use while most of its
 // memory is free shows its load score first - "Load 100 %", the one number the hub places new sessions by - with the
 // CPU use and the RAM use of the whole device as two bars of one style, one under the other, then the memory bar of

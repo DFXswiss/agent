@@ -1,6 +1,6 @@
 # ADR-819: One load score per device, measured every 15 seconds; the least loaded device takes the session
 
-Status: Accepted (2026-12-08, the owner's rule E-70). Built with this pull request (roll-out step 1 of section 9;
+Status: Accepted (2026-12-08, the owner's rule E-71). Built with this pull request (roll-out step 1 of section 9;
 step 2, the removal of the two old heartbeat counters from the contract, is the one open follow-up,
 [KONZEPT part D](../KONZEPT.md#d-offen)). Supersedes
 [ADR-626](626-placement-follows-cpu-load.md) (the order, the placement log, the note and the addendum of 2026-12-07).
@@ -9,13 +9,13 @@ of 2026-12-07 and in [ADR-075](075-resource-choice.md) §3. Amends [ADR-631](631
 §1 (its terms "short" and "room" were ADR-626's) and the CPU and reason parts of the contract changes DEVICE-CPU and
 CAPACITY-STATE.
 
-- [KONZEPT](../KONZEPT.md): [E-70](../KONZEPT.md#e-70), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§3](../KONZEPT.md#k-3)
+- [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§3](../KONZEPT.md#k-3)
 - Deviates from DESIGN.md: no
 - Summary: Every runner device measures its real CPU use and RAM use every 15 seconds and reports both in its heartbeat; the hub computes one load score per device, the larger of the two percentages, stores every measurement and places a new session on the eligible device with the lowest stored score, the smallest device ID on a tie. Nothing else orders the devices: every key of ADR-626, ADR-471 §4 and ADR-075 §3 is removed. Whether a device can take the session at all is a yes-or-no question before the order. The runner measures and reports; it does not rank and refuses only what is physically impossible.
 
 ## Context
 
-The owner, 2026-12-08 ([E-70](../KONZEPT.md#e-70)): every server gets a rating of how loaded it is every 15 seconds,
+The owner, 2026-12-08 ([E-71](../KONZEPT.md#e-71)): every server gets a rating of how loaded it is every 15 seconds,
 made of CPU and RAM; it is measured and stored, and the server with the lowest total load in percent is always taken -
 "Punkt", no further computation. The owner judged the order of ADR-626 as completely wrong.
 
@@ -312,7 +312,7 @@ pull request #820 (its package WP-LOAD and the items it lists for this pull requ
 
 ### 9. Contracts
 
-`contracts/changes/E-70.md` records the change; both validators (the runner's and the hub's, with
+`contracts/changes/E-71.md` records the change; both validators (the runner's and the hub's, with
 `agent_hub/stream/ws.py` `OPTIONAL_CAPACITY_KEYS`), the fixtures and the vectors change with it. The signed enrollment
 bodies keep the five base counters, so no vector of a signed body changes.
 
@@ -378,10 +378,12 @@ One figure, the score in percent, wherever a device is shown - and each view in 
   (`memory_use`) and the badge of the capacity warning stay as they are: they show room, not load. A score that is
   not fresh is shown greyed with "keine aktuelle Messung" / "no current measurement"; a device that never reported
   one shows a dash. No second card, list or page shows the score.
-- **Web, platform fleet** (`PlatformFleetScreen.tsx`): the device row of the platform operator's fleet, which names
-  the capacity warning, also names the score beside it, read from the same field `load` of the API through the one
-  shared component of the device card (`LoadFigure.tsx`); the row is the existing place of that device for the
-  operator and gets no new view. **The monitoring page** (`MonitoringScreen.tsx`) shows no device row and no
+- **Web, platform fleet** (`PlatformFleetScreen.tsx`): the page of one device of the platform operator's fleet
+  (`/platform/fleet/:device`, since the calm pages of [ADR-796](796-calm-pages.md) the place of every value the
+  former device row showed), which names the capacity warning, also names the score beside it, read from the same
+  field `load` of the API through the one shared component of the device card (`LoadFigure.tsx`); that page is the
+  existing place of that device for the operator and gets no new view. The rows of the landing page and of the full
+  list keep the columns ADR-796 gave them and show no score. **The monitoring page** (`MonitoringScreen.tsx`) shows no device row and no
   capacity warning of a device - it counts the warnings and links to the page "Devices" - so it shows no score: the
   device card holds it (one place, [E-61](../KONZEPT.md#e-61)). The check `web/tests/ui/one-place.test.tsx` names
   `LoadFigure` with exactly these two renderings (`KEPT`), so a third one fails.
@@ -479,7 +481,7 @@ statement (REVIEW.md, "A changed rule, an old text"):
   `:141-143`; `contracts/api/workgroup-device-candidates.response.json`, `monitoring-overview.response.json`,
   `platform-fleet.response.json` (each 8-11 uses of `cpu_use` / `capacity_low`);
   `contracts/enums/task-states.json:14-28`.
-- `contracts/changes/E-70.md` (new); a closing note in `DEVICE-CPU.md:16-19` and `CAPACITY-STATE.md:19-27`.
+- `contracts/changes/E-71.md` (new); a closing note in `DEVICE-CPU.md:16-19` and `CAPACITY-STATE.md:19-27`.
 - Fixtures: `contracts/fixtures/ws/device/heartbeat/{valid/cpu-load.json, valid/memory-queue.json,
   invalid/cpu-load-fraction.json, invalid/memory-free-negative.json}`;
   `contracts/fixtures/api/org-devices.response/{valid/capacity-figures.json, valid/capacity-reasons.json,
@@ -535,14 +537,14 @@ statement (REVIEW.md, "A changed rule, an old text"):
   `:1125`, `:1179`.
 - `docs/platform/spec/02-data-model.md` §2.1 (`device.capacity`, the two columns) and §2.8 (the new table);
   `docs/platform/spec/06-web.md:1837`; `docs/platform/spec/08-monitoring.md:303`;
-  `docs/platform/spec/01-requirements.md` (the row E-70: "offen" becomes "gebaut").
+  `docs/platform/spec/01-requirements.md` (the row E-71: "offen" becomes "gebaut").
 - `docs/platform/spec/15-prerequisites.md` (the row of the waiting reason `load_unknown`);
-  `docs/platform/key-model.md` section 10 (the concordance row of E-70: no key, no new key holder).
+  `docs/platform/key-model.md` section 10 (the concordance row of E-71: no key, no new key holder).
 - `docs/platform/adr/626-placement-follows-cpu-load.md:3` (status); `471-…md:118-155`, `:217-251`;
   `075-resource-choice.md:385-393`; `631-…md:22-42`, `:90-107`; `364-…md:153-166`, `:263`, `:319`;
   `013-…md:15`; `539-…md:46`.
 - `docs/platform/runbooks/work-vms.md:164`, `docs/platform/runbooks/vm-disk-full.md:5` (both quote the old log line).
-- `docs/platform/KONZEPT.md`: E-70 "Umsetzung" and its row in part D once built; E-50 "Umsetzung" ("nimmt Sitzungen
+- `docs/platform/KONZEPT.md`: E-71 "Umsetzung" and its row in part D once built; E-50 "Umsetzung" ("nimmt Sitzungen
   nach freiem Platz auf").
 
 ## Overlaps with open pull requests

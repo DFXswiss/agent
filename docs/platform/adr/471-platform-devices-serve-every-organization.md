@@ -117,7 +117,7 @@ for availability; whether they stay is that task's decision.
 
 ### 4. Placement: the device with the most free room
 
-> **Superseded by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-70).** The order of the devices of this section, with both of its
+> **Superseded by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-71).** The order of the devices of this section, with both of its
 > amendments, and the addendum of 2026-12-07 at the end of this document (a device whose work starts wait) no
 > longer apply. A new session goes to the eligible device with the lowest stored load score, the smallest device
 > ID among equal scores; the free room, the level, a waiting work VM queue and an inbox that is catching up order
@@ -223,7 +223,7 @@ None beyond ADR-001.
 
 ## Addendum (2026-12-07): a device whose work starts wait goes after the others
 
-> **Superseded by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-70).** A device whose work starts wait is no longer passed over:
+> **Superseded by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-71).** A device whose work starts wait is no longer passed over:
 > its load score is the only signal. The text below is the record of the former rule.
 
 Observed on 2026-12-07: a newly added platform device got new tasks while four work VM requests of one of them in a

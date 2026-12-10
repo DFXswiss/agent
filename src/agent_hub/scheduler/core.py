@@ -1,7 +1,7 @@
 """The deterministic scheduler (03-api.md section 4.6.2, ADR-002, ADR-009, ADR-013, ADR-049, ADR-075, ADR-819).
 
 `choose(candidates, now=…, pinned=…)` picks the device for a new session from the devices assigned to the workgroup
-(directly or through the organization). The rule is the owner's (E-70, ADR-819): every device has one load score, the
+(directly or through the organization). The rule is the owner's (E-71, ADR-819): every device has one load score, the
 session goes to the **eligible device with the lowest stored score**, and the **smallest device ID** wins among equal
 scores. Nothing else orders the devices.
 

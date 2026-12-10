@@ -824,7 +824,7 @@ const OLD_RUNNER_SERVED: Served = {
   session_limit: null,
 };
 
-describe('the load score with its two bars, and the reason of the warning (E-70, DEVICE-CPU)', () => {
+describe('the load score with its two bars, and the reason of the warning (E-71, DEVICE-CPU)', () => {
   /** The device card of a hub row with `capacity` and the hub's figures of it (`Capacity.fields`): written out, or
    *  only the reasons the hub names (`byReasons`). */
   async function shown(capacity: HubDevice['capacity'], served: Served | readonly string[] = ['memory']) {
@@ -993,7 +993,7 @@ describe('the load score with its two bars, and the reason of the warning (E-70,
     expect(sheet).toHaveAccessibleName('What is short');
     const text = screen.getByTestId('devices.item.capacity-low.why.text');
     expect(text).toHaveTextContent('The hub names what is short of the room for a new VM');
-    // the rule no longer names the CPU: the load is no reason of the warning (E-70)
+    // the rule no longer names the CPU: the load is no reason of the warning (E-71)
     expect(text).not.toHaveTextContent(/CPU/);
     expect(screen.queryByTestId('devices.capacity-low.why.cpu')).toBeNull();
     expect(screen.getByTestId('devices.capacity-low.why.memory')).toHaveTextContent(
@@ -1181,7 +1181,7 @@ describe('what is short, with its numbers (CAPACITY-STATE)', () => {
     expect(badge).toHaveAttribute('data-tone', 'amber');
     expect(badge.className).toContain('bg-amber-100');
     const line = why(row);
-    // the device's load is the figure above the bars, no line of the warning (E-70)
+    // the device's load is the figure above the bars, no line of the warning (E-71)
     expect(screen.queryByTestId('devices.capacity-low.why.cpu')).toBeNull();
     expect(within(row).getByTestId('devices.item.load')).toHaveTextContent(/^Load 59 %$/);
     expect(line('memory')).toHaveTextContent(

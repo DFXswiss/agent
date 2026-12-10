@@ -96,7 +96,7 @@ function from today's terms, which #626's terms then replace (section "Implement
 
 ### 1. Short and room
 
-> **Amended by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-70).** "Short" and "room" no longer use the terms of the former order
+> **Amended by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-71).** "Short" and "room" no longer use the terms of the former order
 > of the devices (the CPU over its bound, the headroom step, the free RAM of the host as a rank). The
 > definition that holds is the existing one of `03-api.md` §4.6.2, unchanged: a device is **short** while its
 > capacity warning is on and its VM start queue (VM-QUEUE, `hub.device_vm_queue`, not stale) holds a work start

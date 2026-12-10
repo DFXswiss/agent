@@ -679,9 +679,12 @@ def test_the_keeper_merges_many_base_files_from_the_kept_archive(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
-async def empty_archive(*args: Any) -> Path:
-    """An archive without any content (stands in for `merge_base._archive`)."""
-    path = Path(args[-1]) / "empty.tar"
+async def empty_archive(*args: Any, task_id: Any = None) -> Path:
+    """An archive without any content (stands in for `merge_base._archive`): in the plain folder `repository` of the
+    scratch directory, where the real one keeps the archive GitHub serves (ADR-776 section 2b)."""
+    folder = snapshot.repository(Path(args[-1]))
+    folder.mkdir(exist_ok=True)
+    path = folder / "empty.tar"
     with tarfile.open(path, "w"):
         pass
     return path

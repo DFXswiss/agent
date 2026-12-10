@@ -1,7 +1,9 @@
 # ADR-754: The owner of an organization's shared subscription is shown, grouped by organization
 
 Status: Accepted (2026-12-07); known limit resolved by
-[ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) (2026-12-08)
+[ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) (2026-12-08); amended by
+[ADR-796](796-calm-pages.md) (2026-12-08): §3 and §9 - the ID of a shared subscription is handed out by a copy control
+beside its name instead of standing on a second line
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no
@@ -40,7 +42,8 @@ only.
 3. **The clients show the member name the organization's member list shows.** The page takes it from the verified
    names of the organization the subscription is grouped under (`selectDirectory`, `personName`: the member's own name,
    else the name an admin gave, else "unknown person"); the agent tool from the same verified names (`Account.names`,
-   `members`). The row reads "Subscription of <owner>" with its ID as the small second line (`NoName`, ADR-073), the
+   `members`). The row reads "Subscription of <owner>" with its ID as the small second line (`NoName`, ADR-073; since
+   [ADR-796](796-calm-pages.md) behind the copy control beside the name, `NameWithId`), the
    wording the usage overview already uses for another person's subscription (`subusage.foreign`). The page reads the
    logs of those organizations like those of the own records' organizations (`loadSubscriptions`).
 4. **The provider account reference is not shown.** The address a subscription signed in with, its own name and its
@@ -67,7 +70,8 @@ only.
 9. **Elsewhere still by ID.** The usage overview "Who used how much", the session's served subscriptions and the tool's
    `usage`, `session show` and `task usage` keep naming every further subscription of another owner by its ID
    (ADR-703 §6): they decide by the record's `primary` flag alone, without the list, also for one that is no longer
-   shared. The ID on the second line of "My subscriptions" ties them to the owner shown there.
+   shared. The ID on the second line of "My subscriptions" ties them to the owner shown there (since
+   [ADR-796](796-calm-pages.md) the ID the copy control beside the name hands out, there and on "Who used how much").
 
 ## Consequences
 

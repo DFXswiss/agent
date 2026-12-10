@@ -32,5 +32,5 @@ a load of 38.1 over its bound of 34 with 6.5 cores idle. The heartbeat (`vm.life
 takes the verdict of a session's admission for `vm_slots_free` and for the side of the two numbers
 (`vm.capacity.cpu_percents`, `short`): with idle cores left the load is reported at most at the bound, with no core
 idle at least one percent over it. A runner without the measurement keeps the former rule. Hub and web are
-unchanged: they compare the two numbers as before. (Ended by [E-70.md](E-70.md), ADR-819 section 8: the heartbeat
+unchanged: they compare the two numbers as before. (Ended by [E-71.md](E-71.md), ADR-819 section 8: the heartbeat
 carries neither number any more, and the CPU takes no VM slot.)

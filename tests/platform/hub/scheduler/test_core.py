@@ -739,7 +739,7 @@ def test_the_reasons_name_what_is_short(memory: dict[str, int], reasons: list[st
 
 def test_the_contract_names_the_reasons_and_the_load_figures() -> None:
     """The reasons the hub names are the contract's enum, in its order, and the two figures of a measurement are
-    counters of the contract's capacity with the hub's bound (contracts/common.json, contracts/changes/E-70.md)."""
+    counters of the contract's capacity with the hub's bound (contracts/common.json, contracts/changes/E-71.md)."""
     defs = json.loads((ROOT / "contracts" / "common.json").read_text())["$defs"]
     schema = defs["capacity_reasons"]
     assert tuple(schema["items"]["enum"]) == CAPACITY_REASONS == ("memory", "promised", "queued", "slots")

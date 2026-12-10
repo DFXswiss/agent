@@ -274,7 +274,7 @@ describe('labels, the command and capacity', () => {
     expect(memoryFigures(CAPACITY)).toEqual({ measuredFree: null, roomFree: null, promised: null, queued: null });
     // the reasons the hub names, as they are: a newer hub's unknown reason is left out, no list is null
     expect(capacityReasons(['queued'])).toEqual(['queued']);
-    // ... and so is the reason `cpu`, which ended with E-70
+    // ... and so is the reason `cpu`, which ended with E-71
     expect(capacityReasons(['cpu', 'disk', 'memory', 3])).toEqual(['memory']);
     expect(capacityReasons(undefined)).toBeNull();
     expect(capacityReasons('memory')).toBeNull();
@@ -287,7 +287,7 @@ describe('labels, the command and capacity', () => {
     expect(hostShort([])).toBe(true);
     expect(hostShort(['queued'])).toBe(false);
     expect(hostShort(['promised'])).toBe(false);
-    // the reason `cpu` ended with E-70: a hub that still names it is read without it
+    // the reason `cpu` ended with E-71: a hub that still names it is read without it
     expect(capacityReasons(['cpu', 'queued'])).toEqual(['queued']);
     expect(hostShort(['memory', 'promised'])).toBe(true);
     expect(hostShort(['slots'])).toBe(true);

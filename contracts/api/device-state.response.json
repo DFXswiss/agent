@@ -219,6 +219,10 @@
                 ],
                 "description": "the task's GitHub identity (ADR-078 section 3)"
               },
+              "logs_read": {
+                "type": "boolean",
+                "description": "the hub ran a production log query for a session of the task that answered or has not finished (hub.log_query, ADR-775 section 3): no session of the task is started, resumed or moved to a model access outside Anthropic; kept after the task's close, the runner's wipe and a move to another device; absent means false"
+              },
               "task_closed": {
                 "type": "boolean",
                 "description": "the session's task is closed: its work VMs go at once (ADR-080 section 5); absent means false"
@@ -1040,6 +1044,21 @@
           "minItems": 1,
           "maxItems": 50
         },
+        "outside_claims": {
+          "type": "object",
+          "description": "ADR-775 section 3 (LOKI-02): sent while the hub may place sessions of one task on several devices (AGENT_HUB_CAPACITY_MOVE) and holds a login at the log store; the device then claims every start or resume of a session on a model access outside the permitted one at POST /v1/device/loki/claim before it makes it. Absent otherwise and from older hubs: the device claims nothing",
+          "properties": {
+            "api": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "claim interface version"
+            }
+          },
+          "required": [
+            "api"
+          ],
+          "additionalProperties": false
+        },
         "capacity_move": {
           "type": "object",
           "description": "ADR-631: sent by a hub that accepts everything of ADR-631 the runner sends - the outbox items session_release and child_prompt, the field jobs of a session transition, the stop reason device_short, the object kind workspace, workspace_copy of a test.run registration and the endpoints of /v1/device/ci-handovers (POST /v1/device/ci-handovers, POST /v1/device/ci-handovers/room, the report and the cancel of a handover); a hub sends it only from ADR-631 implementation step 5 on, when it accepts all of these (the hubs of steps 1 to 4 never send it). The runner sends them only to such a hub. Absent from older hubs",
@@ -1152,6 +1171,174 @@
           "type": "boolean",
           "const": true,
           "description": "ADR-631 section 8: sent while the hub runs with AGENT_HUB_CAPACITY_MOVE, this device is short for a CI check (a work or CI start waits in its VM queue) and another device has room; the CI area may then answer the controller's capacity probe with fits and hand the check over. A hint: the handover may still be refused. Absent: no room elsewhere"
+        },
+        "central": {
+          "type": "object",
+          "description": "rule E-62, ADR-538 step P1 (agent_hub.central.device_state): functions - the flag of the desired state, the functions that run centrally now (each while a valid central executor announced its feature: requests central.requests, operations central.operations, pull_outcomes central.pull_outcomes), empty for a device of an organization (D-538-1) and while no central executor announced one; executor - the device is named in a valid central certificate; certificates - the valid central certificates (empty for a device of an organization); operations - for a central executor, the accepted operations routed to it that are open; routed - this device's operations routed to a central executor, open or ended within the last hour. Always sent by a hub of this release, absent from older hubs",
+          "properties": {
+            "api": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "central interface version"
+            },
+            "functions": {
+              "type": "array",
+              "maxItems": 3,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "operations",
+                  "pull_outcomes",
+                  "requests"
+                ]
+              }
+            },
+            "executor": {
+              "type": "boolean"
+            },
+            "certificates": {
+              "type": "array",
+              "maxItems": 10000,
+              "items": {
+                "$ref": "objects.json#/$defs/central_certificate"
+              }
+            },
+            "operations": {
+              "type": "array",
+              "maxItems": 500,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "operation_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "org_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "wg_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "task_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "session_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "device_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "type": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z_]*(\\.[a-z][a-z_]*)+$",
+                    "maxLength": 64
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "accepted",
+                      "executing"
+                    ]
+                  },
+                  "params_event_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "github_identity": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "triggered_by": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "decided_at": {
+                    "$ref": "../common.json#/$defs/time"
+                  }
+                },
+                "required": [
+                  "operation_id",
+                  "org_id",
+                  "wg_id",
+                  "task_id",
+                  "session_id",
+                  "device_id",
+                  "type",
+                  "state",
+                  "params_event_id",
+                  "github_identity",
+                  "triggered_by",
+                  "decided_at"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "routed": {
+              "type": "array",
+              "maxItems": 500,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "operation_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "executor_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "state": {
+                    "$ref": "../common.json#/$defs/operation_state"
+                  },
+                  "error_code": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/operation_error_code"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "result_event_id": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "operation_id",
+                  "executor_id",
+                  "state",
+                  "error_code",
+                  "result_event_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "api",
+            "functions",
+            "executor",
+            "certificates",
+            "operations",
+            "routed"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

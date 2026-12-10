@@ -9,7 +9,7 @@ changes is what a current runner (ADR-364) puts into the existing counters of `c
 - `vm_slots_total`, `vm_slots_free`: no count of their own any more. They say how many VMs of the runner's default size
   (`VM_MEMORY_MIB`) the RAM above the host reserve holds, and how many fit into the memory that is really free now
   within the bounded promise (idle work VMs that give way included); `vm_slots_free` is 0 while the host's CPU is over
-  its bound (ended by E-70, ADR-819 section 8: the free slots follow the RAM only).
+  its bound (ended by E-71, ADR-819 section 8: the free slots follow the RAM only).
 
 Consumers: the hub's scheduler (ranking, a new VM needs `vm_slots_free + pool_ready > 0`) and its `capacity_low`
 (`vm_slots_free < 10 % of vm_slots_total`), which now says that the host is really short; the web client, which no

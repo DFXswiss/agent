@@ -1,4 +1,4 @@
-"""The load of the runner device for the hub's load score (ADR-819 section 2, rule E-70; 05-runner.md section 3.4).
+"""The load of the runner device for the hub's load score (ADR-819 section 2, rule E-71; 05-runner.md section 3.4).
 
 The runner measures two figures of the whole device and reports them in every regular heartbeat - the one of the 15 s
 period, never one sent early for a VM change, which reads no counters and carries no measurement

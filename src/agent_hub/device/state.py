@@ -19,8 +19,8 @@ provided by one area only. A field no area provides is sent empty: `[]`, `{}` fo
 `delivered_prompt_event_ids`, `null` for `platform_budget`, empty lists in `prompt_queue`. The optional fields of KOR-50
 (`model_fallback`, `dfx_keys`, `dfx_key_held`, from the models area) are left out while their value is `OMIT`:
 `dfx_keys` goes to the elected issuer only, `dfx_key_held` to org devices only; so are `limits` (the subagent settings
-of ADR-088, from the operations area) and `subscriptions` (KOR-69, from the subscriptions area) while no area provides
-them. Every provider reads in the same
+of ADR-088, from the operations area), `subscriptions` (KOR-69, from the subscriptions area) and `central` (ADR-538
+step P1, from the central area) while no area provides them. Every provider reads in the same
 transaction as the base fields.
 """
 
@@ -72,7 +72,9 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "task_modes": lambda: OMIT,
     "restore_reports": lambda: OMIT,  # always provided by the sessions area (`agent_hub.contexts.start_failures`)
     "platform_join": lambda: OMIT,  # ADR-471: the organizations a platform device may still join
+    "central": lambda: OMIT,  # ADR-538 step P1: always provided by the central area (`agent_hub.central`)
     "capacity_move": lambda: OMIT,  # ADR-631: only behind the gate `AGENT_HUB_CAPACITY_MOVE` (`agent_hub.capacity`)
+    "outside_claims": lambda: OMIT,  # ADR-775 section 3: only with that gate and a log login (`agent_hub.loki`)
     "handed_runs": lambda: OMIT,  # ADR-631 section 8: only while runs are handed to the device (`agent_hub.handover`)
     "ci_handovers": lambda: OMIT,  # ADR-631 section 8: only while CI checks are handed to the device
     "ci_handovers_out": lambda: OMIT,  # ADR-631 section 8: only while the device handed CI checks away

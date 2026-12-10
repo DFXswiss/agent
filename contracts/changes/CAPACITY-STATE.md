@@ -41,7 +41,7 @@ that is short of memory, and `vm_slots_free = 1` (derived from the room before t
 Roll-out: hub first, then runners. An older hub closes a heartbeat with an unknown capacity counter (1008); an older
 runner sends none of them and is judged as before; an older web client ignores `capacity_reasons`.
 
-**Amended by [E-70.md](E-70.md) (ADR-819, 2026-12-08).** The reason `cpu` leaves `capacity_reasons` (the list is
+**Amended by [E-71.md](E-71.md) (ADR-819, 2026-12-08).** The reason `cpu` leaves `capacity_reasons` (the list is
 `memory`, `promised`, `queued`, `slots`), and the sentence above about the placement order ends: the hub no longer
 ranks a device by its free RAM less its queue (`Capacity.host_free_mib` only feeds the reason `queued`), it places a
 session on the eligible device with the lowest load score. The memory counters and `capacity_low` with its memory

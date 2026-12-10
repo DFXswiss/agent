@@ -75,11 +75,17 @@ SPA_ROUTES = (
     "/settings/preferences",
     "/settings/connections",
     "/subscriptions",
+    "/subscriptions/all",
     "/subscriptions/usage",
+    "/subscriptions/usage/all",
+    "/subscriptions/usage/{subscription}",
     "/subscriptions/manage",
+    "/subscriptions/manage/all",
     "/subscriptions/access",
     "/platform/invites",
     "/platform/fleet",
+    "/platform/fleet/all",
+    "/platform/fleet/{device}",
     "/security",
 )
 

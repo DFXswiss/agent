@@ -14,6 +14,7 @@ import { topicLabel, usePeopleOf, useTopicsOf } from './tickets';
 import '../../../core/i18n/lazy/names';
 import '../../../core/i18n/lazy/ticketing';
 import '../../../core/i18n/lazy/tasks';
+import '../../../core/i18n/lazy/tickets';
 
 /** The grouping of the dashboard: none, or a grouping with its collapsed groups. */
 export interface Grouping {

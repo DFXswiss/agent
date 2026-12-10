@@ -5,6 +5,7 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { type CDPSession, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { WEB_DIR } from '../fixtures/env.ts';
+import { calmCheck } from './calm.ts';
 import { measuredFile } from './completeness.ts';
 import { liveLoad, liveWritten } from './data.ts';
 import { UNSEEDABLE } from './gaps.ts';
@@ -38,8 +39,8 @@ export const BUDGET = {
 const WAIT_FACTOR = 3;
 
 /**
- * Long tasks, frame gaps and the `event` frames of the live channel (`GET /v1/stream`, read with `fetch`) the page
- * received from its start (read by `measure`); add with `page.addInitScript`. The frames are counted on a tee of the
+ * Long tasks, frame gaps, the requests under way and the `event` frames of the live channel (`GET /v1/stream`, read
+ * with `fetch`) the page received from its start (read by `measure`); add with `page.addInitScript`. The frames are counted on a tee of the
  * response body, so the app reads the stream unchanged.
  */
 export function instrumentation(): void {
@@ -47,15 +48,23 @@ export function instrumentation(): void {
     __long: { start: number; duration: number }[];
     __gaps: number[];
     __events: number;
+    __pending: number;
   };
   w.__long = [];
   w.__gaps = [];
   w.__events = 0;
+  // requests under way, the live channel apart (it never ends): the calm-page guard reads a view once its data is
+  // there (`calm.ts`)
+  w.__pending = 0;
   const nativeFetch = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const response = await nativeFetch(input, init);
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    if (!url.includes('/v1/stream') || response.body === null) return response;
+    const live = url.includes('/v1/stream');
+    if (!live) w.__pending += 1;
+    const response = await nativeFetch(input, init).finally(() => {
+      if (!live) w.__pending -= 1;
+    });
+    if (!live || response.body === null) return response;
     const [app, counted] = response.body.tee();
     void (async () => {
       const reader = counted.getReader();
@@ -329,7 +338,8 @@ export async function calibrate(page: Page, info: Run): Promise<void> {
  * elements, reads the heap,
  * watches the main thread for a quiet window (or the live-load window), scrolls; prints one `KOR-35 …` line, records
  * every id, and fails listing each exceeded bound. Time budgets are scaled by the slowdown of the tab calibrated in
- * the run (`speed.ts`); element and heap bounds are not.
+ * the run (`speed.ts`); element and heap bounds are not. A view opened by its route (`route:<pattern>`) is also checked
+ * as a calm page (`calmCheck`, ADR-796), in both volume projects.
  */
 export async function measure(page: Page, info: TestInfo, id: string, options: MeasureOptions): Promise<Measurement> {
   const since = options.since ?? Date.now();
@@ -347,6 +357,9 @@ export async function measure(page: Page, info: TestInfo, id: string, options: M
   } catch {
     usableMs = null;
   }
+  // the calm-page guard (ADR-796, `calm.ts`): every view opened by its route, as it is right after it is ready -
+  // before the window moves of `grow` expand anything; its findings fail the test with the budget's, at the end
+  const calm = id.startsWith('route:') ? await calmCheck(page, info, id) : [];
   const moves: string[] = [];
   // everything after "usable" talks to the page; a page whose main thread never answers again is frozen – the very
   // failure the gate exists for – and is reported as such instead of hanging the test
@@ -465,6 +478,7 @@ export async function measure(page: Page, info: TestInfo, id: string, options: M
   record(result, shown);
   // soft: a test that measures several views goes on and measures (and records) each of them
   expect.soft(violations, `KOR-35 budget of ${id}`).toEqual([]);
+  expect.soft(calm, `ADR-796 calm page ${id}`).toEqual([]);
   return result;
 }
 

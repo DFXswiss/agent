@@ -79,7 +79,7 @@ pool clones in flight (rate protection of one process).
 
 ### 3. Admission rule
 
-> **Amended by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-70).** The VM of a session the hub placed is no longer refused for the
+> **Amended by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-71).** The VM of a session the hub placed is no longer refused for the
 > CPU: the runner measures and reports its CPU use and the hub places by it. A session's VM is refused only for
 > what is physically impossible (`memory`, `turn`, `disk`, `macos`, a VM that cannot be cloned or booted); the CPU
 > check stays for work, browser, test and CI VMs and for the warm pool.
@@ -156,7 +156,7 @@ of this section.
 
 ### 6. Follow-ups (each its own pull request, in this order)
 
-> **Amended by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-70).** Of step F1 (DEVICE-CPU) the two heartbeat counters `cpu_load_pct`
+> **Amended by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-71).** Of step F1 (DEVICE-CPU) the two heartbeat counters `cpu_load_pct`
 > and `cpu_load_max_pct`, the reason `cpu` of the capacity warning and the CPU bar against the admission's bound
 > are ended: the heartbeat carries the real CPU use and RAM use of the device (`cpu_use_pct`, `memory_use_pct`),
 > and the device card shows the load score with a CPU and a RAM bar. The memory counters, `capacity_low` with its
@@ -326,7 +326,7 @@ None.
 
 ## Addendum (2026-12-04, M6): the hub serves the figures of the warning
 
-> **Amended by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-70).** Of the figures below `cpu_use` is removed; every device row
+> **Amended by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-71).** Of the figures below `cpu_use` is removed; every device row
 > carries `load` instead (`{score_pct, cpu_pct, memory_pct, measured_at, fresh}`, null for a device that never
 > reported a measurement).
 

@@ -245,7 +245,11 @@ def extra(context: Any, local: list[keeper.Candidate]) -> list[keeper.Candidate]
         if link.local_only or link.candidate_key in known:
             continue
         known.add(link.candidate_key)
-        found.append(keeper.Candidate(link.session_id, link.repo, link.number, kept.forks.get(link.candidate_key, "")))
+        found.append(
+            keeper.Candidate(
+                link.session_id, link.repo, link.number, kept.forks.get(link.candidate_key, ""), link.task_id
+            )
+        )
     return found
 
 
@@ -514,9 +518,11 @@ async def _paths(
     name = f"watch-{item.session_id}-{hashlib.sha256(item.repo.lower().encode()).hexdigest()[:12]}-{item.number}"
     try:
         head = await merge_base.tree_files(client, item.repo, pull.head_sha)
-        scratch = await bulkio.run(snapshot.fresh, env.context, name)
+        scratch = await bulkio.run(snapshot.fresh, env.context, name, item.task_id or None)
         try:
-            found = await keeper.compute(env.context, client, item.repo, pull, head, scratch=scratch)
+            found = await keeper.compute(
+                env.context, client, item.repo, pull, head, scratch=scratch, task_id=item.task_id or None
+            )
         finally:
             await bulkio.run(snapshot.remove, env.context, name)
     except keeper.Skip as skip:
@@ -1021,7 +1027,7 @@ async def _link_round(
                 fork = kept.own_forks.get(link.candidate_key, fork)
             kept.forks[link.candidate_key] = fork
             found = Found(_mergeable(pull), fork=fork)
-            item = keeper.Candidate(link.session_id, link.repo, link.number, fork)
+            item = keeper.Candidate(link.session_id, link.repo, link.number, fork, link.task_id)
             if (
                 found.state == CONFLICT
                 and fork
@@ -1119,7 +1125,7 @@ async def relayed(deliverer: Any, link: Link, notice: dict[str, Any], found: Fou
     _actor_now, acts = await _acting(env, link.session_id, sealed_actor)
     # the prompt ID of the keeper row of this conflict, as the round's own notice: whether the agent took it stays
     # readable when the head moves with the same files (`_accepted`)
-    item = keeper.Candidate(link.session_id, link.repo, link.number, found.fork)
+    item = keeper.Candidate(link.session_id, link.repo, link.number, found.fork, link.task_id)
     row = await _row(env, item, found.base_sha)
     # the text of the row's own notice when the round built it (`Found.text`): one prompt ID carries one text, which the
     # keeper or the watch hand again later (`_lost`); the sealed text only when the round built none

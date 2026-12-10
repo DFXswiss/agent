@@ -39,12 +39,14 @@ from typing import Any, cast
 
 from psycopg import AsyncConnection
 
+from agent_runner import taskseal
 from agent_runner.crypto.encoding import b64u_decode, parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.event import check_header, open_event
 from agent_runner.crypto.log.events import check_event
 from agent_runner.crypto.log.verify import VerifiedLog
 from agent_runner.inbox.dispatch import Consumer, VerifiedEvent, consumers
+from agent_runner.operations import records as operation_records
 from agent_runner.orgs import audit
 from agent_runner.orgs.book import OrgBook, book_for
 from agent_runner.orgs.db import session
@@ -235,7 +237,14 @@ class Inbox:
     async def _commit(
         self, run: Run, conn: AsyncConnection[Any], org: str, item: _Item, result: VerifiedEvent | _Rejected | None
     ) -> None:
+        task_id = taskseal.task_of(cast(dict[str, Any], item.event).get("header"))
+        if isinstance(result, VerifiedEvent) and task_id is not None:
+            # a consumer keeps a task's event sealed with the task's key (`taskseal`): read or made before the
+            # transaction, so no file work runs in it
+            await operation_records.task_key(task_id)
         async with conn.transaction():
+            if isinstance(result, VerifiedEvent) and task_id is not None:
+                await taskseal.lock(conn, task_id)  # never while the task's wipe marks, deletes and destroys its key
             if isinstance(result, _Rejected):
                 await audit.reject(
                     self.context,

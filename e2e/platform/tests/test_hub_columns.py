@@ -49,8 +49,8 @@ def test_the_migration_parser_follows_added_dropped_and_renamed_columns(tmp_path
 
 def test_the_migration_parser_reads_every_column_of_one_alter_table_statement(tmp_path: Path) -> None:
     """One `ALTER TABLE` may add and drop several columns (hub migrations `0072_sample_vm_values` and
-    `0106_device_load`): each of them counts, a constraint added beside them is no column, and a statement of another
-    table or schema adds nothing here."""
+    `20261210092700_device_load`): each of them counts, a constraint added beside them is no column, and a statement of
+    another table or schema adds nothing here."""
     (tmp_path / "0001_a.sql").write_text(
         "CREATE TABLE hub.t (\n  a uuid NOT NULL,\n  b text,\n  c text,\n  PRIMARY KEY (a)\n);\n"
         "CREATE TABLE hub.u (\n  a uuid NOT NULL\n);\n"

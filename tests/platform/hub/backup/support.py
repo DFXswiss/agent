@@ -360,6 +360,31 @@ class Estate:
                 (company, writer.id, now),
             ),
             (
+                # the workgroup released for production logs and one log query a session ran (ADR-775)
+                "INSERT INTO hub.logs_release (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, true, %s, %s)",
+                (wg, org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id,"
+                " triggered_by, device_id, logql, range_start, range_end, row_limit, direction, outcome, entries,"
+                " started_at, finished_at) VALUES (%s, 1, %s, %s, %s, %s, %s, %s, %s, '{app=\"api\"}', %s, %s, 100,"
+                " 'backward', 'ok', 3, %s, %s)",
+                (
+                    operation,
+                    org,
+                    wg,
+                    self.task,
+                    self.session,
+                    writer.id,
+                    writer.id,
+                    device.id,
+                    now - timedelta(hours=1),
+                    now,
+                    now,
+                    now,
+                ),
+            ),
+            (
                 # an own rights profile of the org (ADR-094)
                 "INSERT INTO hub.agent_profile (scope, scope_id, org_id, name, operations, reads, updated_by,"
                 " updated_at) VALUES ('org', %s, %s, 'triage', %s, 'task', %s, %s)",
@@ -486,6 +511,11 @@ class Estate:
                 "INSERT INTO hub.platform_cred_wrap (user_id, cred_epoch, platform_epoch, wrap, wrapped_by, sig,"
                 " created_at) VALUES (%s, 1, 1, %s, %s, %s, %s)",
                 (writer.id, secrets.token_bytes(80), device.id, secrets.token_bytes(64), now),
+            ),
+            # a central certificate (ADR-538): hub-wide like the platform key
+            (
+                "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, 0, %s, %s)",
+                (device.id, secrets.token_bytes(64), now),
             ),
             ("UPDATE hub.metric_rollup_cursor SET received_through = %s", (now,)),
             (

@@ -1,4 +1,5 @@
-// Opening and measuring one view of the volume org: a full page load with the passkey unlock, then `measure`.
+// Opening and measuring one view of the volume org: a full page load with the passkey unlock, then `measure` (which
+// also checks a view opened by its route as a calm page, ADR-796).
 import type { Locator, Page, TestInfo } from '@playwright/test';
 import { type Measurement, measure } from './budget.ts';
 import type { VolumeUser } from './fixtures.ts';

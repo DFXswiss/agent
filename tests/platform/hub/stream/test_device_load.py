@@ -1,4 +1,4 @@
-"""U-HUB-stream (device load, ADR-819 sections 2, 3 and 9; rule E-70): every online device reports its CPU use and RAM
+"""U-HUB-stream (device load, ADR-819 sections 2, 3 and 9; rule E-71): every online device reports its CPU use and RAM
 use in the heartbeat it sends every 15 seconds, and the hub stores exactly one measurement per such heartbeat - stamped
 with its own clock, append-only (E-66) - and keeps the newest score on the device. A heartbeat without a measurement
 stores nothing; the two counters of a runner before the change are accepted and dropped."""
@@ -34,7 +34,7 @@ CAPACITY = {
     "pool_ready": 0,
 }
 INTERVAL_S = 15
-"""The owner's interval (E-70): every server is rated every 15 seconds."""
+"""The owner's interval (E-71): every server is rated every 15 seconds."""
 
 
 def rows(hub: HubHarness, device: str) -> list[tuple[datetime, int, int, int]]:

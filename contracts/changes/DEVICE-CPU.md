@@ -30,7 +30,7 @@ counters. The guest validates no part of `$defs/capacity` (`scripts/guest_versio
 Roll-out: hub first, then runners. An older hub closes a heartbeat with an unknown capacity counter (1008); an older
 runner sends none of them and is judged by its slots as before; an older web client ignores them.
 
-**Closed by [E-70.md](E-70.md) (ADR-819, 2026-12-08).** `cpu_load_pct`, `cpu_load_max_pct`, the reason `cpu` of the
+**Closed by [E-71.md](E-71.md) (ADR-819, 2026-12-08).** `cpu_load_pct`, `cpu_load_max_pct`, the reason `cpu` of the
 capacity warning, `cpu_use` of the device rows and the CPU bar against the bound end there: the load average is not
 the use of the CPU, and the bound was a ranking of the runner's own. A runner reports `cpu_use_pct` and
 `memory_use_pct` instead, and the device rows carry `load`. `memory_free_mib` stays as described above; it no longer

@@ -365,7 +365,7 @@ class VmManager:
         section 2 (`cpus` and `disk_free_mib` only when known), every input of the capacity warning - the memory free
         for a new VM, the really free memory, the promise and its bound, and the queue
         (contracts/changes/CAPACITY-STATE.md) - and the load measurement of the device (`cpu_use_pct` and
-        `memory_use_pct`, both or neither; `vm.hostload`, ADR-819, contracts/changes/E-70.md); no free slot without a
+        `memory_use_pct`, both or neither; `vm.hostload`, ADR-819, contracts/changes/E-71.md); no free slot without a
         ready golden and a VM. The runner only measures and reports: it compares neither figure with a bound, and the
         free slots say what the RAM holds, whatever the CPU.
 

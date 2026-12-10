@@ -5,7 +5,7 @@ test hub (`scripts/hub_test_server.py` starts it on `--port` with the hub's writ
 
 - `POST /devices {"online": bool, "pool_ready": int, "free": int, "cpu_use_pct"?: int, "cores"?: bool, "queued"?:
   int, "promised_full"?: bool}`: a new platform device with real keys (with `cpu_use_pct` it reports that CPU use,
-  its free, measured, promised and queued memory as a current runner does, CAPACITY-STATE and E-70; `cores` false
+  its free, measured, promised and queued memory as a current runner does, CAPACITY-STATE and E-71; `cores` false
   leaves its cores out, `queued` VMs wait in its queue, `promised_full` has every VM place promised). Every online
   device reports a load measurement with each heartbeat (ADR-819: without a fresh load score the hub places no
   session on a device), stored through the hub's own `agent_hub.stream.presence.record_load`: the given CPU use, else
@@ -34,7 +34,7 @@ test hub (`scripts/hub_test_server.py` starts it on `--port` with the hub's writ
   (`scripts/hub_test_requests.py`, WEB-09).
 - `POST /devices/<id>/{vms,metrics,usage,rollups}`: VMs, metric samples, usage and rollups of the monitoring screen
   (`scripts/hub_test_metrics.py`, WEB-12).
-- `POST|GET /volume/seed`, `POST /volume/{invite,joined,live}`: the data set of the volume gate
+- `POST|GET /volume/seed`, `POST /volume/{invite,joined,subscriptions,live}`: the data set of the volume gate
   (`scripts/hub_test_volume.py`, KOR-35), cached in a lane of the volume gate (`scripts/hub_test_volume_cache.py`,
   HOT-21).
 - `POST /sessions/<id>/orchestrator {"pairing_id", "pub", "pop", "fp", "forged"?}`: the keys of a main orchestrator
@@ -290,7 +290,7 @@ class Director:
         promised_full: bool = False,
     ) -> Json:
         """The capacity of a device with `free` VMs of room; with `cpu_use_pct` as a current runner reports it
-        (contracts/changes/CAPACITY-STATE.md, E-70.md): its cores (not with `cores` False, a runner that cannot read
+        (contracts/changes/CAPACITY-STATE.md, E-71.md): its cores (not with `cores` False, a runner that cannot read
         them), the memory free for a new VM, the measured free memory, the promise with its bound (twice the RAM
         above the reserve), `queued` VMs of the default size waiting in its queue, and its load measurement - the CPU
         use and the RAM use of the whole device (`memory_use_pct`). The CPU takes no VM slot: the free slots say only
@@ -649,6 +649,8 @@ def handler(director: Director) -> type[BaseHTTPRequestHandler]:
                 return dict(volume.admin_invite())
             if self.path == "/volume/joined":
                 return dict(volume.joined(str(body["user_id"])))
+            if self.path == "/volume/subscriptions":
+                return dict(volume.subscriptions(str(body["user_id"])))
             if self.path == "/volume/live":
                 return dict(volume.live_load(float(body.get("seconds", 10)), int(body.get("rate", 200))))
             return None
