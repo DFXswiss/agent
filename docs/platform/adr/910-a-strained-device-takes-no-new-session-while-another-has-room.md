@@ -135,5 +135,5 @@ that found a target before would find none.
   device busy, would wait although a device could take the session - a regression against ADR-819.
 - **A work VM on another device than its session**: rejected above (the workspace mirror and its sealing).
 - **Switching `AGENT_HUB_CAPACITY_MOVE` on in the code** (default on): it changes how running tasks behave - turns are
-  cut and repeated, tasks move - which is the operator's switch per environment (ADR-631 implementation note 1), not a
+  cut and repeated, tasks move - which is the owner's switch per environment (the hub's environment, ADR-631 implementation note 1), not a
   side effect of a merge.
