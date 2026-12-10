@@ -1460,6 +1460,11 @@ person; [ADR-642](../adr/642-every-view-in-one-place.md)).
 
 ### 5.2d History (`/o/:org/t/:task?tab=history`, tab History, ADR-455 §1)
 
+**Planned (ADR-906 §8 item 6, §11; built by WM-25, WM-15).** The tab gains the entries of the new task fields and
+actions, the entries of an offer, the runs of rules on the task and the mark of a rule on a change a rule made;
+a value that cannot be opened stays "locked", as below. Who builds which entry is rule 16 of
+work-management-work-packages.md; the text below describes the tab as built.
+
 Who changed which field of the task when, old → new, oldest first (`ui/task-tabs/history/`, `core/tasks/history.ts`).
 Not a store of its own: the join of the task's audit rows (`GET /v1/orgs/{org}/audit?task=`, paged back to the start, at
 most 20 pages of 200 rows) and its verified `task.meta` and `task.fields` events
@@ -1920,10 +1925,11 @@ is working on this task. Start one?" with "Start agent" and "Not now" (WM-15). *
 detail column:** WM-08 the column with the status button, assignee, reporter, type, priority, labels, project and
 epic or parent and the blocks "Model", "Details" and "Consumption"; WM-21 sprint and points; WM-22 start and due
 date; WM-17 time tracking and watchers with their two sub-pages. **No activity on this tab:** the tab
-"History" (§5.2d) stays the one place of the task's changes; WM-25 adds the entries of the new fields, WM-15 the
-runs of rules on the task and the mark of the rule on a change a rule made – also on the existing entry of a
-close when a rule completed the task, which closes it and stops its agent as completing by hand does (the word of
-the actor kind is the catalog key `audit.actor.automation`, WM-15); the Details tab links to it.
+"History" (§5.2d) stays the one place of the task's changes; it gains the entries of the new fields and actions,
+the entries of an offer, the runs of rules on the task and the mark of the rule on a change a rule made – also on
+the existing entry of a close when a rule completed the task, which closes it and stops its agent as completing by
+hand does. Who builds which of these is rule 16 and the table "Every function has one owner" of
+work-management-work-packages.md, not restated here; the Details tab links to the tab.
 Changing the project of a task asks, where the target project uses another workflow, for
 the status there (the statuses of the same category; between two projects of one workflow the status simply
 stays) and says that the sprint is left and a new key is given, and that the resolution stays; its

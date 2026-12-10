@@ -309,7 +309,7 @@ it:
 | the status, key, type, sub-tasks and sprint of a task that moves to another topic | WM-02 (status; the resolution stays), WM-03 (key, type, sub-tasks), WM-07 (sprint) |
 | the history entries of the new fields and of `task.rank`, `task.key`, `task.worklog`, `task.worklog_void`, `task.watch`, `task.unwatch`, `task.mention`; table columns, groups, import | WM-25 |
 | the history entries of an offer (`task.offer`, `task.offer_answer`) | WM-15 (web History tab), WM-14 (`task history`) |
-| a rule's changes in the history: the mark of a rule on an entry and the runs of rules in the History tab | WM-15 (web); the entry of `task history` of the agent tool identifies the rule and the run with WM-14 |
+| a rule's changes in the history: the mark of a rule on an entry and the runs of rules in the History tab | WM-15 (web); the entry of `task history` of the agent tool identifies the rule and the run with WM-14 – each for the kinds of row its reader shows when it merges; a rule's row of a kind WM-25's entries show (a rule's `task.watch`) is built and tested by whichever of WM-25 and WM-14 / WM-15 merges later (rule 16) |
 | the rows of a rule in the readers, for the kinds of row the readers show when each merges (`task.fields`, `task.close` with `by: "rule"`, WM-14's `task.offer` and `task.offer_answer`): the History tab and the actor's word on the audit page WM-15 (the key `audit.actor.automation`, an own branch in `web/src/core/tasks/history.ts` and `web/src/ui/task-tabs/history/HistoryTab.tsx`); `task history` WM-14 (an own branch in `src/agent_platform/taskhistory.py`, `by_agent` false) | as named; a rule's row of a kind WM-25's entries show (a rule's `task.watch`) is built and tested by whichever of WM-25 and WM-14 / WM-15 merges later (rule 16) |
 | completeness of the readers and of the lifted refusals (rule 16): every audit action of ADR-906 §11 has its entry wherever the base's readers show that kind of row – the History tab and `task history` for the `task.*` actions, the actor's word on the audit page, which keeps showing the action as its code (`web/src/ui/screens/audit/AuditView.tsx`, lines 379–380; no change of that page) –, and every part of the list "Refusals a command opens" (a reason, the failed conditions, the allowed transitions, the stored version, the pointers) is lifted by every command that can meet its refusal | WM-26 (the acceptance, when every package is merged) |
 
@@ -431,7 +431,10 @@ Shared files and how the parallel packages avoid each other:
   the transaction of an archive with `move_to` and of each step of a workflow change; the refusal to save anything
   that names an archived status), the backfill of `status_at` (the newest audit row of a status change of the task
   where one exists, else `closed_at`, else `created_at`), the answer of the transitions read under the built-in
-  workflow, `resolution_required` not checked while the switch is off, an archived status treated as invalid by
+  workflow, **the exemption while the switch is off** (a condition whose satisfying field is a field of the
+  feature is not checked then, ADR-906 §11 item 2: this package builds the rule and tests it for its own
+  `resolution_required`; WM-07 tests it for `points_required` and WM-09 for `due_date_required`, each with its
+  condition; `assignee_required`, `children_completed`, `no_agent_working` and `actor_in` stay checked), an archived status treated as invalid by
   the trigger, its query fields (`status`, `statusChanged`, `resolution`) with their vectors, `task list --status`,
   one audit row per changed task, **the read of a topic's configuration** (`GET /v1/orgs/{org}/topics/work` and
   `…/topics/{topic}/work` with `topic_work {topic_id, workflow_id, change_pending}`, §1 item 16; WM-03 adds
@@ -606,7 +609,8 @@ Shared files and how the parallel packages avoid each other:
   `sprint_health` from the sprint's dates and the current rows, as `summary.sprint` of the board view and alone
   by `GET …/sprints/{sprint}/health`; `sprint health`), the point sums of
   `task_reader.children`, `task list --sprint`, the kind
-  `sprint.profile`, the condition `points_required`, the notification `sprint.state` through WM-16a's function, a
+  `sprint.profile`, the condition `points_required` (not checked while the switch is off, with its test: `points`
+  is refused then, ADR-906 §11 item 2), the notification `sprint.state` through WM-16a's function, a
   sprint started empty, the bound of the target sprint on completion (`moved`, `to_backlog`, `left`), one audit row
   per task whose sprint changes (also sub-tasks that follow), its query fields (`sprint`, `points`, the sprint
   functions), the
@@ -657,7 +661,8 @@ Shared files and how the parallel packages avoid each other:
 - **Scope:** ADR-906 §5 at the hub: the two columns, filters and `order=due` (`task list --due-before --due-after
   --order due`), the timeline route with epics and
   children by rank, spans and late links (the progress of an epic's children is `readers[].children`, not a field
-  of the row), the condition `due_date_required`, the notification `task.due` with the
+  of the row), the condition `due_date_required` (not checked while the switch is off, with its test: `due_date`
+  is refused then, ADR-906 §11 item 2), the notification `task.due` with the
   daily job `work.due` through WM-16a's function (the day before and the due day as UTC days, the job once after
   00:00 UTC), the commands.
 - **Tests:** hub (the date check, spans from the children, late links, the window bound, `task.due`
@@ -747,7 +752,7 @@ Shared files and how the parallel packages avoid each other:
   kind – the entry of a rule's row keeps the shape `audit_actor` gives an agent's row for its person: `actor` is
   the name of the person of `on_behalf_of` (the rule's author), so ADR-455 §1's "`actor` is the name of the
   person" holds, and the entry identifies the rule and the run by keys this package names and writes into
-  ADR-906 §8 item 6 and the status note of ADR-455 (rule 16); the entries of its own actions `task.offer` and
+  ADR-906 §8 item 6, agent-parity.md and the status note of ADR-455 (rule 16); the entries of its own actions `task.offer` and
   `task.offer_answer`; the rows of a rule for the kinds of row the reader shows when this package merges
   (`task.fields`, `task.close`, and a kind WM-25 has added by then – else WM-25 covers it, rule 16) – **without** adding
   `automation` to its tuple `AGENT_ACTORS` (line 56), because that tuple also sets `by_agent` (line 141) and a
@@ -1028,8 +1033,8 @@ Shared files and how the parallel packages avoid each other:
   WM-08); grouping by type, sprint, epic and status name; the history entries of the new fields (old → new, from the audit
   rows `task.fields`, `task.rank`, `task.key`, `task.worklog`, `task.worklog_void`, `task.watch`, `task.unwatch`
   and `task.mention` – in the web's History tab and in `task history` of the agent tool, each by the existing
-  rules of its reader; the names of the entry fields, and what an entry shows where a name cannot be opened (a
-  parent whose title is locked), are this package's to settle and to write into ADR-906, rule 16. The mark of a
+  rules of its reader; the entry field names are this package's to settle and to write into ADR-906 and
+  agent-parity.md (rule 16); a value that cannot be opened is shown as locked, as ADR-455 §1 says. The mark of a
   rule's change, the runs and the entries of an offer are WM-15's (web) and WM-14's (tool); **a rule's row of a
   kind this package adds** – a rule's `task.watch` – is decided per reader: in `task history` this package
   builds and tests it when WM-14 is merged before it, else WM-14 does; in the History tab this package builds

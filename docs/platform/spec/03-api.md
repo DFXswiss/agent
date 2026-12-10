@@ -1171,9 +1171,10 @@ task has a `rank` (trigger `task_rank_assign`), `status_at` follows every change
 `task_status_sync`), `status_id` NULL is the valid default status, and the two report projections are written with
 every audit row – so switching on needs no data step. **Integrity never switches off** (ADR-906 §11 item 2): in a
 topic that has an own workflow the transition checks of the fields route and the refusal while a workflow change is
-pending apply also while the switch is false (with the existing field `status`; `status_id` is refused then, and the
-one condition `resolution_required` is not checked, because `resolution_id` is refused as well: the task completes
-with the built-in "Done"), the job
+pending apply also while the switch is false (with the existing field `status`; `status_id` is refused then, and a
+condition whose satisfying field is a field of the feature is not checked, because that field is refused as well:
+`resolution_required` – the task completes with the built-in "Done" –, `points_required` and `due_date_required`;
+`assignee_required`, `children_completed`, `no_agent_working` and `actor_in` stay checked), the job
 `work.workflow_change` finishes a pending change, the triggers of ADR-906 §2 item 9 keep a valid status, the keys,
 the topic of sub-tasks, the sprint and a tree in one workgroup, and closed ⇔ `completed` holds. **Keys:** the switch gates the start of a topic's keys (`POST …/keys/start`), the key routes and
 the user interface; a topic whose keys were started gives every task that gets the topic its next number whatever
@@ -1206,15 +1207,16 @@ topic move with sub-tasks) can tell of an unreadable task; configuration never d
 (archiving a status always names `move_to`, a workflow change maps every live non-default status of the old
 workflow, neither is bounded by the number of tasks, and the default status of a category never changes); a rule
 names no task. **Three recorded exceptions, the complete list,** reveal a bare fact about tasks the caller may not
-read, never an ID, title, key, status, text or list: (3) the rank – `task_row.rank` is one order over all tasks of
-the organization, so its gaps, its length, a spread and the rank of a new task depend on tasks the caller may not
-read and tell that other tasks exist and roughly where they stand, nothing else; a board, a backlog and a sprint
-span workgroups, and a rank per workgroup could not store the order of two cards of different workgroups; (1) a
+read, never an ID, title, key, status, text or list: (1) a
 bound over a sprint or a rule – the 1 000 tasks of a
 sprint (`413 quota_exceeded`, and the `to_backlog` of a completion into a full sprint) and the hub's throttling or
 disabling of a rule are counted over all tasks, because a bound per reader would be none; (2) a key number, like
 `#<number>`, is the next of a counter over all tasks of the topic, and `GET …/keys/{number}` is `404` alike for a
-number never given and for one of an unreadable task; no route answers a counter itself.
+number never given and for one of an unreadable task; no route answers a counter itself; (3) the rank –
+`task_row.rank` is one order over all tasks of
+the organization, so its gaps, its length, a spread and the rank of a new task depend on tasks the caller may not
+read and tell that other tasks exist and roughly where they stand, nothing else; a board, a backlog and a sprint
+span workgroups, and a rank per workgroup could not store the order of two cards of different workgroups.
 
 **Existing routes that gain fields.** All optional; an absent field changes nothing. No second route writes a field
 of a task, lists tasks or counts them: the three routes that do it today are extended (REVIEW.md, "Use what already

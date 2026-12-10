@@ -219,7 +219,7 @@ changes a task column that is not in it):
 | a rank request; a spread | `rank` | tasks the caller may write; a spread up to 200 neighbours, order unchanged | `task.rank`; a spread: `row_history` only |
 | the trigger `task_status_sync` | `status_id` (to NULL), `resolution_id` (to NULL when `status` is not `completed`), `status_at` | the task of the statement | "a repair by a trigger" in the table above; `status_at` is no repair but the time of the change the statement made |
 | the triggers `task_sprint_topic`, `task_subtask_topic` | `sprint_id` (to NULL); `topic_id` of sub-tasks | the task of the statement; its sub-tasks | "a repair by a trigger" in the table above |
-| the triggers `task_rank_assign`, `task_key_assign`, `task_tree_workgroup` | `rank` of a new task; none (rows of `task_key`); none (it refuses a parent or child of another workgroup) | the inserted task, or the task whose topic or parent changes | `task.create`; `task.key`; – |
+| the triggers `task_rank_assign`, `task_key_assign`, `task_tree_workgroup` | `rank` of a new task; none (rows of `task_key`); none (it refuses a parent or child of another workgroup) | the inserted task, or the task whose topic or parent changes | `task.create`; `task.key`, written by the route of this release that inserts or moves the task – a trigger writes no audit row, so a key the trigger gives to a task that the code of a previous release inserted or moved has no `task.key` row, and the kept `task_key` row (`assigned_at`, and `ended_at` of the key it ends) is its record; – |
 | the jobs `work.automation` and `work.due` | none of their own: a rule's actions are the first row; `work.due` writes notifications and events | – | – |
 | archiving or restoring an own type, a resolution, a workflow, a board, a column or a rule; editing a workflow's transitions, a default status's name or position, a board, a rule, a topic's types; unarchiving a sprint; answering an offer; watching; a mention | none | – | the audit row of the configuration or act |
 
@@ -1929,10 +1929,14 @@ calm. *A second header row for the project:* navigation in the header, which ADR
      transition checks and conditions of a task in a topic with an own workflow (a `PUT …/fields {status}` of any
      client is checked as section 1 item 9 says, also with the switch off); the refusal of a status change while a
      workflow change of the topic is pending; the job `work.workflow_change`, which finishes a change that was
-     started – a pending change never stops half-way because the switch turned; one condition is not checked while the
-     switch is off – `resolution_required`, because the field that satisfies it (`resolution_id`) is refused then:
+     started – a pending change never stops half-way because the switch turned; **while the switch is off, a condition whose satisfying
+     field is a field of the feature is not checked**, because that field is refused then and nobody could
+     satisfy the condition – of the catalog of section 1 item 7 these are `resolution_required` (`resolution_id`;
      a task completed through `PUT …/fields {status}` gets the built-in resolution "Done", as under the built-in
-     workflow –; the triggers of section 2 item 9 (a valid
+     workflow), `points_required` (`points`) and `due_date_required` (`due_date`); the others stay checked:
+     `assignee_required` (the existing field `assignee_id`), `children_completed` (no field satisfies it – the
+     children are completed), `no_agent_working` and `actor_in`. Each package that adds such a condition tests
+     the exemption (WM-02, WM-07, WM-09) –; the triggers of section 2 item 9 (a valid
      status, a key, the topic of sub-tasks, the sprint, parent and child in one workgroup); closed ⇔ `completed`;
      an open offer of a rule ends when an agent starts on its task (section 8 item 5), so no offer outlives the
      state it asked about.
