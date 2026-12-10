@@ -1948,9 +1948,10 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
   the history of each in its charts.
 - List (windowed, §7.1; newest device first): label (decrypted `device.profile`), kind (platform/org), online state,
   last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, first the
-  device's **load** (rule E-71, ADR-819 §10): its one load score in percent ("Load 63 %", the number the hub places new
+  device's **load** (rule E-71, ADR-819 §10): its one load score in percent ("Load 63%", the number the hub places new
   sessions by) with its two inputs as two bars of one style, one under the other – the CPU use and the RAM use of the
-  whole device ("CPU 63 % in use", "Memory of the device 47 % in use"; they carry no verdict and are never red) –, all
+  whole device ("CPU 63% in use", "Memory of the device 47% in use"; they carry no verdict and are never red; each
+  percentage is written for the locale through `Intl`, `formatPercent`, §12.3c C10) –, all
   read from the hub's `load` of the row; a score the hub does not count as fresh (`load.fresh`, the client judges no
   age) is greyed with "no current measurement", a device that never reported one shows a dash ("Load –"); no second
   card, list or page shows the score. Then the memory bar of the VM budget ("229 of 488 GiB memory in use"), red
@@ -2055,7 +2056,7 @@ all still shown, in these places:
   "needs attention first", name, most VMs, highest CPU use and highest memory use, and the filters state (visible),
   kind and "needs attention" (behind "More filters").
 - **One device** `/platform/fleet/:device`: every value of the device listed below (kind, states, reachability, the
-  capacity-low badge, the load score beside it ("Load 63 %", the hub's `load`, ADR-819 §10, through the component of
+  capacity-low badge, the load score beside it ("Load 63%", the hub's `load`, ADR-819 §10, through the component of
   the device card; the landing page and the full list do not show it), the age of its values, version, uptime, the last contact as a relative time with the exact
   time on demand, CPU, memory, disk, network, the organizations) and its VMs in the six groups, each a disclosure
   with its count that is closed unless the group needs attention – it holds a VM set aside, or a VM whose memory
@@ -2075,7 +2076,7 @@ The data behind these three pages, as the hub delivers it (where each value stan
 - Every device of the platform, platform and org devices of every org, newest enrolment first: name (the decrypted
   label where the admin reads the device's org, else the runner's hardware name, else "Device without a readable
   name" with the copy control of its ID), kind, state other than active, online/offline, reachable, capacity-low
-  badge, the load score ("Load 63 %", the hub's `load`, ADR-819), version, uptime, last seen, CPU as cores used of the CPUs present (with the hub's `cpu_share`), memory and
+  badge, the load score ("Load 63%", the hub's `load`, ADR-819), version, uptime, last seen, CPU as cores used of the CPUs present (with the hub's `cpu_share`), memory and
   disk as used of present, network (the hub's rate of the newest sample, else totals), the owning org of an org device
   or the orgs a platform device serves. The hub's `summary`: devices, online, VMs of the whole platform, counted
   before any cap; its figures stand at the top of `/platform/fleet`.

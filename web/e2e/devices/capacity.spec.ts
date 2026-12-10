@@ -1,6 +1,6 @@
 // The capacity of a device card (06-web.md section 7.3, contracts/changes/E-71.md, CAPACITY-STATE.md) against the
 // real hub and the device double, on the desktop and both phones: a device whose CPU is fully in use while most of its
-// memory is free shows its load score first - "Load 100 %", the one number the hub places new sessions by - with the
+// memory is free shows its load score first - "Load 100%", the one number the hub places new sessions by - with the
 // CPU use and the RAM use of the whole device as two bars of one style, one under the other, then the memory bar of
 // its VM budget with the memory promised to its VMs; a busy CPU is no capacity warning. The page keeps the layout,
 // touch-target and accessibility checks of every signed-in route. A device with VMs waiting in its queue, and one
@@ -40,10 +40,10 @@ test('a device card shows the load score with a CPU and a RAM bar; a CPU fully i
   const cpu = item.getByTestId('devices.item.cpu');
   const ram = item.getByTestId('devices.item.ram');
   const memory = item.getByTestId('devices.item.memory');
-  await expect(load).toHaveText(/^Load 100\s%$/);
+  await expect(load).toHaveText(/^Load 100%$/);
   await expect(load).toHaveAttribute('data-load', 'fresh');
-  await expect(cpu).toHaveText(/^CPU 100\s% in use$/);
-  await expect(ram).toHaveText(/^Memory of the device 25\s% in use$/);
+  await expect(cpu).toHaveText(/^CPU 100% in use$/);
+  await expect(ram).toHaveText(/^Memory of the device 25% in use$/);
   // the bars of the load carry no verdict: nothing is "short"
   await expect(cpu).toHaveAttribute('data-short', 'false');
   await expect(ram).toHaveAttribute('data-short', 'false');
@@ -71,11 +71,11 @@ test('a device card shows the load score with a CPU and a RAM bar; a CPU fully i
 });
 
 test('a device that reports no figures of its own still shows the load the hub stored', async ({ page, baseURL }) => {
-  // the double's default measurement: 10 % CPU, 25 % of its VM memory in use
+  // the double's default measurement: 10% CPU, 25% of its VM memory in use
   const item = await assigned(page, baseURL!, { free: 6, poolReady: 0 });
-  await expect(item.getByTestId('devices.item.load')).toHaveText(/^Load 25\s%$/);
-  await expect(item.getByTestId('devices.item.cpu')).toHaveText(/^CPU 10\s% in use$/);
-  await expect(item.getByTestId('devices.item.ram')).toHaveText(/^Memory of the device 25\s% in use$/);
+  await expect(item.getByTestId('devices.item.load')).toHaveText(/^Load 25%$/);
+  await expect(item.getByTestId('devices.item.cpu')).toHaveText(/^CPU 10% in use$/);
+  await expect(item.getByTestId('devices.item.ram')).toHaveText(/^Memory of the device 25% in use$/);
   await expect(item.getByTestId('devices.item.capacity-low')).toHaveCount(0);
 });
 

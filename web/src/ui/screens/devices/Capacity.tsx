@@ -1,6 +1,7 @@
 // The capacity of a device card (06-web.md section 7.3, contracts/changes/E-71.md, CAPACITY-STATE.md): first the
-// device's load – its one score in percent (`LoadFigure`: "Load 63 %", the number the hub places new sessions by) with
-// its two inputs as bars of one style, the CPU use and the RAM use of the whole device (`load`) – then the memory the
+// device's load – its one score in percent (`LoadFigure`: "Load 63%", the number the hub places new sessions by) with
+// its two inputs as bars of one style, the CPU use and the RAM use of the whole device (`load`), each percentage
+// written for the reader's locale (`formatPercent`) – then the memory the
 // host really uses of the RAM above its reserve (`memory_use`: the room for VMs, not load), with the memory promised to
 // the VMs and the VMs waiting in the device's queue beside it, red while the hub says the memory is short, and the
 // capacity-low badge with what the hub found short (`capacity_reasons`) and its (i): the rule, with the device's
@@ -10,6 +11,7 @@ import '../../../core/i18n/lazy/device-card';
 import { useEffect, useRef, useState } from 'react';
 import '../../../core/i18n/lazy/capacity';
 import { useI18n } from '../../i18n';
+import { formatPercent } from '../../../core/monitoring/units';
 import { capacityReasons, count } from '../../../core/org/capacity';
 import { type HubDevice, memoryFigures } from '../../../core/org/devices';
 import { Explain } from '../../responsive/Explain';
@@ -61,7 +63,7 @@ function useGib() {
  *  budget with the promised and the queued memory beside it, red while the hub says the memory is short (the really
  *  free memory or an older runner's VM slots, `capacity_reasons`). */
 export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const gib = useGib();
   const memory = hub.memory_use;
   const used = wholeGib(memory.used_mib);
@@ -82,7 +84,7 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
         {load !== null && load.cpu_pct !== null && (
           <Bar
             testId="devices.item.cpu"
-            text={t('capacity.load.cpu', { percent: load.cpu_pct })}
+            text={t('capacity.load.cpu', { percent: formatPercent(load.cpu_pct / 100, locale) })}
             share={load.cpu_pct / 100}
             short={false}
             now={load.cpu_pct}
@@ -92,7 +94,7 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
         {load !== null && load.memory_pct !== null && (
           <Bar
             testId="devices.item.ram"
-            text={t('capacity.load.memory', { percent: load.memory_pct })}
+            text={t('capacity.load.memory', { percent: formatPercent(load.memory_pct / 100, locale) })}
             share={load.memory_pct / 100}
             short={false}
             now={load.memory_pct}

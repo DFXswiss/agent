@@ -860,27 +860,27 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
     };
     // a CPU at 100 % is the device's load and no warning: the warning shows room for a new VM
     expect(await texts(busy!)).toEqual({
-      load: 'Load 100 %',
-      cpu: 'CPU 100 % in use',
-      ram: 'Memory of the device 47 % in use',
+      load: 'Load 100%',
+      cpu: 'CPU 100% in use',
+      ram: 'Memory of the device 47% in use',
       memory: '229 of 488 GiB memory in use',
       short: 'false',
       badge: null,
       reasons: null,
     });
     expect(await texts(both!)).toEqual({
-      load: 'Load 95 %',
-      cpu: 'CPU 95 % in use',
-      ram: 'Memory of the device 94 % in use',
+      load: 'Load 95%',
+      cpu: 'CPU 95% in use',
+      ram: 'Memory of the device 94% in use',
       memory: '60 of 64 GiB memory in use',
       short: 'true',
       badge: 'Capacity low: memory',
       reasons: 'memory',
     });
     expect(await texts(calm!)).toEqual({
-      load: 'Load 50 %',
-      cpu: 'CPU 50 % in use',
-      ram: 'Memory of the device 13 % in use',
+      load: 'Load 50%',
+      cpu: 'CPU 50% in use',
+      ram: 'Memory of the device 13% in use',
       memory: '8 of 64 GiB memory in use',
       short: 'false',
       badge: null,
@@ -901,11 +901,11 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
   it('shows the load first: the score, then the CPU and the RAM use as two bars without a verdict', async () => {
     const row = await shown(BUSY, BUSY_SERVED);
     const load = within(row).getByTestId('devices.item.load');
-    expect(load).toHaveTextContent(/^Load 100 %$/);
+    expect(load).toHaveTextContent(/^Load 100%$/);
     expect(load).toHaveAttribute('data-load', 'fresh');
     expect(load.className).toContain('text-gray-900');
     const cpu = within(row).getByTestId('devices.item.cpu');
-    expect(cpu).toHaveTextContent(/^CPU 100 % in use$/);
+    expect(cpu).toHaveTextContent(/^CPU 100% in use$/);
     // the bars of the load carry no verdict: the score orders the devices, nothing is "short"
     expect(cpu).toHaveAttribute('data-short', 'false');
     expect(bar(cpu).className).toContain('bg-blue-700');
@@ -914,9 +914,9 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
     expect(meter).toHaveAttribute('aria-valuenow', '100');
     expect(meter).toHaveAttribute('aria-valuemax', '100');
     // a percent sign keeps its number on the same line (a no-break space)
-    expect(meter).toHaveAccessibleName('CPU 100\u00a0% in use');
+    expect(meter).toHaveAccessibleName('CPU 100% in use');
     const ram = within(row).getByTestId('devices.item.ram');
-    expect(ram).toHaveTextContent(/^Memory of the device 47 % in use$/);
+    expect(ram).toHaveTextContent(/^Memory of the device 47% in use$/);
     expect(ram).toHaveAttribute('data-short', 'false');
     expect(bar(ram).style.width).toBe('47%');
     expect(within(ram).getByRole('meter')).toHaveAttribute('aria-valuenow', '47');
@@ -952,12 +952,12 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
   it('greys a score the hub does not count as fresh and says that there is no current measurement', async () => {
     const row = await shown(BUSY, { ...BUSY_SERVED, load: loadOf(63, 47, false) });
     const load = within(row).getByTestId('devices.item.load');
-    expect(load).toHaveTextContent(/^Load 63 % · no current measurement$/);
+    expect(load).toHaveTextContent(/^Load 63% · no current measurement$/);
     expect(load).toHaveAttribute('data-load', 'stale');
     expect(load.className).toContain('text-gray-600');
     // the hub judges the age (`fresh`); the client compares no time
-    expect(within(row).getByTestId('devices.item.cpu')).toHaveTextContent('CPU 63 % in use');
-    expect(within(row).getByTestId('devices.item.ram')).toHaveTextContent('Memory of the device 47 % in use');
+    expect(within(row).getByTestId('devices.item.cpu')).toHaveTextContent('CPU 63% in use');
+    expect(within(row).getByTestId('devices.item.ram')).toHaveTextContent('Memory of the device 47% in use');
   });
 
   it('shows a dash for a device that never reported a measurement, and the score alone without its figures', async () => {
@@ -969,7 +969,7 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
     expect(within(row).queryByTestId('devices.item.ram')).toBeNull();
     cleanup();
     row = await shown(BUSY, { ...BUSY_SERVED, load: { ...loadOf(63, 47), cpu_pct: null, memory_pct: null } });
-    expect(within(row).getByTestId('devices.item.load')).toHaveTextContent(/^Load 63 %$/);
+    expect(within(row).getByTestId('devices.item.load')).toHaveTextContent(/^Load 63%$/);
     expect(within(row).queryByTestId('devices.item.cpu')).toBeNull();
     expect(within(row).queryByTestId('devices.item.ram')).toBeNull();
   });
@@ -978,9 +978,9 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
     const row = await shown(TIGHT, TIGHT_SERVED);
     expect(within(row).getByTestId('devices.item.memory')).toHaveAttribute('data-short', 'true');
     expect(bar(within(row).getByTestId('devices.item.memory')).className).toContain('bg-red-700');
-    // the load of the device is its own figure: 92 % of its RAM in use, a bar without a verdict
-    expect(within(row).getByTestId('devices.item.load')).toHaveTextContent(/^Load 92 %$/);
-    expect(within(row).getByTestId('devices.item.cpu')).toHaveTextContent('CPU 6 % in use');
+    // the load of the device is its own figure: 92% of its RAM in use, a bar without a verdict
+    expect(within(row).getByTestId('devices.item.load')).toHaveTextContent(/^Load 92%$/);
+    expect(within(row).getByTestId('devices.item.cpu')).toHaveTextContent('CPU 6% in use');
     expect(bar(within(row).getByTestId('devices.item.cpu')).style.width).toBe('6%');
     expect(within(row).getByTestId('devices.item.ram')).toHaveAttribute('data-short', 'false');
     const badge = within(row).getByTestId('devices.item.capacity-low');
@@ -1183,7 +1183,7 @@ describe('what is short, with its numbers (CAPACITY-STATE)', () => {
     const line = why(row);
     // the device's load is the figure above the bars, no line of the warning (E-71)
     expect(screen.queryByTestId('devices.capacity-low.why.cpu')).toBeNull();
-    expect(within(row).getByTestId('devices.item.load')).toHaveTextContent(/^Load 59 %$/);
+    expect(within(row).getByTestId('devices.item.load')).toHaveTextContent(/^Load 59%$/);
     expect(line('memory')).toHaveTextContent(
       'Memory: 11.5 of 28 GiB really free (measured), at least 10 % (2.8 GiB) – not low.',
     );
@@ -1265,7 +1265,7 @@ describe('what is short, with its numbers (CAPACITY-STATE)', () => {
       load: { ...M6.load!, score_pct: 100, cpu_pct: 100 },
     });
     expect(within(row).getByTestId('devices.item.cpu')).toHaveAttribute('data-short', 'false');
-    expect(within(row).getByTestId('devices.item.load')).toHaveTextContent(/^Load 100 %$/);
+    expect(within(row).getByTestId('devices.item.load')).toHaveTextContent(/^Load 100%$/);
     expect(within(row).queryByTestId('devices.item.capacity-low')).toBeNull();
   });
 

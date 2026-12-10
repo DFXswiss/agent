@@ -1,9 +1,9 @@
 {
-  "load": "Auslastung {score} %",
-  "load.stale": "Auslastung {score} % · keine aktuelle Messung",
+  "load": "Auslastung {score}",
+  "load.stale": "Auslastung {score} · keine aktuelle Messung",
   "load.none": "Auslastung –",
-  "load.cpu": "CPU zu {percent} % ausgelastet",
-  "load.memory": "Arbeitsspeicher des Geräts zu {percent} % belegt",
+  "load.cpu": "CPU zu {percent} ausgelastet",
+  "load.memory": "Arbeitsspeicher des Geräts zu {percent} belegt",
   "promised": "{promised} von höchstens {max} GiB an VMs zugesagt",
   "queued": "Warteschlange: {count} VM(s) mit {memory} GiB",
   "low.host": "Kapazität knapp: {what}",

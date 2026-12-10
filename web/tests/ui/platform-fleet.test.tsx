@@ -812,14 +812,14 @@ describe('platform overview: one device', () => {
     // the page of the device names its load score beside the warning (ADR-819 section 10): the hub's `load`, through
     // the component of the device card; greyed with its note while the hub does not count the score as fresh
     const load = within(device).getByTestId('platform-fleet.device.load');
-    expect(load).toHaveTextContent(/^Load 59 %$/);
+    expect(load).toHaveTextContent(/^Load 59%$/);
     expect(load).toHaveAttribute('data-load', 'fresh');
     void view.router.navigate(`/platform/fleet/${OTHER_DEVICE}`);
     await waitFor(() =>
       expect(screen.getByTestId('platform-fleet.device')).toHaveAttribute('data-device', OTHER_DEVICE),
     );
     const stale = screen.getByTestId('platform-fleet.device.load');
-    expect(stale).toHaveTextContent(/^Load 95 % · no current measurement$/);
+    expect(stale).toHaveTextContent(/^Load 95% · no current measurement$/);
     expect(stale).toHaveAttribute('data-load', 'stale');
   });
 

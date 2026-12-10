@@ -91,9 +91,9 @@ test('shows device, VM and session with units, live values, charts and the capac
   // in the charts only
   await expect(item.getByTestId('devices.item.memory')).toContainText(/^\d+ of \d+ GiB memory in use$/);
   // the device's load (ADR-819): the hub's `load` as one score with its CPU use and RAM use as two bars
-  await expect(item.getByTestId('devices.item.load')).toHaveText(/^Load \d+\s%$/);
-  await expect(item.getByTestId('devices.item.cpu')).toHaveText(/^CPU 50\s% in use$/);
-  await expect(item.getByTestId('devices.item.ram')).toHaveText(/^Memory of the device \d+\s% in use$/);
+  await expect(item.getByTestId('devices.item.load')).toHaveText(/^Load \d+%$/);
+  await expect(item.getByTestId('devices.item.cpu')).toHaveText(/^CPU 50% in use$/);
+  await expect(item.getByTestId('devices.item.ram')).toHaveText(/^Memory of the device \d+% in use$/);
   await expect(item.getByTestId('devices.item.disk')).toContainText('200 GiB of 1,000 GiB disk space in use');
   await expect(item.getByTestId('devices.item.uptime')).toContainText('Running for 3 d 4 h');
   await expect(item.getByTestId('devices.item.reachable')).toHaveCount(0);

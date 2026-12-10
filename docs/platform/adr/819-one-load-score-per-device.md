@@ -373,8 +373,11 @@ One figure, the score in percent, wherever a device is shown - and each view in 
 ([E-61](../KONZEPT.md#e-61), ADR-760 of the open pull request #760 for the device card):
 
 - **Web, devices page** (`web/src/ui/screens/devices/Capacity.tsx`): the device card shows "Auslastung 63 %" / "Load
-  63 %" as its first capacity figure, with the two inputs as its two bars - CPU use and RAM use in percent of the
-  whole device - in place of today's CPU bar (load average against the bound). The memory bar of the VM budget
+  63%" as its first capacity figure, with the two inputs as its two bars - CPU use and RAM use in percent of the
+  whole device - in place of today's CPU bar (load average against the bound). The three percentages are written
+  for the reader's locale through `Intl` (`formatPercent` of `web/src/core/monitoring/units.ts`, the formatter of the
+  monitoring and the calm pages; criterion C10 of [ADR-796](796-calm-pages.md)), so English reads "63%" and German
+  "63 %"; the catalogs hold no percent sign. The memory bar of the VM budget
   (`memory_use`) and the badge of the capacity warning stay as they are: they show room, not load. A score that is
   not fresh is shown greyed with "keine aktuelle Messung" / "no current measurement"; a device that never reported
   one shows a dash. No second card, list or page shows the score.

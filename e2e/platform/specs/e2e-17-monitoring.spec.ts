@@ -241,10 +241,10 @@ test('@E2E-17 @R-7.1 @R-7.2 @R-7.3 @R-7.4 @R-7.5 @R-7.6 @R-7.7 @R-13.4 @R-15.3 @
     await agrees(deviceItem, 'devices.item.load', async () => {
       const load = (await deviceOf()).load;
       if (load === null) return 'Load –';
-      return load.fresh ? `Load ${load.score_pct}\u00a0%` : `Load ${load.score_pct}\u00a0% · no current measurement`;
+      return load.fresh ? `Load ${load.score_pct}%` : `Load ${load.score_pct}% · no current measurement`;
     });
     if ((await deviceOf()).load === null) await expect(deviceItem.getByTestId('devices.item.cpu')).toHaveCount(0);
-    else await expect(deviceItem.getByTestId('devices.item.cpu')).toHaveText(/^CPU \d+\s% in use$/);
+    else await expect(deviceItem.getByTestId('devices.item.cpu')).toHaveText(/^CPU \d+% in use$/);
     await agrees(deviceItem, 'devices.item.disk', async () => {
       const latest = (await deviceOf()).latest!;
       return `${formatBytes(latest.disk_used_bytes!, LOCALE)} of ${formatBytes(latest.disk_limit_bytes!, LOCALE)} disk space in use`;

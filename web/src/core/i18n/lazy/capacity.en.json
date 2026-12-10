@@ -1,9 +1,9 @@
 {
-  "load": "Load {score} %",
-  "load.stale": "Load {score} % · no current measurement",
+  "load": "Load {score}",
+  "load.stale": "Load {score} · no current measurement",
   "load.none": "Load –",
-  "load.cpu": "CPU {percent} % in use",
-  "load.memory": "Memory of the device {percent} % in use",
+  "load.cpu": "CPU {percent} in use",
+  "load.memory": "Memory of the device {percent} in use",
   "promised": "{promised} of at most {max} GiB promised to VMs",
   "queued": "Queue: {count} VM(s) with {memory} GiB",
   "low.host": "Capacity low: {what}",
