@@ -5,8 +5,8 @@ section 9 "Wake".
 
 - `mcp/objects.json#/$defs/wake_note`: a string of at most 300 characters, the platform's own sentence.
 - `mcp/objects.json#/$defs/output_get_operation`: the optional `wake` in the `pending` shape. The runner sets it for a
-  main session (depth 0) while the operation is not final, except for an operation of the class `ask` (its answer
-  comes as a prompt of the person).
+  main session (depth 0) while its own operation is not final, except for an operation of the class `ask` (its answer
+  comes as a prompt of the person) and a duplicate whose original still runs (`duplicate_of`: no notice of its own).
 - `mcp/objects.json#/$defs/output_get_subagent_result`: the optional `wake` in the shape of a child whose newest turn
   waits or runs, for a main session.
 - The sentence says that the session gets a prompt when the operation is final or the subagent's turn ends, so with

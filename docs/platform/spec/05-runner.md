@@ -2230,8 +2230,9 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   call gives no `wait_seconds`. The answers it waits with say so (`pings/note.py`, contract change WAKE-NOTE): a
   `pending` answer of `get_operation` and an answer of `get_subagent_result` while the child's turn waits or runs carry
   `wake`, one sentence that the session gets a prompt when it is done and, with nothing else to do, ends its turn
-  instead of asking again - only for a main session, not for an operation of the class `ask`, and only for a guest
-  with the change. No rule and no refusal: a session may still ask. Every end wakes: a child that fails, is cancelled
+  instead of asking again - only for a main session and its own operation (`operation.finished` goes to the session
+  that requested it), not for a duplicate whose original still runs (no notice of its own), not for an operation of
+  the class `ask`, and only for a guest with the change. No rule and no refusal: a session may still ask. Every end wakes: a child that fails, is cancelled
   or times out pings like a turn's end (§13), a failed or expired operation is final like a successful one (§12 step
   7), a ping survives a runner restart in `runner.ping` and the next reconcile run hands its wake over, and the
   pipeline sends the notice before it marks the answer answered, so a restart in between sends it again. The wake
