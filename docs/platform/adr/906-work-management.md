@@ -335,10 +335,13 @@ resolution.
 10. **The hub's own status changes always apply.** The first prompt of a captured task (`todo` → `inProgress`), a
     close (→ `completed`, resolution "Done") and a reopening follow facts that have happened; they move the task to
     the default status of the target category without a transition or condition check and are audited as
-    `task.fields` with `system: true`. **On purpose:** `POST /v1/tasks/{task}/close` therefore completes a task
-    without `resolution_required`, `assignee_required` or any other condition of its workflow being checked –
-    closing a task ends its agent's work, which a workflow must not be able to forbid; the conditions bind the
-    status change through the fields route (item 6). They write `status` with `status_id` NULL and `resolution_id` NULL (the
+    `task.fields` with `system: true`. **The hub's own close paths bypass the conditions:** `POST
+    /v1/tasks/{task}/close` and a task booked as done by `task.complete` (and by the pull requests it opened)
+    complete a task without `resolution_required`, `assignee_required` or any other condition of its workflow
+    being checked. The facts: these are the hub's existing close paths (ADR-107, ADR-387;
+    `src/agent_hub/tasks/service.py` `close`, `src/agent_hub/tasks/completion.py`), and checking them would
+    change today's behaviour of every task with an agent. The conditions bind the status change through the
+    fields route (item 6). Whether the bypass stays is the open decision D-906-10. They write `status` with `status_id` NULL and `resolution_id` NULL (the
     built-in "Done" for a close; a reopening has none) – exactly what the code of a previous release writes. That
     is valid in every workflow
     (item 4), so they also apply while a change of the topic's workflow is pending (item 13): the task then stands in
@@ -463,7 +466,7 @@ resolution.
 16. **Reading the configuration of a topic.** What the hub holds about a topic is read with one route: `GET
     /v1/orgs/{org}/topics/work` (org member) answers `{topics: [topic_work]}` for every topic that has a row – paged as the other lists of 03-api.md §4.18: an opaque `cursor`
     and `limit` (default 50, at most 200), the answer names `next_cursor`, null on the last page; `topic work`
-    without a topic reads every page and prints one list –, and
+    without a topic reads every page and answers one list in its JSON object –, and
     `GET /v1/orgs/{org}/topics/{topic}/work` one of them (a topic without any row: the defaults), with `topic_work`
     `{topic_id, workflow_id | null, change_pending, keys {started} }` – the workflow in use (null: the default
     workflow), whether a change of it is still being worked off, and whether the topic's keys were started (section
@@ -682,7 +685,10 @@ key such as `SEC-012` exists only as a unique text field of a topic, checked by 
 of adopted items – one row per start, also for a topic without tasks; the keys themselves are `task.key` rows);
 `changes/WM-03.md`.
 
-**Bounds.** 50 live own types per organization; 500 children per parent; 2 000 items per start of keys.
+**Bounds.** 50 live own types per organization (`413 quota_exceeded` with the existing scope `org`, the scope of
+a limit per organization, whose description in `contracts/common.json` gains them); 500 children per parent (the
+existing scope `task`, item 3); 2 000 items per start of keys (`400 request_invalid`, a bound of the request). No
+scope is added here.
 
 **Routes and commands.** `GET /v1/orgs/{org}/issue-types`, `PUT /v1/orgs/{org}/issue-types/{type}`, `POST
 …/issue-types/{type}/archive|unarchive` (org admin); `GET|PUT /v1/orgs/{org}/topics/{topic}/types`; the routes above.
@@ -890,8 +896,8 @@ refuse:* a second, hidden workflow rule per board.
    of the sprint does not apply to a task of level sub-task – the action is recorded in the run as `skipped` with
    the code `subtask_sprint`, the run's other actions apply and the run is `done`, not `failed` (so it does not
    count towards the 20 failures of section 8 item 8). An epic is in no sprint: a `sprint_id` for an epic is `400
-   request_invalid` (`/sprint_id`) with its own sentence in the clients, "An epic is in no sprint" – not the
-   sub-task's –, and the same action of a rule on an epic is `skipped` with `epic_sprint`. A task moved to another topic leaves its sprint (section 1 item 14); the trigger `task_sprint_topic` keeps that for every writer (section 2 item 9).
+   request_invalid` (`/sprint_id`) with its own sentence in the web client, "An epic is in no sprint" – not the
+   sub-task's; the agent tool prints the hub's code and pointer for both –, and the same action of a rule on an epic is `skipped` with `epic_sprint`. A task moved to another topic leaves its sprint (section 1 item 14); the trigger `task_sprint_topic` keeps that for every writer (section 2 item 9).
 3. **Start and complete.** `POST …/sprints/{sprint}/start` `{start_date, end_date}` (org member; `409 conflict` while
    the board has an active sprint, `400` for an `end_date` before `start_date`) changes no task. A sprint may be
    started empty: refusing an empty one would tell a caller who sees no task in it whether it holds tasks that
@@ -1283,7 +1289,8 @@ every kind (03-api.md §10).
 
 **Commands** (agent-parity.md, "Routes and commands"): `report burndown|burnup|velocity|flow|created-resolved`,
 `dashboard list|show|create|edit|share|delete` (`edit` adds, configures, moves and
-removes gadgets, as the web page does); each prints the hub's figures as JSON or a table.
+removes gadgets, as the web page does); each prints the hub's figures in its one JSON object, as every command
+of the tool does.
 
 **Alternatives.** *Snapshot tables written by a daily job:* a second copy of what the audit says (E-67), wrong for
 every time zone but one, and empty for the past. *Reports computed in the client from the audit rows:* against E-58,
@@ -1364,18 +1371,22 @@ a sealed profile needs no table.
    check of `validate_row` admits `on_behalf_of` only for the kinds of that set (today `main_agent` and
    `subagent`), and a rule acts on behalf of its author exactly as they do –; to the `actor_kind` enums of
    `contracts/api/org-audit.response.json`, `contracts/api/me-audit.response.json` and of `list_audit` in
-   `contracts/mcp/objects.json`; to the CHECK of `hub.audit.actor_kind`; and to the two clients' words for an
-   actor ("rule {name}"). `contracts/common.json` holds no actor kinds. The agent tool keeps two copies of the
+   `contracts/mcp/objects.json`; to the CHECK of `hub.audit.actor_kind`; and to the web client's word for an
+   actor ("rule {name}") and the agent tool's entry for one (below). `contracts/common.json` holds no actor kinds. The agent tool keeps two copies of the
    agent kinds, `AGENT_ACTORS` in `src/agent_platform/inbox.py` and in `src/agent_platform/taskhistory.py` (whose
    `person` of a row is `on_behalf_of` for those kinds), and the web client names an actor by the catalog key
    `audit.actor.<kind>` (`web/src/ui/screens/audit/AuditView.tsx`) and knows the agent kinds in two more places,
    `AGENT_KINDS` of `web/src/core/tasks/history.ts` (line 140) and the branch for `main_agent` and `subagent` in
    `who` of `web/src/ui/task-tabs/history/HistoryTab.tsx` (line 149). **A rule is no agent in any of them:**
-   - the agent tool (WM-14): `taskhistory.py` names the person of a rule's row from `on_behalf_of` and the rule
-     from `actor_id` ("by rule {name}") in a branch of its own, without adding `automation` to its
-     `AGENT_ACTORS` – that tuple also sets `by_agent` (line 141), which stays false for a rule; `inbox.py` lists
-     what agents did for a person and stays as it is. WM-14 tests the human output of `task history` with the
-     `task.*` rows of a rule;
+   - the agent tool (WM-14): every command prints one JSON object (`run` and `emit` of
+     `src/agent_platform/cli.py`; `src/agent_platform/guide.md`, "Output"), and an entry of `task history` is
+     `{at, actor_id, actor_kind, actor, by_agent, field, field_id, old, new, source}` with raw codes as values.
+     For a row of a rule `taskhistory.py` gets a branch of its own, without adding `automation` to its
+     `AGENT_ACTORS` – that tuple also sets `by_agent` (line 141): the entry has `actor_kind` `automation`,
+     `actor_id` the rule's ID, `actor` the rule's name where the caller can open `automation.profile`,
+     `by_agent` false, and the new keys `on_behalf_of` (the author) and `rule_run` (the run). `inbox.py` lists
+     what agents did for a person and stays as it is. WM-14 tests these fields of the entries for the `task.*`
+     rows of a rule;
    - the web client (WM-15): the catalog key `audit.actor.automation`, and a branch of its own for the kind in
      `history.ts` and `HistoryTab.tsx` (the author named, the mark "by rule {name}", not "by agent"), without
      adding the kind to `AGENT_KINDS`. WM-15 tests the History tab with the `task.*` rows of a rule
@@ -1384,19 +1395,22 @@ a sealed profile needs no table.
    - WM-25 builds and checks the history entries of the actions of its own dependencies only and needs neither
      package.
 
-   **What "in words" covers – exactly what the base presents in words, no more.** The audit page names the
-   *actor* in words (`audit.actor.<kind>`) and shows the *action* as its code (`<code>{row.action}</code>` in
-   `Row` of `AuditView.tsx`, 06-web.md §9.2); this design leaves that page as it is, so a new action shows there
-   as its code like every existing one, and only the new actor kind needs its word. The History tab and `task
-   history` read the task's own actions only (`action=task`: `web/src/core/tasks/history.ts`, the query of
-   `src/agent_platform/taskhistory.py`), so the configuration actions of this ADR (`workflow.*`, `resolution.*`,
+   **What "in words" covers – the web client only, and there exactly what the base presents in words.** The
+   audit page names the *actor* in words (`audit.actor.<kind>`) and shows the *action* as its code
+   (`<code>{row.action}</code>` in `Row` of `web/src/ui/screens/audit/AuditView.tsx`, lines 379–380); this design
+   leaves that page as it is, so a new action shows there as its code like every existing one, and only the new
+   actor kind needs its word. The History tab reads the task's own actions only (`action=task`,
+   `web/src/core/tasks/history.ts`), so the configuration actions of this ADR (`workflow.*`, `resolution.*`,
    `topic.*`, `issue_type.*`, `board.*`, `sprint.*`, `automation.*`) never appear there; what must be in words
-   there are the `task.*` actions and their fields. The entries of `task history` carry `actor_kind` as a raw
-   field by design (its JSON, the module's docstring); its human output names the actor in words. So the checks
-   are: the actor in words on the audit page, the new kind included (WM-15); the `task.*` actions of a rule and
-   their fields in words in the History tab (WM-15) and in the human output of `task history` (WM-14); the
-   `task.*` actions of the other packages the same way (WM-25); and the acceptance (WM-26) repeats these three
-   over every `task.*` action and every actor kind once all packages are merged.
+   there are the `task.*` actions and their fields. **The agent tool has no words to check:** it prints one JSON
+   object per command and no other form, and `task history` (which also reads `action=task`) answers entries
+   with a `field` name and raw old and new values, `actor_kind` raw, `actor` a name. Its check is of the JSON:
+   a new field appears as an entry with its `field` name and its old and new value, as the existing fields do,
+   and a row of a rule carries the fields named above. So the checks are: the actor in words on the audit page,
+   the new kind included, and the `task.*` actions of a rule and their fields in words in the History tab
+   (WM-15); the entries of `task history` for the rows of a rule (WM-14); the History tab's words and the
+   entries of `task history` for the `task.*` actions of the other packages (WM-25); and the acceptance (WM-26)
+   repeats them over every `task.*` action and every actor kind once all packages are merged.
 
    **Every audit row a rule can cause – the complete list.** A rule's action runs through the function of the
    fields route (`agent_hub.tasks.fields.update`) and the watch and offer functions, so it writes what those
@@ -1590,7 +1604,10 @@ is no write; the run table alone records it.
 `task.mention`, `task.worklog`, `task.worklog_void`; `changes/WM-16a.md` (watchers, notifications, mentions) and
 `changes/WM-16b.md` (time logging, estimates).
 
-**Bounds.** 200 open watchers per task; 20 people per mention request; 2 000 live work logs per task.
+**Bounds.** 200 open watchers per task and 2 000 live work logs per task (`413 quota_exceeded` with the existing
+scope `task`, as the links and the children of a task; its description gains them); 20 people per mention request
+(`400 request_invalid`, a bound of the request). No scope is added here: the new scopes of this ADR stay the four
+of section 2 item 3 (`workflow`, `board`, `sprint`, `automation`).
 
 **Commands** (agent-parity.md, "Routes and commands"): `task watch|unwatch`, `task watchers`, `task prompt`
 and `whiteboard add|edit` (a mention), `task log-work`, `task worklogs` (the list, and the void of a log with the
@@ -1788,9 +1805,9 @@ no burndown by time.
     import do (ADR-455 §2, §7), waits out the hub's rate limit as the import does, and can be stopped between two
     tasks. A dialog names the changes before they are sent and shows the result per task afterwards (changed, or the
     hub's refusal in the words of the error catalog); a task the person may not write is refused by the hub like
-    every single edit, and so is a sprint for a sub-task or an epic (`400` at `/sprint_id`; the clients tell the two
-    by the task's level: "A sub-task follows its parent's sprint" and "An epic is in no sprint"; section 4 item
-    2) – that task's result, while the other tasks are changed.
+    every single edit, and so is a sprint for a sub-task or an epic (`400` at `/sprint_id`; the web client tells the two
+    by the task's level: "A sub-task follows its parent's sprint" and "An epic is in no sprint"; `task bulk`
+    answers the hub's code and pointer in that task's result; section 4 item 2) – that task's result, while the other tasks are changed.
 11. **Calm pages** ([E-70](../KONZEPT.md#e-70), C1–C14). A board, a backlog and a timeline are work surfaces, and
     they are calm pages all the same; no route is added to `web/e2e/volume/calm-allow.ts`.
 
@@ -2069,7 +2086,12 @@ is named with its function or route, which is what a later reader looks for:
 
 - **tables and columns:** those of 02-data-model.md §2.4.6 (the list "Storage of every table" of the Context names
   every table), with the six triggers `task_status_sync`, `task_key_assign`, `task_subtask_topic`,
-  `task_sprint_topic`, `task_rank_assign`, `task_tree_workgroup`, the history triggers `task_history_<area>`,
+  `task_sprint_topic`, `task_rank_assign`, `task_tree_workgroup`; the history triggers `task_history_<area>` on
+  `task` and `<table>_history` on each of the eleven new `HISTORY` tables – `workflow_history`,
+  `workflow_status_history`, `workflow_transition_history`, `resolution_history`, `topic_workflow_history`,
+  `issue_type_history`, `topic_type_history`, `board_history`, `board_column_history`, `sprint_history`,
+  `automation_rule_history`; the append-only protection of `automation_run` and `task_mention`, in the form
+  02-data-model.md §2.10 defines for an [AO] table (named here by reference to that section and to §2.4.6);
   the two projections `work_status_change` and `work_sprint_change`, and the three jobs `work.workflow_change`,
   `work.automation`, `work.due`;
 - **routes:** the new routes of 03-api.md §4.18 and the new fields and parameters of the existing ones named
@@ -2117,6 +2139,7 @@ of the board, the backlog and the timeline (decision note of WM-06).
 | D-906-7 | A rule acts with the rights of the admin who last saved it and changes nothing in a workgroup that admin may not write (§8 item 6). Should a rule of the organization instead act in every workgroup, as the platform? | No: keep the author's rights; an organization that wants a rule everywhere has it saved by an admin who writes everywhere. |
 | D-906-8 | A tree – a parent, its children and their epic – lives in one workgroup (Context, rule 3; §2 item 3): a parent must be a task of the child's workgroup (a task's workgroup never changes, so a tree stays where it was made). The cost: an epic and all its stories and sub-tasks are planned in one workgroup; work of one epic that is done in several workgroups needs an epic per workgroup (a topic, a board, a sprint and the timeline still span workgroups, and an epic may hold stories of other topics). The alternative: trees across workgroups, with a view of every tree per reader (progress, sums and swimlanes over the children each reader reads) and recorded exceptions – the opaque ID of a parent or epic a reader cannot read, a refusal that tells of an unreadable open child or sub-task, a type change judged over unreadable children. Is one workgroup per tree accepted? | One workgroup per tree. It is what lets every reader of a task read its parent, epic and children, so that no figure differs per reader and nothing of a hierarchy reveals a task; the alternative was drafted and needed four recorded exceptions and a per-reader object for every tree. |
 | D-906-9 | A rule names no task, and no transition condition looks at the tasks that block a task (§8 items 3 and 4; §1 item 7): a rule's condition may not use `parent`, `epic`, `key`, `childrenOf()` or `linkedTasks()` (only `parent IS [NOT] EMPTY`), its action `set_field` cannot set a parent, a run records no task but its own, and the catalog of conditions has no `blockers_completed`. The cost: no rule "for the children of epic X" (a label or a sprint serves instead), no rule that moves a task under a parent, and a workflow cannot hold a task until its blockers are done (the timeline marks a late dependency). The alternative: allow them, with the parts of a rule that name a task answered only to members who read that task, and with a recorded exception for the refusal that tells of an open blocker in a workgroup the caller cannot read. Is this accepted? | As designed: every member reads the rules, so a rule must carry no trace of a task, and a link may lead into a workgroup the caller cannot read. Both can be added later without a change of stored data. |
+| D-906-10 | The hub's own close paths – `POST /v1/tasks/{task}/close`, a task booked as done by its agent (`task.complete`) or by the system when its pull requests ended – move a task to the default `completed` status (§1 item 10). In a topic with an own workflow: (a) they complete the task without the workflow's conditions (`resolution_required`, `assignee_required` and the others), as today, or (b) they are refused while a condition of the transition to the default `completed` status fails? | (a), as today and as designed: these paths exist (ADR-107, ADR-387) and follow facts that have happened; (b) would change the behaviour of every task with an agent in such a topic – a close could be refused and an agent could no longer book its task as done. |
 
 ## Consequences
 

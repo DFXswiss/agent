@@ -282,7 +282,7 @@ it:
 | the history entries of an offer (`task.offer`, `task.offer_answer`) | WM-15, with the runs |
 | a rule's changes in the history: the mark "by rule {name}" on an entry and the runs of rules in the History tab | WM-15 (web); `task history` of the agent tool names the rule with WM-14 |
 | the words for the rows of a rule – the actor kind `automation`, `task.close` with `by: "rule"`, `task.offer`, `task.offer_answer` – and their check: the History tab and the audit page WM-15 (the key `audit.actor.automation`, an own branch in `web/src/core/tasks/history.ts` and `web/src/ui/task-tabs/history/HistoryTab.tsx`); `task history` WM-14 (an own branch in `src/agent_platform/taskhistory.py`, `by_agent` false) | as named – not WM-25, which checks the actions and actor kinds of its own dependencies only |
-| words where the base presents words (ADR-906 §8 item 6, "What in words covers"): the actor on the audit page, every kind included; every `task.*` action and its fields in the History tab and in the human output of `task history` (its JSON keeps raw fields by design). The audit page keeps the action code (06-web.md §9.2; no change of that page), and the configuration actions are in no task history | WM-26 (the acceptance, when every package is merged); before it WM-15 and WM-14 for the rows of a rule, WM-25 for the `task.*` actions of its dependencies |
+| words in the web client where the base presents words (ADR-906 §8 item 6, "What in words covers"): the actor on the audit page, every kind included; every `task.*` action and its fields in the History tab. The audit page keeps the action code (`web/src/ui/screens/audit/AuditView.tsx`, lines 379–380; no change of that page), and the configuration actions are in no task history. The agent tool prints one JSON object per command and has no words to check: `task history` answers a new field as an entry with its `field` name and raw old and new values, and a row of a rule with `actor_kind` `automation`, the rule as `actor`, `by_agent` false, `on_behalf_of` and `rule_run` | WM-26 (the acceptance, when every package is merged); before it WM-15 (web) and WM-14 (the entries of `task history`) for the rows of a rule, WM-25 for the `task.*` actions of its dependencies |
 
 Shared files and how the parallel packages avoid each other:
 
@@ -699,7 +699,9 @@ Shared files and how the parallel packages avoid each other:
   `AGENT_ACTORS`), to the `actor_kind` enums of `contracts/api/org-audit.response.json`,
   `contracts/api/me-audit.response.json` and `list_audit` in `contracts/mcp/objects.json`, to the CHECK of
   `hub.audit.actor_kind`; in the agent tool `src/agent_platform/taskhistory.py` gets a branch of its own for the
-  kind – the person of a rule's row is its `on_behalf_of`, the row prints "by rule {name}" – **without** adding
+  kind – the entry of a rule's row has `actor_kind` `automation`, `actor_id` the rule's ID, `actor` the rule's
+  name where the caller can open `automation.profile`, and the new keys `on_behalf_of` (the author) and
+  `rule_run` – **without** adding
   `automation` to its tuple `AGENT_ACTORS` (line 56), because that tuple also sets `by_agent` (line 141) and a
   rule is no agent: `by_agent` stays false for a rule's row; `src/agent_platform/inbox.py` has the same tuple for
   what agents did for a person and is not changed; the web's words for the kind are WM-15's –, **the audit detail property
@@ -749,10 +751,10 @@ Shared files and how the parallel packages avoid each other:
   row check with `on_behalf_of` and `rule_run`, and read through the organization's audit route, the caller's own
   and `list_audit`; the rule a throttled run of the organization's throttle names;
   the job after a restart with open events; WM-HUB-rights, WM-HUB-nodelete); contract; agent tool (among its
-  tests: the human output of `task history` with every `task.*` row a rule can cause – `task.fields`,
-  `task.close` with `by: "rule"`, `task.watch`, `task.offer`, `task.offer_answer` – names the rule, its author,
-  the action and its fields in words; its JSON keeps the raw fields it has by design, `actor_kind` among them,
-  with `by_agent` false).
+  tests: the JSON of `task history` – the tool's one form of output – for every `task.*` row a rule can cause,
+  `task.fields`, `task.close` with `by: "rule"`, `task.watch`, `task.offer`, `task.offer_answer`: each entry has
+  `actor_kind` `automation`, the rule as `actor_id` and `actor`, `by_agent` false, `on_behalf_of` the author and
+  `rule_run`, with its `field` name and raw old and new values as the existing entries have them).
 
 ### WM-15 – Automation in the web client
 
@@ -774,7 +776,7 @@ Shared files and how the parallel packages avoid each other:
   with `by: "rule"`, `task.watch`, `task.offer`, `task.offer_answer`, each with the actor kind `automation` –
   shows the action and its fields in words, the rule and its author, never "by agent"; the audit page names the
   actor of such a row in words, `audit.actor.automation`, and keeps showing the action as its code, as it does
-  for every action, 06-web.md §9.2); end-to-end desktop
+  for every action, `web/src/ui/screens/audit/AuditView.tsx`, lines 379–380); end-to-end desktop
   and phone (a template rule set up and seen running; an offer accepted; a run `not_permitted` shown with its
   sentence).
 
@@ -972,8 +974,9 @@ Shared files and how the parallel packages avoid each other:
   and `task.mention`; the mark of a rule's change, the runs and the entries of an offer, `task.offer` and
   `task.offer_answer`, are WM-15's, as are the words and the check of every row of a rule – the actor kind
   `automation`, `task.close` with `by: "rule"` –, in the agent tool WM-14's; this package checks that the History
-  tab and the human output of `task history` show the `task.*` actions listed here, which its own dependencies
-  write, and their fields in words); `task import` and `task list|show|overview` with the new columns; saved views that name the new columns.
+  tab shows the `task.*` actions listed here, which its own dependencies write, and their fields in words, and
+  that `task history` answers each as an entry with its `field` name and its old and new value, as the existing
+  fields – the tool prints JSON only); `task import` and `task list|show|overview` with the new columns; saved views that name the new columns.
 - **Tests:** web unit; end-to-end (an existing saved view and an import file from before the feature behave
   unchanged; a file with the new columns imports); agent tool (import dry run, apply, re-run).
 
@@ -986,11 +989,12 @@ Shared files and how the parallel packages avoid each other:
   organization's data from before the feature (tasks, a saved view, an import file) through the switched-on client
   unchanged. **Words where the base presents words** (WM-E2E-words): with every package merged, a test writes one
   row of every `task.*` action of ADR-906 §11 and of every actor kind, `automation` included, and finds each
-  action and its fields in words in the History tab and in the human output of `task history`, and the actor of
-  each row in words on the audit page. It does not ask the audit page for a word of an action (that page shows
-  the action code, 06-web.md §9.2, unchanged by this project), nor the History tab or `task history` for the
-  configuration actions (they read `task.*` only), nor the JSON of `task history` for anything but its raw
-  fields. The package marks the specification sections as built, sets rule E-74 to built and removes its row of
+  action and its fields in words in the History tab, the actor of each row in words on the audit page, and each
+  row as an entry of `task history` with its `field` name, its old and new value and – for a rule – the fields of
+  WM-14. It does not ask the audit page for a word of an action (that page shows the action code,
+  `web/src/ui/screens/audit/AuditView.tsx`, unchanged by this project), nor the History tab or `task history`
+  for the configuration actions (they read `task.*` only), nor the agent tool for words: it prints one JSON
+  object per command. The package marks the specification sections as built, sets rule E-74 to built and removes its row of
   open deviations.
 - **Tests:** `web/e2e/work/acceptance-0N-<slug>.spec.ts`; the agent tool's twin of each flow as one scripted test
   against the real hub (parity).

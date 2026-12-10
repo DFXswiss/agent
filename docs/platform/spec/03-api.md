@@ -1291,8 +1291,10 @@ tasks) and `task.key` per numbered task; the rank route `task.rank` per moved ta
 There is no bulk route: a change of several tasks is the request of that change once per task (ADR-906 §10 item 10).
 
 New error codes (§11): `409 transition_not_allowed`, `409 condition_failed`, `409 hierarchy_invalid`. New quota
-scopes of `413 quota_exceeded`: `workflow`, `board`, `sprint`, `automation`; the 500 children of a parent use the
-existing scope `task` (the links of a task, ADR-455 §4), whose description gains them. The bounds inside sealed
+scopes of `413 quota_exceeded`: `workflow`, `board`, `sprint`, `automation`; the 500 children of a parent, the 200
+open watchers and the 2 000 live work logs of a task use the existing scope `task` (the links of a task, ADR-455
+§4), and the 50 live own issue types of an organization the existing scope `org`; the descriptions of the two gain
+them, and no fifth scope is added. The bounds inside sealed
 bodies (dashboards per person, gadgets, quick filters, former keys) are the clients', not the hub's (ADR-906 §7).
 Each new table's NOT NULL columns get their values from the request fields named with its route or from the hub
 (IDs in paths and bodies are client-chosen UUIDv7; `org_id`, versions, positions without a request value, numbers,
