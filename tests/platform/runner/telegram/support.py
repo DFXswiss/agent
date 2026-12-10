@@ -110,6 +110,9 @@ class FakeBot:
     me_id: int | None = None
     me_is_bot: bool = True
     """`is_bot` of `getMe`: false for the token of a user account rather than a bot's."""
+    files: dict[str, bytes] = field(default_factory=dict)
+    """The files the bot can download, by `file_id` (ADR-835): `getFile` names `voice/<file_id>.oga` and its size, the
+    download (`GET /file/bot<token>/<path>`, method name `download` in `calls` and `scripted`) answers its bytes."""
     renumbered: bool = False
     """Telegram numbered the pending updates afresh (no update for a week: the next ID is chosen at random, also below
     the IDs before): an offset beyond the new numbering (above every pending update and the one after the highest)
@@ -130,22 +133,17 @@ def _send_message(found: FakeBot, params: Json) -> httpx.Response:
     return ok({"message_id": len(found.sent), "chat": {"id": params["chat_id"]}})
 
 
-def _get_updates(found: FakeBot, params: Json) -> httpx.Response:
-    """`getUpdates` as Telegram answers it: at most `limit` updates (100 without one), only the kinds of
-    `allowed_updates`; an offset confirms the updates below it (not one of a former numbering, `FakeBot.renumbered`)."""
-    offset = params.get("offset")
-    found.offsets.append(offset)
-    found.limits.append(params.get("limit"))
-    limit = int(params.get("limit", 100)) if found.strict else len(found.updates)
-    allowed = params.get("allowed_updates") if found.strict else None
-    kept = [u for u in found.updates if allowed is None or any(kind in u for kind in allowed)]
-    if found.renumbered and offset is not None and all(u["update_id"] + 1 < offset for u in found.updates):
-        return ok(kept[:limit])  # an offset of the former numbering confirms nothing
-    found.renumbered = False
-    if offset is not None:
-        found.updates = [u for u in found.updates if u["update_id"] >= offset]
-        kept = [u for u in kept if u["update_id"] >= offset]
-    return ok(kept[:limit])
+def _file(found: FakeBot, method: str, params: Json) -> httpx.Response:
+    """`getFile` and the download as Telegram answers them for the bot's `files` (an unknown file: `400`, `404`)."""
+    if method == "getFile":
+        file_id = str(params["file_id"])
+        if file_id not in found.files:
+            return refusal(400, "Bad Request: invalid file_id")
+        return ok({"file_id": file_id, "file_size": len(found.files[file_id]), "file_path": f"voice/{file_id}.oga"})
+    file_id = str(params["path"]).removeprefix("voice/").removesuffix(".oga")
+    if file_id not in found.files:
+        return refusal(404, "Not Found")
+    return httpx.Response(200, content=found.files[file_id])
 
 
 @dataclass
@@ -161,12 +159,18 @@ class Telegram:
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        assert request.method == "POST"
-        _, segment, method = request.url.path.split("/")
+        params: Json
+        if request.method == "GET":  # the download of a file (ADR-835): /file/bot<token>/<path>
+            _, file_part, segment, path = request.url.path.split("/", 3)
+            assert file_part == "file"
+            method, params = "download", {"path": path}
+        else:
+            assert request.method == "POST"
+            _, segment, method = request.url.path.split("/")
+            params = json.loads(request.content) if request.content else {}
         found = self.bots.get(segment.removeprefix("bot"))
         if found is None:
             return refusal(401, "Unauthorized")
-        params: Json = json.loads(request.content) if request.content else {}
         found.calls.append(method)
         queued = found.scripted.get(method)
         answer = queued.pop(0) if queued else NORMAL
@@ -176,19 +180,44 @@ class Telegram:
             raise httpx.ReadTimeout("timed out")
         if isinstance(answer, httpx.Response):
             return answer
-        if method == "getMe":
-            me = found.bot_id if found.me_id is None else found.me_id
-            return ok({"id": me, "is_bot": found.me_is_bot, "username": "fake_test_bot"})
-        if method == "getUpdates":
-            return _get_updates(found, params)
-        if method == "deleteWebhook":
-            assert params == {"drop_pending_updates": False}  # the pending updates are kept
-            return ok(True)
-        assert method == "sendMessage"
-        return _send_message(found, params)
+        return _normal(found, method, params)
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handler)
+
+
+def _normal(found: FakeBot, method: str, params: Json) -> httpx.Response:
+    """The normal answer of `method`, as Telegram gives it."""
+    if method in ("getFile", "download"):
+        return _file(found, method, params)
+    if method == "getMe":
+        me = found.bot_id if found.me_id is None else found.me_id
+        return ok({"id": me, "is_bot": found.me_is_bot, "username": "fake_test_bot"})
+    if method == "getUpdates":
+        return _get_updates(found, params)
+    if method == "deleteWebhook":
+        assert params == {"drop_pending_updates": False}  # the pending updates are kept
+        return ok(True)
+    assert method == "sendMessage"
+    return _send_message(found, params)
+
+
+def _get_updates(found: FakeBot, params: Json) -> httpx.Response:
+    """`getUpdates` as Telegram answers it (`FakeBot.strict`, `FakeBot.renumbered`)."""
+    offset = params.get("offset")
+    found.offsets.append(offset)
+    found.limits.append(params.get("limit"))
+    # as Telegram: at most `limit` updates (100 without one), only the kinds of `allowed_updates`
+    limit = int(params.get("limit", 100)) if found.strict else len(found.updates)
+    allowed = params.get("allowed_updates") if found.strict else None
+    kept = [u for u in found.updates if allowed is None or any(kind in u for kind in allowed)]
+    if found.renumbered and offset is not None and all(u["update_id"] + 1 < offset for u in found.updates):
+        return ok(kept[:limit])  # an offset of the former numbering confirms nothing
+    found.renumbered = False
+    if offset is not None:
+        found.updates = [u for u in found.updates if u["update_id"] >= offset]
+        kept = [u for u in kept if u["update_id"] >= offset]
+    return ok(kept[:limit])
 
 
 def message(
@@ -492,6 +521,15 @@ class Guest:
             raise self.env.failures.pop(0)
         return {"event_id": self.env.event_id, "scope_seq": len(self.env.handed), "session_id": session_id}
 
+    async def orchestrator_telegram_voice(self, session_id: str, audio: bytes, prompt_id: str) -> dict[str, Any]:
+        self.env.voices.append((session_id, audio))
+        self.env.prompt_ids.append(prompt_id)
+        for action in self.env.during_voice:  # what happens elsewhere while the guest transcribes
+            action()
+        if self.env.failures:
+            raise self.env.failures.pop(0)
+        return {"event_id": self.env.event_id, "scope_seq": len(self.env.voices), "session_id": session_id}
+
 
 class GuestEnv:
     """`SessionEnv`'s parts: the store's transaction, a guest client per VM, and what `billing.pause.deferred` reads (no
@@ -503,8 +541,12 @@ class GuestEnv:
         self.desired: dict[str, Any] | None = None
         self.device_kind = "org"
         self.handed: list[tuple[str, str]] = []
+        self.voices: list[tuple[str, bytes]] = []
+        """The voice messages handed to the guest's voice route (ADR-835), with their audio."""
         self.prompt_ids: list[str] = []
         self.failures: list[BaseException] = []
+        self.during_voice: list[Callable[[], None]] = []
+        """Actions run during each voice hand-over, before the guest answers (the hub moving the owner, a `forget`)."""
         self.event_id: object = EVENT
 
     @asynccontextmanager
@@ -571,11 +613,17 @@ class Deliverer:
 
 
 def guest(
-    rig: Rig, monkeypatch: pytest.MonkeyPatch, *, vm: bool = True, current: bool | None = True, **options: Any
+    rig: Rig,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    vm: bool = True,
+    current: bool | None = True,
+    voice: bool | None = None,
+    **options: Any,
 ) -> Deliverer:
     """Install the delivery's doubles for the inbound path; `vm=False`: the session's VM does not run; `current`: the
     VM's golden has the guest change `ADR-706` (None: the real check, which takes the unknown VM of these tests for an
-    older guest)."""
+    older guest); `voice`: it has the change `ADR-835` too (None: as `current`)."""
     env = GuestEnv(rig.env.pool)
     found = Deliverer(env, rig, **options)
     monkeypatch.setattr(inbound, "deliverer_for", lambda _context: found)
@@ -587,7 +635,9 @@ def guest(
     if current is not None:
 
         async def current_guest(_db: Any, _vm_id: str | None, version: Any) -> bool:
-            assert version == inbound.GUEST
+            assert version in (inbound.GUEST, inbound.VOICE_GUEST)
+            if version == inbound.VOICE_GUEST and voice is not None:
+                return voice
             return current
 
         monkeypatch.setattr(guest_features, "current_guest", current_guest)

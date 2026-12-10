@@ -738,7 +738,9 @@ device opens the bot token and handles these texts in plaintext is the deviation
 `telegram.link` at the central executor (Summary, §1, §4), only their package step (a §2 row and an entry in P4) waits
 for the owner's decision, and the deviation ends at the latest with P6, whose strip removes the credential cache the
 bridge reads the record through; the chat texts it handles are session content under
-ADR-538 §4a / P7 (D-538-3).
+ADR-538 §4a / P7 (D-538-3). ADR-835 widens it: the same device downloads a linked account's voice messages with the
+token (`getFile` and the download) and carries the audio in memory, for the one hand-over only, to the orchestrator's
+guest, which transcribes it offline; the transcript becomes the prompt.
 
 **Model access** (ADR-320, change of 2026-12-04). The orchestrator's main session runs on the platform's pool of the
 first organization of its owner that the pool serves, never on the owner's own subscription

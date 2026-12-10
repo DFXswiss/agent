@@ -8,7 +8,9 @@ Telegram chat texts in plaintext; ADR-538 already places the bridge, its token a
 executor (Summary, §1, §4), only their package step (a §2 row and an entry in P4) waits for the owner's decision, and
 the deviation ends at the latest with P6, whose strip removes the credential cache the bridge reads the record through;
 the chat texts it handles are session content under ADR-538 §4a / P7
-(D-538-3).
+(D-538-3). ADR-835 widens it: the same device downloads a linked account's voice messages with the token (`getFile`
+and the download) and carries the audio in memory, for the one hand-over only, to the orchestrator's guest, which
+transcribes it offline; the transcript becomes the prompt.
 
 **Which owners** (`targets`): an owner is served on the device that runs the main session the hub names - the newest
 main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed).
@@ -17,11 +19,13 @@ whose effective rights profile is the built-in `orchestrator` (no operation type
 owner in the verified log (`orgs.book.private_refusal`), the test of `model.hosted` (`candidates`, newest first). The
 newest one is remembered in `runner.telegram_poll` and stays there after it ended (so the fixed "not running" text can
 answer) until a newer one replaces it. The hub decides whether this device serves the owner with that session: right
-before every `getUpdates`, and again before a batch of updates is handled, the poller sends its status with the session
+before every `getUpdates`, again before a batch of updates is handled, and before every update that follows a voice
+message of a batch (its hand-over can take minutes, `_settle_updates`), the poller sends its status with the session
 (`serving`; an unchanged status writes nothing at the hub) and goes on only when the hub took it, which also marks the
 row `served` (the mirror sends only then). A `403` (the hub means another session - one of another device, or another
 candidate here, such as an older main session of the orchestrator - or none, ADR-706 section 6) retires the owner and
-puts the next candidate into the row (`store.retire`); a retired owner is asked again every `IDLE_S` with that
+puts the next candidate into the row (`store.retire`), and this daemon forgets the owner's voice waits and albums
+answered (`inbound.forget`); a retired owner is asked again every `IDLE_S` with that
 candidate, without opening the record (unless the cached record is newer than the row's: then it is opened and checked
 first), and serves again once the hub takes it - so the channel comes back when the hub names this device's session
 again (ADR-706 section 10). A `404` (no `telegram_bot` record at the hub) and an unreachable hub skip the poll. So a
@@ -95,7 +99,7 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
-from agent_runner.telegram import bot, inbound, mirror, store
+from agent_runner.telegram import bot, inbound, media, mirror, store
 from agent_runner.telegram.bot import Bot, Revoked
 from agent_runner.telegram.client import UPDATE_LIMIT, AnswerTooLarge, TelegramClient, TelegramError
 from agent_runner.telegram.forms import COUNTER_WINDOW_S
@@ -281,29 +285,53 @@ async def _checked_bot(
 
 
 async def _settle_updates(
-    context: Any, owner: str, poll: store.Poll, found: Bot, client: TelegramClient, *, updates: list[dict[str, Any]]
+    context: Any,
+    owner: str,
+    poll: store.Poll,
+    found: Bot,
+    client: TelegramClient,
+    *,
+    updates: list[dict[str, Any]],
+    backoff: Backoff,
 ) -> float:
     """Handle the updates in order and confirm each settled one; an update that must wait stops the batch, and so does a
     link: the rest of the batch is judged at the next pass with the record that names the new account. So does a pause
     of the bot (a `429` of a fixed text, or of the mirror meanwhile): the rest waits for its end, so no fixed text is
     lost to it. An update that must wait is offered again after `HOLD_S`, or after the pause when it waits for a longer
-    one (a `429` of its own fixed text). The new offset goes to Telegram at once (`_acknowledge`)."""
-    wait, offset = 0.0, poll.update_offset
+    one (a `429` of its own fixed text), or after the wait of that voice message itself (`inbound.voice_wait`: the guest
+    still transcribes it, or it is held after its hand-over). Before every update that follows a voice message of the
+    batch the hub is asked again (`serving`, with the row it took): that hand-over may have taken up to
+    `guestlink.VOICE_TIMEOUT_S`, and a device that lost the owner meanwhile hands nothing more over and confirms
+    nothing more - the rest stays at Telegram for the device that serves. The new offset goes to Telegram at once
+    (`_acknowledge`), also by a device that has just retired at such a question: the updates it confirmed were settled
+    while it served, so the device that serves now never gets them again."""
+    wait, start = 0.0, poll.update_offset
+    offset = start
     pause = bot.pause_of(context, owner, found.bot_id)
+    after_voice = False
     for update in updates:
         if pause.remaining() > 0:
             wait = pause.remaining()
             break
+        if after_voice:
+            sent: list[store.Poll] = []
+            served = await serving(context, owner, backoff, sent=sent)
+            if served is not None:
+                wait = served
+                break
+            poll = sent[0]
+        after_voice = after_voice or _voice(update, found)
         outcome = await inbound.handle(context, poll, found, client, update)
         if outcome == inbound.WAIT:
-            wait = max(HOLD_S, pause.remaining())
+            voice = inbound.voice_wait(context, owner, poll.bot_id, int(update["update_id"]))
+            wait = max(HOLD_S, pause.remaining(), voice)
             break
         offset = int(update["update_id"]) + 1
         async with session(context.pool) as conn:
             await store.confirm(conn, owner, offset)
         if outcome == inbound.LINKED:
             break
-    if offset > poll.update_offset:
+    if offset > start:  # the batch's own start: `poll` may be a row read again after a confirm (`serving`)
         await _acknowledge(context, owner, client, offset)
     return wait
 
@@ -371,7 +399,16 @@ async def _pass(
         # handled with the row the hub just took the status of (its session: `store.serve` may have put a newer one
         # into the row since it was read above), never with the one read before it
         current = sent[0]
-    return await _settle_updates(context, owner, current, found, client, updates=updates)
+    return await _settle_updates(context, owner, current, found, client, updates=updates, backoff=backoff)
+
+
+def _voice(update: Mapping[str, Any], found: Bot) -> bool:
+    """Whether the update is a voice message of a linked account that may be handed over (`inbound.classify`'s
+    `VOICE`, not too long or too large by what Telegram names), whose download and hand-over can take minutes: the hub
+    is asked again before every update after it (`_settle_updates`). A voice message of anybody else, or one answered
+    at once with its fixed text, takes no time, so no `serving` call follows it."""
+    verdict = inbound.classify(update, found)
+    return verdict.voice is not None and media.too_long_or_large(verdict.voice) is None
 
 
 async def _long_poll(
@@ -586,18 +623,13 @@ async def _send_locked(context: Any, sync: Any, poll: store.Poll) -> str:
             if refusal.retry_after is not None:
                 _hub_waits(context)[owner] = context.host.clock() + float(refusal.retry_after)
             return UNREACHABLE
-        async with session(context.pool) as conn:
-            if refusal.status not in RETIRING:  # the hub did not take it: the mirror stops until it takes one again
-                await store.unserve(conn, owner)
-            else:
-                found = await candidates(context, conn, owner)
-                retired = await store.retire(conn, poll, following(found, poll.session_id))
-        if refusal.status not in RETIRING:
-            if refusal.code == "version_conflict":
-                await _fetch_newer(context, poll)
+        if refusal.status in RETIRING:
+            await _retire(context, poll)
             return REFUSED
-        if not retired:  # the row moved on meanwhile: the `403` was for a session or record it no longer names
-            inbound.log_line(context, f"status_stale owner={owner}")
+        async with session(context.pool) as conn:  # the hub did not take it: the mirror stops until it takes one again
+            await store.unserve(conn, owner)
+        if refusal.code == "version_conflict":
+            await _fetch_newer(context, poll)
         return REFUSED
     except HubTransportError as error:
         inbound.log_line(context, f"status_unreachable owner={owner} reason={error.reason}")
@@ -610,6 +642,21 @@ async def _send_locked(context: Any, sync: Any, poll: store.Poll) -> str:
     if (refused, blocked) != poll.reported[1:]:
         _counted(context)[owner] = context.host.clock()
     return SENT
+
+
+async def _retire(context: Any, poll: store.Poll) -> None:
+    """Retire the owner here after the hub's `403` (module docstring): the next candidate goes into the row
+    (`store.retire`), and this daemon forgets the owner's voice waits and albums answered (`inbound.forget`: the
+    owner's updates are not polled any more). A row that moved on meanwhile stays as it is: the `403` was for a session
+    or record it no longer names."""
+    owner = poll.owner_id
+    async with session(context.pool) as conn:
+        found = await candidates(context, conn, owner)
+        retired = await store.retire(conn, poll, following(found, poll.session_id))
+    if retired:
+        inbound.forget(context, owner)
+    else:
+        inbound.log_line(context, f"status_stale owner={owner}")
 
 
 def _refused_fetches(context: Any) -> dict[str, tuple[str | None, int | None]]:
@@ -790,8 +837,9 @@ class Bridge:
         """End the owner's tasks and forget what this daemon learned for the owner: a later start checks the token with
         `getMe` again, sends the status once at its first pass (`report` with `force`), holds no higher counters for
         a window of the former service (`_counted`, as after a start of the daemon) and tries a refused fetch once more
-        (`_refused_fetches`). The row is no longer `served`: the mirror of a later start sends nothing before the hub
-        took a status again."""
+        (`_refused_fetches`), and drops the owner's voice waits (also an owed text) and the albums answered
+        (`inbound.forget`: its updates are not polled any more). The row is no longer `served`: the mirror of a later
+        start sends nothing before the hub took a status again."""
         found = self.tasks.pop(owner, [])
         for task in found:
             task.cancel()
@@ -803,6 +851,7 @@ class Bridge:
         self.reported.discard(owner)
         _counted(self.context).pop(owner, None)
         _refused_fetches(self.context).pop(owner, None)
+        inbound.forget(self.context, owner)
 
     async def poll_pass(self, owner: str, backoff: Backoff) -> float:
         return await poll_once(self.context, owner, backoff, self.checked)
