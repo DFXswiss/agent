@@ -16,7 +16,7 @@
   "why.open": "Warum „{badge}“",
   "why.title": "Was knapp ist",
   "why.close": "Schließen",
-  "why.rule": "Der Hub nennt, was am Platz für eine neue VM knapp ist: weniger als 10 % des Arbeitsspeichers des Geräts für VMs wirklich frei (gemessen); alle VM-Plätze zugesagt – der Arbeitsspeicher ist frei, aber den VMs ist so viel zugesagt, dass für neue weniger als 10 % bleiben; oder VMs in der Warteschlange des Geräts (Arbeits- und CI-VMs), die den freien Arbeitsspeicher belegen werden. Die Auslastung des Geräts ist eine eigene Zahl: neue Sitzungen gehen auf das Gerät mit der niedrigsten Auslastung.",
+  "why.rule": "Der Hub nennt, was am Platz für eine neue VM knapp ist: weniger als 10 % des Arbeitsspeichers des Geräts für VMs wirklich frei (gemessen); alle VM-Plätze zugesagt – der Arbeitsspeicher ist frei, aber den VMs ist so viel zugesagt, dass für neue weniger als 10 % bleiben; oder VMs in der Warteschlange des Geräts (Arbeits- und CI-VMs), die den freien Arbeitsspeicher belegen werden. Die Auslastung des Geräts ist eine eigene Zahl: neue Sessions gehen auf das Gerät mit der niedrigsten Auslastung.",
   "why.ended": "Die Warnung ist vorbei: nichts ist mehr knapp.",
   "why.memory.short": "Arbeitsspeicher: {free} von {total} GiB wirklich frei (gemessen), weniger als 10 % ({threshold} GiB) – knapp.",
   "why.memory.ok": "Arbeitsspeicher: {free} von {total} GiB wirklich frei (gemessen), mindestens 10 % ({threshold} GiB) – nicht knapp.",
