@@ -388,6 +388,8 @@ def test_an_account_without_the_image_is_refused(tmp_path: Path) -> None:
         ("upload", (500, {}), "upload", "server"),
         ("upload", (202, {}), "upload", "invalid"),
         ("upload", (202, {}, {"location": "https://elsewhere.test/upload"}), "upload", "invalid"),
+        ("upload", (202, {}, {"location": f"http://{HOST}/v2/{IMAGE}/blobs/uploads/abc"}), "upload", "invalid"),
+        ("upload", (202, {}, {"location": f"https://{HOST}:8443/v2/{IMAGE}/blobs/uploads/abc"}), "upload", "invalid"),
         ("upload_put", (400, {"errors": [{"code": "DIGEST_INVALID"}]}), "upload", "invalid"),
         ("upload_put", (401, {}), "upload", "unauthorized"),
         ("manifest_put", (500, {}), "manifest", "server"),

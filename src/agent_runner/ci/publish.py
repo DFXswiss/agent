@@ -15,12 +15,16 @@ the blobs it needs into memory (at most `MANIFEST_MAX` bytes each).
 the publisher holds for the image; a `401` with `WWW-Authenticate: Bearer realm=...,service=...` is answered at the
 realm with the registry token of the configuration (`credential_file`, HTTP basic), asking only for
 `repository:<image>:pull,push`. The realm must be `https://<token_host>/...` of the configuration, else nothing is
-sent (`realm_refused`). The bearer token is kept in memory only, for at most `TOKEN_KEEP_S` seconds. Then:
+sent (`realm_refused`). The bearer token is kept in memory only, for at most `TOKEN_KEEP_S` seconds, and goes only to
+`https://<host>/v2/...` of the configuration: every URL is built from the configured host, except the upload's
+`Location` (checked below), and no redirect is followed (`follow_redirects=False`). Then:
 
 - `state`: `HEAD /v2/<image>/manifests/<sha>` and `.../<tag>` - `unchanged` when both name the same digest, `retag`
   when only the commit tag exists, else `build` (restart idempotence, ADR-865 section 2);
 - `publish`: every blob the registry lacks (`HEAD /v2/<image>/blobs/<digest>` answers `404`) is uploaded (`POST
-  /v2/<image>/blobs/uploads/`, `202` with `Location`, then one `PUT <location>?digest=<digest>` with the blob, `201`);
+  /v2/<image>/blobs/uploads/`, `202` with `Location`, then one `PUT <location>?digest=<digest>` with the blob, `201`;
+  the `Location`, absolute or a path, must resolve to `https` on the configured host without a port, else nothing is
+  sent and the upload is `invalid`);
   the manifest is written under the commit tag (`PUT /v2/<image>/manifests/<sha>`, `201`), confirmed (`HEAD` of that
   tag names the manifest's digest, as does the `Docker-Content-Digest` of the write when it names one), and only then
   written under the channel tag;
@@ -481,8 +485,8 @@ class Publisher:
         if not location:
             raise PublishError("upload", "invalid")
         target = httpx.URL(self._url(image, "blobs/uploads/")).join(location)
-        if target.host != self.host:
-            raise PublishError("upload", "invalid")  # the blob goes to the registry the configuration names only
+        if target.scheme != "https" or target.host != self.host or target.port is not None:
+            raise PublishError("upload", "invalid")  # the token goes to the configured registry over https only
         answer = self._send(
             client,
             "upload",

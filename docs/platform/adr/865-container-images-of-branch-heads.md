@@ -3,8 +3,9 @@
 Status: Accepted (2026-12-09; order of the task owner). Amends [spec 16](../spec/16-ci-runners.md) §1.2 and §5 (where
 the registry credential of an image build lives) and §18.5 (stage R4: the build of DEV and STG images). One more
 credential of the CI controller, the registry token of section 5, rests on the recorded exception of
-[ADR-538](538-a-runner-is-only-hardware.md) §6 "Registry token of the CI controller" (rule E-62); this ADR does
-not amend ADR-538.
+[ADR-538](538-a-runner-is-only-hardware.md) §6 "Registry token of the CI controller" (rule E-62) and in
+[KONZEPT part D](../KONZEPT.md#d-offen), row "[E-62] Registry-Token des CI-Controllers"; this ADR does not amend
+ADR-538.
 
 - [KONZEPT](../KONZEPT.md): [E-34](../KONZEPT.md#e-34), [E-36](../KONZEPT.md#e-36), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
@@ -120,8 +121,10 @@ not amend ADR-538.
 - **Push** with the registry API (OCI distribution v2): the controller answers the registry's `WWW-Authenticate:
   Bearer` challenge with the token of section 5 at the realm the challenge names, asking only for
   `repository:<image>:pull,push` of the rule's image; the realm must be on the host the configuration names for the
-  registry, else nothing is sent. Every blob the registry does not have (`HEAD`) is uploaded (`POST` then one `PUT`
-  with its digest), then the manifest is written under the tag `<40-hex head SHA>`, and only after the registry
+  registry, else nothing is sent. The token goes only to `https` on the registry's configured host without a port:
+  every request URL is built from that host, the upload's `Location` (absolute or a path) must resolve to it with
+  scheme `https` and no port, else the upload fails and nothing is sent, and no redirect is followed. Every blob the
+  registry does not have (`HEAD`) is uploaded (`POST` then one `PUT` with its digest), then the manifest is written under the tag `<40-hex head SHA>`, and only after the registry
   confirmed that tag with the manifest's digest is the same manifest written under the channel tag. A failed push ends
   the build `error` with a closed reason and leaves the channel tag where it was.
 - **Report**: the commit status `agent/image` on the head commit (Commit statuses: write, which the app holds):
@@ -182,7 +185,8 @@ not amend ADR-538.
 - Spec 16 gets §18.8 (this flow) and the row R4 of §18.5 names the build of DEV and STG images as built; the runbook
   [ci-controller.md](../runbooks/ci-controller.md) gets the steps to create the token, run `agent-ci registry set`
   and add the build rules. The exception of section 5 is recorded in ADR-538 §6 "Registry token of the CI
-  controller" and in [KONZEPT part D](../KONZEPT.md#d-offen).
+  controller" and in [KONZEPT part D](../KONZEPT.md#d-offen), row "[E-62] Registry-Token des CI-Controllers" (after
+  the row "[E-62] Geräte einer Organisation").
 - Metrics (closed labels only): `agent_ci_builds_total{outcome}` (`published`, `retagged`, `unchanged`, `failed`,
   `error`, `superseded`), `agent_ci_build_seconds_sum`, `agent_ci_builds_waiting`, `agent_ci_publish_errors_total{call}`.
 - A product repository whose image workflows ran on GitHub Actions keeps its `Dockerfile` and parks those workflows;
