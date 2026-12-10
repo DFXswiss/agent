@@ -191,7 +191,7 @@ predecessor hold two). Two things grow beside it:
    about 42 MB each (some several hundred MB): 3.7 GB a day, 28 of the 42 GB of live checkpoints after a week. With
    the window full the closed tasks alone would hold about 110 GB.
 
-**The fix of this addendum: the dead space.** Migration `0106_context_chunk_autovacuum` vacuums `hub.context_chunk`
+**The fix of this addendum: the dead space.** Migration `0107_context_chunk_autovacuum` vacuums `hub.context_chunk`
 after 100 dead rows and its TOAST table after 100 000 dead rows (about 200 MB; a TOAST row holds about 2 KB, a chunk
 row 2 MiB) instead of a fifth of the table. Such a vacuum makes the space reusable only when it also cleans the TOAST
 index, and PostgreSQL skips that cleanup while dead rows sit on less than about 2 % of the TOAST pages (the index-scan
@@ -220,7 +220,7 @@ rule; the file stays within about 2.5 % above them plus the checkpoint being wri
 at today's size, about 3 GB plus that at 125 GB - instead of 35 GB. After the one-time reclaim the table holds about
 45 GB instead of 78 GB, the database about 66 GB instead of 99 GB (14 GB events, 4.5 GB audit, about 2 GB the rest).
 
-**Rollout.** (1) Deploy the hub: `agent-hub migrate` applies `0106_context_chunk_autovacuum` (storage parameters only,
+**Rollout.** (1) Deploy the hub: `agent-hub migrate` applies `0107_context_chunk_autovacuum` (storage parameters only,
 a `SHARE UPDATE EXCLUSIVE` lock for the moment of the change, no rewrite); from then on the table stops growing beyond
 its live content and the slack above. (2) Give the 35 GB back once: `agent-hub storage-reclaim --table context_chunk` as the owner
 (runbook hub-storage, section 4). `VACUUM FULL` copies the live chunks (about 43 GB) into a new file, so the disk
