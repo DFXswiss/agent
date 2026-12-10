@@ -81,7 +81,8 @@ admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration
   step out as for its own mark -, else it records it (`hub.session.outside_claimed_at`, migration
   `0107_outside_claims`, with the position of the device's outbox at the claim), and the admission counts that session
   as outside while the claim is open (`service.CLAIM_OPEN`). The claim closes when the hub applies a transition of the
-  session other than `resuming` that the device wrote after it (`claims.answered`): the hub applies a device's items
+  session that changes its state, other than `resuming`, that the device wrote after it (`claims.answered`; a report of
+  the current state again - a resync - stores no access, so it closes nothing): the hub applies a device's items
   in their order, so a report written before the claim that arrives late never closes it, and a transition written
   after it names the new access (a start, a start set up again on another VM - HOT-42, `Starter.restart` - and a
   resume store the chosen access before they create the guest session; the position is read under the outbox's

@@ -139,7 +139,8 @@ OPERATION = (
 )
 CLAIM_OPEN = "s.outside_claim_position IS NOT NULL"
 """A session's claim of a start or resume outside the permitted access (`claims`) that no report of the session has
-answered yet: no transition other than `resuming` the device wrote after the claim was applied (`claims.answered`)."""
+answered yet: no transition that changed its state, other than `resuming`, the device wrote after the claim was applied
+(`claims.answered`)."""
 OUTSIDE = (
     "SELECT 1 FROM hub.session s WHERE s.task_id = %s AND s.state <> ALL(%s)"
     f" AND (s.state = %s OR s.model_access IS NULL OR s.model_access <> ALL(%s) OR {CLAIM_OPEN}) LIMIT 1"

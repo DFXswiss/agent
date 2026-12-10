@@ -95,7 +95,9 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
         move_plan=planned,
     )
     # ADR-775 section 3: a transition the device wrote after its claim of a start outside the permitted access closes it
-    claims.answered(item.connection, item.device, body.session_id, body.state, item.origin_seq)
+    # - only one that changed the state: the current state again (a resync report, `_rewait`) stores no model access
+    if applied.changed:
+        claims.answered(item.connection, item.device, body.session_id, body.state, item.origin_seq)
     if body.vm_id is not None:
         item.connection.execute(
             "UPDATE hub.session s SET vm_id = %s WHERE s.id = %s AND s.device_id = %s AND NOT EXISTS (SELECT 1"

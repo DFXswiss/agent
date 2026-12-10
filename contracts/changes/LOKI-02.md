@@ -20,5 +20,6 @@ for a granted claim, `denied` for one refused because the task read production l
 
 ## Hub store
 Hub migration `0107_outside_claims`: `hub.session.outside_claimed_at` and `outside_claim_position` (additive). The
-hub clears the position when it applies a `session_transition` other than `resuming` of the session from a higher
-outbox position (no change of the item's contract).
+hub clears the position when it applies a `session_transition` of the session that changes its state, other than
+`resuming`, from a higher outbox position (a report of the current state again stores no access and closes nothing;
+no change of the item's contract).

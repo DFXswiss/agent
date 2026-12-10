@@ -96,6 +96,22 @@ def test_a_resuming_report_does_not_answer_a_claim(logs: Logs, store: LogStore) 
     assert logs.answer(logs.accepted(session), session)["outcome"] == "ok"
 
 
+def test_a_report_of_the_same_state_does_not_answer_a_claim(logs: Logs, store: LogStore) -> None:
+    """A resync report after a refused transition names the current state again: the hub stores no model access for
+    it (`transitions._rewait`), so it does not close the claim either - only a report that changed the state does."""
+    logs.released()
+    _task, session = logs.session()
+    other = logs.scene.other_device
+    remote = child(logs, session, other, state="working")
+    assert claim(logs, remote, other).json() == {"granted": True}
+    report(logs, other, 1, remote, "working", model_access="platform", resync=True)
+    assert claimed(logs, remote)[1] == 0
+    assert logs.answer(logs.accepted(session), session)["code"] == "rights_denied"
+    report(logs, other, 2, remote, "idle", model_access="platform")
+    assert claimed(logs, remote)[1] is None
+    assert logs.answer(logs.accepted(session), session) == failed("rights_denied", service.NOT_ANTHROPIC)
+
+
 def test_a_claim_answered_by_a_report_outside_counts_by_that_report(logs: Logs, store: LogStore) -> None:
     logs.released()
     _task, session = logs.session()

@@ -14,7 +14,8 @@ then claims every start or resume of a session on such an access here before it 
 - granted otherwise, and recorded in `hub.session.outside_claimed_at` with the position of the device's outbox at the
   claim (`outside_claim_position`, sent by the device); the admission counts such a session as outside while the claim
   is open (`service.CLAIM_OPEN`) and from then on by its reported state and access. The claim closes when the hub
-  applies a transition of the session other than `resuming` that the device wrote after the claim - a higher outbox
+  applies a transition of the session that changes its state (a resync report of the current state stores no access),
+  other than `resuming`, that the device wrote after the claim - a higher outbox
   position (`answered`, called by `agent_hub.outbox.handlers_session`): the hub applies a device's items in their
   order, so a report written before the claim that arrives late never closes it, and a transition written after it
   names the session's new access (the device stores the access before it creates the guest session).

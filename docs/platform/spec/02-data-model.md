@@ -194,8 +194,8 @@ the hub accepts the outbox item `child_prompt` from migration `0086_child_prompt
 `0107_outside_claims`, ADR-775 section 3, LOKI-02): the hub's time of the newest claim of a start or resume of the
 session outside the permitted model access (`POST /v1/device/loki/claim`) and, while that claim is open, the
 position of the device's outbox at it; the admission of a log query counts the session as outside while the
-position is set, and the hub clears it when it applies a transition of the session other than `resuming` from a
-higher position.
+position is set, and the hub clears it when it applies a transition of the session that changes its state, other than
+`resuming`, from a higher position.
 
 Platform recovery (HOT-51, ADR-371, migration `0059_session_recovery`): `session.recovery_of` (the failed main session
 the hub's automatic next attempt continues), `recovery_cause` (its failure reason, a session failure reason),
