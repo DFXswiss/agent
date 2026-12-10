@@ -72,29 +72,29 @@ specification sections it names).
 | ID | Title | ADR-906 | Kind | Depends on |
 |---|---|---|---|---|
 | WM-01 | Feature switch and extension points | §11 | Hub, Web | – |
-| WM-02 | Workflows, statuses, transitions, resolution | §1 | Hub | WM-01 |
-| WM-03 | Issue types, hierarchy, keys per topic | §2 | Hub | WM-02 |
-| WM-04 | Theme: light and dark for the whole client, semantic tokens | §10.6 | Web (one hub setting) | WM-01 |
-| WM-05 | Rank and boards | §3 | Hub | WM-02, WM-03 |
-| WM-06 | Work kit of the web client: lozenge, icons, avatar, card, drag and drop | §10.6, §10.7, §3.8 | Web | WM-04 |
-| WM-07 | Sprints, backlog, story points; the sprint choice and figures of the board view | §4, §3.5 | Hub | WM-03, WM-05, WM-16a |
+| WM-02 | Workflows, statuses, transitions, resolution | §1 | Hub | WM-01, WM-10 |
+| WM-03 | Issue types, hierarchy, keys per topic | §2 | Hub | WM-02, WM-10 |
+| WM-04 | Theme: light and dark for the whole client, semantic tokens | §10.6 | Web, agent tool (one hub setting) | WM-01 |
+| WM-05 | Rank and boards, `where` on the board routes | §3 | Hub | WM-02, WM-03, WM-10 |
+| WM-06 | Work kit of the web client: lozenge, icons, avatar, key link, progress, drag and drop; the ticket parts of the existing row and card | §10.6, §10.7, §3.8 | Web | WM-04 |
+| WM-07 | Sprints, backlog, story points; the sprint choice and figures of the board view | §4, §3.5 | Hub | WM-03, WM-05, WM-10, WM-16a |
 | WM-08 | Task page: two columns, status button, type, parent, children, keys | §1, §2, §10.5 | Web | WM-02, WM-03, WM-06 |
-| WM-09 | Start and due date, timeline data | §5 | Hub | WM-02, WM-03, WM-05, WM-16a |
-| WM-10 | Query language: grammar, vectors, `where` on the list and count routes, agent tool | §6 | Hub | WM-02, WM-03, WM-05, WM-07, WM-09, WM-16a, WM-16b |
-| WM-11 | Query language in the web client, saved filters | §6 | Web | WM-10 |
+| WM-09 | Start and due date, timeline data | §5 | Hub | WM-02, WM-03, WM-05, WM-10, WM-16a |
+| WM-10 | Query core: grammar, vectors, the parser of the agent tool, `where` on the list and count routes, saved filters | §6 | Hub | WM-01 |
+| WM-11 | Query language in the web client: the parser, the query field, saved filters, the query in the header search | §6, §10.3 | Web | WM-10, WM-18 |
 | WM-12 | Report projections and report routes | §7.1, §7.2 | Hub | WM-02, WM-07, WM-16b |
 | WM-13 | Reports in the web client | §7.2, §10.11 | Web | WM-12, WM-18 |
-| WM-14 | Automation rules, runs, offers | §8 | Hub | WM-02, WM-03, WM-07, WM-09, WM-10, WM-16a |
-| WM-15 | Automation in the web client: rules of a project and of the organization, runs, the offer on the task | §8, §10.1, §10.11 | Web | WM-14, WM-08, WM-19 |
-| WM-16a | Watchers, notifications, mentions | §9.1–§9.4 | Hub | WM-01 |
-| WM-16b | Time logging and estimates | §9.5–§9.7 | Hub | WM-03 |
+| WM-14 | Automation rules, runs, offers | §8 | Hub | WM-02, WM-03, WM-05, WM-07, WM-09, WM-10, WM-16a |
+| WM-15 | Automation in the web client: rules of a project and of the organization, runs, the offer on the task | §8, §10.1, §10.11 | Web | WM-14, WM-08, WM-11, WM-19 |
+| WM-16a | Watchers, notifications, mentions | §9.1–§9.4 | Hub | WM-01, WM-10 |
+| WM-16b | Time logging and estimates | §9.5–§9.7 | Hub | WM-03, WM-10 |
 | WM-17 | Watchers, notifications, mentions and time tracking in the web client | §9 | Web | WM-16a, WM-16b, WM-08 |
 | WM-18 | Navigation: projects, the project's views, header search and "Create" | §10.1–§10.4 | Web | WM-03, WM-06 |
-| WM-19 | Project settings, the workflow editor, the organization's issue types | §1, §2, §3, §10.1 | Web | WM-02, WM-03, WM-05, WM-18 |
-| WM-20 | Status board | §3, §10.11 | Web | WM-05, WM-08, WM-18 |
-| WM-21 | Backlog and sprints, the sprint choice of the board | §4, §10.11 | Web | WM-07, WM-20 |
-| WM-22 | Timeline | §5, §10.11 | Web | WM-09, WM-08, WM-18 |
-| WM-23 | Keyboard shortcuts, command palette, bulk edit | §10.8–§10.10 | Web, agent tool (one hub setting) | WM-08, WM-18 |
+| WM-19 | Project settings (with the quick filters of a board), the workflow editor, the organization's issue types | §1, §2, §3, §10.1 | Web | WM-02, WM-03, WM-05, WM-11, WM-18 |
+| WM-20 | Status board with its filter bar | §3, §10.11 | Web | WM-05, WM-08, WM-11, WM-18 |
+| WM-21 | Backlog and sprints, the sprint choice of the board, sprint and points on the task page | §4, §10.5, §10.11 | Web | WM-07, WM-20 |
+| WM-22 | Timeline, start and due date on the task page | §5, §10.5, §10.11 | Web | WM-09, WM-08, WM-18 |
+| WM-23 | Keyboard shortcuts, command palette, bulk edit | §10.8–§10.10 | Web, agent tool (one hub setting) | WM-08, WM-13, WM-17, WM-18, WM-20, WM-21, WM-22 |
 | WM-24 | Dashboards and gadgets | §7.3 | Web, agent tool | WM-11, WM-13 |
 | WM-25 | Tickets keep working: table columns, grouping, history and import for the new fields | §1–§5, §9 | Web, agent tool | WM-03, WM-07, WM-09, WM-16a, WM-16b |
 | WM-26 | Acceptance: the eight flows end to end, screenshots, the specification marked built | all | E2E | all |
@@ -106,24 +106,29 @@ WM-16 of the first draft is two packages, WM-16a and WM-16b, so that the part ev
 
 | Package | Needs | Because |
 |---|---|---|
-| WM-03 | WM-02 | it registers the transition condition `children_completed` in WM-02's catalog and maps the status on a topic move |
-| WM-05 | WM-02; WM-03 | columns are statuses of a workflow; the swimlane `epic` reads `parent_id`, a card carries type and key |
-| WM-07 | WM-05; WM-03; WM-16a | a sprint belongs to a board and extends the board view; sub-tasks follow their parent, an epic is in no sprint; `sprint.state` is a notification kind |
-| WM-09 | WM-03, WM-05; WM-02; WM-16a | the timeline lists epics and their children by rank; `due_date_required` is a transition condition; `task.due` is a notification kind |
-| WM-16b | WM-03 | `time_children` sums over the children of a parent |
-| WM-10 | WM-02 … WM-09, WM-16a, WM-16b | every hub field of the query is a column of one of them (`status`, `type`, `parent`, `key`, `rank`, `sprint`, `points`, `start`, `due`, `watcher`, the time fields) |
+| WM-10 | WM-01 | the query core comes before everything that uses a query: it needs only the switch and the columns a task has today; every later hub package registers the fields of its own columns (a file in `contracts/query/fields/`, one in `contracts/vectors/query/`, an entry of the hub's compiler) |
+| WM-02 | WM-01; WM-10 | the switch and the field extension point; it registers the query fields `status`, `statusChanged`, `resolution` |
+| WM-03 | WM-02; WM-10 | it registers the transition condition `children_completed` in WM-02's catalog and maps the status on a topic move; query fields `type`, `parent`, `epic`, `key`, `childrenOf()` |
+| WM-05 | WM-02; WM-03; WM-10 | columns are statuses of a workflow; the swimlane `epic` reads `parent_id`, a card carries type and key; the board view and its column pages take `where` and use WM-10's compiler; query field `rank` |
+| WM-16a | WM-01; WM-10 | the field extension point (which changes notify); query field `watcher`, `watchedByMe()` |
+| WM-16b | WM-03; WM-10 | `time_children` sums over the children of a parent; the query fields of time |
+| WM-07 | WM-05; WM-03; WM-16a; WM-10 | a sprint belongs to a board and extends the board view; sub-tasks follow their parent, an epic is in no sprint; `sprint.state` is a notification kind; query fields `sprint`, `points` and the sprint functions |
+| WM-09 | WM-03, WM-05; WM-02; WM-16a; WM-10 | the timeline lists epics and their children by rank; `due_date_required` is a transition condition; `task.due` is a notification kind; query fields `start`, `due` |
 | WM-12 | WM-02, WM-07; WM-16b | the projections read status and sprint changes; `unit=time` and `seconds_delta` read the estimates |
-| WM-14 | WM-10; WM-02, WM-03, WM-07, WM-09; WM-16a | a condition is a `where` tree; triggers and actions read statuses, children, sprints and due dates; `notify`, `add_watcher` and the offer use watchers and notification kinds |
+| WM-14 | WM-10; WM-02, WM-03, WM-05, WM-07, WM-09; WM-16a | a condition is a `where` tree; triggers and actions read statuses, children, sprints of a board and due dates; `notify`, `add_watcher` and the offer use watchers and notification kinds |
 | WM-08 | WM-02, WM-03; WM-06 | status button, type, parent, children, key; the kit |
-| WM-15 | WM-14; WM-08; WM-19 | rules and runs; the offer and the runs on the task page; the organization pages of WM-19 |
-| WM-17 | WM-16a, WM-16b; WM-08 | their routes; the detail column |
 | WM-18 | WM-03; WM-06 | projects are topics with keys, "Create" gets type and parent; the kit |
-| WM-19 | WM-02, WM-03, WM-05; WM-18 | workflows, types and key, board configuration; the navigation |
-| WM-20 | WM-05; WM-08; WM-18 | the board view; the card opens the task page and uses its status menu; the navigation |
-| WM-21 | WM-07; WM-20 | sprints and backlog; the board gets its sprint choice, and both share rows and drag |
-| WM-22 | WM-09; WM-08, WM-18 | the timeline data; the task page behind a bar; the navigation |
-| WM-23 | WM-08, WM-18 | shortcuts act on the task page and the lists; the palette lists the places |
-| WM-13, WM-11, WM-24, WM-25 | as in the table | the hub package of each, and the pages they extend |
+| WM-11 | WM-10; WM-18 | the grammar, the vectors and `where`; the header item whose search it extends by the query |
+| WM-17 | WM-16a, WM-16b; WM-08 | their routes; the detail column it adds time tracking and watchers to |
+| WM-19 | WM-02, WM-03, WM-05; WM-18; WM-11 | workflows, types and key, board configuration; the navigation; the quick filters of a board are queries, edited with the query field |
+| WM-20 | WM-05; WM-08; WM-18; WM-11 | the board view; the card opens the task page and uses its status menu; the navigation; quick filters are resolved and split by the web query module |
+| WM-21 | WM-07; WM-20 (and through it WM-08) | sprints and backlog; the board gets its sprint choice, both share rows and drag; the detail column it adds sprint and points to |
+| WM-22 | WM-09; WM-08, WM-18 | the timeline data; the detail column it adds the dates to; the navigation |
+| WM-13 | WM-12; WM-18 | the report routes; the navigation |
+| WM-15 | WM-14; WM-08; WM-19; WM-11 | rules and runs; the offer and the runs on the task page; the organization pages of WM-19; a rule's condition is edited as a query |
+| WM-23 | WM-08, WM-18; WM-17, WM-21, WM-22; WM-13, WM-20 | shortcuts act on the task page and the lists; the palette and the bulk bar offer status, assignee, sprint, points, watch and log work, whose controls and hub fields come with WM-17 and WM-21 (and through them WM-07, WM-16a, WM-16b); `g` then `b`, `l`, `t`, `r` lead to the board, the backlog, the timeline and the reports |
+| WM-24 | WM-11; WM-13 | gadgets are saved filters and queries; report panels and figures |
+| WM-25 | WM-03, WM-07, WM-09, WM-16a, WM-16b | the columns, filters, groups, history entries and import columns of their fields |
 
 Switching the feature on in STG and then in production is not a package: each is a one-line change of
 `src/agent_hub/features.json` in a pull request of its own, after WM-26 (ADR-906 §11 item 5).
@@ -136,14 +141,42 @@ wave run in parallel.
 | Wave | Packages |
 |---|---|
 | 1 | WM-01 |
-| 2 | WM-02, WM-04, WM-16a |
-| 3 | WM-03, WM-06 |
-| 4 | WM-05, WM-08, WM-16b, WM-18 |
-| 5 | WM-07, WM-09, WM-17, WM-19, WM-20, WM-23 |
-| 6 | WM-10, WM-12, WM-21, WM-22, WM-25 |
-| 7 | WM-11, WM-13, WM-14 |
-| 8 | WM-15, WM-24 |
-| 9 | WM-26 |
+| 2 | WM-04, WM-10 |
+| 3 | WM-02, WM-06, WM-16a |
+| 4 | WM-03 |
+| 5 | WM-05, WM-08, WM-16b, WM-18 |
+| 6 | WM-07, WM-09, WM-11, WM-17 |
+| 7 | WM-12, WM-14, WM-19, WM-20, WM-22, WM-25 |
+| 8 | WM-13, WM-15, WM-21 |
+| 9 | WM-23, WM-24 |
+| 10 | WM-26 |
+
+**Every function has one owner.** The functions that could fall between two packages, each with the one that builds
+it:
+
+| Function | Built by |
+|---|---|
+| the detail column of the task page with status, assignee, reporter, type, priority, labels, project, epic or parent, "Model", "Details", "Consumption" | WM-08 |
+| sprint and points in the detail column and in "Create" | WM-21 |
+| start and due date in the detail column and in "Create" | WM-22 |
+| time tracking, "Log work" and watchers in the detail column; the mention picker; the notification sentences and preferences | WM-17 |
+| type and parent in "Create"; the header search by key and title | WM-18 |
+| a query in the header search; the query field; saved filters in the web client | WM-11 |
+| `where` on the list and count routes, the request-line limit, the kind `filter.profile`, `task search` | WM-10 |
+| `where` on the board view and its column pages | WM-05 |
+| the query fields of a column, with their vectors | the hub package that adds the column |
+| the quick filters of a board: stored (`board.profile`) by WM-05, edited by WM-19, applied in the filter bar by WM-20 | as named |
+| a rule's condition: stored and evaluated by WM-14 (the agent tool writes and prints it with WM-10's module), edited in the web by WM-15 | as named |
+| board columns that follow a status that goes; `unmapped_status_ids` | WM-05 (through WM-02's hook); shown by WM-20 and WM-19 |
+| rules disabled when their status goes | WM-14 (through WM-02's hook); shown by WM-15 |
+| the object `task_reader`: `children` WM-03, `watching` WM-16a, `time_children` WM-16b; re-read by the web client on a frame | WM-08 (task page) and each list page for its list |
+| the ticket parts of the existing row `TaskItem` and card `TaskBoardCard` | WM-06 |
+| the label "Situations" of the task overview's board mode | WM-18 |
+| the label "All tasks" of Home's link (one word for "dashboard") | WM-24 |
+| the theme setting in the agent tool (`settings set --theme`) | WM-04 |
+| the notifications `sprint.state` (WM-07), `task.due` (WM-09), `task.agent_offer` and `automation.notice` (WM-14), through WM-16a's function | as named |
+| the status, key, type, sub-tasks and sprint of a task that moves to another topic | WM-02 (status, resolution), WM-03 (key, type, sub-tasks), WM-07 (sprint) |
+| the history entries of the new fields and of a rule's changes; table columns, groups, import | WM-25; the runs of rules in the History tab WM-15 |
 
 Shared files and how the parallel packages avoid each other:
 
@@ -164,6 +197,20 @@ Shared files and how the parallel packages avoid each other:
   `automation.notice`) call it and change no constraint.
 - **The board view** is built by WM-05 without sprints; WM-07 adds the sprint choice and the sprint and points
   figures to it, in the hub and the contract.
+- **The query fields.** WM-10 reads `contracts/query/fields/` and `contracts/vectors/query/` as directories and
+  discovers the compiler's fields (`<area>/query_fields.py:FIELDS`); each hub package after it adds its files and
+  edits none of WM-10's.
+- **A status that goes.** WM-02 builds the hook `<area>/status_gone.py:HANDLERS`, called in the transaction of an
+  archive with `move_to` and of each step of a workflow change with the mapping; WM-05 (board columns) and WM-14
+  (rules) add their handlers.
+- **`task_reader`** is introduced by WM-03 with `children` and the field `reader` / `readers` of the answers; WM-16a
+  and WM-16b add their fields to it; no package puts a per-reader value into `task_row`.
+- **The kept values of the new task columns.** No package redefines the existing trigger `task_history` (two
+  packages of one wave would overwrite each other's list). Each hub package adds a trigger of its own on `task`,
+  `task_history_<area>` (`AFTER UPDATE`, `hub.keep_row()` with its columns as the watched columns – a table may have
+  several history triggers, as `credential` and `device` have, 02-data-model.md §2.10): `task_history_workflow`
+  (WM-02), `task_history_types` (WM-03), `task_history_rank` (WM-05), `task_history_sprint` (WM-07),
+  `task_history_dates` (WM-09), `task_history_time` (WM-16b).
 - **Web**: WM-06 owns `web/src/ui/work/`; a later web package that needs a building block to do more changes it in a
   small pull request of its own first (the rule of the calm pages). WM-18 owns the navigation, the routes file of the
   new screen area `web/src/ui/screens/work/` and the header items; the page packages add their screens below it.
@@ -193,7 +240,10 @@ Shared files and how the parallel packages avoid each other:
   `blockers_completed`, `no_agent_working`; the conditions over children, points and dates are registered by WM-03,
   WM-07 and WM-09 with their columns), the hub's own status changes (also while a workflow change is pending), the
   status and resolution of a task that moves to another topic (§1 item 14), the job `work.workflow_change`, the kind
-  `workflow.profile`, audit, the commands `workflow …`, `topic workflow set`, `task transition(s)`, `task edit
+  `workflow.profile`, the hook for a status that goes (`<area>/status_gone.py:HANDLERS`, called with the mapping in
+  the transaction of an archive with `move_to` and of each step of a workflow change; the refusal to save anything
+  that names an archived status), its query fields (`status`, `statusChanged`, `resolution`) with their vectors,
+  one audit row per changed task, the commands `workflow …`, `topic workflow set`, `task transition(s)`, `task edit
   --topic --status`.
 - **Areas:** `src/agent_hub/work/workflows/`, `src/agent_hub/tasks/` (a field file, the status paths of close, reopen
   and first prompt), `src/agent_hub/db/migrations/`, `contracts/`, `src/agent_platform/workflows.py`.
@@ -210,7 +260,10 @@ Shared files and how the parallel packages avoid each other:
   existing list; no migration assigns a key), the counter and `task_key`, a key for every task that gets a topic
   with keys, the key, type and sub-tasks of a task that moves to another topic (§1 item 14, §2 item 6), key
   resolution by a current or an ended key, the kinds `type.profile` and `topic.work`, the condition
-  `children_completed`, the commands.
+  `children_completed`, the rule that a sub-task always has its parent's topic while an epic may hold children of
+  other topics, the object `task_reader` with `children` and the answers' `reader` / `readers`, its query fields
+  (`type`, `parent`, `epic`, `key`, `childrenOf()`), the commands. **Keys and the switch:** the start route and the
+  key routes are gated; a topic whose keys were started numbers every task that gets it whatever the switch says.
 - **Areas:** `src/agent_hub/work/types/`, `src/agent_hub/work/keys/`, a task field file, a condition file,
   migrations, `contracts/`, `src/agent_platform/issuetypes.py`, `topickeys.py`, the `--task` resolver of the agent
   tool (keys and `#number`).
@@ -224,7 +277,8 @@ Shared files and how the parallel packages avoid each other:
 ### WM-04 – Theme
 
 - **Scope:** ADR-906 §10 item 6: the scales as CSS variables with a light and a dark set, the semantic surface
-  tokens, the setting `theme` (`system`, `light`, `dark`) with its hub column and the control in "Preferences", every
+  tokens, the setting `theme` (`system`, `light`, `dark`) with its hub column (contract `me-settings-put.*`), the
+  control in "Preferences" and the agent tool's `settings set --theme`, every
   existing screen checked in dark (surfaces that used a literal white), the charts and the dark blocks that stay
   dark, the contrast pass of the end-to-end suite in both themes.
 - **Areas:** `web/tailwind.config.*`, `web/src/index.css`, `web/src/ui/` (class changes only), `web/src/ui/settings/
@@ -236,12 +290,14 @@ Shared files and how the parallel packages avoid each other:
 
 ### WM-05 – Rank and boards
 
-- **Scope:** ADR-906 §3 at the hub: `task.rank` with its backfill, the trigger `task_rank` (every new task, whatever
+- **Scope:** ADR-906 §3 at the hub: `task.rank` with its backfill, the trigger `task_rank_assign` (every new task, whatever
   the switch says, under the lock of the organization's `task_counter` row) and the rank module, the write-only
   `rank` of the fields route (alone or with `status_id`, one transaction), `POST /v1/tasks/rank` for several tasks,
-  the audit rows `task.rank` and `task.rank_spread`, `order=rank`, boards, columns and the status map, the computed
+  the audit row `task.rank` of a person's move and the kept ranks of a spread, `order=rank`, boards, columns and the status map, the computed
   default board, the board view and the column pages without sprints (WM-07 adds the sprint choice and the sprint
-  and points figures), swimlane keys, `over_limit`, the kind `board.profile` with pinned quick filters, the
+  and points figures), `where` on both board routes with WM-10's compiler, swimlane keys (an epic of another topic
+  or one the caller cannot read included), `over_limit`, the handler for a status that goes (the columns follow the
+  mapping) and `unmapped_status_ids`, the kind `board.profile` with pinned quick filters, its query field `rank`, the
   commands.
 - **Areas:** `src/agent_hub/work/rank/`, `src/agent_hub/work/boards/`, a task field file, migrations, `contracts/`
   (with `vectors/rank.json`), `src/agent_platform/boards.py`.
@@ -254,9 +310,13 @@ Shared files and how the parallel packages avoid each other:
 ### WM-06 – Work kit of the web client
 
 - **Scope:** `web/src/ui/work/`: `Lozenge` (extends the calm `StateLabel`), `TypeIcon`, `PriorityIcon`, `Avatar`,
-  `KeyLink`, `Card`, `Progress`, the icon data with the licence note, the drag-and-drop layer (pointer, touch and
-  keyboard, live announcements, reduced motion) over `@dnd-kit` with its decision note; a kit page for the
-  screenshots.
+  `KeyLink`, `Progress`, the icon data with the licence note, the drag-and-drop layer (pointer, touch and keyboard,
+  live announcements, reduced motion) over `@dnd-kit` with its decision note; a kit page for the screenshots.
+  **No card and no row of its own:** the package extends the existing `TaskBoardCard` and `TaskItem`
+  (`web/src/ui/screens/tasks/TaskItem.tsx:355` and `:301`) by an optional set of ticket parts (key, type icon,
+  priority icon, avatar, labels, epic badge, points, lozenge, progress) that the status board, the backlog and the
+  timeline switch on; without them both render exactly as today, which the existing tests of the task lists and of
+  the situation board keep proving.
 - **Tests:** web unit (every component and state, the keyboard drag); end-to-end (the kit page in both themes and
   sizes, axe).
 
@@ -267,7 +327,10 @@ Shared files and how the parallel packages avoid each other:
   answer `{moved, left}`, the backlog answer (open tasks in no sprint or in a closed one) and its pages, the sprint
   of a task that moves to another topic, kanban `backlog_split`, **the sprint choice `?sprint=` and the sprint and
   points figures of the board view and its column pages** (hub and contract of WM-05's routes), the kind
-  `sprint.profile`, the condition `points_required`, the notification `sprint.state` through WM-16a's function, the
+  `sprint.profile`, the condition `points_required`, the notification `sprint.state` through WM-16a's function, a
+  sprint started empty, the bound of the target sprint on completion (`moved`, `to_backlog`, `left`), one audit row
+  per task whose sprint changes (also sub-tasks that follow), its query fields (`sprint`, `points`, the sprint
+  functions), the
   commands.
 - **Areas:** `src/agent_hub/work/sprints/`, `src/agent_hub/work/boards/` (the view), a task field file, a condition
   file, migrations, `contracts/`, `src/agent_platform/sprints.py`.
@@ -304,14 +367,20 @@ Shared files and how the parallel packages avoid each other:
 - **Tests:** hub (the date check, spans from the children the caller reads, late links, the window bound, `task.due`
   only to an assignee who reads the task; WM-HUB-timeline, WM-HUB-rights); contract; agent tool.
 
-### WM-10 – Query language at the hub and in the agent tool
+### WM-10 – Query core: grammar, vectors, the agent tool's parser, `where` at the hub
 
-- **Scope:** ADR-906 §6: `contracts/query/` (grammar, fields, errors), `contracts/vectors/query.json`, the Python
-  parser, resolver, splitter and completion (`src/agent_platform/query/`); at the hub **no new route**: the filter
-  `where` on `GET /v1/workgroups/{wg}/tasks`, on its device twin and on `GET /v1/orgs/{org}/tasks/counts`, the
-  counts' `group_by` and `groups`, with the compiler of the tree (`src/agent_hub/work/where/`); `list_tasks` with
-  `query`; the kind `filter.profile`; the commands `task search`, `task list|overview --query` and `task filter …`,
-  which list several workgroups as the tool does today.
+- **Scope:** ADR-906 §6, built early so that everything that uses a query comes after it: `contracts/query/`
+  (grammar, errors, and `fields/` as a directory with the file of the fields a task has today: `project`,
+  `statusCategory`, `priority`, `assignee`, `reporter`, `created`, `updated`, `resolved`, `workgroup`, `agent`, the
+  sealed fields, `currentUser()`, `linkedTasks()`, the date functions), `contracts/vectors/query/` (a directory),
+  the Python parser, resolver, splitter and completion (`src/agent_platform/query/`); at the hub **no new route**:
+  the filter `where` on `GET /v1/workgroups/{wg}/tasks` and on `GET /v1/orgs/{org}/tasks/counts`, the counts'
+  `group_by` and `groups`, with the compiler of the tree and its discovered fields (`src/agent_hub/work/where/`);
+  the request-line limit of 8 KiB in the hub's start code and the runbook; the kind `filter.profile`; the commands
+  `task search`, `task list|overview --query` and `task filter …`, which list several workgroups as the tool does
+  today. **Not in it:** the device route and the session tool `list_tasks` get no `where` and no `query` (§6 item
+  6a). Every later hub package adds the fields of its columns: its file in `fields/`, its vectors, its entry of the
+  compiler, and tests them (WM-HUB-where).
 - **Tests:** contract (every vector parses in Python; the grammar file and the fields file agree with the parser's
   tables; the changed request and response schemas with old and new fixtures); hub (WM-HUB-where: every field and
   operator against real rows, every function, combined with the existing filters, orders and cursors, the unchanged
@@ -321,8 +390,11 @@ Shared files and how the parallel packages avoid each other:
 ### WM-11 – Query language in the web client
 
 - **Scope:** the TypeScript parser, resolver, splitter and completion (`web/src/core/query/`) against the same
-  vectors; the switch "Filters | Query" of the dashboard, the query field with completion and inline errors, "Show as
-  query", saved filters in the views menu, the query in the fragment.
+  vector files (it reads the directories, so a field a later hub package adds needs no change here); the shared
+  query field (`web/src/ui/work/QueryField`: completion, inline errors, the attention state of a query that does not
+  resolve), which WM-19, WM-20, WM-15 and WM-24 use; the switch "Filters | Query" of the task overview, "Show as
+  query", saved filters in the views menu, the query in the fragment; **the query in the header search** (WM-18's
+  header item, extended here).
 - **Tests:** web unit (every vector; completion at every cursor case); end-to-end desktop and phone (a query with a
   hub part and a sealed part, the count of searched tasks, a saved shared filter on a second account).
 
@@ -348,7 +420,10 @@ Shared files and how the parallel packages avoid each other:
   hub's signals), the actions, **the rights of a rule** (it acts with the rights of its author `updated_by`, checked
   at every run; `not_permitted` where the author may not write the task or is no active admin any more), the run
   lists that hide runs on tasks the caller does not read, loop protection, the hub's disabling of a failing rule,
-  the actor kind `automation` with `on_behalf_of`, the kind `automation.profile`, the notifications
+  the actor kind `automation` with `on_behalf_of`, the handler for a status that goes (the rule is disabled with
+  `reason: status_gone`, its author notified), the sprint of `set_field` as `active` or `next` of one named board,
+  conditions stored as trees and written as queries by the agent tool, the kind `automation.profile`, the
+  notifications
   `task.agent_offer` and `automation.notice` through WM-16a's function, the commands.
 - **Tests:** hub (WM-HUB-automation: every trigger, condition and action; the three template rules end to end at the
   hub; a rule on a task its author may not write changes nothing and is recorded `not_permitted`; a rule whose
@@ -369,6 +444,9 @@ Shared files and how the parallel packages avoid each other:
 ### WM-16a – Watchers, notifications and mentions at the hub
 
 - **Scope:** ADR-906 §9 items 1–4: `task_watcher`, `task_mention`, their routes, automatic watching, the one
+  mentions in the texts of one task only (its prompts and task-level whiteboard entries; no mentions on the
+  whiteboards of a workgroup or the organization), `watching` in `task_reader` and `watchers` in `task_row`, its
+  query fields (`watcher`, `watchedByMe()`), the one
   function that writes a notification about a task (only for a recipient who reads it, never for the actor, no
   second unread one), the kinds `task.assigned`, `task.status`, `task.changed` and `task.mentioned`, every kind of
   §8 and §9 in the check constraint, the preferences, the commands. The kinds `sprint.state`, `task.due`,
@@ -380,7 +458,8 @@ Shared files and how the parallel packages avoid each other:
 ### WM-16b – Time logging and estimates at the hub
 
 - **Scope:** ADR-906 §9 items 5–7: `work_log` and its routes, the two estimate columns through the fields route, the
-  kind `task.worklog`, `time` and `time_children` on the task row, the commands.
+  kind `task.worklog`, `time` on the task row and `time_children` in `task_reader`, the audit rows `task.worklog` and
+  `task.worklog_void` with the remaining estimate before and after, its query fields, the commands.
 - **Tests:** hub (WM-HUB-time: a voided and replaced log, each `adjust`, sums on a parent over the children the
   caller reads, another person's log; WM-HUB-nodelete); contract; agent tool.
 
@@ -394,7 +473,8 @@ Shared files and how the parallel packages avoid each other:
 
 ### WM-18 – Navigation, projects, search and "Create"
 
-- **Scope:** ADR-906 §10 items 1–4: `/o/:org/p` and `/o/:org/p/all`, the redirect `/o/:org/p/:topic`, the third level
+- **Scope:** ADR-906 §10 items 1–4: `/o/:org/p` (the ten projects with the most open tasks, from the hub's counts
+  with `group_by=project`) and `/o/:org/p/all`, the redirect `/o/:org/p/:topic`, the third level
   in the sidebar and the page bar, the header search (key jump, title search; a query once WM-11 is merged) and
   "Create" with the capture form as dialog and sheet, extended by type and parent (WM-21 adds sprint and points to
   it, WM-22 the dates), the label "Situations" for the dashboard's board mode, the routing table, the one-place
@@ -408,7 +488,8 @@ Shared files and how the parallel packages avoid each other:
 
 - **Scope:** `…/settings` (the start of the keys and the prefix, workflow in use, link to the fields dialog),
   `…/settings/types` (which types the project offers), `…/settings/board` (columns, status map, limits, swimlane,
-  estimate, mode, quick filters and which are pinned), `/o/:org/workflows`, `…/all` and
+  estimate, mode, quick filters edited with WM-11's query field and which are pinned, the notice of statuses in no
+  column), `/o/:org/workflows`, `…/all` and
   `/o/:org/workflows/:workflow` (statuses by category, transitions as a table with conditions, resolutions, archive
   with `move_to`), the dialog that assigns a workflow with its mapping, `/o/:org/issue-types` and `…/all` (the one
   place where the organization's own types are created and edited); each route in the one-place check, the three
@@ -419,7 +500,9 @@ Shared files and how the parallel packages avoid each other:
 ### WM-20 – Status board
 
 - **Scope:** ADR-906 §3 in the web client: `…/board` (summary, columns with ten cards, "Show all", swimlanes as
-  closed disclosures with `…/board/lanes` for more than ten, WIP marks, the board switch), `…/board/:column`, the
+  closed disclosures with `…/board/lanes` for more than ten, WIP marks, the board switch, the cards as the extended
+  `TaskBoardCard`, the notice of statuses in no column and the attention state of a quick filter that does not
+  resolve), `…/board/:column`, the
   filter bar of §3 item 8a (the search and the pinned quick filters visible, never more than three controls with
   the sprint choice WM-21 adds; everything else behind "More filters" with its count, chips, "Reset", the state in
   the address), drag between columns with dimmed targets and drop zones per status as one request of the fields
@@ -433,15 +516,16 @@ Shared files and how the parallel packages avoid each other:
 - **Scope:** `…/backlog` and `…/backlog/all`: ranking and planning by drag (the fields route, one request per task),
   creating, editing, starting and completing a sprint with the dialogs (goal, dates, where open tasks go, and after
   completing how many moved and how many the hub left), points on the rows and their sums, the sprint choice and the
-  sprint and points figures of the board (WM-20's page), sprint and points in the "Create" form.
+  sprint and points figures of the board (WM-20's page), **sprint and points in the detail column of the task page**
+  (WM-08's column) and in the "Create" form.
 - **Tests:** web unit; end-to-end desktop and phone (plan a sprint from the backlog, start it, complete it with open
   tasks).
 
 ### WM-22 – Timeline
 
 - **Scope:** `…/timeline` and `…/timeline/all`: epics with their children, bars from the hub's spans, dependency
-  arrows with the late mark, drag and keyboard editing of dates, zoom and paging of the window; the two dates in
-  the "Create" form.
+  arrows with the late mark, drag and keyboard editing of dates, zoom and paging of the window; **start and due date
+  in the detail column of the task page** (WM-08's column, with the overdue mark) and in the "Create" form.
 - **Tests:** web unit; end-to-end desktop and phone (epics seen on the timeline, a bar moved, a late dependency
   marked; no sideways scroll of the document).
 
@@ -460,7 +544,8 @@ Shared files and how the parallel packages avoid each other:
 - **Scope:** ADR-906 §7 item 3: the kind `dashboard.profile`, `/o/:org/dashboards`, `…/all` and one dashboard as a
   calm page: at most six figure gadgets as its summary (each a value of the hub; a query with a client rest is
   refused as a figure) and at most ten panel gadgets as one-line rows with closed disclosures (`?open=`); add,
-  configure, move and remove a gadget, share; the commands `dashboard …`.
+  configure, move and remove a gadget, share; the commands `dashboard …`; the label of Home's link "Dashboard of all
+  tasks" becomes "All tasks" in both catalogs, so "Dashboard" names one thing.
 - **Tests:** contract; web unit; end-to-end desktop and phone (a dashboard with the four gadgets of the order:
   "Assigned to me" as a figure, filter results, a pie and sprint health as panels; a dashboard with six figures and
   ten panels passes C2 and C14 at both sizes with nothing opened); agent tool.
@@ -494,10 +579,12 @@ backfill.
 
 **Storage.** Below each package's table stands the place of every one of its tables in `agent_hub.storage.history`
 (02-data-model.md §2.10): `HISTORY` (the trigger `<table>_history` with `hub.keep_row()`; a route overwrites
-values), `kept` (only set-once columns are ever set), `cursor`, `projection`, or append-only. The new columns of
-`task` are not added to the watched columns of `task_history`: each change of them is an audit row that names the
-new value (`task.fields`, `task.rank`, `task.rank_spread`, `task.key`). `user_settings` and `notification` are in
-`HISTORY` already.
+values), `kept` (only set-once columns are ever set), `cursor`, `projection`, or append-only. **The new columns of
+`task` are kept:** each package adds a history trigger of its own on `task` (`task_history_<area>`, `hub.keep_row()`)
+that watches its new columns, so every overwrite – by a route, the hub, a rule, a job, a spread of ranks, a work log
+– leaves the old value in `row_history`; and each change writes one audit row per changed task (`task.fields` with
+its `reason`, `task.rank`, `task.key`, `task.worklog`; ADR-906, Context, "Who changed what"). `user_settings` and
+`notification` are in `HISTORY` already.
 
 ### WM-02
 
@@ -538,6 +625,8 @@ new value (`task.fields`, `task.rank`, `task.rank_spread`, `task.key`). `user_se
 | `workflow_resolution` | `position` | column | `integer` | NOT NULL | – | – | new column |
 | `workflow_resolution` | `is_default` | column | `boolean` | NOT NULL | `false` | – | new column |
 | `workflow_resolution` | `archived_at` | column | `timestamptz` | NULL | – | – | new column |
+| `workflow_resolution` | `workflow_resolution_default` (`workflow_id`) WHERE `is_default` AND `archived_at` IS NULL | unique index | – | – | – | – | new index |
+| `task` | `task_history_workflow` AFTER UPDATE (`hub.keep_row()`, watched `status_id`, `resolution_id`) | trigger | – | – | – | – | new trigger |
 | `topic_workflow` | – | table | – | – | – | – | new table |
 | `topic_workflow` | `topic_id` | column, PK | `uuid` | NOT NULL | – | – | new column |
 | `topic_workflow` | `org_id` | column | `uuid` | NOT NULL | – | – | new column |
@@ -606,6 +695,7 @@ column).
 | `task` | `task_type_custom`: (`issue_type` = `'custom'`) = (`type_id` IS NOT NULL) | check constraint | – | – | – | – | new constraint |
 | `task` | `task_parent` (`parent_id`) WHERE `parent_id` IS NOT NULL | index | – | – | – | – | new index |
 | `task` | `task_issue_type` (`wg_id`, `issue_type`, `last_activity_at` DESC, `id` DESC) | index | – | – | – | – | new index |
+| `task` | `task_history_types` AFTER UPDATE (`hub.keep_row()`, watched `issue_type`, `type_id`, `parent_id`, `color`) | trigger | – | – | – | – | new trigger |
 | `issue_type`, `topic_type` | `<table>_history` | trigger (`hub.keep_row()`) | – | – | – | – | new trigger |
 
 Storage: `HISTORY` – `issue_type`, `topic_type`; `kept` – `task_key` (`ended_at` set once; a task that gets the
@@ -622,10 +712,12 @@ topic again gets a new row and a new number); `cursor` – `topic_key_counter`. 
 
 | Table | Object | Kind | Type | NULL | Default | Foreign key | Change |
 |---|---|---|---|---|---|---|---|
-| `task` | `rank` | column | `text` COLLATE `"C"`, CHECK `^[0-9a-z]{1,40}$` | NOT NULL (set NOT NULL after the backfill, in the same migration) | – (set by the trigger `task_rank` on insert) | – | new column, backfill per organization by `created_at`, `id` |
-| `task` | `task_rank` (`org_id`, `rank`) | unique index | – | – | – | – | new index |
+| `task` | `rank` | column | `text` COLLATE `"C"`, CHECK `^[0-9a-z]{1,40}$` | NOT NULL (set NOT NULL after the backfill, in the same migration) | – (set by the trigger `task_rank_assign` on insert) | – | new column, backfill per organization by `created_at`, `id` |
+| `task` | `task_rank_unique` UNIQUE (`org_id`, `rank`) DEFERRABLE INITIALLY IMMEDIATE | unique constraint | – | – | – | – | new constraint |
 | `task` | `task_topic_rank` (`topic_id`, `rank`) WHERE `topic_id` IS NOT NULL | index | – | – | – | – | new index |
-| `task` | `task_rank` BEFORE INSERT (a rank after the organization's last when none is given) | trigger | – | – | – | – | new trigger |
+| `task` | `task_wg_rank` (`wg_id`, `rank`) | index | – | – | – | – | new index |
+| `task` | `task_rank_assign` BEFORE INSERT (a rank after the organization's last when none is given) | trigger | – | – | – | – | new trigger |
+| `task` | `task_history_rank` AFTER UPDATE (`hub.keep_row()`, watched `rank`) | trigger | – | – | – | – | new trigger |
 | `board` | – | table | – | – | – | – | new table |
 | `board` | `id` | column, PK | `uuid` | NOT NULL | – | – | new column |
 | `board` | `org_id`, `topic_id` | columns | `uuid` | NOT NULL | – | – | new column |
@@ -658,9 +750,13 @@ topic again gets a new row and a new number); `cursor` – `topic_key_counter`. 
 | `board`, `board_column` | `<table>_history` | trigger (`hub.keep_row()`) | – | – | – | – | new trigger |
 
 Storage: `HISTORY` – `board`, `board_column`; `kept` – `board_column_status` (`ended_at` set once; a changed map
-ends the row and adds one). `task.rank` is a column of `task`, which is in `HISTORY`; it is not added to the watched
-columns of `task_history`: a person's move is the audit row `task.rank` with the rank before and after, and a spread
-of ranks, which changes no order, one audit row `task.rank_spread`. The trigger `task_rank` takes the row lock of the
+ends the row and adds one). `task.rank` is a column of `task` and watched by `task_history_rank`, so the rank a
+task had before a move or a spread is kept in `row_history`; a person's move is also the audit row `task.rank` with
+the rank before and after, a spread writes no audit row. The unique rule is a **deferrable constraint**, not a plain
+unique index: a spread rewrites up to 200 ranks in one transaction and sets the constraint deferred for it (`SET
+CONSTRAINTS task_rank_unique DEFERRED`), so no intermediate state fails; the constraint, the trigger and the indexes
+have different names (`task_rank_unique`, `task_rank_assign`, `task_wg_rank`, `task_topic_rank`). The list of one
+workgroup with `order=rank` reads `task_wg_rank`. The trigger `task_rank_assign` takes the row lock of the
 organization's `task_counter` row before it reads the last rank, so two inserts of one organization never get the
 same rank.
 
@@ -688,6 +784,7 @@ same rank.
 | `task` | `sprint_id` | column | `uuid` | NULL | – | `sprint(id)` | new column |
 | `task` | `points` | column | `numeric(5,1)`, CHECK 0 ≤ `points` ≤ 9999.5 and `points` × 2 is whole | NULL | – | – | new column |
 | `task` | `task_sprint` (`sprint_id`, `rank`) WHERE `sprint_id` IS NOT NULL | index | – | – | – | – | new index |
+| `task` | `task_history_sprint` AFTER UPDATE (`hub.keep_row()`, watched `sprint_id`, `points`) | trigger | – | – | – | – | new trigger |
 
 Storage: `HISTORY` – `sprint` (dates, position, state and the archive mark are overwritten).
 
@@ -699,6 +796,7 @@ Storage: `HISTORY` – `sprint` (dates, position, state and the archive mark are
 | `task` | `due_date` | column | `date` | NULL | – | – | new column |
 | `task` | `task_dates`: `start_date` ≤ `due_date` when both are set | check constraint | – | – | – | – | new constraint |
 | `task` | `task_due` (`wg_id`, `due_date`, `id`) WHERE `due_date` IS NOT NULL | index | – | – | – | – | new index |
+| `task` | `task_history_dates` AFTER UPDATE (`hub.keep_row()`, watched `start_date`, `due_date`) | trigger | – | – | – | – | new trigger |
 
 ### WM-12
 
@@ -830,6 +928,7 @@ Storage: `kept` – `task_watcher` (`ended_at`, `ended_by` set once, together; w
 | `work_log` | `work_log_task` (`task_id`, `started_at` DESC, `id` DESC) | index | – | – | – | – | new index |
 | `task` | `estimate_seconds` | column | `integer`, CHECK ≥ 0 | NULL | – | – | new column |
 | `task` | `remaining_seconds` | column | `integer`, CHECK ≥ 0 | NULL | – | – | new column |
+| `task` | `task_history_time` AFTER UPDATE (`hub.keep_row()`, watched `estimate_seconds`, `remaining_seconds`) | trigger | – | – | – | – | new trigger |
 
 Storage: `kept` – `work_log` (`voided_at`, `voided_by` set once, together; an edit voids the row and adds one).
 

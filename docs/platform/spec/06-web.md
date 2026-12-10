@@ -1120,8 +1120,9 @@ not classified by the browser. The stored situation choice and grouping remain u
 them, and apply again after another mode is chosen. The board and list cards share the bounded `WindowedList`.
 
 **Planned (ADR-906 §3 item 9, §6, §10; built by WM-11, WM-18, WM-23, WM-25).** This board of the agent situations
-stays the third mode of the dashboard's switch, with its code `board` in saved views; its label becomes "Situations" /
-"Situationen", because "Board" then names the status board of a project (§5.7). The dashboard gains the switch
+stays the third mode of the task overview's switch, with its code `board` in saved views; its label becomes
+"Situations" / "Situationen", because "Board" then names the status board of a project (§5.7). The task overview
+gains the switch
 "Filters | Query" with saved filters, bulk edit in the table, and columns, filters and groups for the new fields.
 
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)
@@ -1830,7 +1831,7 @@ parts in `ui/work/`, state in `core/work/`. Each route is the one place of its v
 
 | Route | Screen | Right | Package |
 |---|---|---|---|
-| `/o/:org/p` | the projects of the organization: figures and the ten most recently active | org:member | WM-18 |
+| `/o/:org/p` | the projects of the organization: their number and the ten with the most open tasks (the hub's counts with `group_by=project`) | org:member | WM-18 |
 | `/o/:org/p/all` | its full list with search, order and filters | org:member | WM-18 |
 | `/o/:org/p/:topic` | leads to the project's board | org:member | WM-18 |
 | `/o/:org/p/:topic/board` (`?board=`, `?sprint=`, `?lane=`, `?qf=`) | the status board | org:member | WM-20 |
@@ -1857,17 +1858,27 @@ parts in `ui/work/`, state in `core/work/`. Each route is the one place of its v
 (ADR-906 §10 item 7: layers on indigo for an epic, an open book on blue for a story, a circle with a dot on gray for
 a task, a warning triangle on red for a bug, a corner arrow on gray for a sub-task; priority as a signal of one to
 four bars) – never the pairing a well-known tracker made familiar; `Avatar` (initials on one of the eight label
-colours, by user ID); `KeyLink` (`KEY-123`, or `#42` without a key); `Card` (key, title, type icon, priority icon,
-avatar, up to three labels and a count of the rest, epic badge in the epic's colour, points, the agent's status mark
-of §5.1a, children progress); `Progress`; the drag-and-drop layer for pointer, touch and keyboard. A card's menu
-"Move to …" does everything a drag does.
+colours, by user ID); `KeyLink` (`KEY-123`, or `#42` without a key); `Progress`; the drag-and-drop layer for
+pointer, touch and keyboard. **No second row and no second card:** the kit has no card of its own. The card of the
+status board is the existing `TaskBoardCard` and the row of the backlog, the timeline and the full lists is the
+existing `TaskItem` (`ui/screens/tasks/TaskItem.tsx`), each extended by the parts a ticket shows – key, type icon,
+priority icon, avatar, up to three labels and a count of the rest, epic badge in the epic's colour, points, status
+lozenge, children progress (from the caller's `task_reader`) – beside the agent's status mark of §5.1a they show
+today; the situation board of §5.1a keeps showing its card as it is. A card's menu "Move to …" does everything a
+drag does.
+
+**Attention states (ADR-906 §1 item 15).** What names a status that no longer exists is shown, never applied
+silently: a board whose answer names `unmapped_status_ids` shows "{n} statuses are in no column – their tasks are
+not on this board" with the link to its settings; a quick filter, saved filter or gadget whose query does not
+resolve (`value_archived`, `value_unknown`) shows its chip or row in the attention tone with the sentence and filters
+nothing; a rule the hub disabled because its status went is listed as "needs attention" with the reason.
 
 **The project in the navigation (WM-18).** §12.1. The page bar of a project names it by its sealed name and key; a
 project without a key shows its name alone.
 
 **Header (WM-18).** Two header items: the search (a field from `md`, an icon control below; `/` focuses it) takes a
-key (`KEY-123`, `#42`: opens the task), a title text (the dashboard's title search) or a query (opens the dashboard
-with it); "Create" (`c`) opens the capture form of §5.1a as a dialog, below `md` as a sheet (`ui/responsive/Sheet`),
+key (`KEY-123`, `#42`: opens the task) or a title text (the title search of the task overview) from WM-18 on, and a
+query (opens the task overview with it) once WM-11 has added that to the same header item; "Create" (`c`) opens the capture form of §5.1a as a dialog, below `md` as a sheet (`ui/responsive/Sheet`),
 extended by type and parent (WM-18), sprint and points (WM-21) and the dates (WM-22) and preset from the current
 page. Every "Capture task" button opens the same dialog.
 
@@ -1883,7 +1894,10 @@ reporter (the owner), type, priority, labels, project, sprint, epic or parent (a
 by and when, last change, the links to the tabs Costs and Pull requests) and, behind a disclosure, "Consumption".
 Below `lg` the detail column is a compact block above the content. The agent's state (status mark, "Start agent", the
 attention record) stays where it is and is never derived from the status. A rule's offer shows as one line "No agent
-is working on this task. Start one?" with "Start agent" and "Not now". **No activity on this tab:** the tab
+is working on this task. Start one?" with "Start agent" and "Not now" (WM-15). **Who builds which field of the
+detail column:** WM-08 the column with the status button, assignee, reporter, type, priority, labels, project and
+epic or parent and the blocks "Model", "Details" and "Consumption"; WM-21 sprint and points; WM-22 start and due
+date; WM-17 time tracking and watchers. **No activity on this tab:** the tab
 "History" (§5.2d) stays the one place of the task's changes, with the runs of rules on the task as its entries; the
 Details tab links to it. Changing the project of a task asks, where the target project uses another workflow, for
 the status there (the statuses of the same category) and says that the sprint is left and a new key is given.
@@ -1929,7 +1943,7 @@ list of the rows with their dates and a bar scaled to the window.
 left, 4 days"), each a link to `…/reports/:report`, where the chart (the shared chart of `ui/charts/`), its data
 table and the choice of sprint or range stand. All series are the hub's.
 
-**Query (WM-11).** The dashboard of §5.1a gets "Filters | Query". The query field completes fields, operators,
+**Query (WM-11).** The task overview of §5.1a gets "Filters | Query". The query field completes fields, operators,
 values of the field at the cursor and functions, marks an error at its position with a sentence, and shows whether
 the result is exact (the hub's count) or searched ("searched {n} tasks", "Search further"). "Show as query" turns
 the simple filters into a query; "Save filter" keeps it (`filter.profile`), listed in the views menu under "Filters".
@@ -1940,10 +1954,13 @@ gadgets**, at most six, as the summary (C14) – each one value the hub delivers
 place: the count of a saved filter or query that has no client rest ("Assigned to me" is a preset), the days left
 of a sprint, completed of scope, created minus resolved. Below stand its **panel gadgets**, at most ten rows (C3),
 each one line with its title and a `Disclosure` that is closed when the page opens (C6; `?open=<gadget>` opens it):
-filter results (ten rows and "Show all {n}" into the dashboard of tasks with that filter), a pie by a field with its
+filter results (ten rows and "Show all {n}" into the task overview with that filter), a pie by a field with its
 legend, sprint health, created against resolved, a report's chart. With nothing opened the page is the summary and
 at most ten lines, so it meets C2 at both sizes. A gadget is a figure or a panel, never both. "Add gadget",
-"Configure", "Move", "Remove" (in the separated danger group, confirmed), "Share".
+"Configure", "Move", "Remove" (in the separated danger group, confirmed), "Share". **One word for one thing (C10):**
+"Dashboard" names these pages only; the link of Home that reads "Dashboard of all tasks" today (§4.0) gets the label
+"All tasks", the name of the page it leads to, in both catalogs with WM-24, and this section calls that page the task
+overview.
 
 **Settings, workflows, issue types, automation (WM-19, WM-15).** The organization's own issue types are created and
 edited at `/o/:org/issue-types`; a project's settings only choose which types it offers. The organization-wide
@@ -1966,7 +1983,8 @@ the hub's rate limit and can be stopped between two tasks.
 
 **Notifications (WM-17).** The new kinds of 03-api.md §4.18 are sentences of the catalogs composed from IDs ("{name}
 assigned {key} to you", "{key} moved to {status}"); "Preferences" gets the switches per kind. A mention is picked
-with `@` among the members who read the task.
+with `@` among the members who read the task, in the texts of one task only: its chat prompts and its task-level
+whiteboard entries. The whiteboards of a workgroup and of the organization offer no mention.
 
 **Calm pages, one place, accessibility.** The table of ADR-906 §10 item 11 is binding for C2, C3, C4, C6 and C14 on
 every page above; no route enters `web/e2e/volume/calm-allow.ts`. Each route is the one place of its view in

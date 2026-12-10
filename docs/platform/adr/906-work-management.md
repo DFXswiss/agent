@@ -111,7 +111,7 @@ WM-HUB-nodelete read this list):
 | Place | Tables | Why |
 |---|---|---|
 | `HISTORY`, trigger `<table>_history` (`hub.keep_row()`) | `workflow` (`version`, `archived_at`, `archived_by`), `workflow_status`, `workflow_transition`, `workflow_resolution`, `topic_workflow`, `issue_type`, `topic_type`, `board`, `board_column`, `sprint`, `automation_rule` | a route overwrites values of a row (a position, a flag, a limit, a rule's structure, an archive mark that can be taken back); the old values go to `hub.row_history` |
-| `HISTORY`, already there | `user_settings`, `notification`; `task`, whose watched columns gain every new column of this ADR that holds a value of the task | the new columns of `user_settings` are kept by its trigger. `task_history` today watches only the move marks; **the packages add each of their new task columns to its watched columns** – `status_id`, `resolution_id`, `issue_type`, `type_id`, `parent_id`, `color`, `rank`, `sprint_id`, `points`, `start_date`, `due_date`, `estimate_seconds`, `remaining_seconds` – so that every overwrite of one of them, by whatever path (a route, the hub itself, a rule, a job, a spread of ranks, a work log that lowers the remaining estimate, a trigger, the code of a previous release), leaves the old value in `hub.row_history`. `status_at` is not watched: it is the time of the last change of `status` or `status_id` and can be read from the kept rows |
+| `HISTORY`, already there | `user_settings`, `notification`; `task`, with every new column of this ADR that holds a value of the task watched | the new columns of `user_settings` are kept by its trigger. `task_history` today watches only the move marks; **each package adds a history trigger of its own on `task` that watches its new columns** (`task_history_<area>`, `hub.keep_row()`; a table may have several, as `credential` and `device` have) – `status_id`, `resolution_id`, `issue_type`, `type_id`, `parent_id`, `color`, `rank`, `sprint_id`, `points`, `start_date`, `due_date`, `estimate_seconds`, `remaining_seconds` – so that every overwrite of one of them, by whatever path (a route, the hub itself, a rule, a job, a spread of ranks, a work log that lowers the remaining estimate, a trigger, the code of a previous release), leaves the old value in `hub.row_history`. `status_at` is not watched: it is the time of the last change of `status` or `status_id` and can be read from the kept rows |
 | class `kept` | `workflow_change` (`done_at` set once), `task_key` (`ended_at` set once), `board_column_status` (`ended_at` set once), `automation_event` (`processed_at` set once), `task_offer` (`answered_at`, `answer`, `answered_by` set once together), `task_watcher` (`ended_at`, `ended_by` set once together), `work_log` (`voided_at`, `voided_by` set once together) | the hub never deletes the row and never overwrites a value: it only sets columns that were NULL, once; a further change is a new row |
 | class `cursor` | `topic_key_counter` | a position, like `task_counter` |
 | class `projection` | `work_status_change`, `work_sprint_change` | rebuilt from the append-only audit chain |
@@ -436,7 +436,7 @@ columns and no order a person sets.
    a task are all sorted by it. The hub computes it (`agent_hub.work.rank`): a new task gets a rank after the
    organization's last; a move gets the midpoint string between its new neighbours. The migration ranks the existing
    tasks of each organization by `created_at`, `id` with evenly spaced ranks of eight characters, and from then on
-   every new task gets its rank from the trigger `task_rank`, whatever the state of the feature switch (section 11).
+   every new task gets its rank from the trigger `task_rank_assign`, whatever the state of the feature switch (section 11).
    **Two tasks created at once:** the trigger computes "after the last" under the row lock of the organization's
    `task_counter` row, which the existing trigger `task_number` takes for every insert of a task anyway, so two
    inserts of one organization are ranked one after the other and never get the same rank; the unique index is the
@@ -554,8 +554,8 @@ refuse:* a second, hidden workflow rule per board.
    moves its tasks that are not in a `completed` status to the backlog (`sprint_id` NULL) or to the named `future`
    sprint, in the same transaction – **those the caller may write**. An open task the caller may not write is not
    changed: it keeps the ID of the now closed sprint and counts as backlog (item 5) until a person who may write it
-   plans it again. The answer is `{sprint, moved, left}` with two numbers and no task; the completed tasks stay in
-   the closed sprint for good. **The bound of the target sprint:** the tasks move by rank while the named sprint
+   plans it again (`left` in the answer, a number and no task); the completed tasks stay in the closed sprint for
+   good. **The bound of the target sprint:** the tasks move by rank while the named sprint
    holds fewer than its 1 000 tasks; those that no longer fit go to the backlog instead, and the answer counts them
    apart: `{sprint, moved, to_backlog, left}` (with `move_open_to: "backlog"`, `moved` is 0 and `to_backlog` the
    number moved). Each moved task gets its own audit row (Context, "Who changed what"). A sprint that was never
@@ -610,8 +610,10 @@ board and the reports unambiguous.
 2. **The timeline is computed by the hub.** `GET /v1/orgs/{org}/topics/{topic}/timeline` `?from=&to=&parent=<task>
    &cursor=` (org member) answers the epics of the topic by rank – with `parent` the children of one epic – each with
    its dates, its `span {start, due}` (its own dates, else the earliest start and the latest due date of its
-   children), its children's progress, and `links`: the `blocks` links between the answered rows with `late` true
-   where the blocking task is due after the blocked one starts.
+   children), its children's progress, `links`: the `blocks` links between the answered rows with `late` true
+   where the blocking task is due after the blocked one starts, and `summary {epics_open, due_in_window,
+   late_links}` – the three figures the timeline page opens with, counted by the hub over the epics of the topic and
+   the children the caller reads. The children of an epic are listed whatever their topic (section 2 item 3).
 3. **Editing on the timeline** writes the two fields: dragging a bar moves both dates, dragging an end changes one;
    the keyboard moves a focused bar by a day (arrow keys) or a week (with Shift) and changes its end with Alt. A
    refused value returns the bar. A row without dates shows "Set dates" and is placed by a click or the keyboard.
@@ -746,7 +748,7 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
 or count request and keeps of it no more than it keeps of the other filters of such a request; the query text lives
 only in the client and sealed in `filter.profile`, `board.profile` and `dashboard.profile`.
 
-**Contracts.** `query/grammar.ebnf`, `query/fields.json`, `vectors/query.json`; `api/workgroup-tasks.request.json`
+**Contracts.** `query/grammar.ebnf`, `query/fields/`, `vectors/query/`; `api/workgroup-tasks.request.json`
 and `api/orgs-tasks-counts.request.json` (`where`; the counts also `group_by`), `api/orgs-tasks-counts.response.json`
 (`groups`); `api/device-workgroup-tasks.request.json` and the session tool `list_tasks` in `mcp/objects.json` gain
 only the plain filters of the packages that add the columns (item 6a), no `where` and no `query`; `common.json`
@@ -1030,7 +1032,7 @@ no burndown by time.
    ```
    Tasks                                   (category `work`)
      ├─ All tasks                          /o/:org/tasks                       (unchanged; gains the query, saved filters)
-     ├─ Projects                           /o/:org/p                           the topics as projects, ten most recent
+     ├─ Projects                           /o/:org/p                           the ten topics with the most open tasks
      │    ├─ every project                  /o/:org/p/all
      │    └─ one project                    /o/:org/p/:topic                    → its board
      │         ├─ Board                     /o/:org/p/:topic/board              (?board=; one column: …/board/:column;
@@ -1230,7 +1232,7 @@ calm. *A second header row for the project:* navigation in the header, which ADR
      notification of a new kind.
    - **Maintained whatever the switch says**, because the migrations run in every environment and a task must be
      complete the moment the switch turns: every task has a `rank` (the migration ranks the existing tasks, the
-     trigger `task_rank` every new one); `status_at` is set by the migration for existing tasks and by the trigger
+     trigger `task_rank_assign` every new one); `status_at` is set by the migration for existing tasks and by the trigger
      `task_status_sync` on every change of `status`; `status_id` stays NULL, which is the valid status of every task
      in the default workflow; the two projections of section 7 are written with every audit row and were rebuilt
      from the rows of the past. The new columns `issue_type` (default `task`), `parent_id`, `sprint_id`, `points`,

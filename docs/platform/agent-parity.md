@@ -556,7 +556,7 @@ where the hub says so (`features.work_management`).
 | own issue types of the organization; the types a project offers | `type list\|create\|edit\|archive --org`, `topic types --org --topic [--set …]` | WM-03 |
 | set type, parent and epic colour; see the children and their progress | `task capture\|edit --type --parent --color`, `task children --task` | WM-03 |
 | start a project's keys and set its prefix; adopt an existing key list | `topic key set --org --topic --key SEC [--adopt-field <name>] [--apply]` (dry run by default; says which tasks it cannot read and that they get new numbers) | WM-03 |
-| choose the theme | `settings set --theme system\|light\|dark` | WM-04 |
+| choose the theme | `settings set --theme system\|light\|dark` (the setting is the person's on every device; the tool has no theme of its own) | WM-04 |
 | order tasks | `task rank --task … --before\|--after <task>` | WM-05 |
 | configure a board; see it | `board list\|show\|create\|edit\|archive --org --topic`, `board view --board [--sprint] [--lane]` | WM-05 |
 | create, edit, start, complete, archive a sprint; plan tasks into it; see the backlog; estimate | `sprint list\|show\|create\|edit\|start\|complete\|archive --board`, `sprint add\|remove --sprint --task …` (the fields route, one request per task), `backlog show --board`, `task edit --points --sprint`; `sprint complete` prints how many open tasks moved and how many it left because the caller may not write them | WM-07 |
@@ -565,7 +565,8 @@ where the hub says so (`features.work_management`).
 | see the reports | `report burndown\|burnup --sprint`, `report velocity --board`, `report flow\|created-resolved --org --topic [--from --to]`, `sprint health --sprint` | WM-12 |
 | set up, switch, archive a rule; see its runs; answer an offer to start an agent | `automation list\|show\|create\|edit\|enable\|disable\|archive --org [--topic] [--file]`, `automation runs --rule \| --topic \| --org \| --task`, `task offer answer --task --offer --start\|--dismiss`; `automation show` names the admin whose rights the rule acts with | WM-14 |
 | watch a task; see and add watchers; notification preferences | `task watch\|unwatch --task`, `task watchers --task [--add USER]`, `notifications settings [--set KIND=on\|off]` | WM-16a |
-| mention a person | `task prompt` and `whiteboard` texts with `--mention USER` (the tool writes the mention and names the person to the hub) | WM-16a |
+| mention a person in a text of a task (a prompt, a task-level whiteboard entry; whiteboards of a workgroup or the organization have no mentions) | `task prompt --mention USER`, `whiteboard add\|edit --task … --mention USER` (the tool writes the mention and names the person to the hub) | WM-16a |
+| a query in a session | n/a: the session tool `list_tasks` runs on the device and takes only the plain filters in IDs and codes; a query is run with `task search` by the agent of a person, also the hosted orchestrator's `run` (ADR-906 §6 item 6a, ADR-820, ADR-538) | – |
 | log work, void a log, set estimates | `task log-work --task --time 2h30m [--started] [--note] [--remaining]`, `task worklogs --task [--void ID]`, `task edit --estimate --remaining` | WM-16b |
 | edit many tasks at once | `task bulk --task … [--status] [--assignee] [--sprint] [--urgency] [--parent] [--points] [--watch]` (no bulk route: the fields route once per task, a result per task) | WM-23 |
 | keyboard shortcuts, the command palette, drag and drop | n/a: ways of operating the web client; every action they reach has its command above | – |
