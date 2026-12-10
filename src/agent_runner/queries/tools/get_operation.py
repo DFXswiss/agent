@@ -3,13 +3,15 @@ operation of the session's task, from the operation pipeline (`Pipeline.wait_ans
 final, else after `wait_seconds` (default 0) with `status:"pending"`. An operation of another task, or one this
 device does not know, is `not_found` - also of a task of another readable workgroup (ADR-089 section 3: parameters
 and results stay with the session's own task). Workgroup level. A guest before HOT-33 or ADR-390 gets the answer in
-the form its contracts allow (`guest_features.answer_for`).
+the form its contracts allow (`guest_features.answer_for`). A `pending` answer to a main session carries `wake`
+(`pings.note`): it gets a prompt when the operation is final, so it need not ask again.
 """
 
 from __future__ import annotations
 
 from agent_runner.operations import records
 from agent_runner.operations.pipeline import pipeline_for
+from agent_runner.pings import note
 from agent_runner.queries import common
 from agent_runner.queries.rights import ReadRefused
 from agent_runner.subagents import guest_features
@@ -38,6 +40,8 @@ async def get_operation(call: QueryCall) -> QueryOutcome:
         assert answer is not None
         async with common.store(call.context) as (conn, _key):
             answer = await guest_features.answer_for(conn, call.session.vm_id, answer)  # before HOT-33 or ADR-390
+            if answer["status"] == "pending":  # a main session is woken when it is final: it need not ask again
+                answer = await note.noted(conn, call.session, answer, note.OPERATION, op.type)
         return common.ok(answer, 1, target_kind="operation", target_id=operation_id, read_wg_id=scope.wg_id)
 
     return await common.answered(read)

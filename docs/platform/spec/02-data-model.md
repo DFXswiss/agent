@@ -392,7 +392,7 @@ wipe never changes the identity (legacy rule).
 | `browser_session` (KOR-44, migration 0028) | `browser_id` PK (`br-<12 hex>`), `operation_id` NULL (implicit open), `session_id`, `task_id`, `org_id`, `wg_id`, `workvm_id` NULL, `state` CHECK in (`open`,`closed`), `seq`, `frame_seq`, `idle_seconds`, `url`, `ready_ms`, `implicit`, `opened_at`, `last_call_at`, `closed_at`, `close_reason` | one open row per session (unique partial index); a row stays open across a lost VM or a restart (13-work-vm.md §13.2); `runner.workvm` scope `browser` holds its VM |
 
 `runner.workvm` also has the scope `login` (KOR-73, migration 0039, ADR-100 §3): the browser sandbox of one Claude login, `session_id` = the login request, task, organization and workgroup the nil UUID, teardown reason `login_ended`; it counts for no limit and is not billed.
-| `ping` | `id` uuid PK, `session_id`, `kind` CHECK in (`whiteboard.entry`,`subagent.finished`,`operation.finished`), `level` NULL CHECK in (`org`,`workgroup`,`task`) (set exactly for `whiteboard.entry`), `ref`, `created_at`, `sent_at` NULL, `delivered_at` NULL | pings this device hands to a guest: the durable `pings` of `GET /v1/device/state` and the runner's own `subagent.finished`/`operation.finished` (05 §9); `sent_at` once the guest kept it (unsent rows are resent by reconcile), `delivered_at` once the guest journaled `ping.delivered`; rows of sessions ended an hour ago are deleted (RUN-14) |
+| `ping` | `id` uuid PK, `session_id`, `kind` CHECK in (`whiteboard.entry`,`subagent.finished`,`operation.finished`), `level` NULL CHECK in (`org`,`workgroup`,`task`) (set exactly for `whiteboard.entry`), `ref`, `created_at`, `sent_at` NULL, `delivered_at` NULL, `wake` boolean NOT NULL DEFAULT true (`20261210102738_wait_wake`) | pings this device hands to a guest: the durable `pings` of `GET /v1/device/state` and the runner's own `subagent.finished`/`operation.finished` (05 §9); `sent_at` once the guest kept it (unsent rows are resent by reconcile), `delivered_at` once the guest journaled `ping.delivered`; `wake` false for the end of a child whose VM moved - only a ping with `wake` true may wake an idle main session (05 §9 "Wake"); rows of sessions ended an hour ago are deleted (RUN-14) |
 
 Further runner tables added by later migrations (`profile_event`, `prompt_event`, `workgroup_settings`,
 `operation_result`, `metric_pending`, `read_event`, `operator_binding` – the operator's token file a session is bound
@@ -414,7 +414,9 @@ dropped a day after it arrived, never while the hub lists its instruction, and `
 device the `model_id` of such a child's `subagent.request`, kept with its first instruction (no operation row of the
 request is there), so a resumed child keeps its requested model and its model family's week counts (HOT-31);
 HOT-28 (migration 0040): `platform_prompt` – the continuation prompts the runner wrote itself for an interrupted turn with the acting user of that turn, the
-cause (`credit`, `model`) and when the guest accepted it, no text, and `actor_id` on `credit_pause` and `model_pause`
+cause (`credit`, `model`; later `retry`, `branch`, `mode` and `wait`, the wake of an idle main session for a subagent
+or an operation it waits for, migration `20261210102738_wait_wake`) and when the guest accepted it, no text, and
+`actor_id` on `credit_pause` and `model_pause`
 – the acting user of the turn a pause interrupted; KOR-70: `golden_switch` – a workgroup VM
 replaced by one of a newer golden while sessions on it were paused, `golden_switch_hold` – since when a cause holds
 an outdated VM, and the column `context_session.checkpoint_state` – what the newest checkpoint request ended with,

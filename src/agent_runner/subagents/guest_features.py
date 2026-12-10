@@ -195,6 +195,10 @@ END_TURN = Change("CHECKPOINT-CAUSE")
 MOVES = Change("ADR-631")
 """The guest change that knows the operation error code `device_short` (the start a cut withdraws, ADR-631)."""
 
+WAKE_NOTE = Change("WAKE-NOTE")
+"""The guest change that knows `wake` in a `pending` answer of `get_operation` and a running answer of
+`get_subagent_result` (`pings.note`): a guest without it gets these answers without the field."""
+
 
 def move_code(code: Any) -> Any:
     """The code a guest without `MOVES` knows; any other value as it is."""
