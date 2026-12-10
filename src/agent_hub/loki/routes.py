@@ -10,8 +10,10 @@
   logs it (the hub's request log names no body). Before an answer of the store is relayed, the task's sessions are
   checked again (`_still_permitted`): a session whose resume or move outside the permitted model access the hub
   knows by then - reported by another device, which learns `logs_read` only with its next desired state - withholds
-  the result (`rights_denied`); the attempt stays recorded `ok`, so `logs_read` stays set. A report that reaches the
-  hub later is not seen (ADR-775 section 3, a known gap).
+  the result (`rights_denied`); the attempt stays recorded `ok`, so `logs_read` stays set. A start whose report has not
+  reached the hub yet is held by its claim (`claims`, ADR-775 section 3).
+- `POST /v1/device/loki/claim` (`device:session`): the device claims a start or resume of its session outside the
+  permitted model access before it makes it (`claims`, LOKI-02); `{granted}`.
 - `GET /v1/workgroups/{wg}/logs` (`wg:read`) and `PUT /v1/workgroups/{wg}/logs` (`org:admin`): the release and the
   record of the workgroup's log queries (`release`).
 
@@ -39,7 +41,7 @@ from agent_hub.config import LokiLogin
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
-from agent_hub.loki import answer, client, release, service
+from agent_hub.loki import answer, claims, client, release, service
 from agent_hub.loki.service import Admission, Refused
 from agent_hub.orgs import rights
 from agent_hub.workgroups.routes import path_id
@@ -66,6 +68,14 @@ class QueryRequest(BaseModel):
     session_id: Uuid7
     attempt: int = Field(ge=1, le=4)
     params: dict[str, Any]
+
+
+class ClaimRequest(BaseModel):
+    """Body of `POST /v1/device/loki/claim`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    session_id: Uuid7
+    position: int = Field(ge=0, le=9007199254740991)
 
 
 class ReleaseRequest(BaseModel):
@@ -151,8 +161,8 @@ def _admit(context: HubContext, device: UUID, request: service.Request) -> Admis
 
 
 def _still_permitted(context: HubContext, admission: Admission) -> bool:
-    """The hub knows of no session of the task that is resuming, outside the permitted access or on no known access
-    (`service.outside_anthropic`); a report still on its way is not seen (ADR-775 section 3)."""
+    """The hub knows of no session of the task that is resuming, outside the permitted access, on no known access or
+    with an open claim (`service.outside_anthropic`, ADR-775 section 3)."""
     with context.pool.connection() as connection:
         return not service.outside_anthropic(connection, admission.operation.task_id)
 
@@ -177,6 +187,17 @@ async def post_query(context: Context, principal: ActiveDevice, body: QueryReque
     finally:
         await asyncio.to_thread(_finish, context, admitted, outcome, entries)
     return found
+
+
+def _claim(context: HubContext, device: UUID, session_id: UUID, position: int) -> dict[str, Any]:
+    with context.pool.connection() as connection, connection.transaction():
+        return {"granted": claims.claim(connection, device, session_id, position, context.clock())}
+
+
+@router.post("/v1/device/loki/claim", auth="device", right="device:session")
+async def post_claim(context: Context, principal: ActiveDevice, body: ClaimRequest) -> dict[str, Any]:
+    """A device claims a start or resume of its session outside the permitted model access (`claims`, LOKI-02)."""
+    return await asyncio.to_thread(_claim, context, device_id(principal), UUID(body.session_id), body.position)
 
 
 def _view(context: HubContext, user: UUID, wg: UUID, before: str | None, limit: str | None) -> dict[str, Any]:

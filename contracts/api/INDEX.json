@@ -1985,6 +1985,23 @@
       "owner": "LOKI-01"
     },
     {
+      "method": "POST",
+      "path": "/v1/device/loki/claim",
+      "name": "device-loki-claim",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-loki-claim.request.json",
+      "response": "api/device-loki-claim.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "LOKI-02"
+    },
+    {
       "method": "GET",
       "path": "/v1/device/pr-watch",
       "name": "device-pr-watch",

@@ -38,7 +38,9 @@ reason=store_busy`, not counted as an attempt) and is tried again (HOT-42).
 
 The prompt itself is delivered afterwards by `deliver.Deliverer` through `POST .../prompts`; the guest waits for the
 resumed TUI before it types (GST-06). A guest that cannot be reached (or is not healthy for the workgroup) leaves the
-session `resuming` and the resume is tried again, at most `MAX_ATTEMPTS` times; any other failure fails the session
+session `resuming` and the resume is tried again, at most `MAX_ATTEMPTS` times - so is a claim of an access outside
+Anthropic the hub did not answer (`claim_unanswered`, ADR-775 section 3; used up, the session fails
+`model_access_unavailable`); any other failure fails the session
 with the start's reason (`events.fail`) and stops its guest session. A session that was stopped while its resume
 began (`resuming` could not be set) is left alone (`ended`).
 A repeated resume of a session the guest already resumed is answered by the guest without a second start.
@@ -71,7 +73,7 @@ from psycopg_pool import PoolTimeout
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
-from agent_runner.model import policy
+from agent_runner.model import access, policy
 from agent_runner.prompts import queue
 from agent_runner.sessions import failure, harness, records
 from agent_runner.sessions.desired import Desired, desired_sessions, vm_choice
@@ -98,8 +100,11 @@ TELEGRAM_WAKE = records.TELEGRAM_WAKE
 follows, so the journal makes the session `idle` once its agent is ready (`records.WAKE_REASONS`)."""
 ENDED = "ended"
 MAX_ATTEMPTS = 10
-"""Resume attempts of one session that end `guest_unreachable` (unreachable, unhealthy or reassigned guest) before
-the session fails with that reason."""
+"""Resume attempts of one session that end `guest_unreachable` (unreachable, unhealthy or reassigned guest) or
+`claim_unanswered` (the hub did not answer the claim of an access outside Anthropic, ADR-775 section 3) before the
+session fails - with `guest_unreachable`, or `model_access_unavailable` for the claim."""
+RETRIED = frozenset({"guest_unreachable", access.CLAIM_UNANSWERED})
+"""Failures of a resume that a later attempt may not meet (`MAX_ATTEMPTS`)."""
 UNEXPECTED = "agent_start_failed"
 VM_FULL = "vm_full"
 """The session's own VM has no room and the session may not leave it (`VmManager._stays`): the resume waits."""
@@ -294,11 +299,13 @@ class Resumer:
         except StartFailed as exc:
             attempts = self.attempts.get(sid, 0) + 1
             self.attempts[sid] = attempts
-            if exc.reason == "guest_unreachable" and attempts < MAX_ATTEMPTS:
-                env.line(f"resume_retry session_id={sid} attempt={attempts}")
+            if exc.reason in RETRIED and attempts < MAX_ATTEMPTS:
+                env.line(f"resume_retry session_id={sid} attempt={attempts} reason={exc.reason}")
                 return RETRY
             self.attempts.pop(sid, None)
-            return await self._fail(sid, exc.reason, exc.details)
+            # an unanswered claim (ADR-775 section 3) is never reported: used up, the session has no access
+            reason = access.UNAVAILABLE if exc.reason == access.CLAIM_UNANSWERED else exc.reason
+            return await self._fail(sid, reason, exc.details)
         except PoolTimeout:
             raise  # a busy store fails nothing (`resume`)
         except Exception as exc:
@@ -359,14 +366,16 @@ class Resumer:
                     await amender.amend(env.context, session, request)
             if not moved and session.claude_session_id is not None:
                 request["resume_claude_session_id"] = session.claude_session_id
+            # the chosen access before the guest session exists, as a start does: every transition from here on names
+            # it, so the hub reads the session by its new access - also the one that answers a claim (ADR-775 3)
+            async with env.transaction() as conn:
+                await records.update(conn, session.id, model_access=choice.access, model_id=choice.model_id)
             made.append(row.id)
             await self._create(guest, session, request)
             if moved:
                 async with env.transaction() as conn:
                     await records.update(conn, session.id, vm_id=row.id)
             await self.starter._provision(guest, session.id, credential)
-            async with env.transaction() as conn:
-                await records.update(conn, session.id, model_access=choice.access, model_id=choice.model_id)
         await env.vms.touch(row.id)
 
     @staticmethod
