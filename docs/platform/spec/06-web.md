@@ -1841,13 +1841,15 @@ parts in `ui/work/`, state in `core/work/`. Each route is the one place of its v
 | `/o/:org/p/:topic/board/lanes` | every swimlane with its count, each a link to the board with `?lane=` | org:member | WM-20 |
 | `/o/:org/p/:topic/backlog` | sprints and backlog | org:member | WM-21 |
 | `/o/:org/p/:topic/backlog/all` (`?sprint=`) | one of its lists in full | org:member | WM-21 |
+| `/o/:org/p/:topic/backlog/sprints` (`?board=`) | every sprint of the board – future, active, closed, archived – with the filter by state; "Restore" on an archived one | org:member | WM-21 |
 | `/o/:org/p/:topic/timeline` (`?zoom=`, `?from=`) | epics over time | org:member | WM-22 |
 | `/o/:org/p/:topic/timeline/all` | every epic | org:member | WM-22 |
 | `/o/:org/p/:topic/reports` | one key figure per report, five: burndown, burnup, velocity, cumulative flow, created against resolved – each the link to its report | org:member | WM-13 |
 | `/o/:org/p/:topic/reports/:report` (`burndown`, `burnup`, `velocity`, `flow`, `created-resolved`) | one of the five reports with its chart; sprint health is no report: its one place is the summary of the board | org:member | WM-13 |
-| `/o/:org/p/:topic/settings` | key (the prefix and whether the keys were started; never a last number), workflow in use and whether a change of it is pending (the hub's `GET /v1/orgs/{org}/topics/{topic}/work`), link to the fields of the topic | org:member (edit: admin) | WM-19 |
+| `/o/:org/p/:topic/settings` | six lines, each a value and a link (the one version of this page; ADR-906 §10 item 11): the key (the prefix and whether the keys were started; never a last number; "Start keys" for an admin), the workflow in use and whether a change of it is pending (the hub's `GET /v1/orgs/{org}/topics/{topic}/work`; to the workflow's page), the types offered (to `…/settings/types`), the boards (to `…/settings/boards`), the rules of the project (to `…/settings/automation`; the line comes with WM-15's page), the fields of the topic (the existing dialog) | org:member (edit: admin) | WM-19 |
 | `/o/:org/p/:topic/settings/types`, `…/settings/types/all` | which of the organization's and the built-in types the project offers (the types themselves are edited at `/o/:org/issue-types`): summary (offered, hidden), the first ten in their order and "Show all {n}"; the full list of up to 55 with order and hide | org:member (edit: admin) | WM-19 |
-| `/o/:org/p/:topic/settings/board` | the board configuration: summary (mode, columns, statuses in no column, quick filters) and two lists bounded at ten – the columns (at most ten per board; a row names its statuses and its limit and opens the column's dialog) and the quick filters (at most ten) – so the page needs no sub-page | org:member (edit: admin) | WM-19 |
+| `/o/:org/p/:topic/settings/boards`, `…/settings/boards/all` | the boards of the project: summary (boards, archived), the live boards – at most ten by their bound, each a row to its settings – and "Create board"; while no board is stored, the computed default board is the one row and "Configure" creates it. The full list holds every board, the archived ones behind the filter "Archived" with "Restore" | org:member (edit: admin) | WM-19 |
+| `/o/:org/p/:topic/settings/boards/:board` | one board's configuration, the board named in the path: summary (mode, columns, statuses in no column, quick filters) and two lists bounded at ten – the live columns (at most ten per board; a row names its statuses and its limit and opens the column's dialog) and the quick filters (at most ten) –, so the page needs no sub-page; "Archive board". An archived column is not listed and cannot be restored: archiving a column is final, and a new column does the same | org:member (edit: admin) | WM-19 |
 | `/o/:org/p/:topic/settings/automation`, `…/automation/all` | the rules of this project: ten, every rule; a link "{n} rules of the organization also apply" to `/o/:org/automation` | org:member (edit: admin) | WM-15 |
 | `/o/:org/p/:topic/settings/automation/runs`, `…/automation/runs/all` | the runs of this project's rules: the ten newest, the full list (search, order, filters by rule and result) | org:admin | WM-15 |
 | `/o/:org/dashboards`, `/o/:org/dashboards/all`, `/o/:org/dashboards/:dashboard` | dashboards and one dashboard with its gadgets | org:member | WM-24 |
@@ -1877,7 +1879,7 @@ drag does.
 
 **Attention states (ADR-906 §1 item 15).** What names a status that no longer exists is shown, never applied
 silently: a board whose answer names `unmapped_status_ids` shows "{n} statuses are in no column – their tasks are
-not on this board" with the link to its settings; a quick filter, saved filter or gadget whose query does not
+not on this board" with the link to its settings (`…/settings/boards/:board`); a quick filter, saved filter or gadget whose query does not
 resolve (`value_archived`, `value_unknown`) shows its chip or row in the attention tone with the sentence and filters
 nothing; a rule the hub disabled because its status went is listed as "needs attention" with the reason.
 
@@ -1901,10 +1903,12 @@ there is no `?show=` view and no second list page), links, the custom fields of 
 column: the status
 button – the lozenge with a menu of the hub's transitions (`GET /v1/tasks/{task}/transitions`); choosing one is the
 fields route with `status_id`; a blocked transition is listed with its reason and the control that lifts it (assign,
-set points, set the due date; for `children_completed` the open children, which the person reads); entering a
+set points, set the due date – each control comes with the package of its field: "Assign" with WM-08, "Set
+points" with WM-21, "Set the due date" with WM-22, and until then the reason stands alone; for
+`children_completed` the open children, which the person reads); entering a
 `completed` status asks for the resolution when the organization has resolutions beside "Done" –, assignee,
 reporter (the owner), type, priority, labels, project, sprint, epic or parent (a picker over the tasks of the same
-workgroup, by the task list with `where`), start and due date, points, time tracking (original, remaining, logged
+workgroup, by the task list with its plain filter `issue_type` and its title search – no `where`), start and due date, points, time tracking (original, remaining, logged
 as a bar; "Log work"; "Work logs ({n})" to the sub-page `/o/:org/t/:task/worklogs`), watchers
 ("Watch" / "Stop watching", the count and the first ten; "Show all {n}" to `/o/:org/t/:task/watchers`), then the blocks "Model", "Details" (workgroup, created
 by and when, last change, the links to the tabs Costs and Pull requests) and, behind a disclosure, "Consumption".
@@ -1946,7 +1950,8 @@ choice on a scrum board, and the quick filters the board's configuration pins as
 on a kanban board); every other quick filter and the filters by assignee, type, epic and label are behind "More
 filters" with the number of active hidden filters; every active filter is a removable chip; "Reset" while any is
 active; the state in the address (`?sprint=`, `?qf=`, one parameter per filter). The swimlane choice, the board
-choice and "Configure board" are view options in the action group, not filters. Dragging a card: columns no
+choice (among the project's boards, `?board=`) and "Configure board" (to `…/settings/boards/:board` of the board
+shown) are view options in the action group, not filters. Dragging a card: columns no
 transition leads to are dimmed; a column of several statuses shows a zone per reachable status; the drop is one
 request of the fields route (`status_id` and `rank`) and a refusal returns the card with the reason. From `md` the columns stand side by side in a box that scrolls sideways only when they do not
 fit (`data-scroll-ok="board columns"`); below `md` one column is shown at a time, chosen in a segmented control with
@@ -2022,9 +2027,10 @@ transitions are a table (from, to, name, conditions). The resolutions are not pa
 organization's list at `/o/:org/workflows/resolutions`, linked from the Workflows page with their number.
 "Assign to project" asks for the mapping of every non-default status of the project's old workflow, in use or
 not, and shows that each default status goes to the new default of its category – the dialog needs only the two
-workflows and never learns which statuses hold tasks the admin cannot read. **Restore:** every list of things that can be archived – workflows, own
-issue types, boards, sprints, rules – has the filter "Archived" behind "More filters" and "Restore" on an archived
-row (the hub's `…/unarchive`; an archived status comes back in the workflow editor). The board settings (`…/settings/board`) list the columns – at most ten, each row with its statuses and limit and a dialog that maps statuses to it; the column of a default status keeps it through every workflow change – and the quick filters, and set swimlane, estimate and mode; "Archive board" is
+workflows and never learns which statuses hold tasks the admin cannot read. **Restore** stands on the full-list page of each kind, behind the filter "Archived" (the table "Where each object
+lives" below names the page): workflows, statuses, transitions, resolutions, own issue types, boards, sprints and
+rules. A column of a board is the one thing that is archived for good. The settings of one board
+(`…/settings/boards/:board`) list the columns – at most ten, each row with its statuses and limit and a dialog that maps statuses to it; the column of a default status keeps it through every workflow change – and the quick filters, and set swimlane, estimate and mode; "Archive board" is
 refused while the board has an active sprint ("Complete the active sprint first"), archives its future sprints with
 it and leaves every task on the project's other boards or its default board. A rule is edited in
 three steps – when (trigger), if (conditions), then (actions) – with the three templates of ADR-906 §8; the runs
@@ -2052,6 +2058,28 @@ names the date ("{key} is due on {date}"): the hub counts its days in UTC and wr
 is never claimed for a reader in another time zone. A mention is picked
 with `@` among the members who read the task, in the texts of one task only: its chat prompts and its task-level
 whiteboard entries. The whiteboards of a workgroup and of the organization offer no mention.
+
+**Where each object lives.** Every object a person configures has one page that lists it and names where it is
+created, edited, archived and restored; ADR-906 §10 and the package scopes say the same.
+
+| Object | Listed | Created and edited | Archived | Restored | Package |
+|---|---|---|---|---|---|
+| workflow | `/o/:org/workflows` (ten), `…/workflows/all` | "Create workflow" on the list; `/o/:org/workflows/:workflow` | on its page | `…/workflows/all`, filter "Archived" | WM-19 |
+| status | `…/:workflow` (ten), `…/:workflow/statuses` | on `…/:workflow/statuses` | there, with "move tasks to" (never a default status) | there, filter "Archived" | WM-19 |
+| transition | `…/:workflow` (ten), `…/:workflow/transitions` | on `…/:workflow/transitions` | there | there, filter "Archived" | WM-19 |
+| resolution | `/o/:org/workflows/resolutions` | there | there | there, filter "Archived" | WM-19 |
+| own issue type | `/o/:org/issue-types` (ten), `…/issue-types/all` | on the list and in the row's dialog | in the dialog | `…/issue-types/all`, filter "Archived" | WM-19 |
+| the types a project offers | `…/settings/types` (ten), `…/settings/types/all` | order and "Hide" / "Show" there | hiding is no archive | "Show" there | WM-19 |
+| board | `…/settings/boards` (at most ten live), `…/settings/boards/all` | "Create board" on the list; `…/settings/boards/:board` | on its page | `…/settings/boards/all`, filter "Archived" | WM-19 |
+| column | `…/settings/boards/:board` (at most ten) | there, in the row's dialog | there; final | not offered: a new column does the same | WM-19 |
+| quick filter | `…/settings/boards/:board` (at most ten) | there, with the query field | removed there (an entry of the board's sealed profile; no archive) | – | WM-19 |
+| sprint | `…/backlog` (active and future), `…/backlog/sprints` (all) | "Create sprint" and the sprint's dialog on the backlog | on the backlog (a future sprint) | `…/backlog/sprints`, filter "Archived" | WM-21 |
+| rule | `…/settings/automation`, `/o/:org/automation` (ten each), their `…/all` | the rule dialog on the list of its scope | in the dialog | `…/all` of its scope, filter "Archived" | WM-15 |
+| dashboard | `/o/:org/dashboards` (ten), `…/dashboards/all` | "Create dashboard"; `/o/:org/dashboards/:dashboard` | "Delete" on its page, as a saved view is deleted (the event stays) | not offered, as for a saved view | WM-24 |
+| gadget | `/o/:org/dashboards/:dashboard` (six figures, ten panels) | "Add gadget", "Configure", "Move" there | "Remove" there (an entry of the dashboard's sealed profile) | – | WM-24 |
+| saved filter | the views menu of the task overview, under "Filters" | "Save filter"; rename and share in the menu | "Delete" in the menu, as a saved view | not offered, as for a saved view | WM-11 |
+| watcher | the task page (ten), `/o/:org/t/:task/watchers` | "Watch", "Add watcher" | "Stop watching" (oneself) | "Watch" again | WM-17 |
+| work log | `/o/:org/t/:task/worklogs` | "Log work", "Edit" there | "Remove" there (a void; final) | not offered: a log is logged again | WM-17 |
 
 **Calm pages, one place, accessibility.** The table of ADR-906 §10 item 11 is binding for C2, C3, C4, C6 and C14 on
 every page above; no route enters `web/e2e/volume/calm-allow.ts`. Each route is the one place of its view in
