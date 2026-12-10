@@ -1032,9 +1032,8 @@ class Controller:
         """Decide on the orphans of `repository` with its complete list of open pull requests: an orphan whose pull
         request is closed, whose pull request has a newer head, whose head is refused now or whose base changed the
         definition ends (`_end_orphan`: its checks are cancelled in the runner; unless its pull request closed, the
-        statuses of its open checks become `error`); one whose head this start follows again under the same definition
-        hands it its running checks; one whose head is not followed yet (its acceptance is asked again) waits for the
-        next poll."""
+        statuses of its open checks become `error`); one whose head is not followed yet (its acceptance is asked again)
+        waits; the head takes it over when it is accepted, before any run is created (`_grow`, `_adopt`)."""
         current = {pull.number: pull for pull in pulls}
         kept: list[Orphan] = []
         for orphan in self.orphans:
@@ -1049,16 +1048,14 @@ class Controller:
                 await self._end_orphan(repository, orphan, "superseded", NEWER_HEAD)
             elif self.refused.get((repository.key, orphan.number)) == orphan.sha:
                 await self._end_orphan(repository, orphan, "stopped", NOT_CHECKED)
-            elif head is None or head.sha != orphan.sha:
+            elif head is None or head.sha != orphan.sha or head.version == orphan.version:
                 # not followed (yet): also an orphan with paused light checks only of a draft without the label `ci`
                 # stays, keeping its `attempts`, until the label, ready for review or a command attributes the head
-                # (`_orphaned` lets only a live orphan attribute such a draft) or it ends as above
+                # (`_orphaned` lets only a live orphan attribute such a draft) or it ends as above. The head takes it
+                # over in `_grow` (`_adopt`) before any run is created, also when its archive failed before.
                 kept.append(orphan)
-            elif head.version != orphan.version:
-                await self._end_orphan(repository, orphan, "superseded", NEW_DEFINITION)
             else:
-                self._resume(head, orphan)
-                await self._grow(head)  # the archive of the checks that queue again (asked again on the next poll)
+                await self._end_orphan(repository, orphan, "superseded", NEW_DEFINITION)
         self.orphans = kept
 
     def _resume(self, head: Head, orphan: Orphan) -> None:
@@ -1472,6 +1469,29 @@ class Controller:
             self.log(f"ci.head_without_started_checks number={pull.number} heavy={heavy} light={int(head.light)}")
 
     async def _grow(self, head: Head) -> bool:
+        """`_grow_runs`, after the head took over what the ledger holds for exactly it (`_adopt`), so no run can start
+        before its started check, its order or its stop count are back - whatever the order of polls and ticks (a tick
+        runs between the pull requests of a poll, `_between`). The orphan leaves `orphans` once the runs are added."""
+        orphan = self._adopt(head)
+        grown = await self._grow_runs(head)
+        if grown and orphan is not None:
+            self.orphans = [item for item in self.orphans if item is not orphan]
+            if await self._accepted(head, len(head.runs)):  # its runs came from the ledger alone
+                await self._post(head)
+        return grown
+
+    def _adopt(self, head: Head) -> Orphan | None:
+        """The orphan of exactly this head under the same definition (repository, number, head, digest), handed to the
+        head (`_resume`) before any run is created: a stopped light check then starts under its new key
+        (`Run.attempt`), a started check is followed instead of started again (Review 1 of #900)."""
+        for orphan in self.orphans:
+            same = (orphan.repo.lower(), orphan.number, orphan.sha) == (head.repository.key, head.number, head.sha)
+            if same and orphan.version == head.version:
+                self._resume(head, orphan)
+                return orphan
+        return None
+
+    async def _grow_runs(self, head: Head) -> bool:
         """Start what the head may run now (ADR-889): its light checks while its pull request is not a draft or carries
         the label `ci` (`Head.light`), and the checks a person's manual command ordered (`Head.orders`; a heavy check
         has no other way in). A check already in `runs` is not added again. The head's archive is fetched when a check
@@ -1520,25 +1540,29 @@ class Controller:
             for check in wanted
         )
         head.orders.clear()
-        attribution = head.attribution
-        if head.started or attribution is None:
+        if not await self._accepted(head, len(wanted)):
             heavy = sum(check.heavy for check in wanted)
             self.log(f"ci.checks_added number={head.number} checks={len(wanted)} heavy={heavy}")
-        else:
-            head.started = True
-            self.metrics.accepted += 1
-            rule = f" rule={RELEASE_RULE}" if attribution.release else ""
-            self.log(
-                f"ci.head_accepted number={head.number} checks={len(wanted)} task_id={attribution.owner.task_id}{rule}"
-            )
-            await self._audit(
-                attribution.owner.task_id,
-                (head.repository, head.number, head.sha),
-                "accepted",
-                basis=attribution.basis,
-                reason=RELEASE_RULE if attribution.release else None,
-            )
         await self._post(head)
+        return True
+
+    async def _accepted(self, head: Head, checks: int) -> bool:
+        """Audit the head `accepted` with its first runs in this start - added by `_grow_runs`, or taken over from the
+        ledger (`_adopt`) - and count it; False when it was accepted already or has no owner."""
+        attribution = head.attribution
+        if head.started or attribution is None:
+            return False
+        head.started = True
+        self.metrics.accepted += 1
+        rule = f" rule={RELEASE_RULE}" if attribution.release else ""
+        self.log(f"ci.head_accepted number={head.number} checks={checks} task_id={attribution.owner.task_id}{rule}")
+        await self._audit(
+            attribution.owner.task_id,
+            (head.repository, head.number, head.sha),
+            "accepted",
+            basis=attribution.basis,
+            reason=RELEASE_RULE if attribution.release else None,
+        )
         return True
 
     # -- checks ----------------------------------------------------------------------------------------------------

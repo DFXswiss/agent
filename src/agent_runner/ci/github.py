@@ -23,8 +23,9 @@ written anywhere and never leave the controller.
   (`Repository.reports`), and as check run while it reports as check runs (`check_run`);
 - `check_run` (ADR-871 section 10): the same result as a check run of the app named `context`: created on the first
   report (`POST /repos/{repo}/check-runs`), then updated in place (`PATCH …/check-runs/{id}`): `queued` while held or
-  waiting for capacity, `in_progress` with `started_at` once it runs, `completed` with the conclusion and
-  `completed_at` (`run_phase`), so GitHub shows its duration; `details_url` the head's page, `external_id` the
+  waiting for capacity, `in_progress` with `started_at` once it runs, `completed` with the conclusion (`failure` for a
+  check that failed or timed out, `cancelled` for every `error`, which is no result) and `completed_at` (`run_phase`),
+  so GitHub shows its duration; `details_url` the head's page, `external_id` the
   definition's digest (the merge gate counts it as the status's stamp, `merge.app_runs_of`), the title and summary
   the result's text (Checks: write);
 - `first_review` (spec 16 section 18.6): `GET /repos/{repo}/issues/{number}/comments`. A comment releases the head's
@@ -119,13 +120,15 @@ def iso(wall: float) -> str:
 def run_phase(state: str, description: str) -> tuple[str, str | None]:
     """The check run's `status` and `conclusion` for a status `state` and its description (module docstring,
     `check_run`): `pending` is `in_progress` once the check runs (its description, after the digest, starts with
-    `running`), else `queued` (held, waiting for capacity); `success` and `failure` complete as such; `error` completes
-    `cancelled` for a head a newer one superseded, else `failure`."""
+    `running`), else `queued` (held, waiting for capacity); `success` and `failure` (a check that failed or timed out)
+    complete as such; every `error` completes `cancelled`: it is no result of the check - superseded, closed,
+    stopped, cancelled, the runner restarted - as in statuses mode, where the merge gate counts only a `failure` as one
+    (`merge.failed_earlier`, Review 1 pass 2 of #900)."""
     text = STAMP.sub("", description, count=1)
     if state == "pending":
         return ("in_progress" if text.startswith("running") else "queued"), None
     if state == "error":
-        return "completed", "cancelled" if "superseded" in text else "failure"
+        return "completed", "cancelled"
     return "completed", state
 
 

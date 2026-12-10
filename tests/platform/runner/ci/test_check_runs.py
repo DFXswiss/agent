@@ -62,7 +62,9 @@ def _double(**permissions: str) -> CiGitHub:
         ("success", stamped(VERSION, "passed in 3m 2s"), ("completed", "success")),
         ("failure", stamped(VERSION, "failed in 1m"), ("completed", "failure")),
         ("error", stamped(VERSION, "superseded by a newer head"), ("completed", "cancelled")),
-        ("error", stamped(VERSION, "timed out"), ("completed", "failure")),
+        # every `error` is no result: `cancelled` (a check that timed out is posted `failure`, `STATUS_OF`)
+        ("error", stamped(VERSION, "error (runner_restarted)"), ("completed", "cancelled")),
+        ("error", stamped(VERSION, "cancelled (stopped)"), ("completed", "cancelled")),
     ],
 )
 def test_a_status_maps_to_the_phase_of_a_check_run(state: str, description: str, expected: Any) -> None:

@@ -15,12 +15,12 @@ import httpx
 import pytest
 
 from agent_runner.ci.area import TIME
-from agent_runner.ci.controller import HELD, PAUSED, Controller, light_allowed
+from agent_runner.ci.controller import HELD, PAUSED, TICK_S, Controller, Orphan, light_allowed
 from agent_runner.ci.definition import parse
 from agent_runner.ci.github import COMMAND, AppGitHub, GitHubUnavailable, Order, Pull, order_of
 
 from .kit import FIXED, PR_OWNER, REPO, SHA, config, config_data
-from .test_controller import NEW, FakeLink, _controller, _statuses, _tick
+from .test_controller import NEW, FakeLink, _controller, _statuses, _tick, tick_order  # noqa: F401 - fixture
 
 MIXED = json.dumps(
     {
@@ -294,6 +294,7 @@ def _ledger(control: Controller) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("statuses", ["aggregate", "both"])
+@pytest.mark.usefixtures("tick_order")
 def test_a_restart_never_starts_a_heavy_check_that_ended_again(tmp_path: Path, statuses: str) -> None:
     """The probe of Review 1 of #889: a runner that does not join (the check's key is forgotten after `KEEP_S`, or the
     runner restarted), a command orders `suite`, it fails, the controller restarts while the command is still among
@@ -324,6 +325,7 @@ def test_a_restart_never_starts_a_heavy_check_that_ended_again(tmp_path: Path, s
     assert [name for _number, _sha, name in _started(link)].count("suite") == 2
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_a_command_not_applied_yet_survives_a_restart(tmp_path: Path) -> None:
     """A command whose checks could not be added yet (the archive failed) stays pending in the ledger: the restarted
     controller applies it once, though it skips the comment."""
@@ -346,6 +348,7 @@ def test_a_command_not_applied_yet_survives_a_restart(tmp_path: Path) -> None:
     assert _ledger(restarted)["pending"] == []
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_a_heavy_check_running_on_an_unlabelled_draft_comes_back_after_a_restart(tmp_path: Path) -> None:
     """A draft without the label `ci` whose heavy check runs while the controller restarts: the ledger names the check,
     so the head is followed again and the check ends with its result instead of staying `pending` for ever. It is not
@@ -368,6 +371,7 @@ def test_a_heavy_check_running_on_an_unlabelled_draft_comes_back_after_a_restart
 
 
 @pytest.mark.parametrize("draft", [True, False], ids=["unlabelled-draft", "no-draft"])
+@pytest.mark.usefixtures("tick_order")
 def test_a_held_heavy_check_queues_again_after_a_restart(tmp_path: Path, draft: bool) -> None:
     """Review 2 of #889, finding 2.4: a heavy check that waited for Review 1 at the restart queues again (with the
     head's archive) instead of staying `pending` for ever, and starts once the Review 1 comment exists - once."""
@@ -410,6 +414,7 @@ def test_a_command_for_a_head_newer_than_the_poll_applies_once_the_head_is_liste
     assert (7, SHA, "suite") not in _started(link)
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_an_orphan_ended_with_the_setting_aggregate_ends_the_heavy_checks_own_status(tmp_path: Path) -> None:
     """Review 2 of #889, finding 2.5: with `statuses` = `aggregate` a heavy check posts its own `agent/<name>`; when a
     restart finds its head superseded, that status ends `error` as well instead of staying `pending`."""
@@ -507,6 +512,7 @@ def test_a_command_starts_a_light_check_stopped_on_an_unlabelled_draft_again(tmp
 
 
 @pytest.mark.parametrize("ledger", ["with-queued_at", "older-ledger"])
+@pytest.mark.usefixtures("tick_order")
 def test_a_head_resumed_on_an_unlabelled_draft_reports_a_valid_queued_at(tmp_path: Path, ledger: str) -> None:
     """Review 2 of #895, finding 1: a head followed again after a restart only for its orphan (an unlabelled draft) got
     no run of its own, so its reports had an empty `queued_at`, which the runner refuses (`area.TIME`; the fake link
@@ -534,6 +540,7 @@ def test_a_head_resumed_on_an_unlabelled_draft_reports_a_valid_queued_at(tmp_pat
     assert not any(line.startswith("ci.report_refused") for line in logs)
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_a_ledger_without_orders_replays_no_command_after_the_deploy(tmp_path: Path) -> None:
     """Review 2 of #895, finding 7: a ledger written before the handled commands were kept has no `orders`; the first
     start after the deploy marks the commands of its first read handled without applying them, so `suite` does not
@@ -562,6 +569,7 @@ def test_a_ledger_without_orders_replays_no_command_after_the_deploy(tmp_path: P
     assert [name for _number, _sha, name in _started(link)].count("suite") == 2
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_seeding_keeps_the_bound_of_the_handled_commands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from agent_runner.ci import controller as module  # noqa: PLC0415
 
@@ -576,6 +584,7 @@ def test_seeding_keeps_the_bound_of_the_handled_commands(tmp_path: Path, monkeyp
     assert "suite" not in [name for _number, _sha, name in _started(link)]
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_a_restart_does_not_attribute_a_draft_whose_light_checks_are_only_paused(tmp_path: Path) -> None:
     """Review 2 of #895, finding 8: the ledger names only a paused light check of an unlabelled draft (queued, never
     started, not ordered); after a restart the draft is not attributed and its archive is not fetched (ADR-889 rule 1);
@@ -604,12 +613,16 @@ def test_a_restart_does_not_attribute_a_draft_whose_light_checks_are_only_paused
     assert restarted.orphans == []
 
 
+@pytest.mark.parametrize("due", [False, True], ids=["tick-not-due", "tick-due-at-the-first-pull"])
 @pytest.mark.parametrize("way", ["label", "command"])
-def test_a_stopped_light_check_restarts_under_its_new_key_after_a_restart(tmp_path: Path, way: str) -> None:
+@pytest.mark.usefixtures("tick_order")
+def test_a_stopped_light_check_restarts_under_its_new_key_after_a_restart(tmp_path: Path, way: str, due: bool) -> None:
     """Review 1 of #900: `lint` runs on a labelled draft, the label is removed and `_pause` stops it (`attempts`
     {lint: 1}); the controller restarts; the label set again (or a command naming `lint`) starts it under
-    `.../lint#1`, so the runner never joins the stopped check (its key is kept for `KEEP_S`)."""
-    control, link, github, _clock, _logs, orders = _mixed(tmp_path)
+    `.../lint#1`, so the runner never joins the stopped check (its key is kept for `KEEP_S`). Review 1 pass 2 of #900:
+    also when the clock passed `TICK_S` before that poll, so the service's tick runs right after the first pull request
+    (`_between`), before the poll settles the orphans - `_grow` adopts the orphan before it creates the run."""
+    control, link, github, clock, _logs, orders = _mixed(tmp_path)
     github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
     _tick(control)
     _tick(control)
@@ -624,9 +637,33 @@ def test_a_stopped_light_check_restarts_under_its_new_key_after_a_restart(tmp_pa
         github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
     else:
         orders.append(Order(1, 7, SHA, ("lint",), WALL + 3600 + 1))
+    if due:
+        clock[0] += TICK_S + 1
     _tick(restarted)
     _tick(restarted)
     assert [body["key"].rsplit("/", 1)[1] for body in link.ops("check")] == ["lint", "lint#1"]
+
+
+@pytest.mark.usefixtures("tick_order")
+def test_an_orphan_of_a_followed_head_under_the_same_definition_is_adopted_not_ended(tmp_path: Path) -> None:
+    """The orphan of a head this start already follows under the same definition (its acceptance took no orphan, for
+    example because the orphan arrived after it) stays until the head's next `_grow` takes it over: its started heavy
+    check is followed, not cancelled and not started again."""
+    control, link, github, _clock, logs, _orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    _tick(control)
+    _tick(control)
+    head = control.heads[(REPO, 7)]
+    control.orphans = [Orphan(REPO, 7, SHA, head.version, (("suite", "ck-0000000000aa"),), ordered=("suite",))]
+    link.results["ck-0000000000aa"] = {"state": "running"}
+    _tick(control)
+    assert control.orphans == []
+    assert [(run.check.name, run.state, run.check_id) for run in head.runs if run.check.name == "suite"] == [
+        ("suite", "running", "ck-0000000000aa")
+    ]
+    assert link.ops("cancel") == []
+    assert "suite" not in [name for _number, _sha, name in _started(link)]
+    assert not any(line.startswith("ci.orphan_ended") for line in logs)
 
 
 def test_a_stopped_attempt_is_audited_and_waits_from_its_stop(tmp_path: Path) -> None:
@@ -666,6 +703,7 @@ def test_a_command_does_not_start_a_check_that_ended_again(tmp_path: Path) -> No
     assert not control.heads[(REPO, 7)].runs[0].ordered
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_a_restart_keeps_what_a_command_ordered_and_how_often_a_check_was_stopped(tmp_path: Path) -> None:
     """The ledger keeps `ordered` and `attempts`: a light check a command ordered on an unlabelled draft stays ordered
     after a restart, and a stopped light check starts after a restart under its new key."""
@@ -686,6 +724,7 @@ def test_a_restart_keeps_what_a_command_ordered_and_how_often_a_check_was_stoppe
     assert keys == [(7, "lint"), (8, "lint#2")]
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_a_handled_command_is_forgotten_once_the_read_no_longer_returns_it(tmp_path: Path) -> None:
     """A handled command stays in the ledger while the read of the newest comments returns it - also when its head is
     no longer the head - and a failed read forgets nothing; once the read no longer returns it, it is forgotten."""
@@ -715,6 +754,7 @@ def test_a_handled_command_is_forgotten_once_the_read_no_longer_returns_it(tmp_p
 
 
 @pytest.mark.parametrize("way", ["closed-and-reopened", "pushed-over-and-back"])
+@pytest.mark.usefixtures("tick_order")
 def test_a_restart_never_replays_a_command_whose_head_comes_back(tmp_path: Path, way: str) -> None:
     """Post-merge Review 1 of #895, defect 2: `suite` was ordered and failed; the pull request is closed (or its head
     pushed over), the controller restarts, and the pull request is reopened with the same head (or the head pushed back)
@@ -737,6 +777,7 @@ def test_a_restart_never_replays_a_command_whose_head_comes_back(tmp_path: Path,
     assert [name for _number, sha, name in _started(link) if sha == SHA].count("suite") == 1
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_the_ledger_leaves_out_commands_that_do_not_fit(tmp_path: Path) -> None:
     control, _link, _github, _clock, _logs, _orders = _mixed(tmp_path)
     good = {"id": 5, "repo": REPO.upper(), "number": 7, "sha": SHA, "names": ["suite"]}
@@ -794,6 +835,7 @@ def _gate(github: Any, version: str) -> str | None:
 
 
 @pytest.mark.parametrize("statuses", ["aggregate", "both"])
+@pytest.mark.usefixtures("tick_order")
 def test_a_failed_heavy_check_keeps_blocking_after_a_restart_that_lost_its_command(
     tmp_path: Path, statuses: str
 ) -> None:
@@ -826,6 +868,7 @@ def test_a_failed_heavy_check_keeps_blocking_after_a_restart_that_lost_its_comma
     assert _statuses(github, "agent/suite")[-1][0] == "failure"
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_a_heavy_check_running_at_a_restart_comes_back_from_the_ledger_without_its_command(tmp_path: Path) -> None:
     """The restarted controller no longer reads the command, but the ledger names the heavy check the earlier start
     had started: it is followed again and ends with its result, so neither `agent/suite` nor `agent/ci` stays
@@ -851,6 +894,7 @@ def test_a_heavy_check_running_at_a_restart_comes_back_from_the_ledger_without_i
     assert _aggregates(github)[-1][0] == "failure"
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_a_heavy_check_running_at_a_restart_gets_its_final_status(tmp_path: Path) -> None:
     """Per check: a heavy check that runs while the controller restarts is followed again and ends with its result,
     instead of staying `pending`."""

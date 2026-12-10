@@ -586,6 +586,37 @@ def test_a_cancelled_check_run_of_an_earlier_definition_is_no_failure(
     assert [status.state for status in pending] == ["pending"]
 
 
+@pytest.mark.parametrize(
+    ("state", "text", "failed"),
+    [
+        ("error", "cancelled (closed)", False),
+        ("error", "cancelled (stopped)", False),
+        ("error", "stopped: the head is no longer checked", False),
+        ("error", "error (runner_restarted)", False),
+        ("error", "superseded by a newer head", False),
+        ("failure", "failed in 2m05s", True),
+        ("failure", "timed out after 30m00s", True),
+    ],
+)
+def test_statuses_and_check_runs_count_an_earlier_result_alike(state: str, text: str, failed: bool) -> None:
+    """Review 1 pass 2 of #900: the same final status of an earlier definition counts the same in statuses mode and in
+    check-run mode (`run_phase` -> `app_runs_of`): every `error` is no result (`cancelled`), only a check that failed
+    or timed out blocks (`failed_earlier`)."""
+    from agent_runner.ci.github import run_phase  # noqa: PLC0415
+    from agent_runner.github.merge import Status, app_runs_of, failed_earlier  # noqa: PLC0415
+
+    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x"}]}')
+    description = stamped(before, text)
+    status = Status("agent/suite", state, description, BOT)
+    phase, conclusion = run_phase(state, description)
+    run = {"name": "agent/suite", "status": phase, "conclusion": conclusion, "app": {"slug": APP}, "external_id": before}
+    found = asyncio.run(app_runs_of(_Runs([run]), REPO, "a" * 40))  # type: ignore[arg-type]
+    assert conclusion == ("failure" if failed else "cancelled")
+    expected = {"agent/suite"} if failed else set()
+    assert failed_earlier((status,), BOT, VERSION) == expected
+    assert failed_earlier(found, BOT, VERSION) == expected
+
+
 def test_a_later_pending_or_error_of_an_earlier_definition_does_not_hide_its_failure() -> None:
     """Review 2 of #895, finding 3: the newest result (`success` or `failure`) decides; a later `pending` or `error` of
     the same earlier digest is no result. A later success under the current digest clears it."""

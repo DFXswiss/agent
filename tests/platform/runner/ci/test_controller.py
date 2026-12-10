@@ -33,6 +33,7 @@ from agent_runner.ci.controller import (
     PRIORITY_OTHER,
     PRIORITY_RELEASE,
     PRIORITY_UNBLOCKS,
+    TICK_S,
     Controller,
     Head,
     Leftover,
@@ -231,9 +232,23 @@ def _controller(tmp_path: Path, **changes: Any) -> tuple[Controller, FakeLink, F
     return control, link, github, clock, logs
 
 
+TICK_ORDER = {"production": False}
+"""`_tick` in the order of the service (`serve`): the last tick is `TICK_S` old when a poll begins, so a tick runs right
+after the first pull request of the poll (`_between`) - before the poll settles the orphans. Switched on per test by
+the fixture `tick_order` (Review 1 pass 2 of #900)."""
+
+
+@pytest.fixture(params=["test-order", "production-order"])
+def tick_order(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+    monkeypatch.setitem(TICK_ORDER, "production", request.param == "production-order")
+    return str(request.param)
+
+
 def _tick(control: Controller, *, poll: bool = True) -> None:
     async def main_() -> None:
         if poll:
+            if TICK_ORDER["production"] and control.advanced_at is not None:
+                control.advanced_at = control.clock() - TICK_S - 1.0  # the next tick is due: it runs inside the poll
             await control.poll()
         await control.advance()
 
@@ -1222,6 +1237,7 @@ def _ledger(control: Controller) -> dict[str, Any]:
     return data
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_a_restart_supersedes_the_running_checks_of_a_head_that_is_no_longer_the_head(tmp_path: Path) -> None:
     """Owner rule of 2026-12-10: an outdated head keeps no CI capacity, also when the controller that started its checks
     restarted in between - its running checks are cancelled in the runner and its statuses end superseded."""
@@ -1258,6 +1274,7 @@ def test_a_restart_supersedes_the_running_checks_of_a_head_that_is_no_longer_the
     assert [entry["sha"] for entry in _ledger(control)["heads"]] == [NEW]  # only the current head
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_a_restart_supersedes_a_queued_head_it_forgot_without_a_cancel(tmp_path: Path) -> None:
     """A head whose checks were only queued (no room) holds no slot in the runner; after a restart its statuses still
     end superseded instead of staying `pending` for ever."""
@@ -1275,6 +1292,7 @@ def test_a_restart_supersedes_a_queued_head_it_forgot_without_a_cancel(tmp_path:
     assert sorted(old) == [(context, "error", SUPERSEDED) for context in ("agent/ci", "agent/lint", "agent/unit")]
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_a_restart_cancels_the_checks_of_a_closed_pull_request_without_a_status(tmp_path: Path) -> None:
     before, _link, _github, _clock, _logs = _controller(tmp_path)
     _tick(before)
@@ -1289,15 +1307,19 @@ def test_a_restart_cancels_the_checks_of_a_closed_pull_request_without_a_status(
     assert "ci.orphan_ended number=7 reason=closed" in logs
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_a_restart_takes_back_the_running_checks_of_the_same_head(tmp_path: Path) -> None:
     """The head is still the head: its checks keep their VMs and are not run twice."""
     before, _link, _github, _clock, _logs = _controller(tmp_path)
     _tick(before)
     control, link, github, _clock, logs = _restarted(tmp_path, before)
     link.results = {"ck-000000000001": {"state": "running"}, "ck-000000000002": {"state": "running"}}
-    github.fail["archive"] = ["server_error"]  # not followed yet: the orphan waits for the next poll
+    github.fail["archive"] = ["server_error"]
     _tick(control)
-    assert [orphan.sha for orphan in control.orphans] == [SHA]
+    # the head takes its running checks over when it is accepted (`_adopt`): they need no archive, so a failing one
+    # holds nothing up, and nothing runs twice
+    assert control.orphans == []
+    assert github.archives == []
     assert [entry["checks"] for entry in _ledger(control)["heads"]] == [
         {"unit": "ck-000000000001", "lint": "ck-000000000002"}
     ]
@@ -1310,13 +1332,15 @@ def test_a_restart_takes_back_the_running_checks_of_the_same_head(tmp_path: Path
         ("running", "ck-000000000001"),
         ("running", "ck-000000000002"),
     ]
-    assert sorted(body["check_id"] for body in link.ops("result")) == ["ck-000000000001", "ck-000000000002"]
+    # followed from the first poll on: both checks are read every tick, none is started again
+    assert sorted({body["check_id"] for body in link.ops("result")}) == ["ck-000000000001", "ck-000000000002"]
     assert "ci.orphan_resumed number=7 checks=2" in logs
     link.finish("ck-000000000001")
     _tick(control, poll=False)
     assert _statuses(github, "agent/unit")[-1] == ("success", "passed in 2m05s: 3 passed, 0 failed")
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_a_restart_resumes_only_the_checks_that_had_started(tmp_path: Path) -> None:
     before, link_before, _github, _clock, _logs = _controller(tmp_path)
     link_before.fits = {"large": False}
@@ -1331,6 +1355,7 @@ def test_a_restart_resumes_only_the_checks_that_had_started(tmp_path: Path) -> N
     ]
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_a_restart_stops_the_checks_of_a_head_refused_now(tmp_path: Path) -> None:
     before, _link, _github, _clock, _logs = _controller(tmp_path)
     _tick(before)
@@ -1345,6 +1370,7 @@ def test_a_restart_stops_the_checks_of_a_head_refused_now(tmp_path: Path) -> Non
     }
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_a_restart_keeps_the_final_status_of_a_check_that_had_ended(tmp_path: Path) -> None:
     before, link_before, _github, _clock, _logs = _controller(tmp_path)
     _tick(before)
@@ -1359,6 +1385,7 @@ def test_a_restart_keeps_the_final_status_of_a_check_that_had_ended(tmp_path: Pa
     assert old == {"agent/lint", "agent/ci"}  # agent/unit keeps its success
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_a_restart_supersedes_the_checks_of_an_earlier_definition(tmp_path: Path) -> None:
     before, _link, _github, _clock, _logs = _controller(tmp_path)
     _tick(before)
@@ -1370,6 +1397,7 @@ def test_a_restart_supersedes_the_checks_of_an_earlier_definition(tmp_path: Path
     assert (SHA, "agent/lint", "error", changed) in [status[:4] for status in github.statuses]
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_orphans_of_another_repository_wait_for_its_poll(tmp_path: Path) -> None:
     first = config_data()["repositories"][0]
     second = {**first, "repo": "example-org/second", "installation_id": 12}
@@ -1440,6 +1468,7 @@ def _statuses_entry(statuses: str) -> dict[str, Any]:
     return {**config_data()["repositories"][0], "statuses": statuses}
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_the_ledger_leaves_out_what_does_not_fit_and_sends_its_cancels_again(tmp_path: Path) -> None:
     control, link, _github, _clock, logs = _controller(tmp_path)
     good = {"repo": REPO, "number": 9, "sha": NEW, "version": VERSION, "checks": {"unit": None}, "link": None}
@@ -1493,6 +1522,7 @@ def test_the_ledger_leaves_out_what_does_not_fit_and_sends_its_cancels_again(tmp
         json.dumps({"heads": [], "cancels": {}, "pending": {}}),
     ],
 )
+@pytest.mark.usefixtures("tick_order")
 def test_a_ledger_that_does_not_fit_is_logged_and_overwritten(tmp_path: Path, text: str) -> None:
     control, _link, _github, _clock, logs = _controller(tmp_path)
     control.ledger.write_text(text, encoding="utf-8")
@@ -1502,6 +1532,7 @@ def test_a_ledger_that_does_not_fit_is_logged_and_overwritten(tmp_path: Path, te
     assert [entry["sha"] for entry in _ledger(control)["heads"]] == [SHA]
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_an_unwritable_ledger_is_logged_and_written_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     control, _link, _github, _clock, logs = _controller(tmp_path)
     real = os.replace
@@ -1522,6 +1553,7 @@ def test_an_unwritable_ledger_is_logged_and_written_again(tmp_path: Path, monkey
     assert control.ledger.stat().st_mtime_ns == written  # unchanged: not written again
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_an_orphan_superseded_beside_a_full_list_of_leftovers_drops_the_oldest(tmp_path: Path) -> None:
     control, _link, github, _clock, logs = _mode_controller(tmp_path, "aggregate")
     repository = control.config.repositories[0]
@@ -2001,6 +2033,7 @@ def test_the_last_reports_of_an_ended_head_are_asked_again_for_a_while(tmp_path:
     assert any(line.startswith("ci.report_dropped number=7") for line in logs)
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_a_restarted_controller_reports_the_head_under_a_new_run(tmp_path: Path) -> None:
     """A restart forgets the old run; the web shows the newest run of a head (`core/ci/checks.ts` `replaced_by`)."""
     control, link, github, clock, logs = _controller(tmp_path)
@@ -2018,6 +2051,7 @@ def test_a_restarted_controller_reports_the_head_under_a_new_run(tmp_path: Path)
     assert accepted[0] != accepted[1]
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_a_restarted_controller_refuses_an_open_pull_request_again_under_a_new_target(tmp_path: Path) -> None:
     """A restart forgets what the controller refused: the pull request is refused and audited again, and the new key
     gives that row another opaque target (spec 16 section 18.1)."""
