@@ -1,5 +1,6 @@
-"""The CI start rule in the CI controller (ADR-889): a draft without the label `ci` starts nothing; the label `ci` or a
-pull request that is no draft starts only the light checks; a heavy check never starts by itself - not after a Review 1
+"""The CI start rule in the CI controller (ADR-889, ADR-902): a draft without the label `ci` starts nothing; the label
+`ci` or a pull request that is no draft queues only the light checks, which start once the head's Review 1 comment
+exists; a heavy check never starts by itself - not after a Review 1
 comment, not on a release rule's head, not when the draft becomes ready - only on a person's manual command
 `/agent-ci run <head sha> [<check> ...]`, for exactly that head; a newer head cancels the checks of the older one at
 once."""

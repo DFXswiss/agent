@@ -24,7 +24,8 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    VM - unless a person's manual command names its head (step 2a) or the ledger names checks of exactly that head
    that were open at a restart (`_orphaned`, "The ledger" below). Once accepted, a head gets runs only for what it
    may start (`_grow`): its **light** checks (`definition.Check.kind`) while its pull request is not a draft or carries
-   the label `ci`, also a release rule's head; a **heavy** check never by itself - no pull request event, no label, no
+   the label `ci`, also a release rule's head - queued, they start only once the head's Review 1 comment exists ("held"
+   below, ADR-902); a **heavy** check never by itself - no pull request event, no label, no
    ready for review, no Review 1 comment and no release rule starts one. A head whose checks are all heavy and that
    no command named stays followed without a run and without a status. A light check that is still queued when its
    pull request becomes a draft without the label again waits ("waiting for the label ci or ready for review"); one
@@ -1408,8 +1409,9 @@ class Controller:
             self.log(f"ci.head_without_started_checks number={pull.number} heavy={heavy} light={int(head.light)}")
 
     async def _grow(self, head: Head) -> bool:
-        """Start what the head may run now (ADR-889): its light checks while its pull request is not a draft or carries
-        the label `ci` (`Head.light`), and the checks a person's manual command ordered (`Head.orders`; a heavy check
+        """Queue what the head may run now (ADR-889): its light checks while its pull request is not a draft or carries
+        the label `ci` (`Head.light`), held until the head's Review 1 comment (ADR-902), and the checks a person's
+        manual command ordered (`Head.orders`; a heavy check
         has no other way in). A check already in `runs` is not added again. The head's archive is fetched when a check
         is added, or a check queued again after a restart (`_resume`) waits, and the head has none (its checks had
         ended, or a restart); False when that failed (asked again on the next poll). The head's first run audits it

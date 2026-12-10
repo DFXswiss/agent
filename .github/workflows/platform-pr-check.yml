@@ -21,7 +21,7 @@ on:
         required: false
         type: string
       head:
-        description: The head SHA to check; the job runs only while it is the tip of the chosen branch
+        description: The head SHA to check; the job fails in its first step when it is no longer the tip of the chosen branch
         required: true
         type: string
   push:

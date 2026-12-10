@@ -3,7 +3,9 @@
 Status: Accepted (2026-12-10); supersedes the start parts of [ADR-889](889-one-ci-start-rule.md) (rules 1 to 3: a pull
 request that is no draft, or a draft with the label `ci`, starts its light checks; the control workflows' exemption),
 of [ADR-863](863-heavy-suites-only-by-manual-start.md) (the light checks and the signal on every pull request event) and
-of [ADR-692](692-pull-request-ci-of-this-repository-after-review-1.md) (a held run that fails on a runner while it waits)
+of [ADR-692](692-pull-request-ci-of-this-repository-after-review-1.md) (a held run that fails on a runner while it waits),
+and amends [ADR-655](655-full-suite-after-review-1.md) (the CI controller holds the light checks of a head for its Review 1
+comment again, like the heavy ones)
 where they conflict with it; everything else of them stays
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
@@ -31,8 +33,7 @@ Before this change, a pull request that was no draft started `platform-static` a
 every comment on any pull request (also a person's "thanks") started a guard job too. The CI controller started the
 light checks of `.agent/ci.json` at once on a pull request that was no draft.
 
-**A Review 1 comment for the head** is an issue comment on the pull request whose author association is `OWNER`,
-`MEMBER` or `COLLABORATOR`, which holds `<!-- A38-REVIEW:v1 -->` with one JSON fence whose `"head"` is the pull
+**A Review 1 comment for the head** is an issue comment on the pull request whose author association is `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` (organization members with a private membership appear as `CONTRIBUTOR`) and whose poster has `write`, `maintain` or `admin` permission, checked through `GET /repos/{repo}/collaborators/{login}/permission`, which holds `<!-- A38-REVIEW:v1 -->` with one JSON fence whose `"head"` is the pull
 request's current head SHA and whose `"defects"` is 0, and whose visible text, before the review block, has a line starting with `First review with ` or `Erster Review mit ` followed by any reviewer (a correction of the owner's specification): `Review session <ID>` when the platform posted it, the reviewer's name in a local review run - every first-run comment the A38 guard counts. The gate reads the block exactly as the guard's `a38_review.parse_review_block` does (each marker once and in order, one JSON fence, strict JSON without duplicate keys); its parser is inline because it checks out nothing, and `tests/platform/test_ci_start_rule.py` holds it equal to the guard's on every case it names. The CI controller and the platform hold use the stricter
 definition the A38 guard already has for "the Review 1 comment of this head" (`first_review_on_head_at`: a first run of
 the pull request's author, well-formed, counted by the guard), unchanged.

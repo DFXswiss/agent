@@ -5,9 +5,10 @@ On a pull request no run that takes a runner starts before a Review 1 comment na
 no control or signal workflow. The only way the light checks of an ordinary pull request start is the gate
 `ci-after-review-1.yml` (`issue_comment`, its job only for a trusted author's first-review comment), which checks the
 comment against the current head through the API and dispatches every light workflow with that head; a light job runs
-only for that head (`inputs.head == github.sha`), for a push to develop, staging or main, or for the release pull
-request develop -> staging or staging -> main from this repository's own branch (no review comments by the repository's
-rule). A newer commit cancels everything of the older one at once without a runner (`ci-cancel-*.yml`: a push enters the
+for a dispatch, for a push to develop, staging or main, or for the release pull request develop -> staging or staging ->
+main from this repository's own branch (no review comments by the repository's rule), and a dispatched job whose
+`inputs.head != github.sha` fails closed in its first step, without checkout. A newer commit cancels everything of the
+older one at once without a runner (`ci-cancel-*.yml`: a push enters the
 group of each light workflow and heavy suite of the branch, its job skipped by `if: false`). A heavy suite starts only
 by hand; the deploy workflows keep their serialization.
 
@@ -2404,6 +2405,61 @@ def test_the_gate_has_no_concurrency_group() -> None:
     assert "concurrency" not in gate
     assert all("concurrency" not in job for job in gate["jobs"].values())
     assert SERIALIZED_GROUPS[GATE_FILE] is None
+
+
+def test_the_review_1_definition_and_the_adr_links_are_current() -> None:
+    """The ADR's definition names CONTRIBUTOR with write access checked through the permission API; ADR-902 names
+    ADR-655 in its status, ADR-655 names ADR-902; the testing spec and the `head` inputs describe the gate and the
+    fail-closed first step."""
+    adr = _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+    assert (
+        "whose author association is `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` (organization members with a "
+        "private membership appear as `CONTRIBUTOR`) and whose poster has `write`, `maintain` or `admin` permission, "
+        "checked through `GET /repos/{repo}/collaborators/{login}/permission`"
+    ) in adr
+    status = next(line for line in adr.split(" - [KONZEPT]")[:1])
+    assert "[ADR-655](655-full-suite-after-review-1.md)" in status
+    assert "[ADR-902](902-no-ci-before-review-1.md)" in _doc("docs/platform/adr/655-full-suite-after-review-1.md")
+    assert "the gate `ci after review 1`" in _doc("docs/platform/spec/07-testing.md")
+    for name in sorted(LIGHT_FILES):
+        description = load(WORKFLOWS / name)[True]["workflow_dispatch"]["inputs"]["head"]["description"]
+        assert "fails in its first step" in description, name
+
+
+OLD_TEXTS = (
+    "OWNER, MEMBER or COLLABORATOR",
+    "`OWNER`, `MEMBER` or `COLLABORATOR`",
+    "OWNER/MEMBER/COLLABORATOR",
+    "the job runs only while",
+    "light checks wait for no Review 1",
+    "light check is never held for Review 1",
+    "a light check needs none",
+)
+"""Stale texts of the old behaviour: the three-value association list, a skip on a moved head, light checks that start
+without Review 1."""
+CURRENT_DOCS = (
+    "docs/platform/adr/902-no-ci-before-review-1.md",
+    "CONTRIBUTING.md",
+    "docs/a38.md",
+    "docs/a38-guard.md",
+    "docs/pull-request-lifecycle.md",
+    "docs/platform/runbooks/ci-controller.md",
+    "docs/platform/spec/07-testing.md",
+    "images/harness/RULES.md",
+    "src/agent_runner/ci/controller.py",
+    "src/agent_runner/ci/definition.py",
+    ".github/workflows/ci-after-review-1.yml",
+    ".github/workflows/platform-static.yml",
+    ".github/workflows/platform-pr-check.yml",
+    ".github/workflows/a38-guard.yml",
+    "examples/a38-guard.yml",
+)
+
+
+@pytest.mark.parametrize("relative", CURRENT_DOCS)
+def test_no_current_text_states_the_old_behaviour(relative: str) -> None:
+    text = _doc(relative)
+    assert [old for old in OLD_TEXTS if old in text] == []
 
 
 def test_adr_889_marks_its_old_order_reversed() -> None:
