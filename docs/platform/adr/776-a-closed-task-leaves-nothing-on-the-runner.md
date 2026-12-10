@@ -277,7 +277,7 @@ its directory went, and the cached chunk left in place, open with no key after t
   task. A rejection by a reviewing task that has closed still blocks its head, and a session that wrote the pull
   request is still kept apart from its verdicts. Only `github.merge` reads them; `github.list_reviews`, whose verdicts
   name their operations, lists only the verdicts of operations the device still holds.
-- **The guest session folders and the per-task VM disks** (#866). Inside the shared workgroup VM the guest keeps a
+- **The guest session folders and the per-task VM disks** (#883). Inside the shared workgroup VM the guest keeps a
   session's directory (transcript, workspace, the staged context of a restore, the deferred initial prompt) in an
   fscrypt v2 directory (`agent_guest.fscrypt`: contents AES-256-XTS, names AES-256-CTS) under a key of the session that
   the runner derives from the task key (`taskwipe.folders.session_key`) and sends with every start and resume (`fs_key`)
@@ -322,7 +322,7 @@ its directory went, and the cached chunk left in place, open with no key after t
   those directories (`/usr`, `/etc`, `/opt`, package caches, other services' data under `/var/lib`). A guest of an older
   golden gets no key and keeps its folders as before (its guest version names it); a VM of an older work image keeps
   its files as before and is logged once (`volume_unsupported`); the new golden (ext4 `encrypt` feature) and work image
-  (`cryptsetup`, helper version 4) roll out only with the owner's approval. Until #776 and #866 are live on every runner,
+  (`cryptsetup`, helper version 4) roll out only with the owner's approval. Until #776 and #883 are live on every runner,
   production-log access (`loki.query`, ADR-775) stays off for every workgroup.
 - On the device of a child whose parent runs on another device (ADR-631): the kept instruction of the parent
   (`child_params`), named by the parent's session and operation, which this device does not hold, until its retention
