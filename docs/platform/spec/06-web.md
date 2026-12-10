@@ -2575,6 +2575,16 @@ section 12.2 and the manifest (HOT-47).
 compares `platform_root_key`; mismatch → blocking error `platform_root_mismatch`. The RP ID/origin from the config
 must equal `location.origin`.
 
+**Feature switches** (ADR-906 §11). The same answer carries `features` (03-api.md §4.1): the switches of the hub's
+environment. The client holds no switch of its own – nothing in the build, in the browser's storage or in a setting
+(E-50) – and reads a feature as on only where the hub says `true`; an older hub that names none has every feature
+off (`core/work/features.ts`). While the hub has a feature off the client shows none of its entry points: a route
+that names the feature in its `handle` (`handle: WORK_ROUTE`) is left out when the app builds its router
+(`servedRoutes` of `ui/router.tsx`), so its address shows the not-found screen (§2.4, route `*`) and its chunk is
+never requested; a navigation entry of it is hidden through its own `hidden` (`workManagementOff`, §2.4 navigation);
+a header action or another control asks `workManagementOn`. Work management is the first such feature; this package
+adds no route and no entry of it yet.
+
 ### 10.5 Security page (`/security`)
 
 Shows build hash, commit, platform root key fingerprint (SHA-256, grouped hex), hub key ID, and a plain explanation:
