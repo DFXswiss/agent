@@ -9,7 +9,10 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
+import string
 import subprocess
+import sys
 import threading
 from collections.abc import Callable
 from functools import partial
@@ -62,6 +65,48 @@ def test_the_routes_bounds_follow_the_largest_audio() -> None:
     assert schema["properties"]["audio"]["maxLength"] == largest
     framed = len(json.dumps({"audio": "a" * largest, "prompt_id": PROMPT_ID}).encode())
     assert framed <= routes.VOICE_MAX_BODY < largest + 2 * 1024 * 1024
+
+
+ALPHABET = string.ascii_uppercase + string.ascii_lowercase + string.digits + "-_"
+
+
+@pytest.mark.parametrize("prefix", ["", "QUJD"])
+def test_canonical_base64url_is_exactly_what_encodes_its_own_bytes(prefix: str) -> None:
+    """`canonical_b64u` against the codec for every last character of every length mod 4: a text is canonical exactly
+    when it has a length base64url can have and encoding its decoded bytes gives it back (no unused bits set)."""
+    for length in range(1, 5):
+        for last in ALPHABET:
+            text = prefix + "A" * (length - 1) + last
+            expected = length != 1 and b64u(orchestrator.b64u_decode(text)) == text
+            assert routes.canonical_b64u(text) is expected, text
+
+
+MEMORY_CHECK = """
+import resource, sys
+from agent_guest.schema import SchemaSet
+body = {"audio": "A" * int(sys.argv[2]), "prompt_id": sys.argv[3]}
+assert SchemaSet(sys.argv[1]).errors("guest/orchestrator-telegram-voice.request.json", body) == []
+print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+"""
+
+
+def test_the_schema_check_of_the_largest_audio_stays_small() -> None:
+    """The guest checks a request against its schema in the control process (`MemoryMax=2G`): the largest audio's body
+    (27962027 characters) stays far below that. `common.json#/$defs/b64u` repeats a group of four characters, and
+    Python's regex engine keeps state per pass of it - that pattern took the check from 86 MB to 866 MB; the schema's
+    alphabet alone stays near the body's own size. In a subprocess, so the peak is this check's alone."""
+    largest = len(b64u(b"\0" * transcribe.MAX_AUDIO_BYTES))
+    assert largest == 27962027
+    found = subprocess.run(
+        [sys.executable, "-c", MEMORY_CHECK, str(ROOT / "contracts"), str(largest), PROMPT_ID],
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=120,
+        env={**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), os.environ.get("PYTHONPATH", "")])},
+    )
+    peak_kib = int(found.stdout)  # `ru_maxrss` is in KiB on Linux
+    assert peak_kib < 300 * 1024, peak_kib
 
 
 class FakeTranscriber:
@@ -548,9 +593,11 @@ def test_the_route_over_the_control_socket(
     tool.fail[COMMAND] = "hub_unreachable"
     reply = control_client.request("POST", PATH, BODY)
     assert (reply.status, reply.json()) == (503, {"error": "unavailable", "detail": {"cause": "hub_unreachable"}})
-    # a length base64url cannot have: refused before the engine runs
-    reply = control_client.request("POST", PATH, {"audio": "AAAAA", "prompt_id": PROMPT_ID})
-    assert (reply.status, reply.json()["error"]) == (400, "request_invalid")
+    # not canonical - a length base64url cannot have, or unused bits set in the last character: the schema admits the
+    # alphabet, the route refuses it before it decodes, and the engine never runs
+    for audio in ("AAAAA", "AB", "QUJDAB", "AAB", "QUJDAAB"):
+        reply = control_client.request("POST", PATH, {"audio": audio, "prompt_id": PROMPT_ID})
+        assert (reply.status, reply.json()) == (400, {"error": "request_invalid", "detail": {"pointers": ["/audio"]}})
     for body in (
         {},
         {"audio": BODY["audio"]},

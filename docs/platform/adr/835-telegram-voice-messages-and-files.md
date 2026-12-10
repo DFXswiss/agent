@@ -216,7 +216,8 @@ against ADR-538 §4a / P7). The options before the owner:
   again, until 5 such answers in a row (`inbound.MAX_UNAVAILABLE_HOLDS`) settle it with "not delivered" - or with
   "may not have arrived" when an earlier hand-over of it had an unknown outcome. The poller stops its batch at a held
   update, so the owner's later texts wait behind it: 5 failed calls, not the 60 passes of other holds
-  (`inbound.MAX_HOLDS`). Another answer in between starts the count anew; a restart forgets it, and then the 60 passes
+  (`inbound.MAX_HOLDS`). Another answer of the guest in between starts the count anew; a failed download in between
+(any kind, also `unreachable`) hands nothing over and keeps the count; a restart forgets it, and then the 60 passes
   still bound the holds. These hand-overs are spaced by the voice hold's 30 s (`inbound.VOICE_HOLD_S`, a wait without a
   budget, `inbound._hold_voice`), as are the holds after a refusal that keeps the update (`not_found`, another
   `state_conflict`) and after an outcome nobody can tell, not the 5 s of other holds, so up to 20 MiB are not
@@ -253,7 +254,11 @@ against ADR-538 §4a / P7). The options before the owner:
 - A repeat after an unknown outcome (ADR-706 §4) downloads it again and hands it over with the same event ID, so the
   prompt arrives at most once (but for the residual risk of ADR-706 §4).
 - The guest route is `POST /v1/sessions/{id}/orchestrator/telegram/voice` `{audio (b64u), prompt_id}`, the guest change
-  `ADR-835` (`src/agent_guest/contract_changes/ADR-835.json`); the runner hands a voice message only to a guest with
+  `ADR-835` (`src/agent_guest/contract_changes/ADR-835.json`). Its schema admits only the base64url alphabet for
+  `audio`; the route checks the canonical form (the length, no unused bits set in the last character) before it
+  decodes, `request_invalid` with the pointer `/audio` otherwise: `common.json#/$defs/b64u` repeats a group of four
+  characters, and checking it in the guest's control process cost about 780 MB more for the largest audio (a test in a
+  subprocess keeps the check of that body under 300 MB); the runner hands a voice message only to a guest with
   it and keeps it, as a text for an older guest, on an older golden. The runner waits for the guest's worst case - the
   transcription's bound with its grace, the tool's run - and the margin of its answer
   (`guestlink.client.VOICE_TIMEOUT_S`, 580 s; a test keeps the relation), so it never gives up on a guest still within

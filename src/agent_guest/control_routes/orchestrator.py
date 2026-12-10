@@ -18,12 +18,13 @@
   ``request_invalid`` a text the tool refuses, ``id_conflict`` a prompt with that ID was sent before, ``unavailable``
   the tool failed: an unknown outcome; the tool's code as ``detail.cause``)
 * ``POST /v1/sessions/{id}/orchestrator/telegram/voice`` (ADR-835) - as ``.../telegram`` for a voice message
-  ``{audio, prompt_id}`` (b64u, at most ``VOICE_MAX_BODY``) the guest transcribes first; audio that is no base64url
-  ``request_invalid`` (``/audio``), no transcript from this audio ``request_invalid`` with the cause
-  ``untranscribable`` or ``voice_too_long`` (nothing was sent), a failed call of the transcription ``unavailable``
-  (503) with the cause ``transcriber_unavailable`` (nothing sent, nothing kept), a hand-over of the same
-  ``prompt_id`` that still runs ``state_conflict`` with the cause ``voice_in_progress``, a transcription of another
-  voice message that still runs (one at a time) ``state_conflict`` with the cause ``transcriber_busy``
+  ``{audio, prompt_id}`` (b64u, at most ``VOICE_MAX_BODY``) the guest transcribes first; audio that is no canonical
+  base64url ``request_invalid`` (``/audio``; the alphabet by the schema, the rest by ``canonical_b64u``), no
+  transcript from this audio ``request_invalid`` with the cause ``untranscribable`` or ``voice_too_long`` (nothing
+  was sent), a failed call of the transcription ``unavailable`` (503) with the cause ``transcriber_unavailable``
+  (nothing sent, nothing kept), a hand-over of the same ``prompt_id`` that still runs ``state_conflict`` with the
+  cause ``voice_in_progress``, a transcription of another voice message that still runs (one at a time)
+  ``state_conflict`` with the cause ``transcriber_busy``
 * ``POST /v1/relay/{id}/answer`` - ``{}``; answers a ``relay`` pending call only (``not_found`` for any other ID or
   kind, ``state_conflict`` for a second, different answer); bodies up to ``RELAY_ANSWER_MAX_BODY`` (the hub's answer
   of at most 8 MiB as b64u)
@@ -103,10 +104,30 @@ def telegram(context: ControlContext, request: Request) -> Response:
     return json_response(result)
 
 
+LAST_OF_TWO = frozenset("AQgw")
+"""The last character of a base64url text of length 2 mod 4 (one byte) whose 4 unused bits are 0."""
+LAST_OF_THREE = frozenset("AEIMQUYcgkosw048")
+"""The last character of a base64url text of length 3 mod 4 (two bytes) whose 2 unused bits are 0."""
+
+
+def canonical_b64u(text: str) -> bool:
+    """Whether ``text``, which the schema holds to the base64url alphabet, is canonical base64url without padding: a
+    length base64url can have and no unused bits set in its last character (04-crypto.md section 1). The route checks
+    it, not the schema: ``common.json#/$defs/b64u`` repeats a group of four characters, and Python's regex engine keeps
+    state per pass of that group - about 780 MB more for the largest audio in a control process of 2 GiB."""
+    rest = len(text) % 4
+    if rest == 1:
+        return False
+    if rest == 2:
+        return text[-1] in LAST_OF_TWO
+    return rest == 0 or text[-1] in LAST_OF_THREE
+
+
 def telegram_voice(context: ControlContext, request: Request) -> Response:
-    # the schema admits only canonical base64url (`common.json#/$defs/b64u`): a length base64url cannot have, or unused
-    # bits set in the last character, is refused as `request_invalid` before this runs, so the decoding never fails
-    audio = orchestrator.b64u_decode(request.data["audio"])
+    text = request.data["audio"]
+    if not canonical_b64u(text):  # so the decoding never fails, and one audio has one text
+        raise HttpError("request_invalid", detail=["/audio"])
+    audio = orchestrator.b64u_decode(text)
     try:
         result = orchestrator.orchestrator(context).telegram_voice(
             request.params["id"], audio, request.data["prompt_id"]

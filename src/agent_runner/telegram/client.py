@@ -528,7 +528,8 @@ class TelegramClient:
         is no `2xx` is read raw (`_raw`): never decoded, so no decoder runs on an error body and its bound counts the
         bytes that arrive (every request asks for the bytes as stored, so a description stays readable). The httpx
         exception, which holds the URL, ends inside this function. The chunks are kept as they arrive and joined once at
-        the end: a download of up to `FILE_MAX_BYTES` is copied once, not grown in a buffer and copied again."""
+        the end: a download of up to `FILE_MAX_BYTES` is copied once, not grown in a buffer and copied again; of an
+        answer over its bound only the chunks that hold its prefix are joined (`_prefix`)."""
         try:
             response = await self._client.send(request, stream=True)
             try:
@@ -545,7 +546,7 @@ class TelegramClient:
                     chunks.append(chunk)
                     size += len(chunk)
                     if size > bound:
-                        return response.status_code, response.headers, _TooLarge(b"".join(chunks)[:PREFIX_BYTES])
+                        return response.status_code, response.headers, _TooLarge(_prefix(chunks))
                 return response.status_code, response.headers, b"".join(chunks)
             finally:
                 await response.aclose()
@@ -573,6 +574,19 @@ class TelegramClient:
         else:
             seconds = header_retry_after(headers.get("retry-after"), self._options.wall()) or DEFAULT_RETRY_AFTER_S
         return min(seconds, MAX_RETRY_AFTER_S)
+
+
+def _prefix(chunks: list[bytes]) -> bytes:
+    """The first `PREFIX_BYTES` of a body that arrived in `chunks` (`_TooLarge`), joined from only the chunks that hold
+    them: an answer over a download's cap of up to `FILE_MAX_BYTES` is never copied whole for a prefix of 1 KiB."""
+    taken: list[bytes] = []
+    size = 0
+    for chunk in chunks:
+        if size >= PREFIX_BYTES:
+            break
+        taken.append(chunk)
+        size += len(chunk)
+    return b"".join(taken)[:PREFIX_BYTES]
 
 
 async def _raw(response: httpx.Response) -> AsyncIterator[bytes]:

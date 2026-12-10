@@ -464,6 +464,44 @@ def test_another_outcome_between_failed_calls_starts_their_count_anew(
     run(store_dsn, monkeypatch, body)
 
 
+@pytest.mark.parametrize("failure", ["unreachable", "server"])
+def test_a_failed_download_between_failed_calls_keeps_their_count(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    """A download that fails between two `transcriber_unavailable` answers hands nothing over: it keeps their count in
+    a row - one that did not reach Telegram (spaced by `VOICE_HOLD_S`) as a server error -, so the bound-th failed call
+    settles the voice message with "not delivered", after the bound of hand-overs, not twice as many."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        bound = inbound.MAX_UNAVAILABLE_HOLDS
+        delivery.env.failures = [UNAVAILABLE] * bound
+        rig.bot.updates = [voice(1)]
+        for _ in range(bound - 1):
+            assert await poll(rig) == inbound.VOICE_HOLD_S
+            rig.env.clock.now += inbound.VOICE_HOLD_S
+        (held,) = inbound._voice_waits(rig.context).values()
+        assert held.unavailable == bound - 1
+        rig.bot.scripted["download"] = [
+            "unreachable" if failure == "unreachable" else httpx.Response(502, content=b"bad gateway")
+        ]
+        wait = await poll(rig)
+        assert len(delivery.env.voices) == bound - 1  # the failed download handed nothing over
+        (kept,) = inbound._voice_waits(rig.context).values()
+        assert (kept.unavailable, kept.budget) == (bound - 1, False)
+        if failure == "unreachable":
+            assert (wait, kept.next_at) == (inbound.VOICE_HOLD_S, rig.env.clock.now + inbound.VOICE_HOLD_S)
+        rig.env.clock.now += wait
+        assert await poll(rig) == 0.0
+        assert len(delivery.env.voices) == bound
+        assert rig.bot.sent == [(CHAT, texts.NOT_DELIVERED)]
+        assert (await updates(rig))[1][0] == store.ANSWERED
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_pass_in_the_bots_pause_neither_downloads_nor_counts(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """The bot's pause after a `429` holds when the voice message's turn comes (set here after the poller's own check):
     no `getFile`, no download and no pass counted - the update is kept; after the pause it is downloaded and handed

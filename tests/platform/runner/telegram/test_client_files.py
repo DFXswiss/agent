@@ -133,6 +133,26 @@ def test_the_cap_counts_a_body_that_arrives_in_several_chunks() -> None:
     assert len(read) == 2
 
 
+def test_the_prefix_of_an_answer_over_its_cap_is_joined_from_its_first_chunks_only() -> None:
+    """`_TooLarge` keeps the first `PREFIX_BYTES` of the body: only the chunks that hold them are taken and joined (a
+    download over its cap of 20 MiB is never copied whole for them); a body of one large chunk, or of chunks shorter
+    than the prefix, gives the same prefix."""
+    prefix = client_module.PREFIX_BYTES
+    half = prefix // 2 + 1
+    taken: list[int] = []
+
+    class Chunk(bytes):
+        def __len__(self) -> int:
+            taken.append(self[0])
+            return super().__len__()
+
+    chunks: list[bytes] = [Chunk(bytes([n]) * half) for n in range(1, 200)]
+    assert client_module._prefix(chunks) == bytes([1]) * half + bytes([2]) * (prefix - half)
+    assert taken == [1, 2]  # the first two chunks hold the prefix: the others are never taken
+    assert client_module._prefix([b"x" * (3 * prefix)]) == b"x" * prefix
+    assert client_module._prefix([b"ab", b"c"]) == b"abc"
+
+
 @pytest.mark.parametrize(("length", "refused"), [("9", True), ("8", False), ("x9", False), ("", False)])
 def test_a_download_whose_content_length_is_over_the_cap_is_refused_before_its_body(length: str, refused: bool) -> None:
     """A `2xx` whose `Content-Length` names more than the cap is `FileTooLarge` before any of its body is read; a length

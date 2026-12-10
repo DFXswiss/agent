@@ -75,7 +75,8 @@ offers it again):
   transcribes it and its tool signs the transcript as the prompt; the guest's `request_invalid` with the cause
   `untranscribable` or `voice_too_long` (the decoded audio is longer than the bound) gets that fixed text - nothing was
   sent; its `unavailable` with the cause `transcriber_unavailable` (the transcription's call failed, the audio was not
-  judged) keeps the update without an unknown outcome - after `MAX_UNAVAILABLE_HOLDS` such answers in a row it is
+  judged) keeps the update without an unknown outcome - after `MAX_UNAVAILABLE_HOLDS` such answers in a row (a failed
+  download between them keeps the count) it is
   settled with "not delivered" ("may not have arrived" after an unknown outcome), so the owner's later texts do not wait
   behind it for the `MAX_HOLDS` passes of other holds. Every hold of a voice message after its
   hand-over - that one, a refusal of `KEEP` and an outcome nobody can tell - is neither downloaded nor handed over again
@@ -758,7 +759,9 @@ async def _audio(item: _Item, voice: media.Voice) -> bytes | bool:
     one that did not reach Telegram or ran out of time (`unreachable`, which may have taken the download's whole
     `DOWNLOAD_MAX_S`) not downloaded again before `VOICE_HOLD_S` (`_hold_voice`), still bounded by `MAX_HOLDS`, after
     which a download that failed in the last pass (a server error, a `429`, `unreachable`) gets `texts.NOT_FETCHED`. A
-    fixed text kept for the bot's pause is owed (`_voice_text`): no new download for it."""
+    failed download hands nothing over, so it keeps the count of `TRANSCRIBER_UNAVAILABLE` answers in a row the wait
+    carries (`_unavailable`) - `unreachable` as a server error or a `429`. A fixed text kept for the bot's pause is owed
+    (`_voice_text`): no new download for it."""
     try:
         return await media.fetch(item.client, voice)
     except FileTooLarge:
@@ -773,7 +776,9 @@ async def _audio(item: _Item, voice: media.Voice) -> bytes | bool:
         if error.kind == "bad_request" or error.status == NOT_FOUND:
             too_big = TOO_BIG in (error.description or "").lower()
             return await _voice_text(item, texts.FILE_TOO_LARGE if too_big else texts.NOT_FETCHED)
-        return await _hold_voice(item, spaced=error.kind == UNREACHABLE, final=texts.NOT_FETCHED)
+        former = _voice_waits(item.context).get(_voice_key(item))
+        failed = former.unavailable if former is not None else 0  # handed nothing over: the count in a row goes on
+        return await _hold_voice(item, spaced=error.kind == UNREACHABLE, final=texts.NOT_FETCHED, unavailable=failed)
 
 
 async def _voice_busy(item: _Item, former: _VoiceWait | None, *, unknown: bool) -> bool:
@@ -826,7 +831,8 @@ async def _hold_voice(
     `voice_wait`). A wait with a budget that is there already (`_voice_busy`: a download that failed while a former
     hand-over may still run) keeps its budget and its unknown outcome; only its next pass moves, so a failed download
     never starts the budget anew. `unavailable` is the count of `TRANSCRIBER_UNAVAILABLE` answers in a row the wait
-    carries (`_refused`); any other hold starts it anew."""
+    carries (`_refused`; `_audio` passes it on for a failed download, which hands nothing over); any other hold starts
+    it anew."""
     unknown = unknown or item.unknown
     if item.attempts + 1 >= MAX_HOLDS:
         return await _voice_text(item, final, unknown=unknown)
