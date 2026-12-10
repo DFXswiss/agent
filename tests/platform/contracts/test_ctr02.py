@@ -66,9 +66,10 @@ SPEC_GUEST = {
     ("GET", "/v1/health"): ("", "guest_version claude_version state org_id wg_id sessions landlock_abi boot_id"),
     ("POST", "/v1/assign"): ("vm_id org_id wg_id", ""),
     ("POST", "/v1/sessions"): (
-        # restore: contracts/changes/KOR-33.md; profile: contracts/changes/KOR-51.md
+        # restore: contracts/changes/KOR-33.md; profile: contracts/changes/KOR-51.md; fs_key:
+        # contracts/changes/GUEST-FSCRYPT.md
         "session_id task_id parent_session_id depth harness model resume_claude_session_id restore initial_prompt"
-        " limits profile",
+        " limits profile fs_key",
         "state",
     ),
     ("PUT", "/v1/sessions/{id}/credential"): (
