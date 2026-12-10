@@ -2,18 +2,23 @@
 # start. No light workflow has a pull_request trigger for it; this gate dispatches them once a Review 1 comment names
 # the pull request's current head.
 #
-# It runs on a new comment. Its job runs only for a comment on a pull request that holds the review marker and a
-# first-review title and whose author is OWNER, MEMBER or COLLABORATOR; every other comment gives a skipped job, which
-# takes no runner. It checks out nothing and runs no code of the pull request: with the workflow token it reads the
-# pull request and the comment through the API and checks that the comment's JSON names the current head with
-# `defects` 0, that the pull request is open and comes from this repository, and that a draft carries the label `ci`
-# (compared without case). Then it dispatches every light workflow on the head branch with the pull request and the
-# head (`gh workflow run <file> --ref <branch> -f pr=<n> -f head=<sha>`); a light job runs only when that head is still
-# the branch's tip (`inputs.head == github.sha`), so a push in between starts nothing. A draft without `ci` gets
+# It runs on a new comment. Its job runs only for a comment on a pull request that holds the review marker
+# `<!-- A38-REVIEW:v1 -->` and a first-review title - `First review with ` or `Erster Review mit ` followed by any
+# reviewer: `Review session <ID>` on the platform, the reviewer's name in a local review run, as the A38 guard counts
+# it - and whose author is OWNER, MEMBER or COLLABORATOR; every other comment gives a skipped job, which takes no
+# runner. It checks out nothing and runs no code of the pull request: with the workflow token it reads the pull request
+# and the comment through the API, parses the comment's review block as the guard's `a38_review.parse_review_block`
+# does (each marker once and in order, exactly one JSON fence, strict JSON) and checks that it names the current head
+# with `defects` 0, that the pull request is open and comes from this repository, and that a draft carries the label
+# `ci` (compared without case). Then it dispatches every light workflow on the head branch with the pull request and
+# the head (`gh workflow run <file> --ref <branch> -f pr=<n> -f head=<sha>`); a light job runs only when that head is
+# still the branch's tip (`inputs.head == github.sha`), so a push in between starts nothing. A draft without `ci` gets
 # nothing: set `ci` before posting Review 1, or a person starts this gate by hand afterwards (workflow_dispatch with
 # `pr`; it then looks for a Review 1 comment of the current head among all comments of the pull request).
 # A fork's pull request is refused: a dispatch runs only branches of this repository, so a person starts its CI
 # (docs/a38.md, "No CI before Review 1"). A newer commit cancels the dispatched runs at once (ci-cancel-*.yml).
+# The parser is inline because the gate checks out nothing; tests/platform/test_ci_start_rule.py holds it equal to the
+# guard's parser on every case it names.
 name: ci after review 1
 
 on:
@@ -33,7 +38,7 @@ permissions:
   pull-requests: read
 
 # No concurrency group: a skipped run of an ordinary comment must never replace a waiting gate run, and two gate runs for
-# the same head only dispatch the light runs twice, whose own group keeps the newer one.
+# the same head only dispatch the light runs twice, whose own group keeps the newer run.
 
 jobs:
   dispatch:
@@ -42,8 +47,8 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
       contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') &&
-      (contains(github.event.comment.body, 'First review with Review session') ||
-      contains(github.event.comment.body, 'Erster Review mit Review session')) &&
+      (contains(github.event.comment.body, 'First review with ') ||
+      contains(github.event.comment.body, 'Erster Review mit ')) &&
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -60,7 +65,7 @@ jobs:
 
           TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
           BEGIN, END = "<!-- A38-REVIEW:v1 -->", "<!-- /A38-REVIEW:v1 -->"
-          TITLES = ("First review with Review session", "Erster Review mit Review session")
+          TITLES = ("First review with ", "Erster Review mit ")
           FENCE = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
           SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
           # Every light workflow, with the path prefixes its pull_request trigger had (None: every change).
@@ -71,7 +76,53 @@ jobs:
                   "Makefile", ".agent/migrations.json", ".github/workflows/platform-static.yml",
               ),
           }
-          repo, number, comment_id = os.environ["REPO"], os.environ["PR"], os.environ.get("COMMENT_ID", "")
+
+
+          def strict(pairs):
+              """The guard's `loads_strict`: a duplicate key makes the block unreadable."""
+              out = {}
+              for key, value in pairs:
+                  if key in out:
+                      raise ValueError(f"duplicate key {key}")
+                  out[key] = value
+              return out
+
+
+          def no_constant(name):
+              raise ValueError(f"non-finite number {name}")
+
+
+          def block(body):
+              """The review block as the guard's `parse_review_block` reads it, else None."""
+              if body.count(BEGIN) != 1 or body.count(END) != 1 or body.find(BEGIN) > body.find(END):
+                  return None
+              fences = FENCE.findall(body[body.find(BEGIN) + len(BEGIN) : body.find(END)])
+              if len(fences) != 1:
+                  return None
+              try:
+                  data = json.loads(fences[0].strip(), object_pairs_hook=strict, parse_constant=no_constant)
+              except ValueError:
+                  return None
+              return data if isinstance(data, dict) else None
+
+
+          def review1_head(comment):
+              """The head a defect-free Review 1 comment of a trusted author names, else None: the review marker, a
+              first-review title (any reviewer) in the visible text before the block, `defects` 0 and a full SHA."""
+              body = comment.get("body")
+              if not isinstance(body, str) or comment.get("author_association") not in TRUSTED:
+                  return None
+              data = block(body)
+              if data is None:
+                  return None
+              visible = body[: body.find(BEGIN)].splitlines()
+              # a title without a reviewer ends in the prefix's space, which strip() removes, so it never matches
+              if not any(line.strip().startswith(TITLES) for line in visible):
+                  return None
+              defects, head = data.get("defects"), data.get("head")
+              if not isinstance(defects, int) or isinstance(defects, bool) or defects != 0:
+                  return None
+              return head if isinstance(head, str) and SHA.fullmatch(head) else None
 
 
           def gh(*args):
@@ -86,51 +137,37 @@ jobs:
               return [json.loads(line) for line in gh("api", "--paginate", path, "--jq", jq).splitlines() if line]
 
 
-          def review1_head(comment):
-              """The head a defect-free Review 1 comment of a trusted author names, else None."""
-              body = comment.get("body") or ""
-              if comment.get("author_association") not in TRUSTED:
-                  return None
-              if body.count(BEGIN) != 1 or body.count(END) != 1 or body.find(BEGIN) > body.find(END):
-                  return None
-              if not any(line.strip().startswith(TITLES) for line in body[: body.find(BEGIN)].splitlines()):
-                  return None
-              fences = FENCE.findall(body[body.find(BEGIN) + len(BEGIN) : body.find(END)])
-              try:
-                  data = json.loads(fences[0]) if len(fences) == 1 else None
-              except ValueError:
-                  return None
-              if not isinstance(data, dict) or data.get("defects") != 0 or isinstance(data.get("defects"), bool):
-                  return None
-              head = data.get("head")
-              return head if isinstance(head, str) and SHA.fullmatch(head) else None
-
-
-          def stop(reason):
+          def stop(number, reason):
               print(f"ci after review 1: pull request {number}: {reason}; nothing dispatched")
               sys.exit(0)
 
 
-          if not number.isdigit():
-              stop("no pull request number")
-          pull = api(f"repos/{repo}/pulls/{number}")
-          head, branch = pull["head"]["sha"], pull["head"]["ref"]
-          if pull.get("state") != "open":
-              stop("the pull request is not open")
-          if (pull["head"].get("repo") or {}).get("full_name") != repo:
-              stop("the head is a fork's branch; a person starts its CI")
-          if pull.get("draft") and not any(label["name"].lower() == "ci" for label in pull.get("labels") or []):
-              stop("a draft without the label ci")
-          if comment_id:
-              comments = [api(f"repos/{repo}/issues/comments/{comment_id}")]
-          else:
-              comments = lines(f"repos/{repo}/issues/{number}/comments?per_page=100", ".[] | tojson")
-          if head not in [review1_head(comment) for comment in comments]:
-              stop(f"no defect-free Review 1 comment of the current head {head}")
-          files = lines(f"repos/{repo}/pulls/{number}/files?per_page=100", ".[].filename | tojson")
-          for workflow, prefixes in LIGHT.items():
-              if prefixes is not None and not any(name.startswith(prefixes) for name in files):
-                  print(f"ci after review 1: {workflow} skipped: the change touches none of its paths")
-                  continue
-              gh("workflow", "run", workflow, "--repo", repo, "--ref", branch, "-f", f"pr={number}", "-f", f"head={head}")
-              print(f"ci after review 1: {workflow} dispatched for pull request {number} at {head}")
+          def main():
+              repo, number, comment_id = os.environ["REPO"], os.environ["PR"], os.environ.get("COMMENT_ID", "")
+              if not number.isdigit():
+                  stop(number, "no pull request number")
+              pull = api(f"repos/{repo}/pulls/{number}")
+              head, branch = pull["head"]["sha"], pull["head"]["ref"]
+              if pull.get("state") != "open":
+                  stop(number, "the pull request is not open")
+              if (pull["head"].get("repo") or {}).get("full_name") != repo:
+                  stop(number, "the head is a fork's branch; a person starts its CI")
+              if pull.get("draft") and not any(label["name"].lower() == "ci" for label in pull.get("labels") or []):
+                  stop(number, "a draft without the label ci")
+              if comment_id:
+                  comments = [api(f"repos/{repo}/issues/comments/{comment_id}")]
+              else:
+                  comments = lines(f"repos/{repo}/issues/{number}/comments?per_page=100", ".[] | tojson")
+              if head not in [review1_head(comment) for comment in comments]:
+                  stop(number, f"no defect-free Review 1 comment of the current head {head}")
+              files = lines(f"repos/{repo}/pulls/{number}/files?per_page=100", ".[].filename | tojson")
+              for workflow, prefixes in LIGHT.items():
+                  if prefixes is not None and not any(name.startswith(prefixes) for name in files):
+                      print(f"ci after review 1: {workflow} skipped: the change touches none of its paths")
+                      continue
+                  gh("workflow", "run", workflow, "--repo", repo, "--ref", branch, "-f", f"pr={number}", "-f", f"head={head}")
+                  print(f"ci after review 1: {workflow} dispatched for pull request {number} at {head}")
+
+
+          if __name__ == "__main__":
+              main()

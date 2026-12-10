@@ -134,8 +134,8 @@ open a path into the STG and production environments (ADR-902, "Deviations")."""
 GATE_CONDITION = (
     "github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && "
     "github.event.issue.pull_request && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && "
-    "(contains(github.event.comment.body, 'First review with Review session') || "
-    "contains(github.event.comment.body, 'Erster Review mit Review session')) && "
+    "(contains(github.event.comment.body, 'First review with ') || "
+    "contains(github.event.comment.body, 'Erster Review mit ')) && "
     'contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR"]\'), github.event.comment.author_association))'
 )
 """The exact condition of the gate's job: every other comment gives a skipped job, which takes no runner."""
@@ -790,6 +790,14 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "the gate condition changed",
     ),
     (
+        "G1-condition-platform-reviews-only",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update(
+            {"if": GATE_CONDITION.replace("'First review with '", "'First review with Review session'")}
+        ),
+        "the gate condition changed",
+    ),
+    (
         "G1-edited-comments",
         GATE_FILE,
         lambda d: d[True]["issue_comment"].update({"types": ["created", "edited"]}),
@@ -1237,13 +1245,25 @@ def review_comment(
     defects: Any = 0,
     association: str = "MEMBER",
     title: str = "First review with Review session 01a24262-6d40-7bac-aa53-f04673e75547",
+    block_title: bool = False,
+    duplicate: bool = False,
+    fences: int = 1,
 ) -> dict[str, Any]:
+    """A first-run review comment as the platform (`Review session <ID>`) or a local run (`<reviewer>`) titles it."""
     block = json.dumps({"schema": "a38-review/v2", "head": head, "passes": 2, "defects": defects})
+    if duplicate:
+        block = block[:-1] + ', "defects": 0}'
+    inside = "\n".join([f"```json\n{block}\n```"] * fences)
+    hidden = "First review with Review session 01a2\n" if block_title else ""
     body = (
-        f"EN:\n{title}\nReady after 2 review passes.\n\n<details>\n\n<!-- A38-REVIEW:v1 -->\n```json\n{block}\n```\n"
+        f"EN:\n{title}\nReady after 2 review passes.\n\n<details>\n\n<!-- A38-REVIEW:v1 -->\n{hidden}{inside}\n"
         "<!-- /A38-REVIEW:v1 -->\n\n</details>"
     )
     return {"body": body, "author_association": association}
+
+
+LOCAL_TITLES = ("First review with Local Reviewer 7", "Erster Review mit Local Reviewer 7")
+"""A local review run names its reviewer in the title instead of a review session (any reviewer counts)."""
 
 
 def _pull(**changes: Any) -> dict[str, Any]:
@@ -1319,7 +1339,13 @@ def test_the_gate_dispatches_platform_static_only_for_its_paths(tmp_path: Path) 
         ("contributor", review_comment(association="CONTRIBUTOR"), None),
         ("none", review_comment(association="NONE"), None),
         ("second-review", review_comment(title="Second review with Review session 01a2"), None),
+        ("second-review-de", review_comment(title="Zweiter Review mit Local Reviewer 7"), None),
         ("no-marker", {"body": "First review with Review session x", "author_association": "OWNER"}, None),
+        ("title-without-reviewer", review_comment(title="First review with "), None),
+        ("title-only-in-the-block", review_comment(title="EN: no title", block_title=True), None),
+        ("duplicate-key", review_comment(duplicate=True), None),
+        ("two-fences", review_comment(fences=2), None),
+        ("short-head", review_comment(HEAD[:12]), None),
         ("draft-without-ci", review_comment(), _pull(draft=True, labels=[{"name": "bug"}])),
         ("closed", review_comment(), _pull(state="closed")),
         (
@@ -1348,6 +1374,72 @@ def test_a_person_s_dispatch_looks_for_the_review_1_comment_among_all_comments(t
         (tmp_path / sub).mkdir()
     assert _dispatched(run_gate(tmp_path / "a", comments=comments, comment_id="")) == sorted(LIGHT_FILES)
     assert run_gate(tmp_path / "b", comments=comments[:2], comment_id="") == []
+
+
+@pytest.mark.parametrize("title", LOCAL_TITLES)
+def test_the_gate_accepts_a_local_review_run_s_title(tmp_path: Path, title: str) -> None:
+    """Every Review 1 comment the A38 guard counts: `First review with ` / `Erster Review mit ` and any reviewer."""
+    assert normal(GATE_CONDITION).count("'First review with ')") == 1
+    assert "'Erster Review mit ')" in GATE_CONDITION
+    assert "Review session" not in GATE_CONDITION
+    calls = run_gate(tmp_path, comments=[review_comment(title=title)])
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
+
+
+def _gate_module() -> dict[str, Any]:
+    """The gate's script loaded without running it (`main` runs only as `__main__`)."""
+    script = load(WORKFLOWS / GATE_FILE)["jobs"][GATE_JOB]["steps"][0]["run"]
+    namespace: dict[str, Any] = {"__name__": "gate"}
+    exec(compile(script, GATE_FILE, "exec"), namespace)  # the committed gate script of this repository
+    return namespace
+
+
+GUARD_CASES = [
+    review_comment(),
+    review_comment(title=LOCAL_TITLES[0]),
+    review_comment(title=LOCAL_TITLES[1]),
+    review_comment(OLDER),
+    review_comment(defects=1),
+    review_comment(defects=False),
+    review_comment(defects=None),
+    review_comment(duplicate=True),
+    review_comment(fences=2),
+    review_comment(fences=0),
+    review_comment(HEAD[:12]),
+    {"body": "<!-- A38-REVIEW:v1 --> First review with x <!-- /A38-REVIEW:v1 -->", "author_association": "OWNER"},
+    {"body": "<!-- /A38-REVIEW:v1 --> <!-- A38-REVIEW:v1 -->", "author_association": "OWNER"},
+    {"body": review_comment()["body"] * 2, "author_association": "OWNER"},
+    {"body": review_comment()["body"].replace("```json\n", "```json\n[").replace("}\n```", "}]\n```")},
+]
+
+
+@pytest.mark.parametrize("comment", GUARD_CASES, ids=[str(index) for index in range(len(GUARD_CASES))])
+def test_the_gate_reads_the_review_block_as_the_guard_does(comment: dict[str, Any]) -> None:
+    """The gate checks out nothing, so its parser is inline; it reads every block exactly as the guard's
+    `a38_review.parse_review_block` does, and finds a head only where the guard's block names it with `defects` 0."""
+    from agent_cli.a38_review import ReviewError, parse_review_block  # noqa: PLC0415
+
+    gate = _gate_module()
+    try:
+        expected: dict[str, Any] | None = parse_review_block(comment["body"])
+    except ReviewError:
+        expected = None
+    assert gate["block"](comment["body"]) == expected
+    head = gate["review1_head"]({**comment, "author_association": "MEMBER"})
+    if head is not None:
+        assert expected is not None
+        assert expected["head"] == head
+        assert expected["defects"] == 0
+
+
+@pytest.mark.parametrize("title", ["Review session 01a24262-6d40-7bac-aa53-f04673e75547", "Local Reviewer 7"])
+def test_the_guard_counts_a_first_run_title_of_any_reviewer(title: str) -> None:
+    """The CI controller reuses the guard's parser and count (`AppGitHub.first_review`: `parse_review_block`, then
+    `check_comment` with run `first`); the guard's title rule takes any reviewer after the prefix."""
+    from agent_cli import a38_review  # noqa: PLC0415
+
+    lines = ["EN:", f"First review with {title}", "Ready.", "", "DE:", f"Erster Review mit {title}", "Bereit."]
+    assert a38_review._stated_title_model(lines, "first") == title
 
 
 def test_the_comment_of_the_event_must_itself_be_the_review_1_of_the_head(tmp_path: Path) -> None:

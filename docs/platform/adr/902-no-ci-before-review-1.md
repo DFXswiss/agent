@@ -33,8 +33,7 @@ light checks of `.agent/ci.json` at once on a pull request that was no draft.
 
 **A Review 1 comment for the head** is an issue comment on the pull request whose author association is `OWNER`,
 `MEMBER` or `COLLABORATOR`, which holds `<!-- A38-REVIEW:v1 -->` with one JSON fence whose `"head"` is the pull
-request's current head SHA and whose `"defects"` is 0, and whose visible text has a line starting with `First review
-with Review session` (or `Erster Review mit Review session`). The CI controller and the platform hold use the stricter
+request's current head SHA and whose `"defects"` is 0, and whose visible text, before the review block, has a line starting with `First review with ` or `Erster Review mit ` followed by any reviewer (correction of the owner's specification, 2026-12-10): `Review session <ID>` when the platform posted it, the reviewer's name in a local review run - every first-run comment the A38 guard counts. The gate reads the block exactly as the guard's `a38_review.parse_review_block` does (each marker once and in order, one JSON fence, strict JSON without duplicate keys); its parser is inline because it checks out nothing, and `tests/platform/test_ci_start_rule.py` holds it equal to the guard's on every case it names. The CI controller and the platform hold use the stricter
 definition the A38 guard already has for "the Review 1 comment of this head" (`first_review_on_head_at`: a first run of
 the pull request's author, well-formed, counted by the guard), unchanged.
 
@@ -64,7 +63,7 @@ The shared pattern (deviations below, each with its reason; no required check na
    on a branch, a push run of develop, staging or main, and the canceller of a push (point 3) share it.
 2. **The gate** `ci-after-review-1.yml` (name `ci after review 1`, job `dispatch light checks`) runs on
    `issue_comment` (`created`) and by hand (`workflow_dispatch` with `pr`). Its job condition is true only for a
-   comment on a pull request that holds the review marker and a first-review title and whose author association is
+   comment on a pull request that holds the review marker and a first-review title (`First review with ` or `Erster Review mit `, any reviewer) and whose author association is
    `OWNER`, `MEMBER` or `COLLABORATOR`; every other comment gives a skipped job, which takes no runner. It checks out
    nothing and runs no code of the pull request: with the workflow token (`actions: write`; contents, issues and pull
    requests read) it reads the pull request and the comment through the API and requires that the comment's JSON head
