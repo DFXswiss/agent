@@ -1,5 +1,6 @@
 -- 20261210092541_removed_archives: the rows the retention of the bulk tables removes move to an archive (rule E-66 of KONZEPT:
 -- the hub does not delete; pattern A of `agent_hub.storage.history`).
+-- requires: 20261210092540_row_history
 --
 -- The checkpoints and logs (`context_object`, `context_chunk`), the attachments (`attachment_object`,
 -- `attachment_chunk`), the outbox receipts (`outbox_receipt`), the monitoring series (`metric_sample`,
