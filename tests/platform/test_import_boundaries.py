@@ -46,6 +46,8 @@ HUB_LEGACY = frozenset(
 # `agent_cli.store.StoreError` is the error the sign-in mail reader of the login automation raises.
 # `agent_cli.a38_review` and its errors: the A38 guard's parser behind `github.comment` `a38_review` (FIX-02).
 # `agent_cli.local_ci`: the parser of the local CI report block behind the comment gate (ADR-382).
+# `agent_cli.a38_guard`, `pr_guard_config` and `readme_only`: the A38 guard's assessment the approval gate calls
+# (ADR-871; device modules of ADR-820 section 1).
 RUNNER_LEGACY = frozenset(
     {
         "agent_cli.pg",
@@ -55,6 +57,9 @@ RUNNER_LEGACY = frozenset(
         "agent_cli.a38_review",
         "agent_cli.a38_errors",
         "agent_cli.local_ci",
+        "agent_cli.a38_guard",
+        "agent_cli.pr_guard_config",
+        "agent_cli.readme_only",
     }
 )
 # Packages of the hub image (copied into it); everything the hub reaches must lie inside.

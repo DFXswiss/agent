@@ -1,12 +1,12 @@
 # ADR-820: A device decides nothing - it carries out what the hub gives it
 
-Status: Accepted (2026-12-08; rule E-71 of the owner). Amends ADR-538 §1 (the role of a runner device), §4a (the checks
+Status: Accepted (2026-12-08; rule E-73 of the owner). Amends ADR-538 §1 (the role of a runner device), §4a (the checks
 on content in the guest apply the rule and limits the hub sends) and §6 (what a runner device keeps after the strip); amends every decision that puts a choice, a schedule, a policy or a threshold
 on the device, as section 7 lists.
 
-- [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-62](../KONZEPT.md#e-62), [E-58](../KONZEPT.md#e-58)
+- [KONZEPT](../KONZEPT.md): [E-73](../KONZEPT.md#e-73), [E-62](../KONZEPT.md#e-62), [E-58](../KONZEPT.md#e-58)
 - Deviates from DESIGN.md: no
-- Summary: Rule E-62 took credentials and session content off the runner device; rule E-71 takes every decision off the device as well. A device of the platform - the runner on its host and the guest agent in each of its VMs - measures and reports, executes what the hub sends and reports back; every choice, ranking, estimate, fallback, retry policy, admission by a rule of its own, schedule, election and policy threshold is made centrally and sent as a result. What stays on the device is a closed list of physical necessities. Where the device cannot carry out an instruction it fails visibly instead of falling back on a rule of its own. The inventory `runner-logic-inventory.md` lists every decision the device makes today with its verdict and the work packages that move them; the guard `tests/platform/test_runner_decisions.py` fails on every new name of the device that has the shape of a decision, and the review rule covers what the scan cannot see.
+- Summary: Rule E-62 took credentials and session content off the runner device; rule E-73 takes every decision off the device as well. A device of the platform - the runner on its host and the guest agent in each of its VMs - measures and reports, executes what the hub sends and reports back; every choice, ranking, estimate, fallback, retry policy, admission by a rule of its own, schedule, election and policy threshold is made centrally and sent as a result. What stays on the device is a closed list of physical necessities. Where the device cannot carry out an instruction it fails visibly instead of falling back on a rule of its own. The inventory `runner-logic-inventory.md` lists every decision the device makes today with its verdict and the work packages that move them; the guard `tests/platform/test_runner_decisions.py` fails on every new name of the device that has the shape of a decision, and the review rule covers what the scan cannot see.
 
 The owner, 2026-12-08: „Stell bitte auch sicher, dass nicht andere Logik-Sachen, die ganz klar zum Hub gehören, auf dem
 lokalen Gerät sind. Bitte alles gründlich prüfen und sicherstellen, dass alles, was grundsätzlich zentral gehört, auch

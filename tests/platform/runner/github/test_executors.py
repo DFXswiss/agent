@@ -703,7 +703,8 @@ def test_a_brief_pull_request_holds_the_header_and_the_state_of_the_checks(store
         journal = github.journal()
         assert not any("/files" in line or "/comments" in line for line in journal)
         assert any("/check-runs" in line for line in journal)
-        assert any(line.endswith("/status") for line in journal)
+        # the combined status is read with `per_page` (ADR-871), so the journal line carries a query
+        assert any(line.partition("?")[0].endswith("/status") for line in journal)
 
     with_env(store_dsn, github, body)
 

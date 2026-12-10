@@ -52,6 +52,10 @@
       "READY_SLOW_POLL": "transport",
       "WORKING_POLL_SECONDS": "transport"
     },
+    "agent_guest.fscrypt": {
+      "policy_identifier": "crypto",
+      "set_policy": "crypto"
+    },
     "agent_guest.gateway": {
       "CONNECT_TIMEOUT": "transport",
       "READ_TIMEOUT": "transport"
@@ -234,6 +238,9 @@
     },
     "agent_runner.mail.reader": {
       "TIMEOUT_SECONDS": "transport"
+    },
+    "agent_runner.metrics.cpu": {
+      "PERCENT_DECIMALS": "format"
     },
     "agent_runner.metrics.loopwatch": {
       "ALERT_S": "bound",
@@ -425,6 +432,13 @@
       "PROVISION_TIMEOUT_S": "physics",
       "SMOKE_TIMEOUT_S": "physics"
     },
+    "agent_runner.workvm.jobmemory": {
+      "CLOCK_SLACK": "physics",
+      "FETCH_TIMEOUT": "transport",
+      "MAX_INTERVAL_MS": "format",
+      "MAX_STEP_MS": "format",
+      "MAX_TIME_MS": "format"
+    },
     "agent_runner.workvm.journal": {
       "ANSWER_ATTEMPTS": "transport"
     },
@@ -432,6 +446,7 @@
       "ANSWER_RESERVE": "transport",
       "BROWSE_RESERVE": "transport",
       "CALL_MARGIN": "transport",
+      "CRYPT_TIMEOUT": "transport",
       "GUEST_MARGIN": "transport",
       "QUEUE_POLL": "transport",
       "SYNC_TIMEOUT": "transport",

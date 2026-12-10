@@ -1,0 +1,7 @@
+{
+  "summary": "github.get_pull_request answers brief when brief is absent; only the descriptions of its parameter and result changed (#844).",
+  "parts": [],
+  "covers": [
+    "ffb6f7f02f62d2990c4207375410762aacb3f211"
+  ]
+}
