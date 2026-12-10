@@ -459,6 +459,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   und [§16 Punkt 4](#k-16-b4) (in der Session selbst wird weiterhin nichts ausgeführt); ergänzt
   [Idee 27](#k-idee-27) und [Idee 28](#k-idee-28) ([A6](#a-6)).
 - **Umsetzung:** gebaut – [ADR-059](adr/059-work-vm-on-request.md) (KOR-29).
+  **Geändert durch [E-74](#e-74)** (2026-12-10): Einträge des Agenten-Tresors, die ihr Eigentümer einzeln erlaubt,
+  dürfen in eine Arbeits-VM – ausgeschaltet, bis er sie erlaubt, höchstens ein Task und 8 Stunden, protokolliert, nur
+  in Workgroups ohne anderen Schreibenden; Plattform-Zugangsdaten bleiben draussen
+  ([ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) Entscheid 3).
 
 <a id="e-09"></a>
 
@@ -882,6 +886,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** offen – Zielbild, Wahl und Abbaupfad [ADR-098](adr/098-working-modes.md) (KOR-72); gebaut wird in
   den dort in §9 genannten Paketen. Schritt 1 (Grundlage: Katalog, Wahl per Oberfläche, Werkzeug und Satz, Ausschalten,
   Treiber-Rahmen, nur ein Testmodus) in KOR-75, [spec/18-working-modes.md](spec/18-working-modes.md).
+  **Geändert durch [E-74](#e-74)** (2026-12-10): Die Zugänge des Auftraggebers zu Postfächern, Projektverwaltung,
+  Telegram und Browserwerkzeugen ziehen auf die Plattform, und die Laptop-Brücke von
+  [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) §4 darf auf dem Rechner eines Nutzers laufen,
+  der sie einrichtet.
 
 <a id="e-33"></a>
 
@@ -985,6 +993,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut für das Postfach – [ADR-099](adr/099-mailboxes-read-by-the-platform.md) (KOR-74,
   [Entscheidungen](decisions/KOR-74.md)): Operation `mail.find` ohne VM, das Passwort bleibt auf dem Gerät; E2E-74
   (`e2e/platform/specs/e2e-74-mailbox.spec.ts`).
+  **Geändert durch [E-74](#e-74)** (2026-12-10): Einträge des Agenten-Tresors, die ihr Eigentümer einzeln erlaubt,
+  dürfen als maskierte Umgebung oder Datei in eine Arbeits-VM – ausgeschaltet, bis er sie erlaubt, höchstens ein Task
+  und 8 Stunden, protokolliert, nur in Workgroups ohne anderen Schreibenden
+  ([ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) Entscheid 3).
 
 <a id="e-38"></a>
 
@@ -1000,7 +1012,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   eigenes)“ und zum vorgelegten Konzept: „nur als Konzept anlegen, noch nicht umsetzen“
 - **Bezug:** baut auf [E-37](#e-37) (eine Sitzung hält nie das Geheimnis, das sie nennt) und [E-33](#e-33) auf. Als
   Arbeitsweise nie Pflicht und nie von selbst an ([E-32](#e-32)).
-- **Umsetzung:** nicht beauftragt – Konzept [ADR-101](adr/101-agent-vault.md).
+- **Umsetzung:** offen – **beauftragt durch [E-74](#e-74)** (2026-12-10): Stufe 1 von
+  [ADR-101](adr/101-agent-vault.md) mit persönlichen Sammlungen und der SSH-Weiterleitung, als Stufe S1 von
+  [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md); zuvor nicht beauftragt, nur Konzept.
 
 <a id="e-39"></a>
 
@@ -1306,6 +1320,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   **Geschärft durch [E-73](#e-73)** (2026-12-08): Zentral liegt auch die Entscheidung, welches Abo und welchen
   Modellzugang eine Session nutzt; kein Gerät trifft sie für sich
   ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
+  **Geändert durch [E-74](#e-74)** (2026-12-10): Die Laptop-Brücke von
+  [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) §4 erreicht, was nur auf dem Laptop des
+  Nutzers liegt, und hält ihre Einstellungen dort; nur für den Nutzer, der sie einrichtet.
 
 <a id="e-51"></a>
 
@@ -2365,6 +2382,39 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   „netto frei“ (`agent_hub/models/explain.py`). Formen, die nur ein Runner vor ADR-818 sendet, bleiben zur
   Verträglichkeit in den Verträgen (ADR-818 §7); die Zeilen der Tabelle `runner.access_limit` räumt der Rückbau
   nach [ADR-538](adr/538-a-runner-is-only-hardware.md) §6 ab ([E-62](#e-62)).
+
+<a id="e-74"></a>
+
+### E-74 – Eine gehostete Session kann alles, was die lokale Session des Auftraggebers kann, auch Privates
+
+- **Datum:** 2026-12-10
+- **Regel:** Der Auftraggeber kann auf agent.dfx.swiss eine Session starten, die auf der Plattform läuft und dieselben
+  Ergebnisse erreichen kann wie seine lokale Claude-Code-Session auf dem Laptop, geschäftlich wie privat. Private
+  Sessions laufen in seiner privaten Organisation, geschäftliche in der Organisation DFX; er wählt die Organisation beim
+  Anlegen des Tasks. Die Session behält ihre Sandbox und erreicht die Ergebnisse mit Plattform-Operationen, ihrer
+  Arbeits-VM und dem Agenten-Tresor; was so nicht erreichbar ist, nennt
+  [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) §2. Die dreizehn Entscheide von ADR-904 §7
+  gelten wie dort empfohlen. Die frühere persönliche Regel des Auftraggebers, dass Privates nie auf agent.dfx.swiss
+  läuft, ist damit ersetzt.
+- **Wortlaut:** „ich will dass ich auf agent.dfx.swiss eine claude session starten kann die auf agent gehostet ist,
+  jedoch zu 100% die selben berechtigungen hat und alles tun kann, was du hier tun kannst“ – auf die Wahl zwischen
+  nur Geschäftlichem, Fernsteuerung der lokalen Session und allem: „Wirklich alles, auch Privates“ – zu den Entscheiden
+  von ADR-904: „ja, starte die Umsetzung“.
+- **Bezug:** ändert [E-32](#e-32) zweimal: Die Zugänge des Auftraggebers zu Postfächern, Projektverwaltung, Telegram
+  und Browserwerkzeugen ziehen trotz des letzten Satzes von E-32 auf die Plattform (ADR-904 Entscheide 2 und 8), und
+  die Laptop-Brücke von ADR-904 §4 darf auf seinem Rechner laufen (Entscheid 5). Ändert [E-50](#e-50) für die
+  Laptop-Brücke, die erreicht, was nur auf dem Laptop liegt, und ihre Einstellungen dort hält (Entscheid 5). Ändert
+  [E-37](#e-37) und den Satz von [E-08](#e-08), dass die Arbeits-VM keine Zugangsdaten enthält, für die Einträge, die
+  der Auftraggeber einzeln erlaubt – ausgeschaltet, bis er sie erlaubt, höchstens ein Task und 8 Stunden,
+  protokolliert, nur in Workgroups ohne anderen Schreibenden (Entscheid 3). Beauftragt [E-38](#e-38)
+  ([ADR-101](adr/101-agent-vault.md)) mit persönlichen Sammlungen unter dem Schlüssel `CK` des Nutzers und ändert
+  ADR-101 Entscheide 1 und 2 (Entscheide 2 und 3). Ändert [ADR-098](adr/098-working-modes.md) §5 für Nachrichten,
+  die Sessions des Auftraggebers in seinem Namen senden (Entscheid 8). Hält [E-11](#e-11) (jede Bestätigung
+  ist eine freiwillige Einstellung), [E-62](#e-62) (der zentrale Ausführungsdienst öffnet die Zugangsdaten und setzt sie ein; kein Runner-Gerät hält
+  sie) und
+  [E-72](#e-72) (persönliche Fähigkeiten nur in Workgroups, für die der Auftraggeber sie freigibt, Entscheid 13).
+- **Umsetzung:** offen – [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md), Stufen S1 bis S4
+  (§6), je ein Pull Request; die Laptop-Brücke zuletzt.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
