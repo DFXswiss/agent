@@ -350,9 +350,7 @@ async def _decide(
     return str(pull["base_ref"])
 
 
-async def required_checks(
-    github: GitHubClient, repo: str, base_ref: str
-) -> tuple[frozenset[str], frozenset[str], str]:
+async def required_checks(github: GitHubClient, repo: str, base_ref: str) -> tuple[frozenset[str], frozenset[str], str]:
     """`(defined, heavy, digest)`: the status contexts `agent/<name>` of every check that `.agent/ci.json` on the base
     branch defines (`ci.definition`), empty when the base has no such file or one that does not fit; those of its
     heavy checks (ADR-889: the gate requires one only when it ran for the head, `ran_of`); and the digest of that file

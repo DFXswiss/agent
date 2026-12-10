@@ -1443,8 +1443,10 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    account (`user.type` `User`) with write access (GitHub's collaborator permission `admin` or `write`), given by a
    person or on a person's explicit order. The controller reads the newest 100 comments of the repository once per poll
    (`AppGitHub.orders`, Metadata read for the permission); the command queues the named checks (without names: every
-   heavy check) for exactly that head of an open pull request; a command for another head, or posted before the
-   controller started, starts nothing; a check already run on the head is not started twice. A newer head of the pull
+   heavy check) for exactly that head of an open pull request; a command for another head starts nothing; a check
+   already run on the head is not started twice. A restarted controller applies the commands of current heads again,
+   so a heavy check that ran comes back into the head's runs and `agent/ci` (the runner joins it under the same key)
+   and a failed one keeps blocking the merge. A newer head of the pull
    request ends every check of the older head in the same poll (`superseded`, step 6).
 5. **Run** (`area.py`, op `check`). A heavy check starts only once the defect-free Review 1 comment of its head exists
    (a light check needs none, ADR-889)

@@ -32,10 +32,13 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    per poll; a comment `/agent-ci run <head sha> [<check> ...]` of a person's account with write access starts, for
    exactly that head of an open pull request, the named checks (without names: every heavy check of the base's
    definition). It is how a person - or a session on a person's explicit order - starts a heavy check; a command for
-   another head (an older one, or one of another pull request) is dropped (`ci.order_dropped reason=not_the_head`), a
-   command posted before the controller started is not run again, and a check that already has a run on the head is
-   not started twice. A heavy check started so waits for the head's Review 1 comment like before (ADR-655, below);
-   the head of a release rule's pull request does not.
+   another head (an older one, or one of another pull request) is dropped (`ci.order_dropped reason=not_the_head`), and
+   a check that already has a run on the head is not started twice. The heads live in memory only, so a restarted
+   controller applies again every command among the newest comments that names a current head: the heavy check comes
+   back into the head's runs and its aggregate under the same key (repository, number, head, digest, name), so the
+   runner joins it while it still knows it, and a heavy check that ran and failed keeps blocking the merge instead of
+   an aggregate of the light checks alone. A heavy check started so waits for the head's Review 1 comment like before
+   (ADR-655, below); the head of a release rule's pull request does not.
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
@@ -585,13 +588,10 @@ class Controller:
     """The comments of manual commands already handled (at most `ORDERS_SEEN_MAX`, in memory only)."""
     pending: dict[tuple[str, int], tuple[str, set[str]]] = field(default_factory=dict)
     """Manual commands not applied to a followed head yet: `(repository key, number)` -> `(head sha, names)`."""
-    started_wall: float = 0.0
-    """When the controller started (wall clock): an earlier command is not run again after a restart."""
 
     def __post_init__(self) -> None:
         if self.metrics.started_at is None:
             self.metrics.started_at = self.clock()
-        self.started_wall = self.wall()
 
     @property
     def pulls(self) -> Pulls:
@@ -712,8 +712,9 @@ class Controller:
 
     async def _orders(self, repository: Repository, pulls: Sequence[Pull]) -> None:
         """Take the new manual commands of the repository (ADR-889, `AppGitHub.orders`): each names exactly one head; a
-        command for a head that is not the current head of an open pull request is dropped, one posted before this
-        controller started is not run again. The checks start through `_grow` once the head is followed."""
+        command for a head that is not the current head of an open pull request is dropped. After a restart the commands
+        of current heads apply again (module docstring, step 2a). The checks start through `_grow` once the head is
+        followed."""
         if self.commands is None:
             return
         try:
@@ -729,8 +730,6 @@ class Controller:
             self.seen[order.comment_id] = None
             while len(self.seen) > ORDERS_SEEN_MAX:
                 del self.seen[next(iter(self.seen))]
-            if order.created_at < self.started_wall:
-                continue  # handled, or dropped, before this start
             if heads.get(order.number) != order.sha:
                 self.log(f"ci.order_dropped number={order.number} reason=not_the_head")
                 continue

@@ -83,8 +83,11 @@ STARTS = re.compile(r"gh\s+workflow\s+run|/dispatches\b|gh\s+run\s+rerun|/rerun\
 """A step that starts another workflow run."""
 HEAVY_COMMAND = re.compile(
     r"\bpytest\b|python3?\s+-m\s+pytest|agent_ci_check\.py\s+(?:platform|legacy|web)\b|test:e2e|playwright\s+test"
+    r"|\bmake\b[^\n]*\bplatform-(?:test|ci|e2e|web)\S*"
+    r"|\b(?:npm|pnpm|yarn)\s+(?:run\s+)?test\b"
+    r"|\bvitest\b"
 )
-"""The commands of the heavy suites."""
+"""The commands of the heavy suites (`make PYTHON=python3 platform-lint platform-types` stays light)."""
 LABEL_LITERAL = re.compile(r"label\.name\s*[!=]=\s*'([^']*)'|labels\.\*\.name\s*,\s*'([^']*)'")
 
 
@@ -428,6 +431,23 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: _step(d["jobs"]["static"], {"run": "python3 -m pytest tests/platform"}),
         "heavy suite's command",
     ),
+    *[
+        (
+            f"J-{command.replace(' ', '-')}",
+            "platform-static.yml",
+            lambda d, command=command: _step(d["jobs"]["static"], {"run": command}),
+            "heavy suite's command",
+        )
+        for command in (
+            "make PYTHON=python3 platform-test",
+            "make platform-ci",
+            "make platform-test-runner",
+            "make platform-e2e",
+            "npm test",
+            "npm run test",
+            "npx vitest run",
+        )
+    ],
     (
         "J-agent-ci-check-platform",
         "platform-pr-check.yml",

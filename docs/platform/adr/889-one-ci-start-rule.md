@@ -132,9 +132,15 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    the named checks of the base's `.agent/ci.json` - without names, every heavy check. The controller reads the newest
    100 comments of each repository once per poll with the app's token (one request, answered from the response cache
    while nothing changed) and the permission of each commenting account once per read. A command for another head is
-   dropped (`ci.order_dropped reason=not_the_head`), a command posted before the controller started is not run again,
-   and a check that already has a run on the head is not started twice (push a new commit, or ask the operator to
-   restart, to run it again). A session posts such a comment only on a person's explicit order, with its
+   dropped (`ci.order_dropped reason=not_the_head`), and a check that already has a run on the head is not started
+   twice (push a new commit to run it again). **Restart:** the controller keeps its heads in memory only, so a
+   restarted controller applies again every command among the newest 100 comments that names a current head. The heavy
+   check comes back into the head's runs and into the aggregate `agent/ci` under the same key (repository, number,
+   head, digest, name); the runner joins it while it still knows it (running, or ended and kept), so a heavy check that
+   ran and failed keeps `agent/ci` at `failure` and keeps blocking the merge, and one that ran during the restart gets
+   its final status instead of staying `pending`. Without the replay the restarted controller would post an `agent/ci`
+   of the light checks alone (`success` "1 of 1 passed") under the same digest, which the merge gate would accept. A
+   runner that restarted too forgets its checks: the heavy check then runs again for the same head. A session posts such a comment only on a person's explicit order, with its
    `github.comment`; the comment is content of the pull request, as the comment rules of the harness ask.
    Alternatives: a hub or runner operation would need a new operation type, its schema, rights and an executor on
    every device; a command line of `agent-ci` would need a shell on the pool device. The comment needs neither, uses

@@ -457,8 +457,16 @@ an older head is dropped (`ci.order_dropped number=<n> reason=not_the_head`). Th
 `write`); other comments are ignored. The controller reads the newest 100 comments of each repository once per poll,
 so the checks start within `poll_seconds`; a heavy check then waits for the defect-free Review 1 comment of the head
 (ADR-655) unless the pull request is a release rule's. A check that already ran on the head is not started again
-(push a new commit to run it again). A command posted while the controller was stopped is not run after its start:
-post it again. GitHub Actions' heavy suites start separately with `gh workflow run <workflow>.yml --ref <branch>`
+(push a new commit to run it again).
+
+**After a restart of the controller** (an update, `launchctl kickstart`): the heads live in memory only, so the
+controller applies again every command among the newest 100 comments of the repository that names a current head
+(`ci.order number=<n> ...` once more). The heavy check comes back into the head's runs and into `agent/ci` under the
+same key, and the runner joins the check it still knows: a heavy check that ran and failed keeps `agent/ci` at
+`failure` (it never turns into a `success` of the light checks alone), and one that ran during the restart gets its
+final status. A command for an older head is dropped as before. If the runner restarted as well, it no longer knows the
+check, and the heavy check runs again for the same head. A command posted while the controller was stopped takes
+effect at its next poll if it is still among the newest 100 comments; otherwise post it again. GitHub Actions' heavy suites start separately with `gh workflow run <workflow>.yml --ref <branch>`
 (CONTRIBUTING.md, "Heavy test suites").
 
 **The merge gate** (spec 16 §18.1 step 7) requires every light check, and a heavy check only when it ran for the head;

@@ -19,7 +19,7 @@ from agent_runner.ci.definition import parse
 from agent_runner.ci.github import COMMAND, AppGitHub, GitHubUnavailable, Order, Pull, order_of
 
 from .kit import FIXED, PR_OWNER, REPO, SHA, config, config_data
-from .test_controller import NEW, _controller, _statuses, _tick
+from .test_controller import NEW, FakeLink, _controller, _statuses, _tick
 
 MIXED = json.dumps(
     {
@@ -173,13 +173,12 @@ def test_a_heavy_check_ordered_by_hand_still_waits_for_review_1(tmp_path: Path) 
     assert _started(link) == [(7, SHA, "lint"), (7, SHA, "suite")]
 
 
-def test_a_command_for_another_head_or_from_before_the_start_starts_nothing(tmp_path: Path) -> None:
+def test_a_command_for_another_head_starts_nothing(tmp_path: Path) -> None:
     control, link, github, _clock, logs, orders = _mixed(tmp_path)
     github.open = [Pull(7, NEW, "develop")]
     orders.extend(
         [
             Order(1, 7, SHA, ("suite",), WALL + 1),  # an older head of the pull request
-            Order(2, 7, NEW, ("suite",), WALL - 60),  # posted before the controller started
             Order(3, 9, NEW, ("suite",), WALL + 1),  # no open pull request 9
         ]
     )
@@ -188,6 +187,93 @@ def test_a_command_for_another_head_or_from_before_the_start_starts_nothing(tmp_
     assert _started(link) == [(7, NEW, "lint")]
     assert logs.count("ci.order_dropped number=7 reason=not_the_head") == 1
     assert "ci.order_dropped number=9 reason=not_the_head" in logs
+
+
+class JoiningLink(FakeLink):
+    """The runner's CI area across a restart of the controller: a second `check` with a key it still knows joins the
+    first (spec 16 section 18.1 step 5), so its check ID and result come back."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.keys: dict[str, str] = {}
+
+    async def call(self, op: str, **body: Any) -> dict[str, Any]:
+        if op == "check" and body["key"] in self.keys:
+            self.calls.append((op, body))
+            return {"check_id": self.keys[body["key"]]}
+        answer = await super().call(op, **body)
+        if op == "check":
+            self.keys[body["key"]] = answer["check_id"]
+        return answer
+
+
+def _repository(statuses: str) -> dict[str, Any]:
+    """The repository of the configuration with the setting `statuses` (`repos.STATUS_MODES`)."""
+    return {**config_data()["repositories"][0], "statuses": statuses}
+
+
+def _restart(control: Controller) -> Controller:
+    """A new start of the controller an hour later: the same runner, GitHub and commands, nothing of the old memory;
+    the commands were posted before this start."""
+    return Controller(
+        control.config,
+        control.link,
+        control.github,
+        control.log,
+        clock=control.clock,
+        wall=lambda: control.wall() + 3600.0,
+        commands=control.commands,
+    )
+
+
+def _aggregates(github: Any) -> list[tuple[str, str]]:
+    return _statuses(github, "agent/ci")
+
+
+@pytest.mark.parametrize("statuses", ["aggregate", "both"])
+def test_a_restart_brings_a_failed_heavy_check_back_into_the_aggregate(tmp_path: Path, statuses: str) -> None:
+    """A heavy check that ran and failed keeps blocking after a restart of the controller: the command of the current
+    head applies again, the runner joins the ended check under the same key, and `agent/ci` stays `failure` - never a
+    `success` of the light checks alone that the merge gate would accept."""
+    control, _link, github, _clock, _logs, orders = _mixed(tmp_path, repositories=[_repository(statuses)])
+    link = JoiningLink()
+    control.link = link
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    ids = {body["check"]["name"]: f"ck-{index:012x}" for index, body in enumerate(link.ops("check"), start=1)}
+    link.finish(ids["lint"])
+    link.finish(ids["suite"], "failed")
+    _tick(control, poll=False)
+    assert _aggregates(github)[-1] == ("failure", "1 of 2 not passed: suite (failed)")
+    restarted = _restart(control)
+    for _ in range(3):
+        _tick(restarted)
+    assert not any(state == "success" for state, _text in _aggregates(github)[-3:])
+    assert _aggregates(github)[-1] == ("failure", "1 of 2 not passed: suite (failed)")
+    assert [run.check.name for run in restarted.heads[(REPO, 7)].runs] == ["lint", "suite"]
+
+
+def test_a_heavy_check_running_at_a_restart_gets_its_final_status(tmp_path: Path) -> None:
+    """Per check: a heavy check that runs while the controller restarts is followed again and ends with its result,
+    instead of staying `pending`."""
+    control, _link, github, _clock, _logs, orders = _mixed(tmp_path, repositories=[_repository("checks")])
+    link = JoiningLink()
+    control.link = link
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    suite = next(
+        f"ck-{index:012x}" for index, body in enumerate(link.ops("check"), 1) if body["check"]["name"] == "suite"
+    )
+    assert _statuses(github, "agent/suite")[-1] == ("pending", "running")
+    restarted = _restart(control)
+    _tick(restarted)
+    link.finish(suite)
+    _tick(restarted, poll=False)
+    assert _statuses(github, "agent/suite")[-1][0] == "success"
 
 
 def test_a_command_on_a_draft_without_the_label_starts_only_what_it_names(tmp_path: Path) -> None:
