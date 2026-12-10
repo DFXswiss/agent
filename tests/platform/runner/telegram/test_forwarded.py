@@ -463,6 +463,46 @@ def test_a_frozen_group_keeps_its_members_whatever_the_hub_says_later(
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_message_that_is_no_prompt_leads_no_group(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A sticker of the user right before a forward gets the text-only answer and leads nothing: the forward is a
+    prompt of its own, never settled with the sticker."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        sticker = message(1, None, extra={"sticker": {"file_id": "s", "file_unique_id": "s"}})
+        rig.bot.updates = [sticker, forward(2, "alpha")]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.TEXT_ONLY)]
+        [(_session, text)] = delivery.env.handed
+        assert "alpha" in text
+        assert (await updates(rig))[2] == (store.ACCEPTED, EVENT)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_frozen_lead_takes_no_message_of_another_hand_over(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A lead handed over before keeps only the messages marked with its own event ID: the next message, marked by
+    another hand-over, stays out of its text and goes as its own prompt."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        async with rig.env.pool.connection() as conn:
+            await store.mark(conn, ALICE, 1, store.HELD, event_id="0193000c-0000-7000-8000-0000000000c1")
+            await store.mark(conn, ALICE, 2, store.HELD, event_id="0193000c-0000-7000-8000-0000000000c2")
+        rig.bot.updates = [own(1, "Task!"), forward(2, "alpha")]
+        assert await poll(rig) == 0.0
+        assert delivery.env.handed[0] == (MAIN, "Task!")
+        assert "alpha" in delivery.env.handed[1][1]
+        assert delivery.env.prompt_ids == [
+            "0193000c-0000-7000-8000-0000000000c1",
+            "0193000c-0000-7000-8000-0000000000c2",
+        ]
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_message_another_hand_over_marked_joins_no_new_group(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """A lead not handed over yet takes no message whose row holds another hand-over's event ID."""
 
