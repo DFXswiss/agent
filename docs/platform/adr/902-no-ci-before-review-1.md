@@ -82,6 +82,7 @@ and the pull request through the API, check out no code of it and build or test 
    carries the label `ci` (without case). Then it runs `gh workflow run <file> --ref <head branch> -f pr=<n> -f
    head=<sha>` for every light workflow (`platform-static.yml` only when the change touches its former paths). A light
    job of a dispatch whose head moved fails in its first step (point 1). Before each dispatch the gate reads the light workflow's file at the head SHA and dispatches only a file that declares the input `head`, with `head` and, where declared, `pr`: its first step then checks the head, and its run lands in the new group a newer commit cancels. Any other file - one without inputs (a branch created before this rule carries the old light workflows, which would run without head check in an old group no new commit cancels), one without `workflow_dispatch`, or a missing one - is skipped with the notice "take develop once, then Review 1 for the new head". There is no dispatch without inputs and no second try: any dispatch or read error fails the gate. **Order on a draft (binding):** a draft without `ci` gets nothing, and the label alone starts nothing later - no `labeled` trigger (it would take a runner when the label comes before Review 1) and no schedule sweep (it would run all day). On a draft, set the label `ci` first, then post the Review 1 comment. If the label comes after the comment, nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment again. The CI controller polls, so for the checks of `.agent/ci.json` either order works.
+   The gate's step is pinned exactly: its name, shell and env by equality and its whole script by the SHA-256 of its exact text in `tests/platform/test_ci_start_rule.py`, so no line of it - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - changes without the owner's review and a new pin; tests run the pinned script with a fake `gh` for its behaviour.
    The gate has
    no concurrency group, so a skipped run of an ordinary comment never replaces a waiting gate run; two gate runs for one
    head dispatch twice, and the light group keeps the newer run.
@@ -144,7 +145,7 @@ and the pull request through the API, check out no code of it and build or test 
 
 `tests/platform/test_ci_start_rule.py` enforces this: it fails when a workflow can take a runner on a pull request
 event (`pull_request*`, a review, `issue_comment`, `workflow_run`) or on the push of a feature branch without the gate;
-it pins the gate's condition, triggers and permissions, the dispatch with the verified head, the light condition and
+it pins the gate's condition, triggers and permissions and its whole step (the script by the SHA-256 of its exact text), the light condition and
 inputs, the cancellers' groups (equal to their targets'), their skipped jobs and names, the guard's condition and the
 control workflows' triggers and jobs, and runs the gate's script with a fake `gh` (valid comment, older head, defects,
 author association, second review, draft with and without `ci`, fork, closed, paths, manual run). Every rule has a

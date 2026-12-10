@@ -58,42 +58,22 @@ CONTROL_PINS = {
 runner or job fails until the owner's rule covers it and the pin is updated here."""
 RUNNERS = frozenset({"ubuntu-latest"})
 """The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
-GATE_FORBIDDEN = (
-    '"-X"',
-    "'-X'",
-    "--method",
-    "POST",
-    "PUT",
-    "PATCH",
-    "curl",
-    "wget",
-    "urllib",
-    "http.client",
-    "requests",
-    "socket",
-    "/dispatches",
-    "repository_dispatch",
-    "Popen",
-    "os.system",
-    "os.exec",
-    "exec(",
-    "eval(",
-    "__import__",
-    "importlib",
-    "--input",
-    '"-F"',
-    "'-F'",
-    "--field",
-    "--raw-field",
-    "DELETE",
-    "rerun",
-)
-"""Tokens of every way other than the one pinned `gh workflow run` to start a workflow from the gate's script (a write
-through `gh api`, another HTTP client, another process); compared case-sensitively (`inputs` holds `put`)."""
-GATE_YAML_LITERALS = frozenset(
-    {"platform-pr-check.yml", "platform-static.yml", ".github/workflows/platform-static.yml"}
-)
-"""The only workflow file names the gate's script spells: its one light-workflow list and a path prefix of it."""
+GATE_SCRIPT_SHA256 = "0c1df33dc68c6038319e5cb2299fa4b2ddfb0269608e4975c84355720cd16291"
+"""SHA-256 of the exact text of the gate step's script (`run`, ADR-902): the whole script is pinned, so no part of it
+- its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - can change
+without the owner's review and a new pin here. Its behaviour is tested by running it with a fake `gh`."""
+GATE_STEP = {
+    "name": "Check the Review 1 comment of the head and dispatch the light checks",
+    "shell": "python3 -I {0}",
+    "env": {
+        "GH_TOKEN": "${{ github.token }}",
+        "REPO": "${{ github.repository }}",
+        "PR": "${{ github.event.issue.number || inputs.pr }}",
+        "COMMENT_ID": "${{ github.event.comment.id }}",
+    },
+}
+"""The gate step's keys besides its script, exactly."""
+GATE_SCRIPT_CHANGED = "the gate's script is not the pinned script"
 LIGHT_NEEDS: dict[str, Any] = {}
 """The exact `needs` of each light job (`<file>/<job>` -> value); today none, so any `needs` is refused."""
 LIGHT_RUNS_ON = "ubuntu-latest"
@@ -535,45 +515,17 @@ def _gate_breaches(data: dict[Any, Any]) -> list[str]:
     steps = job.get("steps") or []
     if any("uses" in step for step in steps) or "services" in job or "container" in job or "uses" in job:
         found.append(f"{name}: the gate checks out or uses something")
-    script = "\n".join(str(step.get("run") or "") for step in steps)
-    pins = (
-        '(("pr", number), ("head", head))',
-        "reviews = [comment for comment in comments if review1_head(comment) == head]",
-        "if not any(may_write(repo, comment) for comment in reviews):",
-        'WRITERS = {"write", "maintain", "admin"}',
-        'PLATFORM_APPS = {"dfx-agent[bot]"}',
-        'return answer.get("permission") in WRITERS',
-        'return user.get("type") == "Bot" and user.get("login") in PLATFORM_APPS',
-        "inputs = declared(repo, workflow, head)",
-        'if inputs is None or "head" not in inputs:',
-        'REMEDY = "take develop once, then Review 1 for the new head"',
-    )
-    if not all(pin in script for pin in pins):
-        found.append(f"{name}: the dispatch head check changed")
-    found += _gate_start_breaches(name, script)
-    for light in sorted(LIGHT_FILES):
-        if f'"{light}"' not in script:
-            found.append(f"{name}: does not dispatch {light}")
-    return found
-
-
-def _gate_start_breaches(name: str, script: str) -> list[str]:
-    """The gate starts workflows only through its one pinned dispatch, with the input head."""
-    found: list[str] = []
-    # exactly one dispatch call, and no fallback without inputs (an old copy would run without head check, ADR-902)
-    if script.count('"workflow", "run"') != 1 or "Unexpected inputs" in script or "gh(*base" in script:
-        found.append(f"{name}: the gate dispatches without the input head")
-    # no other way to start a workflow: one subprocess call (the `gh` helper), no write method, no other HTTP client,
-    # and exactly one list of light workflows
-    if script.count("subprocess.run(") != 1 or script.count("LIGHT = {") != 1:
-        found.append(f"{name}: the gate has another way to start a workflow")
-    another = f"{name}: the gate has another way to start a workflow"
-    found += [f"{another} ({token!r})" for token in GATE_FORBIDDEN if token in script]
-    # a field flag makes `gh api` a POST: the only one is the pinned dispatch's `-f`
-    if script.count('"-f"') + script.count("'-f'") != 1:
-        found.append(f"{name}: the gate has another way to start a workflow (a second field flag)")
-    if set(re.findall(r"\"([\w./-]+\.ya?ml)\"", script)) != GATE_YAML_LITERALS:
-        found.append(f"{name}: the gate has another way to start a workflow (its workflow file names changed)")
+    # the whole step is pinned exactly: one step, its name, shell and env by equality, and its script by the SHA-256 of
+    # its exact text (indentation decides what Python runs, so no whitespace is normalised away). Any change - another
+    # dispatch, a write through `gh api`, a line that overrides a checked value - needs the owner's review and a new
+    # pin; the behaviour tests run the pinned script with a fake `gh`.
+    if len(steps) != 1:
+        found.append(f"{name}: {GATE_SCRIPT_CHANGED} ({len(steps)} steps, not one)")
+    step = steps[0] if steps else {}
+    if {key: value for key, value in step.items() if key != "run"} != GATE_STEP:
+        found.append(f"{name}: {GATE_SCRIPT_CHANGED} (its name, shell or env changed)")
+    if hashlib.sha256(str(step.get("run") or "").encode("utf-8")).hexdigest() != GATE_SCRIPT_SHA256:
+        found.append(f"{name}: {GATE_SCRIPT_CHANGED}")
     return found
 
 
@@ -1013,71 +965,111 @@ def _guard_replace(data: dict[Any, Any], where: str, old: str, new: str) -> None
         data["concurrency"]["group"] = group.replace(old, new)
 
 
+GATE_BYPASSES = (
+    ("append-to-the-light-list", "\n\ndef strict(pairs):", '\nLIGHT["test.yml"] = None\n\n\ndef strict(pairs):'),
+    (
+        "rerun-with-a-field",
+        '    files = lines(f"repos/{repo}/pulls/{number}/files',
+        '    gh("api", f"repos/{repo}/actions/runs/1/rerun", "-f", "x=1")\n'
+        '    files = lines(f"repos/{repo}/pulls/{number}/files',
+    ),
+    (
+        "api-xpost",
+        '    files = lines(f"repos/{repo}/pulls/{number}/files',
+        '    gh("api", "-XPOST", f"repos/{repo}/actions/workflows/test.yml/dispatches")\n'
+        '    files = lines(f"repos/{repo}/pulls/{number}/files',
+    ),
+    (
+        "quoted-subcommand",
+        '    files = lines(f"repos/{repo}/pulls/{number}/files',
+        '    gh("work" "flow", "ru" "n", "test.yml", "--repo", repo, "--ref", branch)\n'
+        '    files = lines(f"repos/{repo}/pulls/{number}/files',
+    ),
+    ("override-draft", '    if pull.get("draft")', '    pull["draft"] = False\n    if pull.get("draft")'),
+    (
+        "override-state",
+        '    if pull.get("state") != "open":',
+        '    pull["state"] = "open"\n    if pull.get("state") != "open":',
+    ),
+    ("override-reviews", "    if not reviews:", "    reviews = comments\n    if not reviews:"),
+    ("override-head", "    reviews = [", "    head = review1_head(comments[0]) or head\n    reviews = ["),
+    ("whitespace-only", "        return None\n", "        return  None\n"),
+)
+"""Changes of the gate's script that partial checks of it let pass; the exact pin refuses each."""
+
+
+def _gate_script_must(data: dict[Any, Any], old: str, new: str) -> None:
+    """Replace `old` by `new` in the gate's script; `old` must be there."""
+    step = data["jobs"][GATE_JOB]["steps"][0]
+    assert old in step["run"], old
+    step["run"] = step["run"].replace(old, new, 1)
+
+
 GATE_START_BREACHES = (
     (
         "second-workflow-run",
         'def more(w, b):\n    gh("workflow", "run", w, "--ref", b)',
-        "dispatches without the input head",
+        GATE_SCRIPT_CHANGED,
     ),
     (
         "api-post-dispatches",
         'def more(repo):\n    gh("api", "-X", "POST", f"repos/{repo}/actions/workflows/test.yml/dispatches")',
-        "another way to start a workflow",
+        GATE_SCRIPT_CHANGED,
     ),
     (
         "api-method-post",
         'def more(repo):\n    gh("api", "--method=POST", f"repos/{repo}/actions/workflows/test.yml/dispatches")',
-        "another way to start a workflow",
+        GATE_SCRIPT_CHANGED,
     ),
     (
         "api-field-implies-post",
         'def more(repo):\n    gh("api", f"repos/{repo}/actions/workflows/x/dispatches", "-f", "ref=main")',
-        "another way to start a workflow",
+        GATE_SCRIPT_CHANGED,
     ),
     (
         "api-field-only",
         'def more(repo):\n    gh("api", f"repos/{repo}/actions/workflows/9/enable", "-f", "x=1")',
-        "another way to start a workflow",
+        GATE_SCRIPT_CHANGED,
     ),
     (
         "api-raw-field",
         'def more(repo):\n    gh("api", f"repos/{repo}/actions/runs/1/rerun", "--raw-field", "x=1")',
-        "another way to start a workflow",
+        GATE_SCRIPT_CHANGED,
     ),
     (
         "repository-dispatch",
         'def more(repo):\n    gh("api", f"repos/{repo}/dispatches", "-F", "event_type=repository_dispatch")',
-        "another way to start a workflow",
+        GATE_SCRIPT_CHANGED,
     ),
     (
         "curl",
         'def more(url):\n    subprocess.run(["curl", "-d", "{}", url], check=True)',
-        "another way to start a workflow",
+        GATE_SCRIPT_CHANGED,
     ),
     (
         "urllib",
         "def more(url):\n    import urllib.request\n    urllib.request.urlopen(url, data=b'{}')",
-        "another way to start a workflow",
+        GATE_SCRIPT_CHANGED,
     ),
     (
         "popen",
         'def more():\n    subprocess.Popen(["gh", "run", "rerun", "1"])',
-        "another way to start a workflow",
+        GATE_SCRIPT_CHANGED,
     ),
     (
         "gh-run-rerun",
         'def more():\n    gh("run", "rerun", "1")',
-        "another way to start a workflow",
+        GATE_SCRIPT_CHANGED,
     ),
     (
         "second-light-list",
         'EXTRA = {"test.yml": None}',
-        "another way to start a workflow",
+        GATE_SCRIPT_CHANGED,
     ),
     (
         "second-light-dict",
         "LIGHT = {}",
-        "another way to start a workflow",
+        GATE_SCRIPT_CHANGED,
     ),
 )
 """Ways to start a workflow from the gate's script besides its one pinned dispatch; each must be a breach."""
@@ -1431,20 +1423,20 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "G1-dispatch-without-head",
         GATE_FILE,
         lambda d: _gate_script(d, '("head", head))', '("head", ""))'),
-        "dispatch head check",
+        GATE_SCRIPT_CHANGED,
     ),
     # only a file that declares the input head is dispatched; no dispatch without inputs, no 422 fallback
     (
         "G2-dispatches-a-file-without-head",
         GATE_FILE,
         lambda d: _gate_script(d, 'if inputs is None or "head" not in inputs:', "if inputs is None:"),
-        "dispatch head check",
+        GATE_SCRIPT_CHANGED,
     ),
     (
         "G2-remedy-dropped",
         GATE_FILE,
         lambda d: _gate_script(d, 'REMEDY = "take develop once, then Review 1 for the new head"', 'REMEDY = ""'),
-        "dispatch head check",
+        GATE_SCRIPT_CHANGED,
     ),
     (
         "G2-second-dispatch-without-inputs",
@@ -1455,31 +1447,31 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             'def again(repo, workflow, branch):\n    gh("workflow", "run", workflow, "--repo", repo, "--ref", branch)'
             "\n\n\ndef notice(text):",
         ),
-        "dispatches without the input head",
+        GATE_SCRIPT_CHANGED,
     ),
     (
         "G2-422-fallback",
         GATE_FILE,
         lambda d: _gate_script(d, "def notice(text):", '# "Unexpected inputs": try once more\ndef notice(text):'),
-        "dispatches without the input head",
+        GATE_SCRIPT_CHANGED,
     ),
     (
         "G2-base-call-without-fields",
         GATE_FILE,
         lambda d: _gate_script(d, "def notice(text):", "def plain(base):\n    gh(*base)\n\n\ndef notice(text):"),
-        "dispatches without the input head",
+        GATE_SCRIPT_CHANGED,
     ),
     (
         "G1-no-review-check",
         GATE_FILE,
         lambda d: _gate_script(d, "if review1_head(comment) == head]", "if review1_head(comment)]"),
-        "dispatch head check",
+        GATE_SCRIPT_CHANGED,
     ),
     (
         "G1-misses-a-light-workflow",
         GATE_FILE,
         lambda d: _gate_script(d, '"platform-static.yml": (', '"platform-lint.yml": ('),
-        "does not dispatch platform-static.yml",
+        GATE_SCRIPT_CHANGED,
     ),
     (
         "G1-required-name",
@@ -1730,7 +1722,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: _gate_script(
             d, 'return answer.get("permission") in WRITERS', 'return answer.get("role_name") in WRITERS'
         ),
-        "the dispatch head check changed",
+        GATE_SCRIPT_CHANGED,
     ),
     # the platform Apps' Review 1 comments count; any other bot does not
     (
@@ -1916,6 +1908,42 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         for name, job in sorted(LIGHT_JOBS)
         for label, needs in (("name", "prepare"), ("list", ["prepare"]), ("empty-list", []))
     ],
+    # P5) the whole script is pinned: the bypasses that partial checks missed
+    *[
+        (
+            f"P5-gate-{label}",
+            GATE_FILE,
+            lambda d, old=old, new=new: _gate_script_must(d, old, new),
+            GATE_SCRIPT_CHANGED,
+        )
+        for label, old, new in GATE_BYPASSES
+    ],
+    *[
+        (
+            f"P5-gate-step-{label}",
+            GATE_FILE,
+            lambda d, key=key, value=value: d["jobs"][GATE_JOB]["steps"][0].update({key: value}),
+            GATE_SCRIPT_CHANGED,
+        )
+        for label, key, value in (
+            ("shell", "shell", "python3 {0}"),
+            ("env-pr", "env", {**GATE_STEP["env"], "PR": "${{ inputs.pr }}"}),  # type: ignore[dict-item]
+            ("env-extra", "env", {**GATE_STEP["env"], "PYTHONPATH": "/tmp"}),  # type: ignore[dict-item]
+            ("continue-on-error", "continue-on-error", True),
+        )
+    ],
+    (
+        "P5-gate-second-step",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB]["steps"].append({"run": "gh workflow run test.yml"}),
+        GATE_SCRIPT_CHANGED,
+    ),
+    (
+        "P5-gate-trailing-whitespace",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB]["steps"][0].update({"run": d["jobs"][GATE_JOB]["steps"][0]["run"] + " "}),
+        GATE_SCRIPT_CHANGED,
+    ),
     # P4) the gate starts workflows only through its one pinned dispatch
     *[
         (
@@ -1981,13 +2009,13 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: _gate_script(
             d, 'PLATFORM_APPS = {"dfx-agent[bot]"}', 'PLATFORM_APPS = {"dfx-agent[bot]", "dfx-agent-ci[bot]"}'
         ),
-        "the dispatch head check changed",
+        GATE_SCRIPT_CHANGED,
     ),
     (
         "A6-gate-script-without-the-allowlist",
         GATE_FILE,
         lambda d: _gate_script(d, 'PLATFORM_APPS = {"dfx-agent[bot]"}', "PLATFORM_APPS = set()"),
-        "the dispatch head check changed",
+        GATE_SCRIPT_CHANGED,
     ),
     # D2) private members (CONTRIBUTOR) pass the conditions; the gate checks write access itself
     (
@@ -3512,6 +3540,26 @@ def test_the_docs_state_the_heavy_cancellers_and_the_conflict_exception(relative
 def test_each_canceller_s_push_matches_its_target_kind(target: str) -> None:
     on = triggers(load(WORKFLOWS / f"{CANCEL_PREFIX}{target}"))
     assert on["push"] == (HEAVY_CANCEL_PUSH if target in HEAVY_SUITES else LIGHT_CANCEL_PUSH)
+
+
+GATE_PIN_RULE = (
+    "The gate's step is pinned exactly: its name, shell and env by equality and its whole script by the SHA-256 of "
+    "its exact text in `tests/platform/test_ci_start_rule.py`, so no line of it - its light-workflow list, its one "
+    "dispatch, its checks of the review, the draft, the state and the head - changes without the owner's review and "
+    "a new pin; tests run the pinned script with a fake `gh` for its behaviour."
+)
+"""App pass 14: partial checks of the gate's script were bypassable; the whole step is pinned."""
+
+
+@pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
+def test_the_docs_state_that_the_gate_is_pinned_exactly(relative: str) -> None:
+    assert normal(GATE_PIN_RULE) in _doc(relative)
+
+
+def test_the_gate_pin_covers_the_script_the_behaviour_tests_run() -> None:
+    """The behaviour tests run exactly the pinned script."""
+    script = load(WORKFLOWS / GATE_FILE)["jobs"][GATE_JOB]["steps"][0]["run"]
+    assert hashlib.sha256(script.encode("utf-8")).hexdigest() == GATE_SCRIPT_SHA256
 
 
 TOUCHED_WORKFLOWS = (
