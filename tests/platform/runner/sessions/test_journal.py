@@ -218,6 +218,8 @@ def test_records_become_transitions_events_audit_and_usage_in_journal_order(rig:
             "context_used_tokens": 135,
             "context_window_tokens": 1048576,
             "last_provider": "Weird",
+            # towards a hub with `subscriptions.api >= 2`: the session runs on DFX platform access, no subscription
+            "subscription_id": None,
         }
         transitions = await found.of_kind("session_transition")
         assert transitions[4]["claude_session_id_present"] is True

@@ -665,7 +665,9 @@ def test_the_operator_subscriptions_are_listed_by_state_and_file_without_tokens(
     """KOR-23 (ADR-052): only while the operator's pool is configured; the label `file` is the file name."""
     summary = Summary(
         problem=None,
-        states={"usable": 2, "blocked": 1, "exhausted": 3, "deferred": 0, "ignored": 1},
+        # a file is usable (this device reads a token from it) or ignored: the hub keeps blocks, deferrals and
+        # exhaustion (ADR-818 section 10), so the states `blocked`, `exhausted` and `deferred` have no series any more
+        states={"usable": 2, "ignored": 1},
         sessions={"b": 2, "a": 0},
         newest_age_s=12.34567,
     )
@@ -676,9 +678,6 @@ def test_the_operator_subscriptions_are_listed_by_state_and_file_without_tokens(
         "# HELP agent_runner_operator_subscription_files Token files of the operator's subscriptions by state.",
         "# TYPE agent_runner_operator_subscription_files gauge",
         'agent_runner_operator_subscription_files{state="usable"} 2',
-        'agent_runner_operator_subscription_files{state="blocked"} 1',
-        'agent_runner_operator_subscription_files{state="exhausted"} 3',
-        'agent_runner_operator_subscription_files{state="deferred"} 0',
         'agent_runner_operator_subscription_files{state="ignored"} 1',
         "# HELP agent_runner_operator_subscription_sessions Sessions bound to a token file of the operator's "
         "subscriptions.",
@@ -690,7 +689,10 @@ def test_the_operator_subscriptions_are_listed_by_state_and_file_without_tokens(
         "# TYPE agent_runner_operator_subscription_newest_change_age_seconds gauge",
         "agent_runner_operator_subscription_newest_change_age_seconds 12.346",
     ]
-    states = dict.fromkeys(("usable", "blocked", "exhausted", "deferred", "ignored"), 0)
+    assert 'state="blocked"' not in text
+    assert 'state="exhausted"' not in text
+    assert 'state="deferred"' not in text
+    states = dict.fromkeys(("usable", "ignored"), 0)
     empty = Summary(problem="mode", states=states, sessions={}, newest_age_s=None)
     text = textfile.render(textfile.metrics_of(snapshot(), operator=empty))
     assert "agent_runner_operator_subscription_files" in text

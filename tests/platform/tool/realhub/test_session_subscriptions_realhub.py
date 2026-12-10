@@ -73,7 +73,10 @@ def test_every_session_names_its_subscriptions(real: RealHub) -> None:
 
     usage = run_ok(ada.tool, "task", "usage", "--task", task)
     rows = {row["session_id"]: row["subscriptions"] for row in usage["sessions"]}
-    assert rows[on_team] == shown
+    # the decision of the model access is the session's alone (ADR-818 section 8): the hub never decided for these
+    # sessions, so `session show` says none, and the rows of the task's usage carry no such field
+    assert shown["decision"] is None
+    assert rows[on_team] == {key: value for key, value in shown.items() if key != "decision"}
     assert rows[on_key]["now"] == "none"
 
     overview = run_ok(ada.tool, "subscriptions", "usage", "--period", "week")

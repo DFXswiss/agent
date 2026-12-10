@@ -163,6 +163,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per task of a hosted orchestrator (ADR-432 section 7; one per user since ADR-763),"
             " removed with its task (cascade)",
         ),
+        "session_access": ("latest", "one row per session: its current model access order (ADR-818)"),
         "usage_counter": ("latest", "one row per session: its usage totals"),
         "usage_model_counter": ("latest", "one row per session and model: its usage totals (ADR-477)"),
         "metric_total": ("latest", "one row per session and work VM: its folded CPU and memory totals (ADR-477)"),
@@ -303,6 +304,20 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "session_release": ("record", "every release request of a main session and its answer (ADR-631)"),
         "operation_transition": ("record", "the state changes of an operation"),
+        "access_observation": (
+            "record",
+            "one per refusal a runner observed of a session's model access, and per success that ends a streak; never"
+            " deleted (E-66, ADR-818 section 6)",
+        ),
+        "access_limit": (
+            "record",
+            "one per limit the hub made from the observations; ended by its time or a newer fact, never deleted (E-66,"
+            " ADR-818 section 6)",
+        ),
+        "access_decision": (
+            "record",
+            "one per decision of a session's model access, with its candidates; never deleted (E-66, ADR-818)",
+        ),
         "log_query": ("record", "one per attempt of a log query the hub ran for a session (ADR-775), never deleted"),
         "ci_handover": (
             "record",

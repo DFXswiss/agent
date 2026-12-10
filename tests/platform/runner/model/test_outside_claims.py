@@ -1,27 +1,30 @@
-"""U-RUN-model (ADR-775 section 3, LOKI-02): while the hub sends `outside_claims`, a start or resume on an access
-outside Anthropic (the `platform` step) is claimed at the hub first - a log query on another device that this device
-has not heard of yet keeps the session on Anthropic; without the field, for an Anthropic step and for a probe nothing is
-asked; an unanswered claim leaves the step out."""
+"""U-RUN-model (ADR-775 section 3, LOKI-02, ADR-818): while the hub sends `outside_claims`, a start or resume on an
+ordered access outside Anthropic (DFX access) is claimed at the hub first by the runner's check of the order - a log
+query on another device that this device has not heard of yet refuses the order; without the field, for an Anthropic
+order and for a look at the order nothing is asked; an unanswered claim provisions nothing and the start is tried
+again."""
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from agent_runner.loki import claims
-from agent_runner.model import access
+from agent_runner.model import access, ordered, orders
 from agent_runner.model.access import AccessRefused
 from agent_runner.sync import outbox
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 from ..sessions.kit import desired, session_id
-from .fallback_kit import state
-from .kit import model_env, model_kit, store_record, subscription_body
+from .fallback_kit import FKit, fallback_kit, on_platform, order, state
+from .kit import model_env
+from .test_operator import pool_dir
 
 ASKING = {"outside_claims": {"api": 1}}
 
@@ -47,40 +50,50 @@ def hub(monkeypatch: pytest.MonkeyPatch) -> Hub:
     return found
 
 
-def child(n: int, preference: str = "platform") -> Any:
-    return desired(n, depth=1, parent_session_id=session_id(1), model_access_pref=preference)
+def child(n: int, given: dict[str, Any]) -> Any:
+    """A subagent whose order is `given`, listed by a hub that asks for claims."""
+    return desired(n, depth=1, parent_session_id=session_id(1), access=orders.parse(given))
 
 
-def test_a_start_outside_anthropic_is_claimed_first(store_dsn: str, hub: Hub) -> None:
+def test_a_start_on_an_ordered_dfx_access_is_claimed_first(
+    store_dsn: str, tmp_path: Path, hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub ordered DFX access (ADR-818); the runner's check claims the start at the hub before it provisions it
+    (`model.ordered.outside`): granted, it starts there; refused, the order is refused with `logs_read`; unanswered,
+    the start is tried again (`access.ClaimUnanswered`). An Anthropic order and a look at the order claim nothing."""
+    monkeypatch.setattr(ordered, "NEXT_S", 0.0)
+    monkeypatch.setattr(ordered, "POLL_S", 0.0)
+
+    async def body(found: FKit) -> None:
+        senv = found.kit.session_env
+        found.set_desired(state(outside_claims=ASKING["outside_claims"]))
+        assert (await ordered.resolve(senv, child(2, on_platform()))).label == "platform"  # granted
+        [(method, target, sent)] = hub.calls
+        assert (method, target, sent["session_id"]) == ("POST", claims.TARGET, session_id(2))
+        async with found.env.pool.connection() as conn:
+            assert sent["position"] == await outbox.head(conn)  # the device's outbox position at the claim
+        hub.calls.clear()
+        assert (await ordered.resolve(senv, child(3, order()))).label == "subscription"  # Anthropic: not claimed
+        assert ordered.outcome(senv, child(4, on_platform())) is not None  # a look at the order claims nothing
+        assert hub.calls == []
+        hub.answer = {"granted": False}  # a query of the task ran on another device
+        with pytest.raises(AccessRefused) as refused:
+            await ordered.resolve(senv, child(5, on_platform()))
+        assert refused.value.reason == access.UNAVAILABLE
+        assert (await found.kit.of_kind("access_refused"))[-1]["reason"] == orders.LOGS_READ
+        hub.answer = HubTransportError("unreachable")  # no answer: nothing leaves Anthropic, the start tries again
+        with pytest.raises(access.ClaimUnanswered) as unanswered:
+            await ordered.resolve(senv, child(6, on_platform()))
+        assert unanswered.value.reason == access.UNAVAILABLE  # what a caller that does not retry sees
+        assert session_id(6) not in [sid for sid, _credential in found.credentials()]  # nothing provisioned
+        hub.calls.clear()
+        found.set_desired(state())  # a hub that does not ask: nothing is claimed
+        assert (await ordered.resolve(senv, child(7, on_platform()))).label == "platform"
+        assert hub.calls == []
+
     async def main() -> None:
-        async with model_env(store_dsn) as env:
-            store_record(env, "claude_subscription", subscription_body())
-            found = await model_kit(env)
-            senv = found.session_env
-            senv.desired = state(api=True, **ASKING)
-            assert (await access.resolve(senv, child(2))).label == "platform"  # granted
-            [(method, target, body)] = hub.calls
-            assert (method, target, body["session_id"]) == ("POST", claims.TARGET, session_id(2))
-            async with env.pool.connection() as conn:
-                assert body["position"] == await outbox.head(conn)  # the device's outbox position at the claim
-            hub.calls.clear()
-            assert (await access.resolve(senv, child(3, "auto"))).label == "subscription"  # Anthropic: not claimed
-            assert await access.decide(senv, child(4)) is not None  # a probe claims nothing
-            assert hub.calls == []
-            hub.answer = {"granted": False}  # a query of the task ran on another device
-            with pytest.raises(AccessRefused) as refused:
-                await access.resolve(senv, child(5))
-            assert refused.value.reason == "model_quota_exhausted"
-            assert f"model_logs_kept session_id={session_id(5)} to=-" in "\n".join(found.lines)
-            hub.answer = HubTransportError("unreachable")  # no answer: nothing leaves Anthropic, the start tries again
-            with pytest.raises(access.ClaimUnanswered) as unanswered:
-                await access.resolve(senv, child(6))
-            assert unanswered.value.reason == access.UNAVAILABLE  # what a caller that does not retry sees
-            assert f"model_logs_kept session_id={session_id(6)}" not in "\n".join(found.lines)
-            hub.calls.clear()
-            senv.desired = state(api=True)  # a hub that does not ask: as before
-            assert (await access.resolve(senv, child(7))).label == "platform"
-            assert hub.calls == []
+        async with model_env(store_dsn) as env, fallback_kit(env, pool_dir(tmp_path)) as found:
+            await body(found)
 
     asyncio.run(main())
 

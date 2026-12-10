@@ -362,7 +362,7 @@ def test_item_kinds_match_the_table_check() -> None:
     table = sql.split("CREATE TABLE runner.outbox", 1)[1].split(");", 1)[0]
     # the newest form of the check: `runtime` was added by the billing migration (KOR-31), the items of the model
     # fallback and the DFX key by KOR-50, the answer to a release request and the instruction of a remote child by
-    # ADR-631
+    # ADR-631, the observation of a session's model access by ADR-818
     marker = "ADD CONSTRAINT outbox_item_kind_check"
     newest = [path for path in sorted(folder.glob("*.sql")) if marker in path.read_text()][-1]
     widened = newest.read_text().split(marker, 1)[1]
@@ -375,6 +375,8 @@ def test_item_kinds_match_the_table_check() -> None:
         "session_wait",
         "session_release",
         "child_prompt",
+        "access_observation",
+        "access_refused",
         "job_memory",
     }
     for kind in ITEM_KINDS:

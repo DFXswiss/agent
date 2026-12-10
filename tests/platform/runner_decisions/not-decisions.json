@@ -255,8 +255,8 @@
     "agent_runner.metrics.workvm": {
       "LIST_TIMEOUT_S": "transport"
     },
-    "agent_runner.model.exhaustion": {
-      "quota_body": "format"
+    "agent_runner.model.ordered": {
+      "POLL_S": "transport"
     },
     "agent_runner.operations.pipeline": {
       "PERIOD_S": "transport",

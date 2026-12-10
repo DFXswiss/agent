@@ -1,0 +1,177 @@
+"""Why a session runs on its model access: the newest decision of the hub, as its reader may see it (KONZEPT E-73,
+ADR-818 section 8; 03-api.md section 4.6).
+
+`decision(connection, session, org, reader, platform)` is `subscriptions.decision` of `GET /v1/sessions/{session}`:
+the newest row of the session in the decision log (`hub.access_decision`, written by `agent_hub.models.access.record`),
+or null for a session the hub never decided for (one of a hub before ADR-818). Nothing is computed here: every figure
+is the one the decision was made with and logged.
+
+- `seq`, `trigger`, `decided_at`, `applied` (false: the session's runner does not obey access orders, so the order was
+  recorded and is no placement, ADR-818 section 7), `kind` and `source` of the ordered access, `wait` and `reason`
+  (why the session got no access or waits);
+- `chosen`: the subscription of the organization the session was placed on (`source` `shared` or `file`), else null;
+- `most_free`: the session runs on the chosen one - it was eligible and the order has no wait -, it had a figure and
+  no eligible candidate ranked before it: it had the most free quota of the subscriptions the session may use. False
+  for a session that keeps the subscription it runs on while another one has become freer (ADR-818 section 6: it is
+  moved only when its access must change), for a session that waits on a subscription that is used up or refuses its
+  model (the one with the earliest release, not the freest), for a chosen one without a figure and without a chosen
+  one. The hub says it, so no client compares figures (E-58);
+- `in_flight`: the starts in flight decided (ADR-818 section 4) - `most_free` holds by the rank, and another eligible
+  candidate had a higher free figure: the sessions the hub placed on that one since its reading put it behind the
+  chosen one. False otherwise. With it a client says that the chosen one was not the one with the highest figure,
+  and why, without comparing figures itself;
+- `candidates`: every other subscription the decision looked at, the eligible ones first in the order of the choice
+  (`agent_hub.models.access.order_key`: the rank descending, ties by key; then those without a figure by the fewest
+  placements), then the excluded ones.
+
+A subscription is `{source, subscription_id | label, eligible, reason, free_percent, measured_at, placements, rank,
+until}`: `free_percent` is the figure "net free" of the page "My subscriptions" at the decision
+(`agent_hub.subscriptions.summary.account_free`, the Fable variant for a Fable session; null without a figure),
+`measured_at` the time of the reading behind it, `placements` the sessions the hub had placed on it since that reading,
+`rank` the figure less 10 points per placement, `reason` why it was excluded (null: eligible) and `until` the release
+of a used-up one.
+
+**What a reader may see by name** (ADR-703, ADR-788; ADR-081 section 6). The names are what the pages already show
+the reader, never more: a further subscription carries its `subscription_id` when it is the reader's own record or the
+one rule of the list shows it to the reader (`agent_hub.subscriptions.shared.usable_by`: the page "My subscriptions");
+a token file carries its `label` when the reader is an active member of the session's organization and the verified
+platform log grants that organization the operator's subscriptions (the labels `GET /v1/orgs/{org}/quotas` shows its
+members). Any other subscription is listed without a name - its source and its figures only - so the reader still
+sees how many there were and why the chosen one won. Never an owner, a sealed name, a token or a credential.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.log.platform import PlatformState
+from agent_hub.models.access import order_key
+from agent_hub.orgs.logs import member_orgs
+from agent_hub.subscriptions.shared import usable_by
+
+Connection = psycopg.Connection[Any]
+SHARED = "shared"
+FILE = "file"
+FILE_PREFIX = "operator:"
+"""The key of a token file in the decision log (`agent_hub.models.access`): `operator:<label>`."""
+LATEST = (
+    "SELECT seq, trigger, kind, source, chosen, wait, reason, candidates, applied, decided_at"
+    " FROM hub.access_decision WHERE session_id = %s ORDER BY seq DESC LIMIT 1"
+)
+OWN = "SELECT id::text FROM hub.credential WHERE owner_id = %s AND id::text = ANY(%s)"
+
+
+@dataclass(frozen=True)
+class Shown:
+    """What the reader may see by name (module docstring): the further subscriptions by record ID, and whether the
+    labels of the token files."""
+
+    records: frozenset[str]
+    files: bool
+
+    def named(self, key: str, source: str) -> dict[str, str]:
+        """The name of a subscription for the reader, nothing for one the reader may not see by name."""
+        if source == FILE:
+            return {"label": key.removeprefix(FILE_PREFIX)} if self.files else {}
+        return {"subscription_id": key} if key in self.records else {}
+
+
+def shown(connection: Connection, reader: UUID, org: UUID, platform: PlatformState | None, records: list[str]) -> Shown:
+    """What `reader` may see by name of the subscriptions a decision for a session of `org` looked at (`records`:
+    the record IDs among them)."""
+    member = any(found.id == org for found in member_orgs(connection, reader))
+    files = member and platform is not None and platform.operator_subscribed(str(org))
+    own = {row[0] for row in connection.execute(OWN, (reader, records)).fetchall()} if records else set()
+    usable = {str(item.id) for item in usable_by(connection, reader, platform)} if records else set()
+    return Shown(frozenset(own | (usable & set(records))), files)
+
+
+def _candidate(item: Mapping[str, Any], names: Shown) -> dict[str, Any]:
+    source = str(item["source"])
+    return {
+        "source": source,
+        **names.named(str(item["key"]), source),
+        "eligible": bool(item["eligible"]),
+        "reason": item["reason"],
+        "free_percent": item["free"],
+        "measured_at": item["measured_at"],
+        "placements": int(item["placements"]),
+        "rank": item["rank"],
+        "until": item["until"],
+    }
+
+
+def _order(item: Mapping[str, Any]) -> tuple[int, int, float, str]:
+    """Eligible before excluded; within each exactly the order of the choice (`access.order_key`, the one
+    implementation): with a figure by rank descending, then those without one by the fewest placements; ties by
+    key. The placements of a candidate with a figure are in its rank and order nothing a second time."""
+    rank = item["rank"]
+    chosen = order_key(None if rank is None else float(rank), int(item["placements"]), str(item["key"]))
+    return (0 if item["eligible"] else 1, *chosen)
+
+
+def _freer(item: Mapping[str, Any], than: Mapping[str, Any]) -> bool:
+    """An eligible candidate whose logged free figure is above the one of `than`."""
+    return bool(item["eligible"]) and item["free"] is not None and float(item["free"]) > float(than["free"])
+
+
+def _unlisted(key: str, source: str) -> dict[str, Any]:
+    """The chosen subscription of a decision whose log names no candidate for it (it was kept without a new look at
+    the others): known by its key alone."""
+    return {
+        "key": key,
+        "source": source,
+        "eligible": True,
+        "reason": None,
+        "free": None,
+        "measured_at": None,
+        "placements": 0,
+        "rank": None,
+        "until": None,
+    }
+
+
+def decision(
+    connection: Connection, session: UUID, org: UUID, reader: UUID, platform: PlatformState | None
+) -> dict[str, Any] | None:
+    """`subscriptions.decision` of a session for `reader` (module docstring); None without a decision."""
+    row = connection.execute(LATEST, (session,)).fetchone()
+    if row is None:
+        return None
+    seq, trigger, kind, source, key, wait, reason, logged, applied, decided_at = row
+    listed = [item for item in logged if isinstance(item, dict)]
+    placed = key is not None and source in (SHARED, FILE)
+    chosen = next((item for item in listed if placed and item["key"] == key), None)
+    others = sorted((item for item in listed if item is not chosen), key=_order)
+    if placed and chosen is None:
+        chosen = _unlisted(str(key), str(source))
+    looked_at = others if chosen is None else [chosen, *others]
+    records = [str(item["key"]) for item in looked_at if item["source"] == SHARED]
+    names = shown(connection, reader, org, platform, records)
+    # the others are in the order of the choice: the chosen one had the most free quota when none of them is before it
+    rival = next((item for item in others if item["eligible"]), None)
+    # only of a subscription the session runs on: one it waits on is used up or refuses its model, not the freest
+    runs_on = chosen if wait is None and chosen is not None and chosen["eligible"] else None
+    most = runs_on is not None and runs_on["free"] is not None and (rival is None or _order(runs_on) <= _order(rival))
+    # the starts in flight decided: it ranked first although another one had the higher figure
+    flight = most and runs_on is not None and any(_freer(item, runs_on) for item in others)
+    return {
+        "seq": int(seq),
+        "trigger": trigger,
+        "decided_at": format_time(decided_at),
+        "applied": bool(applied),
+        "kind": kind,
+        "source": source,
+        "wait": wait,
+        "reason": reason,
+        "chosen": None if chosen is None else _candidate(chosen, names),
+        "most_free": most,
+        "in_flight": flight,
+        "candidates": [_candidate(item, names) for item in others],
+    }

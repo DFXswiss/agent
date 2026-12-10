@@ -10,7 +10,7 @@ import pytest
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
-from agent_runner.model import access
+from agent_runner.model import access, ordered
 from agent_runner.profiles import session_request as profiles_request
 from agent_runner.prompts import resume
 from agent_runner.prompts.resume import RESTART_LINE, Resumer, desired_of
@@ -263,13 +263,36 @@ def test_resume_failure_reasons(rig: Rig) -> None:
         assert await Resumer(pk.kit.session_env).resume(await pk.session(sid)) == "agent_start_failed"
         assert any("resume_error" in line for line in pk.lines)
 
-    async def no_key(env: Any) -> None:
+    for case in (body, protocol, wrong_answer, capacity, other_vm, unreachable_vm, unexpected):
+        run(rig, case)
+
+
+def test_a_resume_whose_order_is_refused_answers_retry_and_never_waits(rig: Rig) -> None:
+    """ADR-818 section 5: the runner's own check refuses the ordered access (this device has no key of DFX access).
+    The hub's next order comes with a device state, and a resume runs inside reconcile steps - so it never waits: it
+    answers `retry` before anything went to the guest, which is no attempt, and the next resume takes the order the
+    device state names then or, when none came in time, fails the session with the reason people see. A session
+    that was `suspended` is `suspended` again afterwards, so the callers that resume suspended sessions only try it
+    again; one that was `resuming` already (left so by a daemon restart) stays as it is."""
+
+    async def body(env: Any) -> None:
         pk = await setup(env, key=None)
         sid = await pk.add_session(state="suspended")
-        assert await Resumer(pk.kit.session_env).resume(await pk.session(sid)) == "model_access_unavailable"
+        resumer = Resumer(pk.kit.session_env)
+        assert await resumer.resume(await pk.session(sid)) == "retry"
+        assert any(f"resume_deferred session_id={sid} reason=order_pending" in line for line in pk.lines)
+        assert (sid in resumer.unsent, resumer.attempts) == (True, {})
+        assert (await pk.session(sid)).state == "suspended"
+        assert [state for state, _reason in await pk.kit.transitions(sid)][-2:] == ["resuming", "suspended"]
+        assert "create_session" not in [name for name, _value in pk.guest.calls]
+        # no next order came in time (the suites run with no time for it): the next resume fails the session
+        assert await resumer.resume(await pk.session(sid)) == "model_access_unavailable"
+        # a session left `resuming` by a restart of the daemon is not put back: its guest may have taken a request
+        left = await pk.add_session(2, state="resuming")
+        assert await resumer.resume(await pk.session(left)) == "retry"
+        assert (await pk.session(left)).state == "resuming"
 
-    for case in (body, protocol, wrong_answer, capacity, other_vm, unreachable_vm, unexpected, no_key):
-        run(rig, case)
+    run(rig, body)
 
 
 def test_a_resume_tied_to_its_vm_without_room_waits(rig: Rig) -> None:
@@ -422,7 +445,7 @@ def test_a_resume_whose_claim_the_hub_did_not_answer_is_retried_then_fails_witho
     async def body(env: Any) -> None:
         pk = await setup(env)
         sid = await pk.add_session(state="suspended")
-        monkeypatch.setattr(access, "resolve", unanswered)
+        monkeypatch.setattr(ordered, "attempt", unanswered)  # a resume tries its order once (`ordered.attempt`)
         resumer = Resumer(pk.kit.session_env)
         outcomes = [await resumer.resume(await pk.session(sid)) for _ in range(resume.MAX_ATTEMPTS)]
         assert outcomes == ["retry"] * (resume.MAX_ATTEMPTS - 1) + [access.UNAVAILABLE]

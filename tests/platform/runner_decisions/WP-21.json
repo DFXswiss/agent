@@ -1,5 +1,5 @@
 {
-  "ceiling": 25,
+  "ceiling": 19,
   "names": {
     "agent_guest.catalog": {
       "ModelPolicy.within_budget": "GU-10"
@@ -15,27 +15,16 @@
     "agent_runner.model.catalog": {
       "Catalog.policy": "MQ-30"
     },
-    "agent_runner.model.exhaustion": {
-      "schedule": "MQ-28"
-    },
     "agent_runner.model.gateways": {
       "COOLDOWN_S": "MQ-39",
       "platform_budget_spent": "MQ-40"
     },
     "agent_runner.model.limits": {
-      "CHECK_S": "MQ-28",
-      "DFX_KEY_S": "MQ-28",
-      "PROBE_S": "MQ-28",
-      "RECHECK_S": "MQ-23",
-      "REFUSED_MODEL_S": "MQ-32",
-      "STREAK_S": "MQ-28"
+      "PROBE_S": "MQ-28"
     },
     "agent_runner.model.operator": {
-      "DEFER_S": "MQ-26",
       "EXPIRY_MARGIN_S": "MQ-27",
-      "FETCH_RETRY_S": "MQ-27",
-      "GRACE_S": "MQ-26",
-      "LIMIT_S": "MQ-26"
+      "FETCH_RETRY_S": "MQ-27"
     },
     "agent_runner.model.provision": {
       "budget_exhausted": "MQ-40",
@@ -49,6 +38,11 @@
     },
     "agent_runner.model.uncounted": {
       "budget": "MQ-40"
+    },
+    "agent_runner.quota.after_limit": {
+      "CHECK_S": "MQ-28",
+      "REPEAT_S": "MQ-28",
+      "schedule": "MQ-28"
     }
   },
   "settings": {}

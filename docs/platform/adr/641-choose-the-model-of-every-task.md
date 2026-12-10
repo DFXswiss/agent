@@ -1,7 +1,9 @@
 # ADR-641: Choose the cloud model of every task freely, from one list of the platform
 
 Status: Accepted (2026-12-04). Section 3 superseded by [ADR-791](791-one-model-and-provider-family-per-session.md)
-(2026-12-08): a session never changes its model.
+(2026-12-08): a session never changes its model. Amended by
+[ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): sections 2 and 6 - the hub
+resolves the access of a required model and checks the week of its family; the runner carries the hub's order out
 
 - [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-56](../KONZEPT.md#e-56), [E-50](../KONZEPT.md#e-50), [E-30](../KONZEPT.md#e-30)
 - Deviates from DESIGN.md: no
@@ -48,7 +50,10 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    session `model_access_unavailable` (it is never run on another model), a used-up one makes it wait as before
    (ADR-081 section 3). A subagent that names a `model_id` of its own keeps it (HOT-31) - at its start, at every resume
    and when the startguard sets a stalled start up again (`prompts.resume.child_model`) -; one that names none runs on
-   the task's model (its entry of the device state carries it; until it is listed, the parent's entry).
+   the task's model (its entry of the device state carries it; until it is listed, the parent's entry). (Amended by
+   [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) sections 1, 2 and 5, 2026-12-08: the hub resolves
+   the access by these rules and names it in the access order of the session's entry; a child gets its order with
+   the answer of its registration, so the parent's entry no longer stands in.)
 
    *Changed 2026-12-08 by ADR-631 section 7 (implementation step 4, #675): for a child whose parent runs on another
    device the entry names, without a task's model, the model its parent runs on (not required), else the person's
@@ -86,7 +91,9 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    access would offer it, but the caller's access preference `settings.model_access` does not use it: a task walks only
    the accesses of its owner's preference, `auto` all four, `subscription` the own subscription and the pool, `api_key`
    and `platform` only themselves, section 2) or `dfx_setting` (a DFX access, the pool or `platform`, that would offer
-   it but the caller's fallback settings bar, as the runner's crossing rules do, ADR-081 section 1: with an own access
+   it but the caller's fallback settings bar, as the crossing rules of the hub's decision do - `access.barred`, the
+   one implementation the list and the decision share since ADR-818 (the limits the decision reads are the hub's,
+   `hub.access_limit`); before, the runner applied them -, ADR-081 section 1: with an own access
    only with `fallback_own_to_dfx`, after a used-up pool `platform` only with `fallback_operator_to_platform`; a
    task's own consent lifts the first rule for that task, which the organization's list cannot see); per model also the
    result for a picker, computed by the hub ([E-58](../KONZEPT.md#e-58)): `state` (`available`, else `quota_used_up` with
@@ -114,7 +121,10 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    (`quotas.subscription_state(..., family=...)`, generalizing the Fable switch of ADR-091 section 3a). Billing already
    counts per model (`usage_model_counter`, ADR-477) at the catalog's list prices, which now exist for every model. The
    urgency rule of task 01a2421b (pull request #639: pause by urgency when the remaining quota falls low) applies per
-   the figure of the task's model, the state of this rule.
+   the figure of the task's model, the state of this rule. (Amended by
+   [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) sections 3 and 6, 2026-12-08: the week of the
+   required model is checked in the hub alone, with `quotas.subscription_state(..., family=...)`; the runner's copy of
+   the rule goes.)
 7. **The clients.** Web: a model picker in the form "New task" and on the task page (tab "Details"), both from the list
    of section 4; the default entry is "Default (settings)". Agent tool: `--model` on `task create`, `task start` and
    `window new`, `task model --task <task> --model <model|default>` changes it (the option form of the other `task`
