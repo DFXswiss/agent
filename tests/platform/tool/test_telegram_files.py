@@ -25,7 +25,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import attachments, commands, relay, tasks, telegramprompt
+from agent_platform import attachments, commands, errors, relay, tasks, telegramprompt
 from agent_platform.commands import Context
 from agent_platform.errors import PlatformError
 from agent_platform.orgs import find_org
@@ -216,6 +216,7 @@ def test_attach_refusals_send_nothing(
     for reference, reason in cases.items():
         refused = orch.run(*create, "--attach", reference)[1]
         assert (refused["error"], refused.get("reason")) == ("invalid_argument", reason), reference
+        assert refused["next"] == errors.NEXT_FOR_REASON[("invalid_argument", reason)]  # what to pass instead
     many = [argument for _ in range(11) for argument in ("--attach", f"{PROMPT_ID}/1")]
     refused = orch.run(*create, *many)[1]
     assert (refused["error"], refused["reason"]) == ("invalid_argument", "too_many_files")
@@ -224,6 +225,7 @@ def test_attach_refusals_send_nothing(
     answer(hub, view(None, None))
     refused = orch.run(*create, "--attach", f"{PROMPT_ID}/1")[1]
     assert (refused["error"], refused["reason"]) == ("invalid_argument", "attach_task_unknown")
+    assert refused["next"] == errors.NEXT_FOR_REASON[("invalid_argument", "attach_task_unknown")]
     withdraw = tool.run("task", "prompt", "--task", placed["task"], "--cancel", PROMPT_ID, "--attach", "x/1")[1]
     assert withdraw["error"] == "invalid_argument"
 
@@ -294,6 +296,7 @@ def test_a_final_refusal_of_the_upload_is_invalid_argument_not_an_unknown_outcom
     since = len(hub.requests)
     code, document = orch.run("telegram-prompt", "--session", stdin=given(placed["task"], REPORT))
     assert (code, document["error"], document.get("reason")) == (1, "invalid_argument", "file_refused")
+    assert document["next"] == errors.NEXT_FOR_REASON[("invalid_argument", "file_refused")]
     assert not any(r.method == "POST" and r.path.endswith("/prompts") for r in hub.requests[since:])
 
 
