@@ -1248,6 +1248,15 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             ("success-or-context", "success() || github.event_name == 'workflow_dispatch'"),
         )
     ],
+    *[
+        (
+            f"R4-always-before-the-checkout-{name}",
+            name,
+            lambda d, job=job: d["jobs"][job]["steps"].insert(1, {"if": "Always()", "run": "echo after a failure"}),
+            "runs after a failure",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+    ],
     (
         "R4-inserted-cleanup-step",
         "platform-static.yml",
@@ -2813,6 +2822,7 @@ OLD_TEXTS = (
     "light checks wait for no Review 1",
     "light check is never held for Review 1",
     "a light check needs none",
+    "(with write access)",
 )
 """Stale texts of the old behaviour: the three-value association list, a skip on a moved head, light checks that start
 without Review 1."""
@@ -2833,6 +2843,17 @@ CURRENT_DOCS = (
     ".github/workflows/a38-guard.yml",
     "examples/a38-guard.yml",
 )
+
+
+@pytest.mark.parametrize("relative", CURRENT_DOCS)
+def test_every_list_of_the_four_associations_names_the_platform_apps(relative: str) -> None:
+    """A paragraph (text between blank lines) that lists the accepted author associations also names the platform
+    Apps, so no text says only those four posters start CI."""
+    text = (ROOT / relative).read_text(encoding="utf-8")
+    for paragraph in re.split(r"\n\s*\n", text):
+        flat = " ".join(paragraph.split())
+        if "COLLABORATOR" in flat and "CONTRIBUTOR" in flat:
+            assert "dfx-agent[bot]" in flat or "platform App" in flat, flat[:300]
 
 
 @pytest.mark.parametrize("relative", CURRENT_DOCS)

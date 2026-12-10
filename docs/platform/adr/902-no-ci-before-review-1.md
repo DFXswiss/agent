@@ -33,7 +33,7 @@ Before this change, a pull request that was no draft started `platform-static` a
 every comment on any pull request (also a person's "thanks") started a guard job too. The CI controller started the
 light checks of `.agent/ci.json` at once on a pull request that was no draft.
 
-**A Review 1 comment for the head** is an issue comment on the pull request whose author association is `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` (organization members with a private membership appear as `CONTRIBUTOR`) and whose poster has `write`, `maintain` or `admin` permission, checked through `GET /repos/{repo}/collaborators/{login}/permission`, which holds `<!-- A38-REVIEW:v1 -->` with one JSON fence whose `"head"` is the pull
+**A Review 1 comment for the head** is an issue comment on the pull request whose author association is `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` (organization members with a private membership appear as `CONTRIBUTOR`) and whose poster has `write`, `maintain` or `admin` permission, checked through `GET /repos/{repo}/collaborators/{login}/permission`, or whose poster is one of the platform Apps on the allowlist `dfx-agent[bot]`, `dfx-agent-ci[bot]` (`user.type` Bot, without the permission check), which holds `<!-- A38-REVIEW:v1 -->` with one JSON fence whose `"head"` is the pull
 request's current head SHA and whose `"defects"` is 0, and whose visible text, before the review block, has a line starting with `First review with ` or `Erster Review mit ` followed by any reviewer (a correction of the owner's specification): `Review session <ID>` when the platform posted it, the reviewer's name in a local review run - every first-run comment the A38 guard counts. The gate reads the block exactly as the guard's `a38_review.parse_review_block` does (each marker once and in order, one JSON fence, strict JSON without duplicate keys); its parser is inline because it checks out nothing, and `tests/platform/test_ci_start_rule.py` holds it equal to the guard's on every case it names. The CI controller and the platform hold use the stricter
 definition the A38 guard already has for "the Review 1 comment of this head" (`first_review_on_head_at`: a first run of
 the pull request's author, well-formed, counted by the guard), unchanged.
@@ -67,7 +67,8 @@ The shared pattern (deviations below, each with its reason; no required check na
 2. **The gate** `ci-after-review-1.yml` (name `ci after review 1`, job `dispatch light checks`) runs on
    `issue_comment` (`created`) and by hand (`workflow_dispatch` with `pr`). Its job condition is true only for a
    comment on a pull request that holds the review marker, a first-review title (`First review with ` or `Erster Review mit `, any reviewer) and `"defects":0` (written without spaces, as the review comments are), and whose author association is
-   `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` (with write access); every other comment gives a skipped job, which takes no runner. It checks out
+   `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` (write access checked in the job) or is one of the allowlisted platform
+   Apps `dfx-agent[bot]`, `dfx-agent-ci[bot]` (`user.type` Bot, no permission check); every other comment gives a skipped job, which takes no runner. It checks out
    nothing and runs no code of the pull request: with the workflow token (`actions: write`; contents, issues and pull
    requests read) it reads the pull request and the comment through the API and requires that the comment's JSON head
    is the current head, `defects` is 0, the pull request is open, its head is a branch of this repository, and a draft
@@ -87,7 +88,8 @@ The shared pattern (deviations below, each with its reason; no required check na
    it cancels the older commit's running or waiting run at once and takes no runner itself.
 4. **Control workflows.** `a38 pr event` runs only for the release pull requests (trigger into `staging` and `main`,
    job condition the release branches and this repository). `dfx pr guard` runs its job on `issue_comment` only for a
-   comment with `<!-- A38-REVIEW:v1 -->` or `<!-- DFX-LOCAL-CI:v1 -->` by `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` (with write access); on `workflow_run` of `a38 pr event`,
+   comment with `<!-- A38-REVIEW:v1 -->` or `<!-- DFX-LOCAL-CI:v1 -->` by `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` or by one of the allowlisted platform Apps `dfx-agent[bot]`, `dfx-agent-ci[bot]` (no
+   write-access check here: the guard counts reviews by user ID); on `workflow_run` of `a38 pr event`,
    `platform-pr-check` and `platform-static` only for a completed run of event `pull_request` (only release pull
    requests have such runs) or `workflow_dispatch` (the light runs after Review 1), never for a cancelled or skipped
    run or a push run; its schedule and a manual run stay. Every other event gets a skipped job in a group of its own.

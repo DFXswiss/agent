@@ -8,7 +8,9 @@
 # which GitHub restricts on public repositories.
 # No CI before Review 1 (ADR-902, docs/a38-guard.md): the job runs for a comment only when it
 # carries the review or local-report marker and its author association is OWNER, MEMBER,
-# COLLABORATOR or CONTRIBUTOR (a private organization member; the guard counts by user ID) (part of the review process, no CI of the change); for a
+# COLLABORATOR or CONTRIBUTOR (a private organization member), or its author is one of the
+# platform Apps dfx-agent[bot] and dfx-agent-ci[bot] (user type Bot); no write-access check
+# here, the guard counts reviews by user ID; part of the review process, no CI of the change. For a
 # completed run only for a release pull request's run (event pull_request) or a light run the
 # repository's gate dispatched after Review 1 (event workflow_dispatch), never for a cancelled
 # or skipped run or a push run; the schedule and a manual run stay. Every other event gets a

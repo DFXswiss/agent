@@ -20,20 +20,20 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    is never held for Review 1.
 
    **The CI start rule** (ADR-889) comes before this step: a pull request that is a draft without the label `ci`
-   (`light_allowed`; the label compared without case) is not even attributed - no audit, no status, no archive, no
-   VM - unless a person's manual command names its head (step 2a) or the ledger names checks of exactly that head
-   that were open at a restart (`_orphaned`, "The ledger" below). Once accepted, a head gets runs only for what it
-   may start (`_grow`): its **light** checks (`definition.Check.kind`) while its pull request is not a draft or carries
-   the label `ci`, also a release rule's head - queued, they start only once the head's Review 1 comment exists ("held"
-   below, ADR-902); a **heavy** check never by itself - no pull request event, no label, no
-   ready for review, no Review 1 comment and no release rule starts one. A head whose checks are all heavy and that
-   no command named stays followed without a run and without a status. A light check that is still queued when its
-   pull request becomes a draft without the label again waits ("waiting for the label ci or ready for review"); one
-   that runs then is stopped in the runner, so it keeps no VM, and waits the same way (`_pause`). The
-   label `ci` set or the draft marked ready later starts the light checks of the current head on the next poll, once
-   per head: a head that ran them under the label keeps those runs when it leaves draft, so the lifecycle guard's own
-   Ready starts nothing again. A heavy check that no command ordered gets no run, so it posts no status and the
-   aggregate does not wait for it.
+   (`light_allowed`; the label compared without case) is not even attributed - no audit, no status, no archive, no VM -
+   unless a person's manual command names its head (step 2a) or the ledger names checks of exactly that head that were
+   open at a restart (`_orphaned`, "The ledger" below). Once accepted, a head gets runs only for what it may start
+   (`_grow`): its **light** checks (`definition.Check.kind`) while its pull request is not a draft or carries the label
+   `ci`, also a release rule's head - queued, they start only once the head's Review 1 comment exists ("held" below,
+   ADR-902); a **heavy** check never by itself - no pull request event, no label, no ready for review, no Review 1
+   comment and no release rule starts one. A head whose checks are all heavy and that no command named stays followed
+   without a run and without a status. A light check that is still queued when its pull request becomes a draft without
+   the label again waits ("waiting for the label ci or ready for review"); one that runs then is stopped in the runner,
+   so it keeps no VM, and waits the same way (`_pause`). The label `ci` set or the draft marked ready later queues the
+   light checks of the current head on the next poll (they start once its Review 1 comment exists), once per head: a
+   head that ran them under the label keeps those runs when it leaves draft, so the lifecycle guard's own Ready starts
+   nothing again. A heavy check that no command ordered gets no run, so it posts no status and the aggregate does not
+   wait for it.
 2a. **Manual start** (`_orders`, ADR-889): the newest comments of the repository (`AppGitHub.orders`) are read once
    per poll; a comment `/agent-ci run <head sha> [<check> ...]` of a person's account with write access starts, for
    exactly that head of an open pull request, the named checks (without names: every heavy check of the base's

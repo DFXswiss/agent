@@ -62,21 +62,24 @@ RUN = (
     "github.event_name == 'workflow_dispatch'"
     " || (github.event_name == 'issue_comment' && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->')"
     " || contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->'))"
-    " && (contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\",\"CONTRIBUTOR\"]'), github.event.comment.author_association)"
+    " && (contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\",\"CONTRIBUTOR\"]'), "
+    "github.event.comment.author_association)"
     " || (github.event.comment.user.type == 'Bot'"
     " && contains(fromJSON('[\"dfx-agent[bot]\",\"dfx-agent-ci[bot]\"]'), github.event.comment.user.login))))"
     " || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled'"
     " && github.event.workflow_run.conclusion != 'skipped'"
     " && (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'workflow_dispatch'))"
 )
-"""The events of one pull request the guard's job runs for (ADR-902, No CI before Review 1): a manual run, a trusted
-author's A38 review or local-report comment, a completed run of a release pull request or of a light run dispatched after Review 1."""
+"""The events of one pull request the guard's job runs for (ADR-902, No CI before Review 1): a manual run, an A38 review
+or local-report comment of an accepted author or platform App, a completed run of a release pull request or of a
+light run dispatched after Review 1."""
 SWEEP = "(github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open))"
 
 
 def test_example_guard_runs_its_job_only_for_trusted_review_comments_and_runs_after_review_1() -> None:
     """No CI before Review 1 (ADR-902): a comment starts a guard job only when it carries the review marker and its
-    author is OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR - the guard's own marker comments and every other comment are set aside."""
+    author is OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR or one of the platform Apps dfx-agent[bot] and
+    dfx-agent-ci[bot] - the guard's own marker comments and every other comment are set aside."""
     path = Path(__file__).resolve().parents[1] / "examples" / "a38-guard.yml"
     workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
     guard = workflow["jobs"]["guard"]
@@ -108,8 +111,8 @@ def test_the_guard_keeps_one_group_per_pull_request(relative: str) -> None:
         "format('{0}:{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch)"
         in group
     )
-    # a run with nothing to do (any other comment, a cancelled or skipped run, a push run) gets a group of its own, so it
-    # never replaces a waiting run, and its job is skipped
+    # a run with nothing to do (any other comment, a cancelled or skipped run, a push run) gets a group of its own,
+    # so it never replaces a waiting run, and its job is skipped
     assert group.startswith(
         "${{ " + SWEEP + " && format('a38-pr-guard-sweep-{0}', github.repository) || (" + RUN + ") && "
     )

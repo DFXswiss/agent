@@ -13,7 +13,9 @@
 # No CI before Review 1 (ADR-902): an ordinary pull request starts no guard job before
 # a Review 1 comment names its head. Its job runs for a comment only when the comment
 # carries the review or local-report marker and its author is OWNER, MEMBER,
-# COLLABORATOR or CONTRIBUTOR (a private organization member; the guard counts by user ID) (part of the review process, no CI of the change); for a
+# COLLABORATOR or CONTRIBUTOR (a private organization member) or one of the platform
+# Apps dfx-agent[bot] and dfx-agent-ci[bot] (user type Bot); no write-access check here,
+# the guard counts reviews by user ID; part of the review process, no CI of the change. For a
 # completed workflow run only for the release pull requests' runs (event pull_request)
 # and the light runs dispatched after Review 1 (event workflow_dispatch), never for a
 # cancelled or skipped run or a push; the schedule and a manual run stay. Every other
