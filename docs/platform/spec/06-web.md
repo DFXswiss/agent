@@ -2064,7 +2064,8 @@ The table of §5.1a and `…/backlog/all` get row checkboxes and a bar for up to
 changes is one list, the same as `task bulk` of the agent tool (ADR-906 §10 item 10): status, assignee, sprint,
 urgency, parent, points, labels (add and remove), a custom field of the tasks' topic, and watch – with a
 confirmation that names the changes and a result per task. A sprint for a sub-task or an epic among the chosen
-tasks is refused by the hub for that task ("A sub-task follows its parent's sprint"); the others are changed.
+tasks is refused by the hub for that task – "A sub-task follows its parent's sprint" for a sub-task, "An epic is in
+no sprint" for an epic –; the others are changed.
 There is no bulk route: the client sends the existing request of each change once per task, one at a time, waits out
 the hub's rate limit and can be stopped between two tasks.
 

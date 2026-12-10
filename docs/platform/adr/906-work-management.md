@@ -200,8 +200,8 @@ changes a task column that is not in it):
 | a migration of this design | `rank` and `status_at` of the tasks that exist (backfill); the defaults of the new columns | every task | the migration itself (schema change; no audit row, no person acted) |
 | a status archived with `move_to`; a topic given another workflow (the job) | `status_id` (and `status_at` with it) | every task that holds the status, in every workgroup – rule 2, exception (a) | `task.fields` with `reason` per task |
 | a sprint completed, a sprint archived, a board archived with its future sprints | `sprint_id` | tasks the caller may write; the others keep their value | `task.fields` with `reason` per task |
-| a parent's sprint set | `sprint_id` of its sub-tasks, by the one rule of section 4 item 2 (the parent's sprint while that is `future` or `active`, else NULL; a sub-task in a closed sprint is not touched) | as far as the caller may write them | `task.fields` with `reason: parent_sprint` |
-| a sub-task created, or given another parent | `sprint_id` of that sub-task, by the same rule (a sub-task in a closed sprint keeps it) | the sub-task of the request | the `task.create` or `task.fields` row of the request, naming `sprint_id` |
+| a parent's sprint set | `sprint_id` of its sub-tasks, by the one rule of section 4 item 2 (the parent's sprint while that is `future` or `active`, else NULL; a completed sub-task in a closed sprint is not touched) | as far as the caller may write them | `task.fields` with `reason: parent_sprint` |
+| a sub-task created, or given another parent | `sprint_id` of that sub-task, by the same rule (a completed sub-task in a closed sprint keeps it) | the sub-task of the request | the `task.create` or `task.fields` row of the request, naming `sprint_id` |
 | an automatic watcher (creator, assignee, mention, a rule's `add_watcher`); an offer ended by a start | none (rows of `task_watcher`, `task_offer`) | – | `task.watch` with its `source`; `task.offer_answer` |
 | a task moved to another topic by the route | `topic_id`, `status_id`, `sprint_id` of the task and its sub-tasks; their keys (rows of `task_key`) | all or none, the caller writes all | `task.fields`, `task.key` per task |
 | the start of a topic's keys | none (rows of `task_key`) – rule 2, exception (b) | every task of the topic | `task.key` |
@@ -886,8 +886,9 @@ refuse:* a second, hidden workflow rule per board.
    task's result ("A sub-task follows its parent's sprint") and the other tasks are changed; a rule's `set_field`
    of the sprint does not apply to a task of level sub-task – the action is recorded in the run as `skipped` with
    the code `subtask_sprint`, the run's other actions apply and the run is `done`, not `failed` (so it does not
-   count towards the 20 failures of section 8 item 8). An epic is in no sprint; the same action on an epic is
-   `skipped` with `epic_sprint`. A task moved to another topic leaves its sprint (section 1 item 14); the trigger `task_sprint_topic` keeps that for every writer (section 2 item 9).
+   count towards the 20 failures of section 8 item 8). An epic is in no sprint: a `sprint_id` for an epic is `400
+   request_invalid` (`/sprint_id`) with its own sentence in the clients, "An epic is in no sprint" – not the
+   sub-task's –, and the same action of a rule on an epic is `skipped` with `epic_sprint`. A task moved to another topic leaves its sprint (section 1 item 14); the trigger `task_sprint_topic` keeps that for every writer (section 2 item 9).
 3. **Start and complete.** `POST …/sprints/{sprint}/start` `{start_date, end_date}` (org member; `409 conflict` while
    the board has an active sprint, `400` for an `end_date` before `start_date`) changes no task. A sprint may be
    started empty: refusing an empty one would tell a caller who sees no task in it whether it holds tasks that
@@ -1226,7 +1227,15 @@ and show wrong rows without notice.
    figure says "no sprint yet".
 3. **Dashboards with gadgets.** A dashboard is the org-scope kind **`dashboard.profile`** (`ref` = the dashboard ID,
    org member, owned by its author like a view) `{name, shared, figures: [gadget], panels: [gadget], deleted?}` with
-   a gadget `{id, type, title?, filter_id? | query?, group_by?, board_id?, sprint?, report?}`. A dashboard is a calm
+   a gadget `{id, type, title?, filter_id? | query?, group_by?, board_id?, sprint?, report?, topic_id?, range?}`.
+   **What each type needs, inside the sealed schema** (`events/dashboard.profile.json`, WM-24; the hub sees
+   none of it): `count`, `filter_results` and `pie` a `filter_id` or a `query` (`pie` also `group_by`); the
+   sprint gadgets a `board_id` and `sprint` (`active` or a sprint ID); `report` its `report` code and what that
+   report's route takes – `burndown` and `burnup` a `board_id` and `sprint`, `velocity` a `board_id`, `flow` and
+   `created-resolved` a `topic_id` and a `range`; the figure `created_resolved_net` a `topic_id` and a `range`.
+   `range` is `{days}` (the last 7 to 366 days up to the reader's today, the usual case) or `{from, to}` (two
+   dates, at most 366 days apart, the bound of the report routes); the schema refuses a gadget without the
+   fields of its type. A dashboard is a calm
    page (C2, C3, C6, C14), so a gadget has one of two forms and stands in one of two places, never in both:
    - **figures** (at most six): the summary the page opens with. Each is one value the hub delivers, with its label
      and a link to its one place: `count` (the hub's count of a saved filter or query; "Assigned to me" is the preset
@@ -1356,10 +1365,20 @@ a sealed profile needs no table.
    actor ("rule {name}"). `contracts/common.json` holds no actor kinds. The agent tool keeps two copies of the
    agent kinds, `AGENT_ACTORS` in `src/agent_platform/inbox.py` and in `src/agent_platform/taskhistory.py` (whose
    `person` of a row is `on_behalf_of` for those kinds), and the web client names an actor by the catalog key
-   `audit.actor.<kind>` (`web/src/ui/screens/audit/AuditView.tsx`): `taskhistory.py` and the catalog key
-   `audit.actor.automation` are changed by WM-14 (tool) and WM-15 (web), and WM-25 checks the history and the
-   audit page with such a row; `inbox.py` lists what agents did for a person and stays as it is – a rule is no
-   agent.
+   `audit.actor.<kind>` (`web/src/ui/screens/audit/AuditView.tsx`) and knows the agent kinds in two more places,
+   `AGENT_KINDS` of `web/src/core/tasks/history.ts` (line 140) and the branch for `main_agent` and `subagent` in
+   `who` of `web/src/ui/task-tabs/history/HistoryTab.tsx` (line 149). **A rule is no agent in any of them:**
+   - the agent tool (WM-14): `taskhistory.py` names the person of a rule's row from `on_behalf_of` and the rule
+     from `actor_id` ("by rule {name}") in a branch of its own, without adding `automation` to its
+     `AGENT_ACTORS` – that tuple also sets `by_agent` (line 141), which stays false for a rule; `inbox.py` lists
+     what agents did for a person and stays as it is. WM-14 tests `task history` with the rows of a rule;
+   - the web client (WM-15): the catalog key `audit.actor.automation`, and a branch of its own for the kind in
+     `history.ts` and `HistoryTab.tsx` (the author named, the mark "by rule {name}", not "by agent"), without
+     adding the kind to `AGENT_KINDS`. WM-15 tests the History tab and the audit page with the rows of a rule
+     (`task.fields`, `task.close` with `by: "rule"`, `task.watch`, `task.offer`, `task.offer_answer`);
+   - WM-25 builds and checks the history entries of the actions of its own dependencies only and needs neither
+     package; the acceptance (WM-26) checks that no raw key of any action or actor kind shows in the history,
+     on the audit page or in `task history`.
 
    **Every audit row a rule can cause – the complete list.** A rule's action runs through the function of the
    fields route (`agent_hub.tasks.fields.update`) and the watch and offer functions, so it writes what those
@@ -1368,8 +1387,16 @@ a sealed profile needs no table.
    - `task.close` – **a `transition` into a `completed` status closes the task exactly as the fields route does
      today** (`fields.py`: `close_task`, `stop_sessions`, `audit(… "task.close" … {"by": "user"})`): the task's
      close state is set, its live sessions are stopped, and the row `task.close` is written. Both completing
-     templates of item 10 do this. For a rule the detail is `by: "rule"`; the code path takes `by` from the
-     actor instead of the literal. The column `task.completed_by` keeps its three values: `completed_by()` of
+     templates of item 10 do this. For a rule the detail is `by: "rule"`. **The mapping of `by` in `fields.update`:** `rule` for the actor kind
+     `automation`, and `user` for every other actor, as on the base – an agent's edit through the fields route
+     stays `user`, and `agent` keeps its one meaning, a task booked as done through `task.complete`
+     (`agent_hub/tasks/completion.py`). **What else the close stores for a rule:** `task_transition.by_id` is
+     the actor's ID (`_write_state` of `sessions/taskstate.py`), so the row of a rule's close holds the rule ID
+     where a person's holds a user ID; `session_transition.reported_by` is set only for a device and stays
+     NULL. WM-14 checks every reader of `task_transition.by_id` that expects a person – on the base
+     `closed_rule` of `src/agent_hub/notifications/rules.py` (line 530), which notifies owner and assignee
+     "except who closed it": with a rule ID nobody is left out, which is the rule of section 9 item 2 (a change
+     by a rule has no acting person) – and any reader a later package of this design adds. The column `task.completed_by` keeps its three values: `completed_by()` of
      `src/agent_hub/sessions/taskstate.py` answers `system` for every actor kind it does not list, and that is
      what a rule's close stores – no person and no agent closed the task; which rule did is on the audit row;
    - `session.stopping` or `session.stopped`, one per live session of a task the rule completes (written by
@@ -1740,8 +1767,9 @@ no burndown by time.
     import do (ADR-455 §2, §7), waits out the hub's rate limit as the import does, and can be stopped between two
     tasks. A dialog names the changes before they are sent and shows the result per task afterwards (changed, or the
     hub's refusal in the words of the error catalog); a task the person may not write is refused by the hub like
-    every single edit, and so is a sprint for a sub-task or an epic (`400` at `/sprint_id`: "A sub-task follows
-    its parent's sprint"; section 4 item 2) – that task's result, while the other tasks are changed.
+    every single edit, and so is a sprint for a sub-task or an epic (`400` at `/sprint_id`; the clients tell the two
+    by the task's level: "A sub-task follows its parent's sprint" and "An epic is in no sprint"; section 4 item
+    2) – that task's result, while the other tasks are changed.
 11. **Calm pages** ([E-70](../KONZEPT.md#e-70), C1–C14). A board, a backlog and a timeline are work surfaces, and
     they are calm pages all the same; no route is added to `web/e2e/volume/calm-allow.ts`.
 
@@ -1922,11 +1950,13 @@ sub-directories, which that guard does not read: `contracts/vectors/environment/
   has no `features`, ends the command with the refusal "work management is switched off on this hub"
   (`work_management_off`) before any request to a route of the feature; on, a `404` of such a route means what it
   means everywhere – not found or not readable –, never "switched off". The tool guesses nothing from a `404` and
-  reads no object first. (That the hub answers an API path no route serves with `404` whatever its query is **added by
-  WM-01, pull request #914**: on `develop` before it, 03-api.md §1 has no such rule, and the behaviour exists
-  only in code and only for a path without a query – step 1 of `src/agent_hub/http/pipeline.py` treats a request
-  without a route like an anonymous route, `404 not_found` from the router. #914 changes `check_query` so that
-  the query of such a path is not judged, and adds the row to 03-api.md §1.) Every command on an organization's route names its organization, as the
+  reads no object first. (An API path no route serves: on `develop` a `GET` of such a path answers `404` without a query and
+  `400` with one – it is matched by the catch-all `not_found_page` of `src/agent_hub/static_routes.py` (line
+  176, registered last by `collect_routes` of `app.py`, line 59), which declares no query names, so
+  `check_query` (`src/agent_hub/http/pipeline.py`, lines 145–151) refuses any query with `400 request_invalid`
+  and, without one, the route itself raises `not_found`; other methods have no route and answer `404` from step
+  1 of the pipeline whatever the query. WM-01 (pull request #914) makes the `GET` answer `404` whatever its
+  query and states the rule in 03-api.md §1.) Every command on an organization's route names its organization, as the
   tool's commands do today (`src/agent_platform/customfields.py:1039`).
 - **Either order of the two pull requests.** This text describes the first package as pull request #914 builds
   it. Whichever of #914 and this design reaches `develop` first, the other follows it: the "planned" marks of the
