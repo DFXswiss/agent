@@ -10,6 +10,11 @@
   organization's and the workgroup's own), so the runner can check the profile of a `subagent.request` before it
   registers it (the hub decides bindingly, H2b).
 
+`for_device` (ADR-912): a device that has not announced `orchestrator.lookups` gets the built-in `orchestrator` without
+its read-only lookups - the profile it knows, by which its older runner still finds the hosted orchestrator (the name
+and no operation type) - so a hub that already gives the lookups leaves no runner without its orchestrator; such a
+device offers the orchestrator nothing new anyway.
+
 The section's presence tells a runner that this hub knows profiles; a runner without it (an older hub) knows none.
 """
 
@@ -18,14 +23,24 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from agent_hub.device.features import ORCHESTRATOR_LOOKUPS, announced
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.profiles import store
+from agent_hub.profiles.model import ORCHESTRATOR, ORCHESTRATOR_OPERATIONS, Profile
 
 API = 1
 
 
+def for_device(profile: Profile, lookups: bool) -> Profile:
+    """`profile` as a device gets it: without the orchestrator's lookups for a device that does not know them."""
+    if lookups or profile.name != ORCHESTRATOR:
+        return profile
+    return Profile(profile.name, profile.operations - ORCHESTRATOR_OPERATIONS, profile.reads)
+
+
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The field `agent_profiles` for the device of `request` (module docstring)."""
+    lookups = announced(request.connection, request.device_id, ORCHESTRATOR_LOOKUPS)
     wgs = [wg for _org, wg in request.view.assigned()]
     rows = request.connection.execute(
         "SELECT id FROM hub.session WHERE device_id = %s AND state NOT IN ('stopped', 'failed')"
@@ -35,10 +50,10 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     sessions: dict[str, Any] = {}
     for (session_id,) in rows:
         found = store.effective(request.connection, session_id)
-        sessions[str(session_id)] = None if found is None else found.as_json()
+        sessions[str(session_id)] = None if found is None else for_device(found, lookups).as_json()
     workgroups = {
         wg: {
-            name: item.profile.as_json()
+            name: for_device(item.profile, lookups).as_json()
             for name, item in sorted(store.definitions(request.connection, org, wg).items())
         }
         for org, wg in request.view.assigned()

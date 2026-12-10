@@ -88,6 +88,7 @@ FEATURES = (
     "terminal.files",
     "task.model",
     "model.access_order",
+    "orchestrator.lookups",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -116,7 +117,9 @@ a pasted image only for such a device and passes every key on unchanged otherwis
 resolution, which binds it (ADR-791), counting the week of its model's family (ADR-641 sections 2 and 6);
 `model.access_order` - it carries out the access order of a session (`sessions[].access`, `child_access`;
 `model.ordered`) and chooses no model access itself towards a hub that decides it (ADR-818 section 5), so the hub
-counts an order for this device as a placement and answers `child_access` to it."""
+counts an order for this device as a placement and answers `child_access` to it; `orchestrator.lookups` - it takes
+the hosted orchestrator by the profile name the hub sends and maps the browser tools that act in a page to the right
+`browser.input` (ADR-912), so the hub sends the orchestrator's read-only lookups only to such a device."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

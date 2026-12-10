@@ -9,6 +9,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from agent_hub.device.features import ORCHESTRATOR_LOOKUPS
 from agent_hub.operations.types import OPERATION_TYPES
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, ORCHESTRATOR_OPERATIONS
 from tests.platform.hub.operations.support import Ops
@@ -137,6 +138,32 @@ def test_the_device_state_names_the_effective_profiles(ops: Ops) -> None:
     assert section["sessions"][other] is None
     assert sorted(section["workgroups"][ops.desk.wg]) == sorted(BUILTIN)
     assert other_task != task
+
+
+def test_the_orchestrator_lookups_reach_only_a_device_that_announced_them(ops: Ops) -> None:
+    """ADR-912 section 4 (`orchestrator.lookups`): a device that has not announced the feature gets the built-in
+    `orchestrator` without its lookups - the profile by which its older runner still finds the hosted orchestrator -
+    in the sessions and in the workgroup's names; a device that announced it gets the full profile; every other profile
+    is the same for both."""
+    task, session = ops.session()
+    _task_profile(ops, task, ORCHESTRATOR)
+    client = ops.fleet.client(ops.device)
+
+    def announce(*features: str) -> None:
+        for device in (ops.scene.device, ops.scene.other_device):
+            ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", list(features), device.id)
+
+    announce("agent.profiles")
+    older = client.get("/v1/device/state").json()["agent_profiles"]
+    bare = {"name": ORCHESTRATOR, "operations": [], "reads": "all"}
+    assert older["sessions"][session] == bare
+    assert older["workgroups"][ops.desk.wg][ORCHESTRATOR] == bare
+    assert older["workgroups"][ops.desk.wg]["review"] == BUILTIN["review"].as_json()
+    announce("agent.profiles", ORCHESTRATOR_LOOKUPS)
+    newer = client.get("/v1/device/state").json()["agent_profiles"]
+    assert newer["sessions"][session] == BUILTIN[ORCHESTRATOR].as_json()
+    assert newer["workgroups"][ops.desk.wg][ORCHESTRATOR] == BUILTIN[ORCHESTRATOR].as_json()
+    assert newer["workgroups"][ops.desk.wg]["review"] == BUILTIN["review"].as_json()
 
 
 def test_a_child_of_an_analysis_task_stays_marked_as_one(ops: Ops) -> None:

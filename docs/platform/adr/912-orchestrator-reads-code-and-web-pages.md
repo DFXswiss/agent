@@ -2,7 +2,8 @@
 
 Status: Accepted (2026-12-10, the owner's decision of the same day); amends [ADR-320](320-hosted-orchestrator.md) §3
 and its "Change of 2026-12-04", [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md) §8 and
-[ADR-094](094-rights-profiles-and-agent-roles.md) §2 (the right `browser.input`)
+[ADR-094](094-rights-profiles-and-agent-roles.md) §2 (the right `browser.input`) and the test of the hosted orchestrator
+in [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2 (by its profile name alone)
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [E-11](../KONZEPT.md#e-11), [E-71](../KONZEPT.md#e-71)
 - Deviates from DESIGN.md: no
@@ -95,9 +96,17 @@ The runner recognizes the hosted orchestrator for the subscriptions it may be se
 `orchestrator` and no operation type". It is now the name alone (`agent_runner.model.hosted.orchestrator_profile`):
 the hub gives that name only to the tasks it created as hosted orchestrators and locks it there (ADR-320 §3,
 `0092_orchestrator_profile_hosted_only`), and the runner takes the hub's value instead of holding a list of types of
-its own (E-71). A hub that marks another main session of the owner's private organization as `orchestrator` with more
+its own (E-71). The hub's own choice of the subscriptions (`agent_hub.models.access.pool_org`, ADR-818) tests the name
+alone as well. A hub that marks another main session of the owner's private organization as `orchestrator` with more
 types moves only a session of a member of the organizations it is served for; the hub decides the profile of every
 session anyway.
+
+A runner from before this change still tests "the name and no operation type". So the hub sends the orchestrator's
+lookups only to a device that announced the feature `orchestrator.lookups` (`agent_runner.sync.ws.FEATURES`); every
+other device gets the built-in `orchestrator` without them in the section `agent_profiles`
+(`agent_hub.profiles.device_state.for_device`) - the profile it knows, by which it still finds the hosted
+orchestrator, and nothing it would apply differently. The hub decides this by the device's announcement, as for every
+feature (ADR-060 decision 6); the device decides nothing.
 
 ### 5. Existing profiles and orchestrators
 
@@ -117,22 +126,26 @@ short check and still captures a task for real work.
 
 - Contract: `contracts/ops/classes.json` `rights` and the `tools` map (`contracts/changes/ADR-912.md`).
 - Hub: `profiles.model.ORCHESTRATOR_OPERATIONS`, `RIGHTS`, `RIGHT_NEEDS`, `of_classes` and `invalid_operations` with
-  rights; the listing names the rights in `classes`; the data migration.
-- Runner: `profiles.model.TOOL_NAMES` (the contract's map); `model.hosted.orchestrator_profile` by the name alone.
+  rights; the listing names the rights in `classes`; `profiles.device_state.for_device` and the feature
+  `orchestrator.lookups` (`device.features`); `models.access.pool_org` by the name alone; the data migration.
+- Runner: `profiles.model.TOOL_NAMES` (the contract's map); `model.hosted.orchestrator_profile` by the name alone; it
+  announces `orchestrator.lookups`.
 - Guest: `profiles.TOOL_TYPES` with the input tools, `ORCHESTRATOR_WITHHELD` without `Read`, `Glob`, `Grep`,
   `NO_WEB_SEARCH` without `orchestrator`, `ORCHESTRATOR_TOOLS` (reads of tasks and lookups; typed tools follow the
   profile); the harness brief. The guest change reaches a device with the next golden.
 - Inventory: GU-03 and MI-32 describe the new entries; the moves of WP-09 and WP-10 stay as planned.
-- Rollout: **hub first** (the migration and the built-in profile), then the runners, then the golden.
+- Rollout: **hub first** (the migration and the built-in profile), then the runners, then the golden. No window opens:
   - Hub first is required for the right: a new runner or guest with an older hub would refuse the browser input tools
     to every session whose snapshot predates the right.
-  - With the new hub and an older runner, the older runner's marker ("no operation type") no longer recognizes the
-    widened orchestrator snapshot: until that runner is updated the orchestrator is served only for its own
-    organization and its Telegram bridge pauses. The runners therefore follow the hub at once. An older runner still
-    forwards the browser input tools by `browser.open`, but an older guest withholds every browser tool of the
-    orchestrator by name, so nothing is opened that the profile forbids.
-- Rollback: an older hub keeps the widened snapshots and the right in them; an older runner and guest ignore the right
-  (they map every browser tool to `browser.open`) and withhold the orchestrator's new tools by name.
+  - With the new hub and an older runner, the hub sends that runner the orchestrator without its lookups (§4), so the
+    older runner still finds the hosted orchestrator (subscriptions, Telegram bridge) and the orchestrator has its old
+    rights there; once the runner is updated and announces `orchestrator.lookups`, it gets the lookups. An older runner
+    forwards the browser input tools by `browser.open`, but it never gets `browser.open` for the orchestrator, and an
+    older guest withholds every browser tool of the orchestrator by name.
+- Rollback: an older hub keeps the widened snapshots and the right in them and sends them unchanged; an older runner
+  then no longer finds the hosted orchestrator until a migration sets the orchestrator's snapshots back, and an older
+  guest withholds the orchestrator's new tools by name. An older runner and guest ignore the right (they map every
+  browser tool to `browser.open`).
 - Web: the profile editor lists the right with the types it gets from `classes`.
 
 ## Alternatives considered

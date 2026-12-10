@@ -80,6 +80,11 @@ runner refuses unknown fields of that answer).
 
 `ci.checks` (ADR-631 section 8): the device has a CI area that runs checks (`ci/area.json` with a spool). The hub hands
 a CI check of a device short of room only to such a device (`agent_hub.handover.target`).
+
+`orchestrator.lookups` (ADR-912): the runner takes the hosted orchestrator by the profile name the hub sends and maps
+the browser tools that act in a page to the right `browser.input`. The hub sends the built-in `orchestrator` with its
+read-only lookups only to such a device and without them to any other (`agent_hub.profiles.device_state.for_device`),
+whose older test ("the name and no operation type") would otherwise no longer find the hosted orchestrator.
 """
 
 from __future__ import annotations
@@ -122,9 +127,11 @@ TASK_MODEL = "task.model"
 """The runner runs a task's model as a required model (`model_required`, ADR-641 section 2)."""
 MODEL_ACCESS_ORDER = "model.access_order"
 """The runner obeys the access order of a session and chooses no model access itself (ADR-818 section 5)."""
+ORCHESTRATOR_LOOKUPS = "orchestrator.lookups"
+"""The runner knows the hosted orchestrator's read-only lookups and the right `browser.input` (ADR-912)."""
 MAX_FEATURES = 32
-"""Room for every token a runner announces (at most 26 since `model.access_order`, ADR-818, after a CI area, ADR-631:
-the 22 of `agent_runner.sync.ws.FEATURES`, the three GitHub ways and `ci.checks`) and some more; a token cut off here
+"""Room for every token a runner announces (at most 27 since `orchestrator.lookups`, ADR-912, after a CI area, ADR-631:
+the 23 of `agent_runner.sync.ws.FEATURES`, the three GitHub ways and `ci.checks`) and some more; a token cut off here
 would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's full announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
