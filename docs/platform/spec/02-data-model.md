@@ -191,7 +191,7 @@ operation row (`operation.handed_to`, `handed_object`, `handed_mib`) and a hande
 `child_prompt` and each run of its jobs in `child_jobs` (migration `0104_child_prompts`, §2.5, implementation step 4);
 the hub accepts the outbox item `child_prompt` from migration `0086_child_prompt_item` (the contracts).
 `session.outside_claimed_at` (timestamptz NULL) and `session.outside_claim_position` (bigint NULL, ≥ 0; migration
-`0107_outside_claims`, ADR-775 section 3, LOKI-02): the hub's time of the newest claim of a start or resume of the
+`0108_outside_claims`, ADR-775 section 3, LOKI-02): the hub's time of the newest claim of a start or resume of the
 session outside the permitted model access (`POST /v1/device/loki/claim`) and, while that claim is open, the
 position of the device's outbox at it; the admission of a log query counts the session as outside while the
 position is set, and the hub clears it when it applies a transition of the session that changes its state, other than

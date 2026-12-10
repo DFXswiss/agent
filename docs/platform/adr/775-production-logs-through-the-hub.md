@@ -79,7 +79,7 @@ admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration
   the walk of `model.access` before its `platform` step). The hub decides the claim under the lock of the admission
   (`agent_hub.loki.claims`): it refuses it while a log query of the task answered or is open - the device leaves the
   step out as for its own mark -, else it records it (`hub.session.outside_claimed_at`, migration
-  `0107_outside_claims`, with the position of the device's outbox at the claim), and the admission counts that session
+  `0108_outside_claims`, with the position of the device's outbox at the claim), and the admission counts that session
   as outside while the claim is open (`service.CLAIM_OPEN`). The claim closes when the hub applies a transition of the
   session that changes its state, other than `resuming`, that the device wrote after it (`claims.answered`; a report of
   the current state again - a resync - stores no access, so it closes nothing): the hub applies a device's items

@@ -412,7 +412,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("release_outcome", T),
         ("release_need_mib", INT),
         ("moved_from", U),
-        ("outside_claimed_at", TS),  # ADR-775 section 3, migration 0107_outside_claims (LOKI-02)
+        ("outside_claimed_at", TS),  # ADR-775 section 3, migration 0108_outside_claims (LOKI-02)
         ("outside_claim_position", BI),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
