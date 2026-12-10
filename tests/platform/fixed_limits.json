@@ -2306,8 +2306,10 @@
    "/$defs/variant/properties/subscriptions/maxItems": "open"
   },
   "contracts/api/subscriptions-usage-hours.response.json": {
-   "/$defs/hour/properties/tokens/maximum": "integer",
-   "/properties/hours/maxItems": "page"
+   "/$defs/line/properties/tokens/maxItems": "page",
+   "/$defs/tokens/maximum": "integer",
+   "/properties/hours/maxItems": "page",
+   "/properties/lines/maxItems": "integer"
   },
   "contracts/api/subscriptions-usage.response.json": {
    "/$defs/count/maximum": "integer",
