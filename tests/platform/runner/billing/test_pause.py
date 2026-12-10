@@ -63,7 +63,9 @@ def test_an_exhausted_org_is_paused_and_continues_after_a_credit(rig: Rig) -> No
         await pause.enforce(pk.deliverer, desired(True))
         assert len(pk.guest.calls) == calls
         # a follow-up prompt for the paused session waits while the credit is used up
-        session_env.desired = desired(True)
+        # the kit's device state lists the sessions with their access orders: a resume provisions the order
+        assert session_env.desired is not None
+        session_env.desired = {**session_env.desired, **desired(True)}
         event_id = add_prompt(env, 1, "follow", text="Weiter?")
         await pull(env)
         await pk.route(idle, 1, event_id)

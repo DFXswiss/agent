@@ -41,7 +41,8 @@ added what the first reading missed (the `additions-*` files):
   AS-03), each a small rule inside a module whose line named only its mechanics.
 - **Names the guard flags** ([additions-runner.md](runner-logic-inventory/additions-runner.md),
   [additions-guest.md](runner-logic-inventory/additions-guest.md)): every flagged name that no item named was judged
-  on its definition and every use; eight carried a decision no item covered (AR-01 to AR-04, AG-01 to AG-04).
+  on its definition and every use; nine carried a decision no item covered (AR-01 to AR-05, AG-01 to AG-04; AR-05,
+  the writer window of a typed turn of #636, was added after it, with line numbers of e5d951d).
 - **Settings** ([additions-settings.md](runner-logic-inventory/additions-settings.md)): the eight runner settings no
   item named (provider endpoints, login programs, the platform model key) are AM-01.
 
@@ -59,10 +60,10 @@ added what the first reading missed (the `additions-*` files):
 |---|---|---|---|---|
 | high | 138 | 10 | 4 | 152 |
 | medium | 197 | 22 | 13 | 232 |
-| low | 90 | 22 | 78 | 190 |
-| total | 425 | 54 | 95 | 574 |
+| low | 91 | 22 | 78 | 191 |
+| total | 426 | 54 | 95 | 575 |
 
-574 items in 795 modules; 331 modules decide nothing (their line in the module table names why).
+575 items in 795 modules; 331 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -96,7 +97,7 @@ are their own tasks already and only referenced here.
 | [WP-12](runner-logic-inventory/work-packages.md) | Working-mode drivers and pings run at the hub | 6 | WP-00, WP-07, ADR-538 P4 (MI-26), ADR-538 P7 (MI-28) | planned |
 | [WP-13](runner-logic-inventory/work-packages.md) | Hosted orchestrator: the hub judges every relayed request and owns the pairing's exemptions | 7 | WP-00, ADR-538 P4 (MI-22, MI-24) | planned |
 | [WP-14](runner-logic-inventory/work-packages.md) | Billing: the hub attributes runtime and orders every credit stop | 5 | WP-00 | planned |
-| [WP-15](runner-logic-inventory/work-packages.md) | The acting person of a turn is stamped by the party that verifies the prompt | 4 | WP-00, ADR-538 P4 (CR-03, CR-04), ADR-538 P7 (the prompt is verified centrally) | planned |
+| [WP-15](runner-logic-inventory/work-packages.md) | The acting person of a turn is stamped by the party that verifies the prompt | 5 | WP-00, WP-07 (AR-05), ADR-538 P4 (CR-03, CR-04), ADR-538 P7 (the prompt is verified centrally) | planned |
 | [WP-16](runner-logic-inventory/work-packages.md) | Telemetry: the device reports raw measurements, the hub judges them | 6 | WP-00, ADR-538 P6 (CT-37) | planned |
 | [WP-17](runner-logic-inventory/work-packages.md) | Outbox and sync: the hub orders every repair; sealing remnants leave the device | 9 | WP-00, WP-11, ADR-538 P4 and P6 (CT-32), ADR-538 P7 (CT-10, CT-29, CT-30) | planned |
 | [WP-18](runner-logic-inventory/work-packages.md) | Platform read tools: scope, projection and limits are decided centrally | 7 | WP-00, ADR-538 P7 | planned |
@@ -134,7 +135,7 @@ lowers that file's `ceiling` in the same pull request.
   derived from other names (`3 * POLL_S`) or holding a schedule of them (a tuple, list, set or dict, or the `len` or
   `sum` of a name); a `min`/`max` with
   `key=`; a call of `random`) and every runner setting is listed in one file of `tests/platform/runner_decisions/` -
-  758 names and every setting today: `not-decisions.json` with the reason why it decides nothing (`transport`,
+  759 names and every setting today: `not-decisions.json` with the reason why it decides nothing (`transport`,
   `bound`, `physics`, `format`, `crypto`, `test`), `stays.json` with an item of the verdict "stays", or the file of
   the work package of its item (`WP-00.json` ... `WP-SUB.json`) for the verdicts "moves" and "removed"; a runner
   setting of a moved or removed item is listed in `WP-00.json`, which removes it from `config.py`, or in `WP-32.json`
@@ -230,21 +231,21 @@ covers that.
 | MQ-13 | high | moves | choose, schedule | `src/agent_runner/ci/controller.py` `Controller._releases` (524), `release_title` (185), `release_body` (190); `src/agent_runner/ci/github.py` `AppGitHub.ahead` (389), `AppGitHub.open_release` (410) | opens a pull request at GitHub by itself when a release rule has none open and the head branch is ahead. | WP-20 |
 | MQ-14 | high | moves | policy-check, rank, local-state | `src/agent_runner/ci/migrations.py` `MigrationGate.poll` (100), `MigrationGate._assess` (187), `MigrationGate._post` (240) | `agent/migrations` `success`/`failure` per head, including the tie-break between open pull requests (`migration_numbers.settle`, outside this group) and which pull requests are left unassessed after a failed read. | WP-20 |
 | MQ-15 | high | moves | policy-check, local-state | `src/agent_runner/ci/tasks.py` `gated` (95), `checks_login` (101), `settings` (77); `src/agent_runner/ci/area.py` `Area.app` (358) | the merge gate is on for a repository when this device's `ci/area.json` lists it (written by hand); the account whose statuses count is whatever the local controller named, kept in memory. | WP-20 |
-| MQ-21 | high | moves | choose, rank, fallback | `src/agent_runner/model/access.py` `resolve` (604), `walk` (528), `_steps` (549), `plan` (272); `src/agent_runner/model/selection.py` `order` (136), `select` (150) | own subscription, own API key, operator pool or platform key, in a fixed order, taking the first that this device can serve and that is not used up. | WP-SUB |
+| MQ-21 | high | moves | choose, rank, fallback | `src/agent_runner/model/access.py` `_select` (282); `src/agent_runner/model/selection.py` `select` (139) | the order between own subscription, own API key, operator pool and platform key and the choice among them are made by the hub (ADR-818, `agent_hub.models.access`); what is left on the device is the model of the session on the access kind the hub ordered (`select` with the ordered kind as the only preference). | WP-SUB |
 | MQ-22 | high | moves | policy-check, fallback | `src/agent_runner/model/access.py` `_steps` (576-588), `_offered` (467); `src/agent_runner/model/policy.py` `settings` (117), `preference` (91), `task_model` (104) | a DFX access is taken only with `own_to_dfx` or the task's consent, `platform` after a used-up pool only with `operator_to_platform`; missing values default to off/on/off. | WP-SUB |
 | MQ-23 | high | moves | measure-decide, threshold, local-state | `src/agent_runner/model/access.py` `owner_status` (212), `_opened` (224), `_own_step` (358), `duplicate` (505); `src/agent_runner/model/provision.py` `further` (127), `owner_secret` (133); `src/agent_runner/model/limits.py` `Limits.recheck` (111) | the owner "belongs to own" when a record exists; a record this device cannot open makes the access unusable for 300 s; a record with the body of a further subscription counts as missing. | WP-21 |
 | MQ-24 | high | moves | admit, policy-check, local-state | `src/agent_runner/model/operator.py` `Pool.allows` (346), `Pool.allowed` (294), `Pool._sealed` (314), `Pool._listed` (310), `Pool.former` (303), `Pool.ended` (323), `Pool.unsettled` (336), `configured` (578) | an organization gets token files by the verified platform log, else by the device's `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS`; a shared subscription by the hub's `orgs` row and the record's sealed `use`; when a release has ended. | WP-21 |
-| MQ-25 | high | moves | choose, rank, estimate, local-state | `src/agent_runner/model/operator.py` `Pool.choose` (450), `Pool.load` (500), `Pool.base` (494), `Pool.measure` (517), `pick` (760), `peek` (780), `bind` (678) | the usable entry with the lowest estimated load: last `used_percent` plus 10 points per session bound since the reading and 2 per older one, then fewest bindings, longest unused, name. | WP-SUB |
-| MQ-26 | high | moves | measure-decide, threshold, local-state | `src/agent_runner/model/operator.py` `Pool.observe` (529), `observed` (742), `keep_blocks` (647), `Pool.state` (428) | `401`/`403` blocks an entry until its content changes, `429` defers it 300 s for new sessions; one session may act on one entry per 600 s; nothing within 60 s of a provisioning. | WP-21 |
-| MQ-28 | high | moves | measure-decide, threshold, local-state | `src/agent_runner/model/exhaustion.py` `observe` (96), `confirm` (157), `due` (194), `recheck` (201), `mark_dfx_key` (219); `src/agent_runner/model/limits.py` `apply` (303), `full_until` (259); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.answer` (225, 242) | an access is exhausted until the provider's reset when a whole window reads 100 %, or for 900 s after three `429` within 300 s, or 120 s after a `402` of the DFX key; and when it is released. | WP-21 |
+| MQ-25 | high | moves | choose, rank, estimate, local-state | `src/agent_runner/model/operator.py` `bind` (443) | the choice of the pool entry (the subscription with the most free quota) is made by the hub (ADR-818, `agent_hub.models.access`); the device only binds the session to the entry the hub ordered and estimates nothing. | WP-SUB |
+| MQ-26 | high | moves | measure-decide, threshold, local-state | `src/agent_runner/model/operator.py` `Pool.state` (346) | the blocks and deferrals of an entry after `401`, `403` and `429` are kept by the hub (`agent_hub.models.limits`); the device reports what it observed (`access_observation`) and only knows whether a token file is usable or ignored. | WP-21 |
+| MQ-28 | high | moves | measure-decide, threshold, local-state | `src/agent_runner/quota/after_limit.py` `observe` (87), `schedule` (98), `measure` (148), `recheck` (163), `CHECK_S`, `REPEAT_S`; `src/agent_runner/model/limits.py` `PROBE_S`; `src/agent_runner/quota/subscription.py` `SubscriptionPoller.answer` | whether an access is exhausted is decided by the hub (`agent_hub.models.limits`); the device reads the quota of a subscription at once after a `429`, at most once per `CHECK_S` per access, and asks again until an answer or `REPEAT_S` after the first `429` - its own timing of a measurement. | WP-21 |
 | MQ-29 | high | moves | policy-check, estimate | `src/agent_runner/model/limits.py` `model_week_until` (277), `family` (271), `Limits.week_until` (140), `Limits.used_up` (148); `src/agent_runner/model/access.py` `_week` (352); `src/agent_runner/model/gateways.py` `required_week` (157) | a session with a required model skips or leaves a subscription whose `weekly:<family>` window is full; a window without reset counts for `fetched_at + 900 s`. | WP-21 |
 | MQ-30 | high | moves | choose, fallback, local-state, policy-check | `src/agent_runner/model/selection.py` `choose_model` (88), `platform_env` (94); `src/agent_runner/model/access.py` `serves` (474), `refusal` (483); `src/agent_runner/model/catalog.py` `load_catalog` (166); `src/agent_runner/model/provision.py` `platform_credential` (99), `_models` (118) | the owner's model when the device's catalog allows it for the access kind, else silently the kind's default; the allowed models, context limits and provider allow-list given to the gateway. | WP-21 |
 | MQ-31 | high | moves | estimate | `src/agent_runner/model/usage.py` `usage_item` (128), `COST_BASIS` (71); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (88) | `cost_micro_usd` of every request: the provider's cost for `platform`, else tokens times the list price of the device's catalog; a model without price costs 0. | WP-21 |
-| MQ-33 | high | moves | choose, schedule, admit | `src/agent_runner/model/access.py` `resolve` (611-621), `Walk.wait` (310), `Walk.earliest` (316), `hold` (739); `src/agent_runner/model/session_request.py` `amend` (22) | a main session starts on the access with the earliest release and its first prompt is held back; a subagent fails `model_quota_exhausted`; without any release the start fails. | WP-SUB |
+| MQ-33 | high | moves | choose, schedule, admit | `src/agent_runner/model/ordered.py` `attempt` (251), `resolve` (297), `_waits` (335), `TRIES`, `NEXT_S`, `POLL_S`; `src/agent_runner/model/session_request.py` `amend` (22) | the access and the wait of a start are the hub's order (ADR-818); the device's own rules left: after its check refused an order it takes the hub's next order for up to `NEXT_S`, fails the session after `TRIES` refused orders, and polls for the next order every `POLL_S`; the first prompt of a waiting main session is held back. | WP-SUB |
 | MQ-34 | high | moves | schedule, fallback, choose, local-state | `src/agent_runner/model/fallback.py` `run_once` (516), `_run` (528), `check` (233), `_used_up` (212), `carry_on` (332), `_continue` (284), `_pause_guest` (189); `src/agent_runner/model/tasks.py` `run_fallback` (63) | every 5 s: interrupt a running turn and suspend the session, switch it to another access kind, stop a subagent, or end a pause and resume; "credit first" and "no flapping" are its own rules. | WP-SUB |
 | MQ-40 | high | moves | admit, estimate, local-state | `src/agent_runner/model/provision.py` `platform_budget` (78), `budget_exhausted` (168); `src/agent_runner/model/access.py` `_platform_step` (434), `platform_body` (261); `src/agent_runner/model/uncounted.py` `budget` (124), `uncounted_micro` (95), `Marks.keep` (55); `src/agent_runner/model/gateways.py` `platform_budget_spent` (424) | refuses a platform session or subagent when the day's budget is spent; adds its own not yet counted cost to the hub's amount and never lets the amount fall within a day; a malformed budget counts as spent. | WP-21 |
 | MQ-42 | high | moves | choose, rank | `src/agent_runner/model/hosted.py` `pool_org_of` (70), `org_for` (102); `src/agent_runner/model/access.py` `_hosted_step` (513) | the orchestrator's session uses the pool of the first organization by ID in which this device acts, the owner is a member and the pool serves. | WP-SUB |
-| MQ-48 | high | moves | schedule, measure-decide, local-state | `src/agent_runner/quota/operator.py` `OperatorPoller.tick` (41) | reads the usage endpoint of each token file and shared entry every 900 s and uses the reading locally for exhaustion (MQ-28) and the choice (MQ-25). | WP-24 |
+| MQ-48 | high | moves | schedule, measure-decide, local-state | `src/agent_runner/quota/operator.py` `OperatorPoller.tick` (41) | reads the usage endpoint of each token file and shared entry every 900 s and reports it (`operator_quota`); the hub decides exhaustion and choice on it (ADR-818), the device uses the reading for nothing else. | WP-24 |
 | MQ-50 | high | moves | schedule, retry-policy, choose | `src/agent_runner/quota/further.py` `FurtherPoller.attend` (272), `FurtherPoller.harvest` (240), `FurtherPoller.can_sign_in` (228) | logs a subscription in again without a person when it has a need and a mailbox, one login per record, again after 1 h or 6 h by blocker. | WP-24 |
 | MQ-51 | high | moves | schedule, retry-policy, choose, local-state | `src/agent_runner/quota/renewal.py` `Renewer.renew` (220), `Renewer._exchange` (258), `flush` (155), `_rebase` (188), `Renewer._refused` (308), `_fields` (346); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147); `src/agent_runner/model/gateways.py` `hand_over` (406) | renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` until the hub confirmed it; on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it. | WP-24 |
 | RV-02 | high | moves | choose, schedule | `src/agent_runner/workvm/capacity.py` `reclaim` (37), `RECLAIM` (44) | that a workgroup VM that needs memory gets it at once from the warm pool and the idle work VMs, which are stopped for it. | WP-03 |
@@ -253,7 +254,7 @@ covers that.
 | SE-04 | high | moves | threshold, measure-decide, fallback, local-state | `src/agent_runner/admission.py` `host_cpu_sample` (124-148), `Admission.cpu_numbers` / `cpu_ok` (470-495), `cpu_load_max` (571) | how many idle cores a start needs, how long a booting VM counts (1 core for 30 s), the reserve work VMs leave for sessions, and which CPU source is used (`top`, else cores less the 1-minute load). | WP-LOAD |
 | SE-08 | high | moves | choose, fallback | `src/agent_runner/sessions/start.py` `Starter._ensure_vm` (392-421), `Starter._origin_vm` (383) | on which VM the session runs: the hub's `vm_id_pref`, then the VM of the parent or `resume_from` session, then the VM manager's order (running VM with room, stopped one, pool, clone). | WP-06 |
 | SE-09 | high | moves | threshold, measure-decide, fallback, retry-policy, choose, local-state | `src/agent_runner/startguard/reconcile.py` `agent_start_timeout`, `_start_again`, `_reason`; `src/agent_runner/sessions/start.py` `Starter.restart` (317-354) | when a start counts as stalled (120 s without CPU progress, 1800 s in all), that it is set up once more on another VM chosen by the device, and with which reason it ends otherwise (`capacity_exhausted` for a main session so that the hub retries, `agent_start_failed` for a subagent). | WP-06 |
-| SE-10 | high | moves | choose, fallback, local-state | `src/agent_runner/sessions/start.py` `Starter._model` (431-437); wiring in `src/agent_runner/sessions/service.py` `build_env` (410-447) | which access kind (subscription, API key, operator pool, platform key), which model and which credential the session gets (`model.access.resolve`, other group). | WP-SUB |
+| SE-10 | high | moves | choose, fallback, local-state | `src/agent_runner/sessions/start.py` `Starter._model` (485); wiring in `src/agent_runner/sessions/service.py` `build_env` | the access kind, model and credential of a session come from the hub's access order (`model.ordered.resolve`, MQ-33, ADR-818); the device provisions them and chooses none. | WP-SUB |
 | SE-16 | high | moves | fallback, policy-check | `src/agent_runner/sessions/service.py` `vm_unreachable`, `vm_lost`, `vms_lost`, `vms_stopped` (262-329) | the fate of each session when its VM is unreachable, gone or found stopped: `suspended` (to continue from a checkpoint) or `failed` with `guest_unreachable` / `device_shutdown`, by state and depth. | WP-06 |
 | SE-35 | high | moves | choose, admit, fallback | `src/agent_runner/prompts/resume.py` `Resumer._place` (289-298), `_resume_once` (226-243) | whether a suspended session resumes on its own VM, moves to another VM of the workgroup (when its checkpoint is complete), or waits without any transition because its VM is full (`vm_full`). | WP-07 |
 | SE-40 | high | moves | policy-check, threshold, fallback | `src/agent_runner/operations/pipeline.py` `Pipeline._check` (500-540); `src/agent_runner/operations/checks.py` `check`, `effective`, `TYPES` (236-729); `src/agent_runner/operations/rules.py`; `src/agent_runner/subagents/target_checks.py` | whether a requested operation is valid at all: parameter rules per type, the workgroup's repository allow-list, protected branches, no author trailers in a commit message, a push only of the task's own commit, a subagent's model against the device's model catalog, the target of `subagent.instruct`/`stop`; it also fills defaults (`draft` from the settings). | WP-08 |
@@ -469,7 +470,7 @@ covers that.
 | TG-03 | medium | moves | measure-decide, local-state, admit | `src/agent_runner/telegram/bridge.py` `_with_record` (211), `_checked_bot` (224), `_pass` (283), `_reportable` (652); `src/agent_runner/telegram/store.py` `set_record` (116) | that `getMe` is asked once per record version and daemon start, that another ID or a non-bot is `mismatch`, that `mismatch` and `token_revoked` end polling and sending until the record changes, that another bot resets offset, counters and update rows, and which states are withheld from the hub (`unchecked`, a state of another record, `ok` without a confirmed version). | WP-34 |
 | TG-08 | medium | moves | choose, admit, local-state | `src/agent_runner/telegram/inbound.py` `_resume` (437) | that a paused session is resumed for a waiting text, not during the device's backoff, not while a credit or model pause holds it, and a `resuming` session only while the resumer's in-memory count names a failed attempt. | WP-34 |
 | TG-12 | medium | moves | retry-policy, choose, fallback | `src/agent_runner/telegram/linking.py` `_send` (229), `_prepared` (244), `add_account` (277) | that the record's next version is sealed under the newest key epoch the device knows, that a `version_conflict` is read and written again a fixed number of times, that a write lost in transport is repeated on the delays of the request service, and that every failure is answered `upstream_error`. | WP-34 |
-| TG-14 | medium | moves | retry-policy, threshold, fallback | `src/agent_runner/telegram/mirror.py` `_gaps` (200), `_retry_at` (238), `send` (249); `src/agent_runner/telegram/store.py` `open_out` (351), `OUT_RETAIN_S` (371), `prune_out` (377) | that a server error or timeout is retried with backoff until the draft is gone, that a wrong-form answer or a conflict fails the message at the eighth attempt, that a `400` fails it at once and a `403` marks the chat blocked, that a message whose draft is gone becomes a gap with one gap text per chat, and that mirror rows and the read window end after seven days. | WP-34 |
+| TG-14 | medium | moves | retry-policy, threshold, fallback | `src/agent_runner/telegram/mirror.py` `_gaps` (200), `_retry_at` (238), `send` (249), `_deliver` (301); `src/agent_runner/telegram/store.py` `open_out` (351), `OUT_RETAIN_S` (371), `prune_out` (377) | that a server error or timeout is retried with backoff until the draft is gone, that a wrong-form answer or a conflict fails the message at the eighth attempt, that a `400` fails it at once (except Telegram's "can't parse entities", after which the part goes again as written, the owner's order of 2026-12-10) and a `403` marks the chat blocked, that a message whose draft is gone becomes a gap with one gap text per chat, and that mirror rows and the read window end after seven days. | WP-34 |
 | VM-02 | medium | moves | fallback, local-state, threshold | `src/agent_runner/vm/capacity.py` `measured_used_mib` (236), `plausible_used_mib` (252) | that a failed or implausible `vm_stat` reading is replaced by the last reading for 120 s and then by the promised memory. | WP-LOAD |
 | VM-04 | medium | moves | admit, measure-decide | `src/agent_runner/vm/lifecycle.py` `VmManager.report` (397-399), `VmManager._golden_awaited` (425) | that a device without ready golden reports `vm_slots_free: 0` (so nothing is placed), except an own device without demand, which reports its room to attract the placement. | WP-LOAD |
 | VM-11 | medium | moves | fallback | `src/agent_runner/vm/lifecycle.py` `VmManager._size_fallback` (696), `_closed_fallback` (708), `_stay` (733), `_choose_once` (796-809) | that after `capacity_exhausted` a VM of an older size, an older golden or a cordoned VM is taken after all. | WP-01 |
@@ -544,6 +545,7 @@ covers that.
 | AR-02 | low | moves | schedule | `src/agent_runner/sync/ws.py` `WsClient._next_beat` (286), `HEARTBEAT_S` (136) | that the heartbeat frame with the capacity, the sessions and the VMs is sent every 15 s, and earlier only when a VM changed its state. | WP-17 |
 | AR-03 | low | moves | schedule | `src/agent_runner/metrics/tasks.py` `run` (51), `INTERVAL_S` (30) | that one round of measurements is taken every 15 s, whatever the hub connection does, and with it how many samples reach the outbox and the hub. | WP-16 |
 | AR-04 | low | moves | threshold, local-state | `src/agent_runner/subagents/store.py` `children` (24), `RECENT_S` (20); `src/agent_runner/subagents/turns.py` `Turns.ping_earlier` (462); `src/agent_runner/subagents/controller.py` `Subagents._prune` (506) | that a subagent is watched for 3600 s after it ended (the finished ping, the settling of its final text, the pings of earlier turns) and that after this time the device forgets it and tells the parent nothing more about it. | WP-07 |
+| AR-05 | low | moves | threshold, local-state | `src/agent_runner/terminal/attached.py` `writer` (88), `GRACE_SECONDS` (50); `src/agent_runner/credentials/session_state.py` `observe` (22) | that the one person attached to write into a session's pane is still named as the writer of a typed turn for 120 s after their last write connection ended, so a turn the guest journals a moment after the keys is attributed to them (KONZEPT E-72, ADR-636 point 5). | WP-15 |
 | AS-02 | low | moves | fallback, local-state | `src/agent_runner/sessions/stop.py` `_control_stop` (23), `stop_session` (65), `_stopped` (53) | that a session whose VM row is not `running`, or whose guest answers `not_found`, becomes `stopped` at once; that a guest which refuses or cannot be reached leaves it `stopping` until a later round tries again, with no limit of rounds. | WP-06 |
 | AS-03 | low | moves | policy-check | `src/agent_runner/session_api/journal.py` `parse_refused` (79), `platform_refused` (120), `_audit` (97) | that a refused call of a read tool is audited as `read.session.<tool>` with result `rejected` and count 0, while every other refusal (a refused `request_operation`, a protocol error, an unknown tool or method, a body over the limit) gets only a line in the device log and no audit row and no event. | WP-18 |
 | CR-10 | low | moves | local-state, measure-decide | `src/agent_runner/credentials/identities.py` `generation` (371), `GENERATION_SQL` (359) | when a held operation's refused check is repeated (whenever a hash over the device's local GitHub tables changes). | WP-26 |
@@ -751,7 +753,7 @@ covers that.
 | additions for device code develop brought after the inventory | [additions-develop.md](runner-logic-inventory/additions-develop.md) | 4 |
 | additions for the names the guard flags (guest) | [additions-guest.md](runner-logic-inventory/additions-guest.md) | 4 |
 | additions of Review 2 | [additions-review.md](runner-logic-inventory/additions-review.md) | 12 |
-| additions for the names the guard flags (runner) | [additions-runner.md](runner-logic-inventory/additions-runner.md) | 4 |
+| additions for the names the guard flags (runner) | [additions-runner.md](runner-logic-inventory/additions-runner.md) | 5 |
 | additions of the sample check | [additions-sample.md](runner-logic-inventory/additions-sample.md) | 3 |
 | additions for the runner settings | [additions-settings.md](runner-logic-inventory/additions-settings.md) | 1 |
 | additions for the Telegram bridge | [additions-telegram.md](runner-logic-inventory/additions-telegram.md) | 14 |
@@ -1220,7 +1222,6 @@ covers that.
 | `src/agent_runner/model/access.py` | DV-01, DV-02, DV-03, EB-06, MQ-21, MQ-22, MQ-23, MQ-27, MQ-30, MQ-33, MQ-38, MQ-40, MQ-43, MQ-44 |
 | `src/agent_runner/model/catalog.py` | MQ-30, MQ-31 |
 | `src/agent_runner/model/dfxkey.py` | MQ-41 |
-| `src/agent_runner/model/exhaustion.py` | MQ-28, MQ-48 |
 | `src/agent_runner/model/fallback.py` | MQ-34, MQ-35, MQ-36 |
 | `src/agent_runner/model/gateways.py` | DV-03, MQ-29, MQ-38, MQ-39, MQ-40, MQ-51 |
 | `src/agent_runner/model/hosted.py` | MQ-42 |
@@ -1228,6 +1229,8 @@ covers that.
 | `src/agent_runner/model/limits.py` | MQ-23, MQ-28, MQ-29, MQ-32 |
 | `src/agent_runner/model/merge.py` | MQ-45 |
 | `src/agent_runner/model/operator.py` | MQ-24, MQ-25, MQ-26, MQ-27 |
+| `src/agent_runner/model/ordered.py` | MQ-33 |
+| `src/agent_runner/model/orders.py` | none - parsing of the hub's access order |
 | `src/agent_runner/model/pauses.py` | MQ-33, MQ-34 |
 | `src/agent_runner/model/policy.py` | EB-06, MQ-22, MQ-44 |
 | `src/agent_runner/model/provision.py` | MQ-23, MQ-30, MQ-40 |
@@ -1347,6 +1350,7 @@ covers that.
 | `src/agent_runner/queries/tools/list_workgroups.py` | CT-40 |
 | `src/agent_runner/quota/__init__.py` | none - empty file |
 | `src/agent_runner/quota/account.py` | none - measuring and hashing |
+| `src/agent_runner/quota/after_limit.py` | MQ-28 |
 | `src/agent_runner/quota/further.py` | MQ-47, MQ-49, MQ-50, MQ-51, MQ-52 |
 | `src/agent_runner/quota/need.py` | MQ-49 |
 | `src/agent_runner/quota/openrouter.py` | MQ-47 |
@@ -1487,6 +1491,7 @@ covers that.
 | `src/agent_runner/telegram/forwarded.py` | none - the text of a prompt with forwarded messages (format); its only bound is the agent tool's prompt length |
 | `src/agent_runner/telegram/inbound.py` | EC-03, TG-06, TG-07, TG-08, TG-09 |
 | `src/agent_runner/telegram/linking.py` | TG-11, TG-12 |
+| `src/agent_runner/telegram/markup.py` | none - a format: Markdown as Telegram HTML and its parts within Telegram's bound of a message, no rule of its own |
 | `src/agent_runner/telegram/media.py` | EC-01, TG-06 |
 | `src/agent_runner/telegram/mirror.py` | TG-13, TG-14 |
 | `src/agent_runner/telegram/reconcile.py` | TG-01 |
@@ -1495,7 +1500,7 @@ covers that.
 | `src/agent_runner/telegram/tasks.py` | TG-02 |
 | `src/agent_runner/telegram/texts.py` | TG-09 |
 | `src/agent_runner/terminal/__init__.py` | none - docstring only |
-| `src/agent_runner/terminal/attached.py` | SE-27, SE-33 |
+| `src/agent_runner/terminal/attached.py` | AR-05, SE-27, SE-33 |
 | `src/agent_runner/terminal/requests.py` | SE-14, SE-39 |
 | `src/agent_runner/threads.py` | VM-57 |
 | `src/agent_runner/vm/__init__.py` | none - empty file |

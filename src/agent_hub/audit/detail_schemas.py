@@ -1535,6 +1535,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "session_wait",
                         "session_release",
                         "child_prompt",
+                        "access_observation",
+                        "access_refused",
                         "job_memory",
                     ],
                 }
@@ -2269,6 +2271,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "skills_unavailable",
                         "model_not_allowed",
+                        "access_order_missing",
                     ],
                 }
             ],
@@ -2392,6 +2395,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "skills_unavailable",
                         "model_not_allowed",
+                        "access_order_missing",
                     ],
                 }
             ],
@@ -2441,6 +2445,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "skills_unavailable",
                         "model_not_allowed",
+                        "access_order_missing",
                     ],
                 }
             ],

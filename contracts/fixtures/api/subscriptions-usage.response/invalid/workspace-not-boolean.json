@@ -1,0 +1,17 @@
+{
+  "period": "week",
+  "subscriptions": [
+    {
+      "subscription_id": "01930052-0000-7000-8000-000000000052",
+      "owner_id": "0193000d-0000-7000-8000-00000000000d",
+      "primary": false,
+      "own": false,
+      "workspace": "yes",
+      "since": "2026-11-20T13:30:00.000Z",
+      "until": "2026-11-26T13:30:00.000Z",
+      "measured": null,
+      "total": null,
+      "people": []
+    }
+  ]
+}

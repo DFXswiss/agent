@@ -2,7 +2,10 @@
 
 Status: Accepted (2026-12-10); supersedes [ADR-823](823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md);
 amends [ADR-854](854-only-lean-checks-run-automatically.md), [ADR-863](863-heavy-suites-only-by-manual-start.md),
-[ADR-655](655-full-suite-after-review-1.md) and [ADR-817](817-ci-never-queues-for-hours.md)
+[ADR-655](655-full-suite-after-review-1.md) and [ADR-817](817-ci-never-queues-for-hours.md); its start parts (rules 1 to
+3, the label and draft conditions of the light checks, the exemption of the control workflows) are superseded by
+[ADR-902](902-no-ci-before-review-1.md) (2026-12-10): no run that takes a runner and no platform check starts on a pull
+request before a Review 1 comment names its current head; the label `ci` no longer starts anything by itself
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -88,7 +91,7 @@ DFXswiss/backend#6802), its Ready event did start a light run: at the guard's ne
 workflow was queued or in progress, the guard (which holds no write for Triage or fork authors,
 `src/agent_cli/pr_lifecycle.py`) returned the pull request to draft, and once the run was green it marked it ready
 again - without end. The rule is the same in every repository so that switching the guard's token cannot bring that
-back. The flow: Review 1 -> label `ci` -> light checks -> the guard marks the pull request ready, and it stays ready.
+back. The flow (reversed by ADR-902: the label `ci` comes first, then the Review 1 comment): Review 1 -> label `ci` -> light checks -> the guard marks the pull request ready, and it stays ready.
 A person who marks a draft without `ci` ready gets no run: its newest light run stays the skipped draft run, which is
 not green for the lifecycle (`pr_lifecycle.ci_state`). This narrows rule 3 of the owner for that one case: a pull
 request that leaves draft without `ci` gets its light checks with the label, or with a commit pushed while it is still
@@ -136,7 +139,7 @@ heavy and follows rules 1 to 5.
 
 **No deadlock of the lifecycle.** `platform-pr-check` is the required workflow of `.github/pr-guard.json`. On a draft
 without the label its job is skipped, and the lifecycle does not mark a pull request ready on a skipped required run
-(`pr_lifecycle.ci_state`). The flow is: draft -> defect-free Review 1 comment -> the author sets the label `ci` ->
+(`pr_lifecycle.ci_state`). The flow was (ADR-902 reverses the order of the label and the comment): draft -> defect-free Review 1 comment -> the author sets the label `ci` ->
 the light checks run (the `labeled` event) -> the guard marks the pull request ready, and that transition starts
 nothing. A draft that a person marks ready without `ci` gets no run (above).
 
@@ -216,7 +219,7 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    defect-free Review 1 comment of its head, as the full suite always did ("Full suite after Review 1" of
    `docs/a38.md`); the head of a release rule's pull request is not held. Light checks are not held: the owner's rule
    is that the label `ci` (or a pull request that is no draft) starts them, and the harness order runs the quick
-   checks before Review 1. With the label `ci` set after the defect-free Review 1 comment, as the flow of section 1 has
+   checks before Review 1 (superseded by ADR-902: light checks wait for Review 1, and `ci` is set before the comment). With the label `ci` set after the defect-free Review 1 comment, as the flow of section 1 has
    it, both orders agree.
 7. **A newer head** ends the checks of the older head in the same poll, also the running ones (`superseded`; existed,
    now proven by `test_start_rule.py`).
@@ -239,8 +242,10 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
 
 ## Consequences
 
-- A session never sets a label to start a heavy suite and never starts one by itself; it sets the label `ci` after its
-  defect-free Review 1 comment, which starts the light checks only (`images/harness/RULES.md`).
+- A session never sets a label to start a heavy suite and never starts one by itself; it sets the label `ci` on its draft - since ADR-902 before it
+  posts its Review 1 comment, not after it -, which since
+  [ADR-902](902-no-ci-before-review-1.md) starts nothing by itself: the light checks start once the Review 1 comment of the
+  head exists (`images/harness/RULES.md`).
 - A heavy suite that did not run is no failure of a change; it runs when a person orders it, before a release or when a
   change needs it.
 - `platform-web` no longer runs on a push to develop: a web change is checked by hand (or by the platform command

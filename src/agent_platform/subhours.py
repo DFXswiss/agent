@@ -5,10 +5,13 @@ chart "Token use per hour" of "My subscriptions").
 the span the web reads with the same range: from the start of the hour that holds now minus the range (the ranges of
 the chart "net free", `subsummary.RANGES`) up to now. `--minute` is the minute after the full UTC hour at which the
 hours begin; by default the one of the local time zone (30 at UTC+05:30), so the hours are those of the local clock,
-as the web takes them from the viewer's. The hub sums the hours - the tokens the usage overview counts: every use of
-the own subscriptions and the own use of other owners' subscriptions (`subscriptions usage`) - and lists every hour,
-also one without use; the answer is the hub's with the range and `total`, the sum of the hours. A malformed answer of
-the hub is `response_invalid`.
+as the web takes them from the viewer's. The hub sums the hours - the tokens of the subscriptions "My subscriptions"
+lists, as `subscriptions usage` shows them (ADR-896): every use of the own subscriptions, the use of the workspace's
+subscriptions by the sessions of the user's organizations, and the user's own use of other owners' subscriptions - and
+lists every hour, also one without use, and `lines`: the same tokens per line of the chart (`category` `workspace` or
+`view`, the lines of `subscriptions summary`, and `other`, the user's own use of subscriptions the page does not list;
+`provider`), one value per hour. The answer is the hub's with the range, `total` (the sum of the hours) and per line its
+`total`; an older hub sends no lines (none are given). A malformed answer of the hub is `response_invalid`.
 """
 
 from __future__ import annotations
@@ -29,6 +32,8 @@ from agent_runner.crypto.encoding import format_time
 HOUR_MS = 3_600_000
 MINUTES = range(0, 60, 5)
 """The minutes an hour can begin with: the hub's slots of five minutes."""
+CATEGORIES = ("workspace", "view", "other")
+"""The lines of the answer (ADR-896): the categories of "My subscriptions" and the user's use of the others."""
 
 
 def local_minute(now: int) -> int:
@@ -47,13 +52,31 @@ def _text(ms: int) -> str:
     return format_time(datetime.fromtimestamp(ms / 1000, UTC))
 
 
+def _count(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise unverified("response_invalid")
+    return value
+
+
 def _hour(value: object) -> dict[str, Any]:
     if not isinstance(value, dict) or parsed_time(value.get("start")) is None:
         raise unverified("response_invalid")
-    tokens = value.get("tokens")
-    if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 0:
+    return {"start": value["start"], "tokens": _count(value.get("tokens"))}
+
+
+def _line(value: object, hours: int) -> dict[str, Any]:
+    """A line of the answer with its `total`: a known category, a provider and one count per hour."""
+    if (
+        not isinstance(value, dict)
+        or value.get("category") not in CATEGORIES
+        or not isinstance(value.get("provider"), str)
+    ):
         raise unverified("response_invalid")
-    return {"start": value["start"], "tokens": tokens}
+    listed = value.get("tokens")
+    if not isinstance(listed, list) or len(listed) != hours:
+        raise unverified("response_invalid")
+    tokens = [_count(item) for item in listed]
+    return {"category": value["category"], "provider": value["provider"], "total": sum(tokens), "tokens": tokens}
 
 
 def hours(account: Account, range_id: str, minute: int | None) -> dict[str, Any]:
@@ -71,6 +94,9 @@ def hours(account: Account, range_id: str, minute: int | None) -> dict[str, Any]
     if not isinstance(listed, list) or any(parsed_time(answer.get(name)) is None for name in ("since", "until")):
         raise unverified("response_invalid")
     found = [_hour(item) for item in listed]
+    lines = answer.get("lines", [])
+    if not isinstance(lines, list):
+        raise unverified("response_invalid")
     return {
         "range": range_id,
         "since": answer.get("since"),
@@ -78,6 +104,7 @@ def hours(account: Account, range_id: str, minute: int | None) -> dict[str, Any]
         "minute": shift,
         "total": sum(item["tokens"] for item in found),
         "hours": found,
+        "lines": [_line(item, len(found)) for item in lines],
     }
 
 

@@ -540,7 +540,7 @@ agent-platform task overview --order equivalent                 # most expensive
 agent-platform market-prices --org <org_id>                     # the market prices of the USD equivalent and their sources (admins)
 agent-platform task queue --task <task_id>                      # instructions waiting for the session, withdrawals
 agent-platform task prompt --task <task_id> --cancel <event_id>  # withdraw your user's own waiting instruction
-agent-platform session show --session <session_id>             # also which Claude subscriptions served it (subscriptions)
+agent-platform session show --session <session_id>             # also which Claude subscriptions served it (subscriptions) and why it runs on its subscription (subscriptions.decision: quote its text and figures, never compute one)
 agent-platform session interrupt --session <session_id>        # stop the current turn
 agent-platform session stop --session <session_id>
 agent-platform session workvm --session <session_id>          # its work VM: state, size, runtime, command runs

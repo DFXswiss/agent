@@ -12,12 +12,14 @@ Telegram form.
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from html.parser import HTMLParser
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit
@@ -97,6 +99,10 @@ class FakeBot:
     bot_id: int
     updates: list[Json] = field(default_factory=list)
     sent: list[tuple[int, str]] = field(default_factory=list)
+    modes: list[str | None] = field(default_factory=list)
+    """The `parse_mode` of every text in `sent` (None: plain text)."""
+    actions: list[tuple[int, str]] = field(default_factory=list)
+    """Every `sendChatAction` Telegram took: `(chat_id, action)`."""
     offsets: list[int | None] = field(default_factory=list)
     limits: list[int | None] = field(default_factory=list)
     """The `limit` of every `getUpdates`."""
@@ -121,15 +127,75 @@ class FakeBot:
     takes them as confirmed in between (`bridge._renumbered`); the tests use offsets far above."""
 
 
+TELEGRAM_TAGS = frozenset(
+    {"b", "strong", "i", "em", "u", "ins", "s", "strike", "del", "code", "pre", "a", "blockquote", "tg-spoiler", "span"}
+)
+"""The tags of Telegram's HTML parse mode."""
+
+
+class _EntityParser(HTMLParser):
+    """Telegram's HTML parse mode as the Bot API documents it: only `TELEGRAM_TAGS`, every tag closed in order, `a`
+    with an `href`, and only the named entities `&lt;`, `&gt;`, `&amp;`, `&quot;` (and numeric ones). `visible` is the
+    text after parsing, which Telegram's length bound counts."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.open: list[str] = []
+        self.visible: list[str] = []
+        self.error: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag not in TELEGRAM_TAGS or (tag == "a" and not dict(attrs).get("href")):
+            self.error = self.error or f'unsupported start tag "{tag}"'
+        self.open.append(tag)
+
+    def handle_endtag(self, tag: str) -> None:
+        if not self.open or self.open.pop() != tag:
+            self.error = self.error or f'can\'t find end tag corresponding to start tag "{tag}"'
+
+    def handle_data(self, data: str) -> None:
+        if "<" in data or ">" in data:
+            self.error = self.error or "unexpected character"
+        self.visible.append(data)
+
+    def handle_entityref(self, name: str) -> None:
+        if name not in ("lt", "gt", "amp", "quot"):
+            self.error = self.error or f'unsupported entity "{name}"'
+        self.visible.append(html.unescape(f"&{name};"))
+
+    def handle_charref(self, name: str) -> None:
+        self.visible.append(html.unescape(f"&#{name};"))
+
+
+def telegram_html(text: str) -> str | None:
+    """The visible text of `text` in Telegram's HTML parse mode, None when Telegram cannot parse it."""
+    parser = _EntityParser()
+    parser.feed(text)
+    parser.close()
+    if parser.error is not None or parser.open or parser.rawdata:
+        return None
+    return "".join(parser.visible)
+
+
 def _send_message(found: FakeBot, params: Json) -> httpx.Response:
     """`sendMessage` as Telegram answers it: an empty (or whitespace-only) text and one above 4096 UTF-16 code units are
-    `400`; else the text is sent."""
+    `400`; with `parse_mode` `HTML` the text is parsed first (`telegram_html`: markup Telegram cannot parse is `400`
+    "can't parse entities", markup around no visible text is an empty text) and the bound counts its visible text; else
+    the text is sent."""
     text = params.get("text")
     if not isinstance(text, str) or not text.strip():
         return refusal(400, "Bad Request: message text is empty")
-    if units(text) > TEXT_MAX_UNITS:
+    visible: str | None = text
+    if params.get("parse_mode") == "HTML":
+        visible = telegram_html(text)
+        if visible is None:
+            return refusal(400, "Bad Request: can't parse entities: Unsupported start tag at byte offset 0")
+        if not visible.strip():  # markup around nothing: Telegram sees an empty text
+            return refusal(400, "Bad Request: message text is empty")
+    if units(visible or "") > TEXT_MAX_UNITS:
         return refusal(400, "Bad Request: message is too long")
     found.sent.append((params["chat_id"], text))
+    found.modes.append(params.get("parse_mode"))
     return ok({"message_id": len(found.sent), "chat": {"id": params["chat_id"]}})
 
 
@@ -197,6 +263,10 @@ def _normal(found: FakeBot, method: str, params: Json) -> httpx.Response:
         return _get_updates(found, params)
     if method == "deleteWebhook":
         assert params == {"drop_pending_updates": False}  # the pending updates are kept
+        return ok(True)
+    if method == "sendChatAction":
+        assert params["action"] in ("typing",)
+        found.actions.append((params["chat_id"], params["action"]))
         return ok(True)
     assert method == "sendMessage"
     return _send_message(found, params)

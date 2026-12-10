@@ -1,0 +1,172 @@
+"""Whether a stored subscription record verifies, decided by the hub from the database (ADR-082 section 9.14).
+
+Owner rule (2026-12-10): "Das Frontend zeigt an, was in der Datenbank steht. Punkt. Nichts anderes." The figures of
+"My subscriptions" (`agent_hub.subscriptions.summary`) depend only on what the database holds: the hub decides which
+records verify itself, from the stored record and the stored keys, and never from what a client could open. A record
+a client cannot decrypt is a matter of its display only.
+
+A record is `verified` when every check below passes, else `unverifiable`:
+
+1. the stored header names the record's ID, its owner and the kind `claude_subscription`;
+2. its author is a writer of the owner's records: the owner (its registered identity, `hub.user_identity`), or a
+   reader of the owner's `CK` by the verified membership logs of the owner's organizations - the `cred` reader rule W2
+   the clients apply (`agent_hub.log.wraps.cred_readers`): an active agent of the owner no log revokes (ADR-082
+   section 9.5, ADR-432), or a device of a membership the owner entered by its own consent and that is anchored,
+   assigned to a workgroup the owner has explicit access to, without the platform devices the verified platform log
+   excludes (`PlatformState.excluded`, ADR-471) - with the signing key that log names for it. An owner without an
+   organization has no such reader;
+3. the stored signature verifies under that key (`agent_hub.crypto.credential.verify_credential`);
+4. the record's epoch is an epoch of the owner's `CK` the hub holds (`hub.scope_epoch`, scope `cred`).
+
+These are the checks a client makes before it opens the record (`openSubscription` and `authorKey` of the web:
+`activeAgentKey`, `deviceKeys` and `credReaders`), as far as they need no secret key; whether the client holds the key
+of the epoch is not asked: that is the client's display. The writers are looked up once per read (`verdicts`): the
+readers of the owner's `CK` once (the verified logs are cached by their head, so they are always the database's),
+every other author once.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.credentials.records import SUBSCRIPTION, Identity, identity_key, load_identity, record_json
+from agent_hub.crypto import credential as credential_format
+from agent_hub.crypto.encoding import b64u_decode
+from agent_hub.crypto.errors import CryptoError
+from agent_hub.log.platform import PlatformState
+from agent_hub.log.wraps import cred_readers
+from agent_hub.orgs.logs import member_orgs, verified_log
+
+Connection = psycopg.Connection[Any]
+VERIFIED, UNVERIFIABLE = "verified", "unverifiable"
+
+
+def _epochs(connection: Connection, owner: UUID) -> set[int]:
+    """The epochs of the owner's `CK` the hub holds."""
+    rows = connection.execute(
+        "SELECT epoch FROM hub.scope_epoch WHERE scope = 'cred' AND scope_id = %s", (owner,)
+    ).fetchall()
+    return {int(row[0]) for row in rows}
+
+
+def _author_key(connection: Connection, owner: UUID, author: str, writers: Writers) -> bytes | None:
+    """The signing key of a writer of the owner's records (module docstring, step 2), None for anyone else."""
+    try:
+        author_id = UUID(author)
+    except ValueError:
+        return None
+    if author_id == owner:
+        return identity_key(connection, owner)
+    found = writers.readers().get(str(author_id))
+    return None if found is None else b64u_decode(found)
+
+
+@dataclass
+class Writers:
+    """The writers of one owner's records as one read looks them up (module docstring): every author once, the
+    readers of the owner's `CK` once, when the first device author comes; `platform` the verified platform state."""
+
+    connection: Connection
+    owner: UUID
+    platform: PlatformState | None
+    keys: dict[str, bytes | None] = field(default_factory=dict)
+    found: dict[str, str] | None = None
+
+    def key(self, author: str) -> bytes | None:
+        """The signing key of `author` when it is a writer of the owner's records, else None (`_author_key`)."""
+        if author not in self.keys:
+            self.keys[author] = _author_key(self.connection, self.owner, author, self)
+        return self.keys[author]
+
+    def readers(self) -> dict[str, str]:
+        """The readers of the owner's `CK` besides the owner by the verified logs of the owner's organizations - its
+        active, not revoked agents and the devices of the reader rule - each with the signing key (b64u) the log names
+        for it (module docstring)."""
+        if self.found is None:
+            orgs = member_orgs(self.connection, self.owner)
+            states = [verified_log(self.connection, org, self.platform).state for org in orgs]
+            platform = self.platform
+            excluded: frozenset[str] = frozenset()
+            if platform is not None:
+                excluded = excluded.union(*(platform.excluded(state) for state in states))
+            readers = cred_readers(states, str(self.owner), excluded) - {str(self.owner)}
+            self.found = {}
+            for state in states:
+                for reader in readers:
+                    principal = state.member(reader)
+                    if principal is not None:
+                        self.found.setdefault(reader, principal.sig)
+        return self.found
+
+
+def verdict(
+    connection: Connection,
+    identity: Identity,
+    epochs: set[int],
+    writers: Writers | None = None,
+    platform: PlatformState | None = None,
+) -> str:
+    """`verified` or `unverifiable` for one stored record of the owner (module docstring); `epochs`: `_epochs`;
+    `writers`: the writers looked up in this read so far (a new lookup with `platform` without)."""
+    author = _author(identity)
+    if author is None:
+        return UNVERIFIABLE
+    key = (writers or Writers(connection, identity.owner.id, platform)).key(author)
+    if key is None:
+        return UNVERIFIABLE
+    try:
+        checked = credential_format.verify_credential(record_json(identity.header_text, identity.ct, identity.sig), key)
+    except CryptoError:
+        return UNVERIFIABLE
+    return VERIFIED if checked.get("epoch") in epochs else UNVERIFIABLE
+
+
+def _author(identity: Identity) -> str | None:
+    """The author the stored header names, when the header names the record's ID, owner and kind (module docstring,
+    step 1); else None."""
+    try:
+        header = json.loads(identity.header_text)
+    except ValueError:
+        return None
+    if not isinstance(header, dict):
+        return None
+    named = (header.get("id"), header.get("owner"), header.get("kind"))
+    if named != (str(identity.id), str(identity.owner.id), SUBSCRIPTION):
+        return None
+    author = header.get("author")
+    return author if isinstance(author, str) else None
+
+
+def verdicts(
+    connection: Connection, owner: UUID, identities: list[Identity], platform: PlatformState | None
+) -> dict[UUID, str]:
+    """The verdict of every given record of the owner, by record ID; `platform` the verified platform state."""
+    epochs = _epochs(connection, owner)
+    writers = Writers(connection, owner, platform)
+    return {identity.id: verdict(connection, identity, epochs, writers) for identity in identities}
+
+
+def of_records(
+    connection: Connection, records: Iterable[tuple[UUID, UUID]], platform: PlatformState | None
+) -> dict[UUID, str]:
+    """The verdict of every given record `(ID, owner)` of any owners, by record ID: the one verdict the owner's "My
+    subscriptions" shows, also for the rows of other owners' subscriptions (`summary.shared_rows`) and for the access
+    plan that places sessions on them (`agent_hub.models.access`, ADR-818 section 3). A record the hub does not hold
+    as the owner's subscription is `unverifiable`."""
+    owners: dict[UUID, list[Identity]] = {}
+    asked: list[UUID] = []
+    for record, owner in records:
+        asked.append(record)
+        identity = load_identity(connection, record, SUBSCRIPTION)
+        if identity is not None and identity.owner.id == owner:
+            owners.setdefault(owner, []).append(identity)
+    found: dict[UUID, str] = {}
+    for owner, identities in owners.items():
+        found.update(verdicts(connection, owner, identities, platform))
+    return {record: found.get(record, UNVERIFIABLE) for record in asked}

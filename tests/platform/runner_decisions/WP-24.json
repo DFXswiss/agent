@@ -1,11 +1,8 @@
 {
-  "ceiling": 17,
+  "ceiling": 16,
   "names": {
     "agent_runner.credentials.cache": {
       "PUT_ATTEMPTS": "CR-06"
-    },
-    "agent_runner.model.exhaustion": {
-      "note_quota": "MQ-48"
     },
     "agent_runner.quota.further": {
       "EARLY_RETRY_S": "MQ-47",

@@ -3,7 +3,8 @@
 names an organization the caller and its owner are both active members of, or the operator's pool for a granted
 organization), with its reading without the measuring device, the hub's states, the caller's own use per running
 window and the caller's tasks on it; of the owner only the ID of an organization share in the list (ADR-754), nothing
-of other people."""
+of other people in the list - their use of the caller's workspace is on "Who used how much" and in the hours
+(ADR-896)."""
 
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ import pytest
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.orgs import rights
 from agent_hub.subscriptions import history, store, usage
+from tests.platform.hub.models.test_subscription_summary import _record as sealed_record
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_subscription_usage import COUNTS, _prompts, _push, _reading, _record, _use
@@ -31,6 +33,13 @@ def _platform(meter: Meter, *, operator: Actor | None = None, granted: bool = Tr
         log.add("role_grant", subject=operator.id, role="operator")
     log.add("org_operator_subscriptions", org=meter.desk.org, granted=granted)
     insert_platform_entries(meter.hub.pool, log.entries, meter.hub.clock())
+
+
+def _signed(meter: Meter, owner: Actor, *, forged: bool = False) -> str:
+    """A further subscription record of `owner` that verifies by the hub's verdict (`forged`: one that does not)."""
+    record = new_id()
+    sealed_record(meter, owner, record, forged=forged)
+    return record
 
 
 def _shared(actor: Actor) -> list[dict[str, Any]]:
@@ -169,6 +178,63 @@ def test_the_answer_lists_every_one_newest_change_first(meter: Meter) -> None:
     assert ([row["id"] for row in answer["shared"]], "shared_truncated" in answer) == ([newer, older], False)
 
 
+def test_a_member_sees_the_use_of_the_pool_by_the_sessions_of_the_own_organization(meter: Meter) -> None:
+    """ADR-896: a subscription of the operator's pool granted to the caller's organization is one of the caller's
+    workspace - in "Who used how much" and the hours every use of it by the sessions of that organization counts, the
+    use by another organization's sessions the pool serves does not."""
+    writer, reader, admin = meter.scene.writer, meter.scene.reader, meter.scene.admin
+    pooled = _record(meter, admin, primary=False)
+    _use(meter, pooled, admin, pool=True)
+    _platform(meter, operator=admin)
+    slot = meter.hub.clock() - timedelta(minutes=10)
+    for person, org, tokens in ((reader, meter.desk.org, 100), (reader, new_id(), 1000), (writer, new_id(), 1)):
+        meter.execute(
+            "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+            " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"
+            " VALUES (%s, %s, %s, %s, %s, date_trunc('hour', %s::timestamptz), 1, %s, 0, 0, 0)",
+            pooled,
+            admin.id,
+            person.id,
+            org,
+            new_id(),
+            slot,
+            tokens,
+        )
+    [entry] = writer.browser.get("/v1/me/subscriptions/usage", params={"period": "week"}).json()["subscriptions"]
+    assert (entry["subscription_id"], entry["workspace"], entry["total"]["tokens"]) == (pooled, True, 101)
+    assert sorted((p["user_id"], p["tokens"]) for p in entry["people"]) == sorted([(reader.id, 100), (writer.id, 1)])
+    since = format_time(meter.hub.clock() - timedelta(hours=2))
+    hours = writer.browser.get("/v1/me/subscriptions/usage/hours", params={"since": since}).json()
+    assert [(line["category"], sum(line["tokens"])) for line in hours["lines"]] == [("workspace", 101)]
+
+
+def test_a_pool_without_the_grant_shows_the_callers_own_use_only(meter: Meter) -> None:
+    """A pool subscription not granted to the caller's organization is outside the workspace (ADR-896 section 4)."""
+    writer, reader, admin = meter.scene.writer, meter.scene.reader, meter.scene.admin
+    pooled = _record(meter, admin, primary=False)
+    _use(meter, pooled, admin, pool=True)
+    _platform(meter, operator=admin, granted=False)
+    slot = meter.hub.clock() - timedelta(minutes=10)
+    for person, tokens in ((reader, 100), (writer, 1)):
+        meter.execute(
+            "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+            " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"
+            " VALUES (%s, %s, %s, %s, %s, date_trunc('hour', %s::timestamptz), 1, %s, 0, 0, 0)",
+            pooled,
+            admin.id,
+            person.id,
+            meter.desk.org,
+            new_id(),
+            slot,
+            tokens,
+        )
+    [entry] = writer.browser.get("/v1/me/subscriptions/usage", params={"period": "week"}).json()["subscriptions"]
+    assert (entry["workspace"], entry["total"], [p["user_id"] for p in entry["people"]]) == (False, None, [writer.id])
+    since = format_time(meter.hub.clock() - timedelta(hours=2))
+    hours = writer.browser.get("/v1/me/subscriptions/usage/hours", params={"since": since}).json()
+    assert [(line["category"], sum(line["tokens"])) for line in hours["lines"]] == [("other", 1)]
+
+
 def test_a_pool_without_the_role_or_the_grant_is_not_listed(meter: Meter) -> None:
     writer, admin = meter.scene.writer, meter.scene.admin
     pooled = _record(meter, admin, primary=False)
@@ -227,7 +293,9 @@ def test_a_shared_subscription_with_its_reading_state_and_the_callers_use(meter:
     # the last use is the end of the newest slot, as `last_at` of the usage overview's `by_session` says it
     overview = writer.browser.get("/v1/me/subscriptions/usage", params={"period": "week"}).json()
     [entry] = [item for item in overview["subscriptions"] if item["subscription_id"] == shared]
-    [mine] = entry["people"]
+    # a subscription of the writer's workspace (ADR-896): the overview lists the reader's use as well
+    assert {person["user_id"] for person in entry["people"]} == {writer.id, reader.id}
+    [mine] = [person for person in entry["people"] if person["user_id"] == writer.id]
     last_at = {use["session_id"]: use["last_at"] for use in mine["by_session"]}
     assert [item["last_used_at"] for item in row["tasks"]] == [last_at[session], last_at[older]]
     assert {item["org_id"] for item in row["tasks"]} == {meter.desk.org}
@@ -287,7 +355,7 @@ def test_the_summary_counts_the_shared_subscriptions(meter: Meter) -> None:
     total, the orders and the course - figures only, nothing of its owner or the measuring device."""
     writer, reader = meter.scene.writer, meter.scene.reader
     meter.subscribe(reader)
-    shared = _record(meter, reader, primary=False)
+    shared = _signed(meter, reader)
     _use(meter, shared, reader, orgs=[meter.desk.org])
     hidden = _record(meter, reader, primary=False)  # measure only: not the caller's to use
     assert _reading(meter, reader, shared, window("five_hour", 30, meter.time(3600))) == ("ok", None)
@@ -324,9 +392,18 @@ def test_the_summary_counts_the_shared_subscriptions(meter: Meter) -> None:
     owned = reader.browser.get("/v1/me/subscriptions/summary").json()["general"]["subscriptions"]
     assert [row["source"] for row in owned if row["key"] == shared] == ["record"]
     # without a reading it is listed without a figure and counts as not measured
-    unread = _record(meter, reader, primary=False)
+    unread = _signed(meter, reader)
     _use(meter, unread, reader, orgs=[meter.desk.org])
     listed = writer.browser.get("/v1/me/subscriptions/summary").json()["general"]
     [bare] = [row for row in listed["subscriptions"] if row["key"] == unread]
     assert (bare["source"], bare["figure"], bare["state"], bare["measured_at"]) == ("shared", None, None, None)
     assert listed["sections"][0]["counted"] == 2
+    # a record the hub does not verify: the verdict its owner reads, and no figure, however its reading stands
+    forged = _signed(meter, reader, forged=True)
+    _use(meter, forged, reader, orgs=[meter.desk.org])
+    assert _reading(meter, reader, forged, window("five_hour", 10, meter.time(3600))) == ("ok", None)
+    listed = writer.browser.get("/v1/me/subscriptions/summary").json()["general"]
+    [found] = [row for row in listed["subscriptions"] if row["key"] == forged]
+    assert (found["source"], found["verdict"], found["figure"]) == ("shared", "unverifiable", None)
+    owned = reader.browser.get("/v1/me/subscriptions/summary").json()["general"]["subscriptions"]
+    assert [row["verdict"] for row in owned if row["key"] == forged] == ["unverifiable"]

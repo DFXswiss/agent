@@ -94,14 +94,9 @@ function ChargesTotal({ row }: { readonly row: TaskRow }) {
   useEffect(() => {
     let live = true;
     const done = (value: Charges) => {
-      if (!live) return;
-      // a failed re-read keeps the total already shown (a short hiccup of the hub must not take a correct figure away);
-      // the alert is only for a total that is not known
-      setRead((last) =>
-        value.status === 'error' && last?.task === taskId && last.charges.status === 'ready'
-          ? last
-          : { task: taskId, charges: value },
-      );
+      // a failed re-read shows its failure: the total of an earlier read is no longer what the database holds (owner
+      // rule 2026-12-10)
+      if (live) setRead({ task: taskId, charges: value });
     };
     loadTaskChargesPage(app.tasks, taskId, null).then(
       // the newest page always names the total (`loadTaskChargesPage` refuses one without it)

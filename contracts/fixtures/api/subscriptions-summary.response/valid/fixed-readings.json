@@ -31,7 +31,7 @@
           "category": "view",
           "milestones": [
             {
-              "at": null,
+              "at": "2026-11-21T12:00:02.223Z",
               "mark": 50
             },
             {
@@ -45,9 +45,9 @@
           ],
           "provider": "claude",
           "values": [
-            33.5,
-            33.5,
-            33.5
+            51.75,
+            51.75,
+            51.75
           ]
         }
       ],
@@ -74,8 +74,8 @@
           "provider": "claude",
           "values": [
             null,
-            33.5,
-            33.5
+            51.75,
+            51.75
           ]
         }
       ],
@@ -116,10 +116,14 @@
         },
         {
           "key": "0193002d-0000-7000-8000-0000000000a5",
-          "rank": 4
+          "rank": 5
         }
       ],
       "usable_again": [
+        {
+          "key": "0193002d-0000-7000-8000-0000000000a6",
+          "rank": 0
+        },
         {
           "key": "0193002d-0000-7000-8000-0000000000a4",
           "rank": 0
@@ -139,10 +143,6 @@
         {
           "key": "operator:seat-b",
           "rank": 2
-        },
-        {
-          "key": "0193002d-0000-7000-8000-0000000000a6",
-          "rank": 3
         },
         {
           "key": "0193002d-0000-7000-8000-0000000000a5",
@@ -182,7 +182,7 @@
           "category": "view",
           "milestones": [
             {
-              "at": "2026-11-21T14:00:00.123Z",
+              "at": "2026-11-21T12:00:02.223Z",
               "mark": 50
             },
             {
@@ -196,9 +196,9 @@
           ],
           "provider": "claude",
           "values": [
-            33.5,
-            33.5,
-            50.0,
+            51.75,
+            51.75,
+            60.0,
             100.0,
             100.0
           ]
@@ -216,10 +216,10 @@
     "sections": [
       {
         "category": "workspace",
-        "counted": 5,
+        "counted": 4,
         "groups": [
           {
-            "counted": 5,
+            "counted": 4,
             "headline": {
               "accounts": 4,
               "free_percent": 13.0,
@@ -228,11 +228,6 @@
             "next_release": "2026-11-21T13:00:00.123Z",
             "provider": "claude",
             "subscriptions": [
-              {
-                "free_percent": null,
-                "key": "0193002d-0000-7000-8000-0000000000a6",
-                "left": "no-figure"
-              },
               {
                 "free_percent": null,
                 "key": "0193002d-0000-7000-8000-0000000000a5",
@@ -274,11 +269,6 @@
         "subscriptions": [
           {
             "free_percent": null,
-            "key": "0193002d-0000-7000-8000-0000000000a6",
-            "left": "no-figure"
-          },
-          {
-            "free_percent": null,
             "key": "0193002d-0000-7000-8000-0000000000a5",
             "left": "unverifiable"
           },
@@ -315,13 +305,18 @@
           {
             "counted": 0,
             "headline": {
-              "accounts": 1,
-              "free_percent": 33.5,
+              "accounts": 2,
+              "free_percent": 51.75,
               "measured_at": "2026-11-21T11:59:00.423Z"
             },
             "next_release": null,
             "provider": "claude",
             "subscriptions": [
+              {
+                "free_percent": 70.0,
+                "key": "0193002d-0000-7000-8000-0000000000a6",
+                "left": null
+              },
               {
                 "free_percent": 33.5,
                 "key": "0193002d-0000-7000-8000-0000000000a4",
@@ -331,16 +326,21 @@
             "unreadable": 0,
             "unverifiable": 0,
             "usable": 0,
-            "view_only": 1
+            "view_only": 2
           }
         ],
         "headline": {
-          "accounts": 1,
-          "free_percent": 33.5,
+          "accounts": 2,
+          "free_percent": 51.75,
           "measured_at": "2026-11-21T11:59:00.423Z"
         },
         "next_release": null,
         "subscriptions": [
+          {
+            "free_percent": 70.0,
+            "key": "0193002d-0000-7000-8000-0000000000a6",
+            "left": null
+          },
           {
             "free_percent": 33.5,
             "key": "0193002d-0000-7000-8000-0000000000a4",
@@ -350,13 +350,13 @@
         "unreadable": 0,
         "unverifiable": 0,
         "usable": 0,
-        "view_only": 1
+        "view_only": 2
       }
     ],
     "subscriptions": [
       {
         "by_file": false,
-        "category": "workspace",
+        "category": "view",
         "factors": [
           {
             "binds": true,
@@ -367,16 +367,20 @@
             "window": "seven_day"
           }
         ],
-        "figure": null,
+        "figure": {
+          "at": "2026-11-24T12:00:00.123Z",
+          "free_percent": 70.0,
+          "usable": true
+        },
         "key": "0193002d-0000-7000-8000-0000000000a6",
         "measured_at": "2026-11-21T11:59:00.423Z",
         "provider": "claude",
         "release": null,
         "source": "record",
-        "state": null,
+        "state": "usable",
         "uncounted": [],
         "unreadable": false,
-        "verdict": "unloaded"
+        "verdict": "verified"
       },
       {
         "by_file": false,
@@ -556,9 +560,11 @@
             "used_percent": 100.0
           },
           "fetched_at": "2026-11-21T11:59:00.423Z",
+          "free_percent": 0.0,
           "label": "seat-b",
           "limited_at": null,
           "readable": true,
+          "release_at": "2026-11-21T14:00:00.123Z",
           "resets_at": "2026-11-21T14:00:00.123Z",
           "state": "exhausted",
           "until": "2026-11-21T14:00:00.123Z",
@@ -622,7 +628,7 @@
           "category": "view",
           "milestones": [
             {
-              "at": null,
+              "at": "2026-11-21T12:00:02.223Z",
               "mark": 50
             },
             {
@@ -636,9 +642,9 @@
           ],
           "provider": "claude",
           "values": [
-            33.5,
-            33.5,
-            33.5
+            51.75,
+            51.75,
+            51.75
           ]
         }
       ],
@@ -665,8 +671,8 @@
           "provider": "claude",
           "values": [
             null,
-            33.5,
-            33.5
+            51.75,
+            51.75
           ]
         }
       ],
@@ -707,10 +713,14 @@
         },
         {
           "key": "0193002d-0000-7000-8000-0000000000a5",
-          "rank": 4
+          "rank": 5
         }
       ],
       "usable_again": [
+        {
+          "key": "0193002d-0000-7000-8000-0000000000a6",
+          "rank": 0
+        },
         {
           "key": "0193002d-0000-7000-8000-0000000000a4",
           "rank": 0
@@ -730,10 +740,6 @@
         {
           "key": "operator:seat-b",
           "rank": 2
-        },
-        {
-          "key": "0193002d-0000-7000-8000-0000000000a6",
-          "rank": 3
         },
         {
           "key": "0193002d-0000-7000-8000-0000000000a5",
@@ -773,7 +779,7 @@
           "category": "view",
           "milestones": [
             {
-              "at": "2026-11-21T14:00:00.123Z",
+              "at": "2026-11-21T12:00:02.223Z",
               "mark": 50
             },
             {
@@ -787,9 +793,9 @@
           ],
           "provider": "claude",
           "values": [
-            33.5,
-            33.5,
-            50.0,
+            51.75,
+            51.75,
+            60.0,
             100.0,
             100.0
           ]
@@ -807,10 +813,10 @@
     "sections": [
       {
         "category": "workspace",
-        "counted": 5,
+        "counted": 4,
         "groups": [
           {
-            "counted": 5,
+            "counted": 4,
             "headline": {
               "accounts": 4,
               "free_percent": 20.5,
@@ -819,11 +825,6 @@
             "next_release": "2026-11-21T13:00:00.123Z",
             "provider": "claude",
             "subscriptions": [
-              {
-                "free_percent": null,
-                "key": "0193002d-0000-7000-8000-0000000000a6",
-                "left": "no-figure"
-              },
               {
                 "free_percent": null,
                 "key": "0193002d-0000-7000-8000-0000000000a5",
@@ -865,11 +866,6 @@
         "subscriptions": [
           {
             "free_percent": null,
-            "key": "0193002d-0000-7000-8000-0000000000a6",
-            "left": "no-figure"
-          },
-          {
-            "free_percent": null,
             "key": "0193002d-0000-7000-8000-0000000000a5",
             "left": "unverifiable"
           },
@@ -906,13 +902,18 @@
           {
             "counted": 0,
             "headline": {
-              "accounts": 1,
-              "free_percent": 33.5,
+              "accounts": 2,
+              "free_percent": 51.75,
               "measured_at": "2026-11-21T11:59:00.423Z"
             },
             "next_release": null,
             "provider": "claude",
             "subscriptions": [
+              {
+                "free_percent": 70.0,
+                "key": "0193002d-0000-7000-8000-0000000000a6",
+                "left": null
+              },
               {
                 "free_percent": 33.5,
                 "key": "0193002d-0000-7000-8000-0000000000a4",
@@ -922,16 +923,21 @@
             "unreadable": 0,
             "unverifiable": 0,
             "usable": 0,
-            "view_only": 1
+            "view_only": 2
           }
         ],
         "headline": {
-          "accounts": 1,
-          "free_percent": 33.5,
+          "accounts": 2,
+          "free_percent": 51.75,
           "measured_at": "2026-11-21T11:59:00.423Z"
         },
         "next_release": null,
         "subscriptions": [
+          {
+            "free_percent": 70.0,
+            "key": "0193002d-0000-7000-8000-0000000000a6",
+            "left": null
+          },
           {
             "free_percent": 33.5,
             "key": "0193002d-0000-7000-8000-0000000000a4",
@@ -941,13 +947,13 @@
         "unreadable": 0,
         "unverifiable": 0,
         "usable": 0,
-        "view_only": 1
+        "view_only": 2
       }
     ],
     "subscriptions": [
       {
         "by_file": false,
-        "category": "workspace",
+        "category": "view",
         "factors": [
           {
             "binds": true,
@@ -958,16 +964,20 @@
             "window": "seven_day"
           }
         ],
-        "figure": null,
+        "figure": {
+          "at": "2026-11-24T12:00:00.123Z",
+          "free_percent": 70.0,
+          "usable": true
+        },
         "key": "0193002d-0000-7000-8000-0000000000a6",
         "measured_at": "2026-11-21T11:59:00.423Z",
         "provider": "claude",
         "release": null,
         "source": "record",
-        "state": null,
+        "state": "usable",
         "uncounted": [],
         "unreadable": false,
-        "verdict": "unloaded"
+        "verdict": "verified"
       },
       {
         "by_file": false,
@@ -1139,9 +1149,11 @@
             "used_percent": 100.0
           },
           "fetched_at": "2026-11-21T11:59:00.423Z",
+          "free_percent": 0.0,
           "label": "seat-b",
           "limited_at": null,
           "readable": true,
+          "release_at": "2026-11-21T14:00:00.123Z",
           "resets_at": "2026-11-21T14:00:00.123Z",
           "state": "exhausted",
           "until": "2026-11-21T14:00:00.123Z",

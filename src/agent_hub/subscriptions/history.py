@@ -57,7 +57,8 @@ from agent_hub.analysis.reads import period
 from agent_hub.credentials.records import SUBSCRIPTION
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
-from agent_hub.models.quotas import OPERATOR_DEVICES, operator_entry, own_usage, subscription_usage
+from agent_hub.models import limits
+from agent_hub.models.quotas import OPERATOR_DEVICES, further_usage, operator_entry, own_usage
 from agent_hub.monitoring.rollup import BUCKET_SECONDS, ROLLUP_RETENTION, bucket_start
 from agent_hub.subscriptions.store import reading_of
 
@@ -172,7 +173,11 @@ def record_reading(connection: Connection, owner: UUID, subscription: UUID | Non
             # limited without a known end: used up for an unknown time, whatever a window's reset (module docstring)
             state, fable = _unknown_release(state), _unknown_release(fable)
     else:
-        state, fable = subscription_usage(windows, at), subscription_usage(windows, at, fable=True)
+        # with the limit the hub keeps centrally at the time of the reading (ADR-818 section 6): the sample holds the
+        # state the page showed then; a sample stored before the central limits existed keeps the state it was
+        # stored with - no limit held then, so both rules give it the same state
+        limit = limits.of(connection, str(subscription), at)
+        state, fable = further_usage(windows, at, limit), further_usage(windows, at, limit, fable=True)
     connection.execute(
         UPSERT_SAMPLE,
         {

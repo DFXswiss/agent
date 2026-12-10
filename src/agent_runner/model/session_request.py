@@ -1,10 +1,11 @@
 """Request amender of the model area (`sessions.extensions`, `<area>/session_request.py:AMENDERS`, ADR-032): a new main
 session that starts while it waits for model quota is paused before its first prompt (KOR-50, ADR-081 section 3).
 
-`model.access.resolve` started the session on the access with the earliest release and recorded its wait
-(`model.access.hold`). Its first prompt is therefore taken off the start request (the agent starts without one) and its
-delivery row goes back from `registered` to `pending`: the prompt stays with the runner until the wait ends and is
-then delivered like a follow-up (`deliver.Deliverer`, deferred meanwhile by `billing.pause.deferred`).
+The session's access order waits (the hub's `wait`, ADR-818 section 5): `model.ordered.resolve` started the session
+on the ordered access and recorded its wait. Its first prompt is therefore taken off the start request (the agent
+starts without one) and its delivery row goes back from `registered` to `pending`: the prompt stays with the runner
+until the wait ends and is then delivered like a follow-up (`deliver.Deliverer`, deferred meanwhile by
+`billing.pause.deferred`).
 """
 
 from __future__ import annotations

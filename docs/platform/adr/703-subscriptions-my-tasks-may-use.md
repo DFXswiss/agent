@@ -4,9 +4,14 @@ Status: Accepted (2026-12-03); amended by [ADR-754](754-the-owner-of-an-organiza
 (2026-12-07): the summary, §1, §2, §4, §5, the consequences and the alternatives for organization shares - one shared with an organization names its owner and the
 shared subscriptions are grouped by organization; the operator's pool stays without owner; amended by
 [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) (2026-12-08): §1 - the scope rule is also the rule
-of the placement; amended by
+of the placement; amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73):
+§1 - the hub, not the runner, chooses among the subscriptions of the scope and applies the order of the model access
+setting; amended by
 [ADR-796](796-calm-pages.md) (2026-12-08): §2 - on "My subscriptions" the ID of a shared subscription is no second
-line any more but handed out by a copy control beside its name
+line any more but handed out by a copy control beside its name; amended by
+[ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10): §2 - "nothing of other people" no
+longer holds for the use: every member of a workspace sees the whole use of its subscriptions on "Who used how much"
+and in the bar chart "Token use per hour"
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -59,7 +64,10 @@ The user decided (2026-12-03):
    then refuses. Nothing is listed that no session of
    the caller could use: no primary record of another person, no record "measure only", no use of another
    organization. The user's model access setting (`own` first, fallbacks) is not part of the scope: it decides the
-   order, not what may be used.
+   order, not what may be used. (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2 to §5,
+   2026-12-08: the hub applies that order and chooses, among the subscriptions of the scope, the one with the most
+   free quota; the runner's check stays what the sentences above say - whether one session may use one opened
+   record, by the sealed use - and no longer includes a choice.)
    The answer lists them, the newest changes first (amended by
    [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §2 l, 2026-12-08: every one, no longer at most
    100 with `shared_truncated` - what a session may be placed on is shown), and so do `subscriptions list` and the
@@ -80,7 +88,7 @@ The user decided (2026-12-03):
    use first - only tasks whose workgroup the caller reads (as `readable` of ADR-103 §5: a task of a workgroup the
    caller left is not named, its use still counts in `mine`), at most 100 sessions with `tasks_truncated` when that
    bound left some out (ADR-086 §2; the agent tool gives the flag - the page links to "Who used how much" instead,
-   §4). No owner ID (amended by ADR-754: `owner_id` of an organization share), no name, no note, no address, no device, nothing of other people but the measured percentage of the whole subscription, which the provider reports for everybody together. The record itself
+   §4). No owner ID (amended by ADR-754: `owner_id` of an organization share), no name, no note, no address, no device, nothing of other people but the measured percentage of the whole subscription, which the provider reports for everybody together (amended by [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md): the use of everybody of the caller's organizations is on "Who used how much", `mine` here stays the caller's own). The record itself
    (`GET /v1/subscriptions/{id}`) stays the owner's: the sealed name and use are never opened by anyone else.
 3. **The figures count them.** Every figure of the page is the hub's (`GET /v1/me/subscriptions/summary`,
    [ADR-091](091-subscriptions-at-a-glance.md) §3e): its answer lists the same subscriptions with the source
@@ -119,7 +127,9 @@ The user decided (2026-12-03):
 
 - ADR-091 §5 ("Only the owner") is narrowed: the owner alone sees name, address, note, use and the people of an own
   subscription; a person whose sessions may use it sees its ID, its quota and their own use (amended by ADR-754: of
-  one shared with an organization also its owner's member name; the pool names nobody).
+  one shared with an organization also its owner's member name; the pool names nobody; amended by
+  [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md): on "Who used how much" also the use of every
+  person of the person's organizations on it, with the total).
 - A user who is a member of an organization learns how many subscriptions the operator's pool and the shares of the
   organization hold and how full they are. That is the information the decision asks for; it names no person
   (amended by ADR-754: a share of the organization names its owner to the organization's members).

@@ -3573,11 +3573,11 @@
             },
             "target_id": {
               "type": "string",
-              "description": "the opaque keyed ID of a pull request head (ci:<24 hex>) or of one of its checks (ci:<24 hex>:<8 hex>), docs/platform/spec/16-ci-runners.md section 18.1; never a pull request number, commit or check name",
+              "description": "the opaque keyed ID of a pull request head (ci:<24 hex>) or of one of its checks (ci:<24 hex>:<8 hex>), docs/platform/spec/16-ci-runners.md section 18.1, or of a branch head a build rule builds (ci:<24 hex> of repository, branch and head, ADR-865); never a pull request number, commit or check name",
               "pattern": "^ci:[0-9a-f]{24}(:[0-9a-f]{8})?$"
             },
             "detail": {
-              "description": "detail of audit rows with action ci.job: one step of the platform's own checks of a pull request head, no GitHub Actions (docs/platform/spec/16-ci-runners.md section 18.1): accepted (the checks of the head run, with the basis of its task), refused (not checked, with the reason; written under the repository's fixed task) or ended (one check ended and its VM went, with the check's state as result and the reason). Metadata only (02-data-model.md section 2.9): no repository, branch, workflow or person names.",
+              "description": "detail of audit rows with action ci.job: one step of the platform's own checks of a pull request head, no GitHub Actions (docs/platform/spec/16-ci-runners.md section 18.1), or of the image build of a branch head for a build rule (ADR-865 section 2, docs/platform/spec/16-ci-runners.md section 18.8: event push, basis repository_task, written under the repository's fixed task; accepted when the build's CI VM is asked for, ended with the build's outcome as result): accepted (the checks of the head run, with the basis of its task), refused (not checked, with the reason; written under the repository's fixed task) or ended (one check ended and its VM went, with the check's state as result and the reason). Metadata only (02-data-model.md section 2.9): no repository, branch, workflow or person names.",
               "type": "object",
               "properties": {
                 "stage": {
@@ -4468,6 +4468,48 @@
             },
             "item_kind": {
               "type": "string",
+              "const": "access_observation"
+            },
+            "body": {
+              "$ref": "#/$defs/body_access_observation"
+            }
+          },
+          "required": [
+            "origin_seq",
+            "item_kind",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "origin_seq": {
+              "$ref": "../common.json#/$defs/positive"
+            },
+            "item_kind": {
+              "type": "string",
+              "const": "access_refused"
+            },
+            "body": {
+              "$ref": "#/$defs/body_access_refused"
+            }
+          },
+          "required": [
+            "origin_seq",
+            "item_kind",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "origin_seq": {
+              "$ref": "../common.json#/$defs/positive"
+            },
+            "item_kind": {
+              "type": "string",
               "const": "job_memory"
             },
             "body": {
@@ -4889,6 +4931,106 @@
           "additionalProperties": false
         }
       ]
+    },
+    "body_access_observation": {
+      "description": "what the gateway of a session observed of its model access (ADR-818 section 6): the provider's answer to a request the session sent on the access of its order seq - 401 or 403 (the credential was refused), 429 (a limit), 402 (the per-device DFX key reached its limit) or model_not_in_plan (the access does not cover the requested model, then with model). The runner reports the fact and marks nothing; the hub keeps the limits and decides again. at is the device time",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "seq": {
+              "$ref": "../common.json#/$defs/positive",
+              "description": "seq of the access order (sessions[].access) the request was sent under"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "401",
+                "403",
+                "429",
+                "402"
+              ]
+            },
+            "at": {
+              "$ref": "../common.json#/$defs/time"
+            }
+          },
+          "required": [
+            "session_id",
+            "seq",
+            "status",
+            "at"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "seq": {
+              "$ref": "../common.json#/$defs/positive",
+              "description": "seq of the access order (sessions[].access) the request was sent under"
+            },
+            "status": {
+              "type": "string",
+              "const": "model_not_in_plan"
+            },
+            "model": {
+              "$ref": "../common.json#/$defs/model_id",
+              "description": "only with status model_not_in_plan: the model the access refused"
+            },
+            "at": {
+              "$ref": "../common.json#/$defs/time"
+            }
+          },
+          "required": [
+            "session_id",
+            "seq",
+            "status",
+            "model",
+            "at"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "body_access_refused": {
+      "description": "the runner's own check refused the access order seq of a session (ADR-818 section 5), so it provisioned nothing for it and takes no other access in its place: not_released (the list subscriptions.shared of the device state does not release the subscription for the session's organization, or the organization may not use the operator's token files), sealed_use (the sealed use of the record does not allow the organization), record_invalid (the record does not verify), token_expired, unreadable (the record does not open on the device, or the token file is not the runner's own or not readable), missing (no such record, file or key on the device), order_invalid (the order names nothing the runner can provision), model_not_served (the ordered access does not serve the session's model), logs_read (an order of DFX access for a task that has read production logs, or whose claim the hub refused, ADR-775 section 3). The hub keeps the refusal and decides again without that access",
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "seq": {
+          "$ref": "../common.json#/$defs/positive",
+          "description": "seq of the access order (sessions[].access, child_access) the runner refused"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "not_released",
+            "sealed_use",
+            "record_invalid",
+            "token_expired",
+            "unreadable",
+            "missing",
+            "order_invalid",
+            "model_not_served",
+            "logs_read"
+          ]
+        }
+      },
+      "required": [
+        "session_id",
+        "seq",
+        "reason"
+      ],
+      "additionalProperties": false
     }
   }
 }
