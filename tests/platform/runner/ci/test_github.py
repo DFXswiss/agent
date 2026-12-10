@@ -307,6 +307,25 @@ def _review(head: str, *, second: bool = False, defects: Any = 0) -> str:
     )
 
 
+def test_the_review_1_comment_of_a_platform_app_author_counts() -> None:
+    """ADR-902: a pull request a platform App opened (`dfx-agent[bot]`) gets its Review 1 comment from that bot; the
+    guard's count compares numeric user IDs only, so the bot author's own comment counts, and another App's does not."""
+    double = _github()
+    base = "e" * 40
+    bot = {"id": 4242, "login": "dfx-agent[bot]", "type": "Bot"}
+    double.pull_details[(REPO, 7)] = {"head": {"sha": SHA}, "base": {"sha": base}, "user": bot}
+    double.commits[(REPO, SHA)] = "2026-09-01T00:00:00Z"
+    double.commits[(REPO, base)] = "2026-07-01T00:00:00Z"
+    double.pull_files[(REPO, 7)] = [{"status": "modified", "filename": "src/app.py"}]
+    app = _app(double)
+    repository = config().repositories[0]
+    other = {"id": 9000, "login": "dfx-agent-ci[bot]", "type": "Bot"}
+    double.comments[(REPO, 7)] = [{"body": _review(SHA), "user": other, "created_at": "2026-09-02T00:00:00Z"}]
+    assert asyncio.run(app.first_review(repository, 7, SHA)) is False  # not the pull request's author
+    double.comments[(REPO, 7)] = [{"body": _review(SHA), "user": bot, "created_at": "2026-09-02T00:00:00Z"}]
+    assert asyncio.run(app.first_review(repository, 7, SHA)) is True
+
+
 def test_the_guard_s_own_check_reads_the_pull_request_through_the_app() -> None:
     """The real `check_comment` against the double: the defect-free first run on the head, posted by the pull request's
     author after the head commit, counts; another author, an earlier time or a second run does not."""

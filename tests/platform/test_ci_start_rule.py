@@ -49,7 +49,7 @@ CANCEL_TARGETS = LIGHT_FILES | HEAVY_SUITES
 CONTROL = frozenset({"a38-guard.yml", "a38-pr-event.yml", "platform-release-source.yml", "auto-release-pr.yaml"})
 """Control workflows: no build and no test; their triggers and jobs are pinned exactly (`CONTROL_PINS`)."""
 CONTROL_PINS = {
-    "a38-guard.yml": "1c73a93f4da991e83571280b03c1be1aad1f53500e3f1faec1344f9448dd47ad",
+    "a38-guard.yml": "ce9484b2e8bfd0a31b02a56577dc9e4c750db88a8faf0de5fb13f2452e892eb4",
     "a38-pr-event.yml": "6d64170716f23054f4d73eef26034737eab01b4ab5875ff3a70eab00a0f9d417",
     "auto-release-pr.yaml": "13bc03d7de1ec3e827c324588ae5da6dd31eede6a76f787bd19ac3efbb95d72b",
     "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
@@ -67,12 +67,20 @@ CONTROL_USES = {
 """The only actions a control job may use (pinned per file; any other `uses` fails)."""
 DEPLOY = frozenset({"agent-core-dev.yaml", "agent-core-prd.yaml"})
 """Deploy workflows: unchanged, with their own serialization (today: no concurrency group)."""
+TRUSTED_ASSOCIATION = (
+    'contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]\'), github.event.comment.author_association)'
+)
+PLATFORM_APP_CLAUSE = (
+    "(github.event.comment.user.type == 'Bot' && "
+    'contains(fromJSON(\'["dfx-agent[bot]","dfx-agent-ci[bot]"]\'), github.event.comment.user.login))'
+)
+"""The platform Apps whose comments count (ADR-902): a pull request one of them opened gets its Review 1 comment from
+that App, which has no trusted author association and is no collaborator. Any other bot is refused."""
+TRUSTED_POSTER = f"({TRUSTED_ASSOCIATION} || {PLATFORM_APP_CLAUSE})"
 GUARD_CONDITION = (
     "${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == "
     "'issue_comment' && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || "
-    "contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && "
-    'contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]\'), '
-    "github.event.comment.author_association)) || "
+    "contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && " + TRUSTED_POSTER + ") || "
     "(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled' && "
     "github.event.workflow_run.conclusion != 'skipped' && (github.event.workflow_run.event == 'pull_request' || "
     "github.event.workflow_run.event == 'workflow_dispatch')) }}"
@@ -87,9 +95,7 @@ SERIALIZED_GROUPS: dict[str, str | None] = {
         "${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && "
         "format('a38-pr-guard-sweep-{0}', github.repository) || (github.event_name == 'workflow_dispatch' || "
         "(github.event_name == 'issue_comment' && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || "
-        "contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && "
-        'contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]\'), '
-        "github.event.comment.author_association)) || "
+        "contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && " + TRUSTED_POSTER + ") || "
         "(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled' && "
         "github.event.workflow_run.conclusion != 'skipped' && (github.event.workflow_run.event == 'pull_request' || "
         "github.event.workflow_run.event == 'workflow_dispatch'))) && format('a38-pr-guard-pr-{0}-{1}', "
@@ -141,8 +147,7 @@ GATE_CONDITION = (
     "github.event.issue.pull_request && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && "
     "(contains(github.event.comment.body, 'First review with ') || "
     "contains(github.event.comment.body, 'Erster Review mit ')) && "
-    "contains(github.event.comment.body, '\"defects\":0') && "
-    'contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]\'), github.event.comment.author_association))'
+    "contains(github.event.comment.body, '\"defects\":0') && " + TRUSTED_POSTER + ")"
 )
 """The exact condition of the gate's job: every other comment gives a skipped job, which takes no runner."""
 GATE_PERMISSIONS = {"actions": "write", "contents": "read", "issues": "read", "pull-requests": "read"}
@@ -482,6 +487,8 @@ def _gate_breaches(data: dict[Any, Any]) -> list[str]:
         "reviews = [comment for comment in comments if review1_head(comment) == head]",
         "if not any(may_write(repo, comment) for comment in reviews):",
         'WRITERS = {"write", "maintain", "admin"}',
+        'PLATFORM_APPS = {"dfx-agent[bot]", "dfx-agent-ci[bot]"}',
+        'return user.get("type") == "Bot" and user.get("login") in PLATFORM_APPS',
         "inputs = declared(repo, workflow, head)",
     )
     if not all(pin in script for pin in pins):
@@ -881,8 +888,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: d["jobs"]["guard"].update(
             {
                 "if": GUARD_CONDITION.replace(
-                    ' && contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]\'), '
-                    "github.event.comment.author_association)",
+                    " && " + TRUSTED_POSTER,
                     "",
                 )
             }
@@ -995,8 +1001,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: d["jobs"][GATE_JOB].update(
             {
                 "if": GATE_CONDITION.replace(
-                    ' && contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]\'), '
-                    "github.event.comment.author_association)",
+                    " && " + TRUSTED_POSTER,
                     "",
                 )
             }
@@ -1214,6 +1219,53 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         for name, job in sorted(LIGHT_JOBS)
         for label, value in (("true", True), ("expression", "${{ inputs.head != github.sha }}"))
     ],
+    # the platform Apps' Review 1 comments count; any other bot does not
+    (
+        "A1-gate-without-platform-apps",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update(
+            {"if": GATE_CONDITION.replace(TRUSTED_POSTER, f"({TRUSTED_ASSOCIATION})")}
+        ),
+        "the gate condition changed",
+    ),
+    (
+        "A2-gate-any-bot",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update(
+            {"if": GATE_CONDITION.replace(PLATFORM_APP_CLAUSE, "(github.event.comment.user.type == 'Bot')")}
+        ),
+        "the gate condition changed",
+    ),
+    (
+        "A3-gate-login-without-type",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update(
+            {"if": GATE_CONDITION.replace("github.event.comment.user.type == 'Bot' && ", "")}
+        ),
+        "the gate condition changed",
+    ),
+    (
+        "A4-guard-without-platform-apps",
+        "a38-guard.yml",
+        lambda d: d["jobs"]["guard"].update(
+            {"if": GUARD_CONDITION.replace(TRUSTED_POSTER, f"({TRUSTED_ASSOCIATION})")}
+        ),
+        "takes a runner on issue_comment",
+    ),
+    (
+        "A5-guard-any-bot",
+        "a38-guard.yml",
+        lambda d: d["jobs"]["guard"].update(
+            {"if": GUARD_CONDITION.replace(PLATFORM_APP_CLAUSE, "(github.event.comment.user.type == 'Bot')")}
+        ),
+        "takes a runner on issue_comment",
+    ),
+    (
+        "A6-gate-script-without-the-allowlist",
+        GATE_FILE,
+        lambda d: _gate_script(d, 'PLATFORM_APPS = {"dfx-agent[bot]", "dfx-agent-ci[bot]"}', "PLATFORM_APPS = set()"),
+        "the dispatch head check changed",
+    ),
     # D2) private members (CONTRIBUTOR) pass the conditions; the gate checks write access itself
     (
         "D2-gate-without-contributor",
@@ -1681,6 +1733,7 @@ def review_comment(
     duplicate: bool = False,
     fences: int = 1,
     login: str = "reviewer",
+    user_type: str = "User",
 ) -> dict[str, Any]:
     """A first-run review comment as the platform (`Review session <ID>`) or a local run (`<reviewer>`) titles it."""
     block = json.dumps(
@@ -1694,7 +1747,7 @@ def review_comment(
         f"EN:\n{title}\nReady after 2 review passes.\n\n<details>\n\n<!-- A38-REVIEW:v1 -->\n{hidden}{inside}\n"
         "<!-- /A38-REVIEW:v1 -->\n\n</details>"
     )
-    return {"body": body, "author_association": association, "user": {"login": login}}
+    return {"body": body, "author_association": association, "user": {"login": login, "type": user_type}}
 
 
 WRITE = {"permission": "write", "role_name": "write"}
@@ -1936,6 +1989,29 @@ def test_a_poster_with_write_access_starts_the_gate_also_as_a_private_member(
     assert '"CONTRIBUTOR"' in GUARD_CONDITION
     calls = run_gate(tmp_path, comments=[review_comment(association=association, login=login)])
     assert _dispatched(calls) == sorted(LIGHT_FILES)
+
+
+@pytest.mark.parametrize("login", ["dfx-agent[bot]", "dfx-agent-ci[bot]"])
+def test_a_platform_app_s_review_1_comment_starts_the_gate_without_a_permission_check(
+    tmp_path: Path, login: str
+) -> None:
+    """A pull request a platform App opened gets its Review 1 comment from that App: author association NONE, no
+    collaborator (the fake answers 404 for it), yet the allowlisted login with `user.type` Bot dispatches."""
+    assert normal(PLATFORM_APP_CLAUSE) in normal(GATE_CONDITION)
+    assert normal(PLATFORM_APP_CLAUSE) in normal(GUARD_CONDITION)
+    comment = review_comment(association="NONE", login=login, user_type="Bot")
+    assert login not in PERMISSIONS
+    assert _dispatched(run_gate(tmp_path, comments=[comment])) == sorted(LIGHT_FILES)
+
+
+@pytest.mark.parametrize(
+    ("login", "user_type"),
+    [("dependabot[bot]", "Bot"), ("other-app[bot]", "Bot"), ("dfx-agent[bot]", "User"), ("dfx-agent", "Bot")],
+    ids=["dependabot", "other-app", "allowlisted-login-as-user", "login-without-bot-suffix"],
+)
+def test_any_other_bot_is_refused(tmp_path: Path, login: str, user_type: str) -> None:
+    comment = review_comment(association="NONE", login=login, user_type=user_type)
+    assert run_gate(tmp_path, comments=[comment]) == []
 
 
 def test_a_poster_without_write_access_gets_a_notice_and_nothing(tmp_path: Path) -> None:
@@ -2295,12 +2371,22 @@ RACE_RULE = (
 )
 
 
+APP_RULE = (
+    "A pull request a platform App opened gets its Review 1 comment from that App, whose account has no trusted author "
+    "association and is no collaborator, so the gate's and the guard's comment condition also accept a comment whose "
+    "`user.type` is `Bot` and whose login is on the explicit allowlist `dfx-agent[bot]`, `dfx-agent-ci[bot]`, and the "
+    "gate skips the permission check for it; any other bot is refused. The CI controller uses the guard's count, which "
+    "compares numeric user IDs, so it accepts the bot author's own comment."
+)
+
+
 @pytest.mark.parametrize(
     "relative",
     ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md", "docs/a38.md", "docs/a38-guard.md"],
 )
 def test_the_docs_state_the_private_member_rule(relative: str) -> None:
     assert normal(ASSOC_RULE) in _doc(relative)
+    assert normal(APP_RULE) in _doc(relative)
 
 
 @pytest.mark.parametrize(

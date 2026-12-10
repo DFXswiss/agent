@@ -7,7 +7,8 @@
 # reviewer: `Review session <ID>` on the platform, the reviewer's name in a local review run, as the A38 guard counts
 # it - with `"defects":0` in its JSON (written without spaces, as the review comments are) and whose author is
 # OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR (a private organization member) and whose poster has write, maintain or
-# admin permission (checked in the job); every other comment gives a skipped job, which takes no runner. A spaced
+# admin permission (checked in the job), or one of the platform Apps `dfx-agent[bot]` and `dfx-agent-ci[bot]`
+# (`user.type` Bot, no permission check; any other bot is refused); every other comment gives a skipped job, which takes no runner. A spaced
 # `"defects": 0` does not match, so it starts nothing here (the CI controller, which uses the guard's parser, accepts
 # it); post the comment again in the compact form. This run is part of
 # the review process: it reads the comment and builds or tests nothing. It checks out nothing and runs no code of the pull request: with the workflow token it reads the pull request
@@ -62,7 +63,7 @@ jobs:
       (contains(github.event.comment.body, 'First review with ') ||
       contains(github.event.comment.body, 'Erster Review mit ')) &&
       contains(github.event.comment.body, '"defects":0') &&
-      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association))
+      (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association) || (github.event.comment.user.type == 'Bot' && contains(fromJSON('["dfx-agent[bot]","dfx-agent-ci[bot]"]'), github.event.comment.user.login))))
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -78,6 +79,9 @@ jobs:
 
           TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR"}
           WRITERS = {"write", "maintain", "admin"}
+          # The platform Apps: a pull request one of them opened gets its Review 1 comment from that App, whose account
+          # has no trusted author association and is no collaborator (ADR-902); any other bot is refused.
+          PLATFORM_APPS = {"dfx-agent[bot]", "dfx-agent-ci[bot]"}
           BEGIN, END = "<!-- A38-REVIEW:v1 -->", "<!-- /A38-REVIEW:v1 -->"
           TITLES = ("First review with ", "Erster Review mit ")
           FENCE = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
@@ -120,11 +124,17 @@ jobs:
               return data if isinstance(data, dict) else None
 
 
+          def platform_app(comment):
+              """The comment was posted by one of the platform Apps (`user.type` Bot and an allowlisted login)."""
+              user = comment.get("user") or {}
+              return user.get("type") == "Bot" and user.get("login") in PLATFORM_APPS
+
+
           def review1_head(comment):
               """The head a defect-free Review 1 comment of a trusted author names, else None: the review marker, a
               first-review title (any reviewer) in the visible text before the block, `defects` 0 and a full SHA."""
               body = comment.get("body")
-              if not isinstance(body, str) or comment.get("author_association") not in TRUSTED:
+              if not isinstance(body, str) or (comment.get("author_association") not in TRUSTED and not platform_app(comment)):
                   return None
               data = block(body)
               if data is None:
@@ -246,6 +256,8 @@ jobs:
           def may_write(repo, comment):
               """The poster has write, maintain or admin permission (a private organization member shows as
               CONTRIBUTOR); a poster who is no collaborator (404) has none; any other read error fails the gate."""
+              if platform_app(comment):
+                  return True  # a platform App is no collaborator; its allowlisted login stands for it
               login = (comment.get("user") or {}).get("login")
               if not isinstance(login, str) or not login:
                   return False
