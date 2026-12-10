@@ -304,7 +304,10 @@ no live log. Who may read the task reads the page; nobody else.
   checks in the runner and posts `error` "superseded by a newer head" on its statuses, a closed pull request or a head
   refused now cancels its checks, and the same head takes its running checks back (`ci.orphan_resumed number=<n>`), so
   they keep their VMs and do not run twice; the others log `ci.orphan_ended number=<n> reason=<reason>`. A cancel the
-  runner did not take (it was away or restarting) is sent again every tick until it is taken. Do not delete the ledger
+  runner did not take (it was away or restarting) is sent again every tick until it is taken. Every poll first reads
+  the open pull requests of all repositories and releases the outdated heads, and only then accepts new heads (a
+  tarball each, so the first poll after a restart takes minutes); while it does, the 10 s ticks go on between its heads,
+  so checks start, end and are cancelled during a long poll. Do not delete the ledger
   while the controller is stopped: without it a restart forgets the heads of the earlier start, whose checks then keep
   their VMs until they end and whose statuses stay `pending`.
 - **Heads an older controller forgot** (a version before the ledger, restarted while a head was queued or running): their

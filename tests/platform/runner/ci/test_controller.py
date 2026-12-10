@@ -1276,6 +1276,49 @@ def test_orphans_of_another_repository_wait_for_its_poll(tmp_path: Path) -> None
     assert "ci.orphan_resumed number=7 checks=2" in logs  # the second repository's head is followed again
 
 
+def test_a_poll_releases_outdated_heads_before_it_accepts_new_ones(tmp_path: Path) -> None:
+    """The acceptance of many heads is slow (a tarball each; after a restart every head is new): a superseded head
+    releases its checks before the first new head of the poll is accepted, wherever its pull request is listed."""
+    control, link, github, _clock, _logs = _controller(tmp_path)
+    _tick(control)
+    fetch = github.archive
+
+    async def archive(repository: Repository, sha: str, target: Path) -> int:
+        link.calls.append(("github.archive", {"sha": sha}))
+        return await fetch(repository, sha, target)
+
+    github.archive = archive  # type: ignore[method-assign]
+    newer = "c" * 40
+    github.open = [Pull(8, newer, "develop"), Pull(7, NEW, "develop")]  # the new pull request is listed first
+    asyncio.run(control.poll())
+    order = [op if op != "github.archive" else f"archive {body['sha'][:1]}" for op, body in link.calls]
+    assert order.index("cancel") < order.index("archive c") < order.index("archive b")
+
+
+def test_a_long_poll_ticks_between_its_heads(tmp_path: Path) -> None:
+    """While a poll accepts heads for longer than a tick, the ticks go on between them: a check of a head accepted early
+    starts before the poll ends."""
+    control, link, github, clock, _logs = _controller(tmp_path)
+    fetch = github.archive
+
+    async def slow(repository: Repository, sha: str, target: Path) -> int:
+        clock[0] += 6.0  # every tarball takes six seconds
+        return await fetch(repository, sha, target)
+
+    github.archive = slow  # type: ignore[method-assign]
+    github.open = [Pull(7, SHA, "develop"), Pull(8, NEW, "develop")]
+    asyncio.run(control.poll())
+    assert link.ops("check") == []  # before the first tick of this start nothing runs between
+    asyncio.run(control.advance())
+    started = len(link.ops("check"))
+    github.open = [Pull(7, "c" * 40, "develop"), Pull(8, "d" * 40, "develop"), Pull(9, "e" * 40, "develop")]
+    link.pulls[9] = PR_OWNER
+    asyncio.run(control.poll())
+    keys = [body["key"] for body in link.ops("check")[started:]]
+    assert any("@" + "c" * 40 in key for key in keys)  # pull request 7's new head started within the poll
+    assert not any("@" + "e" * 40 in key for key in keys)  # the last head was accepted after the last tick
+
+
 def _statuses_entry(statuses: str) -> dict[str, Any]:
     return {**config_data()["repositories"][0], "statuses": statuses}
 

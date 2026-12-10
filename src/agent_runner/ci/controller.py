@@ -604,6 +604,8 @@ class Controller:
     """Heads with open checks an earlier start followed (`LEDGER`) that this start has not decided on (`_settle`)."""
     cancels: dict[str, str] = field(default_factory=dict)
     """Check ID -> reason: cancels the runner has not taken yet, sent again every tick (`_send_cancels`)."""
+    advanced_at: float | None = None
+    """When the last tick began (`advance`); a long poll ticks between its heads (`_between`)."""
     ledger_loaded: bool = False
     ledger_text: str | None = None
     """The ledger as last written (`_save_ledger` writes only a change)."""
@@ -656,9 +658,14 @@ class Controller:
     # -- polling ---------------------------------------------------------------------------------------------------
 
     async def poll(self) -> None:
-        """Module docstring steps 1-6 for every repository, and the heads of the ledger (`_settle`)."""
+        """Module docstring steps 1-6 for every repository, and the heads of the ledger (`_settle`). Outdated heads go
+        first: the open pull requests of every repository are read and every head that is closed or superseded - and
+        every orphan that is - releases its checks before any new head is accepted, so the slow acceptance of many
+        heads (after a restart every head is new) never holds up a release. While the poll takes longer than a tick,
+        the ticks go on between its heads (`_between`)."""
         self._load_ledger()
         complete = True
+        listed: list[tuple[Repository, list[Pull]]] = []
         for repository in self.config.repositories:
             try:
                 pulls = await self.github.open_pulls(repository)
@@ -667,9 +674,15 @@ class Controller:
                 self.log(f"ci.github_failed call=open_pulls error={error.kind}")
                 complete = False
                 continue
+            listed.append((repository, pulls))
             await self._close_gone(repository, {pull.number for pull in pulls})
             for pull in pulls:
+                await self._supersede(repository, pull)
+            await self._settle(repository, pulls)
+        for repository, pulls in listed:
+            for pull in pulls:
                 await self._pull(repository, pull)
+                await self._between()
             await self._settle(repository, pulls)
             if self.migrations is not None:
                 await self.migrations.poll(repository, pulls)
@@ -678,6 +691,21 @@ class Controller:
             self.metrics.polled_at = self.clock()
         self.sweep_spool()
         self._save_ledger()
+
+    async def _supersede(self, repository: Repository, pull: Pull) -> None:
+        """End the head the controller follows for `pull` when the pull request has a newer head (`superseded`)."""
+        key = (repository.key, pull.number)
+        head = self.heads.get(key)
+        if head is not None and head.sha != pull.head_sha:
+            await self._end_head(head, "superseded", NEWER_HEAD)
+            del self.heads[key]
+
+    async def _between(self) -> None:
+        """A tick (`advance`) between two heads of a poll once `TICK_S` passed since the last one: a poll that accepts
+        many heads (after a restart every head is new) must not hold up the start, the follow-up and the cancels of the
+        checks. Before the first tick of this start nothing runs between."""
+        if self.advanced_at is not None and self.clock() - self.advanced_at >= TICK_S:
+            await self.advance()
 
     # -- the ledger (module docstring, "The ledger") ----------------------------------------------------------------
 
@@ -936,15 +964,13 @@ class Controller:
 
     async def _pull(self, repository: Repository, pull: Pull) -> None:
         key = (repository.key, pull.number)
+        await self._supersede(repository, pull)  # `poll` did it already; a head followed now is the pull's head
         head = self.heads.get(key)
         if head is not None:
-            if head.sha == pull.head_sha:
-                read, raw = await self._definition(repository, pull.base_ref)
-                if not read or raw == head.definition:
-                    return
-                await self._end_head(head, "superseded", NEW_DEFINITION)
-            else:
-                await self._end_head(head, "superseded", NEWER_HEAD)
+            read, raw = await self._definition(repository, pull.base_ref)
+            if not read or raw == head.definition:
+                return
+            await self._end_head(head, "superseded", NEW_DEFINITION)
             del self.heads[key]
         if self.refused.get(key) == pull.head_sha:
             return
@@ -1071,6 +1097,7 @@ class Controller:
         that ended still owe (`ending`), start queued checks while there is capacity and their head has its Review 1
         comment, read the running ones, post the statuses. First, though, the cancels the runner has not taken yet are
         sent again (`_send_cancels`), and last the ledger is written when it changed (`_save_ledger`)."""
+        self.advanced_at = self.clock()
         self._load_ledger()
         await self._send_cancels()
         try:
