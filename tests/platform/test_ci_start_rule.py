@@ -562,7 +562,8 @@ def _workflow_breaches(name: str, data: dict[Any, Any]) -> list[str]:
     if name in LIGHT_FILES:
         found += _light_trigger_breaches(name, on)
         # nothing at the workflow level may neutralise the fail-closed first step: no `defaults` (a default shell such
-        # as `true {0}` would replace bash), and the workflow `env` is exactly the pinned map (BASH_ENV, ENV,
+        # as `true {0}` would replace bash, a default `working-directory` would move it), and the workflow `env` is
+        # exactly the pinned map (BASH_ENV, ENV,
         # SHELLOPTS, BASHOPTS, BASH_FUNC_*, PATH and the like would change what bash runs)
         if "defaults" in data:
             found.append(f"{name}: workflow-level defaults in a light workflow")
@@ -753,6 +754,10 @@ OLD_GUARD = (
     "(github.event.workflow_run.conclusion == 'cancelled' || github.event.workflow_run.conclusion == 'skipped'))) }}"
 )
 """The guard condition before ADR-902: every human comment started a guard job."""
+
+DEFAULTS_BREACHES = (("shell", "true {0}"), ("working-directory", "/tmp/elsewhere"))
+"""`defaults.run` keys that would neutralise the first step: a default shell replaces bash, a default working directory
+runs it elsewhere (or fails it before `run`); every `defaults` at the workflow or job level is refused."""
 
 BREACHES: list[tuple[str, str, Any, str]] = [
     # D) the complete trigger set of every workflow, and the refused events
@@ -1345,21 +1350,23 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     # nothing outside the first step may neutralise it: no defaults, and exactly the pinned workflow and job env
     *[
         (
-            f"S1-workflow-defaults-{name}",
+            f"S1-workflow-defaults-{key}-{name}",
             name,
-            lambda d: d.update({"defaults": {"run": {"shell": "true {0}"}}}),
+            lambda d, key=key, value=value: d.update({"defaults": {"run": {key: value}}}),
             "workflow-level defaults",
         )
         for name in sorted(LIGHT_FILES)
+        for key, value in DEFAULTS_BREACHES
     ],
     *[
         (
-            f"S2-job-defaults-{name}",
+            f"S2-job-defaults-{key}-{name}",
             name,
-            lambda d, job=job: d["jobs"][job].update({"defaults": {"run": {"shell": "true {0}"}}}),
+            lambda d, job=job, key=key, value=value: d["jobs"][job].update({"defaults": {"run": {key: value}}}),
             "job-level defaults",
         )
         for name, job in sorted(LIGHT_JOBS)
+        for key, value in DEFAULTS_BREACHES
     ],
     *[
         (
@@ -2370,11 +2377,11 @@ its failure into a pass or a skip."""
         ("Always() && NULL == 0", True),
         ("always() && !(1 != '1')", True),
         ("success() ||", True),  # unreadable: refused
-        # the decided breach cases: with a status function only the three allowed forms pass
+        # the decided breach cases: with a status function only the two allowed forms pass
         ("always() == 1", True),
         ("failure() == '1'", True),
         ("always() && github.ref == 'refs/heads/main'", True),
-        # forms that cannot run after a failure but are outside the three allowed ones: refused all the same
+        # forms that cannot run after a failure but are outside the two allowed ones: refused all the same
         ("failure() && false", True),
         ("!always()", True),
         ("cancelled() && github.ref != ''", True),
@@ -2394,8 +2401,8 @@ its failure into a pass or a skip."""
         ("${{ success() && '${{ always() }}' }}", True),
         ("github.ref != '}}'", True),
         ("${{ github.ref }} == 'x'", True),
-        # allowed: no status function (implicit success() &&), exactly success(), exactly cancelled(), or a
-        # top-level conjunction starting with success() &&
+        # allowed: no status function (implicit success() &&), exactly success(), or a top-level conjunction
+        # starting with success() && - never cancelled(), which is true when the run is cancelled after the failure
         ("github.event_name == 'push'", False),
         ("inputs.head != github.sha", False),
         ("${{ github.ref == 'refs/heads/develop' }}", False),
@@ -2416,8 +2423,9 @@ def test_a_later_step_condition_is_allowed_only_in_its_certain_forms(condition: 
 
 LATER_RULE = (
     "The first step's failure cannot be bypassed: it has exactly the keys `name`, `if`, `env` and `run`, the light "
-    "jobs carry no `continue-on-error`, and the `if:` of a later step either names no status function (GitHub's "
-    "implicit `success() &&` then holds) or is exactly `success()` or a top-level conjunction "
+    "jobs carry no `continue-on-error`, the light workflows and jobs carry no `defaults` (no default `shell` or "
+    "`working-directory`) and exactly the pinned `env`, and the `if:` of a later step either names no status "
+    "function (GitHub's implicit `success() &&` then holds) or is exactly `success()` or a top-level conjunction "
     "starting with `success() &&` (function names compared without case, one `${{ }}` around the whole value "
     "unwrapped); a condition that then still contains `${{` or `}}` anywhere, also inside a string, is refused, "
     "since GitHub splits such a template into `format(...)` and drops the implicit `success() &&`, and so is every "
@@ -2432,7 +2440,8 @@ def test_the_adr_states_the_later_step_rule() -> None:
 
 SURROUNDING_RULE = (
     "Nothing around the first step may neutralise it either: the light workflows have no `defaults` at the workflow "
-    "or job level (a default shell such as `true {0}` would replace bash), and their workflow- and job-level `env` is "
+    "or job level (a default shell such as `true {0}` would replace bash, a default `working-directory` would move or "
+    "fail it before its `run`), and their workflow- and job-level `env` is "
     "exactly a pinned map, today empty (`BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `BASH_FUNC_*` or `PATH` would "
     "change what its bash runs)."
 )
