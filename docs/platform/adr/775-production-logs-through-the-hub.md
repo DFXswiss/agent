@@ -83,11 +83,14 @@ admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration
   as outside while the claim is open (`service.CLAIM_OPEN`). The claim closes when the hub applies a transition of the
   session other than `resuming` that the device wrote after it (`claims.answered`): the hub applies a device's items
   in their order, so a report written before the claim that arrives late never closes it, and a transition written
-  after it names the new access (a start and a resume store the chosen access before they create the guest session).
+  after it names the new access (a start, a start set up again on another VM - HOT-42, `Starter.restart` - and a
+  resume store the chosen access before they create the guest session; the position is read under the outbox's
+  numbering lock, so an item numbered before the claim and committed after it still counts below it).
   So a claim and an admission never interleave, and neither depends on how soon a report arrives. A claim the hub
   does not answer moves nothing outside: the start or resume is tried again (`model.access.ClaimUnanswered`; a start
   up to `CLAIM_ATTEMPTS` times within its turn, a resume up to `MAX_ATTEMPTS`), then the session fails
-  `model_access_unavailable`. The condition of
+  `model_access_unavailable`; a start set up again on another VM ends `model_access_unavailable` at once. The
+  condition of
   its rollout: this change is live on the hub and on every runner before `AGENT_HUB_CAPACITY_MOVE` is switched on
   together with a workgroup released for production logs - an older runner does not claim.
 

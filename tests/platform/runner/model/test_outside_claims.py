@@ -85,6 +85,41 @@ def test_a_start_outside_anthropic_is_claimed_first(store_dsn: str, hub: Hub) ->
     asyncio.run(main())
 
 
+def test_the_position_of_a_claim_waits_for_an_item_numbered_before_it(store_dsn: str) -> None:
+    """The hub closes a claim only with a transition above its position: an item numbered in a transaction that has not
+    committed yet when the claim reads the position must not end up above it - the position is read under the
+    numbering lock, so it waits for that commit and counts the item."""
+
+    async def main() -> None:
+        async with model_env(store_dsn) as env:
+            async with env.pool.connection() as reader:
+                before = await outbox.head(reader)
+            numbered, release = asyncio.Event(), asyncio.Event()
+
+            async def write() -> None:
+                # a writer as `outbox.enqueue` numbers: under the lock, which it holds until its commit
+                async with env.pool.connection() as writer, writer.transaction():
+                    await outbox._lock(writer)
+                    await writer.execute(
+                        "INSERT INTO runner.outbox (origin_seq, item_kind, body_ct) VALUES (%s, 'audit', %s)",
+                        (before + 1, b"sealed"),
+                    )
+                    numbered.set()
+                    await release.wait()
+
+            writing = asyncio.ensure_future(write())
+            await numbered.wait()
+            async with env.pool.connection() as reader:
+                reading = asyncio.ensure_future(outbox.head(reader))
+                await asyncio.sleep(0.3)
+                assert not reading.done()  # the writer has not committed: the position waits
+                release.set()
+                await writing
+                assert await reading == before + 1
+
+    asyncio.run(main())
+
+
 @pytest.mark.parametrize(
     ("answer", "expected"),
     [

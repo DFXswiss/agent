@@ -341,13 +341,15 @@ class Starter:
         """Set the start of `session` up again on another VM (HOT-42): its agent made no progress on its VM. The
         session stays `agent_starting` (the hub's start states only go forward); a VM of the workgroup other than the
         old one is booked for it (`avoid`) - from then on the journal of the old VM no longer speaks for it -, the
-        guest session on the old VM is stopped, and steps 2-4 run on the new VM; the next transition from the journal
-        names the new VM. A new subagent is set up again the same way: it has its own empty workspace and may run on
+        guest session on the old VM is stopped, and steps 2-4 run on the new VM - the access resolved anew is stored
+        before the guest session is created, as at a first start; the next transition from the journal names the new VM
+        and that access. A new subagent is set up again the same way: it has its own empty workspace and may run on
         another VM than its parent (ADR-364 addendum 1; its request is completed by the subagent area as at its start).
         False (logged `start_restart_failed`) when that is not possible: a session of a test workgroup (its VM is its
         task's own), no other VM, or a failed step. A step that fails for a reason a new attempt cannot help
         (`FINAL_REASONS`: the organization's skill source, ADR-433 section 5) raises its `StartFailed`, so the caller
-        ends the session with that reason instead of a retry."""
+        ends the session with that reason instead of a retry; so does a claim of an access outside Anthropic the hub did
+        not answer (`access.CLAIM_UNANSWERED`, ADR-775 section 3), as `model_access_unavailable` (`_final`)."""
         env = self.env
         sid, old = session.id, session.vm_id
         if old is None or vm_choice(desired) or await self._dedicated(old):
@@ -366,10 +368,15 @@ class Starter:
                 await self._check_guest(guest, desired)
                 env.watch(row)
                 choice, credential = await self._model(desired)
+                # the access is resolved anew (and claimed, ADR-775 section 3): stored before the guest session exists,
+                # as a first start does, so the next transition names the access the session runs on
+                await self._set(sid, model_access=choice.access, model_id=choice.model_id)
                 await self._create(guest, await self._request(desired, choice, vm_id=row.id), row.id)
                 await self._provision(guest, sid, credential)
         except StartFailed as exc:
             env.line(f"start_restart_failed session_id={sid} code={exc.reason}")
+            if exc.reason == access.CLAIM_UNANSWERED:
+                raise _final(exc) from exc
             if exc.reason in FINAL_REASONS:
                 raise
             return False
