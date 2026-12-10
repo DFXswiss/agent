@@ -189,6 +189,13 @@ class HubFake:
         """What still holds of a workgroup's stored default (`_placement_answer`; absent: all of it)."""
         self.vm_per_task: set[str] = set()
         """The test workgroups (ADR-112)."""
+        self.logs_released: dict[str, tuple[str, str]] = {}
+        self.logs_pages: list[dict[str, str]] = []  # the query of every GET /v1/workgroups/{wg}/logs
+        """The workgroups released for production logs (ADR-775): `(set_by, set_at)`."""
+        self.log_queries: dict[str, list[Json]] = {}
+        """The log queries the hub recorded per workgroup (ADR-775)."""
+        self.logs_refusal: tuple[int, Json] | None = None
+        """A refusal of the next `PUT /v1/workgroups/{wg}/logs`."""
         self.no_device: set[str] = set()
         self.model_outdated: list[str] = []
         """The devices of the orgs that have not announced the feature `task.model` (ADR-641, the hub's
@@ -596,6 +603,8 @@ class HubFake:
             ("GET", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/device-candidates", self.r_candidates),
             ("GET", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/placement", self.r_placement_get),
             ("PUT", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/placement", self.r_placement_put),
+            ("GET", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/logs", self.r_logs_get),
+            ("PUT", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/logs", self.r_logs_put),
             ("GET", r"/v1/tasks/(?P<task>[0-9a-f-]+)", self.r_task),
             ("GET", r"/v1/tasks/(?P<task>[0-9a-f-]+)/queue", self.r_task_queue),
             ("POST", r"/v1/tasks", self.r_task_create),
@@ -1035,6 +1044,39 @@ class HubFake:
         self.effective_placements.pop(wg, None)  # a default just stored holds (the hub checked it)
         return 200, self._placement_answer(wg)
 
+    def _logs_release(self, wg: str) -> Json:
+        found = self.logs_released.get(wg)
+        if found is None:
+            return {"released": False, "set_by": None, "set_at": None}
+        return {"released": True, "set_by": found[0], "set_at": found[1]}
+
+    def r_logs_get(self, request: Request, body: Any, wg: str) -> tuple[int, Any]:
+        """`GET /v1/workgroups/{wg}/logs` (ADR-775): the release and the record of the log queries (`log_queries`)."""
+        if set(request.query) - {"limit", "before"}:
+            return 400, {"error": "request_invalid"}
+        self.logs_pages.append(dict(request.query))
+        rows = self.log_queries.get(wg, [])
+        start = 0 if "before" not in request.query else int(request.query["before"])
+        limit = int(request.query["limit"])
+        more = start + limit < len(rows)
+        return 200, {
+            **self._logs_release(wg),
+            "configured": True,
+            "queries": rows[start : start + limit],
+            "next_before": str(start + limit) if more else None,
+        }
+
+    def r_logs_put(self, request: Request, body: Json, wg: str) -> tuple[int, Any]:
+        if set(body) != {"enabled"} or not isinstance(body["enabled"], bool):
+            return 400, {"error": "request_invalid"}
+        if self.logs_refusal is not None:
+            return self.logs_refusal
+        if body["enabled"]:
+            self.logs_released.setdefault(wg, (cast(str, request.user), "2026-12-07T10:00:00.000Z"))
+        else:
+            self.logs_released.pop(wg, None)
+        return 200, self._logs_release(wg)
+
     def r_task(self, request: Request, body: Any, task: str) -> tuple[int, Any]:
         found = self.tasks.get(task)
         if found is None:
@@ -1085,7 +1127,11 @@ class HubFake:
         if org is None or self._member(request, org) is None:
             return 404, {"error": "not_found"}
         if task in self.tasks:
-            return 200, {**self.tasks[task]["created"], "replayed": True}
+            # idempotency over `task_id` as the hub has it (`agent_hub.tasks.service`): the same request again is
+            # answered as before, a new sealing under the known ID is `409 id_conflict`
+            known = self.tasks[task]
+            same = known.get("body", body) == body
+            return (200, {**known["created"], "replayed": True}) if same else (409, {"error": "id_conflict"})
         # `start` (ADR-544): only the task.meta, and the main session starts without a first prompt; a captured task
         # (ADR-107) is the task.meta alone as well, without an agent: it waits as `todo` for its first prompt
         captured = body.get("start") is not True and self._task_events(wg, task, body["events"], ["task.meta"])
@@ -1114,7 +1160,7 @@ class HubFake:
         if captured:
             row["status"] = "todo"
         created = {"task": row, "session": {"session_id": uuid7()}, "events": []}
-        self.tasks[task] = {"task": row, "sessions": [], "transitions": [], "created": created}
+        self.tasks[task] = {"task": row, "sessions": [], "transitions": [], "created": created, "body": body}
         return 200, created
 
     def r_task_prompt(self, request: Request, body: Json, task: str) -> tuple[int, Any]:
@@ -1124,6 +1170,9 @@ class HubFake:
         wg = found["task"]["wg_id"]
         if not self._task_events(wg, task, [body["event"]], ["prompt"]):
             return 400, {"error": "invalid"}
+        if body.get("running_only") is True and (found["task"].get("state") == "closed" or found.get("main_ended")):
+            # as `agent_hub.tasks.service.add_prompt`: no new main session and no reopening, nothing stored
+            return 409, {"error": "orchestrator_unavailable", "detail": {"reason": "not_running"}}
         if found["task"].get("status") == "todo":  # the first prompt of a captured task starts it (ADR-107 section 5)
             found["task"]["status"] = "inProgress"
         self.store_event(wg, body["event"])

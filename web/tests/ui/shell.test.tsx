@@ -10,9 +10,11 @@ import { createStore } from '../../src/core/store';
 import { noteSession, setLiveState, setOnline } from '../../src/core/store/slices/connection';
 import { blockOrg } from '../../src/core/store/slices/orgs';
 import { boot } from '../../src/ui/app/boot';
+import { CATEGORIES } from '../../src/ui/categories';
 import { useAppEnv } from '../../src/ui/shell/context';
 import { errorCode } from '../../src/ui/shell/errors';
 import { loginTarget, needsUnlock, safeNext } from '../../src/ui/shell/guard';
+import { MENU_ICON_IDS, ShellIcon } from '../../src/ui/shell/icons';
 import { navTarget } from '../../src/ui/shell/Nav';
 import { browserSupported, type SupportScope } from '../../src/ui/shell/support';
 import { FakeAuthenticator } from '../core/account/authenticator';
@@ -103,6 +105,21 @@ describe('helpers', () => {
   });
 });
 
+describe('shell icons', () => {
+  it('renders every known menu and utility icon, and no icon for an extension id', () => {
+    const menuIconIds: readonly string[] = MENU_ICON_IDS;
+    expect(CATEGORIES.filter((category) => category.menu && !menuIconIds.includes(category.id))).toEqual([]);
+    for (const id of [...MENU_ICON_IDS, 'tasks', 'notifications', 'more', 'settings', 'account']) {
+      const { unmount } = render(<ShellIcon id={id} />);
+      expect(screen.getByTestId(`shell.icon.${id}`)).toBeInTheDocument();
+      expect(screen.getByTestId(`shell.icon.${id}`).querySelectorAll('path')).toHaveLength(1);
+      unmount();
+    }
+    const { container } = render(<ShellIcon id="extension" />);
+    expect(container.innerHTML).toBe('');
+  });
+});
+
 describe('boot', () => {
   const base = {
     fetch: async () => Response.json(CONFIG),
@@ -169,6 +186,11 @@ describe('layout', () => {
     const harness = await renderApp('/settings');
     await screen.findByTestId('login.page');
     expect(harness.router.state.location.search).toBe('?next=%2Fsettings');
+    expect(screen.getByTestId('shell.layout')).toHaveClass(
+      'grid-rows-[4rem_auto_auto_minmax(0,1fr)]',
+      'lg:grid-cols-[15rem_minmax(0,1fr)]',
+      'lg:grid-rows-[4rem_auto_minmax(0,1fr)]',
+    );
     expect(screen.getByTestId('shell.signin')).toBeInTheDocument();
     const brand = screen.getByTestId('shell.brand');
     expect(within(brand).getByRole('img', { name: 'DFX' })).toBeInTheDocument();
@@ -194,6 +216,22 @@ describe('layout', () => {
     expect(screen.getByTestId('shell.blocked.code')).toHaveTextContent('log_fork');
     act(() =>
       blockOrg(harness.app.store, 'x', { code: 'log_rollback', stored: null, served: { seq: 2, hash: 'g' }, lh: null }),
+    );
+  });
+
+  it('names a missing event head of a blocked org as none, like a missing log head', async () => {
+    let org = '';
+    const harness = await renderApp('/settings', {}, async (made) => {
+      org = (await onboard(made)).org!;
+    });
+    await screen.findByTestId('settings.page');
+    await act(async () => harness.router.navigate(`/o/${org}/x`));
+    // the log itself was refused: no event named a head
+    act(() =>
+      blockOrg(harness.app.store, org, { code: 'log_rollback', stored: null, served: { seq: 2, hash: 'g' }, lh: null }),
+    );
+    expect(screen.getByTestId('shell.blocked.evidence')).toHaveTextContent(
+      'stored head none, served head 2:g, event head none',
     );
   });
 
@@ -262,28 +300,86 @@ describe('layout', () => {
     const { MemoryRouter } = await import('react-router-dom');
     const harness = await renderApp('/login');
     const env = { app: harness.app, credentials: harness.auth, origin: ORIGIN };
-    const items = [{ id: 'bell', order: 1, Component: () => <span data-testid="bell">bell</span> }];
+    const items = [
+      { id: 'first', order: 1, Component: () => <span data-testid="header.first">first</span> },
+      { id: 'second', order: 2, Component: () => <span data-testid="header.second">second</span> },
+    ];
     const entries = [
       { id: 'home', order: 1, to: '/o/:org', labelKey: 'shell.brand' },
       { id: 'notes', order: 2, to: '/notifications', labelKey: 'shell.settings' },
     ];
     const page = render(
       <AppEnvProvider value={env}>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={['/o/o1']}>
           <Header items={items} />
           <Nav entries={entries} />
           <Nav entries={[entries[0]!]} />
         </MemoryRouter>
       </AppEnvProvider>,
     );
-    expect(page.queryByTestId('bell')).toBeNull();
-    expect(page.getAllByTestId('shell.nav')).toHaveLength(1);
-    expect(page.queryByTestId('shell.nav.home')).toBeNull();
+    const own = within(page.container);
+    expect(own.queryByTestId('header.first')).toBeNull();
+    expect(own.queryByTestId('header.second')).toBeNull();
+    expect(own.getByTestId('shell.nav')).toBeInTheDocument();
+    expect(own.queryByTestId('shell.nav.home')).toBeNull();
     act(() => {
       harness.app.store.update('session', (session) => ({ ...session, phase: 'unlocked', activeOrg: 'o1' }));
     });
-    expect(page.getByTestId('bell')).toBeInTheDocument();
-    expect(page.getAllByTestId('shell.nav.home')[0]).toHaveAttribute('href', '/o/o1');
+    const actions = own.getByTestId('shell.header.items');
+    expect(Array.from(actions.children).map((child) => child.getAttribute('data-testid'))).toEqual([
+      'header.first',
+      'header.second',
+      'shell.settings',
+    ]);
+    expect(own.getByTestId('shell.brand')).toHaveClass('h-16');
+    expect(own.getByTestId('shell.brand')).toHaveClass(
+      'px-2',
+      '[&_.dfx-logo]:w-12',
+      'sm:px-4',
+      'sm:[&_.dfx-logo]:w-[70px]',
+    );
+    expect(own.getByTestId('shell.header')).toHaveClass(
+      'col-span-2',
+      'row-start-1',
+      'grid',
+      'h-16',
+      'grid-cols-[8rem_minmax(0,1fr)]',
+      'sm:grid-cols-[10rem_minmax(0,1fr)]',
+      'lg:grid-cols-[15rem_minmax(0,1fr)]',
+    );
+    expect(own.getByTestId('shell.header')).not.toHaveClass('contents');
+    expect(own.getByTestId('shell.brand.text')).toHaveClass('font-bold', 'tracking-tight');
+    expect(own.getByTestId('shell.brand.text')).not.toHaveClass('hidden', 'sm:inline');
+    expect(own.getByTestId('shell.header.actions')).toHaveClass(
+      'col-span-2',
+      'h-16',
+      'justify-end',
+      'lg:col-span-1',
+      'lg:col-start-2',
+      'pl-32',
+      'sm:pl-40',
+    );
+    expect(actions).toHaveClass('h-16', 'gap-0', 'sm:gap-1');
+    expect(actions).not.toHaveClass('flex-wrap');
+    expect(within(harness.view.container).getByTestId('shell.layout')).toHaveClass(
+      'grid-cols-[4rem_minmax(0,1fr)]',
+      'sm:grid-cols-[10rem_minmax(0,1fr)]',
+    );
+    expect(own.getByTestId('shell.header.notices')).toHaveClass('row-start-2', 'lg:col-start-2');
+    expect(own.getByTestId('shell.settings')).toHaveAccessibleName('Account and settings');
+    expect(own.getByTestId('shell.settings')).toHaveClass('h-11', 'w-11');
+    expect(within(own.getByTestId('shell.settings')).getByTestId('shell.icon.account')).toHaveClass('h-6', 'w-6');
+    expect(own.getAllByTestId('shell.nav.home')[0]).toHaveAttribute('href', '/o/o1');
+    expect(own.getAllByTestId('shell.nav')[0]).toHaveClass('lg:col-start-1', 'lg:row-start-2');
+    expect(own.getAllByTestId('shell.nav.home')[0]).toHaveAttribute('aria-current', 'page');
+    expect(own.getAllByTestId('shell.nav.home')[0]).toHaveClass(
+      'rounded',
+      'aria-[current=page]:bg-blue-50',
+      'aria-[current=page]:text-blue-800',
+    );
+    expect(own.getAllByTestId('shell.nav.home')[0]).not.toHaveClass('rounded-lg');
+    expect(own.getAllByTestId('shell.icon.home')).toHaveLength(2);
+    expect(own.queryByTestId('shell.icon.notes')).toBeNull();
   });
 
   it('keeps one account entry in the header and no navigation links (ADR-765)', async () => {

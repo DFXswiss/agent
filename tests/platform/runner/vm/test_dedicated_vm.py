@@ -18,6 +18,7 @@ from agent_runner.vm.lifecycle import DEDICATED_GRACE_S, VmManager
 from agent_runner.vm.records import VmRow
 
 from .guests import NOW, ORG, WG_A, Harness
+from .test_broken import time_out_starts_of
 from .test_lifecycle import settings
 
 LATER = timedelta(seconds=DEDICATED_GRACE_S + 1)
@@ -121,6 +122,51 @@ def test_a_resume_takes_the_tasks_own_stopped_vm_and_a_vm_in_use_stays(harness: 
 
     assert sweep(harness, Retire("ctx", [RetireHook("test.flush", flush, pending)])) == [own.id]
     assert flushed == [own.id]  # the final checkpoints of a running VM are taken first
+
+
+def _resume(harness: Harness, task: str, own: VmRow, *, reconcile: bool = True) -> VmRow:
+    async def body(manager: VmManager) -> VmRow:
+        manager._reconciled.set()  # without `reconcile`: the start's reconciliation ran before the instance went
+        return await manager.ensure_vm(ORG, WG_A, prefer=[own.id], dedicated=task)
+
+    row: VmRow = harness.run(body, reconcile=reconcile)
+    return row
+
+
+def test_the_tasks_own_vm_that_does_not_start_again_is_set_aside_for_a_fresh_one(
+    harness: Harness, shared: VmRow
+) -> None:
+    """HOT-34 for a test task: both attempts of the restart of its own stopped VM fail; the VM is set aside and the
+    resume gets a fresh VM made for the task."""
+    task = str(uuid.uuid4())
+    own, session = start(harness, task)
+    harness.sql("UPDATE runner.session SET state = 'suspended' WHERE id = %s", (session,))
+    harness.run(lambda manager: manager.stop_vm(own.id))
+    time_out_starts_of(harness, own.lima_name)
+    fresh = _resume(harness, task, own)
+    assert fresh.id not in {own.id, shared.id}
+    assert harness.sql("SELECT dedicated_task_id::text AS t FROM runner.vm WHERE id = %s", (fresh.id,)) == [{"t": task}]
+    aside = harness.run(lambda manager: manager.broken())
+    assert [(item.vm_id, item.code) for item in aside] == [(own.id, "lima_timeout")]
+    # the task is over: its fresh VM goes, the one set aside keeps its disk for the analysis
+    end(harness, session)
+    harness.now += LATER
+    assert sweep(harness) == [fresh.id]
+    assert [row["state"] for row in harness.vms() if row["id"] == own.id] == ["stopped"]
+
+
+def test_the_tasks_own_vm_whose_instance_is_gone_gives_way_to_a_fresh_one(harness: Harness, shared: VmRow) -> None:
+    """HOT-38 for a test task: the instance of its own stopped VM is gone; the row goes and the resume gets a fresh VM
+    made for the task."""
+    task = str(uuid.uuid4())
+    own, session = start(harness, task)
+    harness.sql("UPDATE runner.session SET state = 'suspended' WHERE id = %s", (session,))
+    harness.run(lambda manager: manager.stop_vm(own.id))
+    harness.fake.instances.pop(own.lima_name)  # moved aside by hand, after the start's reconciliation
+    fresh = _resume(harness, task, own, reconcile=False)
+    assert fresh.id not in {own.id, shared.id}
+    assert [row["state"] for row in harness.vms() if row["id"] == own.id] == ["deleted"]
+    assert ("vm.restart_failed", {"vm_id": own.id, "code": "lima_instance_missing"}) in harness.logs
 
 
 def test_a_failed_delete_is_tried_again_and_a_vm_used_again_meanwhile_stays(harness: Harness, shared: VmRow) -> None:

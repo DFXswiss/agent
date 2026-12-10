@@ -77,6 +77,7 @@ DEVICE_HINTS = frozenset(
         "ping",
         "decertified",
         "browser",
+        "github_events",
     }
 )
 PUBLISHED_HINTS = DEVICE_HINTS - {"hello"}

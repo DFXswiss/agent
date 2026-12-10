@@ -225,7 +225,6 @@ def test_export_holds_context_transcript_and_workspace(
     key = cwd_key(str(base / "work"))
     assert names[0] == "context.json"
     transcript_files = [
-        f"file-history/{CID}/abc@v1",
         f"projects/{key}/{CID}.jsonl",
         f"projects/{key}/{CID}/subagents/agent-1.jsonl",
         f"projects/{key}/{CID}/tool-results/r1.txt",
@@ -236,7 +235,6 @@ def test_export_holds_context_transcript_and_workspace(
         f"transcript/projects/{key}/{CID}/subagents/agent-1.jsonl",
         f"transcript/projects/{key}/{CID}/tool-results/r1.txt",
         f"transcript/todos/{CID}-agent-{CID}.json",
-        f"transcript/file-history/{CID}/abc@v1",
         "work/a.txt",
         "work/run.sh",
         "work/src/b.py",
@@ -584,7 +582,7 @@ def test_stage_takes_an_exported_archive(
     raw = exported_archive(manager, context, control_client)
     reply = stage_raw(control_client, raw)
     assert reply.status == 200
-    assert reply.json() == {"files": 9, "bytes": reply.json()["bytes"]}
+    assert reply.json() == {"files": 8, "bytes": reply.json()["bytes"]}
     root = Path(contexts.stage_root(manager.paths.sessions_root))
     assert stat.S_IMODE(root.stat().st_mode) == 0o700
     found = contexts.staged(manager.paths.sessions_root, SESSION)
@@ -809,7 +807,7 @@ def test_restore_moves_transcript_and_workspace_into_the_new_sandbox(
     assert (claude / "projects" / key / CID / "tool-results" / "r1.txt").read_text() == f"result in {work}/a.txt"
     assert not (claude / "projects" / old_key).exists()
     assert (claude / "todos" / f"{CID}-agent-{CID}.json").exists()
-    assert (claude / "file-history" / CID / "abc@v1").read_text() == "old"
+    assert not (claude / "file-history").exists()  # never exported (ADR-072 addendum 2026-12-08)
     assert not (claude / "settings.json").exists()
     assert (work / "a.txt").read_text() == "alpha\n"
     assert (work / "src" / "b.py").exists()
@@ -849,6 +847,23 @@ def test_restore_moves_transcript_and_workspace_into_the_new_sandbox(
     argv = json.loads(Path(session_paths.launch_dir, f"{SESSION}.json").read_text())["argv"]
     assert argv[argv.index("--resume") + 1] == CID
     manager.stop(SESSION)
+
+
+def test_an_older_archive_with_a_file_history_is_still_staged_and_restored(
+    manager: sessions.SessionManager, control_client: ControlClient
+) -> None:
+    """The export leaves `file-history/<id>/` out since 2026-12-08 (ADR-072 addendum); a checkpoint of an older guest
+    still holds it and is staged and restored as before."""
+    raw = tar_of(
+        ("context.json", context_json()),
+        (f"transcript/projects/{OLD_KEY}/{CID}.jsonl", b"{}\n"),
+        (f"transcript/file-history/{CID}/abc@v1", b"old"),
+    )
+    assert stage_raw(control_client, raw).status == 200
+    manager.create(restore_request())
+    claude = Path(manager.paths.sessions_root, SESSION, "home", ".claude")
+    assert (claude / "file-history" / CID / "abc@v1").read_text() == "old"
+    manager.stop(SESSION)  # no capture thread outlives the test
 
 
 def test_restored_files_are_the_scanner_baseline_and_no_chat_flood(

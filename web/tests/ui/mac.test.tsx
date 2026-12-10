@@ -86,6 +86,11 @@ describe('chat item mac.state', () => {
     expect(screen.queryByTestId('chat.mac.state.runtime')).toBeNull();
   });
 
+  it('shows a box whose model and chip the runner does not know with them left empty, never as "null"', () => {
+    renderItem(mac({ model: null, chip: null }));
+    expect(screen.getByTestId('chat.mac.state.box').textContent).toBe('mini-01: , ');
+  });
+
   it('shows a waiting request with its place and reason', () => {
     renderItem(waiting());
     expect(screen.getByTestId('chat.mac.state.title').textContent).toBe(

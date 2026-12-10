@@ -1,7 +1,8 @@
 # ADR-320: The hosted orchestrator – one menu entry, set up in the background, kept across a pause and a VM switch; it only captures tasks and manages other sessions
 
 Status: Accepted (2026-11-30; §3 by the owner's decision of 2026-12-01; §1 model access and §1a by the owner's
-decision of 2026-12-04, see "Change of 2026-12-04"). §1 ("exactly one" and the replacement of another orchestrator)
+decision of 2026-12-04, see "Change of 2026-12-04"; its chat is also mirrored to the user's linked Telegram
+chats since ADR-706, see §3, pending the owner's E-57 decision). §1 ("exactly one" and the replacement of another orchestrator)
 superseded by [ADR-432](432-any-number-of-orchestrators.md) (2026-12-02); "exactly one per user" of the hosted
 orchestrator itself restored by [ADR-763](763-one-hosted-orchestrator-per-user.md) (2026-12-07, decision of the owner).
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - from P4 the orchestrator's state is sealed between the guest and the central executor and the runner carries only ciphertext; a runner device of the platform no longer seals or opens it under `CK` (§2); devices of an organization keep this decision until D-538-1 (§6).
@@ -79,7 +80,7 @@ developing itself.
 `SINCE_SQL`), the `reason` (the failure reason, the pause reason or the task's waiting reason), `until` (when a
 model-quota pause ends by itself), `prompt_waiting` (a prompt already waits undelivered for the session) and
 `resumable` (a prompt of the user continues it now: an ended one, a closed one - the prompt reopens its task, ADR-763
-§5 -, or a paused one unless only new credit ends the pause
+§5 (not a prompt with `running_only`, e.g. a Telegram text, ADR-706) -, or a paused one unless only new credit ends the pause
 or its quota is still used up - and never while a prompt already waits, so no page, tab or click sends a second one).
 A quota pause whose `until` has passed, or that the runner reported ended, is resumable: an idle session paused for
 quota stays suspended until its next prompt (`agent_runner.model.fallback`), and the runner delivers that prompt once
@@ -134,10 +135,28 @@ tool, no web search). [KONZEPT.md](../KONZEPT.md) stays unchanged.
 | stop or interrupt a session | `session stop`, `session interrupt` | `POST /v1/sessions/{session}/control` |
 | close a task | `task close` | `POST /v1/tasks/{task}/close` |
 | the working modes of a task (KOR-75; a field of the tasks it captures, rule [E-49](../KONZEPT.md#e-49): its person switches them in the web) | `modes list`, `task mode on\|off`, the connector tool `set_task_mode` | `GET /v1/modes`, `PUT` and `DELETE /v1/tasks/{task}/modes/{mode}` |
-| ask the user | in its own chat (no operation) | – |
+| ask the user | in its own chat (no operation; mirrored to the user's linked Telegram chats, ADR-706) | – |
 
 Plus `guide`, `search` and `status` (its own connection, a read) of the agent tool and the agent's own routes
 (`/v1/agent/...`).
+
+**Telegram (ADR-706, 2026-12-07).** Its own chat has a second channel: the runner of its device mirrors every assistant
+text of its main session to the Telegram chats its user linked explicitly, and a text from such a chat becomes a
+`prompt` of its task that the orchestrator's own agent tool signs (`telegram-prompt --session`, a command line of the
+guest, not of the model) – an instruction of its user like any other, marked as coming over Telegram. Nothing of this
+section changes: no operation, no tool, no route and no command of the model is added; the orchestrator cannot send
+to Telegram itself; connecting a bot is its user's step in the web or in their own terminal (an agent never runs
+`telegram connect` through the connector (the `USERS_OWN` refusal, reason `users_own_command`); the only exception is
+an account that is only an agent, whose agent runs `agent-platform telegram connect` on its own command line with the
+token on stdin, never in a conversation, ADR-706 §7), linking an account the
+user's step in the web or with the user's own agent (ADR-706 §8); the orchestrator can do neither. That the runner of its
+device opens the bot token and handles the texts in plaintext is the deviation from E-62 / ADR-538 named in ADR-706
+("Deviation from E-62 / ADR-538 (open owner decision)"): ADR-538 already places the bridge, its token and
+`telegram.link` at the central executor (Summary, §1, §4), only their package step (a §2 row and an entry in P4) waits
+for the owner's decision, and the deviation ends at the latest with P6, whose strip removes the credential cache the
+bridge reads the record through; the chat texts it handles are session content under
+ADR-538 §4a / P7 (D-538-3). Whether this channel agrees with E-57 (content-free messages
+to persons outside the platform) is pending the owner's [E-57](../KONZEPT.md#e-57) decision (ADR-706, [KONZEPT part D](../KONZEPT.md#d-offen)).
 
 The mode routes judge the orchestrator's agent as every agent inside a platform session
 ([ADR-098](098-working-modes.md) §3): switching off is open, switching on only for a mode its own task passes on
@@ -220,7 +239,7 @@ the harness brief), not of [KONZEPT.md](../KONZEPT.md):
    agent lane"
 2. The orchestrator makes the implementation decisions itself (exceptions, hosts, providers, build paths and the like)
    and records each with its reason in the prompt of the task it concerns; it asks the owner only for business
-   decisions, in its own chat. Verbatim: „ich verstehe nicht warum du das fragen musst, du bist doch für die umsetzung
+   decisions, in its own chat (which its user may also read and answer over Telegram, ADR-706). Verbatim: „ich verstehe nicht warum du das fragen musst, du bist doch für die umsetzung
    zuständig nicht ich"
 
 Both stay inside section 3: the orchestrator implements by capturing and instructing tasks, never by doing the work.
@@ -272,7 +291,8 @@ stays suspended until its next prompt (`agent_runner.model.fallback`), and the p
 
 Decision:
 - The orchestrator's task stays in the private organization (its chat and its reads stay sealed for the user alone,
-  ADR-082 §9.6, §4 above). Its **model access** is re-scoped: a main session whose effective profile is the built-in
+  ADR-082 §9.6, §4 above; since ADR-706 the same conversation also reaches the Telegram chats the user linked to
+  their own bot, a second channel of that chat, "Telegram" above). Its **model access** is re-scoped: a main session whose effective profile is the built-in
   `orchestrator` (no operation type) in the private organization of its owner in the verified log (private, the owner
   its only active user member: `orgs.book.private_refusal`, the test of the main orchestrator's keys) takes the pool
   (token files and shared subscriptions, `model.operator`) **of the first organization (by ID) of the owner that the
@@ -317,6 +337,10 @@ Decision:
   and read reach and lifts the limits bound to the name `orchestrator` (§3 lists them); a rollback keeps both
   snapshots, which the older hub, runner and guest apply as before (the renamed one as the same profile without those
   limits).
+- Telegram (ADR-706): the hosted orchestrator's conversation gets a second channel – the user's own bot
+  (`telegram_bot` record, `hub.telegram_bot_use`), explicitly linked accounts, inbound texts as prompts its agent tool
+  signs, every assistant text mirrored by the runner. Its rights stay those of §3; the bot's one destination is the user's
+  hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed; ADR-706 §10).
 
 ## Alternatives considered
 - A checkpoint of the whole conversation sealed under `CK` and stored at the hub: the hub would hold an object only the

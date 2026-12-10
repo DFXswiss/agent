@@ -155,9 +155,17 @@ RULES: tuple[TableRule, ...] = (
     TableRule("task_pin", ORG_ROWS),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
+    # every release request of a main session and its answer, kept for good (ADR-631, KONZEPT E-66)
+    TableRule("session_release", SESSION_ROWS, append_only=True),
     TableRule("vm", "wg_id = ANY(%(wgs)s) OR (wg_id IS NULL AND device_id = ANY(%(devices)s))"),
     TableRule("operation", ORG_ROWS),
     TableRule("operation_transition", OPERATION_ROWS, append_only=True),
+    # the CI checks of the org's sessions handed to a device with room (ADR-631 section 8): after session and device,
+    # kept after they ended (KONZEPT E-66); source and target are devices of the org's workgroups
+    TableRule("ci_handover", ORG_ROWS),
+    # instructions of a child on another device than its parent (ADR-631 section 7): they go with their child
+    TableRule("child_prompt", SESSION_ROWS),
+    TableRule("child_jobs", SESSION_ROWS),
     TableRule("dedupe_slot", WG_ROWS),
     TableRule("whiteboard_entry", ORG_ROWS),
     TableRule("session_ping", SESSION_ROWS),
@@ -168,6 +176,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("github_default", "(scope = 'org' AND scope_id = %(org)s) OR (scope = 'wg' AND scope_id = ANY(%(wgs)s))"),
     # the workgroups the org's company records are enabled for (ADR-113)
     TableRule("github_enablement", "wg_id = ANY(%(wgs)s)"),
+    # production logs (ADR-775): the release of a workgroup and the record of its log queries
+    TableRule("logs_release", "wg_id = ANY(%(wgs)s)"),
+    TableRule("log_query", WG_ROWS),
     # the App ID and slug of the org's company records that hold a GitHub App (ADR-681)
     TableRule("github_app", GITHUB_APP_ROWS),
     # the own rights profiles of the org and its workgroups (ADR-094)
@@ -200,6 +211,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_usage", "owner_id = ANY(%(users)s)"),
     TableRule("mailbox_use", "owner_id = ANY(%(users)s)"),  # KOR-74, ADR-099 section 3
     TableRule("personal_rules_use", "owner_id = ANY(%(users)s)"),  # ADR-478 section 3
+    # the bot of a user's hosted orchestrator and its status (metadata only; the token stays in the sealed record)
+    TableRule("telegram_bot_use", "owner_id = ANY(%(users)s)"),
     # the browsers of the org's users that get push notifications (ADR-456)
     TableRule("push_subscription", USER_ROWS),
     # model access with fallback (KOR-50, ADR-081): the limit of an owner, the snapshots and issuers of the devices,
@@ -271,7 +284,20 @@ EXCLUDED: Mapping[str, str] = {
         "the hub's private push key never leaves the hub (ADR-456): a restored hub creates a new one on first use and"
         " every app subscribes again with it at its next start"
     ),
+    "github_hook": (
+        "the platform's GitHub webhooks and their secrets, which never leave the hub (ADR-798 A1.2): no org's data; a"
+        " restored hub gets new hooks from a platform operator, who enters their secrets at GitHub"
+    ),
+    "github_delivery": (
+        "the platform-wide feed of GitHub's deliveries (ADR-798 A1.3), no org's data: devices read it from its current"
+        " end, and a missed delivery is covered by the slow fallback poll"
+    ),
+    "github_delivery_count": "hub-wide counters of received and refused GitHub deliveries per day: no org's data",
 }
+
+EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery"})
+"""The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
+table they cannot change, so `rebuild` neither locks nor digests them."""
 
 RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
 

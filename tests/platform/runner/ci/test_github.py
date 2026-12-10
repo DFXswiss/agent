@@ -125,6 +125,22 @@ def test_the_open_pull_requests_are_listed() -> None:
     assert [path for method, path in double.journal if method == "POST"] == ["/app/installations/11/access_tokens"]
 
 
+def test_the_title_and_the_label_names_of_a_pull_request_are_read() -> None:
+    """They only order the checks that wait for room (ADR-817); what is not text is left out."""
+    double = _github()
+    double.pulls[REPO] = [
+        pull_item(7, title="01a25600 - Unblocks develop", labels=[{"name": "unblocks-develop"}, {"name": "bug"}]),
+        pull_item(8, title=None, labels=[{"name": 5}, "x", {}, None]),
+        pull_item(9, labels="unblocks-develop"),
+    ]
+    found = asyncio.run(_app(double).open_pulls(config().repositories[0]))
+    assert [(pull.number, pull.title, pull.labels) for pull in found] == [
+        (7, "01a25600 - Unblocks develop", ("unblocks-develop", "bug")),
+        (8, "", ()),
+        (9, "", ()),
+    ]
+
+
 def test_a_pull_request_from_the_repository_itself_is_told_from_a_fork_by_repository_id() -> None:
     """A release rule serves no fork (spec 16 section 18.2): head and base are the same repository only when GitHub's
     numeric repository IDs are equal - a fork may have the same owner/name text in its head label, never the ID."""

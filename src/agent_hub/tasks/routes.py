@@ -121,10 +121,11 @@ class FieldsRequest(BaseModel):
 
 
 class PromptRequest(BaseModel):
-    """Body of `POST /v1/tasks/{task}/prompts`."""
+    """Body of `POST /v1/tasks/{task}/prompts` (`running_only`: `agent_hub.tasks.service` module docstring)."""
 
     model_config = ConfigDict(extra="forbid")
     event: dict[str, Any]
+    running_only: StrictBool = False
 
 
 class CloseRequest(BaseModel):
@@ -486,7 +487,7 @@ async def get_task(context: Context, principal: CurrentPrincipal, task: str) -> 
 @router.post("/v1/tasks/{task}/prompts", auth="browser", right="task:write")
 async def post_prompt(context: Context, principal: CurrentPrincipal, task: str, body: PromptRequest) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
-    write = functools.partial(service.add_prompt, author=actor(principal).id)
+    write = functools.partial(service.add_prompt, author=actor(principal).id, running_only=body.running_only)
     return await asyncio.to_thread(_run, context, write, user, path_id(task), body.event)
 
 

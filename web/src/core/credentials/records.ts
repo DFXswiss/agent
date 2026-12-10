@@ -46,6 +46,7 @@ import { type RequestsContext, RequestError } from '../requests/client';
 import { type CredentialEntry, setCredentials } from '../store/slices/credentials';
 import { logsIncomplete } from '../store/slices/orgs';
 import type { Store } from '../store/store';
+import { isTelegramBotBody } from './telegram-body';
 
 export type CredentialKind =
   | 'github'
@@ -55,7 +56,8 @@ export type CredentialKind =
   | 'dfx_debug'
   | 'personal_rules'
   | 'kas'
-  | 'cloudflare_pages';
+  | 'cloudflare_pages'
+  | 'telegram_bot';
 export const CREDENTIAL_KINDS = KINDS as readonly CredentialKind[];
 
 export const isCredentialKind = (value: unknown): value is CredentialKind =>
@@ -269,6 +271,7 @@ const BODY_CHECKS: Readonly<Record<CredentialKind, (value: unknown) => boolean>>
   personal_rules: isPersonalRulesBody,
   kas: isKasBody,
   cloudflare_pages: isCloudflarePagesBody,
+  telegram_bot: isTelegramBotBody,
 };
 
 /** Whether `body` is exactly what `contracts/credentials/<kind>.json` allows. */
@@ -291,7 +294,9 @@ export type Summary =
   | { readonly kind: 'dfx_debug'; readonly apiUrl: string; readonly wgs: readonly string[] }
   | { readonly kind: 'personal_rules'; readonly characters: number }
   | { readonly kind: 'kas'; readonly login: string }
-  | { readonly kind: 'cloudflare_pages'; readonly projects: readonly string[]; readonly wgs: readonly string[] };
+  | { readonly kind: 'cloudflare_pages'; readonly projects: readonly string[]; readonly wgs: readonly string[] }
+  /** Nothing of the Telegram bot: its one place is the settings section "Telegram" (rule E-61). */
+  | { readonly kind: 'telegram_bot' };
 
 /** The non-secret part of a checked body (`validBody`). */
 export function summarize(kind: CredentialKind, body: unknown): Summary {
@@ -300,6 +305,7 @@ export function summarize(kind: CredentialKind, body: unknown): Summary {
     case 'github':
       return { kind, login: value.login as string };
     case 'anthropic_api_key':
+    case 'telegram_bot':
       return { kind };
     case 'claude_subscription':
       return {

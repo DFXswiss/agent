@@ -401,3 +401,22 @@ Then switch a repository to `aggregate` in this order:
    `--repository ...,statuses=aggregate` (install writes the whole entry from its options) - and restart the
    controller (`sudo launchctl kickstart -k system/swiss.dfx.agent-ci`). New heads get `agent/ci` only; statuses
    already on a commit stay there.
+
+## 10. A public repository whose suites run on the platform CI (ADR-817, ADR-863)
+
+`DFXswiss/agent` can let the platform CI check the heads of its pull requests: its `.agent/ci.json` runs
+`scripts/agent_ci_check.py`. Its GitHub workflows no longer hand anything over: since ADR-863 their heavy suites have
+no pull request trigger and run only on a manual start, so there is no gate that holds or delegates a head and no
+release workflow (`platform-review-hold.yml` is gone; `CONFIG.platform_ci` of `scripts/review_hold.py` no longer
+exists). It is built switched off; switching it on would run the suites on every pull request head again, which ADR-863
+leaves to an explicit start, and narrows KONZEPT E-54 for the repository: both are the owner's decision (ADR-817
+section 6). After that decision:
+
+1. Install the app on the repository (section 5) and give the repository an entry with `statuses=aggregate` (or
+   `checks`) and the release rules of the repository:
+   `--repository repo=DFXswiss/agent,org=…,wg=…,task=…,session=…,size=xlarge,statuses=aggregate,release=develop>staging,release=staging>main`.
+2. Verify on one pull request a session opened: `agent/ci` appears within a poll (`pending`, "waiting for the
+   defect-free Review 1 comment of this head"), and after its Review 1 comment the four checks run and the page of the
+   head shows their logs. A commit status that is not `success` keeps the pull request from becoming ready.
+
+To switch off, remove the repository's entry (no new `agent/ci`; a head that already shows `pending` needs a new push).

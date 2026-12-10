@@ -22,6 +22,10 @@ from agent_guest.routing import HttpError, Request, Response, Route, json_respon
 from agent_guest.state import StateError
 
 SESSION_ID = {"id": "common.json#/$defs/uuid"}
+CREATE_MAX_BODY = 8 * 1024 * 1024
+"""The largest ``POST /v1/sessions``: an initial prompt of 256 Ki characters, a context of 64 Ki and personal rules of
+20 000, each up to 6 bytes per character as JSON escapes, next to the largest organization skill set (ADR-433: 1 MiB
+of content as base64url and 64 x 64 files with their paths), about 4.7 MB together."""
 
 
 def create(context: ControlContext, request: Request) -> Response:
@@ -59,9 +63,8 @@ def startup(context: ControlContext) -> None:
 
 STARTUP = startup
 ROUTES = [
-    # The initial prompt may have 256 Ki characters, up to 6 bytes each as JSON escapes.
     Route(
-        "POST", "/v1/sessions", create, request_schema="guest/sessions-create.request.json", max_body=2 * 1024 * 1024
+        "POST", "/v1/sessions", create, request_schema="guest/sessions-create.request.json", max_body=CREATE_MAX_BODY
     ),
     Route(
         "POST",

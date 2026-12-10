@@ -14,6 +14,8 @@ import { appBadge } from '../../push/start';
 import { useOpen } from '../../screens/notifications/useOpen';
 import { NotificationText, useNames } from '../../screens/notifications/text';
 import { useAppEnv } from '../context';
+import { HEADER_ICON_BUTTON, ShellIcon } from '../icons';
+import { HeaderNotice } from './joined';
 
 export const TOAST_MS = 6_000;
 
@@ -77,14 +79,11 @@ export function Bell() {
     <>
       <Link
         to="/notifications"
-        className="relative flex min-h-11 min-w-11 items-center justify-center"
+        className={HEADER_ICON_BUTTON}
         aria-label={unread > 0 ? t('notifications.bell.unread', { count: unread }) : t('notifications.bell')}
         data-testid="bell.link"
       >
-        <svg aria-hidden="true" viewBox="0 0 24 24" className="h-6 w-6 fill-none stroke-current stroke-2">
-          <path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8" />
-          <path d="M10 20a2 2 0 0 0 4 0" />
-        </svg>
+        <ShellIcon id="notifications" className="h-6 w-6" />
         {unread > 0 && (
           <span
             className="absolute right-0 top-0 min-w-5 rounded-full bg-red-700 px-1 text-center text-xs text-white"
@@ -94,18 +93,15 @@ export function Bell() {
           </span>
         )}
       </Link>
-      {/* Below `md` the toasts are the header's last row, in the flow: fixed at the bottom they covered a page's last
-          actions (the chat composer's Send), fixed at the top the controls of a wrapped header. While empty the list
-          is taken out of the flow, so it adds no row (and no row gap) but stays in the tree as the live region. */}
-      <ul
-        aria-live="polite"
-        className="order-last flex basis-full flex-col gap-2 empty:absolute md:fixed md:bottom-4 md:left-4 md:z-30 md:basis-auto"
-        data-testid="bell.toasts"
-      >
-        {toasts.map((row) => (
-          <Toast key={row.notification_id} row={row} />
-        ))}
-      </ul>
+      {/* Toasts use the notice row below the fixed-height action bar. While empty the list adds no row (and no row
+          gap) but stays in the tree as the live region. */}
+      <HeaderNotice>
+        <ul aria-live="polite" className="flex w-full flex-col gap-2 empty:hidden" data-testid="bell.toasts">
+          {toasts.map((row) => (
+            <Toast key={row.notification_id} row={row} />
+          ))}
+        </ul>
+      </HeaderNotice>
     </>
   );
 }

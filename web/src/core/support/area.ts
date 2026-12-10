@@ -192,7 +192,7 @@ export async function readEntries(
       continue;
     }
     try {
-      const { header, authorSig } = await checkEvent(item.event, opened.log, options);
+      const { header, authorSig, authorKind } = await checkEvent(item.event, opened.log, options);
       const key = opened.keys.get(epochKey(WG, wg, header.epoch as number));
       if (key === undefined) {
         out.push({ ...entry, status: 'locked', header });
@@ -200,7 +200,7 @@ export async function readEntries(
       }
       const plaintext = await openEvent(key, item.event, b64uDecode(authorSig));
       const body = parseBody(plaintext);
-      out.push({ ...entry, status: 'verified', header, body, bodyBytes: plaintext.length });
+      out.push({ ...entry, status: 'verified', header, body, bodyBytes: plaintext.length, authorKind });
     } catch (error) {
       out.push(unverifiable(entry, refusalCode(error)));
     }

@@ -125,6 +125,10 @@ STARTING = (
 """Session states of a start in flight (ADR-626): placed on the device, not working yet, so the CPU load the device
 reports does not hold the session yet (`Candidate.starting`; a main session waiting at its terminal is left out,
 `starting`)."""
+WORK = "work"
+"""The VM-QUEUE kind of a work VM start."""
+WORK_KINDS = frozenset({WORK})
+"""The starts that make a device's work starts wait (`work_waits`): work starts only."""
 
 
 def starting(connection: Connection, device_ids: list[str]) -> dict[str, int]:
@@ -240,22 +244,25 @@ def _readable_time(text: object) -> datetime | None:
         return None
 
 
-def _waited_long(sampled: datetime, entry: object) -> bool:
-    """Whether one entry of a queue is a work start that had waited longer than `WORK_WAIT_SECONDS` at `sampled`; an
-    entry of another kind, of an unexpected shape or with an unreadable `since` proves no wait."""
-    if not isinstance(entry, Mapping) or entry.get("kind") != "work":
+def waited_long(sampled: datetime, entry: object, kinds: frozenset[str] = WORK_KINDS) -> bool:
+    """Whether one entry of a queue is a start of one of `kinds` (default a work start, `WORK_KINDS`) that had waited
+    longer than `WORK_WAIT_SECONDS` at `sampled`; an entry of another kind, of an unexpected shape or with an unreadable
+    `since` proves no wait. Never raises: also the short device of ADR-631 judges each entry with it
+    (`agent_hub.capacity.room.slow_work`)."""
+    if not isinstance(entry, Mapping) or entry.get("kind") not in kinds:
         return False
     since = _readable_time(entry.get("since"))
     return since is not None and (sampled - since).total_seconds() > WORK_WAIT_SECONDS
 
 
-def work_waits(sampled: datetime, entries: object) -> bool:
-    """Whether a fresh VM start queue sampled at `sampled` (`fresh_queues`) holds a work start that had waited longer
-    than `WORK_WAIT_SECONDS` then (module docstring). Never raises for stored entries: an entry list of another type
-    proves no wait, an unreadable entry is passed over and the others are still judged."""
+def work_waits(sampled: datetime, entries: object, *, kinds: frozenset[str] = WORK_KINDS) -> bool:
+    """Whether a fresh VM start queue sampled at `sampled` (`fresh_queues`) holds a start of one of `kinds` (default a
+    work start, `WORK_KINDS`) that had waited longer than `WORK_WAIT_SECONDS` then (module docstring). Never raises for
+    stored entries: an entry list of another type proves no wait, an unreadable entry is passed over and the others are
+    still judged."""
     if not isinstance(entries, list):
         return False
-    return any(_waited_long(sampled, entry) for entry in entries)
+    return any(waited_long(sampled, entry, kinds) for entry in entries)
 
 
 def fresh_queues(connection: Connection, device_ids: list[Any], now: datetime) -> dict[Any, tuple[datetime, object]]:
@@ -348,6 +355,42 @@ def inputs(
     found = with_owner(connection, candidates(connection, wg_id, now, online_seconds), owner)
     found, is_pinned = pinned(found, pin)
     return Inputs(found, is_pinned)
+
+
+@dataclass(frozen=True)
+class Source:
+    """The device a task leaves: its ID, its kind and the organization that owns it (an org device)."""
+
+    device_id: str
+    kind: str
+    owner_org: str | None
+
+
+def elsewhere(
+    connection: Connection,
+    wg_id: UUID | str,
+    source: Source,
+    now: datetime,
+    *,
+    task_id: UUID | str,
+    owner: UUID | str,
+    online_seconds: int,
+) -> Inputs:
+    """The scheduler's candidates for a task of `owner` without the `source` device (with the task's chosen device),
+    only devices of the same organization when the source is an organization's own: the devices a task may move to
+    off a failed device (ADR-087 section 3, points 1-2) or off a device short of room (ADR-631 section 1)."""
+    found = inputs(connection, wg_id, now, online_seconds, pin=task_pin(connection, task_id), owner=owner)
+    rest = [item for item in found.candidates if item.device_id != source.device_id]
+    if source.kind == "org" and rest:
+        own = {
+            str(row[0])
+            for row in connection.execute(
+                "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND kind = 'org' AND owner_org = %s",
+                ([item.device_id for item in rest], source.owner_org),
+            )
+        }
+        rest = [item for item in rest if item.device_id in own]
+    return Inputs(rest, found.pinned)
 
 
 def without_device(connection: Connection, wg_id: UUID | str) -> NoPlacement:

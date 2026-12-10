@@ -5,26 +5,31 @@
 // capacity-low badge with what the hub found short (`capacity_reasons`) and its (i): the rule, with the device's
 // numbers. Every figure and verdict is the hub's (03-api.md section 4.5); the client only formats them. The texts of
 // the CPU, the reasons and the (i) are the lazily added area `capacity`.
+import '../../../core/i18n/lazy/device-card';
 import { useEffect, useRef, useState } from 'react';
 import '../../../core/i18n/lazy/capacity';
 import { useI18n } from '../../i18n';
-import { capacityReasons } from '../../../core/org/capacity';
+import { capacityReasons, count } from '../../../core/org/capacity';
 import { cpuDigits, type CpuUse, type HubDevice, memoryFigures } from '../../../core/org/devices';
 import { Explain } from '../../responsive/Explain';
 import { CapacityBadge, useCapacityText } from './CapacityBadge';
 
-/** One bar of the card: the busy share of a resource, red while it is short, and its text below it. */
-function Bar(props: {
+/** One bar of the card: the busy share of a resource, red while it is short, and its text below it; greyed (fill and
+ *  text) while its value is `stale` (a bar of the monitoring sample, ADR-760). */
+export function Bar(props: {
   readonly testId: string;
   readonly text: string;
   readonly share: number;
   readonly short: boolean;
   readonly now: number;
   readonly max: number;
+  readonly stale?: boolean;
 }) {
   const { testId, text, share, short, now, max } = props;
+  const stale = props.stale === true;
+  const fill = stale ? 'bg-gray-400' : short ? 'bg-red-700' : 'bg-blue-700';
   return (
-    <div className="flex flex-col gap-1" data-testid={testId} data-short={String(short)}>
+    <div className="flex flex-col gap-1" data-testid={testId} data-short={String(short)} data-stale={String(stale)}>
       <div
         role="meter"
         aria-valuemin={0}
@@ -33,12 +38,9 @@ function Bar(props: {
         aria-label={text}
         className="h-2 w-full max-w-xs overflow-hidden rounded bg-gray-200"
       >
-        <div
-          className={short ? 'h-full bg-red-700' : 'h-full bg-blue-700'}
-          style={{ width: `${Math.round(share * 100)}%` }}
-        />
+        <div className={`h-full ${fill}`} style={{ width: `${Math.round(share * 100)}%` }} />
       </div>
-      <span className="text-sm text-gray-700">{text}</span>
+      <span className={stale ? 'text-sm text-gray-600' : 'text-sm text-gray-700'}>{text}</span>
     </div>
   );
 }
@@ -81,6 +83,11 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
   const figures = memoryFigures(hub.capacity);
   // an empty queue says nothing: the line names it only while VMs wait
   const queued = figures.queued !== null && figures.queued.vms > 0 ? figures.queued : null;
+  // the installed RAM the runner reports (`memory_total_mib`), with the words that the bar counts the RAM above the
+  // reserve the system keeps, so its smaller total is not read as a second figure (ADR-760); the client computes no
+  // reserve (E-58)
+  const installed = (hub.capacity as unknown as Record<string, unknown>).memory_total_mib;
+  const physical = count(installed) ? installed : null;
   return (
     <div className="flex flex-col gap-2" data-testid="devices.item.capacity">
       <div className="flex flex-col gap-1" data-testid="devices.item.memory.block">
@@ -92,6 +99,11 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
           now={used}
           max={total}
         />
+        {physical !== null && (
+          <span className="text-sm text-gray-700 tabular-nums" data-testid="devices.item.memory.reserve">
+            {t('device-card.reserve', { installed: wholeGib(physical) })}
+          </span>
+        )}
         {(figures.promised !== null || queued !== null) && (
           // the promise and the queue beside the measured use: RAM promised or waited for is not RAM in use
           <span className="text-sm text-gray-700 tabular-nums" data-testid="devices.item.memory.promise">

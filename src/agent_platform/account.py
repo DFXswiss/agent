@@ -383,6 +383,18 @@ class Account:
         finally:
             self._reads, self.before_write = outer, writing
 
+    @contextlib.contextmanager
+    def rate_refusals(self) -> Iterator[None]:
+        """Within: a `429 rate_limited` of the hub is the call's failure at once, for a caller that handles it itself
+        (a route's own limit, or reads it paces itself); outside the signed client waits out the key's limit
+        (`agent_platform.hub`)."""
+        before = self.client.wait_rate
+        self.client.wait_rate = False
+        try:
+            yield
+        finally:
+            self.client.wait_rate = before
+
     def upgrade(self, path: str) -> tuple[str, dict[str, str]]:
         """The WebSocket URL and signed upgrade headers of `path` (`AgentClient.upgrade`)."""
         return self.client.upgrade(path)

@@ -539,22 +539,32 @@ def pull_changes(repo: Repo, pull: Pull) -> tuple[str, str, list[FileChange], in
     return head, base, changes, commits
 
 
-def mergeability(repo: Repo, item: Pull, known: bool) -> tuple[bool | None, str]:
+def mergeability(repo: Repo, item: Pull, known: bool, base_sha: str | None = None) -> tuple[bool | None, str]:
     """``mergeable`` and ``mergeable_state`` of a pull request: unknown (``null``, ``"unknown"``) while not computed
     and for a closed one; else whether the base merges into the head cleanly, with the state ``draft`` for a draft
-    (whatever ``mergeable`` is), ``dirty`` for a conflict and ``clean`` otherwise (`agent_doubles.github.repos`)."""
+    (whatever ``mergeable`` is), ``dirty`` for a conflict and ``clean`` otherwise (`agent_doubles.github.repos`).
+    `base_sha`: the base commit it was computed for, when that is not the base branch's tip (``mergeable_stale``)."""
     if item.state == "closed" or not known:
         return None, "unknown"
-    clean = repo.merges_cleanly(repo.branch(item.base) or "", repo.head_of(item) or "")
+    clean = repo.merges_cleanly(base_sha or repo.branch(item.base) or "", repo.head_of(item) or "")
     return clean, "draft" if item.draft else "clean" if clean else "dirty"
 
 
 def pull(
-    urls: Urls, world: World, repo: Repo, item: Pull, *, listed: bool = False, known: bool = False
+    urls: Urls,
+    world: World,
+    repo: Repo,
+    item: Pull,
+    *,
+    listed: bool = False,
+    known: bool = False,
+    base_sha: str | None = None,
 ) -> dict[str, Any]:
-    """A pull request (`listed`: the shorter form of ``GET …/pulls``; `known`: its mergeability is computed)."""
+    """A pull request (`listed`: the shorter form of ``GET …/pulls``; `known`: its mergeability is computed;
+    `base_sha`: the base commit its mergeability was computed for, when that is not the tip of the base branch - the
+    fault ``mergeable_stale``; ``base.sha`` is not changed by it)."""
     api = f"{urls.api}/repos/{repo.full_name}"
-    mergeable, mergeable_state = mergeability(repo, item, known)
+    mergeable, mergeable_state = mergeability(repo, item, known, base_sha)
     web = f"{urls.web}/{repo.full_name}"
     number = item.number
     head, base, changes, commits = pull_changes(repo, item)

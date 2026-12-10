@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/github_hook.retire.json",
+  "title": "audit detail github_hook.retire",
+  "description": "detail of audit rows with action github_hook.retire: a platform operator (actor_id) ended a GitHub webhook (target) of the GitHub owner owner with POST /v1/platform/github-hooks/{id}/retire (ADR-798 addendum 1, 03-api.md section 4.17); deliveries signed with its secret are refused from then on, its row and its deliveries stay. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "owner": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+    }
+  },
+  "required": [
+    "owner"
+  ],
+  "additionalProperties": false
+}

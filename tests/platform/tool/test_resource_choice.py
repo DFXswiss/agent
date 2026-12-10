@@ -358,7 +358,14 @@ def test_task_create_with_placement_and_show(tool: Tool, hub: HubFake, account: 
     shown = tool.run("task", "show", "--task", task)[1]
     assert (shown["waiting"], shown["next"]) == (None, None)
     assert shown["main_session"] == {"session_id": session, "state": "working", "running": True, "device_id": device,
-                                     "vm_id": "vm-0000000b", "model_id": None}  # fmt: skip
+                                     "vm_id": "vm-0000000b", "model_id": None, "binding": None}  # fmt: skip
+    # the binding of the main session (ADR-791), with its sentence
+    hub.tasks[task]["sessions"][3]["session"]["binding"] = {"family": "claude", "model_id": None}
+    assert tool.run("task", "show", "--task", task)[1]["main_session"]["binding"] == {
+        "family": "claude",
+        "model_id": None,
+        "text": "the family's default model on Claude subscriptions and API keys, for the whole session",
+    }
     hub.tasks[task]["sessions"] = None
     assert tool.run("task", "show", "--task", task)[1]["main_session"] is None
     assert tool.run("task", "show", "--task", task)[1]["device_failure"] is None
@@ -399,6 +406,15 @@ def test_task_show_prints_a_device_failure(tool: Tool, hub: HubFake, account: Us
     both = show(interrupted_at=since, failover_of=lost)["device_failure"]
     assert (both["interrupted_since"], both["continued_from"]) == (since, lost)
     assert both["text"].endswith(f"; continued after a device failure (from session {lost})")
+    # ADR-631 section 6 step 4: a session that repeats a turn cut on a device short of room names the move instead
+    assert show(failover_of=lost, cut=True)["device_failure"] == {
+        "interrupted_since": None,
+        "continued_from": lost,
+        "text": f"moved to a device with room; its cut turn continues there (from session {lost})",
+    }
+    assert show(failover_of=lost, cut=False)["device_failure"]["text"] == (
+        f"continued after a device failure (from session {lost})"
+    )
 
 
 def test_task_show_names_the_agent_state_and_the_last_change(tool: Tool, hub: HubFake, account: User) -> None:

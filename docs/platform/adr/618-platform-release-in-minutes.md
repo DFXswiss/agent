@@ -76,6 +76,7 @@ release commit):
    golden's pin (runner-installation.md §1), installed as the administrator the release command signs in as. The
    release only moves an installed Claude Code to the pin: a host without it gets none (rule
    [E-62](../KONZEPT.md#e-62), a device stripped per [ADR-538](538-a-runner-is-only-hardware.md) has none).
+   Amended 2026-12-08 (below): a device of the legacy path without it gets the pin.
 
 The one exception: a device whose running release is from before the drain (its first release after this change)
 switches without one - what still executes ends with `timeout` as before, and an operation the new runner executes
@@ -170,3 +171,16 @@ differs.
   the release settings on the operator's workstation remain an open deviation from E-50
   ([KONZEPT, Offene Abweichungen](../KONZEPT.md#d-offen)), closed by the signed pull deployment of D-1 (c): the device
   fetches its release itself.
+
+## Amendment (2026-12-08): the login program of a device of the legacy path
+
+On 2026-12-07 a platform device had no Claude Code on its host: every subscription login sent to it ended with
+`login_cli_failed`, an install by hand repaired it, and nothing recorded that step. Section 2 step 3 left such a host
+without it for good. From now on the host part installs the golden's pin also where Claude Code is missing, but only
+on a device of the legacy path - one that still has its login browser (`<runner home>/ms-playwright`), the same test
+that keeps the `login` extra in step 1 (`Device.login_path` of `scripts/release/runner_update.py`). A device stripped
+per [ADR-538](538-a-runner-is-only-hardware.md) has no login browser and still gets none. This is a fix of a function
+that still exists on the device until the strip, which rule [E-62](../KONZEPT.md#e-62) and ADR-538 §6 allow; the plan
+names it (`host=do`) and the release log records it (`release.host … claude=installed_<V>`). Until it is installed
+the runner announces `login.cli_missing` instead of `subscriptions` (05-runner.md section 11.2), so the hub sends no
+login there.

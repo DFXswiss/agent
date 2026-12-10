@@ -7,7 +7,8 @@
 //   renders the kinds it has a chat-item renderer for (`prompt`, `session.*`, `operation.*`, `workvm.*`, `test.run`,
 //   `browser.state`); of the `workvm.run` items of one job, the `test.run` items of one run and the `browser.state`
 //   items of one browser session only the latest is kept
-//   (the final one replaces the running one, `workvm.ts`);
+//   (the final one replaces the running one, `workvm.ts`); a `session.status` with the reason `instruction_accepted` or
+//   `instruction_ended` (the turn marks of a subagent on another device, ADR-631 section 7) is never shown, also not in the full view;
 // - unverifiable events whose (unchecked) header names the task, as neutral rows with the code – never as content,
 //   never dropped; pending and locked events appear once the reader settled them;
 // - `session.status` system rows for the session transitions `suspended`, `stopped` and `failed` and a row when the
@@ -83,6 +84,8 @@ export interface TimelineItem {
   readonly seq: number;
   readonly sessionId: string | null;
   readonly author: string | null;
+  /** The verified kind of the event's author (`EventEntry.authorKind`; events only). */
+  readonly authorKind?: string;
   /** The event ID of a verified event (the queue's withdrawals name prompts by it). */
   readonly eventId?: string;
   /** The decrypted body (events) or the system row's data. */
@@ -109,10 +112,22 @@ function timeOr(value: unknown, fallback: number): number {
 
 const isDeny = (body: unknown): boolean => isRecord(body) && body.decision === 'deny';
 
+/**
+ * The reasons of the marks with which the device of a subagent placed on another device than its parent names the
+ * instruction a turn began with (`instruction_accepted`, state `working`) and ended with (`instruction_ended`, state
+ * `idle`) (ADR-631 section 7, `agent_runner.subagents.remote.MARK`): a `session.status` that only orders the turn ends,
+ * never a row of the chat.
+ */
+export const INSTRUCTION_MARKS: ReadonlySet<unknown> = new Set(['instruction_accepted', 'instruction_ended']);
+
+const isMark = (kind: string, body: unknown): boolean =>
+  kind === 'session.status' && isRecord(body) && INSTRUCTION_MARKS.has(body.reason);
+
 function eventItem(entry: EventEntry, nodes: ReadonlyMap<string, SessionNode>, full: boolean): TimelineItem | null {
   const header = entry.header!;
   const kind = header.kind as string;
   if (HIDDEN_KINDS.has(kind) || (kind === 'session.hook' && !full && !isDeny(entry.body))) return null;
+  if (isMark(kind, entry.body)) return null;
   const session = typeof header.session === 'string' && header.session !== '' ? header.session : null;
   const node = session === null ? undefined : nodes.get(session);
   return {
@@ -123,6 +138,7 @@ function eventItem(entry: EventEntry, nodes: ReadonlyMap<string, SessionNode>, f
     seq: entry.scopeSeq,
     sessionId: session,
     author: header.author as string,
+    ...(entry.authorKind !== undefined && { authorKind: entry.authorKind }),
     eventId: header.id as string,
     body: entry.body,
     code: null,

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from agent_guest.schema import SchemaSet
-from agent_runner.github import operator_audit, tasks
+from agent_runner.github import events, operator_audit, tasks
 
 from ..credentials.kit import ALICE, BOB, Env, kit_env, pid
 
@@ -70,4 +70,5 @@ def test_the_area_registers_the_task() -> None:
     assert [(spec.name, spec.run) for spec in tasks.TASKS] == [
         ("github_operator_users", operator_audit.audit),
         ("github_branch_keeper", tasks.run_keeper),
+        ("github_events", events.run),
     ]

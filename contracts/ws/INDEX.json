@@ -129,6 +129,10 @@
         {
           "type": "browser",
           "data": "ws/device/browser.json"
+        },
+        {
+          "type": "github_events",
+          "data": "ws/device/github_events.json"
         }
       ],
       "from_client": [

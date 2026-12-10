@@ -1,5 +1,5 @@
-// The badge of a device's capacity warning (contracts/changes/CAPACITY-STATE.md) on the devices, monitoring and fleet
-// pages: it names what the hub found short (`capacity_reasons`, the hub's `Capacity.reasons`) - red while the host
+// The badge of a device's capacity warning (contracts/changes/CAPACITY-STATE.md) on the devices and fleet pages
+// (ADR-760): it names what the hub found short (`capacity_reasons`, the hub's `Capacity.reasons`) - red while the host
 // itself is short (CPU, really free memory, an older runner's slots), amber while RAM is really free but promised or
 // about to be taken by the device's queue. Without reasons (an older hub) it says the plain warning. The texts are the
 // lazily added area `capacity`. (`MemoryBadge` of the monitoring page has another job: the memory inside one VM.)

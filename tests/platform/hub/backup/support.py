@@ -70,6 +70,8 @@ class Estate:
     """The ID of the writer's further mailbox, released to a workgroup (KOR-74)."""
     rules: str = "01930028-0000-7000-8000-0000000000c4"
     """The ID of the writer's personal rules of a workgroup (ADR-478)."""
+    bot: str = "01930028-0000-7000-8000-0000000000c5"
+    """The ID of the writer's `telegram_bot` record (mirrored in `telegram_bot_use`)."""
 
     @property
     def org(self) -> str:
@@ -268,6 +270,13 @@ class Estate:
                 (self.session, now, now, device.id),
             ),
             (
+                # a release request of the session and the device's answer (ADR-631, KONZEPT E-66)
+                "INSERT INTO hub.session_release (session_id, seq, kind, at, requested_at, target, cut, need_mib,"
+                " outcome) VALUES (%s, 1, 'requested', %s, %s, %s, false, 4096, NULL),"
+                " (%s, 2, 'answered', %s, %s, %s, false, 4096, 'busy')",
+                (self.session, now, now, device.id, self.session, now, now, device.id),
+            ),
+            (
                 "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib,"
                 " created_at, state_at) VALUES ('vm-0000000a', %s, %s, 'running', 'g1', 2, 4096, 20, %s, %s),"
                 " ('vm-0000000b', %s, NULL, 'pool', 'g1', 2, 4096, 20, %s, %s)",
@@ -285,9 +294,25 @@ class Estate:
                 (operation, now),
             ),
             (
+                # a CI check the device handed away that ended, kept with its outcome (ADR-631 section 8, E-66)
+                "INSERT INTO hub.ci_handover (id, org_id, wg_id, task_id, session_id, source_id, target_id,"
+                " object_id, memory_mib, state, outcome, created_at, updated_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 8192, 'ended', '{\"state\": \"passed\"}', %s, %s)",
+                (new_id(), org, wg, self.task, self.session, device.id, device.id, new_id(), now, now),
+            ),
+            (
                 "INSERT INTO hub.dedupe_slot (wg_id, epoch, tag, operation_id, expires_at)"
                 " VALUES (%s, 1, 'tag-1', %s, %s)",
                 (wg, operation, now + timedelta(days=1)),
+            ),
+            # an instruction routed to a child on another device (ADR-631 section 7; any session stands in for it)
+            (
+                "INSERT INTO hub.child_prompt (operation_id, session_id, routed_at) VALUES (%s, %s, %s)",
+                (operation, self.session, now),
+            ),
+            (
+                "INSERT INTO hub.child_jobs (id, session_id, reported_at) VALUES (%s, %s, %s)",
+                (new_id(), self.session, now),
             ),
             (
                 "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at)"
@@ -333,6 +358,31 @@ class Estate:
                 "INSERT INTO hub.github_app (identity_id, app_id, slug, set_by, set_at) VALUES (%s, 4242, 'acme-bot',"
                 " %s, %s)",
                 (company, writer.id, now),
+            ),
+            (
+                # the workgroup released for production logs and one log query a session ran (ADR-775)
+                "INSERT INTO hub.logs_release (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, true, %s, %s)",
+                (wg, org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id,"
+                " triggered_by, device_id, logql, range_start, range_end, row_limit, direction, outcome, entries,"
+                " started_at, finished_at) VALUES (%s, 1, %s, %s, %s, %s, %s, %s, %s, '{app=\"api\"}', %s, %s, 100,"
+                " 'backward', 'ok', 3, %s, %s)",
+                (
+                    operation,
+                    org,
+                    wg,
+                    self.task,
+                    self.session,
+                    writer.id,
+                    writer.id,
+                    device.id,
+                    now - timedelta(hours=1),
+                    now,
+                    now,
+                    now,
+                ),
             ),
             (
                 # an own rights profile of the org (ADR-094)
@@ -554,6 +604,18 @@ class Estate:
             (
                 "INSERT INTO hub.personal_rules_use (credential_id, owner_id, wg_id, set_at) VALUES (%s, %s, %s, %s)",
                 (self.rules, writer.id, org, now),
+            ),
+            # the bot of the writer's hosted orchestrator with its status (the token only in the sealed record)
+            (
+                "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+                " created_at, is_primary) VALUES (%s, %s, 'telegram_bot', 1, 1, '{}', %s, %s, %s, %s, true)",
+                (self.bot, writer.id, secrets.token_bytes(40), secrets.token_bytes(64), now, now),
+            ),
+            (
+                # a bot the serving device confirmed: `ok` claims it (`telegram.store.report`)
+                "INSERT INTO hub.telegram_bot_use (id, credential_id, owner_id, bot_id, state, refused, blocked,"
+                " state_at, device_id, claimed) VALUES (%s, %s, %s, 123456789, 'ok', 2, 1, %s, %s, true)",
+                (new_id(), self.bot, writer.id, now, device.id),
             ),
             # a browser of the writer that gets push notifications (ADR-456)
             (

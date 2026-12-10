@@ -212,6 +212,9 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
     t.client.on(`POST /v1/tasks/${TASK}/prompts`, () => {
       throw new HubError('rate_limited', 429);
     });
+    // the working session's line below the input: the mode, then how to interrupt, each set off by a dot
+    expect(screen.getByTestId('claude.status.interrupt')).toHaveTextContent(/^· esc to interrupt$/);
+    expect(screen.getByTestId('claude.status')).toHaveTextContent(/^⏵⏵ don't ask on · esc to interrupt · /);
     const prompt = screen.getByTestId('chat.composer.prompt');
     fireEvent.change(prompt, { target: { value: 'first\nsecond' } });
     expect(screen.getByTestId('terminal.input')).toHaveAttribute('data-rows', '2');
@@ -360,5 +363,20 @@ describe('session screen', () => {
     const other = await taskWorld();
     await sessionPage(other, `/o/${other.org}/s/missing`);
     expect(await screen.findByTestId('session.error')).toHaveTextContent('Not available');
+  });
+
+  it('loads a session again with "Try again" after a failure that can pass', async () => {
+    const t = await taskWorld();
+    let down = true;
+    t.client.on(`GET /v1/sessions/${MAIN}`, () => {
+      if (down) throw new HubError('unavailable', 503);
+      return { session: sessionRow(t), children: [] };
+    });
+    t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: taskRow(t), sessions: [] }));
+    await sessionPage(t, `/o/${t.org}/s/${MAIN}`);
+    const failed = await screen.findByTestId('session.error');
+    down = false;
+    fireEvent.click(within(failed).getByTestId('load-error.retry'));
+    expect(await screen.findByTestId('session.title')).toBeInTheDocument();
   });
 });

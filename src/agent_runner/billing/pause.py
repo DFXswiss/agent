@@ -22,7 +22,9 @@ session, so no prompt is handed over in between:
    `CONTINUATION` (no user text; a stable prompt ID derived from the pause, so a repeated hand-over is the same prompt
    for the guest) with the platform's sender line `CONTINUATION_LINE` (ADR-083; an older guest gets it without); its
    turn keeps the acting user of the interrupted turn (`credentials.acting.continuation`, below); a session that was
-   idle stays suspended until its next prompt. `resumed_at` marks the pause done.
+   idle stays suspended until its next prompt. `resumed_at` marks the pause done. A continuation handed over also
+   takes on a turn a model rate limit ended (`model.retry.handed_over`), so that turn is not continued twice; a session
+   that was idle with such a turn is continued by the retry once credit is back (`model.retry`).
 
 **The person of the interrupted turn** (HOT-28): the pause records the acting user of the session's turn
 (`runner.credit_pause.actor_id`, `acting.TURN_ACTOR`); the continuation is stored with that person before it is handed
@@ -255,13 +257,15 @@ async def _continue(
         audit = acting.continued(
             task_id=current.task_id, session_id=session_id, prompt_id=continued, actor_id=actor, cause=CAUSE
         )
+    from agent_runner.model import retry  # noqa: PLC0415 - import cycle: the retry asks this module (`deferred`)
+
     async with env.transaction() as conn:
-        await conn.execute(
-            "UPDATE runner.credit_pause SET resumed_at = %s WHERE session_id = %s",
-            (datetime.fromtimestamp(env.wall(), UTC), session_id),
-        )
+        now = datetime.fromtimestamp(env.wall(), UTC)
+        await conn.execute("UPDATE runner.credit_pause SET resumed_at = %s WHERE session_id = %s", (now, session_id))
         await model_pauses.end(conn, env, session_id)  # one continuation for both pauses
         if audit is not None:
+            # it continues a turn a model rate limit ended as well: that retry is not handed over again
+            await retry.handed_over(conn, session_id, now)
             await env.outbox.enqueue(conn, "audit", audit)
 
 

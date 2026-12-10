@@ -2,7 +2,7 @@
 // jsdom (06-web.md sections 5.2, 8.2, 11 job 5): every state of the forms, the device-request flows with sealed device
 // responses (Claude login relay and automation, credential and mailbox checks), the list with delete, and that no
 // token, key or password reaches the DOM.
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bodyJson } from '../../src/core/encoding/json';
 import { sealResponse } from '../../src/core/crypto/request';
@@ -32,6 +32,7 @@ import {
   seed,
   SUBSCRIPTION,
 } from '../core/credentials/world';
+import { botBody, TOKEN as TELEGRAM_TOKEN } from '../core/credentials/telegram-hub';
 import { actor } from '../core/log/world';
 import { SHOWN, TASK_USAGE } from '../core/consumption/world';
 import { mount } from './chat-world';
@@ -122,11 +123,22 @@ function device(t: CredWorld) {
   };
 }
 
+/** The row of the world's device with the features it announced (a device that runs logins by default). */
+function deviceRow(t: CredWorld, features: readonly string[] = ['subscriptions']) {
+  return {
+    device_id: t.device.id,
+    kind: 'org',
+    org_id: t.org,
+    wg_ids: [t.wg],
+    online: true,
+    last_seen_at: null,
+    features,
+  };
+}
+
 async function world(): Promise<CredWorld> {
   const t = await credWorld();
-  t.client.on('GET /v1/me/devices', () => ({
-    devices: [{ device_id: t.device.id, kind: 'org', org_id: t.org, wg_ids: [t.wg], online: true, last_seen_at: null }],
-  }));
+  t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t)] }));
   return t;
 }
 
@@ -176,8 +188,21 @@ describe('credentials list', () => {
     await seed(t, 'anthropic_api_key', API_KEY, { version: 3 });
     await seed(t, 'claude_subscription', { ...SUBSCRIPTION, email: null }, { author: t.device });
     await seed(t, 'mailbox', MAILBOX);
+    await seed(t, 'telegram_bot', botBody());
+    // the credential world routes the record reads of the four kinds above; the Telegram bot's read is added here
+    t.client.on('GET /v1/me/credentials/telegram_bot', () => ({ record: t.hub.records.get('telegram_bot')!.record }));
     credentialsPage(t);
     expect(await screen.findByTestId('credentials.item.github.detail')).toHaveTextContent('Account octo-cat');
+    // the Telegram bot is named only: its one place is the section "Telegram"
+    expect(await screen.findByTestId('credentials.item.telegram_bot')).toHaveTextContent('Telegram bot');
+    expect(screen.queryByTestId('credentials.item.telegram_bot.detail')).toBeNull();
+    // no second control of the bot here: a link to the section "Telegram", which disconnects it
+    expect(screen.queryByTestId('credentials.item.telegram_bot.delete')).toBeNull();
+    const manage = screen.getByTestId('credentials.item.telegram_bot.manage');
+    expect(manage).toHaveAttribute('href', '/settings/connections#settings-telegram');
+    expect(manage).toHaveTextContent('Manage it in the section Telegram');
+    expect(screen.getByTestId('credentials.item.mailbox.delete')).toBeVisible();
+    expect(document.body.innerHTML).not.toContain(TELEGRAM_TOKEN.split(':')[1]);
     expect(screen.getByTestId('credentials.item.anthropic_api_key.version')).toHaveTextContent(/^Version 3, changed /);
     expect(screen.queryByTestId('credentials.item.anthropic_api_key.detail')).toBeNull();
     expect(screen.queryByTestId('credentials.item.claude_subscription.detail')).toBeNull();
@@ -188,6 +213,20 @@ describe('credentials list', () => {
     expect(screen.getByTestId('claude.connect')).toHaveTextContent('Connect again');
     expect(screen.getByTestId('mailbox.save')).toHaveTextContent('Replace mailbox');
     noSecrets();
+  });
+
+  it('summarises the personal rules by their length and points to their page', async () => {
+    const t = await world();
+    await seed(t, 'personal_rules', { text: 'Be brief.' });
+    // the credential world routes the record reads of its own kinds; the personal rules' read is added here
+    t.client.on('GET /v1/me/credentials/personal_rules', () => ({
+      record: t.hub.records.get('personal_rules')!.record,
+    }));
+    credentialsPage(t);
+    expect(await screen.findByTestId('credentials.item.personal_rules.detail')).toHaveTextContent(
+      '9 characters (edit them under Personal rules)',
+    );
+    expect(document.body.innerHTML).not.toContain('Be brief.');
   });
 
   it('shows the origin and expiry of a subscription token, an expired one highlighted (ADR-056 section 7)', async () => {
@@ -231,7 +270,28 @@ describe('credentials list', () => {
     );
     expect(screen.getByTestId('credentials.item.mailbox')).toHaveAttribute('data-status', 'unverifiable');
     expect(screen.getByTestId('credentials.item.mailbox.code')).toHaveTextContent('header_invalid');
+    expect(screen.getByTestId('credentials.item.mailbox.code')).toHaveTextContent('Delete it and store it again');
     expect(screen.getByTestId('mailbox.save')).toHaveTextContent('Save mailbox');
+  });
+
+  it('points an unverifiable Telegram bot to the section "Telegram", which has no "Delete" here', async () => {
+    const t = await world();
+    await seed(t, 'telegram_bot', botBody());
+    t.hub.records.set('telegram_bot', { ...t.hub.records.get('telegram_bot')!, record: 'junk' as never });
+    t.client.on('GET /v1/me/credentials/telegram_bot', () => ({ record: t.hub.records.get('telegram_bot')!.record }));
+    credentialsPage(t);
+    const code = await screen.findByTestId('credentials.item.telegram_bot.code');
+    expect(screen.getByTestId('credentials.item.telegram_bot')).toHaveAttribute('data-status', 'unverifiable');
+    expect(code).toHaveTextContent('Not verifiable (header_invalid): this record is not used.');
+    expect(code).not.toHaveTextContent('Delete it and store it again');
+    // the row names the section once: in its link, not again in the code's text
+    const row = screen.getByTestId('credentials.item.telegram_bot').textContent ?? '';
+    expect(row.split('Manage it in the section Telegram')).toHaveLength(2);
+    expect(screen.queryByTestId('credentials.item.telegram_bot.delete')).toBeNull();
+    expect(screen.getByTestId('credentials.item.telegram_bot.manage')).toHaveAttribute(
+      'href',
+      '/settings/connections#settings-telegram',
+    );
   });
 
   it('names the repair for a record whose author is no writer any more', async () => {
@@ -397,6 +457,34 @@ describe('device choice', () => {
 });
 
 describe('Claude subscription', () => {
+  it('offers no device whose login program is missing and names the cause (2026-12-07)', async () => {
+    const t = await world();
+    const d = device(t);
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, ['login.cli_missing'])] }));
+    credentialsPage(t);
+    fireEvent.click(await screen.findByTestId('claude.connect'));
+    const failed = await screen.findByTestId('claude.devices.failed');
+    expect(failed).toHaveAttribute('data-code', 'login_cli_missing');
+    expect(failed).toHaveTextContent('the login program is missing on the device');
+    expect(screen.queryByTestId('claude.start')).toBeNull();
+    // an online device that runs no login at all (an older runner): it is not called offline
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, [])] }));
+    fireEvent.click(screen.getByTestId('claude.devices.retry'));
+    expect(await screen.findByTestId('claude.devices.failed')).toHaveAttribute('data-code', 'device_outdated');
+    expect(screen.getByTestId('claude.devices.failed')).toHaveTextContent('needs a newer release of the device');
+    // a device that can run it but is offline: no device is online
+    t.client.on('GET /v1/me/devices', () => ({ devices: [{ ...deviceRow(t), online: false }] }));
+    fireEvent.click(screen.getByTestId('claude.devices.retry'));
+    await waitFor(() => expect(screen.getByTestId('claude.devices.failed')).toHaveAttribute('data-code', ''));
+    expect(screen.getByTestId('claude.devices.failed')).toHaveTextContent('No execution device is online.');
+    // once the program is there, the device is offered and the login goes to it
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t)] }));
+    fireEvent.click(screen.getByTestId('claude.devices.retry'));
+    fireEvent.click(await screen.findByTestId('claude.start'));
+    await screen.findByTestId('claude.waiting');
+    expect(d.sent[0]).toMatchObject({ kind: 'claude.login', follows: '' });
+  });
+
   it('connects through the relay: link, pasted code as follow-up, e-mail; the token never shows', async () => {
     const t = await world();
     const d = device(t);

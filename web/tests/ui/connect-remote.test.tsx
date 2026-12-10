@@ -8,8 +8,8 @@ import { act, configure, fireEvent, screen, waitFor } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { preparePrivateOrg } from '../../src/core/account/genesis';
 import { signIn } from '../../src/core/account/login';
-import { register } from '../../src/core/account/register';
-import { agentCode, fingerprint, formatCode, openHandover, returnCode } from '../../src/core/crypto/agent';
+import { register, type Registration } from '../../src/core/account/register';
+import { agentCode, fingerprint, formatCode, openHandover, returnCode, sealLabel } from '../../src/core/crypto/agent';
 import { Identity } from '../../src/core/crypto/keys';
 import { b64uDecode } from '../../src/core/encoding/b64u';
 import { formatTime } from '../../src/core/encoding/time';
@@ -97,10 +97,16 @@ async function world(remoteAtHub = true): Promise<World> {
 }
 
 /** A user with a private org, signed out (or signed in and unlocked) before the page renders. */
-async function account(w: World, path: string, signedIn = false) {
+async function account(
+  w: World,
+  path: string,
+  signedIn = false,
+  registered: (registration: Registration) => Promise<void> = async () => undefined,
+) {
   return renderApp(path, { hub: w.hub, auth: w.auth }, async (made) => {
     const invite = w.hub.addInvite();
     const registration = await register(made.app.anon, w.auth, invite);
+    await registered(registration);
     const login = await signIn({ anon: made.app.anon, credentials: w.auth, origin: ORIGIN });
     await made.app.begin(login);
     await made.app.unlock(registration.identity);
@@ -263,6 +269,20 @@ describe('the banner of a main orchestrator on another computer', () => {
     fireEvent.click(screen.getByTestId('shell.remote-agent.disconnect'));
     await waitFor(() => expect(screen.queryByTestId('shell.remote-agent')).toBeNull());
     expect(revoked).toBe(1);
+  });
+
+  it('names the computer of a remote main orchestrator whose label opens', async () => {
+    const w = await world();
+    await account(w, '/settings', true, async (registration) => {
+      const label_ct = await sealLabel(registration.identity.kemPublic(), OLD, registration.userId, {
+        name: 'Claude Code',
+        host: 'build-server',
+      });
+      w.agents = [{ ...row(OLD, 'active', true), label_ct }];
+    });
+    expect(await screen.findByTestId('shell.remote-agent')).toHaveTextContent(
+      'One of your orchestrators runs on another computer (build-server), connected',
+    );
   });
 
   it('appears in an open client once the notification of a remote pairing arrives', async () => {

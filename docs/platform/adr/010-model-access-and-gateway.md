@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-11-21)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the gateway in the VM forwards to the central model relay, which injects the provider credential (§3); on platform devices - devices of an organization keep this decision until D-538-1 (§6).
+Amended by [ADR-791](791-one-model-and-provider-family-per-session.md) (2026-12-08): the selection binds a session to
+the provider family of its first access and to its model for its lifetime; later selections stay in that family.
 
 - [KONZEPT](../KONZEPT.md): §4, §6, §14.4
 - Deviates from DESIGN.md: no

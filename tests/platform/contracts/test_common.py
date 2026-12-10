@@ -136,6 +136,12 @@ CASES: list[tuple[str, object, bool]] = [
     ("seq", 1.0, False),
     ("positive", 0, False),
     ("positive", 1, True),
+    # ADR-706: a counter of a Telegram bot (refused updates, blocked messages), the bound of its tables
+    ("telegram_counter", 0, True),
+    ("telegram_counter", 2147483647, True),
+    ("telegram_counter", -1, False),
+    ("telegram_counter", 2147483648, False),
+    ("telegram_counter", 1.5, False),
     ("epoch", 1, True),
     ("epoch", 0, False),
     ("agent_profile_name", "review", True),

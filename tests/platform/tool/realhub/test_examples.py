@@ -4,12 +4,15 @@
 Each command's `example` (`commands.Doc`, the text `search` shows) is run as written, with the identifiers of a
 prepared account put in for its placeholders (`<org_id>`, `<wg_id>` …; an identifier this account has none of becomes
 a well-formed unknown one), the optional parts `[…]` included, each alternative `a|b` run once and a `--wait` cut
-to one second (as the `--timeout` of `task wait`). Allowed are
+to one second (as the `--timeout` of `task wait` and the default wait of the commands of `SHORT_WAIT`). Allowed are
 success or a refusal on the merits with a `next` step; never `invalid_argument` (the tool refuses its own example),
 `request_invalid` (the hub refuses what the tool sent) or `internal` (a crash). `recover` gets the recovery code of
 an agent alone registered for it. The examples that cannot run here
 stand in `EXCEPTIONS` with their reason; every entry names a command that exists, and the commands that change or
-end the account run last (`LAST`).
+end the account run last (`LAST`); the ones that take the account's only organization run for an agent alone
+(`ALONE`). An example that renames what later examples name is undone right after it
+(`RESTORE`). The hub's limit of an agent is lifted, so no example is only refused with `429 rate_limited`. The
+examples run in `PARTS` tests, each on a hub and account of its own, a group of commands whole in one part (`parts`).
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.http import limits
 from agent_platform import cli, creds, lookup
 from agent_runner.crypto.ids import uuid7
 from tests.platform.tool.conftest import Tool, make_tool
@@ -47,18 +51,55 @@ EXCEPTIONS = {
     "passkey add": "opens the user's browser for the new passkey (test_security)",
     "github connect": "would take the token of the GitHub CLI logged in on the computer of the test (test_devicereq)",
     "subscriptions add-many": "reads the user's file of subscriptions and mailboxes (test_subscriptions_parallel)",
+    "optimize adopt": "takes the answer of a process analysis task, which this account has none of (test_optimize)",
+    "telegram-prompt": "the guest's own command in the hosted orchestrator's session VM, its input from the guest and "
+    "its hub requests through the relay (test_telegram_prompt, guest orchestrator test_telegram)",
 }
+# Commands whose example runs for an agent alone, with its one organization and workgroup put in: without `--org` and
+# `--wg` the window commands take the account's only organization, and the account of the other examples is in several.
+ALONE = ("window install", "window new")
 # Commands that change the account for the ones after them: run in this order at the end.
-LAST = ("task close", "wg archive", "member remove", "org leave", "agents revoke", "recover")
+LAST = ("task view delete", "task close", "wg archive", "member remove", "org leave", "agents revoke", "recover")
+# Commands whose example changes what the examples after it name: the example that puts it back, run right after it.
+RESTORE = {
+    "task view rename": 'agent-platform task view rename --org <org_id> --view "Security list" --name Security',
+}
+# Commands whose example waits for a device's answer for its default `--wait` (60 s), which the device double never
+# gives: the wait is cut to one second, as a written `--wait` is (the wait itself is not under test).
+SHORT_WAIT = ("mac restore",)
 REFUSED = {"invalid_argument", "internal"}
-HUB_REFUSED = {"request_invalid", "invalid_argument", "internal"}
+# `rate_limited`: the example did not run (the test lifts the agent's limit, so it never is a refusal on the merits)
+HUB_REFUSED = {"request_invalid", "invalid_argument", "internal", "rate_limited"}
 PLACEHOLDER = re.compile(r"<[^<>]*>|\$[A-Z]+|…|https://agent\.dfx\.swiss")
 STDIN_TEXT = "An example text kor67."
+# The examples run in this many parts, each a test of its own on a hub and account of its own, so no part comes near
+# the time limit of a test (`timeout` of tests/platform/pytest.ini); all of them in one test took about 100 s.
+PARTS = 4
 
 
 def commands() -> dict[str, str]:
     """Every command with its example, in the order of the tree."""
     return {entry.command: entry.doc.example for entry in lookup.entries(cli.build_parser())}
+
+
+def parts() -> list[list[str]]:
+    """The commands that run, in `PARTS` parts: each group of commands (the first word) whole in one part, the
+    largest groups first into the part with the fewest examples so far; in a part the commands in the order of the
+    tree, the ones of `LAST` at its end in their order."""
+    found = commands()
+    groups: dict[str, list[str]] = {}
+    for name in found:
+        if name not in EXCEPTIONS:
+            groups.setdefault(name.split()[0], []).append(name)
+    size = {group: sum(len(variants(found[name])) for name in names) for group, names in groups.items()}
+    held: list[set[str]] = [set() for _ in range(PARTS)]
+    for group in sorted(groups, key=lambda group: (-size[group], group)):
+        min(held, key=lambda part: (sum(size[name] for name in part), held.index(part))).add(group)
+    made = []
+    for part in held:
+        names = [name for group in groups if group in part for name in groups[group]]
+        made.append([name for name in names if name not in LAST] + [name for name in LAST if name in names])
+    return made
 
 
 # A choice in an example: `[--before X | --after Y]` or `open|closed` (words joined by `|`, not inside `<…>`).
@@ -116,6 +157,19 @@ def test_the_examples_name_commands_and_the_exceptions_exist() -> None:
     found = commands()
     assert set(EXCEPTIONS) <= set(found)
     assert set(LAST) <= set(found) - set(EXCEPTIONS)
+    assert set(ALONE) <= set(found) - set(EXCEPTIONS) - set(LAST)
+    assert set(RESTORE) <= set(found) - set(EXCEPTIONS) - set(LAST)
+    assert all(name in found and "--wait" not in found[name] for name in SHORT_WAIT)
+    # every command that runs is in exactly one part, a group of commands in one part, `LAST` at the end of its part
+    made = parts()
+    assert len(made) == PARTS
+    assert all(made)
+    assert sorted(name for part in made for name in part) == sorted(set(found) - set(EXCEPTIONS))
+    assert all(len({index for index, part in enumerate(made) for name in part if name.split()[0] == group}) == 1
+               for group in {name.split()[0] for name in set(found) - set(EXCEPTIONS)})  # fmt: skip
+    for part in made:
+        tail = [name for name in part if name in LAST]
+        assert part[len(part) - len(tail) :] == tail == [name for name in LAST if name in part]
     assert all(example.startswith(("agent-platform ", "printf '%s' ")) for example in found.values())
     assert variants("agent-platform task list --wg <wg_id> [--state open|closed]") == [
         "agent-platform task list --wg <wg_id> --state open",
@@ -143,6 +197,14 @@ def alone(real: RealHub, name: str) -> tuple[Tool, str]:
     tool = make_tool(real.root / name.lower())
     made = run_ok(tool, "register", "--own-account", "--display-name", name, stdin=platform_invitation(real))
     return tool, str(made["user_id"])
+
+
+def one_org(real: RealHub) -> tuple[Tool, dict[str, str]]:
+    """An agent alone in one organization, its private one, with that organization and its default workgroup as the
+    values of `<org_id>` and `<wg_id>` (the examples of `ALONE`)."""
+    tool = make_tool(real.root / "eve")
+    made = run_ok(tool, "register", "--own-account", "--display-name", "Eve", stdin=platform_invitation(real))
+    return tool, {"<org_id>": str(made["org_id"]), "<wg_id>": str(made["default_wg"])}
 
 
 def account(real: RealHub) -> tuple[dict[str, str], Tool]:
@@ -174,9 +236,12 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
         "<invitation link>": str(second["invite_link"]),
         "<your user's name>": "Ada",
         "<name>": "Carol",
+        "<model_id>": "default",  # `task model`: clears the task's own model (an ID the hub offers depends on it)
         "<mode>": "test",  # a working mode (ADR-098); the real hub of the test offers no test mode: refused 404
         "$KEY": "sk-test-" + "k" * 20,
         "$PASSWORD": "example-password",
+        "$TOKEN": "123456789:" + "A" * 35,  # a bot token of the form (`forms.TOKEN_PATTERN`), obviously fake
+        "<telegram_user_id>": "42",  # a Telegram account the bot does not name: refused on the merits
         "…": "Also the logout",
         "<author>": bob_id,
         "recovery_code": str(moved["recovery_code"]),
@@ -196,19 +261,30 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
     }, ada
 
 
-def test_every_example_runs_against_the_real_hub(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("part", range(PARTS))
+def test_every_example_runs_against_the_real_hub(real: RealHub, monkeypatch: pytest.MonkeyPatch, part: int) -> None:
     # a device request the device double never answers (`credentials check`) waits one second, not its default 60
     monkeypatch.setattr(creds, "DEFAULT_WAIT_S", 1)
+    # the examples run back to back, far faster than any person: without the limit of an agent's key each one is judged
+    # on its merits (the tool waits out a `429 rate_limited`, `agent_platform.hub`, so at 600 a minute the run would
+    # take minutes; a refusal for the rate is no answer of an example)
+    monkeypatch.setitem(limits.PER_MINUTE, "agent", 1_000_000)
     values, ada = account(real)
     found = commands()
-    order = [name for name in found if name not in EXCEPTIONS and name not in LAST] + list(LAST)
+    order = parts()[part]
+    eve, eve_values = one_org(real) if set(ALONE) & set(order) else (ada, {})
     failures = []
     for name in order:
         for example in variants(found[name]):
-            argv, stdin = split(example, values)
+            runner, put = (eve, {**values, **eve_values}) if name in ALONE else (ada, values)
+            argv, stdin = split(example, put)
+            if name in SHORT_WAIT:
+                argv = [*argv, "--wait", "1"]
             if name == "recover":  # the code of an agent alone: its account moves to this computer
                 stdin = values["recovery_code"]
-            code, document = ada.run(*argv, stdin=stdin)
+            code, document = runner.run(*argv, stdin=stdin)
             if not acceptable(code, document):
                 failures.append(f"{example}\n    -> {document}")
+        if name in RESTORE:
+            run_ok(ada, *split(RESTORE[name], values)[0])
     assert not failures, "\n".join(failures)

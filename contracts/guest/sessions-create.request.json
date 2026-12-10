@@ -37,6 +37,15 @@
           "description": "the task owner's personal harness rules, verbatim (ADR-344; guest 0.17.0 and later): the guest renders them as the last block of the harness file. An older guest gets them inside context_markdown instead",
           "minLength": 1,
           "maxLength": 20000
+        },
+        "skills": {
+          "type": "array",
+          "description": "the organization's skill set of this start (ADR-433 section 4; guests with the change ADR-433-skills): installed read-only and root-owned (files and directories) at $CLAUDE_CONFIG_DIR/skills/<name>/ before sandbox_ready, replacing any earlier set, and the SKILL.md of every skill rendered into the harness file under # Organization skills, before the personal rules; absent: no skills directory and no such block. The names are unique; every skill has a UTF-8 SKILL.md without a backtick run longer than 64; the decoded files of the set are at most 1048576 bytes together, the harness block of the SKILL.md files at most 57344 characters; a resumed or restored conversation that knows another block (or none) gets this one through its session notices, in fenced pieces of at most 3000 characters",
+          "items": {
+            "$ref": "../skills/manifest.json#/$defs/skill"
+          },
+          "minItems": 1,
+          "maxItems": 64
         }
       },
       "required": [

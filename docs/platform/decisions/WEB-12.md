@@ -89,6 +89,10 @@ sections 4.11 and 5; ADR-018, ADR-019).
 18. **Accessibility.** The range switch is a radio group with arrow keys and a roving tab stop; loading texts are
     status regions; chart titles are `h3` under the device's `h2`; VM states and session states are shown with their
     catalog labels (session states from the task catalog), the device's runner state as reported.
+    (Amended by [ADR-760](../adr/760-one-presentation-of-a-device.md), 2026-12-07, for items 17 and 18: a device is no
+    item of the monitoring screen any more but its card on the page "Devices", with the IDs `devices.item.*`; of the
+    device level only `monitoring.device.charts-toggle` (its charts) and `monitoring.device.no-vms` remain. The card
+    names the runner's state only when its synchronisation stopped (`sync_fatal`).)
 19. **Rights in the browser.** The hub decides what the overview and the series return (HUB-16 tests cover a member of
     the same org without `wg:read`). The Playwright spec checks the case the screen must never show: another org's VMs
     and sessions on a shared platform device, and the hub's `404` for such a series.

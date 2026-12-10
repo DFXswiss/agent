@@ -186,6 +186,7 @@
   "mode.label": "Ansicht",
   "mode.list": "Liste",
   "mode.table": "Tabelle",
+  "mode.board": "Board",
   "column.number": "#",
   "column.title": "Name",
   "column.status": "Status",

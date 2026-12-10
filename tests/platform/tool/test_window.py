@@ -35,6 +35,7 @@ from .fakes.sessions import add_session, device_event, state_of
 from .hubfake import HubFake, User
 from .seeding import assign_device, new_task, reader
 
+SKILLS_SOURCE = {"repo": "example-org/team-skills", "ref": "main", "manifest": "skills.json"}
 TMUX = "/opt/homebrew/bin/tmux"
 PROGRAM = "/opt/dfx/agent-platform"
 
@@ -1161,7 +1162,16 @@ def test_log_shows_the_text_log_from_its_beginning_and_live(
         ("operation.result", {"operation_id": question, "status": "succeeded", "result": {}}),
         ("session.status", {"state": "failed", "reason": "agent_start_failed"}),
         ("session.status", {"state": "idle"}),
+        # the marks of a remote child's turn (ADR-631 section 7) are no line, as they are no row of the web's chat
+        ("session.status", {"state": "working", "reason": "instruction_accepted", "details": {"instruction_id": push}}),
+        ("session.status", {"state": "idle", "reason": "instruction_ended", "details": {"instruction_id": push}}),
         ("session.status", {"state": "waiting", "waiting_for": "github_connection"}),
+        ("session.status", {"state": "skills", "outcome": "loaded", "origin": "org", **SKILLS_SOURCE,
+                            "sha": "c" * 40, "skills": ["review-rules"], "error": None}),
+        ("session.status", {"state": "skills", "outcome": "failed", "origin": "wg", **SKILLS_SOURCE,
+                            "sha": None, "skills": [], "error": "source_not_found"}),
+        ("session.status", {"state": "skills", "outcome": "failed", "origin": "org", "repo": None, "ref": None,
+                            "manifest": None, "sha": None, "skills": [], "error": "settings_unreadable"}),
         ("session.error", {"code": "gateway_route"}),
         ("workvm.run", {"kind": "exec", "state": "running", "command": "pytest"}),
         ("workvm.state", {"state": "created", "workvm_id": "wvm-00000001"}),
@@ -1190,6 +1200,10 @@ def test_log_shows_the_text_log_from_its_beginning_and_live(
         "] ! session failed (agent_start_failed)\n",
         "]   session idle\n",
         "] ! an operation waits for github_connection: see the task in the browser\n",
+        # ADR-433: the skill set of a start, loaded or not (review 2 of #433)
+        "]   organization skills: 1 of example-org/team-skills @ main at cccccccccccc\n",
+        "] ! the organization's skills could not be used (source_not_found): example-org/team-skills @ main\n",
+        "] ! the organization's skills could not be used (settings_unreadable): the organization's setting\n",
         "] ! the session reported an error: gateway_route\n",
         "]   work VM exec running pytest\n",
         "]   work VM created wvm-00000001\n",
@@ -1199,6 +1213,8 @@ def test_log_shows_the_text_log_from_its_beginning_and_live(
     assert -1 not in positions, [line for line, at in zip(lines, positions, strict=True) if at < 0]
     assert positions == sorted(positions)  # in the order of the log, from its beginning
     assert "allow" not in text  # hook records are left out
+    assert "instruction_accepted" not in text  # and the turn marks of a remote child
+    assert "instruction_ended" not in text
     # the situation is said once, not again while it does not change
     assert text.count("== The task waits for a place to run (task_waiting)") == 1
     # live: what arrives later is shown in the next read

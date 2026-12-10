@@ -15,6 +15,14 @@ failed from it (the next start goes without it; when that one fails as well, the
 start after it may try it once more). Instead of `context` the session's entry then names `context_refused
 {object_id}`: the runner takes the reported emergency path `restore_failed` at once (workspace from the task's branch,
 the task's messages) and waits for no checkpoint.
+
+`conversation(session)` (ADR-791): an offered checkpoint names the provider family of its conversation (`family`: its
+session's binding, else the family of the access that session reported), so the runner starts a new conversation
+when the restoring session is bound to the other family. A checkpoint whose conversation crossed families - its own
+session failed `model_not_allowed`, or ran a model of the other family than its binding (else its access) - is offered
+to no main session: the entry names `context_refused {object_id, reason: "model_family"}` instead, and the runner
+starts a new conversation (emergency path `model_family_changed`). A later checkpoint of a later session is newer and
+offered as usual.
 """
 
 from __future__ import annotations
@@ -25,13 +33,19 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.config import ModelCatalog
 from agent_hub.contexts import store
+from agent_hub.models.families import FAMILIES, foreign
 
 Connection = psycopg.Connection[Any]
 START_FAILURES = frozenset({"sandbox_failed", "agent_start_failed"})
 """Failures of a start that a restored checkpoint may have caused."""
 FAILURES_MAX = 2
 """Failed starts from one checkpoint after which it is never offered again."""
+MODEL_NOT_ALLOWED = "model_not_allowed"
+"""A session served across provider families (ADR-791): its conversation carries the model of the other family."""
+MODEL_FAMILY = "model_family"
+"""The reason of `context_refused` for a checkpoint of such a session."""
 CAPACITY = "capacity_exhausted"
 """A session a device refused for lack of capacity never got to its restore (as `device_state._resume_from`)."""
 RESTORE_REPORTS = "restore_reports"
@@ -63,18 +77,44 @@ def refused(connection: Connection, task_id: str, object_id: str, session_id: st
     return row is not None and bool(row[0])
 
 
+def conversation(connection: Connection, catalog: ModelCatalog, session_id: str) -> tuple[str | None, bool]:
+    """`(family, crossed)` of the conversation of a checkpoint's own session `session_id` (module docstring, ADR-791):
+    its bound family, else the family of the access it reported (a session from before the binding), None when it
+    reported none; crossed when it failed `model_not_allowed`, or when its model - the bound one, else the one it
+    reported - is one of the other family (`models.families.foreign`: served across families before the binding
+    existed; migration `0101_session_model_binding` bound such a live session to the family of its access and the
+    model of the other family, however it ended afterwards)."""
+    row = connection.execute(
+        "SELECT bound_family, bound_model_id, model_access, model_id, state = 'failed' AND state_reason = %s"
+        " FROM hub.session WHERE id = %s",
+        (MODEL_NOT_ALLOWED, session_id),
+    ).fetchone()
+    if row is None:
+        return None, False
+    bound, bound_model, access, model, failed = row
+    family = bound if bound is not None else FAMILIES.get(access)
+    ran = bound_model if bound is not None else model
+    return family, bool(failed) or (family is not None and foreign(catalog, family, ran))
+
+
 def offered(
-    connection: Connection, task_id: str, session_id: str, restore_object: object
-) -> tuple[dict[str, Any] | None, str | None]:
-    """`(context, refused_object)` of a main session's device state entry: the checkpoint it may restore (the pinned
-    one while complete, else the newest), or None and the object it must not restore (module docstring)."""
+    connection: Connection, catalog: ModelCatalog, task_id: str, session_id: str, restore_object: object
+) -> tuple[dict[str, Any] | None, dict[str, str] | None]:
+    """`(context, context_refused)` of a main session's device state entry: the checkpoint it may restore (the pinned
+    one while complete, else the newest) with the `family` of its conversation when known, or None and `{object_id}`
+    of the object it must not restore, with the reason `MODEL_FAMILY` when its conversation crossed families (module
+    docstring)."""
     checkpoint = None if restore_object is None else store.complete_checkpoint(connection, task_id, str(restore_object))
     checkpoint = checkpoint or store.newest(connection, task_id)
     if checkpoint is None:
         return None, None
-    if refused(connection, task_id, str(checkpoint["object_id"]), session_id):
-        return None, str(checkpoint["object_id"])
-    return checkpoint, None
+    object_id = str(checkpoint["object_id"])
+    family, crossed = conversation(connection, catalog, str(checkpoint["session_id"]))
+    if crossed:
+        return None, {"object_id": object_id, "reason": MODEL_FAMILY}
+    if refused(connection, task_id, object_id, session_id):
+        return None, {"object_id": object_id}
+    return checkpoint if family is None else {**checkpoint, "family": family}, None
 
 
 def record(

@@ -1,0 +1,30 @@
+"""U-HUB-storage (checkpoint chunks): the migrated schema vacuums `hub.context_chunk` and its TOAST table after a fixed
+number of dead rows instead of a share of the table (migration 0107_context_chunk_autovacuum, ADR-111 addendum of
+2026-12-08), so the space of pruned checkpoints is reused once vacuum cleans the TOAST index (at about 2 % dead pages)
+instead of after a fifth of the table."""
+
+from __future__ import annotations
+
+from tests.platform.hub.storage.support import Store
+
+EXPECTED_TABLE = {"autovacuum_vacuum_scale_factor=0", "autovacuum_vacuum_threshold=100"}
+EXPECTED_TOAST = {"autovacuum_vacuum_scale_factor=0", "autovacuum_vacuum_threshold=100000"}
+
+
+def test_context_chunk_and_its_toast_have_fixed_vacuum_thresholds(store: Store) -> None:
+    # the TOAST table is read through the catalog join: naming it needs rights on the schema pg_toast
+    table, toast = store.rows(
+        "SELECT c.reloptions, t.reloptions FROM pg_catalog.pg_class c JOIN pg_catalog.pg_class t"
+        " ON t.oid = c.reltoastrelid WHERE c.oid = 'hub.context_chunk'::regclass"
+    )[0]
+    assert set(table or []) == EXPECTED_TABLE
+    assert set(toast or []) == EXPECTED_TOAST
+
+
+def test_no_other_hub_table_carries_storage_parameters(store: Store) -> None:
+    """Only the checkpoint chunks turn over gigabytes; every other table keeps the server's defaults."""
+    rows = store.rows(
+        "SELECT c.relname FROM pg_catalog.pg_class c WHERE c.relnamespace = 'hub'::regnamespace"
+        " AND c.reloptions IS NOT NULL ORDER BY 1"
+    )
+    assert [row[0] for row in rows] == ["context_chunk"]

@@ -78,6 +78,7 @@ Home screen, composer, the first task with the countdown, task list (06-web.md Â
     `read` (a visible `grant`).
 18. **Coverage source rule.** As in WEB-03 decision 18c: a single-statement `if` body that renders a state both suites
     reach is written without braces (the bundler reprints it that way; otherwise the branch ranges do not line up).
+    Since WEB-03 18 (d) (#789) the branches of `src/ui/**` count from Vitest alone, so the rule no longer binds them.
 19. **Foreign files touched (minimal).** `core/account/session.ts` (onFrame, `tasks`), `core/net/sse.ts` (`hello` to
     the frame handler), `web/tests/core/net/live.test.ts` and `web/tests/ui/registries.test.tsx` (the new `hello`
     frame and the first navigation entry), `web/playwright.config.ts` (project `devices`),

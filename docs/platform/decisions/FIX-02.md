@@ -103,6 +103,23 @@ Later change (#613, ADR-070 addendum): the person of the interrupted turn that s
 again when the continuation is stored (`credentials.acting.still_acting`); a person whom the verified log no longer
 gives `wg:write` on the session's workgroup is not taken over, and the continuation acts for nobody.
 
+Later change (2026-12-08, production 2026-12-07/08: most subscriptions at their five-hour or weekly limit, tasks idle
+after "API Error: Request rejected (429)" until a person wrote, reviewer subagents failed): "that pause continues it"
+did not hold. The model pause recorded a session that was already `idle` after the refused turn as not interrupted
+(`model.fallback.check`: `interrupted` only for `working`) and ended at the release without a continuation, while
+`model.retry` dropped its row because the pause held the session; and three continuations cover about 14 minutes, far
+less than a subscription's limit. A credit pause did the same to such a session. Changed: an `idle` session whose
+continuation is due counts as interrupted, so the model pause continues it (and marks the retry handed over, so the
+turn is not continued twice); `model.retry` keeps its row due while a credit or model pause holds the session and
+continues it after a credit pause itself; a `rate_limit` is tried again every 15 minutes (`limits.PROBE_S`) after the three
+continuations, for up to 8 days; the task list shows the wait through the model pause's `session_wait` with its release
+time (the retry reports no wait of its own: at the hub a `wait_until` means the session holds its prompts, which a
+retry does not); subagents are continued the same way instead of being stopped (`model_quota_exhausted`) or failed
+(`agent_exited`) - their continuation waits while their access is used up and is due at once when it is free again
+(`retry.align`, every run of the model fallback), their turn stays their instruction's turn, the continued turn's
+answer is its result, and the parent's next instruction waits for that turn as behind any running turn
+(`subagent.stop` ends the wait).
+
 ## 6. Measurement
 
 The result's `a38.timings_ms` and the log line `runner.github a38_review` record every step from the operation
@@ -134,10 +151,10 @@ Guest version 0.18.0: the bundled `ops/objects.json` gains `github.rebase` (an o
 
 ## 8. A task could not rebase its pull-request branch
 
-`github.push` only fast-forwards, and `github.merge_base` needs the pull request's head in the base repository (a fork's
-head is `merge_unsupported`), so on a fork - the usual case without write access to the base repository - a task
-could not bring its branch up to date. New type `github.rebase` (`github/rebase.py`): only a fork, only a branch whose
-head this task created (`github.commit` or an earlier rebase), replayed commit by commit onto a branch of the fork's
+`github.push` only fast-forwards, and `github.merge_base` needed the pull request's head in the base repository (a
+fork's head was `merge_unsupported` until it merged into the task's own fork branch, 2026-12-09), so on a fork - the
+usual case without write access to the base repository - a task could not bring its branch up to date. New type
+`github.rebase` (`github/rebase.py`): only a fork, only a branch whose head this task created (`github.commit` or an earlier rebase), replayed commit by commit onto a branch of the fork's
 upstream with the three-way merge of `merge3` (no `git` binary, ADR-015); any conflict stops it and moves nothing; every
 new commit keeps its author and message and is signed by the committer identity; the branch is moved with
 `force: true` only while it is still at the head the pre-check read (a lease, optionally pinned by `expected_sha`).

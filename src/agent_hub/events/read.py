@@ -14,10 +14,11 @@ in ascending `scope_seq` after a cursor, with the optional filters `kinds`, `tas
 - newest first (`before`, KOR-44; instead of `after`): the `limit` matching events below `before` in descending
   `scope_seq`, and `next_before` the smallest returned `scope_seq` when older matching events exist, else None (a
   long record such as a browser's is read page by page from its end);
-- `min_epoch` (the device pull, `agent_hub.device.pull`): only events sealed with that epoch or a later one.
-  `first_seq` finds the first of them after a cursor through `event_scope_epoch (scope_id, epoch, scope_seq)`
-  (migration 0063_device_pull_epochs, one probe per epoch), so a pull that starts there never walks the events of
-  older epochs.
+- `min_epoch` (the device pull, `agent_hub.device.pull`): only events sealed with that epoch or a later one, and the
+  events of `any_epoch_kinds` of every epoch. `first_seq` finds the first of the held epochs after a cursor through
+  `event_scope_epoch (scope_id, epoch, scope_seq)` (migration 0063_device_pull_epochs, one probe per epoch), and
+  `first_older_seq` the first older one of `any_epoch_kinds` through `event_kind_ref (kind, ref)`, so a pull that
+  starts at the smaller of the two never walks the other events of older epochs.
 
 Both directions are served by an index that yields the order (no sort; ADR-086 section 2): the primary key
 `(scope_id, scope_seq)`, `event_task (task_id, scope_seq)`, `event_session_seq (session_id, scope_seq)` (migration
@@ -115,9 +116,11 @@ def read_events(
     before: int | None = None,
     max_bytes: int | None = None,
     min_epoch: int = 1,
+    any_epoch_kinds: Collection[str] = (),
 ) -> EventPage:
     """The events of the scope after `after`, or newest first below `before`, at most `max_bytes` (default
-    `PAGE_BYTES`) of them beyond the first, sealed with an epoch of at least `min_epoch` (module docstring)."""
+    `PAGE_BYTES`) of them beyond the first, sealed with an epoch of at least `min_epoch` or of `any_epoch_kinds`
+    (module docstring)."""
     max_bytes = PAGE_BYTES if max_bytes is None else max_bytes
     rows = _rows(
         connection,
@@ -131,6 +134,7 @@ def read_events(
         before=before,
         max_bytes=max_bytes,
         min_epoch=min_epoch,
+        any_epoch_kinds=any_epoch_kinds,
     )
     taken: list[tuple[Any, ...]] = []
     used = 0
@@ -162,6 +166,18 @@ def first_seq(connection: Connection, scope_id: UUID, *, after: int, min_epoch: 
     return None if row is None or row[0] is None else int(row[0])
 
 
+def first_older_seq(
+    connection: Connection, scope_id: UUID, *, after: int, below_epoch: int, kinds: Collection[str]
+) -> int | None:
+    """The smallest `scope_seq` above `after` of an event of `kinds` sealed with an epoch below `below_epoch`, None
+    when there is none: `event_kind_ref (kind, ref)` yields the few events of those kinds (module docstring)."""
+    row = connection.execute(
+        "SELECT min(scope_seq) FROM hub.event WHERE kind = ANY(%s) AND scope_id = %s AND scope_seq > %s AND epoch < %s",
+        (sorted(kinds), scope_id, after, below_epoch),
+    ).fetchone()
+    return None if row is None or row[0] is None else int(row[0])
+
+
 def _rows(
     connection: Connection,
     scope_id: UUID,
@@ -175,6 +191,7 @@ def _rows(
     before: int | None,
     max_bytes: int,
     min_epoch: int = 1,
+    any_epoch_kinds: Collection[str] = (),
 ) -> list[tuple[Any, ...]]:
     """The candidate rows `(scope_seq, received_at, header_text, ct, sig, bytes)` in page order: of the first
     `limit + 1` matching events those that begin within `max_bytes`, and always the first two (module docstring)."""
@@ -185,8 +202,12 @@ def _rows(
         # `+ 0`: a filter, not a range of `event_scope_epoch`; that index would read every later event of the held
         # epochs and sort them, while the primary key yields the order and the filter passes almost every row after
         # `first_seq` (module docstring)
-        clauses.append("epoch + 0 >= %s")
-        params.append(min_epoch)
+        if any_epoch_kinds:
+            clauses.append("(epoch + 0 >= %s OR kind = ANY(%s))")
+            params += [min_epoch, sorted(any_epoch_kinds)]
+        else:
+            clauses.append("epoch + 0 >= %s")
+            params.append(min_epoch)
     if kinds is None:
         clauses.append("kind <> ALL(%s)")
         params.append(sorted(watched.KINDS))

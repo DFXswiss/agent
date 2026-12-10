@@ -239,7 +239,7 @@ describe('events of non-writers', () => {
   it('refuses a prompt of a reader without write access (author_not_writer)', async () => {
     expect(await code(checkEvent(await prompt(bob, wg), world.log!))).toBe('author_not_writer');
     expect(await code(checkEvent(await prompt(mallory, wg), world.log!))).toBe('author_not_writer');
-    await checkEvent(await prompt(alice, wg), world.log!);
+    expect((await checkEvent(await prompt(alice, wg), world.log!)).authorKind).toBe('user');
   });
 });
 

@@ -1085,6 +1085,11 @@ def _unstarted_non_allowlisted_hold(
     return _workflow_run_never_started(api, assessment.repo, run)
 
 
+def _skipped_run(run: Mapping) -> bool:
+    """A completed workflow run that GitHub concluded `skipped`: no job of it ran."""
+    return run.get("status") == "completed" and run.get("conclusion") == "skipped"
+
+
 def ci_state(
     api: Any,
     assessment: Any,
@@ -1111,7 +1116,9 @@ def ci_state(
     by the existing rule: success is green, and failure, timeout,
     cancellation after a job started, and a run that is still going are not.
     Required workflows, allowlisted workflows, and the same hold while
-    approval is disabled still block.
+    approval is disabled still block. A run GitHub concluded skipped (no
+    job ran, e.g. a label the workflow ignores) neither decides nor hides
+    an older run of the same workflow that did run.
     """
     from .a38_guard import GuardError
     required = set(config["required_workflows"])
@@ -1157,7 +1164,7 @@ def ci_state(
             reverse=True,
         )
         deciding = None
-        for run in path_runs:
+        for index, run in enumerate(path_runs):
             if deciding is not None:
                 superseded_suites.add(run.get("check_suite_id"))
                 continue
@@ -1166,6 +1173,11 @@ def ci_state(
                 api, assessment, run,
                 required=required, approval_allowlist=approval_allowlist,
             ):
+                superseded_suites.add(run.get("check_suite_id"))
+                continue
+            # A run whose every job was skipped (an event the workflow ignores, for example a label it does not
+            # react to) neither decides nor hides an older run of the same workflow and head that did run.
+            if _skipped_run(run) and any(not _skipped_run(older) for older in path_runs[index + 1:]):
                 superseded_suites.add(run.get("check_suite_id"))
                 continue
             deciding = run

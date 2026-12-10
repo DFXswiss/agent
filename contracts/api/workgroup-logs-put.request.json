@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-logs-put.request.json",
+  "title": "PUT /v1/workgroups/{wg}/logs request",
+  "description": "Body of PUT /v1/workgroups/{wg}/logs (03-api.md section 4.5, ADR-775 section 3): switch the release of the workgroup for production logs on or off (an admin of its organization).",
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "enabled"
+  ],
+  "additionalProperties": false
+}

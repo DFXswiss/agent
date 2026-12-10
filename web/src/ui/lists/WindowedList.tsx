@@ -11,8 +11,9 @@
 //   anchored (`keepRow`). When the focused row leaves the list itself (its item was deleted), focus moves to the
 //   nearest row still shown (the next one, else the previous one), else to the first control of the list, and the
 //   list forgets the row (no anchor on a row that is gone).
-// - After a move, focus goes to the first newly shown row; the reading position is kept by correcting the scroll
-//   offset when rows are added or dropped above it (no reliance on `overflow-anchor`, which iOS Safari lacks).
+// - After a move, focus goes to the first newly shown row in display (DOM) order; the reading position is kept by
+//   correcting the scroll offset when rows are added or dropped above it (no reliance on `overflow-anchor`, which
+//   iOS Safari lacks).
 // - Rows carry `aria-setsize`/`aria-posinset` of the whole list; the shown range is announced in a polite live region
 //   after a user action only, never on live inflow.
 import '../../core/i18n/lazy/lists';
@@ -62,11 +63,17 @@ export interface ListLabels {
 
 export type ListControl = 'older' | 'newer' | 'newest' | 'loadMore' | 'status';
 
+export interface WindowRenderContext {
+  readonly from: number;
+  readonly setsize: number;
+}
+
 /** Estimated row heights for `contain-intrinsic-size` (static classes: Tailwind compiles them from the source). */
 const HEIGHT = {
   sm: '[contain-intrinsic-size:auto_3rem]',
   md: '[contain-intrinsic-size:auto_4rem]',
   lg: '[contain-intrinsic-size:auto_8rem]',
+  task: '[contain-intrinsic-size:auto_21rem] md:[contain-intrinsic-size:auto_4rem]',
 } as const;
 
 const ROW =
@@ -106,6 +113,8 @@ export interface WindowedListProps<T> {
   readonly total?: number;
   /** Shown instead of the list when there are no items. */
   readonly empty?: ReactNode;
+  /** Renders the shared window in a presentation other than rows (for example a board). */
+  readonly renderWindow?: (items: readonly T[], context: WindowRenderContext) => ReactNode;
 }
 
 interface Snapshot {
@@ -137,7 +146,7 @@ class ScrollKeeper extends Component<KeeperProps> {
   override getSnapshotBeforeUpdate(previous: KeeperProps): Snapshot | null {
     if (previous.shown[0] === this.props.shown[0]) return null;
     const stays = new Set(this.props.shown);
-    for (const row of this.props.list.current!.children) {
+    for (const row of this.props.list.current!.querySelectorAll<HTMLElement>('[data-key]')) {
       if (stays.has((row as HTMLElement).dataset.key!)) return { row, top: row.getBoundingClientRect().top };
     }
     return null;
@@ -155,7 +164,7 @@ class ScrollKeeper extends Component<KeeperProps> {
 }
 
 const rowElement = (list: HTMLElement, key: string): HTMLElement | undefined =>
-  [...list.children].find((row) => (row as HTMLElement).dataset.key === key) as HTMLElement | undefined;
+  [...list.querySelectorAll<HTMLElement>('[data-key]')].find((row) => row.dataset.key === key);
 
 export function WindowedList<T>(props: WindowedListProps<T>) {
   const { items, getKey, Row, same, newest, page, maxRows, testId, labels = {}, hasMore = false } = props;
@@ -173,7 +182,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   const [message, setMessage] = useState('');
   const list = useRef<HTMLOListElement & HTMLUListElement>(null);
   const root = useRef<HTMLDivElement>(null);
-  const focus = useRef<string | null>(null);
+  const focus = useRef<ReadonlySet<string> | null>(null);
   const jump = useRef(false);
   /** The keys when "Load more" was used, until its page arrived. */
   const pending = useRef<ReadonlySet<string> | null>(null);
@@ -207,16 +216,18 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   };
 
   /**
-   * Moves the window and focuses the first row (display order) the move shows that was not shown before; when the move
-   * shows no such row (a loaded page that fit into the window), the first shown row that is not in `known`. A loaded
-   * page may insert its rows anywhere in the list (an order by time, not by the server's paging key), so the focus
-   * target is always taken from the rows the new window shows – never an index outside it (KOR-35).
+   * Moves the window and focuses the first row in display (DOM) order that the move shows and that was not shown
+   * before; when the move shows no such row (a loaded page that fit into the window), the first displayed row that is
+   * not in `known`. A custom window may reorder or hide rows, and a loaded page may insert its rows anywhere in the
+   * list (an order by time, not by the server's paging key), so the candidates always come from the rows the new
+   * window shows – never an index outside it (KOR-35).
    */
   const move = (next: WindowState, known: ReadonlySet<string>) => {
     const shown = windowRange(keys, next, config);
     const target = keys.slice(shown.from, shown.to);
     const was = new Set(keys.slice(range.from, range.to));
-    focus.current = target.find((key) => !was.has(key)) ?? target.find((key) => !known.has(key)) ?? null;
+    const added = target.filter((key) => !was.has(key));
+    focus.current = new Set(added.length > 0 ? added : target.filter((key) => !known.has(key)));
     // a user move may drop the focused row (it moves focus itself); only live inflow keeps it
     setFocused(null);
     setState(next);
@@ -237,18 +248,25 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     props.onLoadMore!();
   };
 
-  // after a user move: focus the first newly shown row, or the newest row after a jump
+  // after a user move: focus the first candidate in display (DOM) order, or the newest row after a jump
   useLayoutEffect(() => {
     if (jump.current) {
       jump.current = false;
-      const row = (newest === 'end' ? list.current!.lastElementChild : list.current!.firstElementChild) as HTMLElement;
+      const shown = [...list.current!.querySelectorAll<HTMLElement>('[data-key]')];
+      const row = newest === 'end' ? shown.at(-1) : shown[0];
+      if (row === undefined) return;
       row.scrollIntoView({ block: newest });
       row.focus({ preventScroll: true });
       return;
     }
     if (focus.current === null) return;
-    // live inflow rendered with the move may have dropped the row again (a follow window): focus then stays
-    rowElement(list.current!, focus.current)?.focus({ preventScroll: true });
+    // a custom window may reorder or hide candidates, and live inflow may drop them again: focus then stays
+    const candidates = focus.current;
+    const row = [...list.current!.querySelectorAll<HTMLElement>('[data-key]')].find((element) => {
+      const key = element.dataset.key;
+      return key !== undefined && candidates.has(key);
+    });
+    row?.focus({ preventScroll: true });
     focus.current = null;
   });
 
@@ -336,6 +354,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   const setsize = props.total ?? (hasMore ? -1 : n);
   const List = props.as ?? 'ul';
   const shownKeys = keys.slice(range.from, range.to);
+  const shownItems = items.slice(range.from, range.to);
   return (
     <div ref={root} className="flex flex-col gap-3" data-list={props.listId}>
       {newest === 'end' ? olderBar : newerBar}
@@ -348,27 +367,38 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
           data-shown={shownKeys.length}
           data-mode={settled.mode}
           onBlur={() => setFocused(null)}
+          onFocusCapture={
+            props.renderWindow === undefined
+              ? undefined
+              : (event) => setFocused((event.target as Element).closest<HTMLElement>('[data-key]')?.dataset.key ?? null)
+          }
         >
-          {items.slice(range.from, range.to).map((item, index) => {
-            const key = shownKeys[index]!;
-            const { className: extra = '', ...data } = props.rowAttributes?.(item) ?? {};
-            return (
-              <li
-                key={key}
-                data-key={key}
-                tabIndex={-1}
-                // the row that holds the focus, also in a dialog the row opened (its (i) sheet, a portal into the
-                // document body: React passes its focus on to the row, the DOM does not)
-                onFocus={() => setFocused(key)}
-                aria-setsize={setsize}
-                aria-posinset={range.from + index + 1}
-                className={`${ROW} ${HEIGHT[props.rowHeight ?? 'md']} ${props.rowClassName ?? ''} ${extra}`}
-                {...data}
-              >
-                <MemoRow item={item} />
-              </li>
-            );
-          })}
+          {props.renderWindow !== undefined ? (
+            <li role="presentation" className="list-none">
+              {props.renderWindow(shownItems, { from: range.from, setsize })}
+            </li>
+          ) : (
+            shownItems.map((item, index) => {
+              const key = shownKeys[index]!;
+              const { className: extra = '', ...data } = props.rowAttributes?.(item) ?? {};
+              return (
+                <li
+                  key={key}
+                  data-key={key}
+                  tabIndex={-1}
+                  // the row that holds the focus, also in a dialog the row opened (its (i) sheet, a portal into the
+                  // document body: React passes its focus on to the row, the DOM does not)
+                  onFocus={() => setFocused(key)}
+                  aria-setsize={setsize}
+                  aria-posinset={range.from + index + 1}
+                  className={`${ROW} ${HEIGHT[props.rowHeight ?? 'md']} ${props.rowClassName ?? ''} ${extra}`}
+                  {...data}
+                >
+                  <MemoRow item={item} />
+                </li>
+              );
+            })
+          )}
         </List>
       </ScrollKeeper>
       {newest === 'end' ? newerBar : olderBar}

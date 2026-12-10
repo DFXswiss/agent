@@ -1,12 +1,12 @@
 // The task dashboard (ADR-108; built on the task overview of KOR-32, route `/o/:org/tasks`, right `org:member`):
 // every task the user can read, in every organization of `GET /v1/me` whose log is verified and every workgroup there
 // the user can read (from the verified membership logs; the others are never requested) – captured tasks without an
-// agent and agent tasks in one list. Filters: organization, workgroup (only those lists are loaded), state, the
-// start page's three groups of the open tasks (in progress, waiting for a question, no agent - the hub's one rule over
-// the attention records; a captured task that was never started has no agent), status, urgency (the priority), person
-// and topic (hub side), "only mine", the title search and the GitHub organisation and repository (in the browser:
-// sealed; bounded per request, `scan.ts`). Order: latest activity, newest, or most urgent first. On top the counters
-// per group, status and urgency (`TaskCounters.tsx`); a click on one filters. "Capture task"
+// agent and agent tasks in the List | Table | Board view; the board's four columns are the attention overview groups
+// waiting, working, no agent and closed. Filters: organization, workgroup (only those lists are loaded), state, the
+// hub's nine situations (HOT-53), status, urgency (the priority), person and topic (hub side), "only mine", the title
+// search and the GitHub organisation and repository (in the browser: sealed; bounded per request, `scan.ts`). Order:
+// latest activity, newest, or most urgent first. The closed "More filters and figures" card contains the counters per
+// situation, status and urgency (`TaskCounters.tsx`); a click on one filters. "Capture task"
 // records a task without an agent in a writable workgroup of the route's organization (E-41).
 // Filters live in the screen's state, not in the URL: a search text in the address would reach the hub on a reload.
 // The one exception is the situation (`?situation=mine|blocked|working|done`, `core/attention/situation.ts`): chosen,
@@ -78,7 +78,7 @@ interface Place {
   readonly wg: string;
 }
 
-/** The situation filter: every task, or the tasks of one situation. */
+/** The existing hub situation view selector. */
 function SituationFilter({
   value,
   onChange,
@@ -89,13 +89,13 @@ function SituationFilter({
   const { t } = useI18n();
   const id = useId();
   return (
-    <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
+    <div className={FIELD}>
       <label htmlFor={id} className="text-sm">
         {t('tasks.filter.situation')}
       </label>
       <select
         id={id}
-        className="min-h-11 min-w-0 max-w-full flex-1 rounded border border-gray-300 px-2 sm:flex-none"
+        className={SELECT}
         value={value ?? ''}
         onChange={(event) => onChange(isSituation(event.target.value) ? event.target.value : null)}
         data-testid="tasks.filter.situation"
@@ -201,9 +201,9 @@ export function OverviewScreen() {
   const wgId = useId();
   const searchId = useId();
   const orderId = useId();
+  const captureId = useId();
   const { state, userId } = useOrgView(org);
   const profile = useStore((store) => store.me.profile, app.store);
-  // every organization of the user, the route's first
   const allKey = [org, ...meOrgs(profile).flatMap((item) => (item.org_id === org ? [] : [item.org_id]))].join(',');
   const all = useMemo(() => allKey.split(','), [allKey]);
   const selectAll = useMemo(() => selectLogs(allKey), [allKey]);
@@ -255,6 +255,8 @@ export function OverviewScreen() {
   // the name of any field of the user's organizations (field IDs are unique): a filter named above the list may be of a
   // field outside the topic filter, or set without one (a view's field filter)
   const fieldNames = useFieldNamesOf(all);
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [captureOpenCount, setCaptureOpenCount] = useState(0);
   // the organizations with a verified log (the others appear once verified); the chosen ones (one or, from a view,
   // several) when there are some
   const verified = all.filter((id) => logs.has(id));
@@ -270,7 +272,9 @@ export function OverviewScreen() {
   const listOrgs = picked.length === 0 ? shown : [...new Set(picked.map((item) => item.org))];
   // the table orders by its sort (the hub's order where it has one, else the browser's over the latest activity)
   const listOrder = mode === 'table' ? ((hubOrder(table.sort) as Order | null) ?? 'activity') : order;
-  const key = hubKey(filter, tickets, listOrder);
+  // The board columns use each row's overview: suspend the stored situation filter so every column shows its tasks.
+  const activeTickets = mode === 'board' ? { ...tickets, overview: '' } : tickets;
+  const key = hubKey(filter, activeTickets, listOrder);
   // the list applies every browser filter as well – the labels and every filter of the table (custom fields, the
   // ranges of number, creation and last activity), as a view keeps them (ADR-455 section 6); the list
   // shows them with a button to clear each (`ActiveFilters`)
@@ -354,9 +358,9 @@ export function OverviewScreen() {
       ? null
       : views.find((item) => item.id === activeView);
   if (pending !== null && pending !== undefined) applySettings(pending);
-  // until the route's log is verified and the user is known (two checks, KOR-32: the merged coverage of Vitest and
-  // the browser counts each condition on its own)
-  const choose = (next: Situation | null) => {
+  // until the route's log is verified and the user is known (two checks, KOR-32: each condition on its own, both
+  // reached by the unit tests)
+  const chooseSituation = (next: Situation | null) => {
     const changed = new URLSearchParams(params);
     if (next === null) changed.delete('situation');
     else changed.set('situation', next);
@@ -370,7 +374,6 @@ export function OverviewScreen() {
   if (state === null) return loading;
   if (userId === null) return loading;
   const several = verified.length > 1;
-  // `directories` names every organization of `all`
   const orgName = (id: string) => directories.get(id)!.orgName ?? t('home.org.unnamed');
   const wgName = (id: string, wg: string) => {
     const label = directories.get(id)!.workgroups.get(wg) ?? t('tasks.wg.unnamed');
@@ -388,7 +391,7 @@ export function OverviewScreen() {
     labels.length > 0 ||
     table.filters.length > 0 ||
     table.notUnique ||
-    ticketFiltered(tickets);
+    ticketFiltered(activeTickets);
   const reset = () => {
     setChosenOrgs([]);
     setFilter(null);
@@ -463,20 +466,50 @@ export function OverviewScreen() {
   const writable = writableWorkgroups(state, userId);
   const home = `/o/${encodeURIComponent(org)}`;
   const heading = (
-    <div className="flex flex-col gap-1">
+    <div className="flex min-w-0 flex-col gap-1">
       <h1 className="text-xl font-semibold" data-testid="tasks.overview.title">
         {t('tasks.overview.title')}
       </h1>
       <p className="text-sm text-gray-700">{t('tasks.overview.intro')}</p>
     </div>
   );
+  const captureButton = writable.length > 0 && (
+    <button
+      type="button"
+      className="min-h-11 rounded border border-blue-700 px-4 text-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
+      aria-expanded={captureOpen}
+      aria-controls={captureId}
+      onClick={() => {
+        setCaptureOpenCount((value) => value + Number(!captureOpen));
+        setCaptureOpen(!captureOpen);
+      }}
+      data-testid="tickets.capture.open"
+    >
+      {t('tickets.capture.open')}
+    </button>
+  );
+  const capture = (
+    <CaptureForm
+      key={captureOpenCount}
+      org={org}
+      wgs={writable}
+      name={(wg) => wgName(org, wg)}
+      open={captureOpen}
+      onOpenChange={setCaptureOpen}
+      id={captureId}
+    />
+  );
   if (situation !== null) {
     const list = situationList(situation, userId, now);
     return (
-      <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="tasks.overview">
-        {heading}
-        <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.filters">
-          <SituationFilter value={situation} onChange={choose} />
+      <main className="mx-auto flex w-full max-w-screen-2xl flex-col gap-4 p-4" data-testid="tasks.overview">
+        <div className="flex flex-col justify-between gap-3 md:flex-row md:items-start">
+          {heading}
+          {captureButton}
+        </div>
+        {capture}
+        <div className="rounded-lg border border-gray-200 bg-white p-4" data-testid="tasks.filters">
+          <SituationFilter value={situation} onChange={chooseSituation} />
         </div>
         <AttentionGroup
           org={org}
@@ -493,12 +526,7 @@ export function OverviewScreen() {
     );
   }
   const empty = filtered ? (
-    <div className="flex flex-wrap items-center gap-2 text-gray-700">
-      <p>{t('tasks.overview.no-match')}</p>
-      <button type="button" className="min-h-11 underline" onClick={reset} data-testid="tasks.filter.reset">
-        {t('tasks.filter.reset')}
-      </button>
-    </div>
+    <p className="text-gray-700">{t('tasks.overview.no-match')}</p>
   ) : (
     <div className="flex flex-col items-start gap-2 text-gray-700">
       <p>{t('tasks.overview.empty')}</p>
@@ -514,23 +542,19 @@ export function OverviewScreen() {
   );
   return (
     <main
-      className={`mx-auto flex w-full ${mode === 'table' ? 'max-w-6xl' : 'max-w-3xl'} min-w-0 flex-col gap-4 p-4`}
+      className={`mx-auto flex w-full ${mode === 'list' ? 'max-w-3xl' : 'max-w-6xl'} min-w-0 flex-col gap-4 p-4`}
       data-testid="tasks.overview"
       data-mode={mode}
     >
-      {heading}
-      <TaskCounters
-        loaded={loaded}
-        overview={tickets.overview}
-        status={tickets.status}
-        urgency={tickets.urgency}
-        onOverview={(overview) => setTickets({ ...tickets, overview })}
-        onStatus={(status) => setTickets({ ...tickets, status })}
-        onUrgency={(urgency) => setTickets({ ...tickets, urgency })}
-      />
-      <CaptureForm org={org} wgs={writable} name={(wg) => wgName(org, wg)} />
-      <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.filters">
-        <SituationFilter value={null} onChange={choose} />
+      <div className="flex flex-col justify-between gap-3 md:flex-row md:items-start">
+        {heading}
+        {captureButton}
+      </div>
+      {capture}
+      <div
+        className="flex flex-wrap items-end gap-x-4 gap-y-3 rounded-lg border border-gray-200 bg-white p-4"
+        data-testid="tasks.filters"
+      >
         {/* the search (a view's `search`); while the table shows the title column, its header is this search */}
         {!inHeader.has('title') && (
           <div className="flex w-full flex-col gap-1 sm:w-auto">
@@ -548,7 +572,6 @@ export function OverviewScreen() {
             />
           </div>
         )}
-        <StateFilter value={filter} onChange={setFilter} />
         {several && (
           <div className={FIELD}>
             <label htmlFor={orgId} className="text-sm">
@@ -612,50 +635,82 @@ export function OverviewScreen() {
           />
           {t('tasks.filter.mine')}
         </label>
-        {mode === 'list' && (
-          <div className={FIELD}>
-            <label htmlFor={orderId} className="text-sm">
-              {t('tasks.order.label')}
-            </label>
-            <select
-              id={orderId}
-              className={SELECT}
-              value={order}
-              onChange={(event) => setOrder(event.target.value as Order)}
-              data-testid="tasks.order"
-            >
-              {ORDERS.map((value) => (
-                <option key={value} value={value}>
-                  {t(`tasks.order.${value}`)}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-        {(labelOptions.length > 0 || labels.length > 0) && !inHeader.has('labels') && (
-          <div className={FIELD}>
-            <span className="text-sm">{t('ticketing.labels.filter')}</span>
-            {/* every chosen label (the table's labels column chooses the same), bounded by its picker (ADR-086) */}
-            <LabelFilter
-              label={t('ticketing.labels.filter')}
-              labels={allLabels}
-              values={labels}
-              onChange={setLabels}
-              testId="tasks.filter.label"
-            />
-          </div>
+        {filtered && (
+          <button
+            type="button"
+            className="min-h-11 text-blue-800 underline"
+            onClick={reset}
+            data-testid="tasks.filter.reset"
+          >
+            {t('tasks.filter.reset')}
+          </button>
         )}
       </div>
-      <TicketFilters
-        org={org}
-        orgs={listOrgs}
-        values={tickets}
-        onChange={setTickets}
-        hidden={inHeader as ReadonlySet<HiddenFilter>}
-      />
+      <details className="rounded-lg border border-gray-200 bg-white" data-testid="tasks.filters.more">
+        <summary className="flex min-h-11 cursor-pointer items-center px-4 py-2 font-medium">
+          {t('tasks.filters.more')}
+        </summary>
+        <div className="flex flex-col gap-4 border-t border-gray-200 p-4">
+          <TaskCounters
+            loaded={loaded}
+            overview={mode === 'board' ? '' : tickets.overview}
+            overviewEnabled={mode !== 'board'}
+            status={tickets.status}
+            urgency={tickets.urgency}
+            onOverview={(overview) => setTickets({ ...tickets, overview })}
+            onStatus={(status) => setTickets({ ...tickets, status })}
+            onUrgency={(urgency) => setTickets({ ...tickets, urgency })}
+          />
+          <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+            <SituationFilter value={null} onChange={chooseSituation} />
+            <StateFilter value={filter} onChange={setFilter} />
+            {mode !== 'table' && (
+              <div className={FIELD}>
+                <label htmlFor={orderId} className="text-sm">
+                  {t('tasks.order.label')}
+                </label>
+                <select
+                  id={orderId}
+                  className={SELECT}
+                  value={order}
+                  onChange={(event) => setOrder(event.target.value as Order)}
+                  data-testid="tasks.order"
+                >
+                  {ORDERS.map((value) => (
+                    <option key={value} value={value}>
+                      {t(`tasks.order.${value}`)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {(labelOptions.length > 0 || labels.length > 0) && !inHeader.has('labels') && (
+              <div className={FIELD}>
+                <span className="text-sm">{t('ticketing.labels.filter')}</span>
+                <LabelFilter
+                  label={t('ticketing.labels.filter')}
+                  labels={allLabels}
+                  values={labels}
+                  onChange={setLabels}
+                  testId="tasks.filter.label"
+                />
+              </div>
+            )}
+          </div>
+          <TicketFilters
+            org={org}
+            orgs={listOrgs}
+            values={tickets}
+            onChange={setTickets}
+            hidden={inHeader as ReadonlySet<HiddenFilter>}
+            includeOverview={mode !== 'board'}
+            overviewCounts={loaded.counts?.byOverview}
+          />
+        </div>
+      </details>
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.views">
         <ViewSwitch value={mode} onChange={setMode} />
-        <GroupControl value={applied} onChange={setGrouping} fields={fields} />
+        {mode !== 'board' && <GroupControl value={applied} onChange={setGrouping} fields={fields} />}
         <ViewsBar
           org={org}
           userId={userId}
@@ -689,7 +744,7 @@ export function OverviewScreen() {
         onClear={(filter) => setTable({ ...table, filters: table.filters.filter((item) => item !== filter) })}
         onClearNotUnique={table.notUnique && !uniqueShown ? () => setTable({ ...table, notUnique: false }) : null}
       />
-      {mode === 'list' ? (
+      {mode === 'list' || mode === 'board' ? (
         <TaskTable
           org={org}
           orgs={listOrgs}
@@ -703,7 +758,8 @@ export function OverviewScreen() {
           columns={listFilters}
           notUnique={table.notUnique}
           showWorkgroup
-          group={group}
+          group={mode === 'board' ? null : group}
+          layout={mode === 'board' ? 'board' : 'list'}
           empty={empty}
         />
       ) : (
@@ -736,7 +792,7 @@ export function OverviewScreen() {
   );
 }
 
-/** The view switch of the dashboard: the list (the default) or the table (ADR-455 section 5). */
+/** The view switch of the dashboard: list (the default), table or board (ADR-455 section 5). */
 export function ViewSwitch({
   value,
   onChange,

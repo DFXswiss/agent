@@ -10,6 +10,9 @@ import {
   type BatchStarted,
   addSubscriptions,
   MAX_BATCH,
+  type NoDeviceCause,
+  noDeviceCause,
+  PARALLEL,
   startSubscriptionLogin,
   subscriptionDevices,
 } from '../../core/credentials/subscriptions';
@@ -134,7 +137,7 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
   const [phase, setPhase] = useState<
     | { readonly kind: 'form' }
     | { readonly kind: 'starting' }
-    | { readonly kind: 'none' }
+    | { readonly kind: 'none'; readonly cause: NoDeviceCause }
     | { readonly kind: 'error'; readonly code: string }
     | { readonly kind: 'started'; readonly device: string; readonly entries: readonly BatchEntry[] }
   >({ kind: 'form' });
@@ -172,7 +175,9 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
     try {
       const found = await subscriptionDevices(app.tasks);
       const device = found.preselected;
-      if (device === null || !found.parallel) return setPhase({ kind: 'none' });
+      // without a device that runs logins side by side: why (a missing login program is named, 2026-12-07)
+      if (device === null || !found.parallel)
+        return setPhase({ kind: 'none', cause: await noDeviceCause(app.tasks, PARALLEL) });
       // each row shows its progress as soon as its login started (the starts are paced, `START_SPACING_MS`)
       setPhase({ kind: 'started', device, entries: ready });
       const onStarted = (started: BatchStarted) => setStartedRows((rows) => [...rows, started]);
@@ -258,8 +263,10 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
         </p>
       )}
       {phase.kind === 'none' && (
-        <p role="alert" data-testid="subbatch.no-device">
-          {t('subscription-login.batch.no-device')}
+        <p role="alert" data-testid="subbatch.no-device" data-code={phase.cause ?? ''}>
+          {phase.cause === 'login_cli_missing'
+            ? t('subscription-login.login-cli-missing')
+            : t('subscription-login.batch.no-device')}
         </p>
       )}
       {phase.kind === 'error' && (

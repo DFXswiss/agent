@@ -2,7 +2,18 @@
 
 Status: Accepted (2026-12-07); partly superseded by [ADR-758](758-three-environments-each-follows-its-branch.md)
 (2026-12-07): the release pull requests that are not held are `develop` -> `staging` and `staging` -> `main`, no
-longer `develop` -> `main`, and pushes to `staging` run the suites as well
+longer `develop` -> `main`, and pushes to `staging` run the suites as well (since
+[ADR-854](854-only-lean-checks-run-automatically.md), 2026-12-09, the release pull requests wait for the label `CI`
+and no push to a branch runs the heavy suites); amended by
+[ADR-823](823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md) (2026-12-08): the heavy suites start with the
+label `CI`, ready for review or the defect-free Review 1 comment (which sets `CI`), a held run skips its heavy jobs
+instead of failing them, the release also starts on the label and on ready for review (sections 2 to 6 below describe
+the state before), and `platform-static` is no longer held; extended by
+[ADR-817](817-ci-never-queues-for-hours.md) (2026-12-08): the gate delegates a head the platform CI checks (built
+switched off), the release workflow also starts on a commit status, and the release sweep cancels the runs of closed
+pull requests; amended by [ADR-863](863-heavy-suites-only-by-manual-start.md) (2026-12-09): nothing is held or
+released any more - the heavy suites run only on an explicit manual start, never on a pull request event, a label or
+the Review 1 comment
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -100,7 +111,8 @@ released and a push run, and feeds the held state to the guard's real `ci_state`
 The job `release` of `platform-review-hold.yml`: it runs from the default branch, checks out only the default branch
 (sparse, no credentials kept) and holds a token that may re-run workflows (`actions: write`; contents, issues and pull
 requests read). It starts on a comment on a pull request that carries the review marker `A38-REVIEW:v1`, twice an hour
-and by hand; any other comment starts no job. It names the pull requests from trusted reads only: the commented pull
+and by hand; any other comment starts no job. Since ADR-817 it also starts on a commit status, whose job runs only for
+the platform CI's `agent/ci` success and whose volume and check runs ADR-817 section 2 bounds. It names the pull requests from trusted reads only: the commented pull
 request; for the schedule and a dispatch of all open pull requests, those whose current head has a failed or
 cancelled held run among the newest 100 of each, a dispatch with `pr` that one. For each it checks the comment of the
 **current** head as the gate does, then re-runs (`POST /actions/runs/{id}/rerun`) the newest completed run of each

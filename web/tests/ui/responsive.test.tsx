@@ -129,6 +129,35 @@ describe('on-screen keyboard', () => {
 });
 
 describe('bottom navigation', () => {
+  it('lists a visible Platform category in More and marks it current on a platform page', async () => {
+    const app = { store: createStore() };
+    app.store.update('session', (session) => ({ ...session, phase: 'unlocked', activeOrg: 'o1' }));
+    render(
+      <I18nProvider value={createI18n('en')}>
+        <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: ORIGIN }}>
+          <MemoryRouter initialEntries={['/platform/fleet']}>
+            <BottomNav
+              entries={[
+                {
+                  id: 'platform-fleet',
+                  order: 85,
+                  to: '/platform/fleet',
+                  labelKey: 'platform-fleetnav.link',
+                  category: 'platform',
+                },
+              ]}
+            />
+          </MemoryRouter>
+        </AppEnvProvider>
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId('shell.bottom.more')).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(screen.getByTestId('shell.bottom.more'));
+    const platform = await screen.findByTestId('shell.more.platform');
+    expect(platform).toHaveAttribute('href', '/platform/fleet');
+    expect(platform).toHaveAttribute('aria-current', 'page');
+  });
+
   it('shows Home, Tasks, Notifications, Monitoring and More with the other entries', async () => {
     let ids = { org: '', wg: '' };
     const harness = await renderApp('/settings', {}, async (made) => {
@@ -139,9 +168,14 @@ describe('bottom navigation', () => {
     const bar = await screen.findByTestId('shell.bottom');
     expect(within(bar).getByTestId('shell.bottom.tasks')).toHaveAttribute('href', `/o/${ids.org}/tasks`);
     expect(within(bar).getByTestId('shell.bottom.home')).toHaveAttribute('href', `/o/${ids.org}`);
+    for (const id of ['home', 'orchestrator', 'tasks', 'notifications', 'more']) {
+      expect(within(bar).getByTestId(`shell.icon.${id}`)).toHaveClass('h-6', 'w-6');
+    }
+    expect(within(bar).getByTestId('shell.bottom.more')).toHaveAttribute('aria-current', 'page');
     fireEvent.click(within(bar).getByTestId('shell.bottom.more'));
-    const sheet = screen.getByTestId('shell.more');
+    const sheet = await screen.findByTestId('shell.more');
     expect(sheet).toHaveAttribute('role', 'dialog');
+    expect(within(sheet).getByRole('heading', { name: 'More' })).toBeInTheDocument();
     // the top level of the navigation tree (ADR-642): the category "Organization" leads to its first page, members
     expect(within(sheet).getByTestId('shell.more.org')).toHaveAttribute('aria-current', 'page');
     expect(within(sheet).getByTestId('shell.more.org')).toHaveAttribute('href', `/o/${ids.org}/members`);
@@ -149,33 +183,44 @@ describe('bottom navigation', () => {
     expect(within(sheet).queryByTestId('shell.more.home')).toBeNull();
     expect(within(sheet).queryByTestId('shell.more.work')).toBeNull();
     expect(within(sheet).getByTestId('shell.more.security')).toHaveAttribute('href', '/security');
+    // its label is the area `securitynav` of the first load; the texts of the page itself are added lazily
+    expect(within(sheet).getByTestId('shell.more.security')).toHaveTextContent('Security');
     // the settings are the account entry of the header on every width, not an item of "More" (ADR-765)
     expect(within(sheet).queryByTestId('shell.more.settings')).toBeNull();
     expect(within(sheet).queryByTestId('shell.more.account')).toBeNull();
+    expect(within(sheet).getByTestId('shell.more.org')).toHaveClass('min-h-12', 'border-gray-200');
+    expect(within(sheet).getByTestId('shell.more.close')).toHaveClass('min-h-11');
     fireEvent.click(within(sheet).getByTestId('shell.more.security'));
     expect(harness.router.state.location.pathname).toBe('/security');
     expect(screen.queryByTestId('shell.more')).toBeNull();
     await act(async () => harness.router.navigate(`/o/${ids.org}/members`));
     fireEvent.click(screen.getByTestId('shell.bottom.more'));
-    fireEvent.click(screen.getByTestId('shell.more.close'));
+    fireEvent.click(await screen.findByTestId('shell.more.close'));
     expect(screen.queryByTestId('shell.more')).toBeNull();
     // a category is the current item on each of its pages, not only on its first one (ADR-642 section 2)
     expect(screen.getByTestId('shell.bottom.tasks')).not.toHaveAttribute('aria-current');
     await act(async () => harness.router.navigate(`/o/${ids.org}/devices`));
     fireEvent.click(screen.getByTestId('shell.bottom.more'));
-    expect(screen.getByTestId('shell.more.org')).toHaveAttribute('aria-current', 'page');
+    expect(await screen.findByTestId('shell.more.org')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('shell.more.watch')).not.toHaveAttribute('aria-current');
     expect(screen.getByTestId('shell.settings')).not.toHaveAttribute('aria-current');
     fireEvent.click(screen.getByTestId('shell.more.close'));
     // the account entry of the header is current on each page of the account
     await act(async () => harness.router.navigate('/settings/connections'));
     expect(screen.getByTestId('shell.settings')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('shell.bottom.more')).not.toHaveAttribute('aria-current');
     fireEvent.click(screen.getByTestId('shell.bottom.more'));
+    expect((await screen.findByTestId('shell.more')).querySelector('[data-testid="shell.more.settings"]')).toBeNull();
     expect(screen.getByTestId('shell.more.security')).not.toHaveAttribute('aria-current');
     fireEvent.click(screen.getByTestId('shell.more.close'));
     await act(async () => harness.router.navigate(`/o/${ids.org}/pulls`));
     expect(screen.getByTestId('shell.bottom.tasks')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('shell.bottom.more')).not.toHaveAttribute('aria-current');
     expect(screen.getByTestId('shell.bottom.tasks')).toHaveAttribute('href', `/o/${ids.org}/tasks`);
+    expect(screen.getByTestId('shell.bottom.tasks')).toHaveClass(
+      'aria-[current=page]:font-semibold',
+      'aria-[current=page]:text-blue-700',
+    );
     // the sidebar lists the readable workgroups of the active org and marks the one in view
     await act(async () => harness.router.navigate(`/o/${ids.org}/w/${ids.wg}`));
     const workgroup = await screen.findByTestId('shell.sidebar.workgroup');
@@ -212,6 +257,18 @@ describe('connection announcements', () => {
     expect(screen.getByTestId('shell.connection.announce')).toHaveTextContent('Connection lost, reconnecting');
     expect(screen.getByTestId('shell.skip')).toHaveAttribute('href', '#content');
     expect(document.getElementById('content')).not.toBeNull();
+  });
+
+  it('moves the keyboard focus to the screen with "Skip to content", without changing the address', async () => {
+    await renderApp('/settings', {}, async (made) => {
+      await onboard(made);
+    });
+    await screen.findByTestId('settings.page');
+    const before = window.location.href;
+    // the link's own navigation (`#content`) is prevented: the fragment may hold an invitation code
+    expect(fireEvent.click(screen.getByTestId('shell.skip'))).toBe(false);
+    expect(document.activeElement).toBe(document.getElementById('content'));
+    expect(window.location.href).toBe(before);
   });
 });
 

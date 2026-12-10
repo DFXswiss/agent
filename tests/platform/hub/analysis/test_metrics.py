@@ -112,6 +112,16 @@ def test_metric_parameter_errors_name_the_parameter(reads: Reads, changes: dict[
     assert reads.refused("metrics", **_query(reads, "session", session, **changes)) == invalid(pointer)
 
 
+def test_more_than_1000_points_are_refused_although_monitoring_allows_them(reads: Reads) -> None:
+    """Five hours of raw samples at the smallest step are 1200 points: within the limit of `GET /v1/monitoring/series`
+    (20000), beyond the limit of this read (1000)."""
+    task = reads.task(reads.ago(hours=6))
+    session = reads.session(task, reads.ago(hours=6))
+    query = _query(reads, "session", session, since=format_time(reads.ago(hours=5)), step="15")
+    assert reads.refused("metrics", **query) == invalid("/step")
+    assert len(reads.ok("metrics", **{**query, "step": "18"})["points"]) == 1000
+
+
 def test_a_missing_parameter_is_named(reads: Reads) -> None:
     task = reads.task(reads.ago(hours=1))
     session = reads.session(task, reads.ago(hours=1))

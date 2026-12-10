@@ -1082,7 +1082,8 @@
           "type": "string",
           "enum": [
             "list",
-            "table"
+            "table",
+            "board"
           ]
         },
         "filters": {
@@ -1169,6 +1170,13 @@
           },
           "minItems": 0,
           "maxItems": 10
+        },
+        "channel": {
+          "type": "string",
+          "description": "ADR-706: the way the prompt came, set only by the hosted orchestrator's agent tool for a text of a linked Telegram account (telegram); absent for a prompt from the web or an agent as before",
+          "enum": [
+            "telegram"
+          ]
         }
       },
       "required": [
@@ -1500,6 +1508,105 @@
             "operation_id",
             "operation_type",
             "until"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "the organization's skill set of this start of the session (ADR-433 section 5): loaded with the commit it was pinned to, or failed with the error (the session then fails skills_unavailable); sealed, so it names the source",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "skills"
+            },
+            "outcome": {
+              "type": "string",
+              "enum": [
+                "loaded",
+                "failed"
+              ]
+            },
+            "origin": {
+              "type": "string",
+              "enum": [
+                "org",
+                "wg"
+              ],
+              "description": "org: the organization's source; wg: the workgroup's override"
+            },
+            "repo": {
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/repo"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the source's repository; null when the setting could not be read on this device (error settings_unreadable)"
+            },
+            "ref": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/skill_ref"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the setting's ref as it came (the rule of settings.skills); null together with repo"
+            },
+            "manifest": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/skill_manifest_path"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "null together with repo"
+            },
+            "sha": {
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/sha"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the commit the source was pinned to; null when it could not be resolved"
+            },
+            "skills": {
+              "type": "array",
+              "items": {
+                "$ref": "../skills/manifest.json#/$defs/skill_name"
+              },
+              "maxItems": 64,
+              "description": "the names of the delivered skills (empty when failed)"
+            },
+            "error": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/skill_error"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "outcome",
+            "origin",
+            "repo",
+            "ref",
+            "manifest",
+            "sha",
+            "skills",
+            "error"
           ],
           "additionalProperties": false
         }
@@ -2624,6 +2731,30 @@
             },
             "params": {
               "$ref": "../ops/objects.json#/$defs/params_cloudflare_pages_rollback"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "loki.query"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_loki_query"
             },
             "idempotency_key": {
               "$ref": "#/$defs/idempotency_key"
@@ -3826,6 +3957,59 @@
         "org_name",
         "wg_name",
         "members"
+      ],
+      "additionalProperties": false
+    },
+    "skill_source": {
+      "type": "object",
+      "description": "where the organization's Claude Code skills come from (ADR-433 section 1): a GitHub repository, a branch or a full commit SHA, and the repository-relative path of the manifest (contracts/skills/manifest.json)",
+      "properties": {
+        "repo": {
+          "$ref": "../ops/objects.json#/$defs/repo"
+        },
+        "ref": {
+          "$ref": "#/$defs/skill_ref"
+        },
+        "manifest": {
+          "$ref": "#/$defs/skill_manifest_path"
+        }
+      },
+      "required": [
+        "repo",
+        "ref",
+        "manifest"
+      ],
+      "additionalProperties": false
+    },
+    "skill_ref": {
+      "type": "string",
+      "description": "a branch name or a full commit SHA of a skill source (ADR-433 section 1): 1 to 255 of A-Z a-z 0-9 . _ / -, no leading slash, no `//`, no `..`, not ending in `.` or `/` - the rule of agent_runner.skills.manifest._REF_RE, agent_platform.orgskills.REF_RE and web/src/core/org-skills/skills.ts REF_RE, written here as runs of name characters joined by separators that alternate between `.` and `/`",
+      "pattern": "^(?:\\.(?:/\\.)*/?)?[A-Za-z0-9_-]+(?:(?:\\.(?:/\\.)*/?|/(?:\\./)*\\.?)[A-Za-z0-9_-]+)*$",
+      "maxLength": 255
+    },
+    "skill_manifest_path": {
+      "type": "string",
+      "description": "the repository-relative path of a skill source's manifest (ADR-433 section 1): 1 to 255 printable ASCII characters without a backslash, plain segments (none empty, none starting with a dot) - the rule of agent_runner.skills.manifest.manifest_path_ok, agent_platform.orgskills.manifest_ok and skills.ts manifestOk; the manifest is only read by the runner, never installed into a session, so the protected names of a session do not apply to it",
+      "pattern": "^[ -\\-0-\\[\\]-~][ -.0-\\[\\]-~]*(?:/[ -\\-0-\\[\\]-~][ -.0-\\[\\]-~]*)*$",
+      "maxLength": 255
+    },
+    "body_settings_skills": {
+      "type": "object",
+      "description": "The skill source of the organization (header ref = the organization ID) or a workgroup's override (header ref = the workgroup ID), ADR-433 section 1; the newest verified event of a ref wins (scope_seq). source null removes the organization's source or the workgroup's override.",
+      "properties": {
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/skill_source"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "source"
       ],
       "additionalProperties": false
     },

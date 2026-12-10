@@ -51,6 +51,7 @@ UIDS = [
     "agent-runner-memory-high",
     "agent-runner-loop-stalls",
     "agent-runner-github-quota-low",
+    "agent-runner-hub-unreachable",
 ]
 
 

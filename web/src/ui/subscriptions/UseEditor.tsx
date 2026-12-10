@@ -33,7 +33,7 @@ function PoolChoice({
   readonly onPool: () => void;
 }) {
   const { t } = useI18n();
-  // an early return without braces: the bundler reprints it unchanged, so browser and unit coverage line up
+  // nothing to show while the editor is closed
   if (!show) return null;
   return (
     <label className="flex min-h-11 items-center gap-2">

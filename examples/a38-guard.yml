@@ -27,9 +27,10 @@ on:
         default: false
   workflow_run:
     # "a38 pr event" (examples/a38-pr-event.yml) brings the pull request events.
-    # Adopters replace the second name with each CI workflow whose completion can
-    # change readiness. Never include this guard workflow or the job loops.
-    workflows: ["a38 pr event", "REPLACE_WITH_CI_WORKFLOW_NAME"]
+    # Adopters do NOT list their CI workflows here: each completion would start one
+    # more guard run (a cascade). The schedule above reconciles a pull request after
+    # its CI finished. Never include this guard workflow or the job loops.
+    workflows: ["a38 pr event"]
     types: [completed]
 
 permissions:

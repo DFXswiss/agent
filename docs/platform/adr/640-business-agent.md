@@ -2,7 +2,11 @@
 
 Status: Proposed (2026-12-04; concept only – nothing is built until the owner takes the decisions of §10 and orders
 the steps of §9). On acceptance it amends [ADR-098](098-working-modes.md) §5 (outside messages are content-free) by the
-one exception `report.mail` (§4).
+one exception `report.mail` (§4). The Telegram channel of [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md)
+carries content of the user's own conversation to the Telegram accounts the user linked; whether that agrees with
+[E-57](../KONZEPT.md#e-57) (the daily mail as the only written exception to content-free messages to persons outside
+the platform) is open for the owner ([Offene Abweichungen](../KONZEPT.md#d-offen)): the channel is built pending the
+owner's E-57 decision.
 Target of [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): where this concept lets "the device" or "the runner" open the mailbox record and send the mail (the mailboxes row of the context, §4.1, the consequences), the central executor opens the record and sends it, never a runner device of the platform (§4, P4); the hub still never sees the text.
 
 - [KONZEPT](../KONZEPT.md): [E-57](../KONZEPT.md#e-57), [E-14](../KONZEPT.md#e-14), [E-15](../KONZEPT.md#e-15), [E-32](../KONZEPT.md#e-32), [E-46](../KONZEPT.md#e-46), [E-49](../KONZEPT.md#e-49), [E-50](../KONZEPT.md#e-50), [E-56](../KONZEPT.md#e-56), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§8 Punkt 5](../KONZEPT.md#k-8-b5), [§8 Punkt 6](../KONZEPT.md#k-8-b6), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [§12 Punkt 5](../KONZEPT.md#k-12-b5), [A4](../KONZEPT.md#a-4), [A15](../KONZEPT.md#a-15), [A22](../KONZEPT.md#a-22)
@@ -28,7 +32,7 @@ What exists and what this concept builds on:
 | Context continuity | [ADR-072](072-session-context-resume.md), [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md), [ADR-087](087-device-failure.md) | encrypted checkpoints of transcript and workspace, restore on any VM; the hub restarts failed main sessions; drivers survive device moves |
 | Billing | [ADR-062](062-prepaid-credit-and-usage-billing.md), [E-14](../KONZEPT.md#e-14)–[E-17](../KONZEPT.md#e-17) | credit per organization, `hub.charge`, `hub.credit_account`, `hub.price_list`, provider cost in `hub.usage_counter`; the organization is the cost bearer |
 | Mailboxes | [ADR-099](099-mailboxes-read-by-the-platform.md) | mailbox credentials of a member, released to workgroups, read by the device (`mail.find`); never in a VM |
-| Outside messages | [ADR-098](098-working-modes.md) §5 (`notifications`, `notify.send`), §7 (access D4) | planned, not built; ADR-098 §5 makes every message to a person outside the platform content-free (by analogy with the session pings of [§12 Punkt 5](../KONZEPT.md#k-12-b5)) |
+| Outside messages | [ADR-098](098-working-modes.md) §5 (`notifications`, `notify.send`), §7 (access D4) | planned, not built; ADR-098 §5 makes every message to a person outside the platform content-free (by analogy with the session pings of [§12 Punkt 5](../KONZEPT.md#k-12-b5)); since [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md) the hosted orchestrator's conversation reaches the Telegram accounts its user linked explicitly, a channel of that one conversation and not a notification - pending the owner's E-57 decision (whether that agrees with [E-57](../KONZEPT.md#e-57) is open for the owner) |
 | Talking to a task | [ADR-484](484-cloud-task-window.md), [ADR-544](544-window-ssh-tmux-attach.md) ([E-56](../KONZEPT.md#e-56)) | the task page and `agent-platform window open <task>` (real `tmux attach` to the main session) |
 | The platform role `operator` | [ADR-465](465-operator-profiles.md) §2, [03-api.md](../spec/03-api.md) | a role read from the verified platform log; `platform:admin` (for example `/v1/platform/fleet`) is wider: `operator` or `inviter` |
 
@@ -363,7 +367,7 @@ member, ADR-351 §5), is not in its profile (§1; §10 D8).
 | Text only ([E-46](../KONZEPT.md#e-46)) | notes, reports and mails are text |
 | Read scope ([§8 Punkt 5](../KONZEPT.md#k-8-b5), [ADR-089](089-sessions-read-like-their-human.md)) | unchanged; `business.figures` reads figures across organizations only while the chooser and every writer of the workgroup hold the role `operator`, so the intersection of ADR-089 cannot widen (§3.3) |
 | Urgency and quota pauses (task 01a2421b, #639) | urgency `low`; paused first, resumed by itself |
-| Content-free outside messages ([ADR-098](098-working-modes.md) §5) | unchanged for every other task and person; `report.mail` is the one written exception of [E-57](../KONZEPT.md#e-57), bound to the mode `business`, only to the owner, only once a day |
+| Content-free outside messages ([ADR-098](098-working-modes.md) §5) | unchanged for every other task and person; `report.mail` is the one written exception of [E-57](../KONZEPT.md#e-57) among outside messages, bound to the mode `business`, only to the owner, only once a day; the hosted orchestrator's Telegram channel ([ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md)) carries content of the user's own conversation to the accounts the user linked, pending the owner's E-57 decision (whether that agrees with E-57 is open for the owner, [Offene Abweichungen](../KONZEPT.md#d-offen)) |
 
 ### 8. What is built and what is new
 

@@ -290,6 +290,10 @@
       "group": "credential"
     },
     {
+      "action": "telegram.status",
+      "group": "credential"
+    },
+    {
       "action": "device_request.pending",
       "group": "device_request"
     },
@@ -332,6 +336,22 @@
     {
       "action": "device.resume",
       "group": "device"
+    },
+    {
+      "action": "github_hook.create",
+      "group": "github_hook"
+    },
+    {
+      "action": "github_hook.retire",
+      "group": "github_hook"
+    },
+    {
+      "action": "read.device.github_events",
+      "group": "read"
+    },
+    {
+      "action": "read.platform.github_hooks",
+      "group": "read"
     },
     {
       "action": "whiteboard.notify",
@@ -659,6 +679,10 @@
     },
     {
       "action": "read.me.orchestrator",
+      "group": "read"
+    },
+    {
+      "action": "read.me.telegram",
       "group": "read"
     },
     {
@@ -1038,6 +1062,10 @@
       "group": "read"
     },
     {
+      "action": "read.workgroup.logs",
+      "group": "read"
+    },
+    {
       "action": "read.platform.waiting",
       "group": "read"
     },
@@ -1048,6 +1076,10 @@
     {
       "action": "github.enablement",
       "group": "credential"
+    },
+    {
+      "action": "logs.release",
+      "group": "settings"
     },
     {
       "action": "github.primary",
@@ -1103,6 +1135,10 @@
     },
     {
       "action": "session.model_switched",
+      "group": "session"
+    },
+    {
+      "action": "session.skills",
       "group": "session"
     },
     {
@@ -1280,6 +1316,10 @@
     {
       "action": "dfx.read",
       "group": "runner"
+    },
+    {
+      "action": "loki.read",
+      "group": "operation"
     },
     {
       "action": "read.me.personal_rules",

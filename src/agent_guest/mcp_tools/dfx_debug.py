@@ -9,6 +9,10 @@ journaled as ``operation.request`` for the runner, which checks, records, audits
 ``request_operation``; the answer is the same outcome object.
 
 The tool only reads: the operation has no write, and the DTO has no field that could ask for one (no ``poll``).
+
+``where`` is an object of free keys, which a model path that cannot produce one sends empty; ``where_json`` carries
+the same tree as JSON text and becomes ``where`` before the check (``request_operation.object_argument``: the text
+wins over an absent or empty ``where``, both with content or a text that is no JSON object are ``params_invalid``).
 """
 
 from __future__ import annotations
@@ -27,7 +31,8 @@ DESCRIPTION = (
     "poll). Arguments are the dfx-debug CLI's DTO: table, select[] ({kind:column,column,as?} | "
     "{kind:aggregate,column,aggregate:count|sum|min|max|avg,as?} | {kind:jsonb,column,jsonbPath}), where (tree of "
     "{kind:leaf,column,op,value?} with op = != < <= > >= IN 'NOT IN' LIKE ILIKE 'IS NULL' 'IS NOT NULL', "
-    "{kind:and|or,children:[1-5]}, {kind:not,child}; depth <= 5, <= 50 leaves, IN lists <= 100), groupBy[] (<= 20), "
+    "{kind:and|or,children:[1-5]}, {kind:not,child}; depth <= 5, <= 50 leaves, IN lists <= 100; or where_json, the "
+    "same tree as JSON text, when your where object arrives empty), groupBy[] (<= 20), "
     "orderBy[] ({column,direction:ASC|DESC}, <= 20), limit (required, 1-10000) and offset. The server's allowlist "
     "(DebugAllowedColumns) decides tables and columns: id, created and updated exist on every table; ids, foreign "
     "keys, timestamps, status and enum fields, amounts, flags, asset and blockchain names and on-chain hashes are "
@@ -65,12 +70,16 @@ DESCRIPTION = (
 
 
 def dfx_debug(call: ToolCall) -> Any:
+    params = {key: value for key, value in call.arguments.items() if key not in ("where", "where_json")}
+    where = request_operation.object_argument(call.arguments, "where")
+    if where is not None:
+        params["where"] = where
     now = request_operation.clock.now()
     operation_id = uuid7(now)
     body: dict[str, Any] = {
         "operation_id": operation_id,
         "type": OPERATION_TYPE,
-        "params": dict(call.arguments),
+        "params": params,
         "requested_at": iso_ms(now),
     }
     error = request_operation.local_check(call.schemas, OPERATION_TYPE, body["params"])

@@ -1,9 +1,16 @@
 // The own mailbox of a further subscription (KOR-73, ADR-100 section 1): set or replace it (the password is entered
 // anew, it is never shown), remove it, and check it on a device that runs logins side by side
-// (`mailbox.check {subscription_id}`: IMAP login and LIST with the subscription's own mailbox).
+// (`mailbox.check {subscription_id}`: IMAP login and LIST with the subscription's own mailbox). A device whose login
+// program is missing takes no such check: without another device the failure names that cause (`login_cli_missing`).
 import { useState } from 'react';
 import { checkProgress, startCheck } from '../../core/credentials/login';
-import { type Mailbox, setSubscriptionMailbox, subscriptionDevices } from '../../core/credentials/subscriptions';
+import {
+  type Mailbox,
+  noDeviceCause,
+  PARALLEL,
+  setSubscriptionMailbox,
+  subscriptionDevices,
+} from '../../core/credentials/subscriptions';
 import { type PreparedRequest, requestErrorCode } from '../../core/requests/client';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
@@ -12,6 +19,9 @@ import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { EMPTY_MAILBOX, MailboxFields, type MailboxDraft, mailboxOf } from './fields';
 import '../../core/i18n/lazy/subscription-login';
+
+/** The failure code of a check without a device because the login program is missing (`noDeviceCause`). */
+const LOGIN_CLI_MISSING = 'login_cli_missing';
 
 function CheckOutcome({ prepared }: { readonly prepared: PreparedRequest }) {
   const { t } = useI18n();
@@ -73,7 +83,13 @@ export function SubscriptionMailbox({
       const found = await subscriptionDevices(app.tasks);
       // `parallel` names a preselected device that reads the subscription's own mailbox
       const device = found.parallel ? found.preselected : null;
-      if (device === null) return setFailure('no_device_available');
+      // without one: a missing login program is named (such a device takes no mailbox check of a subscription either)
+      if (device === null)
+        return setFailure(
+          (await noDeviceCause(app.tasks, PARALLEL)) === 'login_cli_missing'
+            ? LOGIN_CLI_MISSING
+            : 'no_device_available',
+        );
       setCheck(await startCheck(app.tasks, device, 'mailbox', id));
     } catch (error) {
       setFailure(requestErrorCode(error));
@@ -105,7 +121,9 @@ export function SubscriptionMailbox({
       {check !== null && <CheckOutcome prepared={check} />}
       {failure !== null && (
         <p role="alert" data-testid="submailbox.failed" data-code={failure}>
-          {t('subscription-login.save-failed', { reason: reason(failure) })}
+          {failure === LOGIN_CLI_MISSING
+            ? t('subscription-login.login-cli-missing')
+            : t('subscription-login.save-failed', { reason: reason(failure) })}
         </p>
       )}
       <button type="button" className={BUTTON} onClick={onClose} data-testid="submailbox.close">

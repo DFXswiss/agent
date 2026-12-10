@@ -6,8 +6,8 @@
 // "Change" it with the picker of the form "New task" (`ModelChoice`), saved with `PUT /v1/tasks/{task}/model`
 // ("Default (settings)" clears it): the list describes the caller's own accesses and default, and the task runs on its
 // owner's accesses (the hub answers anyone else `403 forbidden`). For the same reason only the owner sees why the
-// chosen model is not offered now; everyone else sees the model read-only. The form says that a change applies from
-// the agent's next turn. A list that cannot be read is said with "Reload"; a refused change in the words of the error
+// chosen model is not offered now; everyone else sees the model read-only. The form says that a change applies to the
+// task's next session (a session keeps its model, ADR-791). A list that cannot be read is said with "Reload"; a refused change in the words of the error
 // catalog.
 import { useId, useState } from 'react';
 import { modelName } from '../../../core/chat/claude';

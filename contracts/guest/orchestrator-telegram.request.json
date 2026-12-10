@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/orchestrator-telegram.request.json",
+  "title": "guest POST /v1/sessions/{id}/orchestrator/telegram request",
+  "description": "Request of POST /v1/sessions/{id}/orchestrator/telegram: a text the runner received over Telegram from the user's linked account, for the claimed hosted orchestrator of the session. The guest hands it to the orchestrator's agent tool on stdin, which signs it as a prompt of its own task with channel telegram and the event ID prompt_id; the text is the user's content and is never logged or journaled (05-runner.md section 17).",
+  "type": "object",
+  "properties": {
+    "text": {
+      "type": "string",
+      "description": "the prompt text (at most 64 Ki characters, as the body of a prompt event)",
+      "minLength": 1,
+      "maxLength": 65536
+    },
+    "prompt_id": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the ID of the prompt event: a UUIDv7 the runner derives from the bot and the Telegram update (its millisecond part the message's date), so an update handed over before (by this device after a lost answer, or by another device that served the bot) gets 409 id_conflict with detail.cause prompt_taken instead of a second prompt (ADR-706)"
+    }
+  },
+  "required": [
+    "text",
+    "prompt_id"
+  ],
+  "additionalProperties": false
+}

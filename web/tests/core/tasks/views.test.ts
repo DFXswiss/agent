@@ -338,6 +338,7 @@ describe('the view body', () => {
   it('reads a view, and none without a name or when deleted', () => {
     expect(parseView(BODY)).toEqual(BODY);
     expect(parseView(WRITTEN)).toEqual(BODY);
+    expect(parseView({ ...WRITTEN, mode: 'board' })?.mode).toBe('board');
     expect(parseView('x')).toBeNull();
     expect(parseView({ ...BODY, name: 5 })).toBeNull();
     expect(parseView({ ...BODY, deleted: true })).toBeNull();

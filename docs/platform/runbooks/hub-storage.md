@@ -8,7 +8,8 @@ Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like 
 
 | Data | Bound | Where |
 |---|---|---|
-| Context checkpoints | the transcript, a git reference and only what git does not hold; `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's (and its logs) after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days | the runner before sealing; the commit; job `storage.context_retention` (hourly) |
+| Context checkpoints | the transcript (without Claude Code's `file-history`), a git reference and only what git does not hold; at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (32 MiB) each; `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days; the space of what went is reused once vacuum cleans the index, at about 2 % dead pages of the TOAST (vacuum after fixed dead-row thresholds, migration `0107_context_chunk_autovacuum`) | the guest's export; the runner before sealing; the commit; job `storage.context_retention` (hourly); autovacuum |
+| Logs of test runs and work VM jobs | `AGENT_HUB_LOG_KEEP` (500) per task; a closed task's after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days | the commit; job `storage.context_retention` (hourly) |
 | Terminal recording (`session.terminal`) | none (rule E-46): the hub refuses the kind; every stored event goes | `storage-cleanup --phase terminal` once (section 3), `hub.prune_terminal` |
 | Tool, file and run events | `input`, `result_summary`, `patch` at most 8192 characters; `workvm.run` output head and tail (8192), the whole output in its log | the runner before sealing |
 | Outbox receipts | an hour, below the device's position | job `outbox.prune_receipts` (10 min) |
@@ -30,7 +31,7 @@ Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like 
 
 ```sh
 agent-hub storage-cleanup --kinds                  # every phase with the hub's settings
-agent-hub storage-cleanup --closed-days 1 --kinds  # free space sooner: checkpoints of tasks closed a day ago
+agent-hub storage-cleanup --closed-days 1 --kinds  # checkpoints and logs of tasks closed a day ago
 agent-hub storage-cleanup --phase terminal         # one phase (repeatable): contexts, terminal, receipts, samples
 agent-hub storage-cleanup --phase browser          # prepared, never in a default run: the browser's pictures
 ```
@@ -42,8 +43,9 @@ agent-hub storage-cleanup --phase browser          # prepared, never in a defaul
 - Runs beside the live hub as its writer role; every object, terminal batch and row batch is deleted in its own short
   transaction, with a pause of `--pause-ms` (default 50) after every batch of `--batch` (default 2000). Stop it at any
   time (Ctrl-C) and start it again: it finds its remaining work anew.
-- A task closed earlier than `--closed-days` loses the original conversation: a prompt to it starts a new main session
-  that reads the task's messages (ADR-072 §7, `context_missing`); its repositories are where it left them on GitHub.
+- A task closed earlier than `--closed-days` (default `AGENT_HUB_CONTEXT_CLOSED_DAYS`, 30) loses the original
+  conversation and its logs: a prompt to it starts a new main session that reads the task's messages (ADR-072 §7,
+  `context_missing`); its repositories are where it left them on GitHub.
 - Output, one JSON line each: `{"before": {database, tables, kinds}}`, one `{"phase", "removed", "bytes", "seconds"}`
   per phase, `{"after": …}`. Keep the lines in the incident or change record: they are the measurement.
 - Exit codes: 0 done, 2 configuration error, 3 database not reachable.
@@ -69,8 +71,13 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   file before it drops the old one: the disk needs free space of the size of the live rows of that table (measure with
   the `after` line of the cleanup). Without that room, reclaim the small tables first (they free the room for the
   next), or use `--plain` (the space is then reused by the table, not given back).
-- It holds an exclusive lock on one table while it copies - about a minute per GB left. Writers of that table wait
-  (device pushes and checkpoint uploads are retried by the runner); for `event` the live view of the browsers pauses.
+- It holds an `ACCESS EXCLUSIVE` lock on one table while it copies - about a minute per GB left. Readers and writers
+  of that table wait, and each waiting request holds a connection of the hub's pool; for `event` the live view of the
+  browsers pauses. A table of a few GB pauses the hub for minutes; device pushes and checkpoint uploads are retried by
+  the runner.
+- **`context_chunk` holds tens of GB** (43 GB of live chunks on 2026-12-08, ADR-111 addendum): its `VACUUM FULL`
+  takes 40 minutes or more, in which the restore downloads wait too and the waiting requests can use up the pool and
+  stall the whole hub. Run `--table context_chunk` only in a maintenance window with the hub stopped, or use `--plain`.
 - Each table's lock is awaited at most `--lock-timeout-ms` (default 5000): a busy table is skipped, reported as
   `{"table", "skipped": "lock_timeout"}` and the command exits 1 - run it again for that table.
 - One JSON line per table: `{"table", "before", "after", "seconds"}` in bytes with indexes and TOAST.

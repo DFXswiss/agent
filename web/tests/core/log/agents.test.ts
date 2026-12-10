@@ -526,7 +526,7 @@ describe('events by an agent', () => {
     };
     const task = await idOf('agent task');
     const prompt = await event('prompt', 'wg', world.defaultWg, { wg: world.defaultWg, task });
-    expect((await checkEvent(prompt, log)).header.author).toBe(bobBot.id);
+    expect(await checkEvent(prompt, log)).toMatchObject({ header: { author: bobBot.id }, authorKind: 'agent' });
     expect((await checkEvent(await event('member.profile', 'org', world.org, { ref: bob.id }), log)).rule.kind).toBe(
       'member.profile',
     );

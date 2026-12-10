@@ -272,7 +272,43 @@ describe('adding several subscriptions', () => {
     type('subbatch.entry.1.name', 'Two');
     features(t, ['subscriptions']);
     fireEvent.click(screen.getByTestId('subbatch.start'));
-    expect(await screen.findByTestId('subbatch.no-device')).toBeVisible();
+    expect(await screen.findByTestId('subbatch.no-device')).toHaveAttribute('data-code', 'device_outdated');
+    fireEvent.click(screen.getByTestId('subbatch.close'));
+    // the only device lacks its login program (2026-12-07): the batch names that cause
+    features(t, PARALLEL);
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+    fireEvent.click(screen.getByTestId('submanage.add-several'));
+    type('subbatch.entry.0.name', 'One');
+    type('subbatch.entry.1.name', 'Two');
+    features(t, ['login.cli_missing', 'vnc']);
+    fireEvent.click(screen.getByTestId('subbatch.start'));
+    const none = await screen.findByTestId('subbatch.no-device');
+    expect(none).toHaveAttribute('data-code', 'login_cli_missing');
+    expect(none).toHaveTextContent('the login program is missing on the device');
+    fireEvent.click(screen.getByTestId('subbatch.close'));
+    // the device that runs logins side by side is offline: no cause to name, the general text
+    features(t, PARALLEL);
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+    fireEvent.click(screen.getByTestId('submanage.add-several'));
+    type('subbatch.entry.0.name', 'One');
+    type('subbatch.entry.1.name', 'Two');
+    t.client.on('GET /v1/me/devices', () => ({
+      devices: [
+        {
+          device_id: t.device.id,
+          kind: 'platform',
+          org_id: t.org,
+          wg_ids: [t.wg],
+          online: false,
+          last_seen_at: null,
+          features: PARALLEL,
+        },
+      ],
+    }));
+    fireEvent.click(screen.getByTestId('subbatch.start'));
+    const offline = await screen.findByTestId('subbatch.no-device');
+    expect(offline).toHaveAttribute('data-code', '');
+    expect(offline).toHaveTextContent('No platform device can log in several subscriptions at once right now.');
     fireEvent.click(screen.getByTestId('subbatch.close'));
     features(t, PARALLEL);
     await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
@@ -348,6 +384,13 @@ describe('the own mailbox on the card', () => {
     await waitFor(() =>
       expect(screen.getByTestId('submailbox.failed')).toHaveAttribute('data-code', 'no_device_available'),
     );
+    // the only device lacks its login program: it takes no mailbox check of a subscription, and the cause is named
+    features(t, ['login.cli_missing']);
+    fireEvent.click(screen.getByTestId('submailbox.check'));
+    await waitFor(() =>
+      expect(screen.getByTestId('submailbox.failed')).toHaveAttribute('data-code', 'login_cli_missing'),
+    );
+    expect(screen.getByTestId('submailbox.failed')).toHaveTextContent('the login program is missing on the device');
     t.client.on('GET /v1/me/devices', () => {
       throw new HubError('unavailable', 503);
     });

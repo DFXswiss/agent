@@ -21,7 +21,7 @@ from agent_runner.operations.stored import open_stored
 from agent_runner.queries import device_api
 from agent_runner.sessions.journal import JournalRecordInvalid
 
-from ..reconcile.rig import Rig, seal
+from ..reconcile.rig import Rig, pid, seal
 from ..sessions.kit import ORG, TASK, WG, WG_OTHER, session_id
 from ..sync.fakehub import CONTRACTS
 from .kit import REQUESTED_AT, OKit, pull, run, setup
@@ -396,7 +396,11 @@ def result_event(kit_: OKit, seq: int, label: str, body: dict[str, Any], ref: st
     kit_.env.world.add_event(WG, seq, seal(org, "rdev", "operation.result", label=label, body=body, ref=ref))
 
 
-def test_verified_result_events_are_kept_once_per_operation(rig: Rig) -> None:
+def test_verified_result_events_are_kept_once_per_author_and_the_first_counts(rig: Rig) -> None:
+    """One row per operation and author (migration `0080_operation_result_per_event`): a second result of the same
+    device is dropped, so the rows of an operation stay bounded; another device's result is kept beside it (the forged
+    first result of `test_handed_runs.py`)."""
+
     async def body(env: Any) -> None:
         kit_ = await setup(env)
         op = uuid7()
@@ -410,7 +414,8 @@ def test_verified_result_events_are_kept_once_per_operation(rig: Rig) -> None:
         async with env.pool.connection() as conn:
             found = await results.original_outcome(conn, env.sync.storage_key, op, wg_id=WG, tag=TAG)
         assert found == results.Outcome("succeeded", result={"a": 1})
-        assert len(await env.rows("SELECT * FROM runner.operation_result")) == 1
+        org = kit_.env.world.orgs[ORG]
+        assert await env.rows("SELECT event_id::text FROM runner.operation_result") == [(pid(f"event/{org.label}/r1"),)]
 
     run(rig, body)
 

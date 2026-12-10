@@ -1,8 +1,8 @@
 // The pages the sections of the settings registry are shown on (ADR-642, rule E-61: every view in one place, a page
 // holds only what belongs together). The account's own sections are the category "Account" (`/settings` and its
 // pages); the sections about AI subscriptions and model access are pages of the category "AI subscriptions"; the
-// organization's credit is a page of the category "Organization". Each section names its page
-// (`SettingsSection.page`); `SettingsScreen` shows the sections of one page.
+// organization's skill source (ADR-433) and its credit are pages of the category "Organization". Each section names
+// its page (`SettingsSection.page`); `SettingsScreen` shows the sections of one page.
 //
 // The former addresses `/settings#<section>` (links in mails, bookmarks, the app's own links before ADR-642) lead to
 // the page of that section (`formerTarget`); the sections that were removed as second renderings lead to the one place
@@ -14,6 +14,7 @@ export const SETTINGS_PAGES = {
   connections: '/settings/connections',
   manage: '/subscriptions/manage',
   access: '/subscriptions/access',
+  skills: '/o/:org/skills',
   billing: '/o/:org/billing',
 } as const;
 
@@ -29,6 +30,7 @@ export const PAGE_TITLES: Readonly<Record<SettingsPage, string>> = {
   connections: 'shell.page.connections',
   manage: 'shell.page.manage',
   access: 'shell.page.access',
+  skills: 'settings.skills.title',
   billing: 'billing.title',
 };
 

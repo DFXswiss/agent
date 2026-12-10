@@ -1,0 +1,26 @@
+{
+  "events": [
+    {
+      "seq": 42,
+      "event": "check_suite",
+      "action": "completed",
+      "epoch": 1,
+      "sealed": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v",
+      "received_at": "2026-12-08T15:00:00.000Z"
+    },
+    {
+      "seq": 43,
+      "event": "ping",
+      "received_at": "2026-12-08T15:00:01.000Z"
+    }
+  ],
+  "next": 43,
+  "more": false,
+  "epoch": 1,
+  "hooks": [
+    {
+      "owner": "example-org",
+      "delivered_at": "2026-12-08T15:00:01.000Z"
+    }
+  ]
+}

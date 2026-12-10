@@ -16,9 +16,10 @@ locked while it changes, so two operators at the same time get one change and on
 
 What the switch does lies with the readers of the column, which read it on every placement (two hubs, restarts): the
 scheduler counts a closed device as offline (`agent_hub.scheduler.load`), and a new choice of it as a task's or a
-workgroup's device is refused (`agent_hub.placement.service.check`). Running sessions, their prompts, subagents (they
-start on their parent's device, `agent_hub.operations.children`), work VMs and resumes on a session's own VM are not
-touched: it is no drain.
+workgroup's device is refused (`agent_hub.placement.service.check`). Running sessions, their prompts, subagents (while
+the hub switch `AGENT_HUB_CAPACITY_MOVE` is off they start on their parent's device, `agent_hub.operations.children`;
+with it on a closed parent device has no room and a new subagent goes to a device with room, else it stays there,
+`agent_hub.operations.placement`), work VMs and resumes on a session's own VM are not touched: it is no drain.
 """
 
 from __future__ import annotations

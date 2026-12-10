@@ -16,7 +16,8 @@ section 4.8):
 - `GET /v1/me/subscriptions/usage/hours`: the answer in `hours` as it is (SUB-HOURS), else one hour without use from
   `since`; the queries in `hours_queries`;
 - `GET /v1/me/devices` lists `features` once `announce` is on: `subscriptions` for every device but those in
-  `outdated`, and `subscriptions.parallel` (KOR-73) for the devices in `parallel`.
+  `outdated` (none) and `cli_missing` (`login.cli_missing`), and `subscriptions.parallel` (KOR-73) for the devices in
+  `parallel`.
 """
 
 from __future__ import annotations
@@ -39,6 +40,9 @@ class Subscriptions:
     announce: bool = False
     """`GET /v1/me/devices` lists `features` (on in the tests of this area; other suites see the rows as before)."""
     outdated: set[str] = field(default_factory=set)
+    cli_missing: set[str] = field(default_factory=set)
+    """Devices whose login program is missing: they announce `login.cli_missing` instead of `subscriptions` and
+    `subscriptions.parallel` (`agent_runner.sync.ws.LOGIN_FEATURES`)."""
     parallel: set[str] = field(default_factory=set)
     """Devices that announce `subscriptions.parallel` (ADR-100 section 7)."""
     screens: set[str] = field(default_factory=set)
@@ -172,6 +176,11 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         if checked["epoch"] != user.cred_epoch:
             return 409, {"error": "epoch_stale"}
         version = 0 if row is None else int(row["version"])
+        stored = found.records.get(record_id)
+        if stored is not None and stored["record"] == record:
+            # the identical record again (a resend whose first answer was lost) is answered as unchanged, as in the
+            # hub (`agent_hub.credentials.records`)
+            return 200, {"version": version}
         if body["expected_version"] != version:
             return 409, {"error": "version_conflict", "detail": {"expected": version}}
         found.records[record_id] = {"owner_id": user.id, "record": record}
@@ -198,8 +207,14 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             for row in answer["devices"]:
                 if isinstance(row, dict) and "features" not in row:
                     device = row.get("device_id")
-                    row["features"] = [] if device in found.outdated else ["subscriptions"]
-                    if device in found.parallel:
+                    row["features"] = (
+                        []
+                        if device in found.outdated
+                        else ["login.cli_missing"]
+                        if device in found.cli_missing
+                        else ["subscriptions"]
+                    )
+                    if device in found.parallel and device not in found.cli_missing:
                         row["features"].append("subscriptions.parallel")
                     if device in found.screens:
                         row["features"].append("vnc")

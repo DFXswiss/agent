@@ -86,6 +86,31 @@ def test_an_exhausted_org_is_paused_and_continues_after_a_credit(rig: Rig) -> No
     run(rig, body)
 
 
+def test_the_continuation_after_a_credit_takes_on_a_turn_a_rate_limit_ended(rig: Rig) -> None:
+    """A session whose turn a rate limit ended (its retry due, `model.retry`) and whose pause counts as interrupted is
+    continued once: the credit continuation marks the retry handed over. A session the credit pause left suspended
+    keeps its retry due - the retry continues it."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        working = await pk.add_session(1, state="working")
+        idle = await pk.add_session(2, state="idle")
+        async with env.pool.connection() as conn:
+            for sid in (working, idle):
+                await conn.execute(
+                    "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, attempts, due_at)"
+                    " VALUES (%s, 'rate_limit', now(), 0, now())",
+                    (sid,),
+                )
+        await pause.enforce(pk.deliverer, desired(True))
+        await pause.enforce(pk.deliverer, desired(False))
+        assert pk.guest.texts() == [pause.CONTINUATION]
+        rows = await env.rows("SELECT session_id::text, continued_at IS NOT NULL FROM runner.turn_retry")
+        assert sorted((str(sid), handed) for sid, handed in rows) == sorted([(working, True), (idle, False)])
+
+    run(rig, body)
+
+
 def test_guest_failures_are_retried_on_the_next_run(rig: Rig) -> None:
     async def body(env: Any) -> None:
         pk = await setup(env, guest=PromptGuest())

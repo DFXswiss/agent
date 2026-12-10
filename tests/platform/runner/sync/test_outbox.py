@@ -200,6 +200,54 @@ def test_purge_recordings_deletes_what_the_hub_never_received_and_keeps_the_numb
     run(body)
 
 
+def test_every_renumbering_counts_the_numbering_up(harness: Harness) -> None:
+    """`position`: each function that changes the `origin_seq` of stored items - `adopt_hub_position`, `realign`,
+    `adopt_after_loss`, `purge_recordings`, `hold` - counts the numbering up in its transaction when it moved an item,
+    so a reader that resumes after a number (the Telegram mirror's mark) reads from the start again; a plain append and
+    a call that moved nothing do not, so the mirror's mark stays valid."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            key = env.sync.storage_key
+
+            async def numbering() -> int:
+                async with env.pool.connection() as conn:
+                    return (await outbox.position(conn))[1]
+
+            for _ in range(4):
+                await env.enqueue("event", draft())
+            assert await numbering() == 0  # appends move the highest number only
+            async with env.pool.connection() as conn:
+                assert await outbox.adopt_hub_position(conn, key, 0) is True
+            assert await numbering() == 0  # the position 0: every item keeps its number
+            async with env.pool.connection() as conn, conn.transaction():
+                await conn.execute("DELETE FROM runner.outbox WHERE origin_seq = 1")
+                assert await outbox.realign(conn, key, 1) == 1
+            assert await numbering() == 1
+            async with env.pool.connection() as conn, conn.transaction():
+                assert await outbox.adopt_after_loss(conn, key, 5) == 5
+            assert await numbering() == 2
+            async with env.pool.connection() as conn, conn.transaction():
+                assert await outbox.purge_recordings(conn, key, 5) == 0
+            assert await numbering() == 2  # no recording above the floor: nothing moved
+            async with env.pool.connection() as conn, conn.transaction():
+                cur = await conn.execute("SELECT MIN(origin_seq) FROM runner.outbox WHERE item_kind = 'event'")
+                first = await cur.fetchone()
+                assert first is not None
+                await outbox.hold(conn, key, int(first[0]))
+            assert await numbering() == 3
+            async with env.pool.connection() as conn:
+                assert (await outbox.position(conn))[0] == await outbox.last_origin_seq(conn)
+            # a fresh position above 0 moves every stored item
+            async with env.pool.connection() as conn, conn.transaction():
+                await conn.execute("DELETE FROM runner.sync_state WHERE key = %s", (outbox.PUSHED,))
+            async with env.pool.connection() as conn:
+                assert await outbox.adopt_hub_position(conn, key, 10) is True
+            assert await numbering() == 4
+
+    run(body)
+
+
 def test_tampered_rows_do_not_open(harness: Harness) -> None:
     async def body() -> None:
         async with harness.env() as env:

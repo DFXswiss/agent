@@ -1157,6 +1157,20 @@ describe('badge and notifications', () => {
     expect(screen.getAllByTestId('shell.badge.attention')[0]).toHaveTextContent('99+');
   });
 
+  it('reads the counters of the badge again after a reconnect', async () => {
+    const t = await taskWorld();
+    let mine = 1;
+    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => ({ ...SUMMARY, needs_decision_mine: mine }));
+    render(wrap(t, <AttentionBadge org={t.org} />));
+    await waitFor(() => expect(screen.getByTestId('shell.badge.attention')).toHaveAttribute('data-count', '1'));
+    // the frames sent while the channel was down are not replayed: the counters are read again
+    mine = 4;
+    act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+    await waitFor(() => expect(screen.getByTestId('shell.badge.attention')).toHaveAttribute('data-count', '4'), {
+      timeout: 4000,
+    });
+  });
+
   it('renders the badge alone and the text of a task that needs attention', async () => {
     const t = await taskWorld();
     render(wrap(t, <AttentionBadge org={t.org} />));

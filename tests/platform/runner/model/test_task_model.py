@@ -211,9 +211,14 @@ def test_a_running_session_waits_when_its_model_week_is_used_up(
 
     async def body(found: FKit) -> None:
         sid = await running_on(found)
-        # a session of another task on Sonnet as the person's preference: no required model
+        # a session of another task on Sonnet as the person's preference, from before the binding (ADR-791 binds a
+        # session to its model, which then is a required one): no required model
         other = desired(2, task_id=session_id(7), model_id_pref=SONNET)
         assert (await Starter(found.kit.session_env).start(other)).started, found.log()
+        async with found.kit.session_env.db.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.session SET bound_family = NULL, bound_model_id = NULL WHERE id = %s", (session_id(2),)
+            )
         await found.state(session_id(2), "working")
         found.guest.calls.clear()
         await week_used_up(found, OWN, reset)

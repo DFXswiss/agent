@@ -4,8 +4,14 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { isAppSource, isBrowserGated, sourcePath } from '../../e2e/fixtures/coverage-options.ts';
-import { appSources, withSourceMaps } from '../../e2e/fixtures/coverage.ts';
+import {
+  isAppSource,
+  isBrowserGated,
+  isUnitBranched,
+  sourcePath,
+  uiUnitCoverage,
+} from '../../e2e/fixtures/coverage-options.ts';
+import { appSources, gateBranches, withSourceMaps } from '../../e2e/fixtures/coverage.ts';
 import {
   directorOrigin,
   e2ePort,
@@ -189,6 +195,27 @@ describe('e2e environment', () => {
     expect(isBrowserGated('src/ui/a.tsx')).toBe(true);
     expect(isBrowserGated('src/core/a.ts')).toBe(false);
     expect(isBrowserGated('src/a.json')).toBe(false);
+    // the branches of src/ui count from Vitest alone (decision WEB-03 18d)
+    expect(isUnitBranched('src/ui/a.tsx')).toBe(true);
+    expect(isUnitBranched('src/main.tsx')).toBe(false);
+    expect(isUnitBranched('src/core/a.ts')).toBe(false);
+    expect(isUnitBranched('src/ui/a.json')).toBe(false);
+    expect(uiUnitCoverage.sourceFilter).toBeTypeOf('function');
+    const filter = uiUnitCoverage.sourceFilter as (path: string) => boolean;
+    expect(filter('../web/src/ui/a.tsx')).toBe(true);
+    expect(filter('../web/src/main.tsx')).toBe(false);
+  });
+
+  it('counts the branches of src/ui from Vitest and of every other file from the merge', () => {
+    const file = (sourcePath: string, covered: number, total: number) => ({
+      sourcePath,
+      summary: { branches: { covered, total } },
+    });
+    // the merge has extra, uncovered branch ranges in src/ui (the bundler's reprint); Vitest covers every one it has
+    const merged = [file('src/ui/a.tsx', 10, 12), file('src/main.tsx', 3, 4)];
+    const unit = [file('src/ui/a.tsx', 10, 10), file('src/main.tsx', 0, 9)];
+    expect(gateBranches(merged, unit)).toEqual({ covered: 13, total: 14 });
+    expect(gateBranches([], [])).toEqual({ covered: 0, total: 0 });
   });
 
   it('lists the app sources the gate expects', () => {

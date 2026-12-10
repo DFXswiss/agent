@@ -16,7 +16,10 @@ A route belongs here only when a success may leave nothing worth a row of its ow
 * it only marks the caller: joining the community and its read position (`POST /v1/community/join`,
   `PUT /v1/community/read`, KOR-26); the posts, deletions, keys and moderation write their own `community.*` rows;
 * it is anonymous UI health telemetry: `POST /v1/telemetry/ui` adds to daily counters that name nobody (ADR-086
-  section 5); a row of its own would add nothing but a trace of the sender.
+  section 5); a row of its own would add nothing but a trace of the sender;
+* it is a GitHub webhook delivery: `POST /v1/github/webhooks` stores the verified delivery's routed fields in
+  `hub.github_delivery` (its own record, append-only) and counts it; GitHub sends one for every job of every CI run
+  (ADR-798 A1), so an audit row each would only repeat that table.
 
 An idempotent repeat of any other route is declared by its handler (`agent_hub.audit.recorder.unchanged`). For every
 other successful write a request without a row of its own is a defect (`agent_hub.http.writelog`); the pipeline's
@@ -38,5 +41,6 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("PUT", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}"),
         ("POST", "/v1/device/sessions/{session}/browser/live"),
         ("POST", "/v1/telemetry/ui"),
+        ("POST", "/v1/github/webhooks"),
     }
 )

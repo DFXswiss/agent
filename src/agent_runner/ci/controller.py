@@ -53,10 +53,19 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   this head" and it stays queued (`agent_ci_checks_held_total`); a runner or GitHub that does not answer holds it as
   well. A new head needs its own Review 1. The head of a release rule's pull request is not held (step 2): its
   commits were each reviewed in their own pull request.
-- **queued**: started only while a CI VM of its size would start now (`capacity`, the device's admission): the
-  controller takes a check only for capacity it has (spec 16 section 6.6); otherwise it waits
-  (`agent_ci_checks_deferred_total`). Started (`check`, with a key of repository, pull request, head, digest of the
-  definition and name, so a restarted controller joins a check that still runs), its status says "running".
+- **queued**: started only while a CI VM of its size would start now (`capacity`, the device's admission) or the hub
+  hints that another device would take it now (`handover_room`, ADR-631 section 8): the controller takes a check
+  only for capacity there is (spec 16 section 6.6); otherwise it waits (`agent_ci_checks_deferred_total`). A check
+  the runner refuses with `handover_deferred` (the hub took no handover after all) stays queued the same way.
+  Started (`check`, with a key of repository, pull request, head, digest of the definition and name, so a restarted
+  controller joins a check that still runs, and with the head it checks -
+  repository, pull request number, head SHA and base branch - which the runner gives the check's command as the
+  environment `AGENT_CI_*`, ADR-817), its status says "running". When room is short, the heads go in the order of
+  `priority_of` (ADR-817): the release pull requests first, then those whose title starts with "Unblocks develop" or
+  that carry the label `unblocks-develop` (a repair of the target branch every other pull request waits for), then the
+  rest; within one rank the head whose Review 1 comment came first. The order is strict: once a check of a head finds
+  no room, no later head starts a check in that tick, so a smaller check never takes the room a larger one ahead of it
+  waits for (the head's own other checks may start).
 - **running**: `result`; once final, the status becomes `success` (`passed`), `failure` (`failed`, `timed_out`) or
   `error` (`cancelled`, `error`) with a short description (state, duration, counts of the summary) and the link of
   the head's page (`target`, below); the check is audited `ended` with the state, the reason, the size, the duration
@@ -98,7 +107,8 @@ branch or person names: `agent_ci_heads_accepted_total`, `agent_ci_heads_refused
 `agent_ci_definitions_invalid_total`, `agent_ci_checks_deferred_total`, `agent_ci_checks_held_total`,
 `agent_ci_checks_ended_total{state}`, `agent_ci_release_pulls_total{outcome}` (`opened`, `branch_missing`),
 `agent_ci_check_failures_total{stage}`, `agent_ci_github_errors_total{call}`, `agent_ci_checks_running`,
-`agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_poll_age_seconds`,
+`agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_oldest_room_wait_seconds` (only checks
+whose Review 1 comment was found, ADR-817), `agent_ci_poll_age_seconds`,
 `agent_ci_pickup_seconds_{sum,count}` (queued -> started) and `agent_ci_check_seconds_{sum,count}`.
 
 The controller never stores a token or the app key; its log lines carry IDs and codes only. The target of an audit row
@@ -112,6 +122,7 @@ import argparse
 import asyncio
 import contextlib
 import os
+import re
 import secrets
 import sys
 import tempfile
@@ -126,7 +137,7 @@ from typing import Any, Protocol
 from cryptography.hazmat.primitives import hashes, hmac
 
 from agent_runner.ci import aggregate
-from agent_runner.ci.area import NOT_READY, Owner
+from agent_runner.ci.area import DEFERRED, NOT_READY, Owner
 from agent_runner.ci.attribution import RELEASE_RULE, Attribution, Pulls, Refusal, attribute, release_attribution
 from agent_runner.ci.bounds import LINK_WAIT_S
 from agent_runner.ci.definition import PATH, Check, DefinitionError, parse, stamped, version_of
@@ -151,6 +162,22 @@ HELD = aggregate.HELD
 """The pending status of a check held until its head's Review 1 comment exists (ADR-655)."""
 STATUS_OF = {"passed": "success", "failed": "failure", "timed_out": "failure", "cancelled": "error", "error": "error"}
 FINAL = frozenset(STATUS_OF)
+PRIORITY_RELEASE, PRIORITY_UNBLOCKS, PRIORITY_OTHER = 0, 1, 2
+"""The ranks of `priority_of`: a lower rank takes the room first (ADR-817)."""
+UNBLOCKS_LABEL = "unblocks-develop"
+UNBLOCKS_TITLE = re.compile(r"(?:[0-9a-f]{8} - )?unblocks develop\b", re.IGNORECASE)
+"""A title that starts with "Unblocks develop", also behind the session prefix of CONTRIBUTING.md."""
+
+
+def priority_of(pull: Pull, release: bool) -> int:
+    """The rank of a head's checks when room is short (module docstring, "queued"): a release pull request, then a
+    repair of the target branch, then every other. Title and labels decide only this order, never whether a check
+    runs."""
+    if release:
+        return PRIORITY_RELEASE
+    if UNBLOCKS_LABEL in pull.labels or UNBLOCKS_TITLE.match(pull.title):
+        return PRIORITY_UNBLOCKS
+    return PRIORITY_OTHER
 
 
 class Link(Protocol):
@@ -252,6 +279,21 @@ class Head:
     """When GitHub's comments of the pull request were last read for the head's Review 1 comment."""
     summary_posted: tuple[str, str] | None = None
     """The aggregate status (`aggregate.aggregate`) GitHub took last for this head."""
+    base_ref: str = ""
+    """The pull request's base branch; the check's command gets it as `AGENT_CI_BASE_REF` (ADR-817)."""
+    priority: int = PRIORITY_OTHER
+    """The rank of the head's checks when room is short (`priority_of`)."""
+    reviewed_at: float | None = None
+    """When the controller found the head's Review 1 comment (its clock); within a rank the earlier goes first."""
+
+    @property
+    def order(self) -> tuple[int, float]:
+        """The key of the order in which the heads' queued checks take free room (module docstring, "queued")."""
+        return self.priority, float("inf") if self.reviewed_at is None else self.reviewed_at
+
+    def facts(self) -> dict[str, Any]:
+        """The head as the runner gives it to a check's command (`AGENT_CI_*`, `area.head_env`)."""
+        return {"repo": self.repository.repo, "number": self.number, "sha": self.sha, "base_ref": self.base_ref}
 
     @property
     def done(self) -> bool:
@@ -308,6 +350,9 @@ class Metrics:
     pickup: list[float] = field(default_factory=lambda: [0.0, 0.0])
     duration: list[float] = field(default_factory=lambda: [0.0, 0.0])
     polled_at: float | None = None
+    started_at: float | None = None
+    """When the controller started (its clock): before its first complete poll the poll age counts from here, so a
+    controller that never completes one shows a growing age, not 0 (ADR-817, `ci-controller-polls-failing`)."""
 
     @staticmethod
     def observe(pair: list[float], seconds: float) -> None:
@@ -332,7 +377,20 @@ class Metrics:
         runs = [run for head in heads for run in head.runs]
         waiting = [run for run in runs if run.state == "queued"]
         oldest = max((now - run.queued_at for run in waiting), default=0.0)
-        age = 0.0 if self.polled_at is None else now - self.polled_at
+        # ADR-817: only checks whose Review 1 comment was found wait for room; the wait counts from the later of their
+        # queueing and the finding (a check held for Review 1 waits for the review, not for the platform)
+        room = max(
+            (
+                now - max(run.queued_at, head.reviewed_at if head.reviewed_at is not None else run.queued_at)
+                for head in heads
+                if head.reviewed
+                for run in head.runs
+                if run.state == "queued"
+            ),
+            default=0.0,
+        )
+        since = self.polled_at if self.polled_at is not None else self.started_at
+        age = 0.0 if since is None else now - since
         metrics = [
             counter("agent_ci_heads_accepted_total", "Pull request heads whose checks run.", None, self.accepted),
             counter("agent_ci_heads_refused_total", "Heads not checked, by reason.", "reason", self.refused),
@@ -353,6 +411,11 @@ class Metrics:
             gauge("agent_ci_checks_running", "Checks running in a CI VM.", sum(run.state == "running" for run in runs)),
             gauge("agent_ci_checks_waiting", "Checks queued for capacity.", len(waiting)),
             gauge("agent_ci_oldest_waiting_seconds", "Age of the oldest queued check.", round(oldest, 3)),
+            gauge(
+                "agent_ci_oldest_room_wait_seconds",
+                "How long the oldest check whose Review 1 comment was found has waited for room.",
+                round(room, 3),
+            ),
             gauge("agent_ci_poll_age_seconds", "Seconds since the last complete poll.", round(age, 3)),
         ]
         for name, text, pair in (
@@ -456,6 +519,10 @@ class Controller:
     """The runner takes reports (`_report`); False once it answered `unknown_op` (an older runner)."""
     ending: list[tuple[Head, float]] = field(default_factory=list)
     """Heads that ended with reports the runner has not taken yet, and since when (`advance` asks again)."""
+
+    def __post_init__(self) -> None:
+        if self.metrics.started_at is None:
+            self.metrics.started_at = self.clock()
 
     @property
     def pulls(self) -> Pulls:
@@ -693,7 +760,17 @@ class Controller:
         if not read:
             return
         # a release rule's head is not held for a Review 1 comment (`attribution.release_attribution`)
-        head = Head(repository, pull.number, pull.head_sha, attribution, definition=raw, reviewed=attribution.release)
+        head = Head(
+            repository,
+            pull.number,
+            pull.head_sha,
+            attribution,
+            definition=raw,
+            reviewed=attribution.release,
+            base_ref=pull.base_ref,
+            priority=priority_of(pull, attribution.release),
+            reviewed_at=self.clock() if attribution.release else None,
+        )
         if raw is None:
             self._store(head)  # nothing to check
             self.log(f"ci.head_without_checks number={pull.number}")
@@ -768,22 +845,42 @@ class Controller:
                 self.log(f"ci.report_dropped number={head.number}")
         self.ending = ending
         fits: dict[str, bool] = {}
-        for head in list(self.heads.values()):
+        # by rank, then by the time of the Review 1 comment (`Head.order`); `sorted` keeps the order of acceptance. Once
+        # a check of a head found no room, no later head starts a check in this tick: a smaller check of a lower rank
+        # never takes the room a larger one ahead of it waits for (ADR-817); the head's own other checks may start.
+        waiting = False
+        for head in sorted(self.heads.values(), key=lambda head: head.order):
             if not head.reviewed and any(run.state == "queued" for run in head.runs):
-                head.reviewed = await self._reviewed(head)
-            for run in head.runs:
-                if run.state == "queued" and not head.reviewed:
-                    run.want = ("pending", HELD)
-                    self.metrics.held += 1
-                elif run.state == "queued":
-                    if run.want == ("pending", HELD):
-                        run.want = ("pending", "queued")  # Review 1 is there: the check waits for capacity only
-                    await self._start(head, run, fits)
-                elif run.state == "running":
-                    await self._follow(head, run)
+                await self._review(head)
+            waiting = await self._advance_runs(head, fits, waiting) or waiting
             await self._post(head)
             if head.done:
                 self._drop_archive(head)
+
+    async def _advance_runs(self, head: Head, fits: dict[str, bool], waiting: bool) -> bool:
+        """Hold, start or follow each check of the head (`advance`); `waiting`: a check of an earlier head found no
+        room, so none of this head starts. Whether a check of this head found no room."""
+        deferred = False
+        for run in head.runs:
+            if run.state == "queued" and not head.reviewed:
+                run.want = ("pending", HELD)
+                self.metrics.held += 1
+            elif run.state == "queued":
+                if run.want == ("pending", HELD):
+                    run.want = ("pending", "queued")  # Review 1 is there: the check waits for capacity only
+                if waiting:
+                    self.metrics.deferred += 1
+                elif not await self._start(head, run, fits):
+                    deferred = True
+            elif run.state == "running":
+                await self._follow(head, run)
+        return deferred
+
+    async def _review(self, head: Head) -> None:
+        """Mark the head reviewed, and when, once its Review 1 comment exists (`_reviewed`)."""
+        head.reviewed = await self._reviewed(head)
+        if head.reviewed:
+            head.reviewed_at = self.clock()
 
     async def _reviewed(self, head: Head) -> bool:
         """Whether the defect-free Review 1 comment of the head was posted (ADR-655): the runner's record of this device
@@ -811,16 +908,21 @@ class Controller:
             self.log(f"ci.review_found number={head.number} source=github")
         return found
 
-    async def _start(self, head: Head, run: Run, fits: dict[str, bool]) -> None:
+    async def _start(self, head: Head, run: Run, fits: dict[str, bool]) -> bool:
+        """Start the check when a VM of its size fits; False when it waits for room (`advance` then starts no check of
+        a later head in this tick)."""
         size = run.check.size
         if size not in fits:
             try:
                 fits[size] = (await self.link.call("capacity", size=size)).get("fits") is True
             except (LinkDown, LinkRefused):
                 fits[size] = False
-        if not fits[size] or head.archive is None or head.attribution is None:
+        if not fits[size]:
             self.metrics.deferred += 1
-            return
+            return False
+        if head.archive is None or head.attribution is None:
+            self.metrics.deferred += 1
+            return True  # nothing this head could start: it holds no room the heads after it need
         fits.pop(size)  # this check takes the room: the next one asks again
         check = run.check
         try:
@@ -829,6 +931,7 @@ class Controller:
                 owner=head.attribution.owner.body(),
                 archive=head.archive.name,
                 key=f"{head.repository.key}#{head.number}@{head.sha}/{head.version}/{check.name}",
+                head=head.facts(),
                 check={
                     "name": check.name,
                     "command": check.command,
@@ -838,16 +941,20 @@ class Controller:
                 },
             )
         except LinkDown:
-            return  # the runner is away: try again on the next tick
+            return True  # the runner is away: try again on the next tick (it answers no later head either)
         except LinkRefused as refused:
+            if refused.code == DEFERRED:  # the hub would not take it now (ADR-631 section 8): still queued
+                self.metrics.deferred += 1
+                return False  # it waits for room like a check without capacity
             self.metrics.failures[refused.code] += 1
             self.log(f"ci.check_refused number={head.number} check={check.name} code={refused.code}")
             await self._ended(head, run, {"state": "error", "reason": refused.code})
-            return
+            return True
         run.check_id, run.started_at, run.state = str(answer["check_id"]), self.clock(), "running"
         run.want = ("pending", "running")
         self.metrics.observe(self.metrics.pickup, run.started_at - run.queued_at)
         self.log(f"ci.check_started number={head.number} check={check.name} check_id={run.check_id}")
+        return True
 
     async def _follow(self, head: Head, run: Run) -> None:
         try:

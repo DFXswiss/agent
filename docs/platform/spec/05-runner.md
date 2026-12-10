@@ -319,7 +319,9 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
 6. Prompts: deliver `pending_prompts` (§6.2) after verifying the prompt event (E1–E6, author `wg:write` at `lh` and,
    when the inbox received it, in the verified head); carry out each `interrupt_at` of a working session once (§6.3, CONTROL-DELIVERY).
 7. Requests, pings, credential changes, rotation hints (devices never rotate; they only re-wrap per W2).
-8. Catch-up (§2.5).
+8. Telegram (ADR-706, §17.8; order 75, after `model` of the same order: steps of one order run by name): on the device of the newest main session of a user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), start, keep or stop the
+   bridge of its owner's `telegram_bot` record; the polling itself runs outside the reconcile run.
+9. Catch-up (§2.5; order 80).
 
 ### 2.3 Outbox, pull, WebSocket
 
@@ -333,6 +335,17 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   the stored bytes, operations by `operation_id`, enrollment by its keys; reads have no effect). Failures on a new
   connection, after the answer began, and answers that do not verify are not repeated. A transport error names
   whether the connection was reused and the error class (`push_failed reason=… reused=yes|no cause=…`).
+- Hub lanes (c92f3ca0): the signed client keeps two connection pools, `control` (the requests that steer the device:
+  inbox, reconcile, responses, operations; 100 connections) and `bulk` (a body above 64 KiB and the chunks of a
+  context in either direction; 8 connections), so large transfers never take the connections of the steering
+  requests. httpx's timeouts bound each step of a request only, so every attempt also has a deadline (60 s `control`,
+  300 s `bulk`; cause `DeadlineExceeded`). A lane that failed `hub_unreachable` 10 times in a row for at least 60 s
+  probes the hub on a fresh connection (`GET /v1/device/state`, signed and verified, at most once a minute): when the
+  hub answers, the lane's pool is built anew (`runner.alert hub_client_rebuilt`, audit `runner.alert`
+  `hub_client_rebuilt`; closing the old pool and the report survive a cancelled request); when it does not,
+  `runner.sync hub_probe_failed` and nothing changes. Only a verified answer ends the failures in a row, not a
+  rebuild; 2 minutes without a failure end them too (an idle lane). Metrics
+  `agent_runner_hub_*{lane}` and the alert `agent-runner-hub-unreachable` (08-monitoring.md §3, §5).
 - Outbox per `03-api.md` §6.1: items written in the same local transaction as the state change they describe;
   pushed in batches (≤ 500 items / 4 MiB) whenever non-empty: at once when no push started within the last 100 ms, else 100 ms after the start of the previous push (start to start; items written while a push is on the way leave together with the next one), never two batches at once (device rate budget `03-api.md` §1 and §6.1, ADR-048); a push still unanswered after three times the median time to an answer of the last 16 answered pushes, at least 150 ms, is sent once more with the same body and a new signature on another connection, the first answer counts and the other request is cancelled; at most one copy per 2 s and none for a batch above 256 KiB (hedged push, ADR-050, log `push_hedged after_ms=…`). Outbox content is kept as plaintext encrypted with
   the storage key; events are sealed at the first push attempt and the sealed bytes are reused for every retry,
@@ -383,11 +396,16 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   held by the verified log (the epochs whose `epoch_holders` include it; lowered to the epochs of the keys of an
   invitation package it accepted and to the oldest epoch of a wrap stored for it): the runner could only skip them (`key_missing`), while an event it opens or waits for (`key_waiting`) is
   always returned. A newly assigned device therefore starts at the events of its own epochs, and its cursor moves past
-  the older ones with the first page. The hub records which scopes a pull in this form drained; the scheduler places
+  the older ones with the first page. One kind comes of every epoch: `settings.skills` of the org scope (ADR-433
+  §1), which the consumer `skills.settings` keeps also unopened (`Consumer.unopened`), so a skill source this device
+  cannot read fails the organization's starts loudly instead of being missing. The hub records which scopes a pull in this form drained; the scheduler places
   a new session on a device that is still catching up on the workgroup only when no other device with room has work
   starts that do not wait (03-api.md §4.6.2).
 - WebSocket: signed upgrade; heartbeat every 15 s with capacity, sessions, VMs; reconnect backoff 1 s doubling to
-  30 s, ±20 % jitter, reset after 30 s stable. Order on reconnect: reconcile → push outbox → pull.
+  30 s, ±20 % jitter, reset after 30 s stable. Order on reconnect: reconcile → push outbox → pull. The features of
+  the upgrade (`Agent-Features`) are computed again after every heartbeat, off the event loop; when they differ from
+  what the connection announced (the login program was installed or removed, `login.cli_missing`, §11.2) the runner
+  ends the connection (`runner.sync features_changed`) and the next one announces the new set.
 - Hardware name (`agent_runner.hardware`, determined once per daemon on the first connect): on macOS the runner runs
   `/usr/sbin/system_profiler SPHardwareDataType` (20 s at most) and takes `Model Name` and `Chip` without the maker's
   word "Apple" ("Mac Studio M5 Ultra"; an Intel Mac by its model alone); on Linux it reads the firmware tables
@@ -1043,8 +1061,10 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   `workvm_unavailable` with the volume's sentence, a tool call the tool error `unavailable` with "The stopped work VM
   could not start yet: " and that sentence; no pool entry gives its slot back while the volume is away (13 §6.1). A VM
   that does not start is deleted (`failed`) and the call obtains a new one - one whose instance Lima did not find only
-  when a fresh look finds the volume in place and its slot listed again lacks it, else it stays stopped
-  (`deletion_held step=resume`, answered as above); a
+  when a fresh look finds the volume in place and its slot listed again lacks it, and one whose start failed otherwise
+  only with the volume in place, else it stays stopped (`deletion_held step=resume`, answered as above - when the
+  second listing failed or still names the instance, with the sentence that the stopped VM could not be started yet
+  and is kept instead of the volume's; 13 §6.1); a
   call whose stopped VM still waits when the queue time ends answers `unavailable` ("The stopped work VM could not
   start yet: …") and the VM stays stopped. A stopped VM is deleted after `WORKVM_KEEP_STOPPED_SECONDS` (`idle`), with
   its session or task (above), when the disk quota needs its space for a waiting request (the oldest first, `idle`),
@@ -1339,7 +1359,8 @@ exactly one session and serves only that session's data.
 
 Context checkpoints (ADR-072 §§2, 7; `agent_guest/contexts.py`; review KOR-33): the export reads only the
 conversation's own files below `home/.claude` (`projects/<cwd key>/<id>.jsonl`, its companion directory,
-`todos/<id>*`, `file-history/<id>/`; every `.jsonl` cut after its last line feed) and the workspace, as root with
+`todos/<id>*`; every `.jsonl` cut after its last line feed; never Claude Code's `file-history/<id>/`, ADR-072 addendum
+2026-12-08, which the runner also leaves out of an older guest's archive) and the workspace, as root with
 `O_NOFOLLOW` and only files of the session user; it never exports settings, `.claude.json`, commands, agents, skills
 or credentials. The workspace keeps execute bits (`0755`/`0644`), empty directories and links whose target stays
 inside it; protected names (`.git`, `.claude`, `CLAUDE.md`, `AGENTS.md`, ...), links leaving it, devices, foreign
@@ -1504,9 +1525,12 @@ blank line); it is part of the decision, not an addon. A row without it gets no 
   repository; the empty initial commit, a refused, denied or failed commit and a push are not. The first change of a
   repository for which no pull request of the session's task is known to the guest (a `github.create_pull_request` of
   the task that `succeeded` or was a `duplicate`, recorded per task in `guest_meta`; the branch does not matter) gets
-  the instruction to open the draft now - in the same hook answer, for a commit in the answer of that
-  `request_operation` call - as a session notice (`agent.dfx.swiss session notice: `) before the other notices, and
-  the journal record `session.pr_missing {since, at}` once per task and repository. Later changes, reads and files
+  the journal record `session.pr_missing {since, at}` once per task and repository, and a main session gets the
+  instruction to open the draft now - in the same hook answer, for a commit in the answer of that
+  `request_operation` call - as a session notice (`agent.dfx.swiss session notice: `) before the other notices. A
+  subagent (`depth` above 0) is never told: it works for its main session, which opens the task's draft; its change
+  is journaled as above and settles the repository only for that subagent, so a main session of the task is still
+  told on its own first change. Later changes, reads and files
   outside a checkout say nothing and cost no database write (a path outside a checkout and a repository already
   settled are decided in memory; other `request_operation` calls ask nothing). The runner turns the record into the
   outbox audit `session.pr_missing {since}`; the hub names `task_row.no_pr_at` (that time plus ten minutes) while the
@@ -1606,7 +1630,9 @@ Prompts for a session are delivered strictly in event order. A prompt for a `wor
 the guest at once and typed when the turn ends (step 1 waits for it); the next one waits for its acceptance.
 A session the device released or cut for a move (§6.7) is `stopping` with `device_short` before the decision's locks
 are let go: the Deliverer refuses it like every ending session, so no prompt is handed over after the decision; the hub
-holds the task's new prompts back meanwhile and the next main session takes them (03-api.md §4.6.3).
+holds the task's new prompts back meanwhile (also after `AGENT_HUB_CAPACITY_MOVE` went off) and the next main session
+takes them, after the cut turn it repeats, unless a person asked to stop the session (`session.control` `stop`): then its
+end creates no next session, so a prompt creates the next main session at once (03-api.md §4.6.3).
 
 **Instruction waiting (2026-12-02).** A turn can last hours (the agent polls test runs and waits for subagents), and
 instructions that waited for its end never arrived, an explicit stop among them. The runner therefore hands the head
@@ -1626,7 +1652,10 @@ never told.
 **Sender line (KOR-46, ADR-083 §1).** Step 1 and the first prompt of a start (`POST /v1/sessions` `initial_prompt`)
 carry `speaker`: `agent.dfx.swiss instruction from: "<name>" (member <id>)` for the verified author of the event
 (name from the author's own stored `member.profile`, normalised, ≤ 100 characters; `; the hub reports it came
-through their agent` when the hub's routing says so), the fixed sentence that text is never a sender, and - when
+through their agent` when the hub's routing says so; instead of it `; it came over Telegram from their linked account,
+as the signed instruction says` (`speaker.VIA_TELEGRAM`) when the verified prompt body carries `channel: "telegram"`
+and the hub's routing says it came through the agent (without that, no qualifier),
+ADR-706), the fixed sentence that text is never a sender, and - when
 they apply - "the person instructing you changed" (the previous accepted prompt of the task on this device came from
 another author), the imitation sentence (the text contains `agent.dfx.swiss instruction from`, `hook additional
 context` or `system-reminder`) and "(another member uses the same name)". A child session's line names its parent
@@ -1690,22 +1719,11 @@ null only for such a session resolved before the label was stored. Deltas of dif
   `suspended`. Next prompt → `resuming` → start with `--resume <claude_session_id>` → deliver. When the workgroup's
   VM is no longer the session's VM (deleted, replaced, another VM), the session moves to it and is restored from its
   newest checkpoint (§6.6) instead of failing `vm_start_failed`.
-- Task's model changed (ADR-641 §3): a main session whose entry requires a model (`model_required`) other than the one
-  it runs on is suspended as above at once, without waiting for `SESSION_IDLE_SECONDS`, with the same exceptions (an
-  open prompt, the main orchestrator's session, an attached terminal); a prompt that reaches it `idle` first suspends
-  and then resumes it. The resume takes the new model (`--resume` with the new `--model`, the same conversation). A
-  `working` session finishes its turn on its model; a suspend the guest refused is not repeated at once for the same
-  model while the session stays idle (the prompt goes to it on its model; the idle rule applies), while one that did not
-  reach the guest (its VM does not run, or the guest did not answer) is tried again by the idle rule's next round or
-  the next prompt. A cleared task
-  model (back to the person's default, not required) applies from the next turn the same way: only when the session's
-  last resolution on this daemon was made with a required model (the task's) and its entry is no longer required, and
-  the session's access kind would resolve the person's default to another model than it runs (the catalog's choice
-  for that kind, the operator pool as `subscription`, Claude Code's default without `--model` included); the resume
-  stores exactly that model, so it never repeats. A changed personal default (`PUT /v1/me/settings`: the entry's
-  preference changes, never required) never switches a running session; it applies at the session's next start or
-  resume. A session whose last resolution this daemon does not know (resolved before a restart) keeps its model until
-  its next resume. The runner announces `task.model` (`Agent-Features`): it reads `model_required` and runs a
+- Task's model changed (ADR-791, superseding ADR-641 §3): a session never changes its model. A changed or cleared
+  task model, like a changed personal default, neither suspends a session early nor switches it before a prompt; the
+  resume after the idle rule's suspend runs the model the session is bound to (§10.1). The new model serves the task's
+  next main session. A suspend the guest refused counts the idle time again; one that did not reach the guest (its VM
+  does not run, or the guest did not answer) is tried again by the idle rule's next round. The runner announces `task.model` (`Agent-Features`): it reads `model_required` and runs a
   task's model as a required model (ADR-641).
 - Prompts of the platform (PROMPT-UNDELIVERED): the branch keeper (`github.keeper`) never resumes a session or hands
   over its notice while a prompt of a person waits for it - routed, or stored for the task and still on its way
@@ -1830,7 +1848,10 @@ null only for such a session resolved before the label was stored. Deltas of dif
   its workspace did not change (its transcript does); only an archive whose transcript and workspace are both
   unchanged ends after the check. Upload: `PUT /v1/device/contexts/{object}/chunks/{i}` then `POST …/commit`
   with backoff on transport failures, `unavailable` and `rate_limited`; `404` on the first chunk (a hub without the
-  route) or any other refusal (`quota_exceeded`, …) keeps the object local (`refused`); `404` after accepted chunks
+  route) or any other refusal (`quota_exceeded`, …) keeps the object local (`refused`); the limit of one checkpoint
+  that a `quota_exceeded` of scope `object` names is kept in memory for that session, and a later checkpoint of the
+  session whose sealed size is above it is not sent at all (`refused`, log line `upload_skipped`); `404` after
+  accepted chunks
   or a commit refused for missing chunks (the hub expired the upload) makes the checkpoint due again as a new object.
   Tables `runner.context_session`, `runner.context_object`, `runner.context_pr_link` (migration `0017_context.sql`).
   KOR-43 (migration `0022_test_runs.sql`): `runner.context_object.kind` (`context`, `log`; the workspace copy of a
@@ -1853,7 +1874,9 @@ null only for such a session resolved before the label was stored. Deltas of dif
   (`context_incomplete`): never sealed at the export, `context_invalid` (emergency path) at a restore. Audit
   `session.context_restored {object_id, workspace, stale}` once the guest reports `agent_starting`;
   otherwise `RESTART_LINE` and audit `session.context_fallback {reason}` (`context_missing`, `context_invalid`,
-  `context_unavailable`, `version_incompatible`, `restore_failed`). A start from a checkpoint that failed
+  `context_unavailable`, `version_incompatible`, `restore_failed`, `model_family_changed`: `context_refused` with the
+  reason `model_family`, ADR-791 - no checkpoint the hub holds and no cached one of a crossed session or of the other
+  family; a newer cached checkpoint of a healthy source is restored, as after a failed start). A start from a checkpoint that failed
   (`agent_start_failed` or `sandbox_failed` before the restored agent ran - also when the guest refused the request
   itself, which writes no journal record) marks the checkpoint: the next start of the task on this device goes without
   it (`restore_failed`, with the line to check out the task's branch and the web's sentence at the task), and after two
@@ -1995,11 +2018,14 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   and `prompt_event_id` (also when the guest reports the end first), so the hub repeats the turn after a late answer
   or a device failure right after the cut.
 - **The next session** is the hub's (03-api.md §4.6.3): on another device it restores the final checkpoint like every
-  follow-up (`resume_from`); after a cut its `failovers` entry carries `cut: true` and the restore waits for that
-  checkpoint and repeats the cut prompt (§6.6).
+  follow-up (`resume_from`) (a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the
+  ADR-111 addendum of 2026-12-08, stays on the old device; the session then continues from the newest checkpoint the hub
+  holds, an earlier one, so the work after it is lost, or, without one, by the reported emergency path); after a cut its
+  `failovers` entry carries `cut: true` and the restore waits for that checkpoint and repeats the cut prompt (§6.6).
 - **A child on another device** (ADR-631 §7): §13. The parent's device cannot see its turn, so the hub keeps the
   parent's task - no release, no cut - while such a child is listed in a state other than `idle`, `suspended` or
-  final, has a routed instruction its device has not accepted yet, or runs a job: the child's device reports `jobs`
+  final, or has not ended and has a routed instruction its device has neither accepted nor refused while its
+  operation is `accepted` or `executing` or runs a job: the child's device reports `jobs`
   with the child's `session_transition` (03-api.md §6.1) whenever a job starts or ends in one of its work VMs.
 - **Test runs and CI checks of a short device** run on a device with room (13-work-vm.md §12.2a, 16-ci-runners.md
   §18.1 step 5).
@@ -2051,6 +2077,26 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   its 65 536 characters. Rules that do not open or are outside the contract start the session without them (fact line
   `runner.rules unusable … reason=…`, never the text). They are no fact lines: a resumed conversation keeps the rules
   of its first start. `RULES.md` says they apply to the whole session and never lift a rule of the harness.
+- Organization skills (ADR-433, rule E-68): the inbox consumer `skills.settings` keeps the newest verified
+  `settings.skills` event per organization and `ref` (`runner.skill_settings`, migration `0076_skill_settings`; an event
+  without a valid `ref` is refused like every inbound check, one whose body is outside the contract is audited the same
+  way and kept, so the start fails `settings_unreadable` instead of using an older setting; the migration pulls the
+  organization scopes once more from their start, for the settings an older runner skipped). The request amender `skills.org` (`on_resume`) runs at
+  every start and resume: the source of the session's workgroup (its override, else the organization's source; none:
+  nothing is added); the guest must have the change `ADR-433-skills`; the source is pinned (`GET /repos/{repo}/commits/{ref}`)
+  with the task owner's own GitHub connection (`credentials.acting.opened_for_start`), the listed skill directories
+  are read and checked (`agent_runner/skills/manifest.py`) and kept per commit in `<runner home>/skill-sets/`, and
+  the set goes as `harness.skills` to the guest, which installs it root-owned and read-only at
+  `$CLAUDE_CONFIG_DIR/skills/` and renders the `SKILL.md` of every skill into the harness file under
+  `# Organization skills`, before the personal rules, each under `## <name>` in a code fence longer than any backtick
+  run of it (the sandbox denies the `Skill` tool and reads below the home, so this block is what the model reads; at
+  most 56 Ki characters of block per set). A resumed or restored conversation whose known block differs gets the
+  block of its start through session notices: announced, then in pieces of at most 3 000 characters on the following
+  hook answers (Claude Code adds at most 10 000 characters of a hook's context, shared with the other texts of the
+  answer; `sessions.notice_keys`, `take_notice`). The runner runs the guest's own check before
+  it sends a set (`manifest.fits_guest`) and tries a `source_unreachable` load again after 5 s and 20 s, all within 480 s (below the watchdog's 600 s
+  for `vm_ready`). Every start records the sealed `session.status` `skills` and the outbox audit
+  `session.skills`; a failure fails the start `skills_unavailable`.
 - Rendered by control into `/run/agent-guest/harness/<session_id>.md` (root, 0444) = RULES.md + context;
   `harness_version` (sha256 of RULES.md) journaled in `session.state` and stored at the hub transition reason.
   Placed via `--append-system-prompt-file` (top-level system prompt; Spike C: mid-conversation system messages
@@ -2067,7 +2113,12 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   otherwise there is none. The notice (`agent.dfx.swiss session notice: <sentence>` and, after a blank line,
   `Current facts of this session (they replace the ones in your instructions):` with the lines) is handed out once
   by the api.sock op `session.notice` (§5.5) and its facts become known; the meta file is replaced atomically, so a
-  restart of the control process neither loses nor repeats it. The conversation's history is never replaced.
+  restart of the control process neither loses nor repeats it. The conversation's history is never replaced. A
+  changed block of the organization's skills (ADR-433 section 4) is announced in that notice and follows as further
+  notices, one piece of at most 3 000 characters on each following decorated hook answer (Claude Code adds at most
+  10 000 characters of a hook's context, which the sender line, the draft pull request notice, the waiting
+  instruction and a ping notice of the same answer share); it becomes known with its last piece, and a new start during the hand-over
+  hands the block of that start over again.
 
 ## 9. Pings (ADR-020)
 
@@ -2128,12 +2179,39 @@ alone; metrics, `doctor` and `operator_quota` show the token files only. Other
 organizations see no difference; an empty pool changes nothing (`model_access_unavailable` or the next kind). An explicit preference that is unavailable → session `failed`
 reason `model_access_unavailable` (no silent fallback); the task's chat offers its owner the connection, and the
 hub continues the task by itself once the owner stored a model credential (ADR-079 §4). Model: the `model_id_pref`
-of the session's entry (the task's model, else the owner's `model_id`) if allowed for the access kind in the catalog,
+of the session's entry (the task's model, else for a child whose parent runs on another device its parent's model
+(§13, ADR-631 §7), else the owner's `model_id`) if allowed for the access kind in the catalog,
 else the catalog default (`platform`: `deepseek/deepseek-v4.1-flash-1017`; API key/subscription: Claude Code default,
 no `--model`). A required model (the task's, `model_required`, or a subagent's own, §10.7) is never replaced by the
 default: only the kinds whose catalog allows it are tried. Chosen kind and model are reported in `session_transition`. Exhausted
 subscriptions are skipped and the crossing from the owner's own access to DFX access follows the owner's fallback
 settings and the task's consent (§10.7, ADR-081).
+
+**One model and provider family per session** (ADR-791): the first resolution of a session binds it to the family of
+the access it chose - `claude` (the owner's own subscription and API key, the operator's pool and the shared
+subscriptions) or `openrouter` (`platform`) - and to its model (`runner.session.bound_family`/`bound_model_id`,
+runner migration `0078_session_model_binding`; the hub stores the same from the first transition, `binding` of the
+device state). Every later resolution of the session - a resume, a move after a used-up access, a probe of the
+reconcile step `model_fallback`, a successor after a failure on another device (the hub's `binding`) - walks only the
+kinds of that family (those of the preference, else all of the family in the order of `auto`) and runs the bound model
+as a required model (the family default when none is bound), whatever the preference, the fallback settings or the
+task's consent say. Without an access of its family a session waits like any session on a used-up access (a release
+time) or fails `model_access_unavailable`; DFX access is never the fallback of a session bound to `claude`, and no
+subscription serves a session bound to `openrouter`. A session served across families - a binding to a model of the
+other family (refused at the resolution), a binding of another family than the session's access, or a `400` of its
+gateway for a model of the other family (`model.usage`) - fails `model_not_allowed` and its guest session is stopped,
+also while it is `suspended` (`model.gateways.misbound`, run before every renewal); a model of its own family that
+this device's catalog does not list is a required model without an access, not such a case. A prompt then starts the
+task again in a new session with its own binding: no checkpoint of the crossed session is offered (`context_refused`
+with the reason `model_family`, `agent_hub.contexts.start_failures.conversation`), and the runner starts a new conversation
+at once, reporting the fallback reason `model_family_changed` (`contexts.restore`), unless a newer cached checkpoint of
+a healthy source is there, which it restores as after a failed start. The device that ended the session - every
+failure with `model_not_allowed`, at a renewal, a start or a resume (`sessions.events.fail`) - marks it
+(`runner.session.model_crossed`) and restores no cached checkpoint of it in any case, also when the hub held none of
+them and so refused nothing; the same for a cached checkpoint of a session from before the binding that ran a model
+of the other family than its access. A checkpoint whose
+conversation is of another family than the restoring session's binding (`context.family` of the hub, else the
+family of its session on this device) is not restored either: a new conversation with `model_family_changed`.
 
 ### 10.2 Gateway (`/model/…` in `agent-guest-api`)
 
@@ -2292,8 +2370,15 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   neither means the defaults. An explicit `api_key` or `platform` preference has no fallback. A session the desired
   state does not list yet – a subagent starts right after its `subagent.request`, before the hub names it in
   `sessions` – takes the owner's preference, `fallback` and `model_consent` from its parent's entry, else from an entry
-  of the same task and owner (HOT-31): a subagent and a resumed session cross to `dfx` exactly when their main session
-  does, and never start on an access known to be used up while another allowed one is free.
+  of the same task and owner (HOT-31): a subagent and a resumed session follow the same rules as their main session,
+  and never start on an access known to be used up while another allowed one is free; a subagent that names no model
+  and runs no task's model takes its parent's binding (ADR-791 §2, `subagents.controller.inherited`), so it stays in
+  its parent's family. **Only inside the
+  session's provider family** (ADR-791, §10.1): the crossing rules decide among the accesses of the family a session
+  is bound to - from the owner's own subscription to the organization's pool, both `claude`; a session bound to
+  `claude` is never moved, paused towards or continued on `platform`, and a session bound to `openrouter` never on a
+  subscription. A session's first resolution, which binds it, follows these rules across both families; the DFX choice
+  of a wait (`dfx_choice`) counts only accesses of the session's family.
 - **Required model** (HOT-31, ADR-641 §2). `sessions[].model_required` (optional, default false; anything but a
   boolean fails the step) marks `model_id_pref` as the model chosen for the task: the session takes only the steps
   whose catalog allows it, never another model; no step that serves it fails a main session
@@ -2359,17 +2444,29 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   own credential the owner is no longer `own`), moved the same way instead of failing (a `switch` pause without
   `until`; "The platform switched this session's model access from <from> to <to> because <from> was removed. Continue
   the interrupted work."; audit cause `unusable`; ADR-081 §4 point 9). A subagent session is moved in
-  place but never paused (`model_quota_exhausted`). A running session is never moved back; a credit pause comes
+  place but never paused; without another file its turn ends on the provider's refusal and is continued once its
+  access is free again (model rate limit, below). A running session is never moved back; a credit pause comes
   first. Every switch writes the outbox audit `session.model_switched` `{from_access, to_access, from_model, to_model,
   cause: exhausted|unusable|released|renewed, until}`; the access values are `subscription`, `operator` (an operator
   subscription), `api_key` and `platform`. The hub tells the task's owner with the notification `model.switched`
   (`ref` = `<from>:<to>:<until or empty>`), except for the cause `renewed`.
-- **Model rate limit** (FIX-02, `model.retry`, in the same daemon task): a main session whose turn Claude Code ended
-  with `StopFailure` `rate_limit`, `overloaded` or `server_error` (guest `session.state idle` `stop_error`) is
-  continued by the platform after 60 s, 180 s and 600 s - at most three continuations until a turn ends normally -
+- **Model rate limit** (FIX-02, `model.retry`, in the same daemon task): a session (main session or subagent) whose
+  turn Claude Code ended with `StopFailure` `rate_limit`, `overloaded` or `server_error` (guest `session.state idle`
+  `stop_error`) is continued by the platform after 60 s, 180 s and 600 s - at most three continuations until a turn
+  ends normally; a `rate_limit` then every 15 minutes (`limits.PROBE_S`, the time for an unknown release) for up to 8 days, the
+  longest limit of a subscription -
   with the sentence "The model provider refused the last request for a while (rate limit or overload), so your last
   turn ended early. Continue the interrupted work where you stopped." and the platform's sender line
-  (`runner.turn_retry`). A person's waiting prompt, an ended session or a credit or model pause drops it. The
+  (`runner.turn_retry`). A person's waiting prompt or an ended session drops it; while a credit or model pause holds
+  the session it stays due. A model pause counts the idle session as interrupted, so it continues the turn with its
+  own sentence at the release (and marks the retry handed over, so the turn is not continued twice; the same after a
+  renewal sentence); after a credit pause the retry continues the session itself. The wait shows in the task list
+  through the model pause's `session_wait` (its release time); the retry itself reports nothing to the hub, because
+  there a `wait_until` means the session holds its prompts. A subagent's turn ended this way stays its instruction's
+  turn (no `agent_exited`, no ping; the continuation bounds nothing); instead of the subagent being stopped, its
+  continuation waits while its access is used up - until the release, following a release that moves, and due at once
+  when the access is free again earlier (an earlier release, another file of the pool; `retry.align` at every run of
+  the model fallback) -, and when the platform gives up the turn ends and the subagent fails as before. The
   continuation acts for the person of the turn it continues like the other continuations below: it takes the
   session's `turn_actor` when it is handed over (`credentials.acting.turn_actor`) and is stored with that person
   (`runner.platform_prompt`, cause `retry`), so that turn keeps its person; its GitHub steps still act only with
@@ -2469,7 +2566,9 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   `dfx_key_usage {key_ref, org_id, device_id, spent_micro_usd, at}` and sets `limit = spent + min(headroom_usd,
   AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD (5))`. A new key's limit and every raise above the highest limit counted for
   the key count against `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (500) per UTC day of the issuer (`sync_state`
-  `dfx_key_granted`; a raise counts before the change): beyond it a request is refused and a raise takes only what is
+  `dfx_key_granted`; a raise counts before the change, and a lowered key raised back counts nothing; the highest
+  limit counted for a key is known per daemon, so after a restart a raise counts above the key's limit at the
+  provider): beyond it a request is refused and a raise takes only what is
   left, until the next day. Each platform device with the management key is an issuer with its own bounds.
   `disabled` switches the key off at the provider, `revoke` reads the final spend, reports it and deletes the key. The
   credit pause of ADR-062 §6 acts on an org device's `platform` sessions; sessions on own access there are never
@@ -2484,14 +2583,18 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62)): every device
 > request of this section that needs a credential (`claude.login`, `credential.check`, `mailbox.check`,
 > `github.connect`, `github.pull_status`) is answered by the central executor, never by a runner device of the
-> platform; such a device holds no credential record. Devices of an organization are the recorded exception of
+> platform; such a device holds no credential record. `telegram.link` (ADR-706) also needs a credential, so ADR-538
+> already places it there ("every device request of that kind", §4); only its package step (a §2 row and an entry in
+> P4) waits for the owner's decision (options A and B of ADR-706: a named, open deviation until then, or holding the
+> bridge back until the central executor exists), and the open deviation of ADR-706 ends at the latest with P6, whose
+> strip removes the credential cache. Devices of an organization are the recorded exception of
 > ADR-538 §6 until open decision D-538-1. This section describes the state built today until the packages P2–P6 of
 > ADR-538 change it.
 
 ### 11.1 Device request handling
 
 `request` hint → fetch, verify (§2.4), decrypt, process by kind; respond with encrypted, signed responses
-(`seq` 1..n). Expiry 15 min; at most one active request of each kind and slot per user per device (KOR-73, ADR-100
+(`seq` 1..n). Expiry 15 min (12 hours for `terminal.attach`, 10 minutes for `telegram.link`, `EXPIRY_BY_KIND`); at most one active request of each kind and slot per user per device (the hub keeps one `telegram.link` per user on any device, `03-api.md` §4.10; KOR-73, ADR-100
 §2: the slot of `claude.login` is the `subscription_id` of the decrypted body, so logins of different subscriptions run
 side by side; the slot of `process.profile` is its `vm` and `target`, ADR-465; at most 200 slots per user and kind -
 `MAX_SLOTS`, the subscriptions a user may hold -, a further root is `busy`).
@@ -2524,7 +2627,13 @@ mailbox's). With `subscription_id` step 5 reads the current record (`GET /v1/dev
 `name`, `note` and `use` unless the request names them, and stores `{token, email, kind:"setup_token", …}` with `PUT
 /v1/device/subscriptions/{id}` (`credentials/subscriptions.py`); the primary record is never written this way
 (`upstream_error`). A malformed field ends `upstream_error` before the program starts. The runner announces the
-feature `subscriptions`, so clients send these fields only to such a device.
+feature `subscriptions`, so clients send these fields only to such a device - but only while its login program
+(`LOGIN_ARGV`, by default the same `claude` as `SUBSCRIPTION_LOGIN_ARGV`) resolves in its `PATH` as the login resolves
+it (`sync.ws.login_ready`, the program and lookup of the doctor check `login_cli`): while it is missing it announces `login.cli_missing` instead of
+`subscriptions` and `subscriptions.parallel`, the hub serves no subscription purpose from it (03-api.md §4.1; so it
+also takes no `mailbox.check {subscription_id}`, which clients send by `subscription_parallel`), and the
+agent tool answers `no_device` with `login_cli_missing` when no other device can take the login (2026-12-07: a device
+without Claude Code took every login and failed each with `login_cli_failed`).
 
 **Screen, not raw text (ADR-051, KOR-21).** `claude setup-token` draws a terminal UI: it places words with cursor
 positioning instead of spaces, erases lines and overwrites single cells. The runner therefore replays the PTY output
@@ -2791,8 +2900,16 @@ repair branch (ADR-504 §7) it renames nothing in the repaired series and its no
 **The central conflict watch** (`github.watch`, ADR-608) runs in the keeper's tick before the keeper. `GET
 /v1/device/pr-watch` names every link of an open task whose newest main session is on this device, whatever opened or
 linked the pull request and in whatever state that session is; the device opens each with the workgroup key and reads
-the pull request's merge state (GitHub's `mergeable`) and, for a conflict, its base tip. A new conflict - a base tip without a keeper
-row, a new head whose conflicting files differ or are not named (a fork's, or not computed here), or a conflict that
+the pull request's merge state (GitHub's `mergeable`) and, for a conflict, its base tip. GitHub's `mergeable` false only
+starts the check: GitHub keeps `mergeable` of an older base tip until it recomputed, so the conflict
+counts once the keeper's merge of the current base tip into the head confirms it - also for a pull request from a
+fork, whose head commit the repository holds (`refs/pull/<n>/head`); until then, and for `mergeable` null with the
+`mergeable_state` `dirty` of an earlier computation, the link is `checking` and nothing is told (c92f3ca0). The keeper's
+watch of a pull request from a fork decides the same way, and the notice of a fork's conflict names the files and the
+steps the rules allow - a signed merge commit on the fork's branch -, never a rebase. A pull request a task moved
+into the repository before (a succeeded `github.create_branch` of the task in the repository at the fork's head
+commit, `keeper.moved`) is `checking` and told no more. A new conflict - a base tip without a keeper
+row, a new head whose conflicting files differ or are not named (not computed here), or a conflict that
 comes back after the pull request was read `clean` - gets a `conflict` row with the files of the keeper's merge. An idle
 or suspended session is told by the keeper in the same tick (the assigned links are its candidates too); a session in a
 turn (`working`, `agent_starting`, `prompt_delivering`) gets the notice handed to its guest at once, which holds it
@@ -2804,7 +2921,7 @@ a task ran `github.merge_base` on (any of its sessions on this device; the devic
 session only and told by
 the watch in every live state - never by the keeper, which must not merge into another task's branch. An untold keeper
 notice of another outcome on the same tip waits only while the keeper will hand it (an idle or suspended session); a
-merge too large for the keeper (`too_many_blobs`, or a tree GitHub lists only truncated, `size_exceeded`) and a conflict GitHub reports in two rounds on the same base tip and head although the keeper's merge finds none (a rename on both sides, which it does not detect) are told without their file list. The links' rounds run at most eight at
+merge too large for the keeper (`too_many_blobs`, or a tree GitHub lists only truncated, `size_exceeded`) and a conflict GitHub reports in two rounds of the watch on the same base tip and head (the keeper's round counts none, c92f3ca0) although the keeper's merge finds none (a rename on both sides, which it does not detect) are told without their file list. The links' rounds run at most eight at
 a time (`watch.PARALLEL`). A session in a turn that holds or took a notice of the same conflicting files for an older base tip and the
 same head gets no second one until it is idle (a notice handed before the pull request was last read `clean` does not
 count: that conflict was fixed and came back). An idle or suspended session the keeper skips (no person of its last turn who still writes
@@ -2874,9 +2991,12 @@ or 1 h (the others), one login per record at a time, in the background; the logi
 Pipeline for every `request_operation`:
 1. Guest api: tool arguments that break `mcp/tools/request_operation.input.json` or that the runner could not store
    (a NUL character or lone surrogate in a string, nesting deeper than 64 levels) are refused with `params_invalid`
-   (journaled `platform.refused`; no `operation_id`, nothing reaches the hub, KOR-09). An unknown `type` or `params`
-   that break `ops/<type>.params.json` → still forwarded with `local_check:"rejected"` (so it is recorded), then
-   `rejected` returned.
+   (journaled `platform.refused`; no `operation_id`, nothing reaches the hub, KOR-09). The parameters may come as the
+   object `params` or as its JSON text `params_json` (PARAMS-JSON, task #813: a model path that sends an object of
+   free keys empty); the guest decodes the text first, with the same strict parser and storable rule as the object
+   form, and refuses both forms with content, neither form, and a text that is no such object the same way. An
+   unknown `type` or `params` that break `ops/<type>.params.json` → still forwarded with `local_check:"rejected"` (so
+   it is recorded), then `rejected` returned.
 2. Control journals `operation.request`; runner receives it, assigns state `received`.
 3. Runner formal checks (`03-api.md` §9) on plaintext (target of ADR-538 §4a, rule E-62, last steps of P7: for the
    sealed parameters of `workvm.*`, `test.run`, `browser.*` and `subagent.*` the session's guest makes these checks
@@ -2982,15 +3102,16 @@ Pipeline for every `request_operation`:
    included; `metadata` read always): branch writes and `github.merge_base` `contents` write; the keeper's merge
    (`keeper.MERGE_TYPE`, `github.keeper_merge`) `contents` write and `pull_requests` read; `github.merge` `contents`
    write plus what its gates read (`merge.gate_reads`, `app.reading`: `pull_requests` for separate duties, verdicts
-   and approvals, `checks` and `statuses` for green checks and agent CI's gate); `github.create_pull_request` and
+   and approvals, `checks` and `statuses` for green checks and agent CI's gate) and, on a base that declares migration
+   series, `pull_requests` read for the pull request's files of the migration check (`merge.MIGRATION_READS`, ADR-855); `github.create_pull_request` and
    `github.update_pull_request` `pull_requests` write, with a `body` also `contents` read (`app.reads_of`);
    `github.comment` `issues` write and `pull_requests` write (`app.EITHER`: GitHub decides a comment on an issue
    number by `issues` on an issue and by `pull_requests` on a pull request, and refuses `issues` alone there), an A38
    review comment, always on a pull request, `pull_requests` write and `contents` read (`app.ON_PULL`);
    `github.create_issue`/`update_issue` `issues` write (`update_issue` refuses a pull request's number before it
    writes); `github.list_issues`/`get_issue` `issues` read;
-   `github.get_pull_request`/`list_pull_requests`/`list_reviews`/`list_commits` `pull_requests` read (a `brief`
-   `github.get_pull_request` also `checks` and `statuses` read); `github.get_checks` `checks` and `statuses` read;
+   `github.get_pull_request`/`list_pull_requests`/`list_reviews`/`list_commits` `pull_requests` read (a brief
+   `github.get_pull_request`, the default, also `checks` and `statuses` read); `github.get_checks` `checks` and `statuses` read;
    `github.get_job_logs` `actions` read, for a pull request `number` also `pull_requests` read and for a `ref` also
    `contents` read (`app.ACTIONS_HEAD`); `github.rerun` `actions` write and `pull_requests` read (the run, the task's
    pull requests, the re-run); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
@@ -3039,11 +3160,11 @@ Pipeline for every `request_operation`:
 | `github.list_repositories` | `GET /user/installations` → `GET /user/installations/{id}/repositories` (paginated); a token without the GitHub App (`403` on `/user/installations`, ADR-053) lists `GET /user/repos` (paginated, same limits) instead - the same for a connection with an existing token (§11.4); mark `allowed` from settings (every entry when the workgroup sets no list, ADR-054); a company account's GitHub App (ADR-681) lists `GET /installation/repositories` (paginated) of every installation (the record's `installations` and `GET /app/installations`), each with its own read token, a repository once |
 | `github.checkout` | resolve ref (`GET /repos/{r}/commits/{ref}`) → `GET /repos/{r}/tarball/{sha}` streamed to scratch → safe extraction (regular files/dirs only; reject absolute, `..`, links, devices; strip the top directory; size limits) → re-tar (files `0600`, `0700` for `100755`: the execute bit survives, HOT-62) → `files/import?dir=repos/<owner>/<name>&replace=true` (`<owner>/<name>` in lower case: GitHub names, the allow-list and the dedupe are case-insensitive; the result's `dir` names the path, KOR-10); remember base sha per (session, repo). The tree has no `.git` (files `0600`, `0700` for `100755`, HOT-62): for real Git a session uses `github.bundle` |
 | `github.bundle` | HOT-58. Resolve `ref` (default branch when absent) and `base` (`GET /repos/{r}/commits/{ref}`) → one Git fetch over smart HTTP, protocol version 2 (`POST <web>/<r>.git/git-upload-pack`, `command=fetch` with every `want` and `done`, the token as HTTP Basic credential to the configured web host only, no redirect, the only exception to "REST only"; still no `git` binary) streamed to scratch (≤ 512 MiB, `size_exceeded`) → read as untrusted (`gitwire`: pkt-line framing, side bands, `ERR` → `not_found`, pack header and the trailer of the repository's object format, SHA-1 or SHA-256; the objects are not parsed) → v2 bundle (a v3 bundle with `@object-format=sha256` for a SHA-256 repository; `refs/heads/head`, `refs/heads/base` when the base differs, `HEAD`) → plain tar with the one file → `files/import?dir=bundles/<owner>/<name>&replace=true`. GitHub serves every commit reachable from a ref of `repo`, pull-request heads included, so the head of a pull request from a fork - whatever the fork is called (HOT-56) - comes from the target repository. In the work VM `git clone /workspace/bundles/<owner>/<name>/git.bundle /root/pr` (outside the mirrored `/workspace`) gives a clean checkout of `ref` with its file modes and the base commit: the input of `agent a38 run` (`docs/a38.md`). No credential reaches the workspace or the work VM; the protected names of a checkout stay packed in the bundle |
-| `github.get_pull_request` | `GET /repos/{r}/pulls/{n}` (an open pull request whose `mergeable` is `null` – GitHub computes it asynchronously – is read again after 1 s and 2 s, then `null` is passed on with `mergeable_state`; KOR-48), `/files` (paginated), `/issues/{n}/comments` |
+| `github.get_pull_request` | `GET /repos/{r}/pulls/{n}` (an open pull request whose `mergeable` is `null` – GitHub computes it asynchronously – is read again after 1 s and 2 s, then `null` is passed on with `mergeable_state`; KOR-48); brief by default (HOT-52) the head's check runs and statuses (as `github.get_checks`); only with `brief: false` `/files` (paginated) and `/issues/{n}/comments` |
 | `github.create_branch` | `GET /repos/{r}/git/ref/heads/{from}` (or commit sha) → `POST /repos/{r}/git/refs`; through the fork (HOT-33, below): `POST /repos/{r}/forks` when there is none yet → `POST /repos/{fork}/merge-upstream {branch: from}` (a `from` that names a branch) → `POST /repos/{fork}/git/refs`; with a company account's GitHub App the token asks for `workflows: write` only when the new ref brings a change below `.github/workflows/` against the default branch (`push.app_widens_new_ref`, ADR-681 §2) |
 | `github.commit` | uses the snapshot taken in step 3 (no second export) → parent = head of `branch` at GitHub at check time, or the checkout commit if the branch does not exist → compare with the parent tree (`GET /repos/{r}/git/trees/{parent_tree}?recursive=1`; blob and tree IDs computed locally in git object format, SHA-1 or - for a SHA-256 repository, the format of the parent's 64-digit ID - SHA-256) → each file's mode from the snapshot (HOT-62: the workspace's `100644`/`100755` for new files, and for existing ones while the directory holds git's modes, `checkout.modes_kept`; a mode-only change is a change) → dedupe fields include the local tree SHA → after acceptance UTF-8 texts without NUL inline as `content` (up to 2 MiB, ADR-798), `POST /git/blobs` for every other changed file → `POST /git/trees` with `base_tree` (+ deletions) → verify returned tree SHA = local (with inline texts: on a difference or a non-retryable refusal the texts as blobs, each content once, and the tree again; then `tree_mismatch`) → `POST /git/commits` (parent as determined); a company account's GitHub App (ADR-681 §4) sends only `message` (with the `Co-authored-by` trailers), `tree` and `parents` - no `author`, `committer`, `signature` - so GitHub makes `<slug>[bot]` author and committer and signs it; a commit only writes git objects (`contents: write`), also one that changes `.github/workflows/`: `workflows: write` is asked by the push that moves the branch (ADR-681 §2) |
 | `github.push` | check fast-forward (`GET /repos/{r}/compare/{head}...{sha}` status `ahead`/`identical`) → `PATCH /repos/{r}/git/refs/heads/{branch}` `force:false` or `POST /git/refs` if missing; the push of a merge commit marks its preparation `pushed` (KOR-48); with a company account's GitHub App the pre-check compares the branch's head (or the default branch) with the commit and asks for `workflows: write` only when the push brings a change below `.github/workflows/` (ADR-681 §2) |
-| `github.merge_base` (KOR-48, ADR-084 §4) | pre-check: `GET /repos/{r}/pulls/{n}` (open, head in the same repository) → base tip `GET /git/ref/heads/{base}` → merge base `GET /compare/{tip}...{head}` (`up_to_date` when equal) → workspace protection (one export, compared with the head's tree and the stored digest; `workspace_dirty`) · executor: the trees of merge base, head and tip (`GET /git/commits`, `GET /git/trees?recursive=1`) → `merge3.merge_entries` → contents from the head's, then the base's tarball, each member checked against its blob SHA (`GET /git/blobs/{sha}` for the rest, ≤ 1000) → line merges (diff3 style) → only what differs from the pre-check's export (`files/import?…&replace=true&changes=true`, HOT-52 stage 4; the whole tree when the guest refuses it or there was no export) → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention` |
+| `github.merge_base` (KOR-48, ADR-084 §4) | pre-check: `GET /repos/{r}/pulls/{n}` (open, head in the same repository or on the task's own branch of its identity's fork, whose writes go to that fork) → base tip `GET /git/ref/heads/{base}` → merge base `GET /compare/{tip}...{head}` (`up_to_date` when equal) → workspace protection (one export, compared with the head's tree and the stored digest; `workspace_dirty`) · executor: the trees of merge base, head and tip (`GET /git/commits`, `GET /git/trees?recursive=1`) → `merge3.merge_entries` → contents from the head's, then the base's tarball, each member checked against its blob SHA (`GET /git/blobs/{sha}` for the rest, ≤ 1000) → line merges (diff3 style) → only what differs from the pre-check's export (`files/import?…&replace=true&changes=true`, HOT-52 stage 4; the whole tree when the guest refuses it or there was no export) → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention` |
 | name rule (ADR-657; `github.vendor_names`) | pre-check of every type that sends a text (`text_gate.TEXT_FIELDS`: `github.comment`, `github.create_pull_request`, `github.update_pull_request`, `github.create_issue` and `github.update_issue` through `text_gate.issue_checked`, `github.commit`), after the identity resolution, before the repository check and before anything is written: a title, text, label or message that names a vendor or model of AI, carries a generated-with footer or a co-author trailer of AI is `params_invalid` with the pointer of the parameter and the message `vendor_names=<codes>: <field> line <n> column <m>: …` and the fix, registered as a local rejection. Backstop: `GitHubClient.request` refuses every `POST`/`PATCH`/`PUT`/`DELETE` whose body carries such a text (`vendor_names.OUTGOING`: pull requests, reviews, review comment replies, issues, labels, milestones, comments, git commits, tags, releases, statuses, check runs, commit comments, file commits and deletions through the contents endpoint, branch merges, the replacement of an issue's labels, the change, dismissal and submission of a review, the repository's description, and the query and the variables of a GraphQL request except its node IDs (`clientMutationId` is a free text and is judged), judged by the path of GraphQL's absolute URL; a path that is not in the list is not judged; tests compare the list with every write request to GitHub whose path is written in the call (below `/repos/` from all of `agent_runner`, any path from `agent_runner/github` and `agent_runner/ci`) and with every write request of `agent_runner/github` and `agent_runner/ci` whose path is held in a name) before it is sent - `client.TextRefused` (`unprocessable`, not retryable), which `ops.failure` makes `params_invalid` with the same message; blobs, trees and refs are not judged. The keeper names a pull request by number in its merge message and skips a round whose message the rule refuses (`reason=vendor_names`) before anything is uploaded |
 | comment gate (ADR-382; pre-check of `github.comment`, `github.create_pull_request`, `github.update_pull_request` after the repository check and the name rule, `github.text_gate`) | a comment's text (`body`) against the team rule (one English sentence visible, the rest in `<details>`), without a request; a pull request text against its repository's rule of the pull request text (labels also for one sentence): `GET /repos/{r}/pulls/{n}` (base branch; `404`: the default branch; a new pull request: `base`) → `GET /repos/{r}/contents/{.github/,,docs/}CONTRIBUTING.md?ref=<base>` until one exists → its `Visible summary:` rule, else the team rule; a comment first by its kind (`text_rules.shape`): report and review in one comment `review_mixed`, A38 review shape or review results (a result that belongs to the run named right before it, also in `<details>`) without machine block `review_unmarked`, local CI report block that `agent_cli.local_ci.parse_comment` refuses `local_ci_report_invalid`; an A38 review comment skips the visible rule, a valid report keeps the visible shape `agent a38 run` writes (`EN:`/`DE:`, a title and one sentence each) and review results in it are refused; a pull request text with a review block or review results is refused with `review_unmarked` (`text_rules.pull_shape`) before its visible rule; after its summary a pull request text may show the sections `Production impact` and `Depends on` (also `Depends on / conflicts with`), in either order, each once and at most six sentences or lines, ending where a closed `<details>` outside any other starts, with no other heading (`#`, setext or HTML) after them (`text_rules.sections`, ADR-702: `section_unknown`, `section_repeated`, `section_too_long`). Refusal: `params_invalid`, pointer `/params/body`, message `comment_rules=<codes>: <rule and fix per code>`; a read failure `upstream_error` |
 | `github.comment` | `POST /repos/{r}/issues/{n}/comments` (issues and pull requests alike); with `a38_review: true` (FIX-02), and for every body with the A38 review marker (ADR-382), first `GET /user` (a company account's GitHub App: the bot's account ID of its record, no request, ADR-681 §5) and the A38 guard's verdict on the comment (`agent_cli.a38_review.check_comment`: the pull request, `REVIEW.md` at the base, the head commit time, the changed files, a declared ancestor's history): posted only when the guard would count it, else `params_invalid` with the guard's reasons and nothing posted; the result's `a38` names the run, the head, a second run's signal and `timings_ms` (`queued`, `account`, `check`, `post`, `total` from the operation reaching the runner) |
@@ -3069,8 +3190,26 @@ even part of the window (a session's own operation requests; background work for
 is a retryable `rate_limited` failure until the reset - for the fair share until the budget is on pace again - (held
 or waited by the pipeline, §12 step 3). The repository and the checks of a commit named by its SHA are answered from
 the kept answer for 5 min and 60 s (never for the gates of `github.merge`, never a repository answer without push
-permission), any write of the daemon to the repository ends that, and a `GET` already on its way for the same token
-and URL is joined.
+permission), any write of the daemon to the repository ends that, and a `GET` already on its way for the same key and
+URL is joined; the key of the kept answers is the token's digest, for a GitHub App's installation tokens the App, the
+installation, the repository and the permission set every token of that key shares (ADR-809 section 1). The branch
+keeper's and the conflict watch's rounds read their pull requests and the tips of their branches with one GraphQL query
+per repository and key on the `graphql` budget, REST for whatever it cannot answer (`github.pullbatch`, ADR-809
+section 3).
+GitHub's webhooks ([ADR-798](../adr/798-github-limit-never-holds-up-work.md) addendum 1, `github.events`, platform devices only): the
+daemon reads `GET /v1/device/github-events` on every hint `github_events` and at least every minute, opens each
+event's routed fields with the platform key of its `epoch` it holds (`04-crypto.md` §4.15; an event that does not open
+here changes nothing and is logged `open_failed`, the slow fallback covers it); each event ends
+exactly the kept answers it can change (the checks of its commit, or - a `push` - the whole repository) and wakes the
+waits for the checks of its commit; while the feed names a hook of the repository's owner that GitHub delivered to
+(three minutes after its last answer, and only while the device holds the key of the epoch the answer names and every
+event of the answer opened) the repository and the checks of a commit are answered from the kept answer for
+10 min (the slow fallback; a pull request never), and a `push` or `pull_request`
+event starts the branch keeper's next round early (at least 15 s after the last). `github.get_checks` with
+`wait_seconds` (≤ 1 800) waits while the checks are `pending` for such an event, reads again after it or after the
+fallback time (10 min live, else 60 s), and answers `wait_ended` `finished`, `no_checks` (a commit without checks is waited for until a read after the fallback
+time still finds none), `timed_out` or `restart` (a drain began;
+checked at least every 30 s).
 Error mapping of every GitHub type: `401` → `github_not_connected` (token revoked or expired; in a formal check that
 reaches GitHub this holds the operation for a new connection, §12 step 3); `404` → `not_found`; `410` (issues disabled in the repository) → `not_found` with
 "Issues are disabled in this repository."; `403` with `x-github-sso: required…` → `upstream_error` with a message
@@ -3153,6 +3292,35 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   columns and operators, never a value; `rows` is `rows_total`, the number of rows the endpoint answered (also when
   the answer is truncated), 0 after a failure.
 
+### 12.3a `loki.query`: the production logs through the hub (LOKI-01, ADR-775)
+
+`loki.query` (`agent_runner.loki`), read only; the hub runs the query, this device holds no login of the log store
+(rule E-62):
+- **Checks** (`loki.window`, formal step 1): `query` printable ASCII 1–2048; either `since_minutes` (1–1440, default
+  60) or `start` and `end` (`end` ≤ now + 60 s, `end` > `start`, at most 24 h apart, `start` ≥ now − 30 days, a valid
+  calendar time; the valid times, the order and the span are `queries.analysis_api.period` with these bounds);
+  `limit` 1–1000 (default 100), `direction` `backward` (default) or `forward`, `step` 1–3600; `params_invalid` with a
+  pointer to every field concerned.
+- **Which model** (`loki.access`, pre-check and again at the execution): only a session whose recorded model access
+  (`runner.session.model_access`) is one of the owner's Anthropic accesses (`api_key`, `subscription`;
+  `model.provision.CREDENTIAL_KINDS`); the platform access or an unknown one is `rights_denied` ("Production logs may
+  only be read by sessions that run on an Anthropic model ..."); and only while every session of the task that has not
+  ended (`stopped`, `failed`) is on such an access too, else `rights_denied` (`loki.reads.task_outside`); a session in
+  state `resuming` counts as outside whatever its `model_access`.
+- **Logs kept** (`loki.reads.task_read`, `model.access.walk`): once a `loki.query` of a task is executing or succeeded
+  (its row in `runner.operation`; no runner migration), no session of the task is started, resumed or moved by a
+  fallback onto the platform access; a query that ended `failed` stops counting. That row is the device's own mark
+  until the next desired state: the lasting mark is the hub's `logs_read` on the task's session entries (derived
+  from `hub.log_query`, `model.policy.logs_read`), which outlives the task's close, the wipe of a closed task and a
+  move to another device.
+- **Execution** (`loki.executors`): `POST /v1/device/loki/query` `{operation_id, session_id, attempt, params}`; the
+  hub's `{outcome: "ok", result}` is the result, its `{outcome: "failed", code, message, retryable}` the failure; an
+  answer outside the contract is `upstream_error`; a hub that cannot be reached or answers `429`/`5xx` is
+  `hub_unreachable`, retryable; any other refusal of the hub (`404` for an operation it does not know of this
+  device's session, `400`, `403`) is `upstream_error` naming the hub's code, not retried. The release of the workgroup,
+  the bounds, the record and the audit `loki.read` are the hub's (03-api.md section 6.1). Nothing of the result is
+  logged on the device.
+
 ### 12.4 `cloudflare.pages_deploy` and `cloudflare.pages_rollback`: Cloudflare Pages (CFP-01, ADR-524)
 
 `agent_runner.cfpages`, executed by the device; the token never reaches a session or a VM:
@@ -3229,10 +3397,12 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   (running with room, restarted, or new). That is the choice within its
   parent's device; the device itself is the hub's (ADR-631 §7, only with `AGENT_HUB_CAPACITY_MOVE=1`): the parent's
   device while it is not short and has room for the child, else a device with room, else the parent's device as
-  before; a child in a task's dedicated VM (§3.10) always stays with its parent. A child placed on another device is
-  reached through the hub (a child on another device, below). Its sandbox is new and its own
-  on any VM (own Unix user and workspace; its instructions, results, pings and reads go through the runner - for a
-  child on another device through the hub and the inbox, below), so
+  before; a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
+  the scheduler's candidates and so has no room, and with the switch off a child starts on its parent's device also
+  when it is closed; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
+  addendum 5) always stays with its parent. A child placed on another device is reached through the hub (a child on another
+  device, below). Its sandbox is new and its own on any VM (own Unix user and workspace; its instructions, results,
+  pings and reads go through the runner - for a child on another device through the hub and the inbox, below), so
   nothing ties it to its parent's VM. New sandbox,
   `depth = parent.depth + 1`, `parent_session_id` set, same task. Model access as for the main
   session (§10.7: the owner's preference, `fallback`, the task's `model_consent`, the freest allowed access first),
@@ -3250,7 +3420,10 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - **Turns.** A child keeps running after a turn: when a turn ends (`idle`), the last assistant message (≤ 64 KiB)
   is the result of that instruction and the parent gets the ping `subagent.finished` (per turn, ping ID stable per
   child and instruction, `ref` = the child; only for a parent that has not ended). A turn that ends with
-  `StopFailure` fails the child `agent_exited`. An idle child is suspended after `AGENT_RUNNER_SESSION_IDLE_SECONDS`
+  `StopFailure` fails the child `agent_exited` - except a retryable model error (`rate_limit`, `overloaded`,
+  `server_error`): that turn stays the instruction's turn and the platform continues it (§ "Model rate limit"), and
+  only when it gives up does the child fail. Until then the parent's next instruction waits as behind any running
+  turn and the result answers `working`; `subagent.stop` ends the wait. An idle child is suspended after `AGENT_RUNNER_SESSION_IDLE_SECONDS`
   like a main session (never while an instruction waits, never while a person's terminal is on its pane, its idle time
   counting from when the last one left) and resumed with its conversation by the next instruction or by a person's
   window (section 11.3b; a child woken so is `idle` once its agent is ready and is suspended again the same way). A
@@ -3286,30 +3459,64 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   state) with `instruction_id` while it waits or its turn runs; `idle`/`suspended` with `final_text`, `finished_at`
   and `instruction_id` once that turn ended; `stopped` with the last turn's `final_text`; `failed`. `wait_seconds`
   (≤ 30) waits for the end of that turn or of the child. The text is read from the outbox (ADR-038); for a child on
-  another device from its `session.output`/`session.hook` events in the inbox (below), a few seconds later.
+  another device from its session.output events and its turn marks in the inbox (below), a few seconds later.
 - **Older guests.** A child whose VM runs a guest before ADR-088 (golden guest version < 0.3.0) keeps the one-shot
   end of ADR-038 (stopped after its first turn, one ping per child), its former harness line and the former answers of
   `get_subagent_result`.
 - Full session in every respect: own events, terminal, hooks, audit, metrics; visible in the web as a child (at any
   depth).
-- **A child on another device** (ADR-631 §7, only while the hub runs with `AGENT_HUB_CAPACITY_MOVE`): the hub may
-  place the child on another device with room (the registration answers `child_elsewhere`). The parent's device keeps
+- **A child on another device** (ADR-631 §7; the hub places one only while it runs with `AGENT_HUB_CAPACITY_MOVE`,
+  and lists it and takes its items whatever the switch): the hub may place the child on another device with room (the registration answers `child_elsewhere`). The parent's device keeps
   it as `runner.remote_child`, not as a session row, so nothing of the above reaches it there
   (`subagents/remote.py`): the request succeeds with `{session_id}` once the hub lists the child started, and fails
   (`upstream_error`, naming `agent_start_failed`) when it is listed `failed` or ended - the child's device fails a
-  placed child whose request event has not arrived after `PARAMS_WAIT_S` (600 s) with `agent_start_failed`, which also
-  ends its booking at the hub; `subagent.instruct` and `subagent.stop`
-  pass the same pre-check against the child's state at the hub (`remote_children`) and are routed through the hub
-  (outbox item `child_prompt`, step `routed`); an instruction succeeds once the hub lists it accepted by the child's
-  device (`remote_children[].accepted`) and fails with the listed code once the hub lists it refused
-  (`remote_children[].refused`), a stop succeeds once the hub lists the child `stopping` or ended; the child's
-  `session.output`/`session.hook` events come through the inbox, end its turns, ping the parent and answer
-  `get_subagent_result` as above. The child's device starts a child listed with `parent_elsewhere` from its listed
-  request and hands over its listed instructions one per turn with the parent's sender line, each read from the
-  parent's `operation.params` and answered with step `accepted`; an instruction it can never hand over - the child
-  ended (`not_found`) or its guest refused the prompt (`upstream_error`) - it answers once with step `refused` and that
-  code (the first answer counts) and goes on with the next one. From its start on it is a child like any other there.
-  It ends with its parent: the hub lists it `stopping` when the parent ends.
+  placed child whose request event it cannot take with `agent_start_failed`, which also ends its booking at the hub:
+  `PARAMS_WAIT_S` (600 s) after a pull since it first saw the child drained the workgroup's inbox scope (no `more`, not
+  blocked), or at the latest `PARAMS_CEILING_S` (3600 s) after it first saw the child when that scope never drains;
+  `subagent.instruct` and `subagent.stop` pass the same pre-check against the child's state at the hub
+  (`remote_children`) and are routed through the hub (outbox item `child_prompt`, step `routed`); an instruction
+  succeeds once the hub lists it accepted by the child's device (`remote_children[].accepted`) and fails with the
+  listed code once the hub lists it refused by a step `refused` of that device (`remote_children[].refused`), a stop
+  succeeds once the hub lists the child `stopping` or ended. The child's `session.output` events and its turn marks
+  come through the inbox: the child's device marks the start of each instruction's turn with a `session.status` event
+  (`working`, reason `instruction_accepted`, its `instruction_id`) and, where it ends that turn itself (the end of a
+  turn the platform does not continue, or a continuation given up), its end (`idle`, reason `instruction_ended`, its
+  `instruction_id` and the `turn_ceiling` of a prompt accepted during the turn); the end mark above the start mark in
+  the child's event order ends that instruction's turn. A `Stop` or `StopFailure` of the child ends nothing on the
+  parent's device: a turn a retryable model error ended stays the instruction's turn while the child's device continues
+  it (`model.retry`), so `get_subagent_result` answers `working` and the parent gets no ping until the continued turn
+  ended, and its result is the continued answer, as for a local child; a turn's outputs at or above its
+  `turn_ceiling` are none of its result. The turn is closed, the parent pinged and `get_subagent_result` answered as
+  above only once that end settled, since the outputs of the turn's last message may follow its end: `SETTLE_S` (2 s) after the parent's device first saw the end and a pull
+  begun after that moment drained the workgroup's inbox scope, at the latest `SETTLE_MAX_S` (30 s) after the first
+  sight (the bounds of a local child's end); until then the turn counts as running. The end of the child - the hub
+  lists it `stopped` or `failed`, or no longer lists it (then `stopped`) - settles the same way, after which
+  `get_subagent_result` answers `stopped` with the last message of its last turn and the parent is pinged once, with
+  the ping ID of its newest instruction (a `failed` child has no final text and needs no settling); until then it
+  answers `stopping`. A restarted parent's device pings such an end of the last hour again once it settled, with the
+  same ping ID, as for a local child, and pings again each turn of a live remote child that ended within the last hour
+  (a turn is closed before its ping, so a daemon that stopped between the two sent none). The child's device starts a child listed with `parent_elsewhere` from its listed
+  request: the `model_id` of its request, required (a listed `binding`, also one to that model, is dropped, as a
+  local child with a model of its own takes none: the child binds itself to its requested model's family,
+  `prompts.resume.requested`), else the task's model
+  (its entry's `model_id_pref` with `model_required`), else its parent's binding (ADR-791 §2), which the hub lists as
+  its `binding` (the parent's own, else that of the session the parent continues), with the model the parent's device
+  reported for the parent as its `model_id_pref` (`agent_hub.sessions.device_state`) - a local child takes its
+  parent's binding on its parent's device (`subagents.controller.inherited`); it keeps the `model_id`
+  of the request with the child's first instruction (`runner.subagent_instruction.requested_model`: that device has
+  no operation row of the request), so the resumed child keeps its requested model and its model family's week counts
+  (HOT-31, ADR-641 §6) as a local child's, and hands over its listed instructions one per turn with the parent's sender line, each read from the parent's
+  `operation.params` and answered with step `accepted`; an instruction it can never hand over - the hand-over fails for
+  good, for example the child ended (`not_found`) or its guest refused the prompt (`upstream_error`), or its
+  `operation.params` are not on that device within the bounds of a missing request above (`timeout`) - it answers once
+  with step `refused` and that code (the first answer counts) and goes on with the next one; a retryable failure is
+  tried again at the next reconcile. A kept `operation.params` event is dropped a day after it arrived (the window of a
+  received prompt event, §2.3), never while the hub lists its instruction; the parent's device drops the kept events of
+  a remote child an hour after the child ended (as long as the window of a local child's final text, §2.3, which counts from the outbox items of its turn instead; until then the text stays readable, also while the child lives) and keeps its row, so `get_subagent_result` answers its final state for good (then with an empty `final_text`). From its
+  start on it is a child like any other there. It ends with its parent: the hub lists it `stopping` when the parent
+  ends. All of this only while the device state carries `capacity_move` (`remote.moving`): to another hub the runner
+  sends no item `child_prompt` and no `jobs` (an instruction or stop of a remote child then fails `upstream_error`),
+  starts no child listed with `parent_elsewhere` and keeps no `operation.params` of other devices.
 
 ### 13.1 Rights profiles (KOR-51, ADR-094 §3)
 
@@ -3472,6 +3679,7 @@ of any other session is answered `refused` and logged (`relay_refused`).
 | `POST /v1/relay/{id}/answer` | `{status, headers, body}` or `{error}` → `{}`; answers a `relay` pending call (unknown `404 not_found`, a second different answer `409 state_conflict`) |
 | `POST /v1/sessions/{id}/orchestrator/export` | `{}` → `{pairing_id, files}` (the tool's state directory, relative path → b64u, at most 64 files and 1 MiB); `state_conflict` unless the session's orchestrator is claimed, `unavailable` when the state cannot be read (ADR-320 §4) |
 | `POST /v1/sessions/{id}/orchestrator/import` | `{pairing_id, files}` → `{}`; writes the state into this VM's state directory (`agent-orch`, `0700`/`0600`), serves the tool and reloads the agent when idle; only for a running main session (unknown or ended `not_found`, else `state_conflict`), never over another running orchestrator (`state_conflict`), a path outside the directory `request_invalid`, the same orchestrator again `{}` unchanged |
+| `POST /v1/sessions/{id}/orchestrator/telegram` | `{text, prompt_id}` → `{event_id, scope_seq, session_id}`; runs `agent-platform telegram-prompt --session` (§17.4a) with `{session_id, task_id, text, prompt_id}` on stdin (the task as the guest recorded it); only for the claimed orchestrator of a running session (another session `not_found`; not claimed, not running or its task unknown `state_conflict`); the tool's refusals as in §17.8 item 3 (ADR-706) |
 
 ### 17.4 The account `agent-orch` in the guest
 
@@ -3497,6 +3705,7 @@ Session mode is the environment `AGENT_PLATFORM_RELAY` (the absolute path of `or
 |---|---|
 | `agent-platform pair --session` | `{session_id, hub_url, hub_key:{id,public_key}, platform_root_key}` → `{ok:true, state:"waiting", pairing_id, pub:{kem,sig}, pop, fp}`; fresh keys in the state directory (a pending session pairing is replaced); nothing secret is printed |
 | `agent-platform pair --session --handover` | `{pairing_id, ct, user_id, user_pub:{kem,sig}}` → `{ok:true, state:"connected", agent_id, user_id}`; opens `ct` with the pending keys, claims through the relay, requires the anchor's keys to equal `user_pub` and `GET /v1/me`, stores the state; a failure (`pairing_failed` with `reason`) deletes the pending pairing |
+| `agent-platform telegram-prompt --session` | `{session_id, task_id, text, prompt_id}` → `{event_id, scope_seq, session_id}`; anything else on stdin (a malformed ID, a blank or too long text) is `invalid_argument` before the hub is asked; checks with `GET /v1/me/orchestrator` that the hub names exactly this task as `orchestrator` (the user's hosted orchestrator, ADR-763), this session as its newest main session and the orchestrator's `status.phase` as `running`, `connecting` or `paused` (nothing written otherwise: `orchestrator_starting` in the phases `starting` and `waiting`, whose main session is on its way, `not_orchestrator` in `ended`, `stopping` and `closed`) and sends the text as a `prompt` of that task with `channel: "telegram"` and the event ID `prompt_id` (`tasks.send_prompt`, through the relay; ADR-706) with `running_only`, so the hub never starts a main session or reopens the task for it: a main session that ended or a task closed after the check is the hub's `409 orchestrator_unavailable` (`not_running`, decided under the task's locks, nothing stored), answered `not_orchestrator` - a Telegram text never restarts an ended orchestrator by construction; the hub's `409 event_conflict` for that ID (the update's prompt was handed over before, by this device after a lost answer or by another device that served the bot) is `prompt_taken`. Not a command of `relay.SESSION_ALLOWED`: the model cannot run it |
 | `agent-platform mcp --socket <path>` | serves `POST /mcp` (HTTP/1.1, JSON-RPC 2.0, JSON answers, `202` for notifications) on the unix socket `<path>` (mode `0666`; the directory guards it) until `SIGTERM` |
 
 Every signed request of the tool goes through the relay: one JSON line `{"id":<int>,"op":"relay","args":{method,
@@ -3513,7 +3722,7 @@ only the session that is the **claimed** orchestrator (any other session `404 no
 (≤ 1 MiB) to the tool's MCP server on `/run/agent-orch/mcp.sock`. Claude Code gets the server (`orchestrator`, tools
 `search` and `run`, KOR-63) from `/opt/agent-guest/mcp-orchestrator.json` as a second `--mcp-config` only after the
 claim; Claude Code never starts the tool. In session mode the tool runs only the guest's own command lines (`pair
---session [--handover]`, `mcp --socket <path>`) and an allow-list of hub commands that print (`relay.SESSION_ALLOWED`:
+--session [--handover]`, `mcp --socket <path>`, `telegram-prompt --session`) and an allow-list of hub commands that print (`relay.SESSION_ALLOWED`:
 no local login, browser, pairing, registration, recovery or installation, no secret printed into the session, no
 long-running server), and refuses every option that writes a path (`--output`, `--config`): the session cannot make the
 account overwrite its own key store.
@@ -3552,6 +3761,287 @@ state is kept for the pairing it holds, so the golden switch moves it although i
 session runs on another VM, the runner opens the state and the new guest takes it (`.../orchestrator/import`). The
 session's conversation continues from the task's messages; the agent is the same, no new approval. A move to another
 device does not carry the state (the user's next click on "Orchestrator" sets it up again in the background).
+
+### 17.8 The hosted orchestrator over Telegram (ADR-706)
+
+The runner of the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) carries the orchestrator's
+conversation to and from its owner's own Telegram bot. It holds the owner's `telegram_bot` record
+(`04-crypto.md` §4.4, read like every credential record, §2.6) and opens the token only in memory.
+
+The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
+orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
+Telegram chat texts in plaintext; ADR-538 already places the bridge, its token and `telegram.link` at the central
+executor (Summary, §1, §4), only their package step (a §2 row and an entry in P4) waits for the owner's decision, and
+the deviation ends at the latest with P6, whose strip removes the credential cache the bridge reads the record through;
+the chat texts it handles are session content under ADR-538 §4a / P7
+(D-538-3). The owner's options (ADR-706): A - a named, open deviation until the central executor runs the bridge, at
+the latest until P6, with its package step added to ADR-538; B - hold back polling, sending and linking until the
+central executor exists and ship only the parts without the token.
+
+**Client** (`agent_runner.telegram.client`): only four Bot API methods - `getMe`, `getUpdates` (long polling; never a
+webhook – the runner has no inbound port; it asks only for the update kinds `message` and `edited_message` - a
+`channel_post` would only be refused, and one that arrives anyway is), `sendMessage`
+(plain text, no parse mode, no link preview: `link_preview_options` `{"is_disabled": true}`) and `deleteWebhook`
+(`drop_pending_updates` false: only to remove a webhook set for the bot elsewhere, item 5; it never sets one). `split_text` cuts a longer text into parts of at most 4096 UTF-16 code
+units, preferably after a blank line, a line break or a space, never inside a character, and leaves out a part of only
+whitespace (Telegram refuses an empty text with `400`). Telegram's answers are a
+closed list of kinds (`unreachable`, `bad_request` 400, `unauthorized` 401, `forbidden` 403, `conflict` 409,
+`rate_limited` 429 with `retry_after` - the body's, else the header's, else 30 s, at most 3600 s -, `server` 5xx,
+`invalid`); the token is part of Telegram's URL, so no exception and no log line the client raises or writes carries a
+URL or the token (the records of the `httpx` logger that name the Bot API host or a token are filtered out; `httpcore`
+logs no URL path; no logger's level changes). The clients of one bot share one pause (`bot.pause_of`, in the daemon's
+memory per owner and bot, forgotten at a restart): a `429` to any of them holds it for `retry_after`, and meanwhile
+every call raises `rate_limited` with the remaining wait before any request. Hermetic tests use a double of the Bot API
+with every answer form.
+
+**Bridge** (`agent_runner.telegram`, runner migration `0077_telegram`, tables `runner.telegram_poll`,
+`runner.telegram_update`, `runner.telegram_out` and `runner.telegram_notice`, 02-data-model.md §4), aligned by the
+reconcile step 8 (§2.2) and every 5 s by the daemon task `telegram`; per owner two asyncio tasks, the poller and the
+mirror; no blocking call runs on the runner's event loop and no network wait inside a transaction:
+
+1. Which owners: an owner is served on the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) (a
+   main session whose effective profile is the built-in `orchestrator` in the owner's private organization). The
+   runner holds no order of the owner's hosted orchestrators: the hub names the session. The runner starts with the
+   newest such main session on this device; the session stays in `telegram_poll` after it ended, so the fixed "not
+   running" text can answer, until a newer one replaces it. The hub decides whether this device serves the owner with
+   that session: right before every `getUpdates`, and again before the updates a long poll returned are handled, the
+   poller sends its status with the session (item 6) and goes on only when the hub took it (the row is then `served`;
+   the mirror sends only for a served row), so a device whose session moved stops at its next pass whatever its own
+   state, and neither takes nor confirms an update (Telegram keeps it for the device that serves). When the hub
+   refuses the status with `403` (the hub names another session or device, or none), the owner is retired on this
+   device and the row takes the next of the owner's hosted orchestrator main sessions here (newest first, cyclic). A
+   retired owner is asked of the hub again every 30 s with that session, before the record is opened (unless the
+   cached record is newer: then it is opened and checked first), and is served again once the hub takes the status -
+   so the channel comes back when the hub names this device's session again (ADR-706 §10); a newer session clears the
+   retirement too. A `404` (no record at the hub) or an unreachable hub skips the poll. A `5xx` or `429` of the hub
+   to the status says nothing about who serves the owner: the poller waits its backoff (a `429` at least its
+   `Retry-After`), as for an unreachable hub, and the row stays `served`; any other refusal ends `served` until the hub
+   takes a status again. The first alignment of a daemon (`Bridge.align`) and `Bridge.stop` of an owner end `served`
+   too: the hub took those statuses before, so the mirror sends nothing until it takes one of this daemon. An owner without a cached
+   `telegram_bot` record gets no task and no hub request, only the row that remembers its newest hosted orchestrator
+   main session while that one runs (the hub lists the profile of a running session only), so a session that ended
+   before the credential refresh brought the record in is served all the same and answers with the "not running"
+   text.
+2. Each pass reads the record (`telegram.bot.opened`: the body and the token only inside it). A new record version
+   or another record (another record ID: a disconnect and a new connection, which starts at version 1 again) starts at
+   `unchecked`, with no version confirmed and the row not `served` until the hub takes a status; a record of another bot also starts `update_offset` at 0 and deletes the former bot's
+   `telegram_update` rows (Telegram numbers updates per bot). `getMe` (after every start of the daemon and every new
+   record version) must answer the record's `bot_id`, else the state is `mismatch`; `mismatch` and `token_revoked`
+   stop polling and sending until the record changes; the record's bot is `ok`. Then the hub's check (item 1) and one
+   long poll `getUpdates(offset, 25 s)` for at most `client.UPDATE_LIMIT` (20) updates, so its worst case (texts of
+   4096 UTF-16 code units escaped as `\uXXXX`, replies that carry the replied-to message, about 70 KiB an update)
+   stays well below the 4 MiB cap of an answer (`client.MAX_BODY_BYTES`). An answer over the cap all the same is asked
+   again for one update; one update alone over the cap is skipped - its `update_id`, read from the answer's start, is
+   confirmed without handling it (after the hub's check), its sender not told, as its chat is in the part not read -,
+   so no sender blocks the channel; an answer whose start names no update is `invalid` (the backoff).
+3. Updates are handled in order, each recorded in `telegram_update`, and its offset is confirmed (`update_offset`; the
+   next `getUpdates` confirms it at Telegram) only after it is settled (`accepted`, `uncertain`, `refused` or
+   `answered`); an update that must wait (`held`) stops the batch, which is offered again after 5 s (after the bot's
+   pause when that is longer), and a pause of
+   the bot (item 5) ends the batch before its next update. After a week without an update Telegram chooses the next
+   update ID at random, also below the stored offset, and returns those updates for the former offset: a non-empty
+   answer of only IDs below `update_offset` is such a renumbering, so the offset starts again at the lowest ID returned
+   and the `telegram_update` rows of the former numbering are dropped (`store.renumbered`) - the updates are handled,
+   not dropped for good (only new IDs within ten below the former offset Telegram itself takes as confirmed, a chance of
+   about one in 10^8), and a pass never ends at once on an answer it settled nothing of. A link (below)
+   ends the batch as well: the rest is judged at the next pass with the record that names the new account. The
+   version and ID of the record the link wrote are kept (`telegram_poll.linked_version`, `linked_record`); while the
+   cached record is that record at an older version (its re-read after the write failed, and the hub sends the writing
+   device no change notice), the pass fetches the record first and, when that fails too, waits without a `getUpdates`,
+   so no text of the new account is judged with the older record. Once the cached record holds that version, is another
+   record (a disconnect and a new connection) or none, the wait ends for good (both columns cleared). Right
+   after a batch that settled an update, `getUpdates(offset, 0)` (one update at most, its answer not read) confirms the
+   new offset at Telegram before the hub is
+   asked again (a failure is logged; the next `getUpdates` confirms it), so a device that loses the owner hands nothing
+   it settled to the next one.
+   - Only a `message` with text from a person (`from.is_bot` false) in a private chat whose sender is in the record's
+     `accounts` with that chat is a prompt. A sender who is not linked, a group, a supergroup, a channel post, a bot or
+     any other update gets no answer (counted `refused`). A voice message, an audio, a photo, a file, a sticker, a
+     video, an edited message, a forwarded message (`forward_origin`) or any other message without text of a linked
+     account gets the fixed text that only text messages the user writes reach the orchestrator; a service message in
+     that chat (a message pinned, a setting changed: `inbound.SERVICE_FIELDS`) is settled without an answer and not
+     counted `refused`, as nobody wrote it.
+   - `/start <code>` of a person in a private chat while a `telegram.link` of the owner is open (`03-api.md` §4.10),
+     also from an account that is not linked yet: the code is parsed and its hash compared with `code_hash` in
+     constant time. The open request and its wrong attempts are kept in the daemon's memory only (one per owner; a
+     newer request replaces it). Wrong codes are counted per sender (the Telegram user ID): a sender's fifth wrong code
+     bars that sender from the request (counted `refused`, nothing compared any more), never the request itself, so a
+     stranger cannot end the owner's link; its expiry (10 minutes) ends it `timeout`, and so does its follow-up
+     `{cancel: true}` (the web's "Close": the open link is dropped and the request answered `failed` `timeout` at once;
+     a cancel that comes while a matching `/start` already writes the record is ignored, any other follow-up body too).
+     A request counts the wrong
+     codes of at most 1000 senders; any further sender is barred at once, except the owner's own linked accounts
+     (`on_start`'s `linked`), which strangers who fill the count never bar. On a
+     match the device writes the record's next version itself with the account (`user_id`, `chat_id`, `linked_at`)
+     added: it reads and verifies the current record, adds the account to that body (a known `user_id` gets the new
+     chat; at most 10 accounts) and seals it at version + 1 under the newest `CK` epoch
+     (`PUT /v1/device/credentials/{owner}/telegram_bot` with `expected_version` and the `request_id`); a
+     `version_conflict` reads the record again and adds the account to the new body, so a change the owner made in
+     between (a removed account) is never lost (`credentials.cache.put`, which seals one body for every attempt, is
+     not used). Then the request is answered `final` and the end-to-end notice goes into that chat once per linked
+     account (`telegram_notice`). An answered request never links again; without an open request nothing is linked.
+     A request for an owner without a `telegram_bot` record (none cached and the hub answers `404`) is answered
+     `failed` `credential_missing` at once; an unreachable hub or another refusal proves no absence and keeps it open.
+     A `/start` without a code from an account that is already linked is no link attempt: it is settled `answered`
+     without an answer, never a wrong code and never `refused` (a stranger's bare `/start` still counts as a wrong
+     code of an open request); any other `/start` of a linked account that links nothing is settled without an
+     answer and never counted `refused` (a wrong code still counts as that sender's miss). A `/start` is not compared
+     while the bot's pause holds; a link-failed text or a notice refused for the pause keeps the update with the text
+     it is owed (`telegram_update.owed`, decided then), and the next pass sends that text without comparing again,
+     whatever the record says by then. The notice is recorded (`telegram_notice`) only after Telegram took
+     it.
+   - A text of a linked account, by the state of the served session: ended, stopping, no longer known on this device
+     or running with its orchestrator revoked (`runner.orchestrator` `ended`) → the fixed "not running" text (the
+     bridge never restarts the orchestrator and never pairs an agent); paused (`suspended`, or `resuming` while the
+     resumer counts a failed attempt for it, `Resumer.attempts`: a `retry` of any path after the `resuming` transition;
+     after a restart of the daemon that count is gone, and such a text gets "not delivered" after `MAX_HOLDS` passes) → resumed by the existing path (`prompts.resume` under the delivery's
+     lock, with the session read again under that lock: resumed only while it is still resumable there
+     (`deliver.RESUMABLE`), never a second time after a delivery or a wake resumed it, never while its backoff after a
+     `retry` runs (`Deliverer.backoff`, as a prompt delivery backs off), and never while `billing.pause.deferred` holds
+     it - its organization's credit used up or a model pause, as a prompt delivery and a wake, §10.7: it stays paused)
+     and the update `held`. The resume carries the reason `telegram_wake` (`records.TELEGRAM_WAKE`, kept as the
+     session's `resume_reason`): no prompt of the runner's queue follows it, so - as for a session woken for a
+     terminal (`terminal_wake`) - the journal makes the session `idle` once its guest reports the resumed agent ready
+     (`prompt_delivering`, `sessions.journal`), and a later pass hands the text over; starting or resuming (after a
+     resume that went through, until its agent is ready), running while its
+     orchestrator's keys are not registered yet (no `runner.orchestrator` row), no running VM, or a guest without the change `ADR-706` (an older golden, no Telegram route;
+     `guest_features.Change("ADR-706")`) → `held`; running → the
+     update is stored `delivering` with its event ID and handed to the guest (`POST
+     /v1/sessions/{id}/orchestrator/telegram`, §17.3) with that ID as `prompt_id` - at the first hand-over a UUIDv7
+     derived from the bot and the update, at every later one the stored ID (also after a new token of the same bot) (millisecond part the message's `date`, random part
+     an HMAC-SHA-256 of the bot and update IDs under a key derived from the bot's token, `bot.prompt_key`: every
+     device that holds the token derives the same, and nobody without it can guess it; another device after a new token,
+     or this device after a record of another bot dropped the stored rows, derives another one, the residual risk of
+     ADR-706 §4), whose agent tool signs it as a `prompt` of
+     its own task with `channel: "telegram"` and that event ID once the hub names this task
+     as `orchestrator` (the user's hosted orchestrator, ADR-763), this session as its newest main session and its `status.phase` as `running`,
+     `connecting` or `paused`. `starting` and `waiting` are `orchestrator_starting` (`409 state_conflict` with that
+     `detail.cause`): the runner keeps the update (`held`), as for any other `state_conflict`; any other phase is
+     `not_orchestrator`: the guest answers `409 state_conflict` with `detail.cause` `not_orchestrator`, and the runner
+     answers the chat with the fixed "not running" text. A device
+     never authors a prompt (`E3_prompt_by_device`).
+   - The guest's answers: the prompt's `{event_id, ...}` → `accepted`; `409 id_conflict` with `detail.cause`
+     `prompt_taken` (the hub holds the prompt: handed over before, by this device after a lost answer or by another
+     device that served the bot) →
+     `accepted` with that ID, nothing sent; a refusal `not_orchestrator` (`409
+     state_conflict` with `detail.cause` `not_orchestrator`) → the fixed "not running" text at once; any other `409
+     state_conflict` or `404 not_found` (the session is not, or not yet, the claimed running orchestrator, for example
+     during a paused or connecting transition) → `held` and offered again up to the hold limit; `400 request_invalid` (no prompt was sent
+     and this text never will be) → the fixed text that the message was not delivered; anything else - a timeout, an
+     unreachable guest, `503 unavailable` - → `held` and handed over again at the next pass with the same event ID
+     (the hub refuses a repeat: `prompt_taken` → `accepted`, so the text arrives at most once but for the residual risk of ADR-706 §4). An
+     update found `delivering` after a restart of the daemon is handed over again the same way. Once any hand-over of an update had
+     an unknown outcome (`unknown` on its row, also one found `delivering`), it is never answered "not running" or
+     "not delivered": an ended or not relaying session, `not_orchestrator` and `request_invalid` settle it `uncertain`
+     with the fixed "may not have arrived" text and nothing else; an account no longer linked settles it `uncertain`
+     with no text, never counted `refused`. An update `held` for 60 passes (`inbound.MAX_HOLDS` x `bridge.HOLD_S`,
+     about five minutes) gets the fixed "not delivered" text, or, once any hand-over had an unknown outcome,
+     `uncertain` with the fixed text that the message may not have arrived and should be checked in the web. The hold
+     is the serving device's: while the newest main session has no device, no device serves the owner, nothing polls
+     and Telegram keeps the update (at most 24 hours, Telegram's own limit) until a device serves it again.
+4. Mirror (`telegram.mirror`, a pass every 2 s): every assistant text message of the served main session
+   (`session.output` with text; tool calls and tool results are other kinds and never mirrored) goes at least once to every
+   linked chat, in order - the answers to web prompts and the texts the orchestrator writes by itself as well. A chat
+   gets the messages written from its `linked_at` on. The mirror sends only with the cached record whose version
+   `getMe` confirmed (`telegram_poll.confirmed_version` and `record_id`), and a pass during the bot's pause (item 5)
+   returns the remaining wait before it reads or sends anything. The gap rows of a chat are failed right before its
+   gap text goes; while the pause holds they stay `pending`, and a `429` on the gap text puts them back to `pending` as
+   they were. The text is read at send time from the session's local event
+   drafts (`sync.outbox`), newest first until a message settled for every chat it is due to; after a pass that
+   settled everything it read, the next pass reads only the numbered drafts above the outbox position taken before
+   that pass's read (`sync.outbox.position`: the highest `origin_seq`, which a later commit always exceeds - its
+   writer numbers it under the outbox lock it holds until the commit, also when its transaction began long before -,
+   and the numbering, which every renumbering that moved an item counts up) and the drafts waiting in scope queues (`mirror.Mark`, in
+   memory per owner and session), while no row of a linked chat is open, the linked chats are the same and the
+   numbering has not changed, so a pass without new output decrypts no numbered draft and none committed later is
+   skipped. `sync.outbox.prune` deletes the items the hub acknowledged whose `created_at` is older than
+   one hour (`sync.outbox.RETAIN_S`), so a draft the hub took late can go as soon as it is acknowledged; it keeps the
+   unacknowledged items and the newest item longer, so the mirror never reads a draft older than the `telegram_out`
+   rows are kept (`store.OUT_RETAIN_S` less `MARGIN`): a message whose row was dropped is never sent again, also not
+   after a restart, which reads from the session's start, and a draft older than that counts as gone in this item and
+   item 5 (a pending row of it is failed with the gap text).
+   `telegram_out` holds only the message ID, the chat, the state and how many parts went out (stored after each
+   part: a part whose sending was stored is never sent again; a crash between Telegram's answer and storing it sends
+   that one part again, so each part goes at least once - Telegram has no idempotency key), and its rows are dropped after 7 days. A message whose draft is gone before it went out is not
+   sent to Telegram (the web conversation stays the record). A row of a chat that is not final (`pending`) whose
+   message is no longer among the drafts is marked `failed`, and that chat gets the fixed gap text once per gap: some
+   answers could not be delivered there and are in the web. Where no row exists, no gap text can be sent and the web
+   conversation is the only record: messages written while the bot was stopped (`token_revoked`, `mismatch`) and no
+   row was created, and messages not yet sent when the main session moved to another device or was replaced by a
+   newer one.
+5. Telegram's answers: `429` - to the poller, the mirror or a fixed text - pauses the whole bot for `retry_after`: none
+   of them calls Telegram meanwhile (the client's shared pause, in memory, one per owner and bot); `401` → state
+   `token_revoked` (a `401` the mirror got with a former record's token sets no state on the row of a newer record,
+   `store.set_state` with `record`; a `401` on a fixed text keeps its update `held` as it was, a `401` on a gap text
+   puts the chat's rows back to `pending`: nothing was delivered, it goes with the bot's next token; a `getUpdates`
+   Telegram answered sets `ok` again only through `store.recovered`, never over a `token_revoked` or `mismatch` another
+   path set meanwhile); `403` on a chat →
+   that message `blocked` for that chat (counted `blocked`); `400` on a send → that message `failed` for that chat;
+   `409` on a poll (another consumer of the token) → state `conflict` with backoff; a `409` whose description names a
+   webhook (one set for the bot elsewhere) makes the poller delete the webhook once per owner and daemon start
+   (`deleteWebhook`, the pending updates kept) and poll again at once, a webhook set again stays `conflict`; `5xx`, timeouts, an unreachable
+   Telegram and answers of the wrong form → backoff (`unreachable` on a poll). A send that fails with `429`, `5xx`, a
+   timeout or an unreachable Telegram stays `pending` and is retried with backoff until its draft is gone (item 4: then
+   `failed` with the gap text); its later messages for that chat wait behind it, so the order holds. A send answered
+   with the wrong form (`invalid`) or `409` (`conflict`) waits with the same backoff, but fails the message for that
+   chat at its `MAX_ATTEMPTS`-th (8) attempt (`mirror.send`), without a gap text: that chat never gets the message,
+   the web conversation is the record, and its later messages go on. `send_fixed`
+   answers `sent`, `later` (`rate_limited`: not delivered, kept for a later pass) or `dropped` (any other failure, not
+   tried again; a `403` counts a blocked chat); fixed texts are stored before they are sent, so each goes at most once
+   and none is lost to a pause - but the end-to-end notice, recorded after the send, which a crash between Telegram's
+   answer and its record sends again at the account's next link.
+6. Status: `PUT /v1/device/telegram/{owner}` `{session_id, state, refused, blocked}`, with every state the record it
+   belongs to (`record_id`, `record_version`: the row's, which for `ok` is `telegram_poll.confirmed_version`) and with
+   `ok` also the `bot_id` `getMe` confirmed (`03-api.md` §6.1; the hub refuses a status of another record or another
+   version with `409 version_conflict` whatever its state, and audits every change of the counters). Higher counters
+   alone go to the hub at most once per `forms.COUNTER_WINDOW_S` (`bridge.outgoing`, held in the daemon's memory on
+   the host's monotonic clock); in between every status, also `serving` before each poll, carries the counters last
+   reported, and a new state, lower counters, a row not `served` and the first report after a start send them at once.
+   The status goes when it
+   changed since the last report, once after every start of the daemon and before every poll (item 1; an unchanged
+   status writes nothing at the hub), never while `unchecked` (the hub's own state until a device reports, and again
+   after a new record version of the same bot written by the owner or a link; a `CK` rotation keeps the state); for a
+   retired owner only the poller's question every 30 s (item 1; a retired owner whose cached record is newer opens it
+   and checks it with `getMe` first). No status is sent while the row belongs to another record or version than the
+   cached one (`telegram_poll.record_version`, `record_id`), and `ok` only for the record version `getMe` confirmed
+   (`telegram_poll.confirmed_version`), so neither the report after a start nor a retired
+   owner's question claims a bot for a record not checked yet. A `403` (another session or device, or none) retires the
+   owner on this device (item 1); a `404` (no record at the hub) retires nothing. The poller and the mirror send the
+   statuses of one owner one at a time under the owner's lock, and each reads the row only inside it, so the hub gets
+   them in the order their rows were read (an older state never after a newer one); an accept or a `403` is stored
+   only while the row still names the session, record and record version the status was sent for (`store.reported`,
+   `store.retire`), so a late answer for a former session never serves or retires the session `store.serve` put into
+   the row meanwhile. `ok` claims the bot at the hub (not from the device of an ended newest main session, which takes
+   no new claim; a held claim stays),
+   `token_revoked` and `mismatch` release the claim (ADR-706 §2); a `409 id_conflict` (`bot_in_use`: another user's
+   claim holds the bot) or a `400` (the hub's stored `bot_id` is not the confirmed bot) skips the poll like a `404`; a
+   `409 version_conflict` (`record_outdated`: the hub holds a newer version or another record than the one `getMe`
+   checked) ends `served` without retiring the owner and fetches the record at once (`cache.fetch`, a failure logged):
+   the hub sends the writing device no change notice of its own write, so a link write the device never learned of
+   (every answer lost, a cancellation or a crash after the hub stored it) is caught up this way; the next pass checks
+   the newer version with `getMe` before it reports `ok` again (`getMe` must name the record's `bot_id` and a bot,
+   `is_bot`; otherwise `mismatch`). A hub record of another ID at a lower version - a disconnect and a new connection
+   whose `404` this device missed -, which the cache's version guard refuses, replaces the cached record
+   (`_replaced`): read once, verified like every record and put in place with `cache.replace` only while the cached
+   row still holds the record compared (compare-and-swap on the cached ID); its outcome is `REPLACED`, `KEPT` (the same
+   record, or one that does not verify) or `LATER` (no sync runtime, nothing cached, a refusal of the hub or the
+   network, or a cached record another path moved on meanwhile, which is never rolled back). A fetch the cache refuses
+   and a `KEPT` are remembered for the row's record and version (`_refused_fetches`) and not tried again while the row
+   names them, so a refusal that persists is audited once; `LATER` is tried again at the next refused status. When the
+   bridge stops serving an owner (`Bridge.stop`) it forgets the version `getMe` confirmed in memory, the mark of the
+   report after a start, the time the hub last took higher counters (`_counted`) and the remembered refused fetch
+   (`_refused_fetches`), so a later start checks the token with `getMe` again, reports once at its first pass, holds
+   no higher counters for a window of the former service and fetches once more. A mirror pass that runs through resets the
+   mirror's backoff.
+
+The fixed texts (`telegram.texts`) are the only texts the platform itself sends to a chat, each in English, then
+German, in one message, without personal data, a host name or an address: only text messages the user writes reach the
+orchestrator (forwarded ones do not); the orchestrator is not running - open the page "Orchestrator" in the web client; the end-to-end notice; the message
+may not have arrived - check the conversation in the web client; the message was not delivered - send it again later;
+the gap text of item 4 - some answers could not be delivered here and are in the web client; and the link failed -
+request a new code (to the sender of the right code when the record could not be written). The runner tables hold IDs, offsets, states and counters, never a token or a text;
+Telegram texts are ordinary task events with the task's retention. The bridge adds no right: the profile
+`orchestrator`, `relay_allowed` and `relay.SESSION_ALLOWED` are unchanged (ADR-706 §8).
 
 ## 18. Local sessions (removed from the runner; ADR-308 second revision; removed entirely by ADR-484)
 

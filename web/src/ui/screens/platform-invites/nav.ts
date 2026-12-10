@@ -13,7 +13,7 @@ export const nav: NavEntry[] = [
     id: 'platform-invites',
     order: 86,
     to: '/platform/invites',
-    labelKey: 'platform-invites.link',
+    labelKey: 'platform-invitesnav.link',
     category: 'platform',
     hidden: invitesHidden,
   },

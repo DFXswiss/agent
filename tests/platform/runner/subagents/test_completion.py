@@ -360,8 +360,8 @@ def test_an_orphan_recorded_twice_is_written_once(rig: Rig) -> None:
         found = await setup(env)
         parent = await found.parent()
         item = desired(8, parent_session_id=parent, depth=1)
-        await found.controller._orphan(item)
-        await found.controller._orphan(item)
+        await found.controller.orphan(item)
+        await found.controller.orphan(item)
         assert f"runner.subagents orphan child_session_id={item.session_id} recorded=0" in found.lines
         assert [s for s, _ in await found.ops.kit.transitions(item.session_id)] == ["failed"]
 

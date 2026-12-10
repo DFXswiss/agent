@@ -505,6 +505,31 @@ def test_an_expired_token_is_never_handed_out_from_the_device_copy(
     run(store_dsn, body)
 
 
+def test_an_expiry_that_is_no_time_is_no_expiry(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A record whose `expires_at` is not a time of the contract has no known expiry: its token is served until the
+    provider refuses it (`test_a_refused_shared_token_asks_the_hub_for_the_renewed_record`)."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        use = {"pool": False, "orgs": [ORG]}
+        full = {
+            **subscription_body(token=VALID, use=use),
+            "kind": "oauth_login",
+            "refresh_token": "refresh-token-never-for-a-guest-0123456789",
+            "expires_at": "2026-13-45T25:61:00Z",
+        }
+        record = hub.add(full, owner=ALICE)
+        listing(monkeypatch, [(record, ALICE)])
+        pool = await operator.refreshed(env.context)
+        assert pool is not None
+        name = "sub-" + record
+        assert (pool.current(name), name in pool.expires) == ((VALID, (0, 0, 1, 0)), False)
+        picked = await operator.pick(env.context, ORG)
+        assert picked is not None
+        assert picked[:2] == (name, VALID)
+
+    run(store_dsn, body)
+
+
 def test_a_refused_shared_token_asks_the_hub_for_the_renewed_record(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -99,6 +99,7 @@ SPEC_GUEST = {
     # the hosted orchestrator moves with its session: contracts/changes/ADR-320.md (05-runner.md section 17.7)
     ("POST", "/v1/sessions/{id}/orchestrator/export"): ("", "pairing_id files"),
     ("POST", "/v1/sessions/{id}/orchestrator/import"): ("pairing_id files", ""),
+    ("POST", "/v1/sessions/{id}/orchestrator/telegram"): ("text prompt_id", "event_id scope_seq session_id"),
     ("POST", "/v1/relay/{id}/answer"): ("status headers body error", ""),
     ("GET", "/v1/metrics"): ("", "vm sessions services"),  # services: optional, HOT-55 (#394)
     ("POST", "/v1/profile"): (
@@ -110,7 +111,8 @@ SPEC_GUEST = {
 SPEC_GUEST_TAR = {("POST", "/v1/sessions/{id}/files/export"), ("POST", "/v1/sessions/{id}/context/export")}
 # 03-api.md section 7.1, nested objects.
 SPEC_GUEST_NESTED = {
-    ("guest/sessions-create.request.json", "/properties/harness"): "context_markdown personal_rules",  # ADR-344
+    # ADR-344 (personal_rules), ADR-433 (skills)
+    ("guest/sessions-create.request.json", "/properties/harness"): "context_markdown personal_rules skills",
     ("guest/sessions-create.request.json", "/properties/model"): "access model_id env",
     ("guest/sessions-create.request.json", "/properties/initial_prompt"): "prompt_id text speaker",
     ("guest/sessions-create.request.json", "/properties/limits"): "memory_max cpu_quota tasks_max runtime_max_sec",
@@ -268,7 +270,11 @@ SPEC_TOOLS = {
     "get_whiteboard": ("level task_id workgroup_id", "entries=entry_id,author_id,created_at,updated_at,text"),
     "get_notifications": ("", "notifications=ping_id,kind,level,ref,at"),
     # HOT-52: a pending answer names its GitHub wait (`waiting`)
-    "request_operation": ("type params idempotency_key", "operation_id status result error duplicate_of waiting"),
+    # contracts/changes/PARAMS-JSON.md: params also as the text of one JSON object
+    "request_operation": (
+        "type params params_json idempotency_key",
+        "operation_id status result error duplicate_of waiting",
+    ),
     "get_operation": ("operation_id wait_seconds", "operation_id status result error duplicate_of waiting"),
     "list_operations": ("limit", "operations=operation_id,type,state,error_code,created_at"),
     # ADR-097 section 3 (contracts/changes/KOR-53.md): the analysis reads of one workgroup; the alternatives of
@@ -332,7 +338,7 @@ SPEC_TOOLS = {
     "browser_screenshot": ("path full_page snapshot", BROWSER_ANSWER),
     # ADR-110 section 5 (contracts/changes/DBG-01.md): the query DTO of the operation dfx.debug, its outcome
     "dfx_debug": (
-        "table select where groupBy orderBy limit offset",
+        "table select where where_json groupBy orderBy limit offset",
         "operation_id status result error duplicate_of waiting",
     ),
 }
@@ -820,7 +826,12 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     ),
     # ADR-094 section 4 (contracts/changes/KOR-51.md)
     "github.list_reviews": ("repo number github_identity", "number head_sha reviews verdicts truncated", "", None),
-    "github.get_checks": ("repo ref github_identity", "sha state check_runs statuses truncated", "", None),
+    "github.get_checks": (
+        "repo ref github_identity wait_seconds",  # ADR-798 addendum 1: wait for the checks to finish
+        "sha state check_runs statuses truncated waited_seconds wait_ended",
+        "",
+        None,
+    ),
     "review.verdict": (
         "repo number head_sha outcome summary evidence",
         "verdict_id repo number head_sha outcome profile",
@@ -886,6 +897,13 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "cloudflare.pages_rollback": (
         "project deployment_id",
         "project deployment_id previous_deployment_id url address smoke",
+        "",
+        None,
+    ),
+    # ADR-775 section 4 (LOKI-01): one read-only query of the production logs through the hub, no dedupe
+    "loki.query": (
+        "query since_minutes start end limit direction step",
+        "result_type entries series rows_total truncated",
         "",
         None,
     ),
@@ -1161,6 +1179,8 @@ def test_model_catalog_example(contracts: Contracts) -> None:
 ALLOWED_OPEN = {
     **{f"mcp/hooks/{event}.request.json": ["/"] for event in SPEC_HOOK_EVENTS.split()},
     "mcp/initialize.params.json": ["/properties/clientInfo"],
+    # ADR-798 addendum 1: GitHub's webhook payload, verified by its signature; the hub reads only routed fields
+    "api/github-webhooks.request.json": ["/"],
 }
 
 

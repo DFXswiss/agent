@@ -18,6 +18,7 @@ from agent_runner.crypto.log.entries import entry_hash
 
 from .conftest import Tool, make_tool, pair_user, wait_for
 from .fakes.relay import opened, relay, respond
+from .fakes.subscriptions import state_of
 from .hubfake import HubFake, User, now_ms_text
 from .seeding import assign_device, default_wg, private_org
 
@@ -174,7 +175,29 @@ def test_flows_that_fail_or_wait(tool: Tool, hub: HubFake, account: User) -> Non
         assert tool.run("github", "connect", *argv)[1]["error"] == "invalid_argument", argv
 
 
+def test_claude_login_goes_only_to_a_device_with_its_login_program(tool: Tool, hub: HubFake, account: User) -> None:
+    """Production 2026-12-07: the login went to a device without Claude Code and failed at once with
+    `login_cli_failed`. The tool sends it only to a device that can run it (`subscription_login`, as the web): a
+    device whose login program is missing is refused with the cause - also the one the tool assigns first to a user
+    without any device - and once the program is there the login goes to it."""
+    state_of(hub).announce = True
+    wg = default_wg(hub, account)
+    device, seq = hub.certify_device()
+    hub.candidates[wg] = [{"device_id": device, "platform_seq": seq}]
+    state_of(hub).cli_missing.add(device)
+    relay(hub).script["claude.login"] = [[({"step": "done"}, True)]]
+    code, refused = tool.run("claude", "login", "--wait", "5")
+    assert (code, refused["error"], refused["reason"]) == (1, "no_device", "login_cli_missing")
+    assert "login program" in refused["next"]
+    assert not relay(hub).requests  # nothing was sent to the device
+    named = tool.run("claude", "login", "--device", device, "--wait", "5")[1]
+    assert (named["error"], named["reason"]) == ("no_device", "login_cli_missing")
+    state_of(hub).cli_missing.clear()
+    assert tool.run("claude", "login", "--wait", "5")[1]["step"] == "done"
+
+
 def test_claude_login_relay(tool: Tool, hub: HubFake, account: User) -> None:
+    state_of(hub).announce = True
     _org, _wg, device = assign_device(tool, hub, account)
     authorize = {"step": "authorize", "url": "https://claude.ai/oauth/authorize?x=1"}
     relay(hub).script["claude.login"] = [[(authorize, False)], [({"step": "done", "email": "ada@example.com"}, True)]]

@@ -7,9 +7,10 @@
 // - every view below is rendered by its one module only (`VIEWS`); a view component rendered by several modules is
 //   named with the reason in `SHARED` (the same place at another scope, or a building block that shows nothing of its
 //   own) – a new second rendering fails here until it is removed or named;
-// - a link to the one place of a view comes only from the places listed in `LINKS`.
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+// - a link to the one place of a view comes only from the places listed in `LINKS` (literal paths, the paths of the
+//   link helpers and the settings pages named through `pagePath`).
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import { matchPath } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { CATEGORIES } from '../../src/ui/categories';
@@ -47,9 +48,21 @@ const VIEWS: Readonly<Record<string, string>> = {
   AddSeveral: 'src/ui/subscriptions/SubscriptionManager.tsx',
   SubscriptionRequests: 'src/ui/screens/home/HomeScreen.tsx',
   PeopleView: 'src/ui/screens/home/HomeScreen.tsx',
+  // the user's Telegram bot (its state, the linked accounts, the link and the notice): the section "Telegram" on
+  // "Connections" only; the chat shows at most the mark "via Telegram" of a prompt, no view of the bot
+  TelegramView: 'src/ui/settings/sections/telegram/index.tsx',
+  TelegramLink: 'src/ui/settings/sections/telegram/TelegramView.tsx',
   // who started whom (ADR-715): the start tree of the organization (one task's is its tab "Sessions")
   StartsScreen: 'src/ui/screens/starts/routes.tsx',
   TaskModel: 'src/ui/task-tabs/details/DetailsTab.tsx',
+  // ADR-775: the release of a workgroup for production logs and the record of its log queries
+  ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
+  TaskBoard: 'src/ui/screens/tasks/TaskTable.tsx',
+  TaskBoardCard: 'src/ui/screens/tasks/TaskTable.tsx',
+  // a device once, as its card on the page "Devices", with its VMs below it (ADR-760); the monitoring page links there
+  DeviceList: 'src/ui/screens/devices/DevicesScreen.tsx',
+  DeviceCard: 'src/ui/screens/devices/DevicesScreen.tsx',
+  TreeList: 'src/ui/screens/monitoring/UnassignedScreen.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */
@@ -58,15 +71,11 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     modules: ['src/ui/screens/tasks/OverviewScreen.tsx', 'src/ui/screens/tasks/TaskListScreen.tsx'],
     reason: 'the page "All tasks" and its scope of one workgroup – one navigation entry (`tasks`, `also`)',
   },
-  TreeList: {
-    modules: ['src/ui/screens/monitoring/MonitoringScreen.tsx', 'src/ui/screens/monitoring/UnassignedScreen.tsx'],
-    reason: 'the monitoring and its subpage of the entries it does not list – one navigation entry (`nested`)',
-  },
   AttentionGroup: {
     modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/tasks/OverviewScreen.tsx'],
     reason:
-      'the list of a group of open tasks: on Home by its situation (HOT-53), on "All tasks" the filter by the ' +
-      "hub's three groups (ADR-108) – two classifications, each shown once",
+      'Home lists open tasks by situation (HOT-53); "All tasks" offers the situation filter and, in board mode, the ' +
+      "hub's attention.overview columns (ADR-108, E-58) – each classification shown once",
   },
   AuditView: {
     modules: ['src/ui/screens/audit/AuditScreen.tsx', 'src/ui/task-tabs/audit/AuditTab.tsx'],
@@ -111,7 +120,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     ],
     reason: 'the chart building block (it shows the series it is given)',
   },
-  ToggleGroup: { modules: [], reason: 'the switch building block between two views of a page (it shows no data)' },
+  ToggleGroup: { modules: [], reason: 'the switch building block between the views of a page (it shows no data)' },
   WindowedList: { modules: [], reason: 'the list building block of every list (ADR-086 section 1)' },
 };
 
@@ -147,7 +156,8 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     modules: ['src/ui/settings/sections/credentials/index.tsx'],
     reason:
       "the account's credential records one per kind (kind, version, change time, " +
-      '"not verifiable", delete) on "Model access"; the sections where a record is used show its use',
+      '"not verifiable", delete) on "Model access"; the sections where a record is used show its use; the Telegram ' +
+      'bot only with a link to the section "Telegram", its one place',
   },
   Mailbox: {
     modules: ['src/ui/settings/sections/credentials/index.tsx'],
@@ -217,8 +227,20 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
   ],
-  '/settings/connections': ['src/ui/screens/home/Actions.tsx'],
+  // the attention action "Connect", and the stored-credentials list's link of the Telegram bot to its one place, the
+  // section "Telegram" (through the settings pages' `pagePath` and `sectionAnchor`, resolved by `pageLinks`)
+  '/settings/connections': [
+    'src/ui/screens/home/Actions.tsx',
+    'src/ui/settings/sections/credentials/CredentialList.tsx',
+  ],
+  // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
+  '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
+  '/o/:org/devices': ['src/ui/screens/home/Actions.tsx', 'src/ui/screens/monitoring/MonitoringScreen.tsx'],
   '/o/:org/billing': ['src/ui/shell/header/billing.tsx', 'src/ui/subscriptions/UsageOverview.tsx'],
+  // the notification skills.failed leads to the organization's skill source (ADR-433 section 6)
+  '/o/:org/skills': ['src/ui/screens/notifications/useOpen.ts'],
+  // the starts of the organization skills are the audit's session.skills rows (ADR-433 section 6)
+  '/o/:org/audit': ['src/ui/settings/sections/org-skills/index.tsx'],
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
   '?tab=charges': ['src/ui/task-tabs/details/DetailsTab.tsx'],
   '?tab=consumption': ['src/ui/task-tabs/details/DetailsTab.tsx'],
@@ -255,12 +277,37 @@ const NAVIGATION = /(\/screens\/[^/]+\/routes\.tsx|\/nav\.ts|\/settings\/pages\.
 const helperBody = (name: string, path: string): string =>
   new RegExp(`export function ${name}\\([\\s\\S]*?\\n\\}`).exec(code(readFileSync(join(WEB_DIR, path), 'utf8')))![0];
 
+/** The settings page a `pagePath(<page>, …)` call names: a page literal (`'connections'`), or the `page` of the section
+ *  module imported under that name (`import { section as telegram } from '../telegram'`, `telegram.page`). A call the
+ *  check cannot resolve fails it, so no link to a settings page stays invisible to the link check. */
+function pageOf(arg: string, text: string, full: string): string {
+  const literal = /^'(\w+)'$/.exec(arg)?.[1];
+  if (literal !== undefined) return literal;
+  const name = /^(\w+)\.page$/.exec(arg)?.[1];
+  const from =
+    name === undefined
+      ? undefined
+      : new RegExp(`import \\{[^}]*\\bsection as ${name}\\b[^}]*\\} from '([^']+)'`).exec(text)?.[1];
+  if (from === undefined) throw new Error(`${full}: pagePath(${arg}) names no page the link check resolves`);
+  const base = join(dirname(full), from);
+  const module = [`${base}.tsx`, `${base}.ts`, join(base, 'index.tsx'), join(base, 'index.ts')].find(existsSync)!;
+  return /\bpage: '(\w+)'/.exec(readFileSync(module, 'utf8'))![1]!;
+}
+
+/** The paths of the settings pages a module links to through `pagePath` (as literals for the link check). */
+const pageLinks = (text: string, full: string): string[] =>
+  [...text.matchAll(/\bpagePath\(\s*([^,)]+?)\s*,/g)].map(
+    (m) => `'${SETTINGS_PAGES[pageOf(m[1]!, text, full) as keyof typeof SETTINGS_PAGES]}'`,
+  );
+
 const FILES = sources(join(WEB_DIR, 'src/ui')).map((full) => {
   const text = code(readFileSync(full, 'utf8'));
+  const path = relative(WEB_DIR, full).split('\\').join('/');
   const helpers = Object.entries(LINK_HELPERS)
     .filter(([name]) => new RegExp(`\\b${name}\\(`).test(text))
-    .map(([name, path]) => helperBody(name, path));
-  return { path: relative(WEB_DIR, full).split('\\').join('/'), text, links: [text, ...helpers].join('\n') };
+    .map(([name, helper]) => helperBody(name, helper));
+  const pages = NAVIGATION.test(path) ? [] : pageLinks(text, full);
+  return { path, text, links: [text, ...helpers, ...pages].join('\n') };
 });
 
 /** The modules that render `<name`. */

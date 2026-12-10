@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/telegram.status.json",
+  "title": "audit detail telegram.status",
+  "description": "detail of audit rows with action telegram.status: a change of the state, the claim, the reporting device or the counters of the owner's Telegram bot (ADR-706) - either the device of the owner's hosted orchestrator stored a report (PUT /v1/device/telegram/{owner}; actor the device: the state and the counters it reported and whether the row claims its bot afterwards, `claimed`; every change of refused or blocked is audited also without another change; when such a report after the row's first one replaced the counters or the reporting device, also the device of the row's last report and the counters the row held before, `previous_device_id`, `previous_refused` and `previous_blocked`, so every value the counters had at the hub stays in the audit (E-66); the device sends higher counters alone at most once per window of 300 s (agent_runner.telegram.forms.COUNTER_WINDOW_S, as long as the hub's audit window of repeats, agent_hub.http.readlog.READ_WINDOW_SECONDS, ADR-063) and holds them in between, so a stranger who writes to the bot adds at most one row per window; also a refused report whose confirmed bot_id was not the stored one, stored as the state mismatch with the claim released and the row's counters kept: result rejected, with the counters the report sent, `reported_refused` and `reported_blocked`, so the hub discards no value it received), or a new version of the record with the same bot written through PUT .../telegram_bot or the device write of a link set the state back to unchecked (actor the writer of the record; a CK rotation, records.rotate, keeps the state and writes no row); a report that changes nothing (also the same mismatch again) writes no row; target the owner. Metadata only (02-data-model.md section 2.9): no token, no Telegram ID of a person, no text.",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "unchecked",
+        "ok",
+        "token_revoked",
+        "conflict",
+        "unreachable",
+        "mismatch"
+      ]
+    },
+    "refused": {
+      "$ref": "../common.json#/$defs/telegram_counter"
+    },
+    "blocked": {
+      "$ref": "../common.json#/$defs/telegram_counter"
+    },
+    "claimed": {
+      "type": "boolean",
+      "description": "whether the owner's row claims its bot after the change (ADR-706 section 2)"
+    },
+    "previous_device_id": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "only when the report replaced the reporting device or the counters (not with the row's first report): the device whose report the row held before (the reporting device itself when only its counters changed); the three previous_* fields come together or not at all (anyOf)"
+    },
+    "previous_refused": {
+      "$ref": "../common.json#/$defs/telegram_counter",
+      "description": "with previous_device_id: the counter refused the row held before, which the reported counter replaces"
+    },
+    "previous_blocked": {
+      "$ref": "../common.json#/$defs/telegram_counter",
+      "description": "with previous_device_id: the counter blocked the row held before, which the reported counter replaces"
+    },
+    "reported_refused": {
+      "$ref": "../common.json#/$defs/telegram_counter",
+      "description": "only with a stored mismatch (state mismatch, result rejected): the counter refused the report sent, which the row does not take (it keeps its own, refused); the two reported_* fields come together or not at all (anyOf)"
+    },
+    "reported_blocked": {
+      "$ref": "../common.json#/$defs/telegram_counter",
+      "description": "with reported_refused: the counter blocked the mismatched report sent, which the row does not take"
+    }
+  },
+  "required": [
+    "state",
+    "refused",
+    "blocked",
+    "claimed"
+  ],
+  "additionalProperties": false,
+  "anyOf": [
+    {
+      "description": "a mismatch of another device than the row's last one: the three previous_* fields and the two reported_* fields together",
+      "type": "object",
+      "properties": {
+        "state": {},
+        "refused": {},
+        "blocked": {},
+        "claimed": {},
+        "previous_device_id": {},
+        "previous_refused": {},
+        "previous_blocked": {},
+        "reported_refused": {},
+        "reported_blocked": {}
+      },
+      "required": [
+        "previous_device_id",
+        "previous_refused",
+        "previous_blocked",
+        "reported_refused",
+        "reported_blocked"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "description": "a report that replaced the counters or the device: the three previous_* fields together",
+      "type": "object",
+      "properties": {
+        "state": {},
+        "refused": {},
+        "blocked": {},
+        "claimed": {},
+        "previous_device_id": {},
+        "previous_refused": {},
+        "previous_blocked": {}
+      },
+      "required": [
+        "previous_device_id",
+        "previous_refused",
+        "previous_blocked"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "description": "a stored mismatch of the row's first report or of its last device: the two reported_* fields together",
+      "type": "object",
+      "properties": {
+        "state": {},
+        "refused": {},
+        "blocked": {},
+        "claimed": {},
+        "reported_refused": {},
+        "reported_blocked": {}
+      },
+      "required": [
+        "reported_refused",
+        "reported_blocked"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "description": "every other change: none of the previous_* and reported_* fields",
+      "type": "object",
+      "properties": {
+        "state": {},
+        "refused": {},
+        "blocked": {},
+        "claimed": {}
+      },
+      "additionalProperties": false
+    }
+  ]
+}

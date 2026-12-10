@@ -2,11 +2,12 @@
 
 The operation was registered through `POST /v1/device/operations` (HUB-12); the outbox reports how its execution went.
 `device:session`: the operation must belong to the pushing device (`404 not_found` for an unknown operation,
-`403 forbidden` for another device's). Allowed steps: `accepted` → `executing`; `accepted`/`executing` → `succeeded` or
-`failed`; `received`/`accepted`/`executing` → `expired`. The current state again changes nothing (a retry with another
-`origin_seq`); every other step - in particular from a final state - is `400 request_invalid`. A `result_event_id` must
-name the device's `operation.result` event of this operation (`ref` = operation), which the runner sends earlier in the
-outbox.
+`403 forbidden` for another device's), or be a `test.run` the hub handed to the pushing device (ADR-631 section 8,
+`agent_hub.handover.runs.reporter`); a final step releases the workspace copy of such a run. Allowed steps: `accepted` →
+`executing`; `accepted`/`executing` → `succeeded` or `failed`; `received`/`accepted`/`executing` → `expired`. The
+current state again changes nothing (a retry with another `origin_seq`); every other step - in particular from a
+final state - is `400 request_invalid`. A `result_event_id` must name the device's `operation.result` event of this
+operation (`ref` = operation), which the runner sends earlier in the outbox.
 
 Effects: the operation row (`state`, `error_code`, `retryable`, `result_event_id`; `started_at` = receive time of
 `executing`, `finished_at` = receive time of a final state), an `operation_transition` row (`at` = device clock,
@@ -30,6 +31,7 @@ from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.handover import runs
 from agent_hub.operations.steps import identity_detail
 from agent_hub.outbox.base import Connection, ItemContext, moment
 from agent_hub.outbox.bodies import OperationTransitionBody
@@ -106,7 +108,7 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
     if found is None:
         raise HubError("not_found")
     operation, org, wg, task, session, device, kind, state, duplicate_of, github_identity, triggered_by, depth = found
-    if device != item.device:
+    if device != item.device and not runs.reporter(connection, operation, item.device):
         raise HubError("forbidden")
     if state == body.state:
         return
@@ -141,6 +143,8 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
     )
     if body.state in RELEASES_SLOT:
         connection.execute("DELETE FROM hub.dedupe_slot WHERE operation_id = %s", (operation,))
+    if final:
+        runs.ended(connection, operation, item.now)
     append_audit(
         connection,
         AuditRow(

@@ -50,12 +50,27 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "retention",
             "AGENT_HUB_CONTEXT_KEEP (1) per task at the commit; closed tasks after 30 days"
             " (storage.context_retention); logs AGENT_HUB_LOG_KEEP per task; uploads without a chunk for 6 h"
-            " (contexts.expire)",
+            " (contexts.expire); workspace copies of handed runs and checks (ADR-631 section 8) are never removed"
+            " (KONZEPT E-66), only marked released_at once no open run or check uses them (handover.expire)",
         ),
-        "context_chunk": ("retention", "the chunks of context_object (cascade)"),
+        "context_chunk": (
+            "retention",
+            "the chunks of context_object (cascade); vacuumed after fixed dead-row thresholds, about 2 % slack"
+            " (0107_context_chunk_autovacuum)",
+        ),
         "context_start_failure": (
             "entity",
             "at most one per main session whose start from a restored checkpoint failed (contexts.start_failures)",
+        ),
+        "child_prompt": (
+            "entity",
+            "one per instruction of a child on another device than its parent; goes with its operation"
+            " (operations.remote, ADR-631)",
+        ),
+        "child_jobs": (
+            "record",
+            "one per run of jobs in the work VMs of a child on another device, kept with its end (E-66), at most one"
+            " open per child; grows with the runs, goes with its session (operations.remote, ADR-631)",
         ),
         "outbox_receipt": ("retention", "1 h below the device's position (outbox.prune_receipts)"),
         "metric_sample": ("retention", "raw samples 7 h (monitoring rollup pass)"),
@@ -167,6 +182,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "credential": ("entity", "one per sealed credential record"),
         "github_default": ("entity", "one per default GitHub identity of a scope"),
         "github_enablement": ("entity", "one per company GitHub account and enabled workgroup"),
+        "logs_release": ("entity", "one per workgroup released for production logs (ADR-775)"),
         "github_app": ("entity", "one per company GitHub account that holds a GitHub App"),
         "dfx_issuer": ("entity", "one per issuing device"),
         "dfx_key": ("entity", "one per DFX key of an org"),
@@ -196,11 +212,33 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         # --- records kept by decision ---
         "audit": ("record", "the audit chain (ADR-063: repeats within 300 s are one row; never shortened)"),
         "audit_checkpoint": ("record", "the signed checkpoints of the audit chain"),
+        "telegram_bot_use": (
+            # not `record`: the row not removed is updated by every status report, so the table is not append-only;
+            # an entity of the user's bot whose former rows are kept, marked removed (E-66) - it grows with each bot
+            # change of a user, never with time or reports
+            "entity",
+            "one row per telegram_bot record and bot a user stored: the row not removed (at most one per user) follows"
+            " the status reports; a removed record's or a replaced bot's row stays, marked removed_at, and is never"
+            " removed (E-66) - it grows with each bot change of a user",
+        ),
         "membership_entry": ("record", "the membership logs (append-only)"),
         "platform_entry": ("record", "the platform log (append-only)"),
         "task_transition": ("record", "the state changes of a task"),
+        "github_delivery": (
+            "record",
+            "GitHub's webhook deliveries, routed fields only, about one row per CI job (ADR-798 addendum 1, E-66)",
+        ),
+        "github_delivery_count": ("record", "GitHub's deliveries per UTC day: received by event, refused by reason"),
+        "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
         "session_transition": ("record", "the state changes of a session"),
+        "session_release": ("record", "every release request of a main session and its answer (ADR-631)"),
         "operation_transition": ("record", "the state changes of an operation"),
+        "log_query": ("record", "one per attempt of a log query the hub ran for a session (ADR-775), never deleted"),
+        "ci_handover": (
+            "record",
+            "one per CI check a short device handed to a device with room (ADR-631 section 8), kept with its outcome"
+            " after it ended (KONZEPT E-66; the writer has no DELETE)",
+        ),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),
         "market_price": ("record", "the market prices of the USD equivalent (append-only, ADR-477 section 7)"),

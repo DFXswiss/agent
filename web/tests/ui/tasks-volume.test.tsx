@@ -18,6 +18,7 @@ import { sameTaskItem, type TaskItemData } from '../../src/ui/screens/tasks/Task
 import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { MAX_ROWS, ScanStatus } from '../../src/ui/screens/tasks/TaskTable';
 import { AppEnvProvider } from '../../src/ui/shell/context';
+import { record as attention } from '../core/attention/rows';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 
 function mount(t: TaskWorld, path: string, element: ReactNode, route: string) {
@@ -92,6 +93,35 @@ describe('task list window', () => {
       fireEvent.click(screen.getByTestId('tasks.list.newest'));
       expect(shown()[0]).toHaveAttribute('data-task', id(0));
       expect(shown()).toHaveLength(100);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it('keeps every loaded board row reachable through the shared bounded window', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({
+      tasks: rowsOf(t, 0, MAX_ROWS + 25).map((row) => ({
+        ...row,
+        attention: attention(row.task_id, { overview: 'working', situation: 'working' }),
+      })),
+      next_before: null,
+    }));
+    mount(t, `/o/${t.org}/tasks`, <OverviewScreen />, '/o/:org/tasks');
+    fireEvent.click(screen.getByTestId('tasks.mode.board'));
+    await waitFor(() => expect(screen.getAllByTestId('tasks.board.card')).toHaveLength(100));
+    while (screen.queryByTestId('tasks.board.window.older') !== null) {
+      expect(screen.getAllByTestId('tasks.board.card').length).toBeLessThanOrEqual(MAX_ROWS);
+      fireEvent.click(screen.getByTestId('tasks.board.window.older'));
+    }
+    expect(screen.getByTestId('tasks.board.window')).toHaveAttribute('data-shown', String(MAX_ROWS));
+    expect(screen.getByTestId('tasks.board').querySelector(`[data-task="${id(224)}"]`)).toBeInTheDocument();
+    expect(screen.getByTestId('tasks.board.window.newer')).toBeInTheDocument();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    try {
+      fireEvent.click(screen.getByTestId('tasks.board.window.newest'));
+      expect(screen.getByTestId('tasks.board').querySelector(`[data-task="${id(0)}"]`)).toBeInTheDocument();
     } finally {
       Element.prototype.scrollIntoView = original;
     }
@@ -229,7 +259,15 @@ describe('rows', () => {
     expect(sameTitle(missing, { status: 'missing' })).toBe(true);
     expect(sameTitle(missing, verified)).toBe(false);
     const row = { task_id: 'a' } as TaskRow;
-    const item: TaskItemData = { org: 'o', row, title: verified, owner: 'Ada', workgroup: null, now: 1 };
+    const item: TaskItemData = {
+      org: 'o',
+      row,
+      title: verified,
+      owner: 'Ada',
+      workgroup: null,
+      now: 1,
+      attention: undefined,
+    };
     expect(sameTaskItem(item, { ...item, title: { status: 'verified', text: 'A' } })).toBe(true);
     for (const change of [
       { row: { ...row } },
@@ -237,6 +275,11 @@ describe('rows', () => {
       { owner: null },
       { workgroup: 'Default' },
       { now: 2 },
+      { attention: attention('a', { overview: 'working', situation: 'working' }) },
+      { assignee: 'person' },
+      { topic: 'topic' },
+      { figures: true },
+      { overview: true },
       { title: missing },
     ]) {
       expect(sameTaskItem(item, { ...item, ...change })).toBe(false);

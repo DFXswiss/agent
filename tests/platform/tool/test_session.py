@@ -576,7 +576,9 @@ def test_the_signed_client_still_checks_the_hub_signature(orch: Tool, hub: HubFa
     hub.sign_answers = True
     with relay.session_mode(orch.env):
         client = AgentClient(hub.origin, started["pairing_id"], agent_crypto.new_agent(), bytes(32))
-    assert isinstance(client._client._client._transport, relay.RelayTransport)
+    # the hub client's lanes share the injected transport (`sync.http._Borrowed`, c92f3ca0)
+    assert isinstance(client._client._transport, relay.RelayTransport)
+    assert client._client._client._transport.inner is client._client._transport  # type: ignore[attr-defined]
     client.close()
 
 

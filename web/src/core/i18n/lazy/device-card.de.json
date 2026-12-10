@@ -1,0 +1,13 @@
+{
+  "reserve": "{installed} GiB eingebaut; der Balken zählt den Arbeitsspeicher über der Reserve, die das System für sich behält",
+  "disk": "{used} von {total} Speicherplatz belegt",
+  "network.rate": "Netzwerk: ↓ {rx} ↑ {tx}",
+  "network.total": "Netzwerk: ↓ {rx} ↑ {tx} gesamt",
+  "uptime": "Läuft seit {value}",
+  "pool": "Vorbereitete VMs: {count}",
+  "sync-fatal": "Synchronisation gestoppt",
+  "vms": "VMs Ihrer Workgroups ({count})",
+  "sessions-of": "Sessions ({count} von {limit})",
+  "monitoring-link": "Die Geräte mit ihren Messwerten, VMs, Sessions und Diagrammen: Geräte",
+  "calm": "Keine Warnungen: Kein Gerät ist knapp an Kapazität, und keine VM hat einen Arbeitsspeicher-Alarm."
+}

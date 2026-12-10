@@ -60,6 +60,11 @@ class ContextEnv:
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     conversations: dict[str, str] = field(default_factory=dict)
     """Per `working` session the hash of its conversation at its last export (`checkpoint._watch_turn`)."""
+    object_limits: dict[str, int] = field(default_factory=dict)
+    """Per session the sealed bytes of one checkpoint the hub takes, as the last `quota_exceeded` refusal of scope
+    `object` of a checkpoint of that session named them (`checkpoint.Checkpointer.upload`). Per session, so every
+    session's first checkpoint over the limit still reaches the hub and its audit row (ADR-072 section 6). In memory
+    only: after a restart of the daemon the next checkpoint over the limit learns it again."""
     _blobs: Blobs | None = None
 
     @property

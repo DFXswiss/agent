@@ -24,6 +24,9 @@ Below the one monitoring stack of the repository (`infrastructure/*/monitoring-s
   `Agent platform` (the provider uses `foldersFromFilesStructure`).
 - `grafana/provisioning/alerting/agent-platform.yaml` – the nine rules, the absence rule rendered with one zero
   fallback per runner device.
+- `grafana/provisioning/alerting/ci-queue.yaml` – the six CI queue rules of ADR-817, as they are (no device names).
+  Each rule needs its producer's series and stays silent without them: the controller's `agent_ci.prom` and the
+  exporter `agent_monitoring.actions_queue` (a timer of the monitoring host, a hand step, `../README.md`).
 - `grafana/provisioning/alerting/fleet-host-memory.yaml` – only for a device missing in `fleet-host-memory-absent`:
   the device in the selector and its own zero fallback (refused unless selector and fallbacks then name the same
   hosts). The regression test `infrastructure/tests/monitoring-stack/test_fleet_host_memory_alerts.py` (watched hosts,

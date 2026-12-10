@@ -17,7 +17,7 @@ The access kinds are a closed list (`contracts/common.json#/$defs/model_access`)
 extension point `<area>/model_access.py:STRATEGIES` that RUN-04 left for them is therefore removed
 (decisions/RUN-12.md).
 
-Model choice: the owner's `model_id_pref` when the catalog allows it for the access kind, else the kind's catalog
+Model choice: the entry's `model_id_pref` when the catalog allows it for the access kind, else the kind's catalog
 default (`platform`: `deepseek/deepseek-v4.1-flash-1017`; API key and subscription: Claude Code's default, no
 `--model`). The model environment of the platform kind (section 10.3) sets every Claude Code model slot to the chosen
 model and the context and output limits from the catalog when they are below Claude Code's own assumptions; the other

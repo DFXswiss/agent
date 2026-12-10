@@ -1,0 +1,22 @@
+{
+  "record": {
+    "header": {
+      "v": 1,
+      "alg": "A256GCM-HKDF",
+      "id": "01930050-0000-7000-8000-000000000051",
+      "owner": "0193000a-0000-7000-8000-00000000000a",
+      "kind": "telegram_bot",
+      "version": 2,
+      "epoch": 1,
+      "author": "01930014-0000-7000-8000-000000000014",
+      "ts": "2026-12-07T10:05:00.000Z",
+      "salt": "FRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRU",
+      "nonce": "FhYWFhYWFhYWFhYW"
+    },
+    "ct": "FxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcX",
+    "sig": "GBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGA"
+  },
+  "expected_version": 1,
+  "request_id": "0193003c-0000-7000-8000-00000000003d",
+  "bot_id": 123456789
+}

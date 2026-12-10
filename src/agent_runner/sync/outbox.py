@@ -25,7 +25,8 @@ without `epoch`, `author`, `lh`, `salt`, `nonce`, plus the plaintext body. It is
 `sync_state` keys: `pushed_origin_seq` (advanced only by the hub's `acked_through`, set by `adopt_hub_position`, moved
 back by `rewind` and `realign` for an `origin_seq_gap`),
 `hub_ws_last_connect`, `sync_fatal` (an `origin_seq_conflict` that is not a lost tail, `adopt_after_loss`, stops
-pushing until an operator clears it).
+pushing until an operator clears it), `outbox_numbering` (counted up by every renumbering that moved an item,
+`position`).
 
 After a store wipe the numbering must continue at the hub's `last_origin_seq + 1`. Until `pushed_origin_seq` is known
 the push loop sends nothing; `adopt_hub_position(conn, last_origin_seq)` (called with the value of
@@ -68,6 +69,8 @@ CHANNEL = "runner_outbox"
 PUSHED = "pushed_origin_seq"
 WS_LAST_CONNECT = "hub_ws_last_connect"
 FATAL = "sync_fatal"
+NUMBERING = "outbox_numbering"
+"""The `sync_state` key counted up by every renumbering that moved stored items (`position`)."""
 EVENT = "event"
 OPERATION_TRANSITION = "operation_transition"
 DRAFT_HEADER_KEYS = frozenset({"id", "org", "scope", "scope_id", "wg", "task", "session", "kind", "ref", "ts"})
@@ -433,6 +436,8 @@ async def adopt_hub_position(conn: AsyncConnection[Any], storage_key: bytes, hub
                 "UPDATE runner.outbox SET origin_seq = %s, body_ct = %s WHERE origin_seq = %s", (new_seq, new_blob, seq)
             )
         await set_state(conn, PUSHED, str(hub_last))
+        if hub_last > 0 and rows:
+            await _renumbered(conn)
     return True
 
 
@@ -507,6 +512,7 @@ async def realign(conn: AsyncConnection[Any], storage_key: bytes, expected: int)
             (new_seq, seal_local(storage_key, "outbox", outbox_context(new_seq, kind), raw), seq),
         )
     await set_state(conn, PUSHED, str(expected - 1))
+    await _renumbered(conn)
     lost = last - expected + 1 - len(rows)
     alert = {
         "action": "runner.alert",
@@ -551,6 +557,7 @@ async def adopt_after_loss(conn: AsyncConnection[Any], storage_key: bytes, hub_l
             (new_seq, seal_local(storage_key, "outbox", outbox_context(new_seq, kind), raw), seq),
         )
     await set_state(conn, PUSHED, str(hub_last))
+    await _renumbered(conn)  # the shift is at least 1: `hub_last > pushed` above
     alert = {
         "action": "runner.alert",
         "result": "failed",
@@ -616,11 +623,13 @@ async def purge_recordings(
         "SELECT origin_seq, item_kind, body_ct FROM runner.outbox WHERE origin_seq > %s ORDER BY origin_seq", (floor,)
     )
     kept: list[tuple[int, str, bytes]] = []
+    numbered = False  # a numbered item left: a number above the floor may be given again
     for seq, kind, blob in await cur.fetchall():
         body = open_item(storage_key, int(seq), kind, bytes(blob))
         if _recording(kind, body, kinds):
             await conn.execute("DELETE FROM runner.outbox WHERE origin_seq = %s", (seq,))
             removed += 1
+            numbered = True
         else:
             kept.append((int(seq), kind, _json(body)))
     for new_seq, (seq, kind, raw) in enumerate(kept, start=floor + 1):
@@ -629,14 +638,17 @@ async def purge_recordings(
                 "UPDATE runner.outbox SET origin_seq = %s, body_ct = %s WHERE origin_seq = %s",
                 (new_seq, seal_local(storage_key, "outbox", outbox_context(new_seq, kind), raw), seq),
             )
+    if numbered:
+        await _renumbered(conn)
     return removed
 
 
 # -- retention (KOR-03, AUD-01 B-19; ADR-038) --------------------------------------------------------------------
 
 RETAIN_S = 3600
-"""Acknowledged items stay this long: the final text of a subagent is read from the event items of the last hour
-(ADR-038), and a recently pushed item is still at hand for an operator."""
+"""Acknowledged items stay this long: the final text of a subagent on this device is read from the event items of the
+last hour (ADR-038; a child on another device from `runner.remote_child_event`, `subagents.remote`), and a recently
+pushed item is still at hand for an operator."""
 PRUNE_BATCH = 5000
 
 
@@ -716,6 +728,8 @@ async def hold(
         await conn.execute(
             "UPDATE runner.outbox SET origin_seq = %s, body_ct = %s WHERE origin_seq = %s", (new_seq, blob, seq)
         )
+    # always: the event at `origin_seq` left the numbered items, so that number (or a later one) is given again
+    await _renumbered(conn)
     return scope[0], scope[1], len(moved)
 
 
@@ -783,19 +797,48 @@ async def discard(conn: AsyncConnection[Any], scope: str, scope_id: str) -> int:
     return cur.rowcount
 
 
+async def position(conn: AsyncConnection[Any]) -> tuple[int, int]:
+    """`(the highest origin_seq, the numbering)` - a reader that read every draft up to that number before it reads
+    again (`event_drafts` with `after`) misses no draft committed since: an item gets its number under the outbox lock,
+    which its writer holds until its commit, so every item committed later has a higher one. Only a renumbering moves an
+    item below a number already given, or takes a number away so that it is given again (`adopt_hub_position`,
+    `realign`, `adopt_after_loss`, `purge_recordings`, `hold`); each counts up the numbering (`NUMBERING`) when it did
+    so - not when it moved nothing (a position of 0 adopted, no recording above the floor) -, and a
+    reader whose numbering changed reads from its start again."""
+    cur = await conn.execute(
+        "SELECT COALESCE((SELECT MAX(origin_seq) FROM runner.outbox), 0),"
+        " COALESCE((SELECT value::bigint FROM runner.sync_state WHERE key = %s), 0)",
+        (NUMBERING,),
+    )
+    row = await cur.fetchone()
+    assert row is not None
+    return int(row[0]), int(row[1])
+
+
+async def _renumbered(conn: AsyncConnection[Any]) -> None:
+    """Count up the numbering (`position`): items changed their `origin_seq` (caller's transaction, outbox lock)."""
+    await conn.execute(
+        "INSERT INTO runner.sync_state (key, value) VALUES (%s, '1') ON CONFLICT (key) DO UPDATE"
+        " SET value = (runner.sync_state.value::bigint + 1)::text",
+        (NUMBERING,),
+    )
+
+
 async def event_drafts(
-    conn: AsyncConnection[Any], storage_key: bytes, since: datetime, batch: int = 256
+    conn: AsyncConnection[Any], storage_key: bytes, since: datetime, batch: int = 256, after: int | None = None
 ) -> AsyncGenerator[dict[str, Any]]:
     """Every event draft written since `since`, newest first: the drafts waiting in scope queues (newer than every
-    numbered item, a released queue is numbered after the current last item), then the numbered ones. One statement
-    through a server-side cursor, so the rows come from one snapshot and a hold or release committed meanwhile can
-    neither repeat nor hide a draft (readers of the local drafts: the final text of a subagent, ADR-038)."""
+    numbered item, a released queue is numbered after the current last item), then the numbered ones - with `after`
+    (a number of `position`) only the numbered ones above it, the queued ones all the same (their IDs do not follow the
+    commits). One statement through a server-side cursor, so the rows come from one snapshot and a hold or release
+    committed meanwhile can neither repeat nor hide a draft (readers of the local drafts: the final text of a subagent,
+    ADR-038; the Telegram mirror)."""
     async with conn.transaction(), conn.cursor(name="outbox_event_drafts") as cur:
         await cur.execute(
             "SELECT 0 AS part, id AS n, body_ct FROM runner.outbox_held WHERE item_kind = %s AND created_at >= %s"
             " UNION ALL SELECT 1, origin_seq, body_ct FROM runner.outbox WHERE item_kind = %s AND created_at >= %s"
-            " ORDER BY part, n DESC",
-            (EVENT, since, EVENT, since),
+            " AND origin_seq > %s ORDER BY part, n DESC",
+            (EVENT, since, EVENT, since, -1 if after is None else after),
         )
         while rows := await cur.fetchmany(batch):
             for part, number, blob in rows:

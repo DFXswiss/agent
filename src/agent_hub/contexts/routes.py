@@ -74,7 +74,7 @@ class ChunkRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     session_id: Uuid7
     ct: str
-    kind: Literal["context", "log"] = "context"
+    kind: Literal["context", "log", "workspace"] = "context"
 
 
 class CommitRequest(BaseModel):
@@ -177,6 +177,7 @@ def _limits(context: HubContext) -> store.Limits:
         org_bytes=config.context_org_bytes,
         keep=config.context_keep,
         log_org_bytes=config.log_org_bytes,
+        log_max_object_bytes=config.log_max_object_bytes,
     )
 
 
@@ -261,7 +262,10 @@ async def post_commit(context: Context, principal: ActiveDevice, object: str, bo
 async def get_object(context: Context, principal: ActiveDevice, object: str) -> dict[str, Any]:
     object_id = path_id(object)
     return await _device_work(
-        context, principal, lambda connection, view, _device: store.get_object(connection, view, object_id), read=True
+        context,
+        principal,
+        lambda connection, view, device: store.get_object(connection, view, object_id, device),
+        read=True,
     )
 
 
@@ -276,7 +280,7 @@ async def get_chunk(context: Context, principal: ActiveDevice, object: str, inde
     return await _device_work(
         context,
         principal,
-        lambda connection, view, _device: store.get_chunk(connection, view, object_id, number),
+        lambda connection, view, device: store.get_chunk(connection, view, object_id, number, device),
         read=True,
     )
 

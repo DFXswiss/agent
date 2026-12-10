@@ -1,7 +1,8 @@
 """U-RUN-model (KOR-50, ADR-081 sections 4 and 5): running sessions on a used-up access - moved in place to another
 operator file, paused and resumed at once on another kind of access with the switch sentence, or suspended with
 `model_quota_exhausted`, `wait_until` and `dfx_choice` until an access is allowed again, then continued by themselves;
-subagents end; credit first; the reconcile step and the daemon task `model_fallback`.
+a turn the provider's rate limit ended is continued, also a subagent's (no longer ended); credit first; the reconcile
+step and the daemon task `model_fallback`.
 
 Real session starts and resumes against the fake guest over the credential hub and a real store; the deliverer of the
 prompt area holds the session locks."""
@@ -21,10 +22,10 @@ import pytest
 
 from agent_runner.billing import pause as credit
 from agent_runner.guestlink.errors import GuestUnreachable
-from agent_runner.model import fallback, gateways, limits, operator, pauses, reconcile, retry, tasks
+from agent_runner.model import fallback, gateways, limits, pauses, reconcile, retry, tasks
 from agent_runner.model.limits import EXHAUSTED, Limit
 from agent_runner.prompts.deliver import Deliverer, install
-from agent_runner.prompts.resume import RETRY
+from agent_runner.prompts.resume import ENDED, RETRY
 from agent_runner.reconcile.engine import Run
 from agent_runner.vm import records as vm_records
 
@@ -161,31 +162,112 @@ def test_a_wait_ends_by_itself_at_its_release_time(store_dsn: str) -> None:
     run(store_dsn, None, body, desired_state=state(entry(1), api=False))
 
 
-def test_a_subagent_on_a_used_up_access_ends(store_dsn: str) -> None:
+async def retry_due(found: FKit, sid: str) -> datetime | None:
+    rows = await found.env.rows("SELECT due_at FROM runner.turn_retry WHERE session_id = %s", sid)
+    return rows[0][0] if rows else None
+
+
+@pytest.mark.parametrize("api", [True, False])
+def test_a_subagent_on_a_used_up_access_is_not_stopped_and_continued_at_the_release(store_dsn: str, api: bool) -> None:
+    """A subagent's turn the provider's rate limit ended is no longer stopped (`model_quota_exhausted` made reviewers
+    fail and be started again): its continuation waits while its access is used up, follows a release that moves, and
+    is due at once when the access is free again earlier (review 2: a release time stored once kept it waiting)."""
+
     async def body(found: FKit) -> None:
         parent = await running(found)
-        child = await running(found, 2, depth=1, parent_session_id=parent)
+        child = await running(found, 2, state_="idle", depth=1, parent_session_id=parent)
+        journal = SimpleNamespace(env=found.kit.session_env)
+        async with found.env.pool.connection() as conn:
+            await retry.observe(journal, conn, await found.stored(child), {"state": "idle", "stop_error": "rate_limit"})
+        assert await retry_due(found, child) == datetime.fromtimestamp(T0 + retry.BACKOFF_S[0], UTC)
         await mark(found, OWN)
-        found.set_desired(state(entry(1), api=True))
+        found.set_desired(state(entry(1), api=api))
         await fallback.run_once(found.deliverer)
-        assert ("stopping", "model_quota_exhausted") in [
-            (t["state"], t["reason"]) for t in await transitions(found, child)
-        ]
-        assert f"runner.model model_subagent_stopped session_id={child}" in found.log()
+        assert [t for t in await transitions(found, child) if t["state"] in ("stopping", "stopped", "failed")] == []
+        assert "model_subagent_stopped" not in found.log()
+        assert await retry_due(found, child) == datetime.fromtimestamp(AT + HOUR, UTC)
+        await mark(found, OWN, AT + 600)  # an earlier release becomes known: the continuation follows it
+        await fallback.run_once(found.deliverer)
+        assert await retry_due(found, child) == datetime.fromtimestamp(AT + 600, UTC)
+        assert controls(found, child) == []
+        # the access is free again before that release: due at its own backoff time, continued by the next run
+        await limits.release(found.context, [OWN])
+        found.wall.now = T0 + 300
+        await fallback.run_once(found.deliverer)
+        assert await retry_due(found, child) == datetime.fromtimestamp(T0 + retry.BACKOFF_S[0], UTC)
+        await retry.run_once(found.deliverer)
+        sent = [value[2] for name, value in found.guest.calls if name == "register_prompt" and value[0] == child]
+        assert sent == [retry.CONTINUATION]
+        await fallback.run_once(found.deliverer)  # handed over: nothing to align
+        assert await retry_due(found, child) == datetime.fromtimestamp(T0 + retry.BACKOFF_S[0], UTC)
 
     run(store_dsn, None, body)
 
 
-def test_a_subagent_towards_an_older_hub_ends_with_the_known_reason(store_dsn: str) -> None:
+def test_a_rate_limited_idle_turn_on_a_used_up_access_is_continued_once_capacity_is_back(store_dsn: str) -> None:
+    """The production failure of 2026-12-07/08: the turn ended on the provider's `429` (idle, its continuation due),
+    the access was confirmed used up and the session paused for the wait. Before the fix the pause counted the idle
+    session as not interrupted and ended silently at the release, while the continuation was dropped because the pause
+    held the session - the task stayed idle until a person wrote. Now the pause continues it."""
+
     async def body(found: FKit) -> None:
-        child = await running(found, 2, depth=1, parent_session_id=session_id(1))
+        sid = await running(found, state_="idle")
+        journal = SimpleNamespace(env=found.kit.session_env)
+        async with found.env.pool.connection() as conn:
+            await retry.observe(journal, conn, await found.stored(sid), {"state": "idle", "stop_error": "rate_limit"})
         await mark(found, OWN)
         await fallback.run_once(found.deliverer)
-        assert ("stopping", "model_access_unavailable") in [
-            (t["state"], t["reason"]) for t in await transitions(found, child)
-        ]
+        pause = await found.pause_row(sid)
+        assert pause is not None
+        assert (pause.kind, pause.interrupted) == (pauses.WAIT, True)
+        assert controls(found, sid) == ["suspend"]
+        found.wall.now = T0 + retry.BACKOFF_S[0]
+        await retry.run_once(found.deliverer)  # the pause holds the session: the continuation stays due
+        assert found.guest.texts() == []
+        assert await retry_due(found, sid) is not None
+        found.wall.now = AT + HOUR
+        await fallback.run_once(found.deliverer)
+        assert found.guest.texts() == [fallback.AVAILABLE]
+        assert await found.pause_row(sid) is None
+        # the daemon task runs the retries right after, the resumed session idle before it accepted the sentence: the
+        # turn was handed over, it is not continued twice
+        await found.state(sid, "idle")
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [fallback.AVAILABLE]
+        # the continuation's acceptance ends the retry
+        continued = fallback.prompt_id(sid, pause.paused_at)
+        async with found.env.pool.connection() as conn:
+            await retry.observe(
+                journal, conn, await found.stored(sid), {"state": "prompt_accepted", "prompt_id": continued}
+            )
+        assert await retry_due(found, sid) is None
 
-    run(store_dsn, None, body, desired_state=state(api=False))
+    run(store_dsn, None, body, desired_state=state(entry(1), api=False))
+
+
+def test_a_resume_that_ended_the_session_ends_the_pause_without_a_sentence(store_dsn: str, monkeypatch: Any) -> None:
+    """The resume at the release ended the session (`ENDED`): the pause ends, nothing is handed over, and the retry of
+    its rate-limited turn is not marked handed over (the session ended: the retry drops it)."""
+
+    async def body(found: FKit) -> None:
+        sid = await running(found, state_="idle")
+        journal = SimpleNamespace(env=found.kit.session_env)
+        async with found.env.pool.connection() as conn:
+            await retry.observe(journal, conn, await found.stored(sid), {"state": "idle", "stop_error": "rate_limit"})
+        await mark(found, OWN)
+        await fallback.run_once(found.deliverer)
+        assert (await found.stored(sid)).state == "suspended"
+        resume = AsyncMock(return_value=ENDED)
+        monkeypatch.setattr(found.deliverer.resumer, "resume", resume)
+        found.wall.now = AT + HOUR
+        await fallback.run_once(found.deliverer)
+        assert resume.await_count == 1
+        assert await found.pause_row(sid) is None
+        assert found.guest.texts() == []
+        async with found.env.pool.connection() as conn:
+            assert await retry.waiting(conn, sid)
+
+    run(store_dsn, None, body, desired_state=state(entry(1), api=False))
 
 
 def test_without_any_release_time_a_session_is_left_alone(store_dsn: str) -> None:
@@ -290,15 +372,27 @@ def test_a_switch_whose_resume_must_wait_or_fails(store_dsn: str, tmp_path: Path
         assert len(found.guest.texts()) == 2  # the same prompt ID both times
         assert len(set(found.guest.sent())) == 1
         assert await found.pause_row(sid) is None
-        # a resume that fails ends the pause
-        other = await running(found, 2)
-        await operator.unbind(found.context, other)
-        await mark(found, OWN)
-        monkeypatch.setattr(found.deliverer.resumer, "resume", AsyncMock(return_value="sandbox_failed"))
-        await fallback.run_once(found.deliverer)
-        assert await found.pause_row(other) is None
 
-    run(store_dsn, tmp_path, body, desired_state=state(entry(1, own_to_dfx=True), entry(2, own_to_dfx=True)))
+    run(store_dsn, tmp_path, body, desired_state=state(entry(1, own_to_dfx=True)))
+
+
+def test_a_switch_whose_resume_fails_ends_the_pause(store_dsn: str, tmp_path: Path, monkeypatch: Any) -> None:
+    """The interrupted session cannot be resumed (its sandbox failed): the pause ends without the sentence; the session
+    is left to its failure."""
+
+    async def body(found: FKit) -> None:
+        sid = await running(found)
+        await mark(found, OWN)
+        failed = AsyncMock(return_value="sandbox_failed")
+        monkeypatch.setattr(found.deliverer.resumer, "resume", failed)
+        await fallback.run_once(found.deliverer)
+        assert failed.await_count == 1
+        assert await found.pause_row(sid) is None
+        assert sid not in pauses.holding(found.context)
+        assert found.guest.texts() == []
+        assert f"model_pause_ended session_id={sid}" in found.log()
+
+    run(store_dsn, tmp_path, body, desired_state=state(entry(1, own_to_dfx=True)))
 
 
 def test_a_resumed_session_whose_vm_stopped_is_tried_again(store_dsn: str, tmp_path: Path, monkeypatch: Any) -> None:
@@ -529,15 +623,20 @@ def test_a_session_resumed_meanwhile_gets_its_sentence_without_a_second_resume(s
 
 
 def test_an_operator_file_without_another_one_pauses_its_session(store_dsn: str, tmp_path: Path) -> None:
+    """DFX access would be allowed, but the session is bound to the Claude family (ADR-791): it waits for the earliest
+    release of its own family and is never moved to DFX access."""
+
     async def body(found: FKit) -> None:
         sid = await running(found)
         await mark(found, limits.operator_key("a"))
         await mark(found, limits.operator_key("b"))
         await fallback.run_once(found.deliverer)
-        assert controls(found, sid) == ["interrupt", "suspend"]
-        assert found.guest.texts()[-1].startswith(
-            "The platform switched this session's model access from the organization's Claude subscription to DFX"
-        )
+        assert "suspend" in controls(found, sid)
+        assert found.guest.texts() == []
+        assert found.credentials() == []
+        pause = await found.pause_row(sid)
+        assert pause is not None
+        assert (pause.until, pause.dfx_choice) == (datetime.fromtimestamp(AT + HOUR, UTC), False)
 
     run(store_dsn, tmp_path, body, own=False, desired_state=state(entry(1)))
 
@@ -641,10 +740,10 @@ def test_the_move_to_another_access_keeps_the_person_of_the_interrupted_turn(
     run(store_dsn, tmp_path, body, desired_state=state(entry(1, own_to_dfx=True)))
 
 
-def test_a_wait_continued_after_a_restart_and_a_resume_keeps_the_person(store_dsn: str) -> None:
+def test_a_wait_continued_after_a_restart_and_a_resume_keeps_the_person(store_dsn: str, tmp_path: Path) -> None:
     """HOT-28: the turn of bob waits for model quota; the daemon restarts meanwhile (a new deliverer, nothing held in
-    memory) and the session's turn state changes; once the task's consent allows another access the session is
-    resumed and continued - for bob, from the recorded pause."""
+    memory) and the session's turn state changes; once the task's consent allows another access of its family (the
+    organization's pool, ADR-791) the session is resumed and continued - for bob, from the recorded pause."""
 
     async def body(found: FKit) -> None:
         sid = await running(found)
@@ -671,4 +770,4 @@ def test_a_wait_continued_after_a_restart_and_a_resume_keeps_the_person(store_ds
             {"cause": "model", "continuation_id": prompt_id, "triggered_by": BOB}
         ]
 
-    run(store_dsn, None, body, desired_state=state(entry(1)))
+    run(store_dsn, tmp_path, body, desired_state=state(entry(1)))

@@ -5,7 +5,7 @@ import purpose from '../../../../contracts/fixtures/api/me-devices.response/vali
 import { devicesFor } from '../../../src/core/requests/client';
 import { parallelAvailable } from '../../../src/core/credentials/subscriptions';
 import { taskWorld } from '../tasks/world';
-import { hubDevices } from './devices-hub';
+import { capabilities, hubDevices } from './devices-hub';
 
 const WG = '01930002-0000-7000-8000-000000000002';
 
@@ -15,6 +15,15 @@ describe('the devices of a purpose', () => {
     expect(hubDevices({ devices: rows }, `/v1/me/devices?purpose=subscription_login&wg=${WG}`)).toEqual(purpose);
     // a malformed answer is passed on as it is
     expect(hubDevices({ devices: [1] }, '/v1/me/devices')).toEqual({ devices: [1] });
+  });
+
+  it('serve what the hub computes from the announced features (purposes.can and its test cases)', () => {
+    const logins = ['github.ways', 'subscriptions', 'subscriptions.parallel', 'vnc'];
+    expect(capabilities(logins)).toEqual(['subscription_login', 'subscription_parallel', 'subscription_screen']);
+    // the login program is missing: no subscription purpose, whatever else the device announced (2026-12-07)
+    expect(capabilities([...logins, 'login.cli_missing'])).toEqual([]);
+    expect(capabilities(['github.ways', 'github.device_flow', 'login.cli_missing'])).toEqual(['github_sign_in']);
+    expect(capabilities([])).toEqual(['github_sign_in']);
   });
 
   it('are read in the hub order with its preferred device', async () => {

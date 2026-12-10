@@ -209,6 +209,12 @@ class _Ask:
     cached: quota.Cached | None
     repo: str | None
     generation: int
+    reads: bool = False
+    """A `POST` that only reads (a GraphQL query, `GitHubClient.graphql_read`): admitted in the lane of a read."""
+    scope: str | None = None
+    touched: tuple[int, int] = (0, 0)
+    """What of the repository the read is (`quota.scope_of`) and its event generation at the start (ADR-798 A1): an
+    event of GitHub's webhooks in between makes the stored answer stale as a write does."""
 
 
 @dataclass
@@ -276,10 +282,12 @@ class GitHubSettings:
         """The quota's sample for the monitoring textfile (`quota.sample`)."""
         return quota.sample(self.meter, {owner: gate.budgets for owner, gate in self.gates.items()})
 
-    def client(self, token: str | None, owner: str | None = None) -> GitHubClient:
+    def client(self, token: str | None, owner: str | None = None, *, cache_key: str | None = None) -> GitHubClient:
         """A client for one use (close it with `aclose` or `async with`); `owner` names the account whose quota it
-        uses (`ops.client_of`: the GitHub account of the identity)."""
+        uses (`ops.client_of`: the GitHub account of the identity); `cache_key` the key of its kept answers when it is
+        not the token's digest (`quota.installation_key` of an App's installation token, ADR-809)."""
         made = GitHubClient(
+            cache_key=cache_key,
             api_url=self.api_url,
             web_url=self.web_url,
             token=token,
@@ -393,11 +401,13 @@ class GitHubClient:
         cache: quota.ResponseCache | None = None,
         flights: quota.Flights | None = None,
         fresh: bool = False,
+        cache_key: str | None = None,
     ) -> None:
         self.api_url = api_url.rstrip("/")
         self.web_url = web_url.rstrip("/")
         self._token = token
-        self._token_key = quota.token_key(token)
+        # the token's digest, or the key all tokens of one App installation share (`quota.installation_key`)
+        self._token_key = cache_key if cache_key is not None and token is not None else quota.token_key(token)
         self.meter = meter if meter is not None else quota.Meter()
         self.cache = cache if cache is not None else quota.ResponseCache()
         self.flights = flights if flights is not None else quota.Flights()
@@ -438,7 +448,8 @@ class GitHubClient:
 
     @property
     def cache_key(self) -> str:
-        """The digest that stands for the client's token in the caches (`quota.token_key`), never the token."""
+        """The digest that stands for the client's token in the caches (`quota.token_key`; for an App's installation
+        token `quota.installation_key`), never the token."""
         return self._token_key
 
     async def aclose(self) -> None:
@@ -563,6 +574,20 @@ class GitHubClient:
         kind = _STATUS_KINDS.get(status, "invalid_response")
         return GitHubError(kind, status=status, message=message)
 
+    def _fresh(
+        self, method: str, relative: str, repo: str | None, endpoint: str, cached: quota.Cached
+    ) -> GitHubResponse | None:
+        """The kept answer while it is fresh (`quota.fresh_for`, a window that grows while the webhooks of the
+        repository's owner are live, ADR-798 A1), else None - counted as a fallback read when only its window ended."""
+        live = self.cache.is_live(repo, self.wall())
+        window = quota.fresh_for(method, relative, quota.CALLER.get()[0], live=live) if self.fresh else 0.0
+        if self.cache.fresh(cached, window, self.wall()) and quota.keeps(relative, cached.raw):
+            self.meter.count(endpoint, "fresh")
+            return _from_cache(cached)
+        if live and window > 0 and self.cache.fallback(cached, window, self.wall()):
+            self.meter.fallback(endpoint)  # no event ended this answer - only its window did (the slow poll)
+        return None
+
     async def request(
         self,
         method: str,
@@ -571,16 +596,19 @@ class GitHubClient:
         body: Mapping[str, object] | None = None,
         params: Mapping[str, str | int] | None = None,
         url: str | None = None,
+        reads: bool = False,
     ) -> GitHubResponse:
         """One API request (`path` below the API URL, or an absolute `url` of a `Link` header on the API host); a `GET`
         is answered from the response cache where it can be, and joins the same read on its way (module docstring). A
-        write request whose text breaks the rule of ADR-657 is refused before it is sent (`TextRefused`)."""
-        write = method.upper() in WRITE_METHODS
-        if write:
+        write request whose text breaks the rule of ADR-657 is refused before it is sent (`TextRefused`). `reads`: a
+        `POST` that changes nothing (a GraphQL query, `graphql_read`) - admitted as a read of its type of work, and it
+        neither ends fresh answers nor marks the step as writing."""
+        if method.upper() in WRITE_METHODS:
             # an absolute `url` is GraphQL's endpoint (`graphql`): judged by the path of that URL
             refused = vendor_names.outgoing(method, urlsplit(path if url is None else url).path, body)
             if refused is not None:
                 raise TextRefused(*refused)
+        write = method.upper() in WRITE_METHODS and not reads
         target = url if url is not None else self.api_url + path
         resource, endpoint, relative = resource_of(target), self._endpoint(method, target), self._relative(target)
         repo = quota.repo_of(relative)
@@ -595,12 +623,27 @@ class GitHubClient:
         if cached is not None and cached.etag is None:
             self.meter.count(endpoint, "cached")
             return _from_cache(cached)
-        window = quota.fresh_for(method, relative, quota.CALLER.get()[0]) if self.fresh else 0.0
-        if cached is not None and self.cache.fresh(cached, window, self.wall()) and quota.keeps(relative, cached.raw):
-            self.meter.count(endpoint, "fresh")
-            return _from_cache(cached)
-        generation = self.cache.generation(repo)
-        ask = _Ask(method, target, body, params, resource, endpoint, key, fixed, cached, repo, generation)
+        kept = None if cached is None else self._fresh(method, relative, repo, endpoint, cached)
+        if kept is not None:
+            return kept
+        generation, scope = self.cache.generation(repo), quota.scope_of(relative)
+        touched = self.cache.touched(repo, scope)
+        ask = _Ask(
+            method,
+            target,
+            body,
+            params,
+            resource,
+            endpoint,
+            key,
+            fixed,
+            cached,
+            repo,
+            generation,
+            reads=reads,
+            scope=scope,
+            touched=touched,
+        )
         if key is None:
             try:
                 response, _ = await self._ask(ask)
@@ -608,7 +651,8 @@ class GitHubClient:
                 if write:  # again at its end: a read begun while the write was on its way is stale as well
                     self.cache.written(repo)
             return response
-        flight = (key[0], f"{key[1]}#{generation}")  # a read after a write never joins one from before it
+        # a read after a write or an event never joins one from before it
+        flight = (key[0], f"{key[1]}#{generation}#{touched[0]}.{touched[1]}")
         joined = self.flights.joined(flight)
         if joined is not None:
             shared = await asyncio.shield(joined)
@@ -630,7 +674,7 @@ class GitHubClient:
         resource, endpoint, key, fixed, cached = ask.resource, ask.endpoint, ask.key, ask.fixed, ask.cached
         waited = False
         while True:
-            self._admit(resource, method)
+            self._admit(resource, "GET" if ask.reads else method)
             await self._gate_wait(resource)
             content = None if body is None else json.dumps(body, separators=(",", ":")).encode("utf-8")
             headers = self._headers()
@@ -643,7 +687,9 @@ class GitHubClient:
             exhausted = self._note_limit(answer_headers, resource)
             if status == 304 and cached is not None:
                 self.meter.count(endpoint, "not_modified")
-                confirmed = replace(cached, at=self.wall(), generation=ask.generation)
+                confirmed = replace(
+                    cached, at=self.wall(), generation=ask.generation, scope=ask.scope, touched=ask.touched
+                )
                 assert key is not None  # a kept answer has a key
                 self.cache.put(key, confirmed)
                 return _from_cache(cached), confirmed
@@ -660,6 +706,8 @@ class GitHubClient:
                     at=self.wall(),
                     repo=ask.repo,
                     generation=ask.generation,
+                    scope=ask.scope,
+                    touched=ask.touched,
                 )
                 if key is not None and (fixed or etag):
                     self.cache.put(key, entry)
@@ -692,6 +740,24 @@ class GitHubClient:
         if not isinstance(found, dict):
             raise GitHubError("invalid_response", status=answer.status)
         return found
+
+    async def graphql_read(
+        self, query: str, variables: Mapping[str, object]
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        """One GraphQL query that only reads (`request` with `reads`: the lane of its type of work on the `graphql`
+        budget; ADR-809 section 3): its `data` and its `errors`, both kept, because GitHub answers a query of many
+        objects with the found ones and an error for each other one. An answer with neither a `data` object nor `null`
+        is `invalid_response`; a refusal of the whole request is raised as by `request`."""
+        body = {"query": query, "variables": dict(variables)}
+        answer = await self.request("POST", "", body=body, url=graphql_url(self.api_url), reads=True)
+        found = answer.data if isinstance(answer.data, dict) else {}
+        data, errors = found.get("data"), found.get("errors")
+        if data is not None and not isinstance(data, dict):
+            raise GitHubError("invalid_response", status=answer.status)
+        listed = [item for item in errors if isinstance(item, dict)] if isinstance(errors, list) else []
+        if data is None and not listed:
+            raise GitHubError("invalid_response", status=answer.status)
+        return data, listed
 
     async def items(self, path: str, *, key: str | None = None, max_pages: int = 100) -> list[Any]:
         """Every item of a paginated list (`per_page=100`, `Link: rel="next"`); `key` names the array inside an object

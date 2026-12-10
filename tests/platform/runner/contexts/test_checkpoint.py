@@ -387,6 +387,53 @@ def test_upload_refusals_and_transport_errors(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_a_checkpoint_over_the_refused_object_limit_is_not_sent_again(rig: Rig) -> None:
+    """2026-12-09: every periodic checkpoint of a session over the hub's 32 MiB sent 30 MiB before its refusal. The
+    limit a refusal of scope `object` names is kept for that session; its later checkpoint above it is not sent, one
+    within it is, and another session's first checkpoint above it still reaches the hub (and its audit row)."""
+
+    async def body(env: Any) -> None:
+        noise = random.Random(7).randbytes(3 * crypto.CHUNK_BYTES)
+        ck, sid = await prepared(env, data=archive(work={"blob.bin": noise}, workspace_bytes=len(noise)))
+        ck.store.refuse["put"] = (413, "quota_exceeded")
+        ck.store.refuse_detail["put"] = {"quota": {"scope": "org", "limit": 1, "used": 0}}
+        assert await taken(ck, sid) == "taken"
+        [first] = await objects(ck)
+        assert first.state == "refused"
+        assert ck.contexts.object_limits == {}  # the organisation's quota says nothing about one checkpoint
+        limit = first.bytes - 1
+        ck.store.refuse_detail["put"] = {"quota": {"scope": "object", "limit": limit, "used": 0}}
+        ck.guest.archives[sid] = archive(work={"blob.bin": noise[1:]}, workspace_bytes=len(noise) - 1)
+        assert await taken(ck, sid) == "taken"
+        assert ck.contexts.object_limits == {sid: limit}
+        # the next checkpoint over the limit: no chunk is sent, the local copy stays
+        ck.guest.archives[sid] = archive(work={"blob.bin": noise[2:]}, workspace_bytes=len(noise) - 2)
+        puts = len([t for m, t in ck.hub.targets if m == "PUT"])
+        assert await taken(ck, sid) == "taken"
+        newest = (await objects(ck))[0]
+        assert newest.bytes > limit
+        assert newest.state == "refused"
+        assert len([t for m, t in ck.hub.targets if m == "PUT"]) == puts
+        assert ck.contexts.cache.read_chunk(newest.object_id, 0) is not None
+        skipped = f"upload_skipped code=quota_exceeded bytes={newest.bytes} limit={limit} object_id={newest.object_id}"
+        assert any(skipped in line for line in ck.lines)
+        # another session's first checkpoint over the limit is still sent: the hub refuses and audits it
+        other = await ck.pk.add_session(2, state="working")
+        ck.guest.archives[other] = archive(
+            work={"blob.bin": noise[3:]}, workspace_bytes=len(noise) - 3, session_id=session_id(2)
+        )
+        assert await taken(ck, other) == "taken"
+        assert len([t for m, t in ck.hub.targets if m == "PUT"]) == puts + 1
+        assert ck.contexts.object_limits == {sid: limit, other: limit}
+        # a checkpoint within the limit is uploaded as before
+        del ck.store.refuse["put"]
+        ck.guest.archives[sid] = archive(work={"notes.txt": b"small"})
+        assert await taken(ck, sid) == "taken"
+        assert (await objects(ck))[0].state == "committed"
+
+    run(rig, body)
+
+
 def test_a_hub_without_the_route_gets_no_uploads_and_the_newest_copy_stays_local(rig: Rig) -> None:
     """Review no. 12: `404` on the very first chunk is an older hub (or a session it does not know)."""
 

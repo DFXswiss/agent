@@ -3,7 +3,7 @@
 import { useNavigate } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { readNotification } from '../../../core/notifications/actions';
-import { notificationTarget } from '../../../core/notifications/text';
+import { notificationOrg, notificationTarget } from '../../../core/notifications/text';
 import type { NotificationRow } from '../../../core/store/slices/notifications';
 import { useAppEnv } from '../../shell/context';
 
@@ -15,6 +15,12 @@ export function useOpen(): (row: NotificationRow) => Promise<void> {
   return async (row) => {
     if (row.read_at === null) await readNotification(app.tasks, row.notification_id).catch(() => undefined);
     const member = meOrgs(app.store.getState().me.profile).some((org) => org.org_id === row.org_id);
+    const org = notificationOrg(row, member);
+    if (org !== null && app.store.getState().session.activeOrg !== org) {
+      // a target without the organization in its path shows the active one (the settings of a failed skill source)
+      app.activate(org);
+      app.rememberOrg(org);
+    }
     navigate(notificationTarget(row, member));
   };
 }

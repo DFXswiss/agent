@@ -1,0 +1,12 @@
+{
+  "events": [],
+  "next": 43,
+  "more": false,
+  "epoch": 1,
+  "hooks": [
+    {
+      "owner": "example-org",
+      "last_delivery_at": "2026-12-08T15:00:01.000Z"
+    }
+  ]
+}

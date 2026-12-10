@@ -1,6 +1,7 @@
 """Rate limits of the hub API (03-api.md section 1).
 
-Anonymous requests: 30 per minute per source (an IPv4 address or an IPv6 /64 network, `pipeline.limit_source`);
+Anonymous requests: 30 per minute per source (an IPv4 address or an IPv6 /64 network, `pipeline.limit_source`), GitHub's
+webhook deliveries 3000 per minute per source in a class of their own (ADR-798 A1);
 signed requests: 600 per minute per browser session key, 6000 per minute per device key (the platform root and agents
 share the browser limit, ADR-056). Each bucket is a token bucket with the capacity of one minute and a steady refill,
 so a client may burst up to the per-minute limit. A refused request gets `429 rate_limited` with `Retry-After` in whole
@@ -23,6 +24,9 @@ from dataclasses import dataclass
 from agent_hub.clock import Clock
 
 ANONYMOUS_PER_MINUTE = 30
+# GitHub's webhook deliveries (`POST /v1/github/webhooks`, ADR-798 A1): a CI run of many jobs sends dozens of deliveries
+# within seconds from a few of GitHub's addresses; each one is verified by its signature before anything is stored.
+WEBHOOK_PER_MINUTE = 3000
 SESSION_PER_MINUTE = 600
 DEVICE_PER_MINUTE = 6000
 ROOT_PER_MINUTE = 600
@@ -35,6 +39,7 @@ MAX_STREAMS_PER_USER = 8
 
 PER_MINUTE = {
     "anonymous": ANONYMOUS_PER_MINUTE,
+    "webhook": WEBHOOK_PER_MINUTE,
     "session": SESSION_PER_MINUTE,
     "device": DEVICE_PER_MINUTE,
     "agent": SESSION_PER_MINUTE,

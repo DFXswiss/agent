@@ -2,8 +2,9 @@
 
 The hub enforces the detail schema of every action when it appends a row (`agent_hub.audit.details`), but the
 contracts directory is not installed with the package, so the schemas are kept as code. `resolved()` builds that
-form from the contracts: `$ref`s are inlined, `anyOf` becomes the list of alternatives of a property, annotations
-are dropped. It refuses anything the hub's small checker does not implement, so a new keyword in an audit schema
+form from the contracts: `$ref`s are inlined, `anyOf` becomes the list of alternatives of a property, a top-level
+`anyOf` the list of shapes the detail must fit one of (only in the schemas that have one), annotations are dropped.
+It refuses anything the hub's small checker does not implement, so a new keyword in an audit schema
 fails the contract test instead of being ignored. `test_audit_details.py` compares the module with `resolved()`.
 
 Regenerate the module after a contract change:
@@ -60,13 +61,14 @@ def _alternatives(schema: dict[str, Any], where: str) -> list[dict[str, Any]]:
 
 
 def resolved() -> dict[str, dict[str, Any]]:
-    """`{action: {"properties": {name: [leaf, ...]}, "required": [name, ...]}}` of every `contracts/audit/*.json`."""
+    """`{action: {"properties": {name: [leaf, ...]}, "required": [name, ...]}}` of every `contracts/audit/*.json`,
+    with `"anyOf": [{"required": [...], "closed": [...]}, ...]` where the detail has a top-level `anyOf` (`_shape`)."""
     schemas: dict[str, dict[str, Any]] = {}
     for path in sorted((CONTRACTS / "audit").glob("*.json")):
         schema = _deref({key: value for key, value in _load(path).items() if key not in ANNOTATIONS})
         if schema.get("type") != "object" or schema.get("additionalProperties") is not False:
             raise ValueError(f"{path.name}: the detail must be a closed object")
-        if not set(schema) <= {"type", "properties", "required", "additionalProperties"} | ANNOTATIONS:
+        if not set(schema) <= {"type", "properties", "required", "additionalProperties", "anyOf"} | ANNOTATIONS:
             raise ValueError(f"{path.name}: unsupported keyword")
         properties = schema.get("properties", {})
         schemas[path.stem] = {
@@ -75,7 +77,32 @@ def resolved() -> dict[str, dict[str, Any]]:
             },
             "required": list(schema.get("required", [])),
         }
+        if "anyOf" in schema:
+            where = f"{path.name}#/anyOf"
+            schemas[path.stem]["anyOf"] = [_shape(shape, set(properties), where) for shape in schema["anyOf"]]
     return schemas
+
+
+SHAPE_KEYWORDS = frozenset({"type", "properties", "required", "additionalProperties"})
+
+
+def _shape(shape: dict[str, Any], names: set[str], where: str) -> dict[str, list[str]]:
+    """One alternative of a detail's top-level `anyOf`: an object that names properties of the detail only, each with
+    the empty schema (their values are the detail's own), and may require some (`required`) and close the object to
+    the ones it lists (`additionalProperties: false`, resolved as `closed`)."""
+    listed = shape.get("properties", {})
+    if (
+        not set(shape) - ANNOTATIONS <= SHAPE_KEYWORDS
+        or shape.get("type", "object") != "object"
+        or shape.get("additionalProperties", False) is not False
+        or any(value != {} for value in listed.values())
+        or not set(listed) | set(shape.get("required", [])) <= names
+    ):
+        raise ValueError(f"{where}: an alternative names properties of the detail only, with empty schemas")
+    found: dict[str, list[str]] = {"required": list(shape.get("required", []))}
+    if "additionalProperties" in shape:
+        found["closed"] = list(listed)
+    return found
 
 
 HEADER = '''"""The detail schemas of `contracts/audit/<action>.json`, resolved (generated, do not edit).

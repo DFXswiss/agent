@@ -59,7 +59,7 @@ function Waiting({ since }: { readonly since: number | null }) {
 function Older({ engine }: { readonly engine: Community }) {
   const { t, error } = useI18n();
   const [busy, setBusy] = useState(false);
-  // the failure text, empty while there is none (kept as text: no branch in the markup, ADR-069 web coverage)
+  // the failure text, empty while there is none
   const [failure, setFailure] = useState('');
   const load = async () => {
     setBusy(true);

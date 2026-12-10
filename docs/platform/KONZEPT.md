@@ -27,7 +27,7 @@ Punkt), `#e-01` (Regel E-01), `#a-1` (Auslegung A1). Anker werden nie umbenannt 
 |---|---|
 | [A – Das Konzept](#teil-a--das-konzept) | Vollständige Konzeptfassung mit 47 Ideen, im Wortlaut |
 | [B – Regeln und Entscheide](#teil-b--regeln-und-entscheide-des-auftraggebers) | Regeln E-01 … mit Datum, Wortlaut, Bezug und Umsetzung |
-| [C – Auslegungen](#teil-c--auslegungen-bis-der-auftraggeber-anders-entscheidet) | A1–A23 |
+| [C – Auslegungen](#teil-c--auslegungen-bis-der-auftraggeber-anders-entscheidet) | A1–A24 |
 | [D – Pflege](#teil-d--pflege) | Wie eine neue Vorgabe eingetragen wird; offene Abweichungen |
 
 ## Teil A – Das Konzept
@@ -1782,7 +1782,24 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-655](adr/655-full-suite-after-review-1.md): Grund des Guards, Halt von
   `agent a38 run` und `agent a38 job` in `workvm_exec` und `test.run`, Halt der CI-Prüfungen eines Heads;
   [ADR-692](adr/692-pull-request-ci-of-this-repository-after-review-1.md): Halt der GitHub-Actions-Prüfungen der Pull
-  Requests dieses Repositories.
+  Requests dieses Repositories; seit 2026-12-08
+  [ADR-823](adr/823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md) (Anordnung des Owners): die aufwendigen
+  Prüfungen starten mit dem Label `CI` (gesetzt, sobald das mängelfreie Review 1 vorliegt) oder mit „Ready for review“,
+  ein angehaltener Lauf überspringt sie statt sie fehlschlagen zu lassen, Lint und Typprüfung laufen bei jedem Push;
+  seit 2026-12-09 [ADR-854](adr/854-only-lean-checks-run-automatically.md) (Anordnung des Owners, sinngemäss: nur
+  schlanke Tests automatisch, jeder automatische Lauf unter zehn Minuten, aufwendige Tests nur auf ausdrückliche
+  Anforderung): automatisch laufen nur `platform-static` und `platform-web`; `test`, `platform-runner` und
+  `platform-web-e2e` laufen nur mit dem Label `CI` oder von Hand, nie bei einem Push auf einen Branch, nie nach
+  Zeitplan, und die Release-Pull-Requests dieses Repositories auf GitHub erst mit dem Label `CI` („Ready for review“
+  ist bei ihnen keine Anforderung, sie müssen zum Mergen ohnehin bereit sein); seit 2026-12-09
+  [ADR-863](adr/863-heavy-suites-only-by-manual-start.md) (Anordnung des Owners, am selben Tag berichtigt: das Label
+  `CI` ist nur für die schnellen, kleinen Prüfungen da): die aufwendigen Prüfungen (`test`, `platform-runner` mit den
+  Linux-Gast-Tests, `platform-web-e2e`) laufen nur noch, wenn sie jemand ausdrücklich von Hand startet
+  (`workflow_dispatch`); kein Pull-Request-Ereignis, kein Label (auch nicht `CI`), weder „Ready for review“ noch der
+  Review-1-Kommentar startet sie oder auch nur einen Gate-Job von ihnen, und nichts wird mehr angehalten. Das Label `CI`
+  startet nur die schnellen Prüfungen (`platform-static`, `platform-web`) des aktuellen Heads neu. Ein Pull Request
+  wird allein mit den schnellen Prüfungen bereit; Pflicht ist dafür nur noch die kleine Prüfung `platform-pr-check`. Der
+  Guard startet nur noch auf das Pull-Request-Ereignis, nicht auf jeden fertigen CI-Lauf.
 - **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum
   Release-Pull-Request eines konfigurierten Repositories; Erweiterung von D-12,
   [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer
@@ -1952,6 +1969,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** [ADR-641](adr/641-choose-the-model-of-every-task.md): `task.model_id`, `PUT /v1/tasks/{task}/model`,
   die Liste `GET /v1/orgs/{org}/models` aus dem Modellkatalog und den Zugängen der Person, das Modell als verlangtes
   Modell der Sessions ab dem nächsten Turn, Kontingent je Modell.
+- **Änderung 2026-12-08 (ein Modell und eine Anbieterfamilie je Session):** Jede Session ist ab ihrem Start an ein
+  Modell und an die Anbieterfamilie gebunden, die es bedient (Claude-Abos und API-Schlüssel, oder DFX-Zugang über
+  OpenRouter), für ihre ganze Lebensdauer; ein anderes Modell heißt eine neue Session. Eine Änderung des Task-Modells
+  gilt deshalb nicht mehr „ab dem nächsten Turn“ der laufenden Session, sondern für die nächste Session des Tasks.
+  Wortlaut: „no mixing of DeepSeek with Claude, every session gets a clear assignment“; aus dem Auftrag: „a different
+  model means a new session“. Umsetzung: [ADR-791](adr/791-one-model-and-provider-family-per-session.md).
 
 <a id="e-66"></a>
 
@@ -1972,6 +1995,129 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** teils – die letzte Kontaktzeit eines Geräts bleibt erhalten (`device_presence.disconnected_at`,
   Migration `0095_device_presence_kept`); die übrigen Stellen, an denen der Hub löscht, stehen unter
   [Offene Abweichungen](#d-offen).
+
+<a id="e-67"></a>
+
+### E-67 – Der Hub speichert, was er braucht, nichts doppelt, und löscht nichts
+
+- **Datum:** 2026-12-08
+- **Regel:** Der Hub speichert alles, was er für seine Arbeit braucht, und nichts, was er dafür nicht braucht: nichts,
+  was GitHub hält, nichts doppelt, keine Kopien von Dateien (die `file-history` von Claude Code). Ein Kontext-Checkpoint
+  ist höchstens 32 MiB gross; ein grösserer wird abgelehnt und bleibt auf seinem Runner-Gerät. Protokolle behalten
+  ihre eigene Grenze. Der Hub löscht nichts: [E-66](#e-66) gilt, und von E-66 wird hier nichts entschieden. Code, der
+  Daten löscht, wird nicht gebaut; Müll räumt der Betrieb von Hand auf.
+- **Wortlaut:** „Alles, was der Hub macht, muss grundsätzlich gespeichert werden … Aber nichts soll doppelt
+  gespeichert werden. Wenn etwas auf GitHub ist, muss es nicht bei uns in der Datenbank sein. Wenn etwas schon in der
+  Datenbank ist, muss es nicht nochmal gespeichert werden. Alles soll gespeichert werden. Nichts soll doppelt
+  gespeichert sein.“ – und auf die Frage, ob der Hub die Checkpoints einer abgeschlossenen Aufgabe sofort löschen
+  soll: „wir löschen nichts!“ – präzisiert: „Manuelles Löschen zum Aufräumen ist erlaubt. Der Code selber, der löscht
+  nichts. Wir bauen keinen Code, der Dinge löscht. Wenn du mal aufräumen musst, weil da Müll rumliegt, dann mach das.“
+- **Bezug:** [E-66](#e-66) bleibt unverändert, ebenso ihre offenen Abweichungen ([Offene Abweichungen](#d-offen)).
+  Folgt der Regel „nur, was git nicht hält“ vom 30. November ([ADR-111](adr/111-bounded-hub-storage.md)). Gemessene
+  Ursache: Kontext-Checkpoints waren 78 von 99 GB der Hub-Datenbank, der grösste (1585 MiB) zu 95 % Claude Codes
+  `file-history` (Kopien der Dateien vor jeder Bearbeitung).
+- **Umsetzung:** [ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-08: der Gast exportiert `file-history`
+  nicht mehr, und der Runner lässt sie aus dem Archiv eines älteren Gasts weg; ein Checkpoint ist höchstens 32 MiB
+  gross (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`), ein grösserer wird mit `413 quota_exceeded` abgelehnt und bleibt auf
+  seinem Runner-Gerät – die Ablehnung löscht nichts; ein Protokoll behält seine eigene Grenze wie bisher
+  (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, 8 GiB).
+
+<a id="e-68"></a>
+
+### E-68 – Entwickelt wird nur auf agent.dfx.swiss: die Regeln und das Wissen des Teams sind in jeder Session
+
+- **Datum:** 2026-12-02
+- **Regel:** Alle Mitarbeitenden entwickeln ausschließlich auf agent.dfx.swiss, nie lokal. Die Regeln und das Wissen,
+  die ein Team heute als Claude-Code-Skills in einem eigenen Repository pflegt, gelten deshalb in jeder Session der
+  Plattform, ohne dass eine Person sie in Prompts kopiert: Ein Administrator der Organization nennt die Quelle der
+  Skills (für die ganze Organization, wahlweise abweichend für eine Workgroup), und jede Session – Hauptagent,
+  Subagent, neu gestartete Session – erhält den vollständigen Satz auf einen Commit festgelegt und unveränderbar. Eine
+  Quelle, die nicht gelesen werden kann, fällt laut auf; eine Session startet nie still ohne die Skills. Ohne
+  Einstellung eines Administrators gibt es keine Skills, die Plattform setzt keine Quelle voraus.
+- **Wortlaut:** „All DFX employees shall develop exclusively on agent.dfx.swiss, never locally.“ (Entscheid des
+  Auftraggebers vom 2026-12-02, im Auftrag des Tasks wiedergegeben)
+- **Bezug:** verallgemeinert [E-32](#e-32) („nichts läuft lokal“) auf die Regeln und das Wissen eines Teams; ergänzt
+  das standardisierte Harness ([§10 Punkt 1](#k-10-b1)) und die persönlichen Regeln (E-48); die Quelle liegt zentral
+  und versiegelt wie alle Einstellungen ([E-50](#e-50)); die Vertraulichkeit folgt [§5 Punkt 2](#k-5-b2) und
+  [§5 Punkt 4](#k-5-b4).
+- **Umsetzung:** gebaut – [ADR-433](adr/433-organization-skill-sets.md).
+
+<a id="e-69"></a>
+
+### E-69 – Telegram ist ein zweiter Kanal des Gesprächs mit dem gehosteten Orchestrator
+
+- **Datum:** 2026-12-07
+- **Regel (vorgeschlagen):** Jeder Nutzer kann seinen persönlichen Telegram-Bot über die offizielle Telegram Bot API mit
+  seinem einen gehosteten Orchestrator verbinden; Telegram ist ein zusätzlicher Kanal desselben Gesprächs wie die
+  Weboberfläche (keine eigene Session), nur ausdrücklich autorisierte Telegram-Accounts erreichen den Orchestrator,
+  Bot-Zugangsdaten sind geschützt gespeichert und erscheinen weder in Gesprächskontexten noch in Logs, die Daten
+  verschiedener Nutzer bleiben getrennt, die Integration gibt dem Orchestrator keine zusätzlichen Arbeitsberechtigungen,
+  und er antwortet immer nur mit Text; Schritt 1 ist reiner Text und für sich vollständig nutzbar, Schritt 2 ergänzt
+  Sprachnachrichten (transkribiert) und Dateiuploads.
+- **Wortlaut:** aus dem Konzept „Agent – Hosted Orchestrator und Telegram-Integration“ des Auftraggebers vom
+  2026-12-07, Abschnitte 2–4 und 6 (die Abschnitte 1, 5 und 7 – Ziel, Schritt 2, offene technische Entscheidungen –
+  fasst [ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md) unter „Context“ zusammen):
+
+  > **2. Orchestrator-Architektur**
+  >
+  > - Die Anzahl der Orchestratoren darf technisch nicht begrenzt werden. Nutzer können beliebig viele eigene
+  >   Orchestratoren lokal oder auf eigenen Servern betreiben.
+  > - Die Plattform `agent.dfx.swiss` bietet pro Nutzer genau einen zentralen Hosted Orchestrator an. Es darf nicht
+  >   möglich sein, mehrere zentrale Hosted Orchestratoren für denselben Nutzer anzulegen.
+  > - Diese Beschränkung ist ausschliesslich eine Produktregel des Hosted-Angebots und keine Einschränkung der
+  >   allgemeinen Orchestrator-Architektur.
+  > - Der Hosted Orchestrator ist die zentrale Anlaufstelle des Nutzers und läuft serverseitig, unabhängig davon, ob
+  >   dessen persönliche Geräte eingeschaltet sind.
+  > - Bestehende Orchestrator-Berechtigungen bleiben unverändert: Der Orchestrator überwacht andere Sessions und
+  >   erteilt ihnen Anweisungen. Die Telegram-Integration darf ihm keine zusätzlichen Arbeitsberechtigungen geben.
+  >
+  > **3. Telegram-Anbindung**
+  >
+  > Jeder Nutzer soll seinen persönlichen Telegram-Bot mit seinem zentralen Hosted Orchestrator verbinden können. Die
+  > Kommunikation erfolgt über die offizielle Telegram Bot API.
+  >
+  > - Eingehende Nachrichten werden der bestehenden Hosted-Orchestrator-Session des Nutzers zugeordnet.
+  > - Telegram und die Agent-Weboberfläche verwenden denselben Gesprächskontext. Es wird keine separate
+  >   Orchestrator-Session für Telegram erstellt.
+  > - Der Orchestrator kann auf Nachrichten antworten und selbstständig Rückfragen, Statusberichte und
+  >   Benachrichtigungen senden.
+  > - Nur ausdrücklich autorisierte Telegram-Accounts dürfen mit dem jeweiligen Orchestrator kommunizieren.
+  > - Bot-Zugangsdaten müssen geschützt gespeichert werden und dürfen nicht in Gesprächskontexten oder Logs
+  >   erscheinen.
+  > - Die Zuordnung zwischen Nutzer, Telegram-Bot und Hosted Orchestrator muss eindeutig sein. Eine Trennung der Daten
+  >   verschiedener Nutzer ist zwingend.
+  >
+  > **4. Schritt 1 – Ausschliesslich Textkommunikation**
+  >
+  > Die erste Ausbaustufe muss eigenständig vollständig nutzbar sein.
+  >
+  > - Der Nutzer kann Textnachrichten über Telegram senden.
+  > - Der Hosted Orchestrator verarbeitet diese wie Nachrichten aus der bestehenden Agent-Oberfläche.
+  > - Antworten, Rückfragen und proaktive Nachrichten des Orchestrators erfolgen ausschliesslich als Text.
+  > - Der Gesprächskontext ist zwischen Telegram und der Weboberfläche synchronisiert.
+  > - Sprachnachrichten und Dateiuploads sind nicht Bestandteil dieser Ausbaustufe.
+  >
+  > **6. Abnahmekriterien**
+  >
+  > - Pro Nutzer existiert höchstens ein zentraler Hosted Orchestrator auf `agent.dfx.swiss`; die allgemeine
+  >   Architektur erlaubt weiterhin beliebig viele Orchestratoren.
+  > - Autorisierte Nutzer können über Telegram mit ihrer bestehenden Hosted-Orchestrator-Session kommunizieren; nicht
+  >   autorisierte Nutzer erhalten keinen Zugriff.
+  > - Nachrichten und Antworten stehen im gemeinsamen Gesprächskontext von Weboberfläche und Telegram zur Verfügung.
+  > - Der Orchestrator kann eigenständig Textnachrichten versenden, ohne seine bestehenden Berechtigungen zu
+  >   überschreiten.
+  > - Schritt 1 funktioniert vollständig ohne Schritt 2.
+  > - Nach Umsetzung von Schritt 2 können Sprachnachrichten und Dateien verarbeitet werden; sämtliche Antworten bleiben
+  >   Text.
+- **Bezug:** ergänzt [Idee 34](#k-idee-34) (der Agent des Nutzers) um einen zweiten Kanal; der eine gehostete
+  Orchestrator je Nutzer ist die Präzisierung von [E-63](#e-63), die der Auftraggeber am selben Tag wie diese
+  Vorgabe gab (2026-12-07, [ADR-763](adr/763-one-hosted-orchestrator-per-user.md)); berührt [E-57](#e-57) und
+  [ADR-098](adr/098-working-modes.md) §5 (Nachrichten an Personen ausserhalb der Plattform sind inhaltsfrei, die
+  Tages-E-Mail ist dort die einzige geschriebene Ausnahme) – ob der Telegram-Kanal eine zweite Ausnahme ist, entscheidet
+  der Auftraggeber ([Offene Abweichungen](#d-offen)); wo die Brücke läuft, weicht von [E-62](#e-62) ab
+  ([Offene Abweichungen](#d-offen)).
+- **Umsetzung:** teils – [ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md) (Schritt 1); Schritt 2
+  offen.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -2090,6 +2236,14 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   die bestehenden DFX-Seiten verweisen. Der Inhalt handelt von agent.dfx.swiss, in Deutsch und Englisch, mit nur wahren
   Aussagen über Vorhandenes. Ist der Browser angemeldet, führt der Button statt zum Login in die App; bestehende Wege
   wie Einladungen und Links in eine Organization bleiben.
+<a id="a-24"></a>
+- **A24 – Produktionslogs über den Hub:** Ausnahme zu [§5 Punkt 2](#k-5-b2) und [§5 Punkt 4](#k-5-b4), nicht
+  Wortlaut des Auftraggebers: Entscheid des CEO vom 2026-12-07, dass Sessions der Plattform die Produktionslogs lesen
+  dürfen ([ADR-775](adr/775-production-logs-through-the-hub.md)). Der Hub hält dafür den einzigen Lese-Login am
+  Log-Speicher, führt jede Abfrage selbst aus und reicht das Ergebnis nur im Speicher an die Session weiter; er sieht
+  es also im Klartext, legt aber keine Logzeile ab. Im Klartext behält er nur den Abfragetext (LogQL) und die
+  Metadaten jeder Abfrage. Gilt nur für Workgroups, die ein Admin der Organization freigegeben hat, und nur für
+  Sessions auf einem Anthropic-Zugang ([E-31](#e-31), [E-62](#e-62)).
 
 ## Teil D – Pflege
 
@@ -2129,7 +2283,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 
 ### Offene Abweichungen
 
-Stand 2026-12-04. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen.
+Stand 2026-12-08. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen.
 
 | Regel / Stelle | Gebauter Stand heute | Schließt |
 |---|---|---|
@@ -2148,8 +2302,10 @@ Stand 2026-12-04. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-50](#e-50) Token der lokalen CLI-Brücke | Die Brücke `agent cli-bridge` des Werkzeugs `agent` legt ihr Token beim Start selbst an und hält es nur in `$AGENT_HOME/cli-bridge.token` auf ihrem Gerät ([DESIGN.md](../../DESIGN.md) §17); auf diesem Gerät braucht es keinen Handgriff. Ein Prozess des Besitzers hinter einem Präfix aus `runtime-targets.json` bekommt es nur, wenn ihm `AGENT_CLI_BRIDGE_TOKEN` von Hand gesetzt wird, wie heute schon `AGENT_CLI_BRIDGE` | Entscheid des Owners (Übergabe an solche Prozesse ohne Handgriff oder bleibende Ausnahme), dann Paket |
 | [E-50](#e-50), [E-63](#e-63) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel; seit [ADR-681](adr/681-github-app-company-identity.md) die GitHub App der Organisation mit ihrem privaten Schlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder ein nicht widerrufener Agent eines aktiven Admins ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Eine neue Kopplung ersetzt seit [ADR-432](adr/432-any-number-of-orchestrators.md) keinen Agenten mehr; ungültig wird ein solcher Datensatz nur noch durch den ausdrücklichen Widerruf seines Verfassers (oder dessen Austritt), und Web und Werkzeug nennen ihn dann „nicht prüfbar“ mit dem einen Schritt zur Behebung | Ersetzen behoben ([ADR-432](adr/432-any-number-of-orchestrators.md)); Datensätze, die den Widerruf ihres Verfassers überdauern: Paket noch nicht vergeben |
 | [E-55](#e-55) Ein Kontomodell | Nur der Passkey meldet im Browser an, ein Passkey ohne PRF wird abgewiesen ([E-12](#e-12)); es gibt weder E-Mail noch Passwort; ein Schlüssel meldet nur über das Agenten-Werkzeug an; ob ein Konto einen aktiven Passkey hat, unterscheidet heute Konten von Menschen und Konten eines Agenten allein (Wiederherstellung zu einem neuen Agenten, Ersetzen des Hauptorchestrators, alte Bestätigungsform; [ADR-071](adr/071-agent-own-account.md) §4, [ADR-082](adr/082-agent-own-identity.md) §9.10) | AUTH-02 … AUTH-08 ([ADR-563](adr/563-one-account-model.md) §16) |
+| [E-57](#e-57) Inhaltsfreie Nachrichten nach aussen und der Telegram-Kanal | E-57 nennt die Tages-E-Mail des Business-Agenten die einzige geschriebene Ausnahme davon, dass Nachrichten an Personen ausserhalb der Plattform inhaltsfrei sind ([ADR-098](adr/098-working-modes.md) §5). Der Telegram-Kanal des gehosteten Orchestrators ([ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md), Abschnitt „What this amends“) spiegelt jeden Text des Orchestrators in die Telegram-Chats der Konten, die seine Person ausdrücklich verknüpft hat, und macht deren Texte zu Prompts; Telegram sieht diese Texte. ADR-706 ändert E-57 nicht und nennt die Frage offen: ob das eine zweite Ausnahme neben E-57 ist, entscheidet der Auftraggeber (die Vorgabe selbst: [E-69](#e-69)) | Entscheid des Auftraggebers zu E-57 und ADR-706 |
 | [E-58](#e-58) Berechnungen im Client | Der Web-Client und das Agentenwerkzeug berechnen noch fachliche Grössen, Zustände und Regeln selbst aus Rohwerten des Hubs (Liste mit Stellen und Zielfeldern in [frontend-logic-inventory.md](frontend-logic-inventory.md)); Spezifikationstexte, die eine solche Berechnung im Browser beschreiben, gelten bis zu ihrem Umzug (die Zahlen der Seite „Abos“ sind umgezogen: der Hub berechnet sie, [ADR-091](adr/091-subscriptions-at-a-glance.md) §3e) | Die Pull Requests je Bereich in frontend-logic-inventory.md |
 | [E-62](#e-62) Ein Runner ist nur Hardware | Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-, Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf; der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll; auch ohne diese Schlüssel liest er in seinem Prozess, was seine Sitzungen durch ihn schicken: die Antworten der Lese-Werkzeuge der Plattform, Parameter und Ergebnisse der Operationen, die er auf seinen VMs ausführt (`workvm.*`, `test.run`, `browser.*` mit dem dort getippten Text, auch Passwörtern, und den Aufzeichnungen `browser.action` und `browser.state`, dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm | [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 (P7 erst mit seinen letzten Schritten, §4a und §7); dedizierte Macs: eigener Schritt nach P7, den der Auftraggeber bestellt (§4a) |
 | [E-62](#e-62) Geräte einer Organisation | Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen, und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6) | Entscheid D-538-1 des Auftraggebers ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9), dann Paket |
-| [E-66](#e-66) Der Hub löscht nicht | Der Hub löscht an diesen Stellen Daten, die er bekommen hat, oder ersetzt sie durch neuere (Stand 2026-12-07): Fristen und Aufräumjobs – Kontext-Checkpoints und Protokollobjekte (`storage.context_retention`, `contexts/store.py`, `agent-hub storage-cleanup`), abgebrochene Uploads (`contexts.expire`, `attachments/store.py`), Outbox-Quittungen (`outbox.prune_receipts`), Rohmesswerte und Rollups (`monitoring/rollup.py`), Abo- und Token-Verläufe (`subscriptions.prune_history`), Zeremonien (`auth.ceremony_purge`), Anfrage-Nonces (`http/nonces.py`), Browser-Beobachtung und Live-Bild (`stream/browser.py`), UI-Zähler (`telemetry/store.py`), offene Kopplungen von Agenten (`agents/store.py`), nicht abgeschlossene Registrierungen mit allem Gespeicherten (`auth.orphan_registrations`), gelesene Zugangsdaten-Hinweise (`credentials.prune_notices`); das Entfernen gespeicherter `session.terminal`- und vorbereitet `browser.action`-Ereignisse ([ADR-111](adr/111-bounded-hub-storage.md), [E-46](#e-46)); Tabellen der Art `latest` in `src/agent_hub/storage/bounds.py`, deren Zeile die neuere ersetzt (Quota- und Abo-Lesungen, VM-Startwarteschlange, `device.capacity`, `device.features`, `device_presence`: ein Verbinden ersetzt `hub_instance`, `connected_at` und `inbox_drained` der vorigen Verbindung) oder die beim Zustellen, Buchen oder Lesen gehen (`session_ping`, `charge_pending`, `dfx_key_cost`, `quota_snapshot`, `quota_unreadable`, `subscription_need`); Zeilen, die eine Person oder ein Gerät entfernt (Passkeys, Bundles, Agenten, Zugangsdaten und ihre Nutzung, GitHub-Vorgaben, Profile, Push-Abos, Aufgaben-Links, Pull-Request-Links, Support-Freigaben, Moderatoren, Beitrittsanfragen, DFX-Aussteller, Platzierung, Duplikat-Slots); Projektionen, die aus den signierten Logs neu aufgebaut werden (`orgs/projection.py`, `platform/projections.py`, `whiteboards/projection.py`); der Restore, der Zeilen durch die exportierten ersetzt (`backup/restore.py`); und der Export, der die Tabellen von `EXCLUDED` in `backup/tables.py` nicht mitnimmt (darunter `device_presence` mit der letzten Kontaktzeit, so dass ein Restore sie verliert); dazu (zweite Durchsicht, Stand 2026-12-08): Überschreiben ohne Verlauf – mehrere Lesungen im selben 5-Minuten-Fenster (`subscriptions/history.py`), `device.name_hint`, die VM-Zeile (`outbox/handlers_vm.py`), die Platzierung einer Session (`sessions/lifecycle.py`), Einstellungen und Definitionen per `ON CONFLICT … DO UPDATE`; Zurücksetzen auf NULL – `device.offline_since`, Herkunft einer Kopplung (`agent.source`, `source_net`), Inhalt gelöschter Community-Nachrichten und Stummschaltungen (`community/store.py`), voriger Besitzer eines Pull-Request-Links und sein Hinweisstand (`contexts/store.py`, `contexts/watch.py`), Grund und Treiberzustand eines Arbeitsmodus (`modes/store.py`), ein erledigter VM-Wechselwunsch (`vmswitch/service.py`), versiegeltes Schlüsselmaterial (Einladungspakete, DFX-Schlüssel, Agenten-Bundles, Schlüssel-Wraps, Identitäts-Bundles); Kaskaden über `ON DELETE CASCADE` (das Löschen eines Zugangs nimmt auch `subscription_usage` und den Abo-Verlauf mit; Kaskaden von `pr_link`, `principal`, `device` und `task`); einmalige Datenänderungen in Migrationen (0022, 0054, 0065, 0076, 0089, 0092); eingehende Daten, die der Hub gar nicht speichert (abgewiesene `session.terminal`-Ereignisse, Zwischenbilder des Live-Browsers im Speicher) | Entscheid des Auftraggebers je Stelle, dann Paket |
+| [E-62](#e-62) Telegram-Brücke des gehosteten Orchestrators | Der Runner des Geräts, auf dem die neueste Haupt-Session des gehosteten Orchestrators einer Person läuft, öffnet ihren Datensatz `telegram_bot` mit ihrem `CK`, hält das Bot-Token im Klartext im Speicher, ruft Telegram damit auf (`getMe`, `getUpdates`, `sendMessage` und `deleteWebhook`, Letzteres nur, um einen anderswo gesetzten Webhook zu entfernen), liest die Texte der verknüpften Chats im Klartext und spiegelt die Antworten des Orchestrators im Klartext dorthin; er beantwortet auch die Geräteanfrage `telegram.link` und schreibt dabei neue Versionen des Datensatzes. Benannt in [ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md), Abschnitt „Deviation from E-62 / ADR-538 (open owner decision)“. Bis zum Entscheid des Auftraggebers ist das eine offene Abweichung, keine erteilte Ausnahme. Varianten: (A) eine benannte, offene Abweichung für die Telegram-Brücke, bis der zentrale Ausführungsdienst sie betreibt, spätestens bis P6 von ADR-538, und ihr Paketschritt (eine Zeile in §2 und ein Eintrag in P4) in ADR-538; (B) Abfragen, Senden und Verknüpfen zurückhalten, bis der zentrale Ausführungsdienst besteht, und nur die Teile ohne Token ausliefern | Entscheid des Auftraggebers offen (A oder B). [ADR-538](adr/538-a-runner-is-only-hardware.md) ordnet die Brücke, ihr Token und `telegram.link` schon dem zentralen Ausführungsdienst zu (Summary, §1, §4: jede Funktion, die einen Zugang hält oder öffnet, und jede Geräteanfrage dieser Art; seine Listen sind Beispiele); es fehlt nur ihr Paketschritt (eine Zeile in §2 und ein Eintrag in P4), den der Entscheid des Auftraggebers ergänzt. P0 gilt auch („nothing new is moved onto a runner device“), und die Abweichung endet spätestens mit P6: der Strip entfernt den Credential-Cache, über den die Brücke den Datensatz liest, und die Scope-Schlüssel `cred` und `platform` von den Runner-Geräten. Die Texte der Session, die der Runner dabei liest, deckt ADR-538 §4a mit P7 schon ab: nach P7 liest oder versiegelt der Runner keinen Session-Inhalt mehr, und die Liste in §4a ist eine Bestandsaufnahme, keine Definition (wer sie dann versiegelt, ist D-538-3); dafür braucht es keine Ergänzung |
+| [E-66](#e-66) Der Hub löscht nicht | Der Hub löscht an diesen Stellen Daten, die er bekommen hat, oder ersetzt sie durch neuere (Stand 2026-12-07): Fristen und Aufräumjobs – Kontext-Checkpoints und Protokollobjekte (`storage.context_retention`, `contexts/store.py`, `agent-hub storage-cleanup`), abgebrochene Uploads (`contexts.expire`, `attachments/store.py`), Outbox-Quittungen (`outbox.prune_receipts`), Rohmesswerte und Rollups (`monitoring/rollup.py`), Abo- und Token-Verläufe (`subscriptions.prune_history`), Zeremonien (`auth.ceremony_purge`), Anfrage-Nonces (`http/nonces.py`), Browser-Beobachtung und Live-Bild (`stream/browser.py`), UI-Zähler (`telemetry/store.py`), offene Kopplungen von Agenten (`agents/store.py`), nicht abgeschlossene Registrierungen mit allem Gespeicherten (`auth.orphan_registrations`), gelesene Zugangsdaten-Hinweise (`credentials.prune_notices`); das Entfernen gespeicherter `session.terminal`- und vorbereitet `browser.action`-Ereignisse ([ADR-111](adr/111-bounded-hub-storage.md), [E-46](#e-46)); Tabellen der Art `latest` in `src/agent_hub/storage/bounds.py`, deren Zeile die neuere ersetzt (Quota- und Abo-Lesungen, VM-Startwarteschlange, `device.capacity`, `device.features`, `device_presence`: ein Verbinden ersetzt `hub_instance`, `connected_at` und `inbox_drained` der vorigen Verbindung) oder die beim Zustellen, Buchen oder Lesen gehen (`session_ping`, `charge_pending`, `dfx_key_cost`, `quota_snapshot`, `quota_unreadable`, `subscription_need`); Zeilen, die eine Person oder ein Gerät entfernt (Passkeys, Bundles, Agenten, Zugangsdaten und ihre Nutzung, GitHub-Vorgaben, Profile, Push-Abos, Aufgaben-Links, Pull-Request-Links, Support-Freigaben, Moderatoren, Beitrittsanfragen, DFX-Aussteller, Platzierung, Duplikat-Slots); Projektionen, die aus den signierten Logs neu aufgebaut werden (`orgs/projection.py`, `platform/projections.py`, `whiteboards/projection.py`); der Restore, der Zeilen durch die exportierten ersetzt (`backup/restore.py`); und der Export, der die Tabellen von `EXCLUDED` in `backup/tables.py` nicht mitnimmt (darunter `device_presence` mit der letzten Kontaktzeit, so dass ein Restore sie verliert); dazu (zweite Durchsicht, Stand 2026-12-08): Überschreiben ohne Verlauf – mehrere Lesungen im selben 5-Minuten-Fenster (`subscriptions/history.py`), `device.name_hint`, die VM-Zeile (`outbox/handlers_vm.py`), die Platzierung einer Session (`sessions/lifecycle.py`), Einstellungen und Definitionen per `ON CONFLICT … DO UPDATE`; Zurücksetzen auf NULL – `device.offline_since`, Herkunft einer Kopplung (`agent.source`, `source_net`), Inhalt gelöschter Community-Nachrichten und Stummschaltungen (`community/store.py`), voriger Besitzer eines Pull-Request-Links und sein Hinweisstand (`contexts/store.py`, `contexts/watch.py`), Grund und Treiberzustand eines Arbeitsmodus (`modes/store.py`), ein erledigter VM-Wechselwunsch (`vmswitch/service.py`), versiegeltes Schlüsselmaterial (Einladungspakete, DFX-Schlüssel, Agenten-Bundles, Schlüssel-Wraps, Identitäts-Bundles); Kaskaden über `ON DELETE CASCADE` (das Löschen eines Zugangs nimmt auch `subscription_usage` und den Abo-Verlauf mit; Kaskaden von `pr_link`, `principal`, `device` und `task`); einmalige Datenänderungen in Migrationen (0022, 0054, 0065, 0076, 0089, 0092, 0102_github_delivery_sealed); eingehende Daten, die der Hub gar nicht speichert (abgewiesene `session.terminal`-Ereignisse, Zwischenbilder des Live-Browsers im Speicher) | Entscheid des Auftraggebers je Stelle, dann Paket |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

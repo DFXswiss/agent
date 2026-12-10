@@ -51,6 +51,7 @@ CONTEXT_KEEP = "AGENT_HUB_CONTEXT_KEEP"
 CONTEXT_ORG_BYTES = "AGENT_HUB_CONTEXT_ORG_BYTES"
 LOG_KEEP = "AGENT_HUB_LOG_KEEP"
 LOG_ORG_BYTES = "AGENT_HUB_LOG_ORG_BYTES"
+LOG_MAX_OBJECT_BYTES = "AGENT_HUB_LOG_MAX_OBJECT_BYTES"
 ATTACHMENT_ORG_BYTES = "AGENT_HUB_ATTACHMENT_ORG_BYTES"
 CAPACITY_REFUSALS = "AGENT_HUB_CAPACITY_REFUSALS"
 REFUSAL_HOLD_SECONDS = "AGENT_HUB_REFUSAL_HOLD_SECONDS"
@@ -60,6 +61,10 @@ SUBAGENT_MAX_TOTAL = "AGENT_HUB_SUBAGENT_MAX_TOTAL"
 SUBAGENT_MAX_RUNTIME_SECONDS = "AGENT_HUB_SUBAGENT_MAX_RUNTIME_SECONDS"
 CONTEXT_CLOSED_DAYS = "AGENT_HUB_CONTEXT_CLOSED_DAYS"
 MODES_TEST = "AGENT_HUB_MODES_TEST"
+LOKI_URL = "AGENT_HUB_LOKI_URL"
+LOKI_USER = "AGENT_HUB_LOKI_USER"
+LOKI_PASSWORD = "AGENT_HUB_LOKI_PASSWORD"
+CAPACITY_MOVE = "AGENT_HUB_CAPACITY_MOVE"
 
 TEST_PREFIX = "AGENT_HUB_TEST_"
 KNOWN_VARIABLES = frozenset(
@@ -86,6 +91,7 @@ KNOWN_VARIABLES = frozenset(
         CONTEXT_ORG_BYTES,
         LOG_KEEP,
         LOG_ORG_BYTES,
+        LOG_MAX_OBJECT_BYTES,
         ATTACHMENT_ORG_BYTES,
         CAPACITY_REFUSALS,
         REFUSAL_HOLD_SECONDS,
@@ -95,6 +101,10 @@ KNOWN_VARIABLES = frozenset(
         SUBAGENT_MAX_RUNTIME_SECONDS,
         CONTEXT_CLOSED_DAYS,
         MODES_TEST,
+        LOKI_URL,
+        LOKI_USER,
+        LOKI_PASSWORD,
+        CAPACITY_MOVE,
     }
 )
 RETIRED_VARIABLES = frozenset({"AGENT_HUB_VMS_PER_WG", "AGENT_HUB_SUBAGENT_MAX_RUNNING"})
@@ -115,19 +125,24 @@ DEFAULT_DEVICE_FAILOVER_SECONDS = 300
 MAX_DEVICE_FAILOVER_SECONDS = 86400
 DEFAULT_STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_CATALOG_BYTES = 1024 * 1024
+MIB = 1024**2
 GIB = 1024**3
-DEFAULT_CONTEXT_MAX_OBJECT_BYTES = 8 * GIB
+DEFAULT_CONTEXT_MAX_OBJECT_BYTES = 32 * MIB
+"""A checkpoint holds the conversation, not copies of files (ADR-111 addendum 2026-12-08, rule E-67)."""
 DEFAULT_CONTEXT_KEEP = 1
 """Only the newest complete checkpoint of a task is needed to continue it (HOT-37, ADR-111 section 1)."""
 MAX_CONTEXT_KEEP = 1000
 DEFAULT_CONTEXT_CLOSED_DAYS = 30
-"""Days a closed task keeps its checkpoint (ADR-111 section 1)."""
+"""Days a closed task keeps its checkpoints and logs (ADR-111 section 1)."""
 MAX_CONTEXT_CLOSED_DAYS = 3650
 DEFAULT_CONTEXT_ORG_BYTES = 200 * GIB
 DEFAULT_LOG_KEEP = 500
 """Complete logs kept per task (ADR-080 section 3)."""
 MAX_LOG_KEEP = 999_999
 DEFAULT_LOG_ORG_BYTES = 100 * GIB
+DEFAULT_LOG_MAX_OBJECT_BYTES = 8 * GIB
+"""The sealed bytes of one log: the object limit logs had before the checkpoints got 32 MiB (ADR-111 addendum
+2026-12-08), so the limit of a checkpoint never cuts a log."""
 DEFAULT_ATTACHMENT_ORG_BYTES = 50 * GIB
 """The sealed bytes of every attachment of prompts of one organisation (ADR-109 section 3)."""
 MAX_CONTEXT_BYTES = 2**53 - 1
@@ -247,6 +262,22 @@ class ModelCatalog:
 DEFAULT_SUBAGENT_LIMITS = SubagentLimits()
 """The subagent limits without settings (ADR-088 section 2)."""
 
+DEFAULT_LOKI_USER = "agent-hub"
+"""The hub's one read login at the log store (ADR-775 section 2)."""
+_LOKI_URL_RE = re.compile(r"https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/[A-Za-z0-9._~-]{1,64}){0,8}/?")
+_LOKI_USER_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
+_LOKI_PASSWORD_RE = re.compile(r"[ -~]{1,256}")
+
+
+@dataclass(frozen=True)
+class LokiLogin:
+    """The hub's read login at the log store (`AGENT_HUB_LOKI_*`, ADR-775 section 2): the base URL (https) and the
+    login; user and password are never printed."""
+
+    url: str
+    user: str = field(repr=False)
+    password: str = field(repr=False)
+
 
 @dataclass(frozen=True)
 class HubConfig:
@@ -280,6 +311,9 @@ class HubConfig:
     """`AGENT_HUB_LOG_KEEP`: complete logs kept per task; older ones are deleted on a commit (ADR-080 section 3)."""
     log_org_bytes: int = DEFAULT_LOG_ORG_BYTES
     """`AGENT_HUB_LOG_ORG_BYTES`: the sealed log bytes of all tasks of one organisation (apart from the checkpoints)."""
+    log_max_object_bytes: int = DEFAULT_LOG_MAX_OBJECT_BYTES
+    """`AGENT_HUB_LOG_MAX_OBJECT_BYTES`: the sealed bytes of one log (ADR-080 section 3); a log is not held to the
+    limit of a checkpoint (`context_max_object_bytes`)."""
     attachment_org_bytes: int = DEFAULT_ATTACHMENT_ORG_BYTES
     """`AGENT_HUB_ATTACHMENT_ORG_BYTES`: the sealed bytes of every attachment of prompts of one organisation (ADR-109
     section 3)."""
@@ -298,9 +332,25 @@ class HubConfig:
     retired: tuple[str, ...] = ()
     """Names of `RETIRED_VARIABLES` set in the environment: ignored, named once at the start."""
     context_closed_days: int = DEFAULT_CONTEXT_CLOSED_DAYS
-    """`AGENT_HUB_CONTEXT_CLOSED_DAYS`: a task closed this many days ago loses its checkpoints (ADR-111 section 1)."""
+    """`AGENT_HUB_CONTEXT_CLOSED_DAYS`: a task closed this many days ago loses its checkpoints and logs (ADR-111
+    section 1; default 30)."""
     modes_test: bool = False
     """`AGENT_HUB_MODES_TEST` (`1`): the hub offers the catalogue's test modes (KOR-75; E2E and development only)."""
+    loki: LokiLogin | None = None
+    """`AGENT_HUB_LOKI_URL`, `…_USER` (default `agent-hub`), `…_PASSWORD`: the hub's read login at the log store for
+    `loki.query` (ADR-775 section 2); None = every log query is refused `upstream_error`, nothing is read."""
+    capacity_move: bool = False
+    """`AGENT_HUB_CAPACITY_MOVE` (`1`): the gate of ADR-631 - the hub sends `capacity_move`, lists release requests to
+    the devices and asks for the moves of `agent_hub.capacity`, places the child of an accepted `subagent.request`
+    on a device with room (`agent_hub.operations.placement.device_for`, called by
+    `agent_hub.operations.children.create_child`), so a device state may list `remote_children` and `child_prompts`,
+    and hands a `test.run` or a CI check of a device short of room to a device with room (`agent_hub.handover`), so a
+    device state may list `handed_runs`, `ci_handovers` and `handover_room` (default `0`: no release is asked and no
+    operation refused, every child starts on its parent's device, every run and check stays on its session's device,
+    and an open mark holds no prompt back; a session `stopping` for a move that no person asked to stop still holds its
+    prompts for the next session; an open mark is still cleared - the job's `marks.expire`, the end's carry-over, which
+    completes the move of a session released before - so switching the gate off strands no mark; a run or check handed
+    before the gate went off still ends on its target)."""
 
     def signer(self) -> HubSigner:
         """The hub's response and checkpoint signer (reused `agent_core.signing.HubSigner`)."""
@@ -606,11 +656,30 @@ def load_model_catalog(path: Path) -> ModelCatalog:
         raise ConfigError(f"{MODEL_CATALOG} is not a valid model catalog: {error}") from None
 
 
-def _modes_test(environ: Mapping[str, str]) -> bool:
-    value = _value(environ, MODES_TEST)
+def _switch(environ: Mapping[str, str], name: str) -> bool:
+    """A switch setting: `0` or `1`, default `0`."""
+    value = _value(environ, name)
     if value not in (None, "0", "1"):
-        raise ConfigError(f"{MODES_TEST} must be 0 or 1")
+        raise ConfigError(f"{name} must be 0 or 1")
     return value == "1"
+
+
+def _loki(environ: Mapping[str, str]) -> LokiLogin | None:
+    """The hub's login at the log store: URL and password together or neither (no log access); the user defaults to
+    `agent-hub`. The message names the variable and the rule, never the value."""
+    url, user, password = _value(environ, LOKI_URL), _value(environ, LOKI_USER), _value(environ, LOKI_PASSWORD)
+    if url is None and password is None:
+        return None
+    if url is None or password is None:
+        raise ConfigError(f"{LOKI_URL} and {LOKI_PASSWORD} must be set together")
+    if _LOKI_URL_RE.fullmatch(url) is None:
+        raise ConfigError(f"{LOKI_URL} must be an https URL (host, optional port and path)")
+    login = DEFAULT_LOKI_USER if user is None else user
+    if _LOKI_USER_RE.fullmatch(login) is None:
+        raise ConfigError(f"{LOKI_USER} must be 1 to 64 of A-Z, a-z, 0-9, '.', '_' and '-'")
+    if _LOKI_PASSWORD_RE.fullmatch(password) is None:
+        raise ConfigError(f"{LOKI_PASSWORD} must be 1 to 256 printable ASCII characters")
+    return LokiLogin(url=url.rstrip("/"), user=login, password=password)
 
 
 def load_config(environ: Mapping[str, str]) -> HubConfig:
@@ -676,6 +745,9 @@ def load_config(environ: Mapping[str, str]) -> HubConfig:
         ),
         log_keep=_bounded_int(environ, LOG_KEEP, DEFAULT_LOG_KEEP, _SECONDS_RE, MAX_LOG_KEEP),
         log_org_bytes=_bounded_int(environ, LOG_ORG_BYTES, DEFAULT_LOG_ORG_BYTES, _BYTES_RE, MAX_CONTEXT_BYTES),
+        log_max_object_bytes=_bounded_int(
+            environ, LOG_MAX_OBJECT_BYTES, DEFAULT_LOG_MAX_OBJECT_BYTES, _BYTES_RE, MAX_CONTEXT_BYTES
+        ),
         attachment_org_bytes=_bounded_int(
             environ, ATTACHMENT_ORG_BYTES, DEFAULT_ATTACHMENT_ORG_BYTES, _BYTES_RE, MAX_CONTEXT_BYTES
         ),
@@ -702,5 +774,7 @@ def load_config(environ: Mapping[str, str]) -> HubConfig:
         context_closed_days=_bounded_int(
             environ, CONTEXT_CLOSED_DAYS, DEFAULT_CONTEXT_CLOSED_DAYS, _SECONDS_RE, MAX_CONTEXT_CLOSED_DAYS
         ),
-        modes_test=_modes_test(environ),
+        modes_test=_switch(environ, MODES_TEST),
+        capacity_move=_switch(environ, CAPACITY_MOVE),
+        loki=_loki(environ),
     )

@@ -1,7 +1,8 @@
 """U-HUB-outbox (ADR-631 contracts): the item `session_release` and the reason `device_short` of a released session.
 
-The hub of this release lists no release request, so it settles nothing yet (`agent_hub.outbox.handlers_release`): it
-takes the answer only from the device the session runs on and keeps the session as it is. `device_short` is the reason
+The hub takes the answer only from the device the session runs on (`agent_hub.outbox.handlers_release`); an answer
+without a release request keeps the session as it is. The settlement of a request (`agent_hub.capacity.marks.settle`)
+is tested in `tests/platform/hub/capacity/test_moves.py`. `device_short` is the reason
 of the transitions `stopping` and `stopped` of a released session; like `device_failed` it is listed with the session
 failure reasons, so the session row can carry it.
 """

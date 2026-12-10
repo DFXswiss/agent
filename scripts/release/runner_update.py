@@ -54,8 +54,9 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   `images` only on those): `workvm install` as root with the
   daemon's settings when the device has work VMs and the installation's own code (`workvm_host`) changed since the
   release it last ran with, and Claude Code
-  on the host (`npm install -g` as the administrator `sudo` names) when one is installed and its version is not the
-  release's pin (a host without it gets none: rule E-62, a device stripped per ADR-538 has none); a failure is exit 4.
+  on the host (`npm install -g` as the administrator `sudo` names) when its version is not the release's pin or, on a
+  device of the legacy path (its login browser exists), when it is missing; a stripped host without it gets none (rule
+  E-62, a device stripped per ADR-538 has none); a failure is exit 4.
 - `cleanup`: release directories other than `current`, `previous`, `--previous` and `--commit` go.
 
 One run at a time on a device (`LOCK_PATH`): another run while one goes on is red `busy` (exit 1) and changes nothing.
@@ -348,11 +349,18 @@ class Device:
         return [name for name in self.conf.images if name != "workvm" or self.workvms]
 
     @property
+    def login_path(self) -> bool:
+        """The device still carries the login function of the legacy path (runner-installation.md §1): its login
+        browser (`BROWSERS`) exists. A device without it was stripped (rule E-62, ADR-538) and gets none of the login
+        parts back (`extras`, `claude_code`); a browser directory that cannot be read is red, never absent."""
+        return present(Path(self.env["AGENT_RUNNER_HOME"]) / BROWSERS, "browsers_unreadable")
+
+    @property
     def extras(self) -> str:
-        """`EXTRAS` for this device: without `login` on a device that has no login browser (`BROWSERS`) - a runner
+        """`EXTRAS` for this device: without `login` on a device that has no login browser (`login_path`) - a runner
         device is only hardware (rule E-62), and a release never brings back what the strip of ADR-538 removed."""
         wanted = [extra for extra in self.conf.extras.split(",") if extra]
-        if "login" in wanted and not present(Path(self.env["AGENT_RUNNER_HOME"]) / BROWSERS, "browsers_unreadable"):
+        if "login" in wanted and not self.login_path:
             wanted.remove("login")
         return ",".join(wanted)
 
@@ -1060,8 +1068,9 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
     """The host parts that follow the runner and the golden (no step by hand, KONZEPT E-50), each only when it differs:
     the work VM installation (`workvm install`, work-vms.md §3) on a device with work VMs (`WORKVM_QUOTA`) when its
     own code changed since the release it last ran with (`Plan.workvm_host`, `WORKVM_INSTALLED`), with the command of
-    `current`, and Claude Code on the host (runner-installation.md §1) when one is installed and its version is not
-    the golden's pin of the release (`claude_code`). A failure is exit 4: the runner runs."""
+    `current`, and Claude Code on the host (runner-installation.md §1) when its version is not the golden's pin of the
+    release or, on a device of the legacy path (`Device.login_path`), when it is missing; a stripped host without it
+    gets none (`claude_code`). A failure is exit 4: the runner runs."""
     started = device.system.clock()
     if planned and not (plan(device, sha).needed or plan(device, sha).host):
         # `all` decided before its switch: a device the release does not change keeps its host as it is (the release
@@ -1091,12 +1100,13 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
 
 def host_wanted(device: Device, sha: str, workvm_host: bool) -> bool:
     """Whether `host` has something to do for this release (part of `plan`): the work VM installation's own code
-    changed (`workvm_host`, only on a device with work VMs), or the host has a Claude Code that is not the release's
-    pin (an unreadable pin counts: `host` reports it; a host without Claude Code needs none, `claude_code`)."""
+    changed (`workvm_host`, only on a device with work VMs), or the host's Claude Code is not the release's pin - also
+    a missing one on a device of the legacy path (an unreadable pin counts: `host` reports it; a stripped host without
+    Claude Code needs none, `claude_code`)."""
     if workvm_host:
         return True
     found = host_claude(device)
-    if found is None:
+    if found is None and not device.login_path:
         return False
     try:
         return found != claude_pin(device, sha)
@@ -1120,12 +1130,14 @@ def claude_pin(device: Device, sha: str) -> str:
 
 def claude_code(device: Device, sha: str) -> str:
     """Claude Code on the host at the pin of the release (`claude_pin`): `absent` when the daemon's `PATH` finds no
-    `claude` - the release moves an installed one to the pin and never puts one on a host that has none (rule E-62: a
-    runner device is only hardware, a device stripped per ADR-538 has no Claude Code) -, `current` when it already is
-    that version, else (another version, or one that is there and does not answer: a broken install) `npm install -g`
-    as the administrator (`System.admin`) into the daemon's `PATH`, checked afterwards."""
+    `claude` on a stripped device (no login browser, `Device.login_path`: rule E-62, a runner device is only hardware,
+    and a device stripped per ADR-538 never gets one back), `current` when it already is that version, else (another
+    version, one that is there and does not answer - a broken install -, or none on a device of the legacy path, which
+    fails every subscription login without it) `npm install -g` as the administrator (`System.admin`) into the
+    daemon's `PATH`, checked afterwards. So the legacy path's login program is provisioned and follows the pin with
+    every release, never by hand (runner-installation.md §1, KONZEPT E-50)."""
     found = host_claude(device)
-    if found is None:
+    if found is None and not device.login_path:
         return "absent"
     pin = claude_pin(device, sha)
     if found == pin:

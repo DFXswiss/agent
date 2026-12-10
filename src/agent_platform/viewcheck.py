@@ -164,7 +164,7 @@ def _keyed(value: object, most: int, check: Callable[[object], bool]) -> bool:
 BODY_CHECKS: dict[str, Callable[[object], bool]] = {
     "name": _line(LINE_100),
     "shared": lambda value: isinstance(value, bool),
-    "mode": lambda value: value in ("list", "table"),
+    "mode": lambda value: value in ("list", "table", "board"),
     "columns": _columns,
     "sort": lambda value: (
         isinstance(value, dict)

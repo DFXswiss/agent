@@ -118,6 +118,21 @@ def test_an_answer_of_the_double_is_read_whole_in_any_pieces() -> None:
     assert gitpack.reachable(objects, [base]) == [(base, "commit"), (tree, "tree"), (readme, "blob")]
 
 
+def test_a_pack_larger_than_one_packet_is_read_across_its_packets() -> None:
+    """A pack that does not compress below the size of a pkt-line comes in several packets of the pack band: the
+    header is checked once, every later packet goes on to the checksum unchanged."""
+    objects = ObjectStore()
+    who = Signature("Octo", "octo@example.com", 1_800_000_000)
+    noise = b"".join(hashlib.sha256(index.to_bytes(4, "big")).digest() for index in range(8000))
+    tree = objects.build({"noise.bin": (FILE_MODE, objects.put_blob(noise))})
+    head = objects.put_commit(Commit(tree, (), who, who, "Noise.\n"))
+    data = gitpack.pack(objects, [head])
+    assert len(data) > 2 * 65515
+    raw = gitpack.answer(data)
+    out, answer = read(raw, len(raw))
+    assert (out, answer.pack.objects, answer.pack.size) == (data, 3, len(data))
+
+
 def test_many_tiny_packets_in_one_piece_are_read_in_linear_time() -> None:
     data = valid_pack()
     progress = gitwire.pkt(b"\x02.") * 200_000

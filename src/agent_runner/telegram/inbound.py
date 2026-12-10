@@ -1,0 +1,575 @@
+"""One Telegram update of an owner's bot (ADR-706 section 4, inbound): who may write, what reaches the orchestrator,
+what is answered.
+
+The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
+orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
+Telegram chat texts in plaintext; ADR-538 already places the bridge, its token and `telegram.link` at the central
+executor (Summary, §1, §4), only their package step (a §2 row and an entry in P4) waits for the owner's decision, and
+the deviation ends at the latest with P6, whose strip removes the credential cache the bridge reads the record through;
+the chat texts it handles are session content under ADR-538 §4a / P7
+(D-538-3).
+
+`classify(update, bot)` - only a `message` with a `text` from a person (`from` present, `from.is_bot` false) in a
+private chat (`chat.type == "private"`) whose `from.id` is a linked account of the owner's record and whose chat is that
+account's chat is a prompt. A `/start` of a private chat from a person is the link (`telegram.linking`) - also from an
+account that is not linked yet; a `/start@<name>` only when `<name>` is the bot's username of the record
+(`linking.start_argument`), otherwise it is text like any other. A bare `/start` (no code) of a linked account is
+settled without an answer and counts neither as a wrong code nor `refused`; any other `/start` of a linked account that
+links nothing (a wrong code, which still counts as a miss of that sender, a barred sender, no open request) is settled
+without an answer and not counted `refused` either. A linked account gets the end-to-end notice once (`_linked`). An
+authorized private message of another
+kind (voice, audio, photo, document, sticker, video, an `edited_message`, any message without text, and a forwarded
+message - one with `forward_origin`, whose text another person wrote) gets the fixed text-only answer; a service
+message in that chat (`SERVICE_FIELDS`: a message pinned, a setting changed) is settled without an answer and not
+counted `refused`. Everything
+else - another
+person, a group or supergroup, a `channel_post`, a bot, no `from`, any other update kind - gets no answer and is counted
+`refused`.
+
+`handle(context, poll, bot, client, update)` - `SETTLED` when the update is settled (the poller confirms its offset),
+`LINKED` when it is settled and linked an account (the poller confirms it and ends the batch: the rest is judged at the
+next pass with the record that names the new account), `WAIT` when it must wait (the poller stops the batch there and
+offers it again):
+
+- **prompt**: the orchestrator's session (`telegram_poll.session_id`) ended - stopped, failed, stopping, no longer known
+  on this device, or running with its orchestrator revoked (`runner.orchestrator` `ended`) - : the fixed "not running"
+  text, nothing is started. Paused (`deliver.RESUMABLE`): resumed by the existing path (`prompts.resume` under the
+  delivery's lock, as `prompts.deliver` resumes; read again under that lock, resumed only while still resumable and not
+  `pause.deferred`, not during its backoff after a `retry`, and a `resuming` session only while the resumer counts a
+  failed attempt for it, `_resume`) and kept. Starting, or running while its orchestrator's keys are
+  not registered yet (no `runner.orchestrator` row; the orchestrator is starting): kept. Running on a guest without the
+  change `ADR-706` (`GUEST`: an older golden has no Telegram route): kept. Running: the update is stored `delivering`
+  with its event ID, then the guest's agent tool signs the text as a prompt of its own task with that event ID
+  (`guestlink.orchestrator_telegram`, ADR-706 section 4) - `prompt_id(bot, update)` at the first hand-over, the stored
+  one at every later hand-over on this device, also after a new token of the same bot (another device, or this one
+  after a record of another bot dropped the rows, derives it afresh: the residual risk of ADR-706 section 4): an answer
+  stores `accepted`
+  with the prompt's `event_id`; `id_conflict` (`prompt_taken`: the hub holds that prompt, handed over before - by this
+  device after a lost answer, or by another device that served the bot) stores `accepted` too and sends nothing;
+  `state_conflict` with the cause
+  `not_orchestrator` (the hub names no running hosted orchestrator for this session) gets the fixed "not running" text
+  at once; any other `state_conflict` or `not_found` keeps it; `request_invalid` (nothing was sent, and this text never
+  will be) gets the fixed "not delivered" text; anything else - a timeout, an unreachable guest, `unavailable`, an
+  outcome nobody can tell - keeps it too, and it is handed over again with the same event ID: the hub refuses a repeat
+  (`prompt_taken`, then `accepted`), so the text arrives at most once (but for the residual risk above). An update
+  found `delivering` (the daemon stopped
+  after the hand-over) is handed over again the same way. A kept update gets `MAX_HOLDS` passes, then the fixed "not
+  delivered" text, or "may not have arrived" (`uncertain`) once any hand-over had an unknown outcome. Such an update
+  (`unknown` on its row, also one found `delivering`) is never told "not running" or "not delivered": an ended or not
+  relaying session, `not_orchestrator` and `request_invalid` settle it `uncertain` with "may not have arrived" and
+  nothing else; an account no longer linked settles it `uncertain` with no text (the chat is no longer linked), never
+  counted `refused`.
+- the fixed texts go at most once: the update's state is stored first, then the text is sent (`_fixed`). A text that
+  fails otherwise is logged and not tried again (a `403` counts a blocked chat; a timeout or a server error may have
+  delivered it), and a `401` raises `Revoked` (the poller stops until the record changes). The bot's pause after a
+  `429` (`bot.pause_of`, ADR-706 section 6) loses no text: while it holds, an update that would get one is kept
+  (`WAIT`, `held`, nothing stored as settled), and a text Telegram refused with `429`, or refused before any request
+  for a pause the mirror set meanwhile, was not delivered - the update goes back to `held` and gets its text at a pass
+  after the pause.
+
+The text of an update is never stored or logged; the rows hold IDs and states only.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any, cast
+
+from agent_runner.billing import pause
+from agent_runner.crypto.ids import uuid7
+from agent_runner.errors import RunnerError
+from agent_runner.guestlink.errors import GuestError, GuestRefused
+from agent_runner.orchestrator import store as orchestrator_store
+from agent_runner.orgs.db import session
+from agent_runner.prompts.deliver import RESUMABLE, Deliverer, deliverer_for
+from agent_runner.prompts.resume import RETRY, vm_running
+from agent_runner.sessions import records
+from agent_runner.sessions.env import SessionEnv
+from agent_runner.subagents import guest_features
+from agent_runner.telegram import linking, store, texts
+from agent_runner.telegram.bot import Bot, Revoked
+from agent_runner.telegram.client import TelegramClient, TelegramError, integer
+from agent_runner.telegram.store import Poll
+from agent_runner.vm import records as vm_records
+
+REFUSE, TEXT_ONLY, START, PROMPT, IGNORE = "refuse", "text_only", "start", "prompt", "ignore"
+SERVICE_FIELDS = frozenset(
+    {
+        "new_chat_members",
+        "left_chat_member",
+        "new_chat_title",
+        "new_chat_photo",
+        "delete_chat_photo",
+        "group_chat_created",
+        "supergroup_chat_created",
+        "channel_chat_created",
+        "message_auto_delete_timer_changed",
+        "migrate_to_chat_id",
+        "migrate_from_chat_id",
+        "pinned_message",
+        "users_shared",
+        "chat_shared",
+        "write_access_allowed",
+        "proximity_alert_triggered",
+        "chat_background_set",
+        "video_chat_scheduled",
+        "video_chat_started",
+        "video_chat_ended",
+        "video_chat_participants_invited",
+    }
+)
+"""The fields of a Telegram service message (a member joined or left, a message pinned, a setting changed): nobody
+wrote it, so one in a linked account's chat is settled without an answer (`IGNORE`), not answered text-only."""
+SETTLED, LINKED, WAIT = "settled", "linked", "wait"
+"""The outcomes of `handle` (module docstring)."""
+SENT, LATER, DROPPED = "sent", "later", "dropped"
+"""The outcomes of `send_fixed`."""
+MAX_HOLDS = 60
+"""Passes an update waits for the orchestrator (a resume, a start, a guest that is not ready) before the fixed "not
+delivered" text; the poller offers a kept update again every `bridge.HOLD_S` seconds."""
+KEEP = frozenset({"state_conflict", "not_found"})
+"""Refusals of the guest route that leave the update for a later pass (the session is not the claimed running one)."""
+NOT_ORCHESTRATOR = "not_orchestrator"
+"""`detail.cause` of the guest's `409 state_conflict` when the hub does not name this session as the user's running
+hosted orchestrator: answered with the fixed "not running" text at once, never held."""
+PROMPT_TAKEN = "prompt_taken"
+"""`detail.cause` of the guest's `409 id_conflict`: the hub holds the prompt of this update (module docstring)."""
+GUEST = guest_features.Change("ADR-706")
+"""The guest change that brings the route `.../orchestrator/telegram` with `prompt_id`
+(`contract_changes/ADR-706.json`): an older golden gets no Telegram text."""
+RUNNING = frozenset({"working", "idle"})
+ENDED = frozenset({*records.FINAL, "stopping"})
+
+
+@dataclass(frozen=True)
+class Verdict:
+    action: str
+    user_id: int = 0
+    chat_id: int = 0
+    text: str = field(default="", repr=False)
+    """The message text of a `/start` (never in a `repr`)."""
+
+
+@dataclass(frozen=True)
+class _Item:
+    """One update in hand: the owner's poll, the client of the owner's bot, the update's ID, passes and verdict."""
+
+    context: Any
+    poll: Poll
+    client: TelegramClient
+    update_id: int
+    attempts: int
+    verdict: Verdict
+    prompt_id: str
+    """The event ID of the prompt (`prompt_id`, or the one stored with an earlier hand-over); empty for an update that
+    is no prompt (`handle` derives it only for one)."""
+    unknown: bool = False
+    """Once any hand-over of the update had an outcome nobody can tell: its only fixed text is "may not have
+    arrived"."""
+    owed: str | None = None
+    """The text a `/start` kept for the bot's pause is owed (`store.Update.owed`), stored when it was kept."""
+
+    @property
+    def owner(self) -> str:
+        return self.poll.owner_id
+
+
+def prompt_id(found_bot: Bot, update: Mapping[str, Any]) -> str:
+    """The event ID of the prompt of an update: a UUIDv7 whose millisecond part is the message's `date` (0 without one)
+    and whose random part is an HMAC of the bot and the update ID under a key derived from the bot's token
+    (`Bot.prompt_key`) - every device that holds the token derives the same ID, so the hub refuses a second hand-over of
+    one update (module docstring), and nobody without the token can guess it. Only the first hand-over derives it:
+    `handle` reuses the ID stored with that hand-over, so a new token of the same bot makes no second prompt while the
+    stored row exists. Another device, or this one after a record of another bot dropped the rows (`store.set_record`),
+    derives the ID afresh: after a new token it differs (the residual risk of ADR-706 section 4)."""
+    found = _message(update)
+    date = integer(found[0].get("date")) if found is not None else None
+    message = f"{found_bot.bot_id}:{int(update['update_id'])}".encode()
+    digest = hmac.new(found_bot.prompt_key, message, hashlib.sha256).digest()
+    return uuid7(max(date or 0, 0) * 1000, digest[:10])
+
+
+def _message(update: Mapping[str, Any]) -> tuple[Mapping[str, Any], object] | None:
+    """The update's message and its text; an `edited_message` never carries a prompt (no text), another kind is None."""
+    message, edited = update.get("message"), update.get("edited_message")
+    if isinstance(message, Mapping):
+        return message, message.get("text")
+    if isinstance(edited, Mapping):
+        return edited, None
+    return None
+
+
+def _private_person(message: Mapping[str, Any]) -> tuple[int, int] | None:
+    """`(user_id, chat_id)` of a message from a person in a private chat, else None."""
+    chat, sender = message.get("chat"), message.get("from")
+    if not isinstance(chat, Mapping) or chat.get("type") != "private":
+        return None
+    if not isinstance(sender, Mapping) or sender.get("is_bot") is not False:
+        return None
+    user_id, chat_id = integer(sender.get("id")), integer(chat.get("id"))
+    if user_id is None or chat_id is None:
+        return None
+    return user_id, chat_id
+
+
+def classify(update: Mapping[str, Any], bot: Bot) -> Verdict:
+    """What the update is (module docstring)."""
+    found = _message(update)
+    ids = _private_person(found[0]) if found is not None else None
+    if found is None or ids is None:  # another update kind, or no person in a private chat
+        return Verdict(REFUSE)
+    message, text = found
+    user_id, chat_id = ids
+    if isinstance(text, str) and linking.start_argument(text, bot.username) is not None:
+        return Verdict(START, user_id, chat_id, text)
+    account = bot.account(user_id)
+    if account is None or account.chat_id != chat_id:
+        return Verdict(REFUSE)
+    if any(name in message for name in SERVICE_FIELDS):
+        return Verdict(IGNORE, user_id, chat_id)
+    if not isinstance(text, str) or not text.strip() or "forward_origin" in message:
+        return Verdict(TEXT_ONLY, user_id, chat_id)
+    return Verdict(PROMPT, user_id, chat_id, text)
+
+
+def _as_start(update: Mapping[str, Any]) -> Verdict:
+    """The verdict of a `/start` kept with an owed text (`handle`): it was a `/start` of a person in a private chat when
+    it was kept (only `_start` keeps an update with `owed`), and an update never changes, so its sender and chat are
+    there."""
+    message, text = cast(tuple[Mapping[str, Any], object], _message(update))
+    user_id, chat_id = cast(tuple[int, int], _private_person(message))
+    return Verdict(START, user_id, chat_id, text if isinstance(text, str) else "")
+
+
+def log_line(context: Any, text: str) -> None:
+    """One line of the bridge in the daemon log (`runner.telegram ...`; IDs, kinds and outcomes only, never a text)."""
+    context.log.write(f"runner.telegram {text}\n")
+    context.log.flush()
+
+
+async def send_fixed(context: Any, owner: str, client: TelegramClient, chat_id: int, text: str) -> str:
+    """One fixed text (module docstring): `SENT` when Telegram took it; `LATER` when it refused it for the bot's pause
+    (a `429`, or the pause of one, which raises before any request) - nothing was delivered, and the caller keeps the
+    text for a later pass; `DROPPED` for any other failure, which is not tried again (a timeout or a server error may
+    have delivered it; a `403` counts a blocked chat). Every failure is logged; a `401` raises `Revoked`."""
+    try:
+        await client.send_message(chat_id, text)
+    except TelegramError as error:
+        if error.kind == "unauthorized":
+            raise Revoked from None
+        log_line(context, f"fixed_text_failed owner={owner} kind={error.kind}")
+        if error.kind == "rate_limited":
+            return LATER
+        if error.kind == "forbidden":
+            async with session(context.pool) as conn:
+                await store.count(conn, owner, blocked=1)
+        return DROPPED
+    return SENT
+
+
+async def _mark(context: Any, owner: str, update_id: int, state: str, event_id: str | None = None) -> None:
+    async with session(context.pool) as conn:
+        await store.mark(conn, owner, update_id, state, event_id=event_id)
+
+
+async def _settle(context: Any, owner: str, update_id: int, state: str, refused: int = 0) -> bool:
+    async with session(context.pool) as conn:
+        await store.mark(conn, owner, update_id, state)
+        if refused:
+            await store.count(conn, owner, refused=refused)
+    return True
+
+
+async def _fixed(item: _Item, state: str, text: str, *, unknown: bool, owed: str | None = None) -> bool:
+    """Settle the update `state` with a fixed text: stored first, then sent, so a crash in between sends nothing twice.
+    While the bot's pause holds, nothing is stored and the update is kept (`_keep`); a text Telegram did not take for a
+    pause (`LATER`: a `429`, or a pause the mirror set after the check - nothing was delivered) keeps it as well. A kept
+    update is offered again after the pause and its text sent then: at most once, and none lost to a pause. `unknown`
+    stays on the kept row (the "may not have arrived" text), and so does `owed` (the text a kept `/start` is owed)."""
+    if item.client.paused() > 0:
+        return await _keep(item, unknown=unknown, owed=owed)
+    await _mark(item.context, item.owner, item.update_id, state)
+    try:
+        outcome = await send_fixed(item.context, item.owner, item.client, item.verdict.chat_id, text)
+    except Revoked:
+        # Telegram refused the token (`401`): nothing was delivered, so the update is kept as it was before (not settled
+        # without its text) for the bot's next token, and the bridge sets `token_revoked`
+        await _keep(item, unknown=unknown, owed=owed)
+        raise
+    if outcome == LATER:
+        return await _keep(item, unknown=unknown, owed=owed)
+    return True
+
+
+async def _answer(item: _Item, text: str, *, owed: str | None = None) -> bool:
+    """Settle the update `answered` with a fixed text (`_fixed`); False when it is kept for the bot's pause (with
+    `owed` on its row)."""
+    return await _fixed(item, store.ANSWERED, text, unknown=False, owed=owed)
+
+
+async def _final(item: _Item, text: str) -> bool:
+    """Settle an update with a fixed text, or with "may not have arrived" once any hand-over of it had an unknown
+    outcome (`item.unknown`): never a text that says it was not delivered for one that may have arrived."""
+    return await (_uncertain(item) if item.unknown else _answer(item, text))
+
+
+async def _uncertain(item: _Item) -> bool:
+    """Settle the update `uncertain` with "may not have arrived" (`_fixed`); False when it is kept for the bot's pause,
+    with `unknown` on its row."""
+    settled = await _fixed(item, store.UNCERTAIN, texts.MAY_NOT_HAVE_ARRIVED, unknown=True)
+    if settled:
+        log_line(item.context, f"uncertain owner={item.owner} update_id={item.update_id}")
+    return settled
+
+
+def _event_id(answer: object) -> str | None:
+    found = answer.get("event_id") if isinstance(answer, Mapping) else None
+    try:
+        return str(uuid.UUID(found)) if isinstance(found, str) else None
+    except ValueError:
+        return None
+
+
+async def _start(item: _Item, bot: Bot) -> str:
+    """A `/start` (`telegram.linking.on_start`): `LINKED` when it linked an account, `WAIT` when its fixed text must
+    wait for the bot's pause, else `SETTLED`.
+
+    While the pause holds, nothing is compared (`WAIT`, nothing stored): the link's texts could not go. A bare `/start`
+    of a linked account (Telegram's client sends it when the chat with the bot is opened again) is no link attempt: it
+    is settled without an answer, counted neither as a wrong code of the open request nor `refused`. Any other `/start`
+    of a linked account that links nothing (a wrong code - still a miss of that sender -, a barred sender, no open
+    request) is settled without an answer and not counted `refused`; a stranger's is. A `/start` whose text Telegram
+    did not take for a pause set meanwhile is kept (`held`, `_fixed`; no other path keeps a `/start`) with the text it
+    is owed (`owed`: the notice of its link, or "link failed"), decided then: at the next pass it is not compared again
+    (its request is answered) but gets that text (`_owed`) - whatever the record says by then (a link that failed for an
+    account linked before, an account unlinked after its link, a new username of the bot under which the update reads
+    as no `/start` of this bot any more, `handle`)."""
+    context, owner, verdict = item.context, item.owner, item.verdict
+    if item.client.paused() > 0:
+        return WAIT
+    if item.owed is not None:
+        return await _owed(item, item.owed)
+    linked = bot.account(verdict.user_id) is not None
+    if linked and not linking.start_argument(verdict.text, bot.username):
+        await _settle(context, owner, item.update_id, store.ANSWERED)
+        return SETTLED
+    outcome = await linking.on_start(
+        context,
+        owner,
+        verdict.text,
+        verdict.user_id,
+        verdict.chat_id,
+        username=bot.username,
+        bot_id=bot.bot_id,
+        linked=linked,
+    )
+    if outcome == linking.LINKED:
+        return LINKED if await _linked(item) else WAIT
+    if outcome == linking.FAILED:  # the right code, but the record could not be written: the sender is told once
+        return await _owed(item, store.OWED_LINK_FAILED)
+    if linked:
+        await _settle(context, owner, item.update_id, store.ANSWERED)
+    else:
+        await _settle(context, owner, item.update_id, store.REFUSED, refused=1)
+    return SETTLED
+
+
+async def _owed(item: _Item, owed: str) -> str:
+    """Send the text a `/start` is owed (`_start`): the notice of its link (`store.OWED_NOTICE`, `_linked`), or the
+    "link failed" text (`store.OWED_LINK_FAILED`); `WAIT` when it is kept for the bot's pause again, with `owed` on its
+    row."""
+    if owed == store.OWED_NOTICE:
+        return SETTLED if await _linked(item) else WAIT
+    return SETTLED if await _answer(item, texts.LINK_FAILED, owed=store.OWED_LINK_FAILED) else WAIT
+
+
+async def _linked(item: _Item) -> bool:
+    """Settle the `/start` that linked its account `answered` and send the account's end-to-end notice once: it is
+    recorded only after Telegram took it (`store.noticed`). A notice Telegram did not take for a pause keeps the update
+    with the notice owed (`_keep`, False: `_owed` sends it at the next pass, also when the account was unlinked
+    meanwhile); one that failed otherwise (`DROPPED`) stays unrecorded and goes at the account's next link."""
+    context, owner, verdict = item.context, item.owner, item.verdict
+    await _mark(context, owner, item.update_id, store.ANSWERED)
+    async with session(context.pool) as conn:
+        sent = await store.notice_sent(conn, owner, verdict.user_id)
+    if sent:
+        return True
+    outcome = await send_fixed(context, owner, item.client, verdict.chat_id, texts.NOTICE)
+    if outcome == LATER:
+        return await _keep(item, owed=store.OWED_NOTICE)
+    if outcome == SENT:
+        async with session(context.pool) as conn:
+            await store.noticed(conn, owner, verdict.user_id)
+    return True
+
+
+async def _prompt(item: _Item) -> bool:
+    """Hand a prompt to the orchestrator's session, or answer or keep it by the session's state (module docstring)."""
+    deliverer = deliverer_for(item.context)
+    if deliverer is None:
+        return await _hold(item)
+    async with deliverer.env.transaction() as conn:
+        current = await records.get(conn, item.poll.session_id)
+        pairing = await orchestrator_store.get(conn, item.poll.session_id)
+    if current is None or current.state in ENDED:
+        return await _final(item, texts.NOT_RUNNING)
+    waiting = await _not_ready(item, deliverer, current, pairing)
+    if waiting is not None:
+        return waiting
+    row = await vm_running(deliverer.env, current)
+    if row is None or not await guest_features.current_guest(item.context.pool, current.vm_id, GUEST):
+        return await _hold(item)
+    return await _hand_over(item, deliverer.env, row)
+
+
+async def _not_ready(
+    item: _Item, deliverer: Deliverer, current: records.LocalSession, pairing: orchestrator_store.Pairing | None
+) -> bool | None:
+    """The outcome for a session that cannot take the prompt now (paused, starting, not relaying), else None.
+
+    A paused session (`deliver.RESUMABLE`) is resumed as `prompts.deliver` resumes one (`_resume`); the update is kept
+    meanwhile."""
+    if current.state in RESUMABLE:
+        await _resume(item, deliverer)
+        return await _hold(item)
+    if current.state not in RUNNING or pairing is None:  # starting: its orchestrator's keys are not registered yet
+        return await _hold(item)
+    if pairing.state not in orchestrator_store.RELAYING:  # the orchestrator was revoked while the session goes on
+        return await _final(item, texts.NOT_RUNNING)
+    return None
+
+
+async def _resume(item: _Item, deliverer: Deliverer) -> None:
+    """Resume the paused session as `prompts.deliver` resumes one, with the reason `records.TELEGRAM_WAKE` (once its
+    agent is ready the journal makes it `idle`, as for a session woken for a terminal): not while its backoff runs
+    (`backing_off`), under the delivery's lock with the session read again there (a delivery or a wake may have resumed
+    it since: no second resume), only while it is still `deliver.RESUMABLE` and `pause.deferred` does not hold it (its
+    organization's credit is used up or a model pause holds it: it stays paused). A resume that answers `retry` backs
+    off (`Deliverer.backoff`); a later pass resumes it again once the backoff ran out. A `resuming` session is resumed
+    only while the resumer counts a failed attempt for it (`Resumer.attempts`: a `retry` after its `resuming`
+    transition, of whichever path, cleared by every resume that went through or failed); otherwise its agent is still
+    starting after a resume that went through. After a restart of the daemon that count is gone: such a session is no
+    longer resumed by the bridge, and the update gets the fixed "not delivered" text after `MAX_HOLDS` passes (a prompt
+    delivery of the hub still resumes it)."""
+    session_id = item.poll.session_id
+    if deliverer.backing_off(session_id):
+        return
+    async with deliverer.wanting(session_id):  # a text waits: the branch keeper gives way, as to a prompt delivery
+        async with deliverer.env.transaction() as conn:
+            latest = await records.get(conn, session_id)
+        if latest is None or latest.state not in RESUMABLE or pause.deferred(deliverer.env, latest):
+            return
+        if latest.state == "resuming" and not deliverer.resumer.attempts.get(session_id):
+            return
+        # `TELEGRAM_WAKE`: no prompt of the runner's queue follows this resume, so the journal makes the session `idle`
+        # once its resumed agent is ready and a later pass hands the text over (without it the session stayed
+        # `resuming` and every text ended "not delivered")
+        outcome = await deliverer.resumer.resume(latest, reason=records.TELEGRAM_WAKE)
+        if outcome == RETRY:
+            deliverer.backoff(session_id)
+    log_line(item.context, f"resume owner={item.owner} session_id={session_id} outcome={outcome}")
+
+
+async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> bool:
+    """Store `delivering`, then let the guest sign the text as a prompt of its own task (module docstring)."""
+    # the event ID is stored with the first hand-over and reused by every later one (`handle`)
+    await _mark(item.context, item.owner, item.update_id, store.DELIVERING, item.prompt_id)
+    try:
+        async with await env.client(row) as guest:
+            answer = await guest.orchestrator_telegram(item.poll.session_id, item.verdict.text, item.prompt_id)
+    except GuestRefused as refused:
+        return await _refused(item, refused)
+    except (GuestError, RunnerError) as error:
+        log_line(item.context, f"deliver_unknown owner={item.owner} error={type(error).__name__}")
+        return await _hold(item, unknown=True)
+    except Exception as exc:  # an outcome nobody can tell: handed over again with the same event ID
+        log_line(item.context, f"deliver_error owner={item.owner} error={type(exc).__name__}")
+        return await _hold(item, unknown=True)
+    await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, _event_id(answer))
+    return True
+
+
+async def _refused(item: _Item, refused: GuestRefused) -> bool:
+    if refused.error == "state_conflict" and refused.cause == NOT_ORCHESTRATOR:  # the hub names no running orchestrator
+        return await _final(item, texts.NOT_RUNNING)
+    # handed over before: by this device after a lost answer, or by another device that served the bot
+    if refused.error == "id_conflict" and refused.cause == PROMPT_TAKEN:
+        await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, item.prompt_id)
+        return True
+    if refused.error in KEEP:
+        return await _hold(item)
+    if refused.error == "request_invalid":  # nothing was sent now, and this text never will be
+        return await _final(item, texts.NOT_DELIVERED)
+    return await _hold(item, unknown=True)
+
+
+async def _hold(item: _Item, *, unknown: bool = False) -> bool:
+    """Keep the update for a later pass; after `MAX_HOLDS` passes a fixed text settles it: "not delivered", or, once
+    any hand-over of the update had an unknown outcome (`unknown` now, or `item.unknown` kept on its row, also for an
+    update found `delivering`), "may not have arrived" (`uncertain`) - never "not delivered" for a text that may have
+    arrived. A kept update is handed over again with the same event ID: the hub refuses a repeat (`prompt_taken`), so
+    nothing arrives twice. Every hold of a prompt ends here (the orchestrator starting, `orchestrator_starting`, a
+    resume, an older guest, `state_conflict`, `not_found`, an unknown outcome), so each ends by this rule."""
+    unknown = unknown or item.unknown
+    if item.attempts + 1 >= MAX_HOLDS:
+        return await (_uncertain(item) if unknown else _answer(item, texts.NOT_DELIVERED))
+    return await _keep(item, unknown=unknown)
+
+
+async def _keep(item: _Item, *, unknown: bool = False, owed: str | None = None) -> bool:
+    """Keep the update `held` for a later pass: one more attempt, and `unknown` and `owed` once set stay set
+    (`store.mark`); False (the poller offers it again)."""
+    async with session(item.context.pool) as conn:
+        await store.mark(conn, item.owner, item.update_id, store.HELD, unknown=unknown, owed=owed)
+    return False
+
+
+async def _act(item: _Item, bot: Bot) -> bool:
+    """Act on the verdict of an update that was not handed over before."""
+    action = item.verdict.action
+    if action == REFUSE:
+        return await _settle(item.context, item.owner, item.update_id, store.REFUSED, refused=1)
+    if action == TEXT_ONLY:
+        return await _answer(item, texts.TEXT_ONLY)
+    if action == IGNORE:  # a service message: nobody wrote it, so no answer and not counted `refused`
+        return await _settle(item.context, item.owner, item.update_id, store.ANSWERED)
+    return await _prompt(item)
+
+
+async def handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, update: Mapping[str, Any]) -> str:
+    """Handle one update (module docstring): `SETTLED`, `LINKED` or `WAIT`."""
+    owner, update_id = poll.owner_id, int(update["update_id"])
+    async with session(context.pool) as conn:
+        found = await store.update(conn, owner, update_id)
+    if found is not None and found.state in store.SETTLED:
+        return SETTLED  # a duplicate delivery of an update handled before
+    attempts = 0 if found is None else found.attempts
+    # an update found `delivering` was handed over when the daemon stopped: its outcome is unknown
+    unknown = found is not None and (found.unknown or found.state == store.DELIVERING)
+    owed = found.owed if found is not None else None
+    verdict = classify(update, bot)
+    if owed is not None and verdict.action != START:
+        # a `/start` kept with the text it is owed takes that path whatever it reads as now (a new username of the bot
+        # makes it no `/start` of this bot any more, `linking.start_argument`): the owed text goes to its sender
+        verdict = _as_start(update)
+    # the event ID of an update handed over before is the stored one, also after a new token of the same bot; it is
+    # derived only for a prompt (no other update is handed over, and its HMAC is no work for a stranger's update)
+    event_id = found.event_id if found is not None and found.event_id is not None else None
+    if event_id is None:
+        event_id = prompt_id(bot, update) if verdict.action == PROMPT else ""
+    item = _Item(context, poll, client, update_id, attempts, verdict, event_id, unknown, owed)
+    if item.unknown and item.verdict.action != PROMPT:
+        # it may have arrived (handed over before the daemon stopped, or a hand-over with an unknown outcome while it
+        # was kept), and its account is no longer linked: `uncertain`, not counted `refused`, and no text to a chat
+        # that is no longer linked
+        await _settle(context, owner, update_id, store.UNCERTAIN)
+        return SETTLED
+    if item.verdict.action == START:
+        return await _start(item, bot)
+    # also an update found `delivering` (the daemon stopped after the hand-over): handed over again with the same
+    # event ID (module docstring)
+    return SETTLED if await _act(item, bot) else WAIT

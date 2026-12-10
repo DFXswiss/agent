@@ -1,0 +1,9 @@
+{
+  "state": "ok",
+  "refused": 40,
+  "blocked": 1,
+  "claimed": true,
+  "previous_device_id": "01930b6e-5f2a-7c3d-8e4f-0123456789ef",
+  "previous_refused": 39,
+  "previous_blocked": 1
+}

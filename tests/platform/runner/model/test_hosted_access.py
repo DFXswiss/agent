@@ -136,6 +136,9 @@ def test_a_required_model_the_pool_does_not_serve_gives_the_orchestrator_no_acce
         served = await access.walk(senv, desired(model_id_pref=OPUS, model_required=True), probe=True)
         assert served.fitting == [access.OPERATOR]
         assert served.found is not None
+        # ADR-791: a hosted orchestrator bound to DFX access (the hub's binding) is never served by the pool either
+        crossed = await access.walk(senv, desired(bound_family=access.OPENROUTER, bound_model_id=FLASH), probe=True)
+        assert (crossed.found, crossed.fitting, crossed.releases) == (None, [], [])
 
     run(store_dsn, tmp_path, body, desired_state=state(entry(1)))
 

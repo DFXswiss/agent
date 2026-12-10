@@ -23,6 +23,7 @@ SPEC_HINTS = (
     "hello reconcile session.start session.control session.orchestrator prompt events log wraps credentials request"
     " ping decertified"
     " browser"  # 13-work-vm.md section 13.6 (KOR-44)
+    " github_events"  # ADR-798 addendum 1: GitHub's webhooks delivered something new (platform devices)
 )
 # 03-api.md section 5 (frames of GET /v1/stream).
 # 03-api.md section 5 plus `community` of 14-community.md section 5 (KOR-26) and `attention` of section 4.6.0
@@ -45,10 +46,11 @@ SPEC_PLATFORM_TYPES = (
 SPEC_CREDENTIAL_KINDS = (
     "github anthropic_api_key claude_subscription mailbox dfx_debug personal_rules kas"
     " cloudflare_pages"  # ADR-524 (contracts/changes/CFP-01.md)
+    " telegram_bot"  # ADR-706
 )
 SPEC_REQUEST_KINDS = (
     "github.connect claude.login credential.check mailbox.check github.pull_status vnc.open mac.restore process.profile"
-    " terminal.attach"
+    " terminal.attach telegram.link"
 )
 # 03-api.md section 6.1: the device endpoints (CTR-03 rows of INDEX.json) and the two live channels.
 SPEC_CHANNELS = {
@@ -106,7 +108,8 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
     # became of the pull requests of a task; E-50: a platform device joins every organization by itself; ADR-470: the
     # platform key; ADR-478: the personal rules of a workgroup; ADR-544: the device's end of a terminal tunnel; CI-02:
     # one pull-request link of an assigned workgroup for the CI controller; ADR-608: the central conflict watch;
-    # ADR-631: the handover of a CI check to a device with room; ADR-650: every operation that touched a pull request)
+    # ADR-631: the handover of a CI check to a device with room; ADR-650: every operation that touched a pull
+    # request; ADR-706: the state of the owner's Telegram bot)
     owners = (
         "KOR-33",
         "KOR-44",
@@ -126,6 +129,9 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-608",
         "ADR-631",
         "ADR-650",
+        "ADR-706",
+        "ADR-798",  # addendum 1: the feed of GitHub's webhook deliveries for the platform devices
+        "LOKI-01",  # ADR-775: the hub runs a session's log query
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {

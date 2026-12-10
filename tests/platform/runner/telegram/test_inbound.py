@@ -1,0 +1,928 @@
+"""ADR-706 section 4, inbound: every update kind, who may write, the hand-over to the orchestrator and its outcomes.
+
+The poller runs for real (`bridge.poll_once`) against the Bot API double through the runner's own Telegram client, the
+owner's record is sealed under the owner's `CK` and read from the credential hub, the store is a real PostgreSQL; the
+guest is the delivery's double (`support.guest`), as the modes suites have it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+
+from agent_runner.billing import pause
+from agent_runner.errors import RunnerError
+from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
+from agent_runner.orchestrator import store as orchestrator_store
+from agent_runner.sessions import records
+from agent_runner.sync.backoff import Backoff
+from agent_runner.telegram import bot, bridge, inbound, store, texts
+from agent_runner.telegram.bot import Account, Bot
+
+from ..credentials.kit import ALICE
+from .support import (
+    BOT_ID,
+    CHAT,
+    EVENT,
+    MAIN,
+    NEWER,
+    TOKEN,
+    USER,
+    Rig,
+    bot_body,
+    bot_of,
+    guest,
+    message,
+    pairing_of,
+    refusal,
+    run,
+)
+
+
+async def poll(rig: Rig, checked: dict[str, int] | None = None) -> float:
+    return await bridge.poll_once(rig.context, ALICE, Backoff(random=lambda: 0.5), {} if checked is None else checked)
+
+
+async def ready(rig: Rig, **session: Any) -> None:
+    """The owner's record, the hosted orchestrator's session and the bridge's row of the owner."""
+    await rig.record()
+    await rig.session(**session)
+    assert await bridge.targets(rig.context) == [ALICE]
+
+
+async def row(rig: Rig) -> store.Poll:
+    async with rig.env.pool.connection() as conn:
+        found = await store.poll(conn, ALICE)
+    assert found is not None
+    return found
+
+
+async def updates(rig: Rig) -> dict[int, tuple[str, int, str | None]]:
+    rows = await rig.rows("SELECT update_id, state, attempts, event_id::text FROM runner.telegram_update")
+    return {int(r[0]): (str(r[1]), int(r[2]), r[3]) for r in rows}
+
+
+def media(update_id: int, field: str) -> dict[str, Any]:
+    return message(update_id, None, extra={field: {"file_id": "fake-file", "file_unique_id": "fake"}})
+
+
+def test_every_update_kind(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only a linked account's own text in its private chat reaches the orchestrator; an authorized message of another
+    kind - a forwarded one too (`forward_origin`: another person wrote it) - gets the fixed text-only answer; everybody
+    and everything else gets no answer and is counted `refused`."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        # a server that sends what it was not asked for (more than `limit`, a kind outside `allowed_updates`): the
+        # bridge's own checks
+        rig.bot.strict = False
+        rig.bot.updates = [
+            media(1, "voice"),
+            media(2, "audio"),
+            media(3, "photo"),
+            media(4, "document"),
+            media(5, "sticker"),
+            media(6, "video"),
+            message(7, "changed", kind="edited_message"),
+            message(8, " \n "),
+            message(9, "news", user=None, chat=-100, chat_type="channel", kind="channel_post"),
+            message(10, "hi all", chat=-200, chat_type="group"),
+            message(11, "hi all", chat=-300, chat_type="supergroup"),
+            message(12, "no sender", user=None),
+            message(13, "a bot", is_bot=True),
+            message(14, "who knows", is_bot=None),
+            message(15, "a stranger", user=9999, chat=9999),
+            message(16, "changed", user=9999, chat=9999, kind="edited_message"),
+            message(17, "linked, other chat", chat=7777),
+            message(18, "odd sender", extra={"from": {"id": "5001", "is_bot": False}}),
+            {"update_id": 19, "callback_query": {"id": "1", "from": {"id": USER, "is_bot": False}}},
+            message(20, "hello orchestrator"),
+            message(21, "a text of someone else", extra={"forward_origin": {"type": "hidden_user", "date": 1}}),
+        ]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.TEXT_ONLY)] * 9
+        assert delivery.env.handed == [(MAIN, "hello orchestrator")]
+        found = await updates(rig)
+        assert {u for u, (state, _a, _e) in found.items() if state == store.ANSWERED} == {*range(1, 9), 21}
+        assert {u for u, (state, _a, _e) in found.items() if state == store.REFUSED} == set(range(9, 20))
+        assert found[20] == (store.ACCEPTED, 0, EVENT)
+        current = await row(rig)
+        assert (current.update_offset, current.state, current.refused, current.blocked) == (22, "ok", 11, 0)
+        # right after the batch `getUpdates(22, 0)` confirmed the offset at Telegram, which forgets every update below
+        # it; the next long poll asks from there, and the store forgets the settled rows
+        assert rig.bot.offsets == [0, 22]
+        assert rig.bot.updates == []
+        assert await poll(rig) == 0.0
+        assert rig.bot.offsets == [0, 22, 22]
+        assert await updates(rig) == {}
+        assert delivery.env.handed == [(MAIN, "hello orchestrator")]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_only_a_prompt_derives_its_event_id(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The HMAC of `prompt_id` is derived only for an update handed over as a prompt, never for a text-only answer or a
+    stranger's update."""
+    derived: list[int] = []
+    real = inbound.prompt_id
+
+    def counting(found: Any, update: Any) -> str:
+        derived.append(int(update["update_id"]))
+        return real(found, update)
+
+    monkeypatch.setattr(inbound, "prompt_id", counting)
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [media(1, "voice"), message(2, "a stranger", user=9999, chat=9999), message(3, "hello")]
+        assert await poll(rig) == 0.0
+        assert derived == [3]
+        assert delivery.env.handed == [(MAIN, "hello")]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_revoked_token_on_a_fixed_text_keeps_the_update(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Telegram refuses the token (`401`) for the fixed text of an update: nothing was delivered, so the update is kept
+    (`held`, its offset not confirmed) instead of settled without its text, and the owner is `token_revoked`."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        rig.bot.updates = [media(1, "voice")]
+        rig.bot.scripted["sendMessage"] = [refusal(401, "Unauthorized")]
+        assert await poll(rig) == bridge.IDLE_S
+        current = await row(rig)
+        assert (current.state, current.update_offset) == ("token_revoked", 0)
+        assert (await updates(rig))[1][:2] == (store.HELD, 1)
+        assert rig.bot.sent == []
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_service_message_in_a_linked_chat_gets_no_answer(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A service message in a linked account's private chat (a message pinned, the auto-delete timer changed): nobody
+    wrote it, so it is settled without an answer and not counted `refused` - no text-only reply; a stranger's is still
+    refused."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        pinned = {"message_id": 1, "date": 1795000000, "chat": {"id": CHAT, "type": "private"}, "text": "pinned"}
+        rig.bot.updates = [
+            message(1, None, extra={"pinned_message": pinned}),
+            message(2, None, extra={"message_auto_delete_timer_changed": {"message_auto_delete_time": 86400}}),
+            message(3, None, user=9999, chat=9999, extra={"pinned_message": pinned}),
+        ]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == []
+        assert delivery.env.handed == []
+        found = await updates(rig)
+        assert {u: state for u, (state, _a, _e) in found.items()} == {
+            1: store.ANSWERED,
+            2: store.ANSWERED,
+            3: store.REFUSED,
+        }
+        assert (await row(rig)).refused == 1
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_guest_without_the_telegram_route_gets_no_text(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A running orchestrator on a golden from before the guest change `ADR-706` (the real check: a VM the store does
+    not know counts as an older guest) gets no Telegram text: the update is kept, nothing is handed over."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch, current=None)
+        rig.bot.updates = [message(1, "for an older guest")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert delivery.env.handed == []
+        assert (await updates(rig))[1][:2] == (store.HELD, 1)
+        assert rig.bot.sent == []
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_removed_account_gets_nothing(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A record version without the account: its texts are refused like a stranger's and nothing is answered."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        await rig.record(bot_body(accounts=[]), version=2)
+        rig.bot.updates = [message(1, "still there?"), media(2, "voice")]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == []
+        assert delivery.env.handed == []
+        assert (await row(rig)).refused == 2
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_duplicates_create_one_prompt(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same update delivered twice - in one answer, or again after the daemon stopped before it confirmed the
+    offset - becomes one prompt."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [message(1, "once"), message(1, "once")]
+        assert await poll(rig) == 0.0
+        assert delivery.env.handed == [(MAIN, "once")]
+        # accepted, but the offset was not stored before the daemon stopped: Telegram delivers it again
+        async with rig.env.pool.connection() as conn:
+            await store.mark(conn, ALICE, 2, store.ACCEPTED, event_id=EVENT)
+        rig.bot.updates = [message(2, "twice?")]
+        assert await poll(rig) == 0.0
+        assert delivery.env.handed == [(MAIN, "once")]
+        assert (await row(rig)).update_offset == 3
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_the_offset_is_confirmed_only_after_acceptance(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`state_conflict` or `not_found` keep the update and stop the batch: its offset and the later ones wait; it is
+    offered again until the orchestrator takes it, at most `MAX_HOLDS` passes, then the fixed "not delivered" text."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        delivery.env.failures = [
+            GuestRefused("orchestrator", 409, "state_conflict"),
+            GuestRefused("orchestrator", 404, "not_found"),
+        ]
+        rig.bot.updates = [message(1, "first"), message(2, "second")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert (await row(rig)).update_offset == 0
+        assert (await updates(rig))[1] == (store.HELD, 1, inbound.prompt_id(bot_of(), message(1, "x")))
+        assert await poll(rig) == bridge.HOLD_S
+        assert (await updates(rig))[1] == (store.HELD, 2, inbound.prompt_id(bot_of(), message(1, "x")))
+        assert await poll(rig) == 0.0
+        assert delivery.env.handed == [(MAIN, "first")] * 3 + [(MAIN, "second")]
+        assert (await row(rig)).update_offset == 3
+        assert rig.bot.sent == []
+        # the bound: the last pass of a kept update answers "not delivered" and moves on
+        delivery.env.failures = [GuestRefused("orchestrator", 409, "state_conflict")]
+        rig.bot.updates = [message(3, "late")]
+        async with rig.env.pool.connection() as conn:
+            for _ in range(inbound.MAX_HOLDS - 1):
+                await store.mark(conn, ALICE, 3, store.HELD)
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.NOT_DELIVERED)]
+        assert (await updates(rig))[3][0] == store.ANSWERED
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_not_orchestrator_gets_the_not_running_text_at_once(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`409 state_conflict` with the cause `not_orchestrator` (the hub names no running hosted orchestrator for the
+    session) settles the update with the fixed "not running" text at once and the batch goes on; a `state_conflict`
+    with another cause is still kept."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        delivery.env.failures = [
+            GuestRefused("orchestrator", 409, "state_conflict", cause="not_orchestrator"),
+            GuestRefused("orchestrator", 409, "state_conflict", cause="other_cause"),
+        ]
+        rig.bot.updates = [message(1, "first"), message(2, "second")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert rig.bot.sent == [(CHAT, texts.NOT_RUNNING)]
+        found = await updates(rig)
+        assert found[1][0] == store.ANSWERED
+        assert found[2] == (store.HELD, 1, inbound.prompt_id(bot_of(), message(2, "x")))
+        assert (await row(rig)).update_offset == 2
+        assert await poll(rig) == 0.0
+        assert delivery.env.handed == [(MAIN, "first"), (MAIN, "second"), (MAIN, "second")]
+        assert (await updates(rig))[2] == (store.ACCEPTED, 1, EVENT)
+        assert (await row(rig)).update_offset == 3
+        assert rig.bot.sent == [(CHAT, texts.NOT_RUNNING)]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_an_unknown_outcome_is_handed_over_again_with_the_same_id(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A timeout, an unreachable guest, `unavailable` or any error nobody can tell: the update is kept and handed over
+    again at the next pass with the same event ID - a repeat the hub already holds is `prompt_taken` and settles it
+    `accepted` with no text, so nothing arrives twice. After `MAX_HOLDS` passes of unknown outcomes: `uncertain` with
+    the fixed "may not have arrived" text. `request_invalid`: nothing was sent and never will be - "not delivered"."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [message(1, "text 1")]
+        for failure in (
+            GuestUnreachable("orchestrator"),
+            GuestRefused("orchestrator", 503, "unavailable"),
+            RunnerError("guest_protocol", "orchestrator"),
+            ValueError("odd"),
+        ):
+            delivery.env.failures = [failure]
+            assert await poll(rig) == bridge.HOLD_S
+            assert (await updates(rig))[1][0] == store.HELD
+        assert rig.bot.sent == []
+        # the hub got the first hand-over after all: the repeat is `prompt_taken` - accepted, nothing sent
+        delivery.env.failures = [GuestRefused("orchestrator", 409, "id_conflict", cause="prompt_taken")]
+        assert await poll(rig) == 0.0
+        found = await updates(rig)
+        assert found[1] == (store.ACCEPTED, found[1][1], inbound.prompt_id(bot_of(), message(1, "x")))
+        assert len(set(delivery.env.prompt_ids)) == 1  # every hand-over of the update carried the same ID
+        assert rig.bot.sent == []
+        assert "deliver_unknown owner=" in rig.env.log()
+        # unknown outcomes until `MAX_HOLDS`: "may not have arrived", `uncertain`
+        monkeypatch.setattr(inbound, "MAX_HOLDS", 2)
+        rig.bot.updates = [message(2, "text 2")]
+        delivery.env.failures = [ValueError("odd"), GuestRefused("orchestrator", 503, "unavailable")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert await poll(rig) == 0.0
+        assert (await updates(rig))[2][0] == store.UNCERTAIN
+        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
+        assert "error=ValueError" in rig.env.log()
+        # `request_invalid`: "not delivered" at once
+        rig.bot.updates = [message(3, "text 3")]
+        delivery.env.failures = [GuestRefused("orchestrator", 400, "request_invalid")]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent[-1] == (CHAT, texts.NOT_DELIVERED)
+        assert (await row(rig)).update_offset == 4
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_an_unknown_outcome_never_ends_not_delivered(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-706 section 4: once a hand-over had an unknown outcome, the update keeps it on its row (`unknown`), and
+    holds for any other reason afterwards (`state_conflict` until `MAX_HOLDS`) end `uncertain` with "may not have
+    arrived" - never "not delivered" for a text that may have arrived. The same for an update found `delivering`."""
+    monkeypatch.setattr(inbound, "MAX_HOLDS", 3)
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [message(1, "maybe arrived")]
+        delivery.env.failures = [
+            GuestUnreachable("orchestrator"),
+            GuestRefused("orchestrator", 409, "state_conflict"),
+            GuestRefused("orchestrator", 409, "state_conflict"),
+        ]
+        assert await poll(rig) == bridge.HOLD_S
+        assert await poll(rig) == bridge.HOLD_S
+        assert await rig.rows("SELECT unknown FROM runner.telegram_update WHERE update_id = 1") == [(True,)]
+        assert await poll(rig) == 0.0
+        assert (await updates(rig))[1][0] == store.UNCERTAIN
+        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
+        # found `delivering` after a stop, then kept until the limit: "may not have arrived" as well
+        async with rig.env.pool.connection() as conn:
+            await store.mark(conn, ALICE, 2, store.DELIVERING)
+            await store.mark(conn, ALICE, 2, store.HELD)
+            await store.mark(conn, ALICE, 2, store.HELD)
+            await store.mark(conn, ALICE, 2, store.DELIVERING)
+        rig.bot.updates = [message(2, "cut")]
+        delivery.env.failures = [GuestRefused("orchestrator", 409, "state_conflict")]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent[-1] == (CHAT, texts.MAY_NOT_HAVE_ARRIVED)
+        assert (await updates(rig))[2][0] == store.UNCERTAIN
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_new_token_of_the_same_bot_keeps_the_event_id(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-706 section 4: the event ID is stored with the first hand-over and reused. A hand-over with an unknown
+    outcome, then a new token of the same bot (another HMAC key): the update is handed over again with the stored ID,
+    so the hub's repeat check holds and no second prompt arrives."""
+    new_token = f"{BOT_ID}:FAKE-new-token-not-real-0000000000000"
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [message(1, "maybe arrived")]
+        delivery.env.failures = [GuestUnreachable("orchestrator")]
+        assert await poll(rig) == bridge.HOLD_S
+        first = inbound.prompt_id(bot_of(), message(1, "x"))
+        assert await rig.rows("SELECT event_id::text FROM runner.telegram_update WHERE update_id = 1") == [(first,)]
+        rig.telegram.bots[new_token] = rig.bot
+        await rig.record(bot_body(token=new_token), version=2)
+        assert inbound.prompt_id(bot_of(token=new_token), message(1, "x")) != first
+        delivery.env.failures = [GuestRefused("orchestrator", 409, "id_conflict", cause="prompt_taken")]
+        await poll(rig)
+        assert delivery.env.prompt_ids == [first, first]
+        assert (await updates(rig))[1] == (store.ACCEPTED, 1, first)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_hand_over_cut_by_a_stop_is_handed_over_again(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An update found `delivering` was handed to the guest before the daemon stopped: handed over again with the same
+    event ID (the hub refuses a repeat as `prompt_taken`, so it arrives once); an account removed meanwhile settles it
+    `uncertain` with no text."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        async with rig.env.pool.connection() as conn:
+            await store.mark(conn, ALICE, 1, store.DELIVERING)
+            await store.mark(conn, ALICE, 2, store.DELIVERING)
+        rig.bot.updates = [message(1, "cut"), message(2, "cut", user=9999, chat=9999)]
+        assert await poll(rig) == 0.0
+        assert delivery.env.handed == [(MAIN, "cut")]
+        assert delivery.env.prompt_ids == [inbound.prompt_id(bot_of(), message(1, "cut"))]
+        assert rig.bot.sent == []
+        found = await updates(rig)
+        assert (found[1][0], found[2][0]) == (store.ACCEPTED, store.UNCERTAIN)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_paused_orchestrator_is_resumed_and_a_starting_one_awaited(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Paused: resumed by the existing path and the update kept until it runs. Starting, resuming, without a running
+    VM or before the delivery exists: kept."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, state="suspended")
+        delivery = guest(rig, monkeypatch, resumed_state="resuming")
+        rig.bot.updates = [message(1, "wake up")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert delivery.resumed == [MAIN]
+        assert "resume owner=" in rig.env.log()
+        assert "outcome=resumed" in rig.env.log()
+        # resuming after a resume that went through (its agent is starting): kept, not resumed twice
+        assert await poll(rig) == bridge.HOLD_S
+        assert delivery.resumed == [MAIN]
+        assert delivery.reasons == [records.TELEGRAM_WAKE]
+        assert delivery.backoffs == []
+        # its resumed agent is ready: the real journal rule makes the session `idle` (no prompt of the runner's queue
+        # follows a resume for a Telegram text), so the text is handed over
+        assert await rig.agent_ready(MAIN) == [("idle", None)]
+        async with rig.env.pool.connection() as conn:
+            now = await records.get(conn, MAIN)
+        assert now is not None
+        assert (now.state, now.resume_reason) == ("idle", records.TELEGRAM_WAKE)
+        guest(rig, monkeypatch, vm=False)
+        assert await poll(rig) == bridge.HOLD_S
+        monkeypatch.setattr(inbound, "deliverer_for", lambda _context: None)
+        assert await poll(rig) == bridge.HOLD_S
+        delivery = guest(rig, monkeypatch)
+        assert await poll(rig) == 0.0
+        assert delivery.env.handed == [(MAIN, "wake up")]
+        assert (await updates(rig))[1][:2] == (store.ACCEPTED, 4)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_resume_that_answers_retry_is_tried_again_after_its_backoff(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`prompts.resume` answers `retry` after the guest call (an unreachable guest) and leaves the session `resuming`
+    with a failed attempt counted (`Resumer.attempts`): the bridge backs off as `prompts.deliver` does
+    (`Deliverer.backoff`), resumes nothing while the backoff runs, and a later pass resumes the `resuming` session
+    again; once a resume went through - also one of another path, which clears the count - it is not resumed again."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, state="suspended")
+        delivery = guest(rig, monkeypatch, outcome="retry", resumed_state="resuming")
+        rig.bot.updates = [message(1, "wake up")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert (delivery.resumed, delivery.backoffs) == ([MAIN], [MAIN])
+        assert "outcome=retry" in rig.env.log()
+        assert await poll(rig) == bridge.HOLD_S  # the backoff runs: nothing is resumed
+        assert delivery.resumed == [MAIN]
+        delivery.waiting.clear()  # the backoff ran out
+        delivery.outcome = "resumed"
+        assert await poll(rig) == bridge.HOLD_S  # `resuming`, left so by the bridge's own `retry`: resumed again
+        assert (delivery.resumed, delivery.backoffs) == ([MAIN, MAIN], [MAIN])
+        assert await poll(rig) == bridge.HOLD_S  # still `resuming`, but that resume went through
+        assert delivery.resumed == [MAIN, MAIN]
+        # a retry again, then a delivery of the hub resumes the session (its resume clears the count): not resumed twice
+        delivery.outcome = "retry"
+        await rig.state(MAIN, "suspended")
+        assert await poll(rig) == bridge.HOLD_S
+        assert delivery.attempts == {MAIN: 1}
+        delivery.waiting.clear()
+        delivery.attempts.clear()  # another path's resume went through: `resuming` while its agent starts
+        assert await poll(rig) == bridge.HOLD_S
+        assert delivery.resumed == [MAIN, MAIN, MAIN]
+        assert (await updates(rig))[1][:2] == (store.HELD, 6)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_paused_orchestrator_without_credit_stays_paused(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its organization's credit is used up (`pause.deferred`, as `prompts.deliver` resumes and wakes): no resume, the
+    update is kept; once the pause no longer holds, the session read under the lock is resumed."""
+    deferred: list[tuple[Any, str, str]] = []
+    holds = [True]
+
+    def paused(env: Any, session: Any) -> bool:
+        deferred.append((env, session.id, session.state))
+        return holds[0]
+
+    monkeypatch.setattr(pause, "deferred", paused)
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, state="suspended")
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [message(1, "wake up")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert delivery.resumed == []
+        assert deferred == [(delivery.env, MAIN, "suspended")]
+        assert "resume owner=" not in rig.env.log()
+        assert (await updates(rig))[1][:2] == (store.HELD, 1)
+        holds[0] = False
+        assert await poll(rig) == bridge.HOLD_S
+        assert delivery.resumed == [MAIN]
+        assert "outcome=resumed" in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_session_resumed_before_the_lock_is_not_resumed_again(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The session read `suspended`, but a delivery or a wake resumed it while this pass waited for the delivery's lock:
+    the session is read again under the lock and not resumed a second time; the update is kept. While it waits, the
+    bridge counts in the delivery's `wanted` like a prompt delivery, so a holder of the lock (the branch keeper) gives
+    way."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, state="suspended")
+        delivery = guest(rig, monkeypatch)
+        held = delivery.lock(MAIN)
+        await held.acquire()  # another path (a delivery, a wake, the branch keeper) holds the session's lock
+        rig.bot.updates = [message(1, "wake up")]
+        waiting = asyncio.create_task(poll(rig))
+        for _ in range(200):
+            if MAIN in delivery.wanted:
+                break
+            await asyncio.sleep(0.01)
+        assert delivery.wanted == {MAIN: 1}
+        await rig.state(MAIN, "resuming")  # the other path resumed it before this one got the lock
+        held.release()
+        assert await waiting == bridge.HOLD_S
+        assert delivery.wanted == {}
+        assert delivery.resumed == []
+        assert "resume owner=" not in rig.env.log()
+        assert (await updates(rig))[1][:2] == (store.HELD, 1)
+
+    run(store_dsn, monkeypatch, body)
+
+
+async def revoke(rig: Rig) -> None:
+    """The hub revoked the orchestrator of the running session (`runner.orchestrator` `ended`)."""
+    await rig.rows("UPDATE runner.orchestrator SET state = 'ended' WHERE session_id = %s RETURNING session_id", MAIN)
+
+
+@pytest.mark.parametrize("ended", ["stopped", "failed", "stopping", "revoked", "unknown"])
+def test_an_ended_orchestrator_gets_the_fixed_text_and_nothing_starts(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, ended: str
+) -> None:
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        if ended == "unknown":
+            await rig.rows("DELETE FROM runner.session WHERE id = %s RETURNING id", MAIN)
+        elif ended == "revoked":
+            await revoke(rig)
+        else:
+            await rig.state(MAIN, ended)
+        rig.bot.updates = [message(1, "are you there?")]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.NOT_RUNNING)]
+        assert delivery.env.handed == []
+        assert delivery.resumed == []
+        assert (await updates(rig))[1][0] == store.ANSWERED
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_the_updates_go_to_the_session_the_second_status_was_sent_for(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub is asked again after the long poll; the updates are handled with the row that status was sent for, not
+    the one read before it: a newer main session of the orchestrator `store.serve` put into the row in between gets
+    the text."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [message(1, "hello")]
+        original = bridge.serving
+
+        async def serving(context: Any, owner: str, wait: Backoff, *, sent: list[store.Poll] | None = None) -> Any:
+            if sent is not None:  # the status after the long poll: a newer session enters the row just before it
+                await rig.session(NEWER, created=datetime(2026, 11, 26, tzinfo=UTC))
+                await bridge.targets(rig.context)
+            return await original(context, owner, wait, sent=sent)
+
+        monkeypatch.setattr(bridge, "serving", serving)
+        assert await poll(rig) == 0.0
+        assert delivery.env.handed == [(NEWER, "hello")]
+        assert rig.hub.sessions[-1] == NEWER
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_an_orchestrator_that_ended_before_the_record_came_answers(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-706 section 10: the session ran without a bot, ended, and the hub's profiles no longer list it; the record
+    the user connects afterwards still reaches it - the bridge remembered the session while it ran - so a text gets
+    the fixed "not running" text and the hub a status of that session."""
+
+    async def body(rig: Rig) -> None:
+        await rig.session()
+        assert await bridge.targets(rig.context) == []  # no record yet: no task, but the session is remembered
+        await rig.state(MAIN, "stopped")
+        await rig.rows("UPDATE runner.profile_state SET section = jsonb_set(section, '{sessions}', '{}') RETURNING 1")
+        await rig.record()
+        assert await bridge.targets(rig.context) == [ALICE]
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [message(1, "are you there?")]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.NOT_RUNNING)]
+        assert delivery.env.handed == []
+        assert (await updates(rig))[1][0] == store.ANSWERED
+        found = await row(rig)
+        assert (found.session_id, found.served) == (MAIN, True)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_hub_that_still_sees_the_orchestrator_starting_keeps_the_text(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The runner sees the session running and its orchestrator registered, but the hub's phase is still `starting`
+    (or `waiting`): the tool refuses with `orchestrator_starting` (`409 state_conflict` with that cause), and the text
+    is kept - never "not running" - and handed over again at the next pass with the same event ID."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        delivery.env.failures = [GuestRefused("orchestrator", 409, "state_conflict", cause="orchestrator_starting")]
+        rig.bot.updates = [message(1, "are you there?")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert rig.bot.sent == []
+        assert (await updates(rig))[1] == (store.HELD, 1, inbound.prompt_id(bot_of(), message(1, "x")))
+        assert await poll(rig) == 0.0
+        assert delivery.env.handed == [(MAIN, "are you there?"), (MAIN, "are you there?")]
+        assert (await updates(rig))[1][0] == store.ACCEPTED
+        assert rig.bot.sent == []
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_starting_orchestrator_keeps_the_text(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The session runs but its orchestrator's keys are not registered yet (no `runner.orchestrator` row: it is
+    starting): the text is kept - never answered "not running" - and handed over once the orchestrator is claimed."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, claimed=False)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [message(1, "are you there?")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert rig.bot.sent == []
+        assert (await updates(rig))[1][0] == store.HELD
+        async with rig.env.pool.connection() as conn:
+            await orchestrator_store.register(conn, MAIN, pairing_of(MAIN), datetime(2026, 11, 25, tzinfo=UTC))
+        assert await poll(rig) == 0.0
+        assert delivery.env.handed == [(MAIN, "are you there?")]
+        assert rig.bot.sent == []
+
+    run(store_dsn, monkeypatch, body)
+
+
+async def kept_unknown(rig: Rig, update_id: int) -> None:
+    """The update was kept after a hand-over whose outcome nobody can tell (`unknown` on its row)."""
+    async with rig.env.pool.connection() as conn:
+        await store.mark(conn, ALICE, update_id, store.HELD, unknown=True)
+
+
+@pytest.mark.parametrize("path", ["ended", "not_relaying", "not_orchestrator", "request_invalid"])
+def test_a_text_that_may_have_arrived_is_never_answered_otherwise(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """ADR-706 section 4: once a hand-over of an update had an unknown outcome, every path that would answer "not
+    running" or "not delivered" - an ended session, a session not relaying, `not_orchestrator`, `request_invalid` -
+    settles it `uncertain` with "may not have arrived" and nothing else; nothing is counted `refused`."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        if path == "ended":
+            await rig.state(MAIN, "stopped")
+        elif path == "not_relaying":
+            await revoke(rig)
+        elif path == "not_orchestrator":
+            delivery.env.failures = [GuestRefused("orchestrator", 409, "state_conflict", cause="not_orchestrator")]
+        elif path == "request_invalid":
+            delivery.env.failures = [GuestRefused("orchestrator", 400, "request_invalid")]
+        await kept_unknown(rig, 1)
+        rig.bot.updates = [message(1, "maybe arrived")]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
+        assert (await updates(rig))[1][0] == store.UNCERTAIN
+        assert (await row(rig)).refused == 0
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_an_account_unlinked_while_its_text_may_have_arrived(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-706 section 4: an update kept after an unknown outcome whose account is unlinked meanwhile settles
+    `uncertain`, not counted `refused`, with no text to the chat that is no longer linked (as one found
+    `delivering`)."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        await kept_unknown(rig, 1)
+        await rig.record(bot_body(accounts=[]), version=2)
+        rig.bot.updates = [message(1, "maybe arrived")]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == []
+        assert delivery.env.handed == []
+        assert (await updates(rig))[1][0] == store.UNCERTAIN
+        assert (await row(rig)).refused == 0
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_fixed_texts_to_a_blocked_chat_and_a_revoked_token(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fixed text goes at most once: a `403` counts a blocked chat and is not tried again; a `429` was not delivered,
+    so the update is kept (`held`, its offset not confirmed) and gets its text once after the pause; a `401` stops the
+    bridge (`token_revoked`) until the record changes."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        rig.bot.scripted["sendMessage"] = [refusal(403, "Forbidden: bot was blocked"), refusal(429, retry_after=3)]
+        rig.bot.updates = [media(1, "voice"), media(2, "photo")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert (await row(rig)).blocked == 1
+        assert "fixed_text_failed owner=" in rig.env.log()
+        assert "kind=rate_limited" in rig.env.log()
+        assert rig.bot.sent == []
+        assert {u: state for u, (state, _a, _e) in (await updates(rig)).items()} == {
+            1: store.ANSWERED,
+            2: store.HELD,
+        }
+        assert (await row(rig)).update_offset == 2
+        rig.env.clock.now += 3  # the bot's pause after the `429` is over
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.TEXT_ONLY)]  # the text of update 2, once; update 1's is not tried again
+        assert (await row(rig)).update_offset == 3
+        rig.bot.scripted["sendMessage"] = [refusal(401, "Unauthorized")]
+        rig.bot.updates = [media(3, "voice")]
+        assert await poll(rig) == bridge.IDLE_S
+        assert (await row(rig)).state == "token_revoked"
+        calls = len(rig.bot.calls)
+        assert await poll(rig) == bridge.IDLE_S  # nothing is polled until the record changes
+        assert len(rig.bot.calls) == calls
+        await rig.record(version=2)
+        assert await poll(rig) == 0.0
+        assert (await row(rig)).state == "ok"
+        assert TOKEN not in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_pause_set_between_the_check_and_the_send_keeps_the_text(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-706 section 6: the mirror's `429` lands after the fixed text checked the pause and stored the update
+    `answered`: the client refuses the text before any request (nothing was delivered), the update goes back to `held`,
+    and after the pause its text goes once."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        original = inbound._mark
+
+        async def mark(context: Any, owner: str, update_id: int, state: str, event_id: str | None = None) -> None:
+            await original(context, owner, update_id, state, event_id)
+            if state == store.ANSWERED:
+                bot.pause_of(context, owner, BOT_ID).hold(4)  # the mirror's `429` meanwhile
+
+        monkeypatch.setattr(inbound, "_mark", mark)
+        rig.bot.updates = [media(1, "voice")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert "sendMessage" not in rig.bot.calls
+        assert (await updates(rig))[1] == (store.HELD, 1, None)
+        assert (await row(rig)).update_offset == 0
+        monkeypatch.setattr(inbound, "_mark", original)
+        rig.env.clock.now += 4
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.TEXT_ONLY)]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.TEXT_ONLY)]  # once
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_fixed_text_is_not_tried_while_the_bot_is_paused(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """While the bot's pause holds when a fixed text is due, it is not tried: the update is kept (`held`, nothing
+    settled) and gets its text once after the pause."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        current = await row(rig)
+        async with bot.opened(rig.context, ALICE) as (found, client):
+            bot.pause_of(rig.context, ALICE, BOT_ID).hold(5)
+            assert await inbound.handle(rig.context, current, found, client, media(1, "voice")) == inbound.WAIT
+            assert (await updates(rig))[1] == (store.HELD, 1, None)
+            assert "sendMessage" not in rig.bot.calls
+            rig.env.clock.now += 5
+            assert await inbound.handle(rig.context, current, found, client, media(1, "voice")) == inbound.SETTLED
+            assert await inbound.handle(rig.context, current, found, client, media(1, "voice")) == inbound.SETTLED
+        assert rig.bot.sent == [(CHAT, texts.TEXT_ONLY)]
+        assert (await updates(rig))[1][0] == store.ANSWERED
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_may_not_have_arrived_waits_for_the_pause_and_keeps_unknown(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `429` on "may not have arrived": the update is kept with `unknown` on its row (never logged `uncertain`
+    before it is), and after the pause it gets that text once - never another one."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        await rig.state(MAIN, "stopped")
+        await kept_unknown(rig, 1)
+        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
+        rig.bot.updates = [message(1, "maybe arrived")]
+        assert await poll(rig) == bridge.HOLD_S
+        found = await rig.rows("SELECT state, unknown FROM runner.telegram_update WHERE update_id = 1")
+        assert found == [(store.HELD, True)]
+        assert "uncertain owner=" not in rig.env.log()
+        rig.env.clock.now += 3
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
+        assert (await updates(rig))[1][0] == store.UNCERTAIN
+        assert "uncertain owner=" in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+@pytest.mark.parametrize("unknown", [False, True])
+def test_orchestrator_starting_until_the_bound_ends_by_the_hand_over_outcome(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, unknown: bool
+) -> None:
+    """ADR-706 section 4: an update kept for `orchestrator_starting` until `MAX_HOLDS` ends with "not delivered", or
+    with "may not have arrived" (`uncertain`) when an earlier hand-over of it had an unknown outcome (`unknown` on its
+    row)."""
+    monkeypatch.setattr(inbound, "MAX_HOLDS", 2)
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        starting = GuestRefused("orchestrator", 409, "state_conflict", cause="orchestrator_starting")
+        rig.bot.updates = [message(1, "are you there?")]
+        if unknown:
+            await kept_unknown(rig, 1)  # one pass kept already
+            delivery.env.failures = [starting]
+        else:
+            delivery.env.failures = [starting, starting]
+            assert await poll(rig) == bridge.HOLD_S
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED if unknown else texts.NOT_DELIVERED)]
+        assert (await updates(rig))[1][0] == (store.UNCERTAIN if unknown else store.ANSWERED)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_an_answer_without_an_event_id_is_accepted_without_one() -> None:
+    assert inbound._event_id({"event_id": "not-a-uuid"}) is None
+    assert inbound._event_id({"event_id": 7}) is None
+    assert inbound._event_id(None) is None
+    assert inbound._event_id({"event_id": EVENT.upper()}) == EVENT
+
+
+def test_classify_reads_only_the_documented_fields() -> None:
+    accounts = (Account(USER, CHAT, "2026-11-21T12:00:00.000Z"),)
+    linked = Bot(version=1, bot_id=1, accounts=accounts, username="fake_test_bot")
+    assert inbound.classify({"update_id": 1}, linked).action == inbound.REFUSE
+    assert inbound.classify(message(1, "/start"), linked).action == inbound.START
+    assert inbound.classify(message(1, "/start@fake_test_bot ABCD2345"), linked).action == inbound.START
+    assert inbound.classify(message(1, "/start@FAKE_Test_Bot ABCD2345"), linked).action == inbound.START
+    # addressed to another bot, or to any bot while the record names no username: text like any other
+    assert inbound.classify(message(1, "/start@other_test_bot ABCD2345"), linked).action == inbound.PROMPT
+    nameless = Bot(version=1, bot_id=1, accounts=accounts)
+    assert inbound.classify(message(1, "/start@fake_test_bot ABCD2345"), nameless).action == inbound.PROMPT
+    assert inbound.classify(message(1, "/start ABCD2345"), nameless).action == inbound.START
+    stranger = message(1, "/start@other_test_bot ABCD2345", user=9999, chat=9999)
+    assert inbound.classify(stranger, linked).action == inbound.REFUSE
+    assert inbound.classify(message(1, "   "), linked).action == inbound.TEXT_ONLY
+    assert inbound.classify(message(1, "/started"), linked).action == inbound.PROMPT
+    assert inbound.classify(message(1, "/start", kind="edited_message"), linked).action == inbound.TEXT_ONLY
+    assert inbound.classify(message(1, "x", extra={"chat": "private"}), linked).action == inbound.REFUSE
+    assert inbound.classify(message(1, "hi", user=9999, chat=9999), linked).action == inbound.REFUSE

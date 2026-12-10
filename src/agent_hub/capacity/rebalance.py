@@ -1,0 +1,354 @@
+"""Who asks a device to release a main session (ADR-631 sections 2, 4 and 6 step 5).
+
+- **The job `capacity.rebalance`** (`run`, every `INTERVAL_SECONDS` in every hub process): it clears the marks nobody
+  answered (`marks.expire`, also with the gate off), then, only behind the gate `AGENT_HUB_CAPACITY_MOVE`, takes the
+  newest main sessions of the open tasks on every short device (`room.is_short`) in turn - never asked first, then
+  asked longest ago, then longest unused (the hub time of their newest transition; `candidates`) -, and asks at most
+  `REBALANCE_PER_ROUND` of them per device and round (`consider`; the marks requested for the device within the last
+  `INTERVAL_SECONDS` are counted under the audit lock, so the bound holds across hub processes, `requested_lately`):
+  - an `idle` or `suspended` one between its turns, unless its task moved within `marks.MOVE_COOLDOWN` (a move only,
+    `task.moved_at`; never after `busy` or a timeout; a task with `move_after_turn` does not wait for it), is bound to
+    its device or is busy (`marks.bound_to_device`, `marks.busy`);
+  - a `working` one whose task has a work start that had waited longer than the scheduler's `WORK_WAIT_SECONDS` in
+    the device's queue when it was sampled (`room.waiting_work`),
+    with a cut (section 6) when the bound holds (`marks.cut_prompt`) - the cut does not wait for the cooldown -;
+    otherwise its task gets the mark `move_after_turn`. A turn whose cut the device refused (`busy`, which sets
+    `move_after_turn`) is not asked again (`refused_cut`): it moves after its end, and the round neither holds its
+    prompts nor refuses its operations nor counts it against `REBALANCE_PER_ROUND`.
+  Both compute the candidates and their room first, without a lock (`room.plan`), then take the audit lock and the
+  task and session rows `FOR UPDATE SKIP LOCKED` (as `failover.sweep`: the job never waits on a row) and only re-read
+  the bookings (`room.pick`). A task's need counts only the fresh samples of its work VMs on its own device
+  (`room.need_mib`, `room.FRESH_SAMPLE`), so a long unused task is not held back, and blocks no other move, by work
+  VMs torn down long ago or by CI VMs of another device.
+- **The prompt path** (`prepare` before `append_events`, `on_prompt` after `lock_task`, called by
+  `agent_hub.tasks.service.add_prompt`): a prompt to an `idle` or `suspended` main session on a short device asks for
+  the release right away, without the cooldown, and is held back with the session's other prompts; the room is computed
+  at the start of the transaction, before the audit lock, and only the bookings are read again under it.
+- **After a turn** (`prepare_after_turn` in the outbox handler before the transition takes a lock, `after_turn` in
+  `agent_hub.sessions.transitions.apply` when the newest main session of a task with `move_after_turn` becomes
+  `idle`): the release is asked at once, without the cooldown, while the device is still short (else the mark
+  `move_after_turn` is dropped).
+- **The room before the locks on every path** (section 1): the job, the prompt and the end of a turn above, and the
+  placement of a moved task's next session - at the end of the released session (the device's end, the sweep, the
+  watchdog) and at the next follow-up (`agent_hub.sessions.prompts.move_plan`, `task_move_plan`) - compute the
+  candidates and their room without a lock (`room.plan`); under the audit lock only the bookings are read again
+  (`room.pick`).
+- **The gate**: with `AGENT_HUB_CAPACITY_MOVE` off nothing is asked or refused, an open mark holds nothing back, and
+  the after-turn path writes nothing; the job still clears the marks nobody answered, so switching the gate off strands
+  no mark, and a session `stopping` for a move still holds its prompts for the next session (`marks.held`).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.capacity import marks, room
+from agent_hub.db.pool import transaction
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import TaskRow
+
+Connection = psycopg.Connection[Any]
+INTERVAL_SECONDS = 15.0
+REBALANCE_PER_ROUND = 2
+"""Releases per short device and round (section 4): the targets get the checkpoints and starts one after another."""
+WAITING = ("idle", "suspended")
+"""States of a main session between its turns."""
+_TASK = "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s"
+_NEWEST = (
+    "s.id = (SELECT n.id FROM hub.session n WHERE n.task_id = s.task_id AND n.depth = 0"
+    " ORDER BY n.created_at DESC, n.id DESC LIMIT 1)"
+)
+"""SQL over `hub.session s`: the newest main session of its task."""
+
+
+def _task(connection: Connection, task_id: UUID | str) -> TaskRow:
+    return TaskRow(*cast(tuple[Any, ...], connection.execute(_TASK, (task_id,)).fetchone()))
+
+
+def cooling(moved_at: datetime | None, now: datetime) -> bool:
+    """The task moved within `marks.MOVE_COOLDOWN` (the job's cooldown between turns, section 2)."""
+    return moved_at is not None and moved_at > now - marks.MOVE_COOLDOWN
+
+
+def candidates(connection: Connection, device_id: str) -> list[tuple[UUID, UUID]]:
+    """`(task, session)` of the newest main sessions of the open tasks on the device that are between their turns or
+    working, without an open mark, in turn: never asked first, then asked longest ago (`release_requested_at`), then
+    longest unused. A session that answered `busy` or did not answer keeps its request time, so it goes to the end of
+    the order and the round asks the device's other sessions first (no session that keeps answering `busy` takes the
+    round's releases every time)."""
+    return [
+        (UUID(str(row[0])), UUID(str(row[1])))
+        for row in connection.execute(
+            "SELECT s.task_id, s.id FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.device_id = %s"
+            f" AND s.depth = 0 AND s.state IN ('idle', 'suspended', 'working') AND t.state <> 'closed' AND {_NEWEST}"
+            f" AND NOT {marks.OPEN_SQL} ORDER BY s.release_requested_at ASC NULLS FIRST,"
+            " (SELECT max(x.received_at) FROM hub.session_transition x WHERE x.session_id = s.id), s.id",
+            (device_id,),
+        ).fetchall()
+    ]
+
+
+def _locked(connection: Connection, device: room.Device, pair: tuple[UUID, UUID], now: datetime) -> str | None:
+    """Under the audit lock: the state of the main session when the task and the session are free (`SKIP LOCKED`),
+    the task is open, the session still runs on the device without a mark, the task is not bound to its device, and -
+    between turns - it did not move within the cooldown, unless it waits for its move after a turn (`move_after_turn`:
+    the end of that turn asks without the cooldown, and so does the round that finds it between turns); None
+    otherwise."""
+    task_id, session_id = pair
+    connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    task = connection.execute(_TASK + " FOR UPDATE SKIP LOCKED", (task_id,)).fetchone()
+    session = connection.execute(
+        f"SELECT s.state, s.device_id, {marks.OPEN_SQL}, t.moved_at, t.move_after_turn FROM hub.session s"
+        " JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s FOR UPDATE OF s SKIP LOCKED",
+        (session_id,),
+    ).fetchone()
+    if task is None or session is None or task[4] == "closed" or str(session[1]) != device.device_id or session[2]:
+        return None
+    cools = session[4] is None and cooling(session[3], now)
+    if (session[0] in WAITING and cools) or marks.bound_to_device(connection, task_id, session_id) is not None:
+        return None
+    return str(session[0])
+
+
+def _cut(connection: Connection, device: room.Device, pair: tuple[UUID, UUID], now: datetime) -> str | None:
+    """The prompt of a working main session's turn to cut (section 6), None when there is no waiting start of the
+    task, when the task waits for its move after this turn already (`refused_cut`), or when the bound does not hold -
+    then the task gets `move_after_turn`."""
+    task_id, session_id = pair
+    if str(task_id) not in room.waiting_work(device.queue) or refused_cut(connection, task_id, session_id):
+        return None
+    prompt = marks.cut_prompt(connection, task_id, session_id)
+    if prompt is None:
+        connection.execute(
+            "UPDATE hub.task SET move_after_turn = COALESCE(move_after_turn, %s) WHERE id = %s", (now, task_id)
+        )
+    return prompt
+
+
+def refused_cut(connection: Connection, task_id: UUID | str, session_id: UUID | str) -> bool:
+    """The device answered `busy` to a cut of the main session's current turn (a cut requested since the hub recorded
+    the turn's newest `working`) and the task waits for its move after that turn (`move_after_turn`, set by that
+    answer, `marks.settle`): the job does not ask for the cut again - each ask would hold the turn's prompts, refuse its
+    operations with 503 and use one of `REBALANCE_PER_ROUND`, and a new request would clear `move_after_turn`. A cut the
+    hub's pre-filter did not ask for is no refusal: the round tries the next one again."""
+    row = connection.execute(
+        "SELECT EXISTS (SELECT 1 FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s AND t.id = %s"
+        " AND t.move_after_turn IS NOT NULL AND s.release_cut AND s.release_outcome = 'busy'"
+        " AND s.release_requested_at >= (SELECT max(x.received_at) FROM hub.session_transition x"
+        " WHERE x.session_id = s.id AND x.state = 'working'))",
+        (session_id, task_id),
+    ).fetchone()
+    return bool(cast(tuple[bool], row)[0])
+
+
+def requested_lately(connection: Connection, device_id: str, now: datetime) -> int:
+    """The release marks requested for main sessions on the device within the last `INTERVAL_SECONDS`, by any hub
+    process and on any path (read under the audit lock, which every writer of a mark holds): `REBALANCE_PER_ROUND`
+    counts per short device and round across hub processes, not per process."""
+    row = connection.execute(
+        "SELECT count(*) FROM hub.session WHERE device_id = %s AND release_requested_at > %s",
+        (device_id, now - timedelta(seconds=INTERVAL_SECONDS)),
+    ).fetchone()
+    return int(cast(tuple[int], row)[0])
+
+
+def consider(
+    connection: Connection,
+    device: room.Device,
+    pair: tuple[UUID, UUID],
+    now: datetime,
+    *,
+    online: int,
+    effects: Effects,
+) -> bool:
+    """Ask the device to release the main session of `pair` (task, session) (module docstring, the job); whether it
+    was asked."""
+    task_id, session_id = pair
+    chosen = room.plan(connection, _task(connection, task_id), device, now, online)
+    state = _locked(connection, device, pair, now) if chosen.candidates else None
+    if state is not None and requested_lately(connection, device.device_id, now) >= REBALANCE_PER_ROUND:
+        return False
+    prompt = None
+    if state == "working":
+        prompt = _cut(connection, device, pair, now)
+        due = prompt is not None
+    else:
+        due = state in WAITING and marks.busy(connection, task_id) is None
+    target = room.pick(connection, chosen, now) if due else None
+    if target is None:
+        return False
+    marks.request(
+        connection,
+        target.device_id,
+        now,
+        effects,
+        session_id=session_id,
+        device_id=device.device_id,
+        task_id=task_id,
+        need_mib=chosen.need_mib,
+        prompt_event_id=prompt,
+    )
+    return True
+
+
+def run(context: Any) -> int:
+    """One round of the job (module docstring); the number of releases asked. The marks nobody answered are cleared
+    also while the gate is off, so switching it off strands no mark; only the requests need the gate."""
+    online = context.config.device_online_seconds
+    with transaction(context.pool) as connection:
+        stale = marks.overdue(connection, context.clock())
+    for session_id in stale:
+        effects = Effects()
+        with transaction(context.pool) as connection:
+            marks.expire(connection, session_id, context.clock(), effects)
+        effects.flush()
+    if not context.config.capacity_move:
+        return 0
+    with transaction(context.pool) as connection:
+        now = context.clock()
+        short = [item for item in room.devices(connection, now, online).values() if room.is_short(item)]
+        listed = {item.device_id: candidates(connection, item.device_id) for item in short}
+    asked = 0
+    for device in short:
+        count = 0
+        for pair in listed[device.device_id]:
+            if count >= REBALANCE_PER_ROUND:
+                break
+            effects = Effects()
+            with transaction(context.pool) as connection:
+                count += consider(connection, device, pair, context.clock(), online=online, effects=effects)
+            effects.flush()
+        asked += count
+    return asked
+
+
+@dataclass(frozen=True)
+class Early:
+    """The room of a task whose main session waits on a short device, computed before the audit lock (`prepare`)."""
+
+    session_id: str
+    plan: room.Plan
+    now: datetime
+    """The hub time of the prompt."""
+
+
+def prepare(connection: Connection, config: Any, task_id: UUID, now: datetime) -> Early | None:
+    """At the start of a prompt's transaction, without a lock: the room of the task when the gate is on and its newest
+    main session waits (`idle`, `suspended`) on a short device and another device has room; None otherwise."""
+    if not config.capacity_move:
+        return None
+    row = connection.execute(
+        "SELECT id, device_id, state FROM hub.session WHERE task_id = %s AND depth = 0"
+        " ORDER BY created_at DESC, id DESC LIMIT 1",
+        (task_id,),
+    ).fetchone()
+    if row is None or row[1] is None or row[2] not in WAITING:
+        return None
+    source = room.device(connection, row[1], now)
+    if not room.is_short(source):
+        return None
+    chosen = room.plan(connection, _task(connection, task_id), source, now, config.device_online_seconds)
+    return Early(str(row[0]), chosen, now) if chosen.candidates else None
+
+
+def _movable(connection: Connection, task_id: UUID, session_id: UUID) -> bool:
+    """Neither bound to its device nor busy (`marks.bound_to_device`, `marks.busy`)."""
+    return marks.bound_to_device(connection, task_id, session_id) is None and marks.busy(connection, task_id) is None
+
+
+def on_prompt(
+    connection: Connection, early: Early | None, task: TaskRow, session: Any, *, gate: bool, effects: Effects
+) -> bool:
+    """After `lock_task` of a prompt to the task's live main session `session` (`SessionRow`): whether the hub holds
+    the prompt back - the session is held already, or the prompt asks for its release now (module docstring). With the
+    gate off no release is asked and only a session `stopping` for a move that no person asked to stop holds it
+    (`marks.held`), so its end creates the next session with it."""
+    if marks.held(connection, [str(session.id)], gate=gate):
+        return True
+    if early is None or early.session_id != str(session.id) or session.state not in WAITING:
+        return False
+    now = early.now
+    target = room.pick(connection, early.plan, now) if _movable(connection, task.id, session.id) else None
+    if target is None:
+        return False
+    marks.request(
+        connection,
+        target.device_id,
+        now,
+        effects,
+        session_id=session.id,
+        device_id=session.device_id,
+        task_id=task.id,
+        need_mib=early.plan.need_mib,
+    )
+    return True
+
+
+@dataclass(frozen=True)
+class AfterTurn:
+    """The room of a task with `move_after_turn` whose main session reports `idle`, computed by the outbox handler
+    before the transition takes any lock (`prepare_after_turn`); `plan` None: its device is not short any more."""
+
+    plan: room.Plan | None
+    now: datetime
+
+
+def prepare_after_turn(
+    connection: Connection, session_id: UUID | str, now: datetime, *, gate: bool, online: int
+) -> AfterTurn | None:
+    """Without a lock, before an `idle` of a main session is applied: the room of its task when the gate is on and the
+    task carries `move_after_turn` (module docstring, "After a turn"); None otherwise."""
+    if not gate:
+        return None
+    row = connection.execute(
+        "SELECT s.device_id, t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason FROM hub.session s"
+        " JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s AND s.depth = 0 AND t.move_after_turn IS NOT NULL",
+        (session_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    source = room.device(connection, row[0], now)
+    if not room.is_short(source):
+        return AfterTurn(None, now)
+    return AfterTurn(room.plan(connection, TaskRow(*row[1:]), source, now, online), now)
+
+
+def after_turn(
+    connection: Connection, task: TaskRow, session: Any, prepared: AfterTurn | None, effects: Effects
+) -> bool:
+    """The main session `session` (`SessionRow`) of a task with `move_after_turn` became `idle` (module docstring);
+    under the transition's locks only the bookings are read again (`room.pick` of the plan `prepared` computed before
+    them). Nothing happens without `prepared` (the gate is off, or no move was due); whether the release was asked."""
+    if prepared is None:
+        return False
+    row = connection.execute(
+        f"SELECT t.move_after_turn IS NOT NULL, EXISTS (SELECT 1 FROM hub.session s WHERE s.id = %s AND {_NEWEST})"
+        " FROM hub.task t WHERE t.id = %s",
+        (session.id, task.id),
+    ).fetchone()
+    if not cast(tuple[bool, bool], row)[0] or not cast(tuple[bool, bool], row)[1]:
+        return False
+    if prepared.plan is None:
+        connection.execute("UPDATE hub.task SET move_after_turn = NULL WHERE id = %s", (task.id,))
+        return False
+    now = prepared.now
+    target = room.pick(connection, prepared.plan, now) if _movable(connection, task.id, session.id) else None
+    if target is None:
+        return False
+    marks.request(
+        connection,
+        target.device_id,
+        now,
+        effects,
+        session_id=session.id,
+        device_id=session.device_id,
+        task_id=task.id,
+        need_mib=prepared.plan.need_mib,
+    )
+    return True

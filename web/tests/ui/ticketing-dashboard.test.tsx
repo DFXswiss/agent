@@ -1,6 +1,6 @@
-// U-WEB-ui-tasks (ADR-455 sections 3, 5 and 6): the dashboard's view switch "List | Table", the label filter of the
-// list, "Manage labels", the custom fields of the topic filter in the table, and the saved views (save as private or
-// shared, apply, save, rename, share, delete; only the author's own view is changed, a shared view of someone else is
+// U-WEB-ui-tasks (ADR-455 sections 3, 5 and 6): the dashboard's view switch "List | Table | Board", the label filter
+// of the list, "Manage labels", the custom fields of the topic filter in the table, and the saved views (save as private
+// or shared, apply, save, rename, share, delete; only the author's own view is changed, a shared view of someone else is
 // listed and applied) – in jsdom against the core test world.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -205,6 +205,37 @@ describe('the dashboard of ADR-455', () => {
     await waitFor(() => expect(titles()).toHaveLength(2));
   });
 
+  it('saves the board mode in a view and restores the board when that view is applied', async () => {
+    const { t } = await world();
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    fireEvent.change(screen.getByTestId('tasks.group.by'), { target: { value: 'status' } });
+    fireEvent.click(screen.getByTestId('tasks.mode.board'));
+    expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'board');
+    expect(screen.getByTestId('tasks.overview')).toHaveClass('max-w-6xl');
+    expect(screen.queryByTestId('tasks.group.by')).toBeNull();
+    fireEvent.click(screen.getByTestId('views.save-as'));
+    fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'Board view' } });
+    fireEvent.click(screen.getByTestId('views.submit'));
+    await waitFor(async () => expect(await written(t)).toHaveLength(1));
+    expect((await written(t))[0]).toMatchObject({ name: 'Board view', mode: 'board', group_by: 'status' });
+    chooseView('');
+    fireEvent.click(screen.getByTestId('tasks.mode.list'));
+    expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'list');
+    expect(screen.getByTestId('tasks.overview')).toHaveClass('max-w-3xl');
+    expect(screen.getByTestId('tasks.group.by')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getAllByTestId('views.option').some((node) => node.textContent === 'Board view')).toBe(true),
+    );
+    const option = screen.getAllByTestId('views.option').find((node) => node.textContent === 'Board view')!;
+    fireEvent.click(option);
+    await waitFor(() => expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'board'));
+    expect(screen.getByTestId('tasks.board.window')).toBeInTheDocument();
+    expect(screen.queryByTestId('tasks.group.by')).toBeNull();
+    fireEvent.click(screen.getByTestId('tasks.mode.list'));
+    expect(screen.getByTestId('tasks.group.by')).toHaveValue('status');
+  });
+
   it('reads the title filter of an earlier view as the search, keeps "Only not unique" and the column names', async () => {
     const { t } = await world();
     const OWN = '0190f000-0000-7000-8000-0000000000d7';
@@ -352,7 +383,36 @@ describe('the dashboard of ADR-455', () => {
     });
   });
 
-  it('applies the title filter and "Only not unique" of a view in the list as well', async () => {
+  it('names an active filter for a custom field whose name is unknown', async () => {
+    const { t } = await world();
+    const OWN = '0190f000-0000-7000-8000-0000000000de';
+    const UNKNOWN_FIELD = '0190f000-0000-7000-8000-0000000000f9';
+    putEvents(t.store, t.org, [
+      event(
+        t,
+        t.org,
+        { kind: 'view.profile', ref: OWN },
+        {
+          name: 'Unknown field filter',
+          shared: false,
+          mode: 'table',
+          filters: { fields: { [UNKNOWN_FIELD]: { text: 'orphan' } } },
+          columns: ['title'],
+          sort: { column: 'activity', direction: 'desc' },
+        },
+      ),
+    ]);
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    chooseView(OWN);
+    const column = fieldColumn(UNKNOWN_FIELD);
+    await waitFor(() => expect(screen.getByTestId('tasks.active-filters.item')).toHaveAttribute('data-column', column));
+    expect(screen.getByTestId('tasks.active-filters.item').firstElementChild).toHaveTextContent(
+      /^Unknown field: “orphan”$/,
+    );
+  });
+
+  it('applies and clears "Only not unique" without its column and warns when its scan is incomplete', async () => {
     const { t } = await world();
     const C = '0190f000-0000-7000-8000-00000000000c';
     const rowA = taskRow(t, {
@@ -465,10 +525,58 @@ describe('the dashboard of ADR-455', () => {
     );
     await waitFor(() => expect(screen.queryAllByTestId('tasks.row.title')).toHaveLength(0));
     expect(screen.getByTestId('tasks.filter.reset')).toBeInTheDocument();
-    // its own button clears only "Only not unique": every task is back
+    // a locked newest value leaves the topic scan incomplete: the list says that uniqueness is unknown
+    act(() =>
+      putEvents(t.store, t.wg, [
+        { ...event(t, t.wg, { kind: 'task.fields', task: C }, null), status: 'locked', code: 'key_missing' },
+      ]),
+    );
+    await waitFor(() => expect(screen.getByTestId('tasks.not-unique-unknown')).toBeInTheDocument());
+    // no unique column is shown in the list: the active-filter chip owns the clear action
     fireEvent.click(within(notUniqueEntry()!).getByTestId('tasks.active-filters.clear'));
     await waitFor(() => expect(titles()).toEqual(['Audit logs', 'Rotate keys']));
     expect(notUniqueEntry()).toBeUndefined();
+    expect(screen.queryByTestId('tasks.not-unique-unknown')).toBeNull();
+  });
+
+  it('says in the list that "not unique" is unknown when not every task of the topic could be read', async () => {
+    const { t } = await world();
+    const rowA = taskRow(t, { task_id: A, number: 1, topic_id: TOPIC, status: 'todo', main_session_id: null });
+    const rowB = taskRow(t, { task_id: B, number: 2, status: 'todo', main_session_id: null });
+    // the shown list answers; the topic's own list (read by the scan) fails
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+      if (target.includes(`topic=${TOPIC}`)) throw new HubError('unavailable', 503);
+      return { tasks: [rowA, rowB], next_before: null };
+    });
+    const LOOSE = '0190f000-0000-7000-8000-0000000000db';
+    putEvents(t.store, t.org, [
+      event(
+        t,
+        t.org,
+        { kind: 'topic.fields', ref: TOPIC },
+        { fields: [{ id: '0190f000-0000-7000-8000-0000000000f2', name: 'Key', type: 'text', unique: true }] },
+      ),
+      event(
+        t,
+        t.org,
+        { kind: 'view.profile', ref: LOOSE },
+        {
+          name: 'Doubled anywhere',
+          shared: false,
+          mode: 'list',
+          filters: { not_unique: true },
+          columns: [],
+          sort: { column: 'activity', direction: 'desc' },
+        },
+      ),
+    ]);
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    expect(screen.queryByTestId('tasks.not-unique-unknown')).toBeNull();
+    chooseView(LOOSE);
+    expect(await screen.findByTestId('tasks.not-unique-unknown')).toHaveTextContent(
+      'Not every task of the topic could be read',
+    );
   });
 
   it('manages the labels of the organization', async () => {
@@ -788,6 +896,48 @@ describe('the dashboard of ADR-455', () => {
     fireEvent.click(screen.getByTestId('tasks.mode.list'));
     expect(above()).toEqual(['status', 'urgency', 'assignee', 'topic']);
     expect(screen.getByTestId('tickets.filter.topic')).toHaveValue(TOPIC);
+  });
+
+  it("takes a chosen view's text filter into the shown column's input, and names a filter of an unknown field", async () => {
+    const { t } = await world();
+    const KEYED = '0190f000-0000-7000-8000-0000000000d9';
+    const GONE = '0190f000-0000-7000-8000-0000000000fe';
+    const view = (ref: string, name: string, mode: string, filters: Record<string, unknown>) =>
+      event(
+        t,
+        t.org,
+        { kind: 'view.profile', ref },
+        {
+          name,
+          shared: false,
+          mode,
+          filters: { ...NO_VIEW_FILTERS, topic: TOPIC, ...filters },
+          columns: ['title', fieldColumn(FIELD)],
+          sort: { column: 'title', direction: 'asc' },
+        },
+      );
+    const LISTED = '0190f000-0000-7000-8000-0000000000da';
+    putEvents(t.store, t.org, [
+      view(KEYED, 'Keyed table', 'table', { fields: { [FIELD]: { text: 'sec-' } } }),
+      // a filter of a field no topic defines any more
+      view(LISTED, 'Old list', 'list', { fields: { [GONE]: { text: 'x' } } }),
+    ]);
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    chooseView(SHARED);
+    const input = () => screen.getByTestId(`table.filter.${fieldColumn(FIELD)}`);
+    await waitFor(() => expect(input()).toHaveValue(''));
+    fireEvent.change(input(), { target: { value: 'typed' } });
+    expect(input()).toHaveValue('typed');
+    // another view sets the column's filter while its input stays: the input shows the view's text, not the typed one
+    chooseView(KEYED);
+    await waitFor(() => expect(input()).toHaveValue('sec-'));
+    // a view in the list names its filter of a field without a definition as an unknown field
+    chooseView(LISTED);
+    const entry = await waitFor(() =>
+      screen.getAllByTestId('tasks.active-filters.item').find((node) => node.dataset.column === fieldColumn(GONE))!,
+    );
+    expect(entry.firstElementChild).toHaveTextContent(/^Unknown field: “x”$/);
   });
 
   it('names a filter of a column the table does not show above it, with a button to clear it', async () => {

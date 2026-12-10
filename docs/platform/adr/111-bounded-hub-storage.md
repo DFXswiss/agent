@@ -112,7 +112,7 @@ it, and the browser keeps recording. Whether these pictures go is the owner's de
   `patch` at 8192 characters (`agent_runner.sessions.clip.cap`, marked). The full content stays in the session's
   transcript, its workspace and git. **`workvm.run`** keeps the first 2048 and the last characters of a job's output
   (8192 in all); a longer output is captured whole as the run's log object (ADR-080), whose retention applies: the
-  newest `AGENT_HUB_LOG_KEEP` per task, and, since part 2, gone with the checkpoints of a task closed 30 days ago.
+  newest `AGENT_HUB_LOG_KEEP` per task, and, since part 2, gone 30 days after the task closed.
   Stored events are sealed: the hub cannot shorten what is already stored (434 MB of `session.tool`, 160 MB of
   `session.file`, 63 MB of `workvm.run` stay); the caps act on everything new.
 - **Checkpoints**: `AGENT_HUB_CONTEXT_KEEP` 1 (section 1).
@@ -164,6 +164,120 @@ the audit (224 MB), going down as the open tasks take new checkpoints; growth fr
 - New setting `AGENT_HUB_CONTEXT_CLOSED_DAYS`; new runner table `runner.git_tree` (migration 0043); new member
   `git.json` of the context archive (an older runner refuses such an archive at a restore and takes the reported
   emergency path, `context_invalid`, ADR-072 §7: runners are updated together).
+
+## Addendum of 2026-12-08: why the bounds did not hold, and the dead space
+
+**Measured** on the production hub on 2026-12-08 (read-only; database 99 GB, 39 GB on 2026-12-04, 11 GB on
+2026-11-30): `hub.context_chunk` 78 GB, of which 77 GB TOAST, while its live chunks hold 43 GB (`sum(pg_column_size)`)
+and `hub.context_object` sums to 43.3 GB - 962 complete checkpoints (42.2 GB) and 21 450 complete logs (1.1 GB). TOAST
+statistics (`pg_stat_all_tables`, PostgreSQL's running estimates): about 13.1 million live and 1.7 million dead rows,
+32 autovacuum runs. `hub.event` 14 GB (6.6 GB TOAST, no dead
+rows), `hub.audit` 4.5 GB, `hub.outbox_receipt` 0.9 GB. The live checkpoints by task state: closed 28.1 GB (766
+tasks; 26 GB of them closed within the last 7 days), idle 9.1 GB (133), starting 2.7 GB (22), working 2.3 GB (38),
+failed 0.2 GB (3) - each rounded by `pg_size_pretty`, so their sum (42.4 GB) differs from the exact 42.2 GB. The
+largest single checkpoints are 1.6, 1.3 and 0.5 GB; one task committed a 1.35 GB checkpoint
+every ten minutes while it worked (audit `session.context_saved`, 2026-12-05).
+
+**Why the bounds of this ADR did not hold.** The rule "one checkpoint per task" holds (only tasks with a pinned
+predecessor hold two). Two things grow beside it:
+
+1. *Dead space.* Every save writes the whole archive again and the commit deletes the one it supersedes, so the table
+   turns over gigabytes per hour while a few large tasks work. The server's autovacuum vacuums a table only after
+   `autovacuum_vacuum_scale_factor` (0.2) of its rows are dead - for 13 million TOAST rows about 2.6 million rows, 5 GB
+   - so the file grows to the high-water mark of live plus not yet vacuumed chunks and never shrinks: 35 GB of the
+   78 GB are free or dead space.
+2. *Closed tasks.* The window of section 1 is filling: HOT-37 removed the backlog at the start of December, and since
+   then every closed task keeps its checkpoint for 30 days. About 90 tasks close per day (617 in the last 7 days) at
+   about 42 MB each (some several hundred MB): 3.7 GB a day, 28 of the 42 GB of live checkpoints after a week. With
+   the window full the closed tasks alone would hold about 110 GB.
+
+**The fix of this addendum: the dead space.** Migration `0107_context_chunk_autovacuum` vacuums `hub.context_chunk`
+after 100 dead rows and its TOAST table after 100 000 dead rows (about 200 MB; a TOAST row holds about 2 KB, a chunk
+row 2 MiB) instead of a fifth of the table. Such a vacuum makes the space reusable only when it also cleans the TOAST
+index, and PostgreSQL skips that cleanup while dead rows sit on less than about 2 % of the TOAST pages (the index-scan
+bypass; measured in Review 2 on PostgreSQL 16 with chunks of this shape: the file grew until about 2.5 % of its pages
+were dead, then stayed). So the file stays within about 2-2.5 % above the live chunks plus the checkpoint being
+written (up to 1.6 GB), instead of the 45 % measured. Forcing the cleanup (`vacuum_index_cleanup = on`) would remove
+that slack but scan the whole TOAST index on every run, every few minutes under heavy turnover; the slack is cheaper.
+The change keeps every rule of what is kept and deletes nothing: it only lets PostgreSQL reuse the space of rows that
+are gone already.
+
+**What the hub keeps is not changed here (E-66).** Rule [E-66](../KONZEPT.md#e-66) of 2026-12-07 - the hub does not
+delete what it receives and what is informative or useful - names the retention rules of this ADR as an open deviation
+that the owner decides. So this addendum keeps every rule of sections 1 and 3 as it is (one checkpoint per task, 30
+days for a closed task, `AGENT_HUB_LOG_KEEP`, 6 hours for an abandoned upload) and shortens or lengthens none. The
+measured choices put to the owner; asked the same day whether the hub should delete a closed task's checkpoints
+sooner, the owner answered „wir löschen nichts!“ (next addendum), so the 30 days stay:
+
+| Closed tasks keep their checkpoints | Live checkpoints in steady state | Note |
+|---|---|---|
+| 2 days | about 22 GB (open 14.3 + closed 7.4, i.e. 3.7 GB a day for 2 days + logs 0.6: 0.4 of open tasks measured, about 0.15 of tasks closed within 2 days, from 0.49 GB in 7 days) | the device that ran a task keeps its newest checkpoint in its cache (`agent_runner.contexts.checkpoint`, "Cache"), so a reopening there still restores; elsewhere `context_missing` |
+| 30 days (today) | about 125 GB (open 14.3 + closed 110 + logs) | reached about four weeks after HOT-37 |
+| for ever (E-66 without exception) | grows by about 3.7 GB a day, about 1.35 TB a year | nothing of a closed task is lost |
+
+**Expected size with this change.** Live checkpoints 43 GB today, growing towards the steady state of the chosen
+rule; the file stays within about 2.5 % above them plus the checkpoint being written - about 1 GB plus up to 1.6 GB
+at today's size, about 3 GB plus that at 125 GB - instead of 35 GB. After the one-time reclaim the table holds about
+45 GB instead of 78 GB, the database about 66 GB instead of 99 GB (14 GB events, 4.5 GB audit, about 2 GB the rest).
+
+**Rollout.** (1) Deploy the hub: `agent-hub migrate` applies `0107_context_chunk_autovacuum` (storage parameters only,
+a `SHARE UPDATE EXCLUSIVE` lock for the moment of the change, no rewrite); from then on the table stops growing beyond
+its live content and the slack above. (2) Give the 35 GB back once: `agent-hub storage-reclaim --table context_chunk` as the owner
+(runbook hub-storage, section 4). `VACUUM FULL` copies the live chunks (about 43 GB) into a new file, so the disk
+needs that much free room, and holds the table's `ACCESS EXCLUSIVE` lock for about a minute per GB - 40 to 45
+minutes. Every read and write of a chunk waits that long: uploads, but also the downloads of a restore, and each
+waiting request holds a connection of the hub's pool, so a few of them can stall the whole hub. Run it in a
+maintenance window with the hub stopped (its runners retry uploads afterwards). Without that window or that room use
+`--plain`: no exclusive lock, the space is reused instead of given back. `pg_repack` (rejected in section 1 because
+the tables were small after the cleanup) would avoid the pause; it stays out for the reasons named there. No
+`storage-cleanup` is needed for this change.
+
+**Not changed here.** `hub.event` (14 GB): which kinds fill its 6.6 GB of TOAST is not measured yet (a full scan of
+the table); the prepared `--phase browser` (section 2) stays the owner's decision. The size of single checkpoints (up
+to 1.6 GB, mostly Claude Code's `file-history`) is bounded by the next addendum (no `file-history`, at most 32 MiB per
+checkpoint); with it the checkpoint being written adds at most 32 MiB to the slack above, and the closed tasks' share
+grows more slowly than the 3.7 GB a day measured here.
+
+## Addendum 2026-12-08: a checkpoint holds no copies of files (rule E-67)
+**Measured cause** (production hub, 2026-12-08): context checkpoints were 78 of the 99 GB of the hub database. The
+largest checkpoint (1585 MiB) was 95 % Claude Code's `file-history/<id>/` (1.5 GB: 732 copies of files, one before
+each edit). The checkpoints of closed tasks were 30 GB, kept 30 days by section 1; the object limit was 8 GiB, so
+nothing stopped such a checkpoint. The owner's rule ([E-67](../KONZEPT.md#e-67)): the hub stores what it needs for
+its work, and nothing twice - what GitHub holds or the database holds already is not stored again. Asked on 2026-12-08
+whether the hub should delete a closed task's checkpoints at once, the owner answered: „wir löschen nichts!“ This
+addendum therefore deletes nothing and changes no existing deletion: rule [E-66](../KONZEPT.md#e-66) holds, and the
+retention of section 1 (30 days after the close, the logs with them) stays as it is, an open deviation of E-66. It only
+stops the hub from storing what it does not need. Two changes:
+
+- **A. The guest no longer exports `file-history`.** `agent_guest.contexts.export_context` leaves out
+  `file-history/<claude_session_id>/` (it changes ADR-072 §2). The copies Claude Code keeps before each edit are no
+  part of the conversation; the files themselves are in the workspace (whose checkpoint part holds only what git does
+  not, section 1) or on GitHub. The resume needs only the conversation file (the spike of ADR-072 §2); what a restored
+  session lacks is Claude Code's rewind of file edits made before the restore. The runner drops the same directory
+  from the archive of an older guest before sealing (`agent_runner.contexts.gitpart`,
+  `agent_runner.contexts.checkpoint`). The guest's `stage` still accepts `transcript/file-history/<id>/`, so an older
+  checkpoint restores as before.
+- **B. The object limit of a checkpoint defaults to 32 MiB; a log keeps its own limit.**
+  `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` defaults to 33554432 (8 GiB before), the value the production hub runs with. A
+  larger checkpoint is refused as before (`413 quota_exceeded`, scope `object`) and stays on its runner device: the
+  runner keeps its local copy and reports it (ADR-072 §6). Refusing to store is no deletion; the refusal writes the
+  audit row `session.context_refused` as before and removes nothing. A later checkpoint of the same session above that
+  limit is not sent again: the runner keeps it local the same way (`upload_skipped`, ADR-072 §6), so each such session
+  is audited at its first refusal and does not send 30 MiB every 10 minutes for nothing. The limit bounds checkpoints
+  only: a log (ADR-080, up to `AGENT_RUNNER_LOG_MAX_MIB`, 256 MiB) has its own object limit
+  `AGENT_HUB_LOG_MAX_OBJECT_BYTES` (default 8 GiB, the former shared limit, so logs are unchanged); a refusal names the
+  limit that applied.
+- **C. A checkpoint holds no bundle of `github.bundle`** (owner's decision of 2026-12-09). The runner leaves
+  `bundles/<owner>/<name>/git.bundle` out before sealing and keeps its directory (`agent_runner.contexts.gitpart`):
+  GitHub holds its commits, and one bundle of this repository (44 MB, gzip does not shrink it) is above 32 MiB on its
+  own. A restore names every bundle it left out in the restore note, to fetch again with `github.bundle` before a
+  clone (`archive.Context.bundles`, `restore.pending_text`); nothing else reads the file (the A38 hold and the
+  public-repository check read the operations). The log line `checkpoint_taken` counts it (`bundle_files`,
+  `bundle_bytes`).
+
+No migration and no change of the hub API or the contracts; the guest and the runner leave the file history out
+(ADR-072 addendum 2026-12-08). Nothing is deleted: the checkpoints already stored stay under the rules of section 1,
+and nothing of E-66 is decided here.
 
 ## Deviation from DESIGN.md
 None beyond ADR-001.

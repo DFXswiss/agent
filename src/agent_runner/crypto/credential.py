@@ -30,6 +30,7 @@ KINDS = frozenset(
         "personal_rules",
         "kas",
         "cloudflare_pages",
+        "telegram_bot",
     }
 )
 MAX_CT_BYTES = 1024 * 1024

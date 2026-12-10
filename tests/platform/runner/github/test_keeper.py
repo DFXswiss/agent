@@ -675,18 +675,101 @@ def test_a_pull_request_from_a_fork_is_told_when_it_starts_to_conflict(
         assert await keeper.keep(deliverer, watched) == keeper.CONFLICT  # retried in the next round
         [(to, _id, text, line)] = files.prompts
         assert (to, line) == (sid, keeper.LINE)
-        assert f"GitHub reports that pull request #{watched.number} ({REPO}) from the fork {FORK}" in text
-        assert f"github.rebase of the branch work onto main (repo {FORK})" in text
+        assert f"Pull request #{watched.number} ({REPO}) from the fork {FORK} no longer merges into the current" in text
+        # c92f3ca0: the merge of the current base tip names the files, also of a head in a fork
+        assert f"Conflicting files (1): {APP}." in text
+        # the way the rules allow - a signed merge commit on the task's own fork branch, never a move of the pull
+        # request or a request for write access
+        assert "github.rebase" not in text
+        assert "create_branch" not in text
+        assert "write access" not in text
+        assert "with a signed merge commit of main into its branch work in the fork, never with a rebase" in text
+        assert "github.merge_base, resolve, github.commit with merge: true, github.push" in text
         assert "never wait for main to stop moving" in text
         assert deliverer.resumed == ([sid] if session_state == "suspended" else [])
         assert await keeper.keep(deliverer, watched) is None  # told for this base tip
         assert len(files.prompts) == 1
         async with r.ok.env.pool.connection() as conn:
             cur = await conn.execute("SELECT outcome, conflicts, notified_at IS NOT NULL FROM runner.branch_keeper")
-            assert await cur.fetchall() == [("conflict", [], True)]
+            assert await cur.fetchall() == [("conflict", [APP], True)]
         fork_advance(github, REPO, "main", {"docs/later.md": "later\n"})  # a new tip that still conflicts
         assert await keeper.keep(deliverer, watched) == keeper.CONFLICT
         assert len(files.prompts) == 2
+
+    run10(store_dsn, github, tmp_path, body, guest=files, token=READER)
+
+
+def test_a_fork_conflict_github_computed_against_an_older_base_tip_is_not_told(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """c92f3ca0: GitHub answers the `mergeable` false of a base tip it computed before while it computes for the current
+    one (the double's fault `mergeable_stale`). Before, the keeper told that conflict for the current tip, which merged
+    cleanly; now the merge of the current base tip into the fork's head must confirm it."""
+    github = start_github(world=reader_world())
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        _sid, deliverer, watched = await fork_pull(r)
+        assert await keeper.keep(deliverer, watched) is None
+        fork_advance(github, REPO, "main", {APP: "x = 3\n"})  # a conflicting tip: told
+        assert await keeper.keep(deliverer, watched) == keeper.CONFLICT
+        assert len(files.prompts) == 1
+        fork_advance(github, REPO, "main", {APP: "x = 2\n"})  # the base takes the branch's line: clean now
+        # both reads of the round (GitHub's state, then the pull request the merge reads) answer the older tip
+        github.faults({"route": PULL_ROUTE, "kind": "mergeable_stale", "times": 2})
+        assert await keeper.keep(deliverer, watched) is None  # the merge of the current tip finds no conflict
+        assert await keeper.keep(deliverer, watched) is None  # computed for the current tip: clean
+        assert len(files.prompts) == 1
+        async with r.ok.env.pool.connection() as conn:
+            cur = await conn.execute("SELECT count(*) FROM runner.branch_keeper")
+            assert await cur.fetchone() == (1,)  # no row for the current tip
+        # a `dirty` state without a computed `mergeable` is no conflict either
+        fork_advance(github, REPO, "main", {APP: "x = 4\n"})
+        read_pull = pulls.read_pull
+
+        async def unknown(client: Any, repo_name: str, number: int, **kwargs: Any) -> dict[str, Any]:
+            found: dict[str, Any] = await read_pull(client, repo_name, number, **kwargs)
+            return {**found, "mergeable": None, "mergeable_state": "dirty"}
+
+        pulls_read = pytest.MonkeyPatch()
+        pulls_read.setattr(pulls, "read_pull", unknown)
+        try:
+            assert await keeper.keep(deliverer, watched) is None
+        finally:
+            pulls_read.undo()
+        assert len(files.prompts) == 1
+
+    run10(store_dsn, github, tmp_path, body, guest=files, token=READER)
+
+
+PULL_ROUTE = "GET /repos/{owner}/{repo}/pulls/{number}"
+
+
+def test_a_fork_pull_request_the_task_moved_into_the_repository_is_not_told_again(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Review 2 of c92f3ca0: once the task moved the pull request into the repository as the notice says (a branch there
+    at the fork's head commit), the old pull request stays open until a person closes it; a new base tip that still
+    conflicts with it asks for nothing again."""
+    github = start_github(world=reader_world())
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer, watched = await fork_pull(r)
+        fork_advance(github, REPO, "main", {APP: "x = 3\n"})
+        assert await keeper.keep(deliverer, watched) == keeper.CONFLICT
+        held = repo(github)
+        sha = held.head_of(held.pulls[watched.number])
+        assert sha is not None
+        github.double.world.users["octo-user"].readonly.clear()  # the account may write the repository now
+        made = await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "work-moved", "from": sha})
+        assert made.state == "succeeded", made.answer
+        assert made.result is not None
+        assert "fork" not in made.result
+        await state(r, sid, "idle")
+        fork_advance(github, REPO, "main", {"docs/later.md": "later\n"})  # a new tip that still conflicts
+        assert await keeper.keep(deliverer, watched) is None
+        assert len(files.prompts) == 1
 
     run10(store_dsn, github, tmp_path, body, guest=files, token=READER)
 
@@ -711,7 +794,7 @@ def test_a_fork_round_keeps_the_quota_and_a_closed_pull_request_or_a_paused_sess
             await keeper.keep(deliverer, watched)
         monkeypatch.undo()
 
-        async def bad_base(*_args: Any) -> dict[str, Any]:
+        async def bad_base(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
             head = {"ref": "work", "sha": "a" * 40}
             return {"state": "open", "mergeable": False, "head": head, "base": {"ref": "bad..ref"}}
 
@@ -1275,7 +1358,7 @@ def test_the_daemon_task_runs_rounds(monkeypatch: pytest.MonkeyPatch) -> None:
     assert rounds == ["d1", "d2"]
     assert "keeper_tick_failed error=RuntimeError" in Context.log.getvalue()
     assert Context.log.getvalue().count("watch_tick_failed error=ValueError") == 2
-    assert [spec.name for spec in tasks.TASKS] == ["github_operator_users", "github_branch_keeper"]
+    assert [spec.name for spec in tasks.TASKS] == ["github_operator_users", "github_branch_keeper", "github_events"]
 
 
 async def ready_with_modes(r: R10) -> tuple[str, Deliverer]:

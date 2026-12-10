@@ -79,6 +79,12 @@
       "minimum": 1,
       "maximum": 9007199254740991
     },
+    "telegram_counter": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647,
+      "description": "ADR-706: a counter of refused updates or blocked messages of a Telegram bot; the bound of the integer columns refused and blocked of hub.telegram_bot_use; the device stops its counters there (COUNTER_MAX of the runner's and of the hub's telegram store)"
+    },
     "epoch": {
       "type": "integer",
       "minimum": 1,
@@ -317,7 +323,9 @@
         "stalled",
         "local_unreachable",
         "local_session_removed",
-        "device_short"
+        "device_short",
+        "skills_unavailable",
+        "model_not_allowed"
       ],
       "description": "enums/session-failure-reasons.json"
     },
@@ -393,7 +401,7 @@
     },
     "handed_run": {
       "type": "object",
-      "description": "a test.run the hub handed from the session's device to another device with room (ADR-631 section 8): the operation, its session, task and workgroup, the object that holds the encrypted copy of the workspace the run uses, decided_at - the hub time of the operation's acceptance (the hub expires it 30 minutes later while it has not started; absent from a hub before this field), and cancel - the run must end: task_closed (its task closed) or session_ended (the session it runs for ended); absent: it may run",
+      "description": "a test.run the hub handed from the session's device to another device with room (ADR-631 section 8): the operation, its session, task and workgroup, the object that holds the encrypted copy of the workspace the run uses, decided_at - the hub time of the operation's acceptance (the hub expires it 30 minutes later while it has not started; absent from a hub before this field), and cancel - this operation's run must end (another run of the same session goes on): task_closed (its task closed), session_ended (the session it runs for ended) or operation_ended (the hub or the session's device ended the operation while its session and task live on); absent: it may run",
       "properties": {
         "operation_id": {
           "$ref": "#/$defs/uuid"
@@ -417,7 +425,8 @@
           "type": "string",
           "enum": [
             "task_closed",
-            "session_ended"
+            "session_ended",
+            "operation_ended"
           ]
         }
       },
@@ -438,6 +447,39 @@
     "model_id": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"
+    },
+    "model_family": {
+      "type": "string",
+      "enum": [
+        "claude",
+        "openrouter"
+      ],
+      "description": "ADR-791: the provider family that may serve a session - claude: the owner's own subscription or API key and the organization's subscriptions (model access subscription, api_key); openrouter: DFX access over OpenRouter (model access platform)"
+    },
+    "model_binding": {
+      "type": "object",
+      "required": [
+        "family",
+        "model_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "family": {
+          "$ref": "#/$defs/model_family"
+        },
+        "model_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/model_id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the model the session was started on; null: the family's default model"
+        }
+      },
+      "description": "ADR-791: the model and provider family a session is bound to for its whole lifetime"
     },
     "version_text": {
       "type": "string",
@@ -707,6 +749,7 @@
         "whiteboard.edit",
         "whiteboard.delete",
         "settings.workgroup",
+        "settings.skills",
         "rules.org",
         "rules.workgroup",
         "support.info",
@@ -756,7 +799,8 @@
         "dfx_debug",
         "personal_rules",
         "kas",
-        "cloudflare_pages"
+        "cloudflare_pages",
+        "telegram_bot"
       ]
     },
     "request_kind": {
@@ -770,7 +814,8 @@
         "vnc.open",
         "mac.restore",
         "process.profile",
-        "terminal.attach"
+        "terminal.attach",
+        "telegram.link"
       ]
     },
     "request_state": {
@@ -1001,9 +1046,11 @@
                 "not_requested",
                 "orchestrator",
                 "device_short",
-                "exists"
+                "exists",
+                "bot_in_use",
+                "record_outdated"
               ],
-              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2), or why POST /v1/tasks creates no hosted orchestrator (`not_private`: outside the user's private organization; `exists`: the user has one already, exactly one per user, ADR-763); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the built-in profile `orchestrator` comes only with the creation of a hosted orchestrator, so no task gets it by a change and a task with it never changes it (ADR-320 section 3); unavailable with `device_short`: the registration of an operation while its task moves to a device with room (ADR-631 section 3 step 1), retried after Retry-After"
+              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2), or why POST /v1/tasks creates no hosted orchestrator (`not_private`: outside the user's private organization; `exists`: the user has one already, exactly one per user, ADR-763), or why POST /v1/tasks/{task}/prompts with running_only stores nothing (`not_running`: the task has no main session, its main session is stopping, stopped or failed, or the task is closed; a Telegram text never starts or reopens one, ADR-706); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the built-in profile `orchestrator` comes only with the creation of a hosted orchestrator, so no task gets it by a change and a task with it never changes it (ADR-320 section 3); unavailable with `device_short`: the registration of an operation while its task moves to a device with room (ADR-631 section 3 step 1), retried after Retry-After; id_conflict with `bot_in_use`: the Telegram bot of a telegram_bot record is claimed by another user (a bot whose token that user's serving device confirmed, ADR-706); version_conflict with `record_outdated`: a device's report (of any state) names another telegram_bot record or another version of it than the stored one (`expected` the stored version; PUT /v1/device/telegram/{owner}, ADR-706)"
             }
           },
           "additionalProperties": false
@@ -1224,6 +1271,7 @@
             "whiteboard.edit",
             "whiteboard.delete",
             "settings.workgroup",
+            "settings.skills",
             "rules.org",
             "rules.workgroup",
             "support.info",
@@ -3584,13 +3632,14 @@
     },
     "context_fallback_reason": {
       "type": "string",
-      "description": "why a session continued with a new conversation instead of restoring its checkpoint (ADR-072 section 7)",
+      "description": "why a session continued with a new conversation instead of restoring its checkpoint (ADR-072 section 7; model_family_changed: the checkpoint's session was served across provider families, ADR-791)",
       "enum": [
         "context_missing",
         "context_invalid",
         "context_unavailable",
         "version_incompatible",
-        "restore_failed"
+        "restore_failed",
+        "model_family_changed"
       ]
     },
     "context_reason": {
@@ -3602,6 +3651,7 @@
         "context_unavailable",
         "version_incompatible",
         "restore_failed",
+        "model_family_changed",
         "workspace_partial",
         "workspace_omitted",
         "golden_switch"
@@ -4484,6 +4534,23 @@
       ],
       "additionalProperties": false
     },
+    "skill_error": {
+      "type": "string",
+      "description": "why a session's organization skill set could not be used (ADR-433 section 5)",
+      "enum": [
+        "settings_unreadable",
+        "github_not_connected",
+        "source_unreachable",
+        "source_not_found",
+        "tree_truncated",
+        "manifest_invalid",
+        "path_invalid",
+        "symlink",
+        "skill_invalid",
+        "size_exceeded",
+        "guest_outdated"
+      ]
+    },
     "ci_cancel_reason": {
       "type": "string",
       "enum": [
@@ -4750,7 +4817,7 @@
     },
     "child_prompt": {
       "type": "object",
-      "description": "an instruction of a child whose parent runs on another device, listed to the child's device until it answers its acceptance (ADR-631 section 7): operation_id - the parent's subagent.request (the first instruction, handed over with the start) or subagent.instruct; params_event_id - its operation.params event, sealed by the parent's device, which the child's device reads from its inbox; triggered_by - the acting user of the operation, whom the child's sender line names (null: the task owner). The hub lists it only after it checked that the parent's current device wrote it and that the session is the writer's child",
+      "description": "an instruction of a child whose parent runs on another device, listed to the child's device while that device has neither accepted nor refused it (the first answer of step accepted or refused ends it) and its operation is accepted or executing (ADR-631 section 7): operation_id - the parent's subagent.request (the first instruction, handed over with the start) or subagent.instruct; params_event_id - its operation.params event, sealed by the parent's device, which the child's device reads from its inbox; triggered_by - the acting user of the operation, whom the child's sender line names (null: the task owner). The hub lists it only after it checked that the parent's current device wrote it and that the session is the writer's child",
       "properties": {
         "operation_id": {
           "$ref": "#/$defs/uuid"

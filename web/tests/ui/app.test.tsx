@@ -2,6 +2,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
 import { describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
+import { Persist } from '../../src/core/persist';
+import { DEVICE_DB_NAME } from '../../src/core/persist/device-key';
 import { boot } from '../../src/ui/app/boot';
 import { ErrorPage } from '../../src/ui/app/ErrorPage';
 import { I18nProvider, useI18n } from '../../src/ui/i18n';
@@ -92,6 +94,36 @@ describe('boot', () => {
     await running;
     await waitFor(() => expect(container.textContent).toContain('Page not found'));
     expect(container.querySelector('[data-testid="boot.loader"]')).toBeNull();
+  });
+
+  it("opens this browser's device keys for a stored session (stay signed in, rule E-40)", async () => {
+    window.history.replaceState(null, '', '/nowhere');
+    const indexedDB = new IDBFactory();
+    const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+    // the stored session as `Persist` reads it (jsdom's typed arrays are of another realm than IndexedDB's clones)
+    const load = vi.spyOn(Persist.prototype, 'loadSession').mockResolvedValue({
+      keyId: 'key-1',
+      privateKey: pair.privateKey,
+      publicKey: new Uint8Array(65).fill(4),
+      userId: 'user-1',
+      credentialId: 'credential-1',
+      expiresAt: Date.now() + 3_600_000,
+    });
+    const result = await boot({
+      container: document.createElement('div'),
+      fetch: vi.fn<typeof globalThis.fetch>(async () => Response.json(config)),
+      rootKey: config.platform_root_key,
+      origin,
+      languages: ['en'],
+      ...platform,
+      indexedDB,
+      longTasks: () => undefined,
+    });
+    load.mockRestore();
+    expect(result.ok).toBe(true);
+    // the device keys of this browser were asked for the stored user (no entry: the browser stays locked)
+    const names = (await indexedDB.databases()).map((db) => db.name);
+    expect(names).toContain(DEVICE_DB_NAME);
   });
 
   it('renders the blocking error page on a root key mismatch', async () => {

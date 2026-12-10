@@ -22,6 +22,8 @@ an extension point of ADR-032) is recorded as a note in ADR-032.
    *Changed (2026-12-04, ADR-641 section 2): a task's model arrives as `model_id_pref` with `model_required`; it is
    never replaced by none or by another model - only an access whose catalog allows it is taken, else the start fails
    `model_access_unavailable` or waits for a used-up access.*
+   *Changed 2026-12-08 by ADR-631 section 7 (#675): for a child whose parent runs on another device the entry's
+   `model_id_pref` is, without a task's model, the model its parent runs on (not required).*
 
 ## Resolution and provisioning (`model/access.py`, `model/provision.py`)
 5. `access.resolve(env, desired)` walks the preference's kinds lazily: a credential is only opened for the kind being

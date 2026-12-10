@@ -7,7 +7,9 @@ last live-channel connection (`agent_hub.device.features`):
 - `github_sign_in`: it runs a GitHub sign-in (`github.device_flow` or `github.operator`), or it is an older runner that
   announces no GitHub ways at all (no `github.ways`; KOR-65);
 - `github_oauth_app`: it runs the OAuth App's sign-in (`github.oauth_app`, KOR-65);
-- `subscription_login`: it runs the login of a subscription (`subscriptions`);
+- `subscription_login`: it runs the login of a subscription (`subscriptions`), unless it announced that its login
+  program is missing (`login.cli_missing`: every login there would end at once with `login_cli_failed`; it serves none
+  of the three subscription purposes then);
 - `subscription_parallel`: it runs those logins side by side (`subscriptions` and `subscriptions.parallel`, KOR-73);
 - `subscription_screen`: it shows such a login on a screen (`subscriptions`, `subscriptions.parallel` and `vnc`,
   ADR-106).
@@ -55,12 +57,13 @@ OAUTH_APP = "github.oauth_app"
 SUBSCRIPTIONS = "subscriptions"
 PARALLEL = "subscriptions.parallel"
 SCREEN = "vnc"
+LOGIN_CLI_MISSING = "login.cli_missing"
 
 
 def can(features: list[str] | tuple[str, ...]) -> list[str]:
     """The purposes a device with these announced features can serve, in the order of `CAPABILITIES`."""
     announced = set(features)
-    logins = SUBSCRIPTIONS in announced
+    logins = SUBSCRIPTIONS in announced and LOGIN_CLI_MISSING not in announced
     served = {
         GITHUB_SIGN_IN: WAYS not in announced or bool(announced & SIGN_IN),
         GITHUB_OAUTH_APP: OAUTH_APP in announced,

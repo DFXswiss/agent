@@ -1,8 +1,11 @@
 """The per-action detail schemas of `contracts/audit/` (02-data-model.md section 2.9), enforced on every audit row.
 
 `detail_violation(action, detail)` returns the name of the first property that breaks the detail schema of the
-action (a missing required property, a property the schema does not list, or a value none of its alternatives
-accepts), None when the detail fits. The schemas come resolved from `agent_hub.audit.detail_schemas`; each property
+action (a missing required property, a property the schema does not list, a value none of its alternatives
+accepts, or - when the schema has a top-level `anyOf` - a detail that fits none of its alternatives), None when the
+detail fits. An alternative of the top-level `anyOf` names the properties it requires (`required`) and, when it is
+closed, the only properties it allows (`closed`); the name of a misfit is the first one the first alternative misses,
+else the first one it does not allow. The schemas come resolved from `agent_hub.audit.detail_schemas`; each property
 has one or more leaf alternatives with the keywords `type` (`string`, `integer`, `boolean`, `null`), `enum`,
 `pattern` (ECMA-262: a final `$` matches only at the very end), `minLength`, `maxLength`, `minimum`, `maximum`.
 Integers are JSON integers only (a boolean is never an integer); `enum` compares by type and value.
@@ -65,4 +68,15 @@ def detail_violation(action: str, detail: Mapping[str, object]) -> str | None:
         alternatives = properties.get(name)
         if alternatives is None or not any(_fits(rule, value) for rule in alternatives):
             return name
+    shapes: list[Mapping[str, list[str]]] = schema.get("anyOf", [])
+    if shapes and all(_misfits(shape, detail) for shape in shapes):
+        return _misfits(shapes[0], detail)[0]
     return None
+
+
+def _misfits(shape: Mapping[str, list[str]], detail: Mapping[str, object]) -> list[str]:
+    """The properties `detail` misses of the alternative `shape` (its `required`), then those it does not allow (outside
+    its `closed` list, when it has one); empty when the detail fits it."""
+    missing = [name for name in shape.get("required", []) if name not in detail]
+    closed = shape.get("closed")
+    return missing + ([] if closed is None else [name for name in detail if name not in closed])

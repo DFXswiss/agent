@@ -15,6 +15,7 @@ import pytest
 
 from agent_runner.errors import RunnerError
 from agent_runner.vm import demand, tasks
+from agent_runner.vm import records as vm_records
 from agent_runner.vm.golden import BUILD_LOCK
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.on_demand import OnDemand
@@ -117,6 +118,34 @@ def test_the_update_removes_the_pool_vm_and_the_golden_nobody_asked_for(harness:
     assert f"{PREFIX}golden-g1" in deleted
     assert "cache-golden-cachetag" not in deleted  # a shared cache is never deleted here
     assert ("vm.on_demand_removed", {"vms": 1, "goldens": 2}) in harness.logs
+
+
+def test_a_pool_vm_taken_for_a_workgroup_meanwhile_is_left_to_it(
+    harness: Harness, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The removal claims each pool VM before it deletes it: one a session took after the listing stays."""
+    harness.add_golden("g1")
+    real_live = vm_records.live
+
+    async def taken_after_listing(db: Any, state: str) -> Any:
+        found = await real_live(db, state)
+        for row in found:
+            harness.sql(
+                "UPDATE runner.vm SET state = 'assigning', wg_id = %s, org_id = %s WHERE id = %s", (WG_A, ORG, row.id)
+            )
+        return found
+
+    async def body(manager: VmManager) -> tuple[dict[str, int], list[str]]:
+        await manager.refill()
+        pool = [row.id for row in await vm_records.live(manager.env.db, "pool")]
+        (tmp_path / "home").mkdir()
+        monkeypatch.setattr(vm_records, "live", taken_after_listing)
+        return await own(manager, tmp_path / "home").clean_pass(), pool
+
+    removed, pool = harness.run(body, reconcile=False)
+    assert len(pool) == 1
+    assert removed["vms"] == 0
+    assert [row["state"] for row in harness.vms() if row["id"] == pool[0]] == ["assigning"]
 
 
 def test_a_device_where_a_vm_session_ran_keeps_its_golden(harness: Harness, tmp_path: Path) -> None:

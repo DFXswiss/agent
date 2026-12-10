@@ -23,7 +23,9 @@
    session's recorded access; the fallback settings and the consent likewise, `model.policy.settings`; the task's
    model as a required model when the entry carries one, `model.policy.task_model`, ADR-641 section 2 - so a resume
    runs a changed task model with `--model`; a child that asked for a model at its start keeps it as a required model,
-   `Desired.model_required`);
+   `Desired.model_required`); the transcript it keeps never moves to an access outside Anthropic once its task has
+   read production logs (`model.access.Walk.logs`, ADR-775 section 3): without an Anthropic access the resume fails
+   `model_quota_exhausted`;
 4. `POST /v1/sessions` with the same session ID and `resume_claude_session_id` (the guest keeps user, directories and
    transcript and starts `claude --resume <id>`) - on another VM with what the amenders set instead (`restore`) -,
    then `PUT .../credential`, which starts the agent. On its own VM the amenders marked `on_resume` still amend the
@@ -90,6 +92,10 @@ RETRY = "retry"
 TERMINAL_WAKE = records.TERMINAL_WAKE
 """The reason of the `resuming` transition of a session woken for a person's terminal without a prompt, kept as its
 `resume_reason` (`sessions.records`)."""
+TELEGRAM_WAKE = records.TELEGRAM_WAKE
+"""The reason of the `resuming` transition of a hosted orchestrator resumed by the Telegram bridge for a text
+(`telegram.inbound._resume`), kept as its `resume_reason`: like `TERMINAL_WAKE`, no prompt of the runner's queue
+follows, so the journal makes the session `idle` once its agent is ready (`records.WAKE_REASONS`)."""
 ENDED = "ended"
 MAX_ATTEMPTS = 10
 """Resume attempts of one session that end `guest_unreachable` (unreachable, unhealthy or reassigned guest) before
@@ -145,6 +151,31 @@ def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
     )
 
 
+def requested(desired: Desired, model: str) -> Desired:
+    """The child with the model its `subagent.request` named as a required model (HOT-31). The binding the hub lists
+    is dropped, also one to that very model: for a child whose parent runs on another device it is its parent's
+    (ADR-791 section 2, `agent_hub.sessions.device_state`: the hub never sees that `model_id`), and a local child with
+    a model of its own takes none (`subagents.controller.inherited`), so the owner's crossing rule and own access are
+    evaluated for it as for a local child. The child binds itself to its requested model's family at its first
+    resolution; its own binding stored on this device (`runner.session`) still comes first (`model.access.binding`)."""
+    return replace(desired, bound_family=None, bound_model_id=None, model_id_pref=model, model_required=True)
+
+
+async def child_model(env: SessionEnv, desired: Desired) -> Desired:
+    """A child that asked for a model at its start keeps it as a required model (the hub's entry names the task's
+    model, for a child whose parent runs on another device its parent's model, or the owner's default, never the
+    child's own; HOT-31, ADR-641 section 2) - at its resume and when a stalled start is set up again
+    (`startguard.reconcile`). One that asked for none keeps what `desired_of` found: the task's model as a required
+    model (ADR-641 section 2), else its parent's model for a child whose parent runs on another device (ADR-631 section
+    7), or the owner's default - and the binding the hub lists, for such a child its parent's (ADR-791 section 2;
+    `requested` drops it for a child with a model of its own)."""
+    if desired.depth == 0:
+        return desired
+    async with env.transaction() as conn:
+        model = await instructions.requested_model(conn, desired.session_id)
+    return desired if not model else requested(desired, model)
+
+
 class Resumer:
     def __init__(self, env: SessionEnv) -> None:
         self.env = env
@@ -159,7 +190,8 @@ class Resumer:
     async def resume(self, session: LocalSession, amend: Amend | None = None, reason: str | None = None) -> str:
         """`resumed`, `retry` (guest or VM not reachable now, or the store too busy) or the failure reason the session
         ended with; `amend` completes the request of a child session (module docstring), `reason` is the reason of its
-        `resuming` transition (`TERMINAL_WAKE`: woken for a person's terminal). It runs in its turn of the daemon's
+        `resuming` transition (`TERMINAL_WAKE`: woken for a person's terminal; `TELEGRAM_WAKE`: resumed by the Telegram
+        bridge for a text; None: for a prompt or an instruction). It runs in its turn of the daemon's
         queue of starts and resumes (`sessions.gate`, HOT-42). A `retry` whose request never went out is noted in
         `unsent`; one whose request went out may have reached the guest with only its answer lost."""
         async with self.env.turn("resume", session.id):
@@ -228,7 +260,7 @@ class Resumer:
     ) -> str:
         env = self.env
         sid = session.id
-        desired = await self._child_model(desired_of(env, session))
+        desired = await child_model(env, desired_of(env, session))
         placed: VmRow | Exception
         try:
             placed = await self._place(session, desired)
@@ -275,16 +307,6 @@ class Resumer:
         self.attempts.pop(sid, None)
         env.line(f"resumed session_id={sid}")
         return RESUMED
-
-    async def _child_model(self, desired: Desired) -> Desired:
-        """A child that asked for a model at its start keeps it as a required model (the hub's entry names the task's
-        model or the owner's default, never the child's own; HOT-31). One that asked for none keeps what `desired_of`
-        found: the task's model as a required model (ADR-641 section 2) or the owner's default."""
-        if desired.depth == 0:
-            return desired
-        async with self.env.transaction() as conn:
-            model = await instructions.requested_model(conn, desired.session_id)
-        return desired if not model else replace(desired, model_id_pref=model, model_required=True)
 
     async def _place(self, session: LocalSession, desired: Desired) -> VmRow:
         """Step 2: the VM the session resumes on (module docstring); `vm_full` when it must wait for room."""

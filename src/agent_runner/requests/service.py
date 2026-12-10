@@ -9,7 +9,8 @@ A request is announced by the hint `request {request_id}` or listed in `requests
    (`header_invalid`) and addressed to this device (`device_not_assigned`), that the user is an active user of an
    acting org whose verified log makes this device eligible for the user's `CK` (`key_unknown` for an unknown user,
    `device_not_assigned` when this device does not serve the user), the user's signature (`signature_invalid`), the
-   time (`time_skew`: older than 15 min = expired, or more than 120 s in the future), then **decrypts** with the
+   time (`time_skew`: older than the kind's expiry (`EXPIRY_S`, 15 min; `EXPIRY_BY_KIND`: 12 h `terminal.attach`, 10
+   min `telegram.link`) = expired, or more than 120 s in the future), then **decrypts** with the
    device X25519 key (`decrypt_failed`, `hpke_short`) and requires a JSON object (`request_invalid`). A refused
    request is ignored (never answered: its sender is not trusted), audited once (`runner.inbound_rejected`, source
    `request`, metadata only), counted and remembered as `rejected` in `runner.device_request`. Refusals that can pass
@@ -40,8 +41,8 @@ A request is announced by the hint `request {request_id}` or listed in `requests
    the device, `seq` 1..n per request without a gap, `final:true` on the last. The next `seq` is stored before the
    response is sent and the same envelope is resent on transport errors (the hub accepts an identical retry); a number
    used up without reaching the hub (cancellation, crash) is healed from the hub's `seq_conflict` `expected_seq`;
-5. **ends** a flow: the handler's final response; the request's 15 minutes (twelve hours for `terminal.attach`,
-   `EXPIRY_BY_KIND`; `{step:"failed", code:"timeout"}`); a
+5. **ends** a flow: the handler's final response; the request's 15 minutes (twelve hours for `terminal.attach`, ten
+   minutes for `telegram.link`, `EXPIRY_BY_KIND`; `{step:"failed", code:"timeout"}`); a
    handler error or a handler that returns without a final response (`upstream_error`); the hub no longer listing
    the root in two consecutive desired states (answered, expired or replaced: the flow is abandoned without answer);
    shutdown (`device_shutdown`, best effort; the row stays `active` until that answer arrived). A request that was
@@ -86,11 +87,16 @@ from agent_runner.reconcile.hints import wake
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import SyncRuntime, runtime
+from agent_runner.telegram.forms import LINK_KIND
 
 EXPIRY_S = 15 * 60
-EXPIRY_BY_KIND = {"terminal.attach": 12 * 3600}
-"""A kind whose request lives longer than `EXPIRY_S`, as the hub keeps it (`agent_hub.requests.store.TTL_BY_KIND`):
-the person's terminal of a window (KONZEPT E-56, ADR-544) stays open for hours, not 15 minutes."""
+EXPIRY_BY_KIND = {"terminal.attach": 12 * 3600, LINK_KIND: 10 * 60}
+"""A kind whose request lives another time than `EXPIRY_S`, as the hub keeps it
+(`agent_hub.requests.store.TTL_BY_KIND`): the person's terminal of a window (KONZEPT E-56, ADR-544) stays open for
+hours, not 15 minutes; the code of a Telegram link (`telegram.linking`) is good for 10 minutes only, the hub's pairing
+window of a one-time code (`agent_hub.agents.store.PAIRING_SECONDS`, which the runner cannot import; a test keeps the
+two equal): the request's lifetime is also the validity of a bearer code in a deep link (the hub's `TTL_BY_KIND`
+names why)."""
 FUTURE_SKEW_S = 120
 RESPOND_DELAYS = (1.0, 2.0, 4.0)
 MISSING_LIMIT = 2

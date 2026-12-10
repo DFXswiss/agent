@@ -191,8 +191,6 @@ def test_a_replayed_commit_of_an_app_takes_the_one_an_earlier_attempt_wrote() ->
 
     def answer(request: httpx.Request) -> httpx.Response:
         posted.append(request.url.path)
-        if request.url.path.endswith("/git/trees"):
-            return httpx.Response(201, json={"sha": "1" * 40})
         return httpx.Response(201, json={"sha": E})
 
     ctx: Any = SimpleNamespace(params={"repo": REPO}, data={"commit": {"signing": "github"}})
@@ -200,10 +198,10 @@ def test_a_replayed_commit_of_an_app_takes_the_one_an_earlier_attempt_wrote() ->
 
     async def main() -> None:
         async with mock_client(answer) as client:
-            before = {(C, "1" * 40, "Second."): D}
-            assert await rebase._replay(ctx, client, item, parent=C, tree=B, entries=[], before=before) == (D, "1" * 40)
-            assert posted == [f"/repos/{REPO}/git/trees"]  # no new commit
-            assert await rebase._replay(ctx, client, item, parent=A, tree=B, entries=[], before=before) == (E, "1" * 40)
+            before = {(C, B, "Second."): D}
+            assert await rebase._replay(ctx, client, item, parent=C, tree=B, before=before) == D
+            assert posted == []  # no new commit (the tree is written before, `commit.upload_tree`)
+            assert await rebase._replay(ctx, client, item, parent=A, tree=B, before=before) == E
             assert posted[-1] == f"/repos/{REPO}/git/commits"  # another parent: a new commit
 
     asyncio.run(main())

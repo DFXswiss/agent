@@ -4,8 +4,10 @@
 // (`POST /v1/session/end`, IndexedDB session entries deleted, memory cleared, section 2.6): push of this browser is
 // switched off first (`pushSignOut`), its subscription is deleted at the hub while the session still exists, so no
 // notifications of the account reach a browser that signed out. A former address `/settings#<section>` of a section
-// that is on another page now leads there (`formerTarget`).
-import { useState } from 'react';
+// that is on another page now leads there (`formerTarget`). An address with the anchor of a section
+// (`#settings-<id>`, `sectionAnchor`, as the credential list's link to the section "Telegram") scrolls that section into
+// view once it is on the page, also after lazy sections rendered (`useHashScroll`).
+import { useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { settingsSections, type SettingsSection } from '../registries/settings-sections';
 import { useStore } from '../hooks/useStore';
@@ -13,6 +15,7 @@ import { useI18n } from '../i18n';
 import { signOutHere } from '../push/start';
 import { useAppEnv } from '../shell/context';
 import { formerTarget, PAGE_TITLES, sectionAnchor, type SettingsPage } from './pages';
+import { useHashScroll } from './useHashScroll';
 
 export function SettingsScreen({
   page = 'account',
@@ -27,6 +30,8 @@ export function SettingsScreen({
   const { hash } = useLocation();
   const org = useStore((state) => state.session.activeOrg, app.store);
   const [leaving, setLeaving] = useState(false);
+  const main = useRef<HTMLElement>(null);
+  useHashScroll(main, hash);
   const former = page === 'account' && hash.length > 1 ? formerTarget(hash.slice(1), sections, org) : null;
   if (former !== null) return <Navigate to={former} replace />;
   const shown = sections.filter((section) => section.page === page);
@@ -36,7 +41,7 @@ export function SettingsScreen({
     navigate('/login', { replace: true });
   };
   return (
-    <main className="mx-auto flex max-w-2xl flex-col gap-6 p-6" data-testid="settings.page" data-page={page}>
+    <main ref={main} className="mx-auto flex max-w-2xl flex-col gap-6 p-6" data-testid="settings.page" data-page={page}>
       <h1 className="text-2xl font-semibold">{t(PAGE_TITLES[page])}</h1>
       {page === 'account' && app.landingOrg() === null && <p data-testid="settings.no-org">{t('settings.no-org')}</p>}
       {shown.map(({ id, titleKey, Component }) => (
@@ -77,5 +82,7 @@ export const ConnectionsPage = () => <SettingsScreen page="connections" />;
 export const ManagePage = () => <SettingsScreen page="manage" />;
 /** The page "Model access" of the category "AI subscriptions" (`/subscriptions/access`). */
 export const AccessPage = () => <SettingsScreen page="access" />;
+/** The page "Organization skills" of the category "Organization" (`/o/:org/skills`, ADR-433 section 6). */
+export const OrgSkillsPage = () => <SettingsScreen page="skills" />;
 /** The page "Credit and usage" of the category "Organization" (`/o/:org/billing`). */
 export const BillingPage = () => <SettingsScreen page="billing" />;

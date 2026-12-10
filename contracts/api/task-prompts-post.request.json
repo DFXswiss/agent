@@ -7,6 +7,10 @@
   "properties": {
     "event": {
       "$ref": "../common.json#/$defs/event_prompt"
+    },
+    "running_only": {
+      "type": "boolean",
+      "description": "true: the prompt never starts a main session and never reopens the task; when the task has no main session, its main session is stopping, stopped or failed, or the task is closed, nothing is stored and the answer is 409 orchestrator_unavailable with reason not_running (decided under the task's locks). The agent tool sends it with every prompt whose sealed body names a channel (a text the user sent over Telegram, ADR-706); the hub cannot read the sealed body, and the flag only narrows the sender's own write. Absent: false."
     }
   },
   "required": [

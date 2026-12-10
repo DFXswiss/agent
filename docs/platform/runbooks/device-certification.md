@@ -87,7 +87,9 @@ until the device is opened or a person chooses "Automatic"; choosing the closed 
 every device is offline.
 
 **What does not change.** Sessions that run there go on, take prompts and resume on their own VM; a new subagent starts
-on its parent's device, also on the closed one; work VMs, test runs and browsers of running sessions stay. The switch
+on its parent's device, also on the closed one, while the hub switch `AGENT_HUB_CAPACITY_MOVE` is off (with it on, a
+closed parent device counts as offline and so has no room: the subagent goes to another device with room, and with
+none it still starts on its parent's device, ADR-631 §7); work VMs, test runs and browsers of running sessions stay. The switch
 is no drain and stops nothing.
 
 **Evacuating the device.** Wait until its sessions end by themselves, or move them: stop the runner's service on the

@@ -2,7 +2,9 @@
 
 Status: Accepted (2026-11-24); amended by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): GitHub
 operations act with an identity of the task or of the task owner, never with the instructing person's own account (the
-Context below describes the state before).
+Context below describes the state before); amended by
+[ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md) (2026-12-09): the sender line of a Telegram text of the
+hosted orchestrator (`VIA_TELEGRAM`, §1).
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [Idee 36](../KONZEPT.md#k-idee-36), [Idee 37](../KONZEPT.md#k-idee-37), [Idee 46](../KONZEPT.md#k-idee-46), [A15](../KONZEPT.md#a-15)
 - Deviates from DESIGN.md: no
@@ -35,7 +37,8 @@ stays traceable internally), [Idee 46](../KONZEPT.md#k-idee-46) (consumption ass
   the runner's verified head, 05-runner.md §2.4) - never text. The name is that person's own `member.profile` (`display_name`, signed by the member, `ref` =
   author, ADR-039 store). A user's agent signs as the user (ADR-056); whether the hub received the prompt from the
   user's agent is the hub's attestation (audit `event.append` with `agent_id`, 04-crypto.md §7) and only adds the
-  qualifier "through their agent" - the person stays the verified author.
+  qualifier "through their agent" - or, for a Telegram text whose signed body names the channel `telegram`, "over
+  Telegram from their linked account" (ADR-706) - the person stays the verified author.
 - **Line.** The runner composes the sender line for every prompt it hands to a guest - a follow-up
   (`POST /v1/sessions/{id}/prompts {prompt_id, text, speaker}`) and the first prompt of a start, also of a new
   session after completion, stop, failure or a retry (`POST /v1/sessions` `initial_prompt {prompt_id, text,
@@ -48,6 +51,11 @@ stays traceable internally), [Idee 46](../KONZEPT.md#k-idee-46) (consumption ass
 
   - Through the user's agent the parenthesis reads `(member <user id>; the hub reports it came through their
     agent)` - the person is verified, the qualifier is the hub's report.
+  - A Telegram text of the hosted orchestrator ([ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md) §4: the
+    user's agent signs it, its verified body names `"channel": "telegram"`) reads instead `(member <user id>; it came
+    over Telegram from their linked account, as the signed instruction says)` (`speaker.VIA_TELEGRAM`) - only together
+    with the hub's report that the user's agent sent it; a prompt the person signed in the web that names the channel
+    gets no qualifier.
   - When the previous accepted prompt of the same task (known on this device) came from another person, one
     sentence follows: `The person instructing you changed: the previous instruction came from "<name>" (member
     <id>).`

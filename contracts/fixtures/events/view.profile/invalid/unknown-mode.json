@@ -1,7 +1,7 @@
 {
   "name": "x",
   "shared": false,
-  "mode": "board",
+  "mode": "kanban",
   "filters": {},
   "columns": [],
   "sort": {

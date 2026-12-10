@@ -17,6 +17,7 @@ from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.workvm import WorkvmEntry
 from agent_runner.sessions.gate import QueueState
 from agent_runner.store.pool import PoolStats
+from agent_runner.sync.http import LaneStats
 from agent_runner.vm.capacity import Capacity
 from agent_runner.workvm.manager import SlotState
 
@@ -112,3 +113,5 @@ class Snapshot:
     (HOT-52, `github.quota`); None before the daemon's first GitHub request."""
     vm_queue: Mapping[str, Any] | None = None
     """The device's VM start queue (`admission.Admission.report`, VM-QUEUE); None when not read."""
+    hub: tuple[LaneStats, ...] = ()
+    """The lanes of the hub client (`sync.http.HubClient.stats`, c92f3ca0); empty while the device has none."""

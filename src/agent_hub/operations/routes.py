@@ -23,6 +23,7 @@ import psycopg
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count
+from agent_hub.handover import runs
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.operations import read
@@ -41,7 +42,14 @@ async def post_operation(context: Context, principal: ActiveDevice, body: Regist
     def attempt() -> Outcome:
         with context.pool.connection() as connection, connection.transaction():
             return register(
-                connection, device, body, now=now, root_key=root, subagent_limits=context.config.subagent_limits
+                connection,
+                device,
+                body,
+                now=now,
+                root_key=root,
+                subagent_limits=context.config.subagent_limits,
+                capacity_move=context.config.capacity_move,
+                handover=runs.gate(context.config),
             )
 
     def run() -> Outcome:

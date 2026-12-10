@@ -99,24 +99,26 @@ export function Layout() {
   const docked = unlocked && keyboard === 0;
   return (
     <div
-      className={`flex min-h-screen flex-col ${docked ? 'pb-14 md:pb-0' : ''}`}
+      className={`grid min-h-screen grid-cols-[4rem_minmax(0,1fr)] grid-rows-[4rem_auto_auto_minmax(0,1fr)] bg-gray-50 sm:grid-cols-[10rem_minmax(0,1fr)] lg:grid-cols-[15rem_minmax(0,1fr)] lg:grid-rows-[4rem_auto_minmax(0,1fr)] ${docked ? 'pb-14 md:pb-0' : ''}`}
       style={keyboard > 0 ? { paddingBottom: keyboard } : undefined}
       data-testid="shell.layout"
       data-keyboard={keyboard}
     >
       <SkipLink />
       <Header />
-      {unlocked && <ConnectionBanner />}
-      {unlocked && <RemoteAgentBanner />}
-      <RenewalNotice />
-      <div className="flex flex-1 flex-col lg:flex-row">
+      <div className="col-span-2 row-start-3 min-h-0 min-w-0 bg-white lg:col-span-1 lg:col-start-1 lg:row-span-2 lg:row-start-2 lg:border-r lg:border-gray-200 lg:[&>nav]:border-r-0">
         <Nav />
+      </div>
+      <div className="col-span-2 row-start-4 flex min-h-0 min-w-0 flex-col lg:col-span-1 lg:col-start-2 lg:row-start-3">
+        {unlocked && <ConnectionBanner />}
+        {unlocked && <RemoteAgentBanner />}
+        <RenewalNotice />
         <div id={CONTENT_ID} tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">
           {unlocked && block === null && <CategoryNav />}
           {block === null ? <Outlet /> : <BlockedOrg block={block} />}
         </div>
+        <Footer />
       </div>
-      <Footer />
       {docked && <BottomNav />}
     </div>
   );

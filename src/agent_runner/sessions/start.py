@@ -34,6 +34,7 @@ device time. Failures end the session `failed` with the reason of `session-failu
   log line and the chat's `session.status` event; a start that restored a checkpoint marks it (`sessions.events`), so
   the next start of the task goes without it (`contexts.restore`). The request is sent once more without the sender
   line only when the refusal names no field or one of the initial prompt (`without_speaker`);
+- the organization's skill source could not be used (the amender `skills.org`, ADR-433): `skills_unavailable`;
 - guest reports that the agent did not start: `agent_start_failed` (from the journal).
 
 Any other error of a step (store, extension provider) fails the session with `agent_start_failed` - except a store that
@@ -55,7 +56,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -125,6 +126,11 @@ class StartFailed(Exception):
         super().__init__(reason)
         self.reason = reason
         self.details = details
+
+
+FINAL_REASONS = frozenset({"skills_unavailable"})
+"""Start failures a start set up again on another VM cannot help (`Starter.restart` raises them): the organization's
+skill source needs an admin or the owner (ADR-433 section 5), and the hub does not retry it (ADR-371)."""
 
 
 @dataclass
@@ -322,7 +328,9 @@ class Starter:
         names the new VM. A new subagent is set up again the same way: it has its own empty workspace and may run on
         another VM than its parent (ADR-364 addendum 1; its request is completed by the subagent area as at its start).
         False (logged `start_restart_failed`) when that is not possible: a session of a test workgroup (its VM is its
-        task's own), no other VM, or a failed step."""
+        task's own), no other VM, or a failed step. A step that fails for a reason a new attempt cannot help
+        (`FINAL_REASONS`: the organization's skill source, ADR-433 section 5) raises its `StartFailed`, so the caller
+        ends the session with that reason instead of a retry."""
         env = self.env
         sid, old = session.id, session.vm_id
         if old is None or vm_choice(desired) or await self._dedicated(old):
@@ -341,10 +349,12 @@ class Starter:
                 await self._check_guest(guest, desired)
                 env.watch(row)
                 choice, credential = await self._model(desired)
-                await self._create(guest, await self._request(desired, choice), row.id)
+                await self._create(guest, await self._request(desired, choice, vm_id=row.id), row.id)
                 await self._provision(guest, sid, credential)
         except StartFailed as exc:
             env.line(f"start_restart_failed session_id={sid} code={exc.reason}")
+            if exc.reason in FINAL_REASONS:
+                raise
             return False
         except RunnerError as exc:
             # a request amender refused (e.g. a child the subagent area no longer knows: `subagent_not_requested`)
@@ -469,11 +479,15 @@ class Starter:
             owner_id=desired.owner_id,
         )
 
-    async def _request(self, desired: Desired, choice: selection.Choice) -> dict[str, Any]:
+    async def _request(self, desired: Desired, choice: selection.Choice, *, vm_id: str | None = None) -> dict[str, Any]:
+        """The guest request of the start; `vm_id` names the VM it goes to when the record still names another one (a
+        start set up again, `restart`), so the request amenders see the target VM, as on a resume that moved."""
         env = self.env
         async with env.transaction() as conn:
             session = await records.get(conn, desired.session_id)
         assert session is not None
+        if vm_id is not None:
+            session = replace(session, vm_id=vm_id)
         prompt: InitialPrompt | None = await env.first_prompt(env.context, session)
         request: dict[str, Any] = {
             "session_id": desired.session_id,

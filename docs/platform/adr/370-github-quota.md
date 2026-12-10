@@ -6,6 +6,9 @@ Status: Accepted (2026-12-01); the App part of section 6 decided by
 Superseded in part by [ADR-798](798-github-limit-never-holds-up-work.md) (2026-12-08): the reserve of background work
 is 30 %, reads keep 5 % for writes, a session gets its fair share below 50 % (§4), the repository and a commit's checks
 are given again while fresh and the same read is sent once (§2), and `git` over HTTPS and GraphQL are judged there.
+Amended by [ADR-809](809-github-quota-installation-cache-inline-merges-graphql-rounds.md) (2026-12-08): the kept
+answers and archives of a GitHub App's installation tokens are keyed by the App, the installation, the repository and
+the permission set, which every token of that key shares (§2).
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the quota of a GitHub account is counted and measured by the central executor that runs the operations and the branch keeper's reads, not by a runner device of the platform (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
@@ -69,7 +72,9 @@ platform used the same GitHub account.
   nothing changed.
 - The kept answers are keyed by a digest of the token (never the token) and the URL, so an answer is only ever given to
   the token GitHub gave it to; at most 256 MiB, least recently used out first; every use gets its own parsed copy.
-- **Archives** (`github.archives`): a commit's tarball is downloaded once per token, repository and commit, rewritten
+  Since ADR-809 every installation token of one GitHub App, installation, repository and permission set shares one key.
+- **Archives** (`github.archives`): a commit's tarball is downloaded once per token (since ADR-809: per key of the
+  kept answers), repository and commit, rewritten
   as before (`tarsafe`) and kept in `<runner home>/github-archives` (at most 8 GiB, least recently used out first);
   `github.checkout`, `github.merge_base` and the keeper link it into their scratch directory. One download per key at a
   time; the others wait for it.

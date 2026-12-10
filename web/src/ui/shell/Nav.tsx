@@ -15,6 +15,7 @@ import { SidebarWorkgroups } from '../responsive/Workgroups';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from './context';
+import { ShellIcon } from './icons';
 
 /** The link target of an entry for `org`, or null if it needs an org and there is none. */
 export function navTarget(entry: NavEntry, org: string | null): string | null {
@@ -77,21 +78,24 @@ export function Nav({ entries = navEntries() }: { readonly entries?: readonly Na
   return (
     <nav
       aria-label={t('shell.nav.label')}
-      className="hidden border-gray-200 bg-white md:block md:border-b lg:w-60 lg:shrink-0 lg:border-b-0 lg:border-r lg:p-2"
+      className="col-span-2 row-start-2 hidden border-b border-gray-200 bg-white md:block lg:col-span-1 lg:col-start-1 lg:row-start-2 lg:overflow-y-auto lg:border-b-0 lg:border-r lg:p-2"
       data-testid="shell.nav"
     >
-      <ul className="flex flex-wrap gap-x-4 px-4 lg:flex-col lg:gap-1 lg:px-2">
+      <ul className="flex flex-wrap gap-x-2 px-4 lg:flex-col lg:gap-1 lg:px-2">
         {links.map((link) => (
           <li key={link.id}>
             <Link
-              className="flex min-h-11 min-w-11 items-center rounded px-2 font-medium text-gray-600 hover:text-gray-900 aria-[current=page]:text-blue-800 lg:px-4 lg:aria-[current=page]:bg-blue-50"
+              className="flex min-h-11 min-w-11 items-center gap-3 rounded px-2 font-medium text-gray-600 hover:bg-gray-50 hover:text-gray-900 aria-[current=page]:bg-blue-50 aria-[current=page]:text-blue-800 lg:px-3"
               to={link.to}
               aria-current={link.current ? 'page' : undefined}
               data-testid={`shell.nav.${link.id}`}
             >
-              {link.label}
-              <NavBadge count={link.count} testId={`shell.nav.${link.id}.badge`} />
-              {link.Badge !== undefined && org !== null && <link.Badge org={org} />}
+              <ShellIcon id={link.id} />
+              <span>{link.label}</span>
+              <span className="ml-auto flex items-center">
+                <NavBadge count={link.count} testId={`shell.nav.${link.id}.badge`} />
+                {link.Badge !== undefined && org !== null && <link.Badge org={org} />}
+              </span>
             </Link>
           </li>
         ))}
@@ -107,7 +111,7 @@ export function NavBadge({ count, testId }: { readonly count: number; readonly t
   if (text === null) return null;
   return (
     <span
-      className="ml-2 min-w-5 rounded-full bg-red-700 px-1.5 text-center font-mono text-[11px] leading-[18px] text-white"
+      className="ml-auto min-w-5 rounded-full bg-red-700 px-1.5 text-center font-mono text-[11px] leading-[18px] text-white"
       data-testid={testId}
     >
       {text}

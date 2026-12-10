@@ -2,7 +2,9 @@
 // items (`shell/header/<area>.tsx`, e.g. org switcher, notification bell) and the account entry while unlocked, else
 // the sign-in link. The header holds no navigation (ADR-765): the account entry is the one way to the category
 // "Account" (`/settings` and its pages), an icon named "Account and settings", current on each page of the category.
-// Mobile first: one row that wraps.
+// The fixed-height bar is a shell-grid item with the brand and header actions in keyboard order; its notice row is
+// the next shell-grid item, directly below the bar.
+import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { APP_START } from '../screens/login/StartRedirect';
 import { headerItems, type HeaderItem } from '../registries/header-items';
@@ -10,6 +12,8 @@ import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from './context';
 import { DfxLogo } from './DfxLogo';
+import { HeaderNoticeSlot } from './header/joined';
+import { HEADER_ICON_BUTTON, ShellIcon } from './icons';
 
 /** Whether `pathname` is a page of the category "Account" (`/settings` and the pages below it). */
 export function isAccountPage(pathname: string): boolean {
@@ -22,17 +26,14 @@ function AccountLink() {
   const label = t('shell.settings');
   return (
     <Link
-      className="flex min-h-11 min-w-11 items-center justify-center rounded-full text-gray-600 hover:bg-gray-100 hover:text-gray-900 aria-[current=page]:bg-blue-50 aria-[current=page]:text-blue-800"
+      className={`${HEADER_ICON_BUTTON} aria-[current=page]:bg-blue-50`}
       to="/settings"
       aria-label={label}
       title={label}
       aria-current={isAccountPage(pathname) ? 'page' : undefined}
       data-testid="shell.settings"
     >
-      <svg aria-hidden="true" viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2">
-        <circle cx="12" cy="8" r="4" />
-        <path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7" strokeLinecap="round" />
-      </svg>
+      <ShellIcon id="account" className="h-6 w-6" />
     </Link>
   );
 }
@@ -42,31 +43,54 @@ export function Header({ items = headerItems() }: { readonly items?: readonly He
   const { t } = useI18n();
   const phase = useStore((state) => state.session.phase, app.store);
   const unlocked = phase === 'unlocked';
+  const [noticeSlot, setNoticeSlot] = useState<HTMLDivElement | null>(null);
   return (
-    <header
-      className="flex flex-wrap items-center gap-3 border-b border-gray-200 bg-white px-4 py-2"
-      data-testid="shell.header"
-    >
-      <Link
-        className="mr-auto flex min-h-11 items-center gap-3"
-        to={unlocked ? APP_START : '/'}
-        data-testid="shell.brand"
+    <>
+      <header
+        className="col-span-2 row-start-1 grid h-16 min-w-0 grid-cols-[8rem_minmax(0,1fr)] sm:grid-cols-[10rem_minmax(0,1fr)] lg:grid-cols-[15rem_minmax(0,1fr)]"
+        data-testid="shell.header"
       >
-        <DfxLogo label={t('shell.logo.alt')} />
-        <span className="font-bold tracking-tight">{t('shell.brand')}</span>
-      </Link>
-      {unlocked && items.map(({ id, Component }) => <Component key={id} />)}
-      {unlocked ? (
-        <AccountLink />
-      ) : (
         <Link
-          className="flex min-h-11 items-center text-blue-800 hover:underline"
-          to="/login"
-          data-testid="shell.signin"
+          className="relative z-10 col-start-1 row-start-1 flex h-16 min-w-0 items-center gap-3 border-b border-gray-200 bg-white px-2 [&_.dfx-logo]:w-12 sm:px-4 sm:[&_.dfx-logo]:w-[70px] lg:border-r lg:px-6"
+          to={unlocked ? APP_START : '/'}
+          aria-label={t('shell.brand')}
+          data-testid="shell.brand"
         >
-          {t('shell.signin')}
+          <DfxLogo label={t('shell.logo.alt')} />
+          <span className="font-bold tracking-tight" data-testid="shell.brand.text">
+            {t('shell.brand')}
+          </span>
         </Link>
-      )}
-    </header>
+        <div
+          className="col-span-2 col-start-1 row-start-1 flex h-16 min-w-0 justify-end border-b border-gray-200 bg-white pl-32 pr-2 sm:pl-40 sm:pr-4 lg:col-span-1 lg:col-start-2 lg:pl-0"
+          data-testid="shell.header.actions"
+        >
+          <HeaderNoticeSlot.Provider value={noticeSlot}>
+            <div
+              className="flex h-16 min-w-0 flex-1 items-center justify-end gap-0 sm:gap-1"
+              data-testid="shell.header.items"
+            >
+              {unlocked && items.map(({ id, Component }) => <Component key={id} />)}
+              {unlocked ? (
+                <AccountLink />
+              ) : (
+                <Link
+                  className="flex min-h-11 shrink-0 items-center text-blue-800 hover:underline"
+                  to="/login"
+                  data-testid="shell.signin"
+                >
+                  {t('shell.signin')}
+                </Link>
+              )}
+            </div>
+          </HeaderNoticeSlot.Provider>
+        </div>
+      </header>
+      <div
+        ref={setNoticeSlot}
+        className="col-span-2 col-start-1 row-start-2 flex min-w-0 flex-col gap-2 empty:hidden lg:col-span-1 lg:col-start-2"
+        data-testid="shell.header.notices"
+      />
+    </>
   );
 }

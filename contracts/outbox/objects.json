@@ -93,7 +93,7 @@
             },
             "jobs": {
               "type": "boolean",
-              "description": "ADR-631 section 5, only for a child the hub placed on this device for a parent on another device (parent_elsewhere) and only to a hub that lists it so: whether a job runs in one of the child's work VMs; the device sends it with every change, also as the current state again. The hub counts such a child as keeping its task on its device, also while it is idle. Absent: unchanged"
+              "description": "ADR-631 section 5, only for a child the hub placed on this device for a parent on another device (parent_elsewhere) and only to a hub that lists it so: whether a job runs in one of the child's work VMs; the device sends it with every change, also as the current state again. The hub counts such a child as keeping its task on its device until it ends, also while it is idle. Absent: unchanged"
             }
           },
           "required": [
@@ -3699,6 +3699,111 @@
                 "digest",
                 "smoke",
                 "result"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "action",
+            "result",
+            "target_kind",
+            "target_id",
+            "detail"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "session.skills"
+            },
+            "result": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "denied",
+                "rejected",
+                "duplicate",
+                "failed"
+              ]
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "target_kind": {
+              "type": "string",
+              "pattern": "^[a-z_]{1,32}$"
+            },
+            "target_id": {
+              "type": "string",
+              "description": "an ID (UUID, vm-..., key or code), never content",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "detail": {
+              "description": "detail of audit rows with action session.skills: the organization's skill set of one start of a session (ADR-433 section 5) - loaded (result ok) with the commit SHA it was pinned to and the number of skills, or failed (result failed, the session fails skills_unavailable) with the error; origin org (the organization's source) or wg (the workgroup's override), setting the ID of the settings.skills event that named the source (null when no stored event opened). The source itself stays sealed. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+              "type": "object",
+              "properties": {
+                "outcome": {
+                  "type": "string",
+                  "enum": [
+                    "loaded",
+                    "failed"
+                  ]
+                },
+                "origin": {
+                  "type": "string",
+                  "enum": [
+                    "org",
+                    "wg"
+                  ]
+                },
+                "sha": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{40}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "setting": {
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "skills": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "error": {
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/skill_error"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "outcome",
+                "origin",
+                "sha",
+                "setting",
+                "skills",
+                "error"
               ],
               "additionalProperties": false
             }

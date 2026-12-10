@@ -12,10 +12,12 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_guest import contract_version
 from agent_runner.github import keeper
+from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations import pipeline as pipeline_module
 from agent_runner.subagents import guest_features
 
@@ -69,6 +71,67 @@ def test_a_held_operation_tells_the_agent_why_and_until_when(store_dsn: str, git
         found = await pipeline.answer(op.id)
         assert found is not None
         assert "waiting" not in found
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_an_early_answer_the_guest_does_not_take_is_logged(store_dsn: str, github: GitHub, tmp_path: Any) -> None:
+    """The early answer only informs: a guest that does not take it leaves the operation held, and the final answer
+    still comes with `operation.finished`."""
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await guest_at(r, contract_version.version(), (guest_features.WAITING.name,))
+        r.guest.answer_errors.append(GuestUnreachable("answer_pending"))
+        github.faults({"route": ROUTE, **LIMITED})
+        op = await r.run(sid, "github.checkout", {"repo": REPO})
+        assert (op.state, op.held_reason) == ("received", "github_quota")
+        assert any(f"waiting_answer_failed operation_id={op.id} error=" in line for line in r.ok.lines)
+        assert not any(f"waiting_answered operation_id={op.id}" in line for line in r.ok.lines)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_session_whose_vm_is_gone_gets_no_early_answer(store_dsn: str, github: GitHub, tmp_path: Any) -> None:
+    """The operation stays held while its VM was removed (the session ended meanwhile): nobody is left to answer."""
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await guest_at(r, "0.32.0")  # not told on the first hold
+        github.faults({"route": ROUTE, "kind": "primary_rate_limit", "reset_in": 600, "times": 2})
+        op = await r.run(sid, "github.checkout", {"repo": REPO})
+        assert op.held_reason == "github_quota"
+        await guest_at(r, contract_version.version(), (guest_features.WAITING.name,))
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.vm WHERE id = %s", (op.vm_id,))
+        pipeline = r.ok.pipeline
+        pipeline._quota_until[op.id] = ("github_quota", 0.0, sid)
+        await pipeline.process(op.id)
+        assert (await r.ok.op(op.id)).held_reason == "github_quota"
+        assert r.ok.answers() == []
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_failing_report_of_the_wait_never_ends_the_operation(
+    store_dsn: str, github: GitHub, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While the executor waits for GitHub's quota the report of the wait only informs: a store that fails it is a
+    log line, and the operation goes on after the reset."""
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        r.ok.env.clock.on_sleep = lambda seconds: setattr(github.clock, "now", github.clock.now + seconds)
+
+        async def unavailable(_session_id: str) -> None:
+            raise psycopg.OperationalError("the store is away")
+
+        monkeypatch.setattr(r.ok.pipeline, "_report_wait", unavailable)
+        github.faults({"route": "GET /repos/{owner}/{repo}/tarball/{ref}", **LIMITED})
+        op = await r.run(sid, "github.checkout", {"repo": REPO})
+        assert op.state == "succeeded", op.answer
+        failed = [line for line in r.ok.lines if f"wait_report_failed operation_id={op.id}" in line]
+        assert [line.rsplit(" ", 1)[1] for line in failed] == ["error=OperationalError"] * 2
 
     run10(store_dsn, github, tmp_path, body)
 
